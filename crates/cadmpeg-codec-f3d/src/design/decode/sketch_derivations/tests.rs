@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::optional_reference;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
@@ -22,13 +23,7 @@ fn header(out: &mut Vec<u8>, class_tag: &str, record_index: u32) {
 
 /// A local reference to `target`, inline-typed with `guid` when given.
 fn reference(out: &mut Vec<u8>, target: u32, guid: Option<&str>) {
-    out.push(1);
-    out.extend_from_slice(&u64::from(target).to_le_bytes());
-    if let Some(guid) = guid {
-        out.extend_from_slice(&36u32.to_le_bytes());
-        out.extend_from_slice(guid.as_bytes());
-    }
-    out.extend_from_slice(&[0; 2]);
+    optional_reference(out, u64::from(target), guid);
 }
 
 /// The form of a synthetic derivation record.
@@ -217,6 +212,35 @@ fn inline_typed_references_and_a_single_epoch_decode_alike() {
     assert_eq!(derivation.results, [Some(61), Some(62)]);
 }
 
+#[test]
+fn an_entry_whose_record_the_stream_does_not_hold_keeps_its_index() {
+    let (bytes, meta) = stream(Form::new(4, true, 1), &[Some(61), Some(62), None, Some(63)]);
+    let (derivations, losses) = decode(&bytes, &meta);
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(derivations[0].results, [Some(61), Some(62), None, Some(63)]);
+}
+
+/// A version-4 stream whose item-tail separator is `separator`.
+fn stream_with_separator(separator: [u8; 3]) -> (Vec<u8>, crate::metastream::MetaStream) {
+    let (mut bytes, meta) = stream(Form::new(4, true, 1), &[Some(61)]);
+    let end = usize::try_from(meta.records[2].bulk_offset).unwrap();
+    // The separator, an eleven-byte reference, one zero byte, and the
+    // eleven-byte sketch reference close the record.
+    bytes[end - 26..end - 23].copy_from_slice(&separator);
+    (bytes, meta)
+}
+
+#[test]
+fn a_separator_that_starts_with_one_can_set_its_second_and_third_bytes() {
+    for separator in [[1, 0, 0], [1, 1, 0], [1, 1, 1]] {
+        let (bytes, meta) = stream_with_separator(separator);
+        let (derivations, losses) = decode(&bytes, &meta);
+        assert!(losses.is_empty(), "{separator:?}: {losses:?}");
+        assert_eq!(derivations[0].source_reference, SOURCE);
+        assert_eq!(derivations[0].results, [Some(61)]);
+    }
+}
+
 fn assert_undecoded(bytes: &[u8], meta: &crate::metastream::MetaStream) {
     let (derivations, losses) = decode(bytes, meta);
     assert!(derivations.is_empty());
@@ -260,4 +284,12 @@ fn an_unknown_class_version_leaves_the_record_undecoded() {
     let (bytes, mut meta) = stream(Form::new(1, true, 1), &[Some(61)]);
     meta.types[0].version = 2;
     assert_undecoded(&bytes, &meta);
+}
+
+#[test]
+fn a_separator_of_another_form_leaves_the_record_undecoded() {
+    for separator in [[1, 0, 1], [1, 2, 0], [1, 1, 2], [2, 0, 0]] {
+        let (bytes, meta) = stream_with_separator(separator);
+        assert_undecoded(&bytes, &meta);
+    }
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face operands, source groups and the face-recipe postlude.
 
+use crate::test_support::assert_wire_preserved;
+use crate::test_support::assert_wire_refused;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -23,30 +25,20 @@ fn face_source_group_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn face_source_group_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a super::DesignFaceSourceGroup,
-    }
+    use crate::records::topology::construction::PERSISTENT_IDENTITY_CLONE_COUNT;
+
     let wire = r#"{"id":"face-source","scope_record_index":1,"carrier_reference_ordinal":0,"carrier_record_index":2,"carrier_byte_offset":0,"carrier_class_tag":"302","carrier_frame_length":80,"paired_record_index":3,"paired_byte_offset":80,"paired_class_tag":"303","source_reference_offsets":[25],"source_members":[{"record_index":100,"byte_offset":1000,"class_tag":"304","persistent_identity":{"local_id":1,"local_id_offset":1021,"asset_id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE","asset_id_offset":1033,"context_id":"11111111-2222-4333-8444-555555555555","context_id_offset":1109,"tail_slot_present":false,"tail_slot_offset":1185,"next_record_index":101,"next_byte_offset":1190}}]}"#;
     let group: super::DesignFaceSourceGroup = serde_json::from_str(wire).unwrap();
-    let record = NestedRecord {
-        id: "f3d:native:face-source#0",
-        value: &group,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    PERSISTENT_IDENTITY_CLONE_COUNT.with(|count| count.set(0));
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:face-source#0",
+        &group,
         "design_parameter_scopes",
-        || {
-            super::FACE_SOURCE_GROUP_CLONE_COUNT.with(|count| count.set(0));
-            crate::records::topology::construction::PERSISTENT_IDENTITY_CLONE_COUNT
-                .with(|count| count.set(0));
-        },
-        || {
-            super::FACE_SOURCE_GROUP_CLONE_COUNT.with(std::cell::Cell::get)
-                + crate::records::topology::construction::PERSISTENT_IDENTITY_CLONE_COUNT
-                    .with(std::cell::Cell::get)
-        },
+        &super::FACE_SOURCE_GROUP_CLONE_COUNT,
+    );
+    assert_eq!(
+        PERSISTENT_IDENTITY_CLONE_COUNT.with(std::cell::Cell::get),
+        0
     );
 }
 
@@ -62,18 +54,15 @@ fn face_source_rows_preserve_wire_and_reject_unequal_offsets() {
         let wire = format!(
             "{prefix},\"source_reference_offsets\":{offsets},\"source_members\":{members}}}"
         );
-        let group: super::DesignFaceSourceGroup =
-            serde_json::from_str(&wire).expect("Face source rows");
-        assert_eq!(json::to_string(&group).expect("Face source wire"), wire);
+        assert_wire_preserved::<super::DesignFaceSourceGroup>(&wire);
         let invalid = wire.replace(
             &format!("\"source_reference_offsets\":{offsets}"),
             "\"source_reference_offsets\":[25,36,47]",
         );
-        let error = serde_json::from_str::<super::DesignFaceSourceGroup>(&invalid)
-            .expect_err("unequal source arrays")
-            .to_string();
-        assert!(error.contains("source_members"));
-        assert!(error.contains("source_reference_offsets"));
+        assert_wire_refused::<super::DesignFaceSourceGroup>(
+            &invalid,
+            &["source_members", "source_reference_offsets"],
+        );
     }
 }
 
@@ -190,6 +179,22 @@ fn face_operand_for_borrowed(grouped: bool) -> super::DesignFaceOperand {
 }
 
 #[test]
+fn a_face_operand_keeps_the_distance_to_its_recipe_record() {
+    let base = json::to_value(face_operand_for_borrowed(true)).unwrap();
+    for recipe_record_index in [4_u32, 5, 6, 40] {
+        let mut wire = base.clone();
+        wire["recipe_record_index"] = recipe_record_index.into();
+        wire["next_record_index"] = (recipe_record_index + 1).into();
+        let operand: super::DesignFaceOperand = json::from_value(wire.clone()).unwrap();
+        assert_eq!(operand.recipe_record_index(), recipe_record_index);
+        assert_eq!(json::to_value(&operand).unwrap(), wire);
+    }
+    let mut wire = base;
+    wire["recipe_record_index"] = 3.into();
+    assert!(json::from_value::<super::DesignFaceOperand>(wire).is_err());
+}
+
+#[test]
 fn face_operand_borrowed_wire_matches_owned_wire_bytes() {
     for grouped in [false, true] {
         let operand = face_operand_for_borrowed(grouped);
@@ -229,8 +234,7 @@ fn face_operand_native_retained_limit_refuses_before_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &operand,
         "design_face_operands",
-        || super::FACE_OPERAND_CLONE_COUNT.with(|count| count.set(0)),
-        || super::FACE_OPERAND_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::FACE_OPERAND_CLONE_COUNT,
     );
 }
 
@@ -240,9 +244,8 @@ fn face_recipe_postlude_derives_delimiters_and_rejects_other_programs() {
     let prefix = format!(r#"{{"root":0,"prelude":[1,2],"sides":[{side},{side}]"#);
     for value in [i32::MIN, -1, 0, 4, i32::MAX] {
         let wire = format!(r#"{prefix},"postlude":[-1,{value},-1,0,0,-1]}}"#);
-        let structure: super::DesignFaceRecipeStructure = serde_json::from_str(&wire).unwrap();
+        let structure: super::DesignFaceRecipeStructure = assert_wire_preserved(&wire);
         assert_eq!(structure.postlude_value, Some(value));
-        assert_eq!(json::to_string(&structure).unwrap(), wire);
     }
     let omitted = format!("{prefix}}}");
     for wire in [omitted.clone(), format!(r#"{prefix},"postlude":[]}}"#)] {
@@ -454,22 +457,29 @@ fn a_face_recipe_node_has_two_side_clauses_only_with_a_two_side_structure() {
 }
 
 #[test]
-fn hole_placement_face_slot_survives_native_record_serialization() {
+fn hole_placement_face_survives_native_record_serialization() {
     let mut operand = crate::test_support::history::bounded_face_operand(Vec::new());
     assert!(json::to_value(&operand)
         .unwrap()
-        .get("placement_face_slot")
+        .get("placement_face")
         .is_none());
-    operand.placement_face_slot = Some(3);
+    let placed = crate::records::feature::hole::DesignPlacementFace {
+        slot: 3,
+        drilled: true,
+    };
+    operand.placement_face = Some(placed);
     let cloned = operand.clone();
-    assert_eq!(cloned.placement_face_slot, Some(3));
+    assert_eq!(cloned.placement_face, Some(placed));
     let wire = super::DesignFaceOperandWire::from(cloned);
     assert_eq!(
         json::to_vec(&operand).unwrap(),
         json::to_vec(&wire).unwrap()
     );
     let value = json::to_value(&operand).unwrap();
-    assert_eq!(value["placement_face_slot"], cadmpeg_core::json!(3));
+    assert_eq!(
+        value["placement_face"],
+        cadmpeg_core::json!({"slot": 3, "drilled": true})
+    );
     let restored: super::DesignFaceOperand = json::from_value(value).unwrap();
-    assert_eq!(restored.placement_face_slot, Some(3));
+    assert_eq!(restored.placement_face, Some(placed));
 }

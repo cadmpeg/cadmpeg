@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operand selections, anchored at the state entering their feature.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference,
 };
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
+    Anchor, MemberOrder, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 
@@ -18,24 +16,8 @@ use crate::decode::operation::{Edges, Faces, Operand};
 use super::super::names;
 use super::Stated;
 
-pub(in super::super) fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
 pub(in super::super) fn named<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<O>> {
-    Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).ok()?),
-        native: None,
-    })
+    Selection::named(Anchor::Input, picks).ok()
 }
 
 /// A selection whose members the decoder does not read.
@@ -71,21 +53,7 @@ pub(super) fn unread_input() -> ConstructionInput {
 pub(super) fn unread_construction<K: ConstructionKind>(
     resolved: Option<K::Value>,
 ) -> Construction<K> {
-    built(vec![unread_input()], resolved)
-}
-
-pub(super) fn built<K: ConstructionKind>(
-    inputs: Vec<ConstructionInput>,
-    resolved: Option<K::Value>,
-) -> Construction<K> {
-    Construction {
-        inputs,
-        resolved,
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved_in: BTreeMap::new(),
-    }
+    Construction::new(vec![unread_input()], resolved)
 }
 
 /// The section the operation of `holder` names: the whole sketch, or the
@@ -106,7 +74,7 @@ pub(super) fn profile(
                 .owner(sketch)
                 .is_some_and(|owner| owner == holder || stated.names.precedes(owner, holder))
         })
-        .and_then(|sketch| named(vec![picked(PickTarget::Sketch(sketch.clone()))]));
+        .and_then(|sketch| named(vec![Picked::new(PickTarget::Sketch(sketch.clone()))]));
     sketch.unwrap_or_else(|| match value {
         Profile::Sketch(sketch) => unread_record(sketch.as_str()),
         Profile::Native(native) => unread_record(native),
@@ -195,7 +163,13 @@ pub(super) fn faces<O: MemberOrder>(
             holder,
             stated,
         ),
-        Operand::Partial { native, .. } => unread_record(native.as_str()),
+        Operand::Partial { ids, native } => by_ids(
+            ids.iter().map(|id| Some(*id)),
+            NameKind::Face,
+            native.as_str(),
+            holder,
+            stated,
+        ),
         Operand::Native(native) => by_ids(
             std::iter::once(crate::identity::numbered_identity(native, names::SURFACE)),
             NameKind::Face,

@@ -2,10 +2,8 @@
 //! Exact closed-face solid round trips.
 
 use std::f64::consts::PI;
-use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -18,8 +16,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
-use crate::export::write_step;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::StepSchema;
 
 const EPS_VOLUME: f64 = 1.0e-8;
 
@@ -100,18 +98,33 @@ fn torus(radius: f64) -> SolvedSurfaceGeometry {
     )
 }
 
+/// The `(x, y)` poles of a unit circle of four quarter arcs.
+const CIRCLE: [(f64, f64); 9] = [
+    (1.0, 0.0),
+    (1.0, 1.0),
+    (0.0, 1.0),
+    (-1.0, 1.0),
+    (-1.0, 0.0),
+    (-1.0, -1.0),
+    (0.0, -1.0),
+    (1.0, -1.0),
+    (1.0, 0.0),
+];
+
 fn nurbs(spheroid: bool, reversed: bool) -> SolvedSurfaceGeometry {
-    let circle = [
-        (1.0, 0.0),
-        (1.0, 1.0),
-        (0.0, 1.0),
-        (-1.0, 1.0),
-        (-1.0, 0.0),
-        (-1.0, -1.0),
-        (0.0, -1.0),
-        (1.0, -1.0),
-        (1.0, 0.0),
-    ];
+    revolved(
+        &if spheroid {
+            vec![(0.0, -3.0), (2.0, -3.0), (2.0, 0.0), (2.0, 3.0), (0.0, 3.0)]
+        } else {
+            CIRCLE.iter().map(|(r, z)| (4.0 + r, *z)).collect()
+        },
+        reversed,
+    )
+}
+
+/// The revolution about the z axis of the quarter arcs with the `(r, z)` poles
+/// `profile`: periodic along the profile where it is a full circle.
+fn revolved(profile: &[(f64, f64)], reversed: bool) -> SolvedSurfaceGeometry {
     let weights = [
         1.0,
         std::f64::consts::FRAC_1_SQRT_2,
@@ -124,14 +137,9 @@ fn nurbs(spheroid: bool, reversed: bool) -> SolvedSurfaceGeometry {
         1.0,
     ];
     let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0];
-    let profile = if spheroid {
-        vec![(0.0, -3.0), (2.0, -3.0), (2.0, 0.0), (2.0, 3.0), (0.0, 3.0)]
-    } else {
-        circle.iter().map(|(r, z)| (4.0 + r, *z)).collect()
-    };
     let mut grid = Vec::new();
     let mut grid_weights = Vec::new();
-    for (i, (x, y)) in circle.into_iter().enumerate() {
+    for (i, (x, y)) in CIRCLE.into_iter().enumerate() {
         grid.push(
             profile
                 .iter()
@@ -147,10 +155,10 @@ fn nurbs(spheroid: bool, reversed: bool) -> SolvedSurfaceGeometry {
         );
     }
     let u = NurbsSurfaceAxis::new(2, knots.clone(), true);
-    let v = if spheroid {
-        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0], false)
-    } else {
+    let v = if profile.len() == CIRCLE.len() {
         NurbsSurfaceAxis::new(2, knots, true)
+    } else {
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0], false)
     };
     SolvedSurfaceGeometry::Nurbs(
         NurbsSurface::new(
@@ -198,9 +206,7 @@ fn pole_pair(ir: &mut CadIr, height: f64) {
 
 fn round_trip(ir: &CadIr, volumes: &[f64]) {
     for schema in [StepSchema::Ap214, StepSchema::Ap242Edition3] {
-        let mut bytes = Vec::new();
-        let report = write_step(ir, &mut bytes, schema, &StepWriteOptions::default())
-            .expect("write closed surfaces");
+        let (text, report) = written_step(ir, schema);
         assert!(
             !report
                 .losses
@@ -209,14 +215,11 @@ fn round_trip(ir: &CadIr, volumes: &[f64]) {
             "{:?}",
             report.losses
         );
-        let text = String::from_utf8(bytes.clone()).expect("text");
         assert_eq!(
             text.matches("= CLOSED_SHELL(").count(),
             ir.geometry.shells.len()
         );
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode");
+        let decoded = decode_source(text);
         let ir2 = decoded.ir();
         assert_eq!(ir2.geometry.faces.len(), ir.geometry.faces.len());
         assert_eq!(ir2.geometry.bodies.len(), volumes.len());
@@ -320,6 +323,16 @@ fn doubly_periodic_nurbs_torus_round_trips_with_polarity() {
     }
 }
 
+/// The seam of the tube runs along the point where the tube meets the axis, so
+/// two sides of the spline are that one point.
+#[test]
+fn a_nurbs_torus_that_meets_its_axis_at_the_tube_seam_round_trips() {
+    let mut ir = CadIr::empty();
+    let profile: Vec<_> = CIRCLE.iter().map(|(r, z)| (1.0 - r, -z)).collect();
+    solid(&mut ir, vec![(revolved(&profile, false), Sense::Forward)]);
+    round_trip(&ir, &[2.0 * PI * PI]);
+}
+
 #[test]
 fn hollow_sphere_and_inner_ball_round_trip() {
     let mut ir = CadIr::empty();
@@ -348,22 +361,9 @@ fn a_hollow_sphere_names_its_solid_with_voids_after_its_body() {
         ],
     );
     ir.geometry.bodies[0].name = Some("Shell".to_owned());
-    let mut bytes = Vec::new();
-    write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write the hollow sphere");
-    let text = String::from_utf8(bytes).expect("Part 21 text");
+    let text = written_step(&ir, StepSchema::Ap242Edition3).0;
     assert!(text.contains(" = BREP_WITH_VOIDS('Shell',"), "{text}");
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(text.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode the hollow sphere");
+    let decoded = decode_source(text.into_bytes());
     assert_eq!(
         decoded.ir().geometry.bodies[0].name.as_deref(),
         Some("Shell")
@@ -376,17 +376,8 @@ fn closed_surface_sense_is_retained() {
         for sense in [Sense::Forward, Sense::Reversed] {
             let mut ir = CadIr::empty();
             solid(&mut ir, vec![(geometry.clone(), sense)]);
-            let mut bytes = Vec::new();
-            write_step(
-                &ir,
-                &mut bytes,
-                StepSchema::Ap214,
-                &StepWriteOptions::default(),
-            )
-            .expect("write either face sense");
-            let decoded = StepCodec::default()
-                .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-                .expect("decode either face sense");
+            let bytes = written_step(&ir, StepSchema::Ap214).0;
+            let decoded = decode_source(bytes);
             assert_eq!(decoded.ir().geometry.faces[0].sense, sense);
         }
     }
@@ -408,21 +399,12 @@ fn self_intersecting_loopless_torus_keeps_its_loss() {
             &mut ir,
             vec![(SolvedSurfaceGeometry::Torus(surface), Sense::Forward)],
         );
-        let mut bytes = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut bytes,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .expect("report the omitted face");
+        let (bytes, report) = written_step(&ir, StepSchema::Ap214);
         assert!(report
             .losses
             .iter()
             .any(|loss| loss.code == crate::loss::StepLossCode::FaceNoWritableBounds.kind()));
-        assert!(!String::from_utf8(bytes)
-            .expect("text")
-            .contains("= ADVANCED_FACE("));
+        assert!(!bytes.contains("= ADVANCED_FACE("));
     }
 }
 
@@ -508,14 +490,7 @@ fn spindle_poles_require_a_resolved_outer_solid_shell() {
             "sheet" => ir.geometry.bodies[0].kind = BodyKind::Sheet,
             _ => {}
         }
-        let mut bytes = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut bytes,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .expect("retain the unresolved face");
+        let (text, report) = written_step(&ir, StepSchema::Ap214);
         if case != "sheet" {
             assert!(
                 report
@@ -526,7 +501,6 @@ fn spindle_poles_require_a_resolved_outer_solid_shell() {
                 "{case}"
             );
         }
-        let text = String::from_utf8(bytes).expect("text");
         assert_eq!(text.matches("= ADVANCED_FACE(").count(), 1, "{case}");
         assert!(!text.contains("= CLOSED_SHELL("), "{case}");
         assert!(!text.contains("= DEGENERATE_TOROIDAL_SURFACE("), "{case}");

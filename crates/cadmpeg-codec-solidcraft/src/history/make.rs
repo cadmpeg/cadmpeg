@@ -3,10 +3,7 @@
 //! selections, and native options.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameValue,
-    InputReference, InputRole, PlaneValue, Relation, Subject,
-};
+use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{
     ContainerId, FeatureId, ParameterId, SketchConstraintId, SketchEntityId, SketchId,
@@ -15,16 +12,14 @@ use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
 };
-use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
-};
-use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 use serde_json::Value;
 
-use super::sketch::{cross, Frame, V3};
+use super::sketch::{Frame, V3};
 
 macro_rules! minter {
     ($name:ident, $ty:ty, $kind:literal) => {
@@ -44,6 +39,7 @@ minter!(constraint_id, SketchConstraintId, "sketch-constraint");
 minter!(parameter_id, ParameterId, "parameter");
 minter!(product_id, ProductDefinitionId, "product");
 minter!(occurrence_id, OccurrenceId, "occurrence");
+minter!(attribute_id, AttributeId, "attribute");
 
 pub(super) fn container_id(key: &str) -> Option<ContainerId> {
     ContainerId::mint(format!("solidcraft:design:container#{key}")).ok()
@@ -92,18 +88,6 @@ pub(super) fn angle(value: f64) -> Option<Dimension<Angle>> {
     Angle::new(value).map(Dimension::Literal)
 }
 
-/// A construction that states nothing; a builder fills what it knows.
-pub(super) fn empty<K: ConstructionKind>() -> Construction<K> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: std::collections::BTreeMap::new(),
-    }
-}
-
 /// The right-handed frame of a sketch plane.
 pub(super) fn frame_value(frame: &Frame) -> Option<FrameValue> {
     Some(FrameValue {
@@ -114,44 +98,24 @@ pub(super) fn frame_value(frame: &Frame) -> Option<FrameValue> {
     })
 }
 
-/// The frame at `origin` with x axis `x` and z axis `z`.
-pub(super) fn frame_of(origin: V3, x: V3, z: V3) -> Option<FrameValue> {
-    Some(FrameValue {
-        origin: point3(origin)?,
-        x_axis: unit3(x)?,
-        y_axis: unit3(cross(z, x))?,
-        z_axis: unit3(z)?,
-    })
-}
-
-/// Whether `frame` is the model frame.
-pub(super) fn is_identity(frame: &FrameValue) -> bool {
-    let origin = frame.origin.get();
-    let [x, y, z] = [frame.x_axis, frame.y_axis, frame.z_axis].map(Vector3::from);
-    [origin.x, origin.y, origin.z] == [0.0; 3]
-        && x == Vector3::new(1.0, 0.0, 0.0)
-        && y == Vector3::new(0.0, 1.0, 0.0)
-        && z == Vector3::new(0.0, 0.0, 1.0)
-}
-
 pub(super) fn frame(value: FrameValue) -> Construction<kinds::Frame> {
     Construction {
         resolved: Some(value),
-        ..empty()
+        ..Construction::default()
     }
 }
 
 pub(super) fn point(position: V3) -> Option<Construction<kinds::Point>> {
     Some(Construction {
         resolved: Some(point3(position)?),
-        ..empty()
+        ..Construction::default()
     })
 }
 
 pub(super) fn direction(value: V3) -> Option<Construction<kinds::Direction>> {
     Some(Construction {
         resolved: Some(unit3(value)?),
-        ..empty()
+        ..Construction::default()
     })
 }
 
@@ -161,7 +125,7 @@ pub(super) fn axis(origin: V3, direction: V3) -> Option<Construction<kinds::Axis
             origin: point3(origin)?,
             direction: unit3(direction)?,
         }),
-        ..empty()
+        ..Construction::default()
     })
 }
 
@@ -176,49 +140,18 @@ pub(super) fn plane_value(plane: &Frame) -> Option<PlaneValue> {
 pub(super) fn plane(value: &Frame) -> Option<Construction<kinds::Plane>> {
     Some(Construction {
         resolved: Some(plane_value(value)?),
-        ..empty()
+        ..Construction::default()
     })
-}
-
-/// A construction input that coincides with the picks of `reference`.
-pub(super) fn coincident(
-    reference: Selection<cadmpeg_ir::design::selection::Ordered>,
-) -> ConstructionInput {
-    ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        }),
-        reference: Some(InputReference::Picks(reference)),
-        value: None,
-        reversed: None,
-    }
-}
-
-pub(super) fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
 }
 
 /// A selection of `picks` at the state entering the feature; `None` for a
 /// list that names one target twice.
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<O>> {
-    Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).ok()?),
-        native: None,
-    })
+    Selection::named(Anchor::Input, picks).ok()
 }
 
 pub(super) fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Option<Selection<O>> {
-    selection(targets.into_iter().map(picked).collect())
+    selection(targets.into_iter().map(Picked::new).collect())
 }
 
 /// A selection the decoder does not resolve, kept as the source's own text.
@@ -295,14 +228,14 @@ fn body_targets(record: &Value, bodies: &std::collections::BTreeMap<String, u64>
         let Some(id) = bodies.get(name) else {
             return Targets::unread(Anchor::Input);
         };
-        picks.push(picked(PickTarget::FeatureResult(feature_id(
+        picks.push(Picked::new(PickTarget::FeatureResult(feature_id(
             &id.to_string(),
         ))));
     }
     selection(picks).map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
 }
 
-/// The scalar as a native option; a blank text has none.
+/// The scalar as a native option.
 pub(super) fn option(value: &Value) -> Option<NativeOption> {
     Some(match value {
         Value::Bool(value) => NativeOption::Bool(Dimension::Literal(*value)),
@@ -310,7 +243,7 @@ pub(super) fn option(value: &Value) -> Option<NativeOption> {
             Some(integer) => NativeOption::Integer(Dimension::Literal(integer)),
             None => NativeOption::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?)),
         },
-        Value::String(value) => NativeOption::Text(Dimension::Literal(text(value)?)),
+        Value::String(value) => NativeOption::text(value.as_str()),
         Value::Null | Value::Array(_) | Value::Object(_) => return None,
     })
 }
@@ -318,32 +251,37 @@ pub(super) fn option(value: &Value) -> Option<NativeOption> {
 /// The longest list or record that a native operation keeps as text.
 const NATIVE_TEXT_LIMIT: usize = 1024;
 
-/// The fields of `record` not in `skip`, as native options. A list or a
-/// record is kept as its text when it is short.
-pub(super) fn options(record: &Value, skip: &[&str]) -> NativeOptions {
-    let mut options = NativeOptions::new();
-    let Some(object) = record.as_object() else {
-        return options;
-    };
-    for (key, value) in object {
-        if skip.contains(&key.as_str()) {
+/// The fields of one record as native options, and the names of the fields
+/// that no option states.
+#[derive(Default)]
+pub(super) struct Stated {
+    pub(super) options: NativeOptions,
+    pub(super) omitted: Vec<String>,
+}
+
+/// The fields of `record` not in `skip`. A list or a record is kept as its
+/// text when it is short. A null states nothing.
+pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
+    let mut stated = Stated::default();
+    for (key, value) in record.as_object().into_iter().flatten() {
+        if skip.contains(&key.as_str()) || value.is_null() {
             continue;
         }
-        let value = match value {
+        let option = match value {
             Value::Array(_) | Value::Object(_) => {
                 let source = value.to_string();
-                if source.len() > NATIVE_TEXT_LIMIT {
-                    continue;
-                }
-                option(&Value::String(source))
+                (source.len() <= NATIVE_TEXT_LIMIT).then(|| NativeOption::text(source))
             }
             _ => option(value),
         };
-        if let (Some(name), Some(value)) = (codec_name(key), value) {
-            options.insert(name, value);
+        match codec_name(key).zip(option) {
+            Some((name, option)) => {
+                stated.options.insert(name, option);
+            }
+            None => stated.omitted.push(key.clone()),
         }
     }
-    options
+    stated
 }
 
 #[cfg(test)]

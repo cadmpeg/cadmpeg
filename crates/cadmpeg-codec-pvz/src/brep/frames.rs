@@ -8,6 +8,7 @@
 //! through `M` exactly, because every pcurve type is closed under affine
 //! maps. The surface-type sections below derive `M` from §8.4 to §8.8.
 
+use cadmpeg_ir::math::array::cross;
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::geometry::analytic::{
@@ -21,7 +22,7 @@ use cadmpeg_ir::geometry::pcurve::{HarmonicPcurve, LinePcurve, PcurveGeometry, P
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::eval::{cross, dot, norm, scale, sub};
+use super::eval::{dot, norm, scale, sub};
 use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry, Vec2, Vec3};
 
 /// Neutral length unit per metre (§8.21).
@@ -440,17 +441,14 @@ pub(crate) fn edge_curve(curve: &CurveGeometry<3>) -> Result<CurveChart, Carrier
                 "ellipse X and Y are not perpendicular",
             )?;
             let normal = unit(cross(conic.x, conic.y))?;
-            let (major, minor, shift) = if norm(conic.x) >= norm(conic.y) {
-                (conic.x, conic.y, 0.0)
-            } else {
-                (conic.y, conic.x, -PI / 2.0)
-            };
-            let ellipse = EllipseCurve::try_new(
+            let (ellipse, shift) = EllipseCurve::try_from_semiaxes(
                 point3(conic.center),
                 vector3(normal),
-                vector3(unit_across(major, normal)?),
-                norm(major) * MILLIMETRES_PER_METRE,
-                norm(minor) * MILLIMETRES_PER_METRE,
+                vector3(unit_across(conic.x, normal)?),
+                [
+                    norm(conic.x) * MILLIMETRES_PER_METRE,
+                    norm(conic.y) * MILLIMETRES_PER_METRE,
+                ],
             )
             .map_err(CarrierRefusal::Admission)?;
             Ok(chart(SolvedCurveGeometry::Ellipse(ellipse), [1.0, shift]))

@@ -13,8 +13,8 @@
 //! convention the decoder converted on a record it read, and leaves the
 //! record measured. A vertex is left as stored where a
 //! missing position lies more than twice as far from it as the carrier
-//! itself does, or where that carrier distance cannot be measured: there a
-//! range is off, not the vertex.
+//! itself does, or where that carrier distance can be neither measured nor
+//! bounded: there a range is off, not the vertex.
 //!
 //! The pass measures each geometry again, at the tolerances it has widened,
 //! until a measure widens no tolerance: a widened vertex raises the allowance
@@ -43,9 +43,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimit, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
-use crate::annotations::{AnnotationBuilder, AnnotationKey, Annotations, FieldName};
+use crate::annotations::{
+    AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
+};
 use crate::codec::loss::DecodeLossCode;
 use crate::document::Topology;
 use crate::eval::admission::ModelEvaluationPass;
@@ -79,6 +82,9 @@ const CARRIER_REFINEMENTS: usize = 48;
 
 /// The work one NURBS surface projection may spend.
 const SURFACE_PROJECTION_WORK: usize = 1_000_000;
+
+/// The work that bounding a NURBS surface's distance from below may spend.
+const SURFACE_CLEARANCE_WORK: usize = 100_000;
 
 /// Widens the tolerance of each vertex of the current geometry of `ir`, and
 /// of each resolved state of its evaluations and process states, that a
@@ -179,13 +185,7 @@ fn widen_on(
     };
     let mut written = Vec::new();
     for delta in deltas {
-        let Some((key, inserted)) = write_into_delta(ir, &delta.holder, delta.vertex) else {
-            continue;
-        };
-        if inserted {
-            annotations.copy_annotations(&delta.source, key.clone());
-        }
-        written.push((key, delta.increase));
+        write_into_delta(ir, annotations, delta, &mut written);
     }
     let linear = ir.tolerances.linear;
     let mut largest = 0.0_f64;
@@ -286,11 +286,16 @@ fn unresolved(ir: &CadIr, measured: impl Fn(&str) -> bool) -> Vec<String> {
     unresolved
 }
 
-/// A vertex tolerance widened in the resolved state of an evaluation or a
+/// The vertex tolerances widened in the resolved state of an evaluation or a
 /// process state, which that state's delta states.
 struct DeltaWidening {
     /// The id of the evaluation or process state.
     holder: String,
+    vertices: Vec<WidenedVertex>,
+}
+
+/// A vertex tolerance widened in a resolved state.
+struct WidenedVertex {
     /// The vertex as the resolved state holds it, with its widened tolerance.
     vertex: Vertex,
     /// The annotation key of the resolved state's record of the vertex.
@@ -307,7 +312,7 @@ struct StateWidening<'w> {
     measured: Measured,
     /// For each vertex, each evaluation or process state that widens it,
     /// with the tolerance it states there.
-    by_state: HashMap<String, Vec<(String, PositiveLength)>>,
+    by_state: HashMap<String, HashMap<String, PositiveLength>>,
     /// The evaluations and process states whose resolved state the pass
     /// measured until a measure widened nothing.
     measured_states: HashSet<String>,
@@ -475,9 +480,7 @@ impl<'w> StateWidening<'w> {
                         continue;
                     };
                     for &at in &job.bases {
-                        if let Some((_, tolerance)) =
-                            raised.iter().find(|(base, _)| base == &pending[at])
-                        {
+                        if let Some(tolerance) = raised.get(&pending[at]) {
                             stale |= vertex.tolerance != Some(*tolerance);
                             vertex.tolerance = Some(*tolerance);
                             break;
@@ -527,7 +530,7 @@ impl<'w> StateWidening<'w> {
         }
         if let Some(widened) = self.by_state.get(id) {
             for base in state.bases() {
-                if let Some((_, tolerance)) = widened.iter().find(|(holder, _)| holder == base) {
+                if let Some(tolerance) = widened.get(base) {
                     return Some(*tolerance);
                 }
                 if source == Some(base) {
@@ -592,6 +595,7 @@ impl<'w> StateWidening<'w> {
         } else {
             self.unsettled.insert(holder.to_owned());
         }
+        let mut vertices = Vec::new();
         for vertex in geometry.vertices {
             let Some(tolerance) = settled
                 .widened
@@ -605,15 +609,21 @@ impl<'w> StateWidening<'w> {
             self.by_state
                 .entry(vertex.id.as_str().to_owned())
                 .or_default()
-                .push((holder.to_owned(), tolerance));
-            self.widened.push(DeltaWidening {
-                holder: holder.to_owned(),
+                .entry(holder.to_owned())
+                .or_insert(tolerance);
+            vertices.push(WidenedVertex {
                 source: key(vertex.id.as_str()),
                 vertex: Vertex {
                     tolerance: Some(tolerance),
                     ..vertex
                 },
                 increase: tolerance.get() - before,
+            });
+        }
+        if !vertices.is_empty() {
+            self.widened.push(DeltaWidening {
+                holder: holder.to_owned(),
+                vertices,
             });
         }
     }
@@ -658,6 +668,7 @@ impl<'w> StateWidening<'w> {
             return Ok(Some((Topology::default(), settled)));
         }
         let mut geometry = Topology::default();
+        let mut distances = CarrierDistances::default();
         let mut measure_at = |vertices: &BTreeSet<&'a str>,
                               widened: &BTreeMap<String, f64>|
          -> Result<Option<BTreeMap<String, f64>>, ResourceLimit> {
@@ -666,14 +677,7 @@ impl<'w> StateWidening<'w> {
             };
             let alone = self.alone(ir, state, topology);
             let index = ModelIndex::new_model_only(&alone);
-            let mut measured = measure(
-                ctx,
-                &index,
-                widened,
-                read,
-                &mut CarrierDistances::default(),
-                workers,
-            )?;
+            let mut measured = measure(ctx, &index, widened, read, &mut distances, workers)?;
             measured.retain(|vertex, _| vertices.contains(vertex.as_str()));
             geometry = alone.geometry;
             Ok(Some(measured))
@@ -780,42 +784,68 @@ fn settle_whole(
     settle(ir.geometry.vertices.len(), run(&BTreeMap::new())?, run)
 }
 
-/// States `vertex` in the delta of the evaluation or process state `holder`:
-/// replaces the delta's record of its id, or adds it in id order. Returns the
-/// vertex's annotation key in that delta and whether the delta gained the
-/// record; `None` where no evaluation or process state of that id has
+/// States the widened vertices of `widening` in the delta of its evaluation or
+/// process state: each replaces the delta's record of its id, or joins the
+/// delta in id order with the annotations of the resolved state's record. Adds
+/// each vertex's annotation key in that delta, with its increase, to
+/// `written`. Does nothing where no evaluation or process state of that id has
 /// content.
-fn write_into_delta(ir: &mut CadIr, holder: &str, vertex: Vertex) -> Option<(AnnotationKey, bool)> {
-    let (key, delta) = if let Ok(at) = ir
-        .design
-        .evaluations
-        .binary_search_by(|evaluation| evaluation.id.as_str().cmp(holder))
+fn write_into_delta(
+    ir: &mut CadIr,
+    annotations: &mut Annotations,
+    widening: DeltaWidening,
+    written: &mut Vec<(AnnotationKey, f64)>,
+) {
+    let DeltaWidening { holder, vertices } = widening;
+    let evaluations = &mut ir.design.evaluations;
+    let states = &mut ir.process.states;
+    if let Ok(at) =
+        evaluations.binary_search_by(|evaluation| evaluation.id.as_str().cmp(holder.as_str()))
     {
-        let evaluation = &mut ir.design.evaluations[at];
-        let key = AnnotationKey::in_delta(&evaluation.id, &vertex.id);
-        (key, &mut evaluation.content.as_mut()?.delta)
-    } else {
-        let states = &mut ir.process.states;
-        let at = states
-            .binary_search_by(|state| state.id.as_str().cmp(holder))
-            .ok()?;
+        let evaluation = &mut evaluations[at];
+        if let Some(content) = &mut evaluation.content {
+            let stated = &mut content.delta.records.vertices;
+            state_vertices(&evaluation.id, stated, annotations, vertices, written);
+        }
+    } else if let Ok(at) = states.binary_search_by(|state| state.id.as_str().cmp(holder.as_str())) {
         let state = &mut states[at];
-        let key = AnnotationKey::in_delta(&state.id, &vertex.id);
-        (key, &mut state.content.as_mut()?.delta)
-    };
-    let vertices = &mut delta.records.vertices;
-    let inserted =
-        match vertices.binary_search_by(|stated| stated.id.as_str().cmp(vertex.id.as_str())) {
-            Ok(at) => {
-                vertices[at] = vertex;
-                false
+        if let Some(content) = &mut state.content {
+            let stated = &mut content.delta.records.vertices;
+            state_vertices(&state.id, stated, annotations, vertices, written);
+        }
+    }
+}
+
+/// States `vertices` among the vertex records `stated`, in id order, of the
+/// delta of `holder`.
+fn state_vertices(
+    holder: &impl Qualifier,
+    stated: &mut Vec<Vertex>,
+    annotations: &mut Annotations,
+    vertices: Vec<WidenedVertex>,
+    written: &mut Vec<(AnnotationKey, f64)>,
+) {
+    let mut added = Vec::new();
+    for WidenedVertex {
+        vertex,
+        source,
+        increase,
+    } in vertices
+    {
+        let key = AnnotationKey::in_delta(holder, &vertex.id);
+        match stated.binary_search_by(|stated| stated.id.as_str().cmp(vertex.id.as_str())) {
+            Ok(at) => stated[at] = vertex,
+            Err(_) => {
+                annotations.copy_annotations(&source, key.clone());
+                added.push(vertex);
             }
-            Err(at) => {
-                vertices.insert(at, vertex);
-                true
-            }
-        };
-    Some((key, inserted))
+        }
+        written.push((key, increase));
+    }
+    if !added.is_empty() {
+        stated.append(&mut added);
+        stated.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    }
 }
 
 /// The annotated field of a vertex's tolerance.
@@ -840,7 +870,7 @@ const CONVERTED: [&str; 7] = [
 /// Whether the annotations mark the record computed rather than read: the
 /// record is not byte-exact, or a field other than its `tolerance` is not,
 /// other than a [`CONVERTED`] field that is derived.
-fn note_is_computed(note: &crate::annotations::ExactnessNote) -> bool {
+fn note_is_computed(note: &ExactnessNote) -> bool {
     note.entity() != Exactness::ByteExact
         || note
             .fields()
@@ -852,88 +882,68 @@ fn note_is_computed(note: &crate::annotations::ExactnessNote) -> bool {
             })
 }
 
-fn build_computed_keys(
-    annotations: &Annotations,
+fn build_computed_keys<'a>(
+    annotations: &'a Annotations,
     workers: usize,
-) -> HashSet<&str, FastBuildHasher> {
+) -> HashSet<&'a str, FastBuildHasher> {
+    let computed = |(key, note): (&'a AnnotationKey, &ExactnessNote)| {
+        note_is_computed(note).then_some(key.as_str())
+    };
     let exactness = annotations.exactness();
-    if exactness.is_empty() {
-        return HashSet::with_hasher(FastBuildHasher::default());
+    if workers <= 1 || exactness.len() < 1024 {
+        return exactness.iter().filter_map(computed).collect();
     }
-    if workers > 1 && exactness.len() >= 1024 {
-        let entries: Vec<(&str, &crate::annotations::ExactnessNote)> =
-            exactness.iter().map(|(k, v)| (k.as_str(), v)).collect();
-        let chunks: Vec<&[(&str, &crate::annotations::ExactnessNote)]> = entries
-            .chunks(entries.len().div_ceil(workers).max(256))
-            .collect();
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let collected = std::sync::Mutex::new(Vec::new());
-        let worker = || {
-            let mut local = Vec::new();
-            loop {
-                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(chunk) = chunks.get(idx) else {
-                    break;
-                };
-                for &(key, note) in *chunk {
-                    if note_is_computed(note) {
-                        local.push(key);
-                    }
-                }
-            }
-            if !local.is_empty() {
-                collected
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(local);
-            }
-        };
-        let helpers = workers.min(chunks.len()) - 1;
-        cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-        let parts = collected
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let total: usize = parts.iter().map(Vec::len).sum();
-        let mut set = HashSet::with_capacity_and_hasher(total, FastBuildHasher::default());
-        for part in parts {
-            set.extend(part);
-        }
-        return set;
-    }
-    let mut set = HashSet::with_hasher(FastBuildHasher::default());
-    for (key, note) in exactness {
-        if note_is_computed(note) {
-            set.insert(key.as_str());
-        }
-    }
-    set
+    let entries: Vec<_> = exactness.iter().collect();
+    let chunks: Vec<_> = entries
+        .chunks(entries.len().div_ceil(workers).max(256))
+        .collect();
+    let parts: Vec<Vec<&str>> = Schedule::at_once(workers).map(chunks.len(), |at| {
+        chunks[at].iter().copied().filter_map(computed).collect()
+    });
+    let mut keys = HashSet::with_capacity_and_hasher(
+        parts.iter().map(Vec::len).sum(),
+        FastBuildHasher::default(),
+    );
+    keys.extend(parts.into_iter().flatten());
+    keys
 }
 
-/// The distance of each vertex from each carrier it was measured from, by
-/// vertex id and the carrier's address. A pass raises the tolerances of one
-/// document between its measures and moves no vertex and no carrier, so a
-/// distance holds for each measure of the document.
+/// The distance of each vertex from each carrier it was measured from, by the
+/// ids of both. A pass raises the tolerances of one geometry between its
+/// measures and moves no vertex and no carrier, so a distance holds for each
+/// measure of the geometry.
 #[derive(Default)]
-struct CarrierDistances(HashMap<String, Vec<(CarrierAddress, Option<f64>)>>);
+struct CarrierDistances(HashMap<String, Vec<(CarrierId, Option<f64>)>>);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CarrierAddress {
-    Curve(usize),
-    Surface(usize),
+#[derive(Clone, PartialEq, Eq)]
+enum CarrierId {
+    Curve(String),
+    Surface(String),
 }
 
-impl From<ComparedCarrier<'_>> for CarrierAddress {
+impl CarrierId {
+    fn names(&self, carrier: ComparedCarrier<'_>) -> bool {
+        match (self, carrier) {
+            (Self::Curve(id), ComparedCarrier::Curve(curve)) => id == curve.id.as_str(),
+            (Self::Surface(id), ComparedCarrier::Surface(surface, _)) => id == surface,
+            _ => false,
+        }
+    }
+}
+
+impl From<ComparedCarrier<'_>> for CarrierId {
     fn from(carrier: ComparedCarrier<'_>) -> Self {
         match carrier {
-            ComparedCarrier::Curve(curve) => Self::Curve(std::ptr::from_ref(curve).addr()),
-            ComparedCarrier::Surface(surface) => Self::Surface(std::ptr::from_ref(surface).addr()),
+            ComparedCarrier::Curve(curve) => Self::Curve(curve.id.as_str().to_owned()),
+            ComparedCarrier::Surface(surface, _) => Self::Surface(surface.to_owned()),
         }
     }
 }
 
 /// The tolerance each vertex of `ir`'s geometry states after one measure,
 /// for the vertices it widens, measuring only between the records `read`
-/// admits. `distances` holds the distances of earlier measures of `ir`.
+/// admits. `distances` holds the distances of earlier measures of the
+/// geometry.
 fn measure<'ir>(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'ir>,
@@ -1027,24 +1037,26 @@ fn measure<'ir>(
                 let mut known = cached.clone();
                 let mut near = true;
                 for &(distance, carrier) in missed {
-                    let address = CarrierAddress::from(carrier);
-                    let carrier = match known.iter().find(|(seen, _)| *seen == address) {
+                    let measured = match known.iter().find(|(seen, _)| seen.names(carrier)) {
                         Some(&(_, measure)) => measure,
                         None => {
                             let measure = match carrier {
                                 ComparedCarrier::Curve(curve) => {
                                     curve_distance(ctx, curve, position)?
                                 }
-                                ComparedCarrier::Surface(surface) => {
+                                ComparedCarrier::Surface(_, surface) => {
                                     surface_distance(ctx, surface, position)?
                                 }
                             };
-                            known.push((address, measure));
+                            known.push((carrier.into(), measure));
                             measure
                         }
                     };
-                    if carrier.is_none_or(|carrier| distance > CARRIER_DISTANCE_FACTOR * carrier) {
-                        near = false;
+                    near = match measured {
+                        Some(measured) => distance <= CARRIER_DISTANCE_FACTOR * measured,
+                        None => clears(carrier, position, distance / CARRIER_DISTANCE_FACTOR),
+                    };
+                    if !near {
                         break;
                     }
                 }
@@ -1071,55 +1083,25 @@ fn build_vertex_positions<'ir>(
     workers: usize,
 ) -> HashMap<&'ir str, Point3, FastBuildHasher> {
     let vertices = &ir.geometry.vertices;
-    if workers > 1 && !cfg!(target_arch = "wasm32") && vertices.len() >= 1024 {
-        let kept: Vec<&'ir str> = vertices
-            .iter()
-            .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
-            .map(|vertex| vertex.id.as_str())
-            .collect();
-        let chunks: Vec<&[&'ir str]> = kept.chunks(kept.len().div_ceil(workers).max(256)).collect();
-        if chunks.len() > 1 {
-            let results: Vec<std::sync::Mutex<Vec<(&'ir str, Point3)>>> = (0..chunks.len())
-                .map(|_| std::sync::Mutex::new(Vec::new()))
-                .collect();
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let run = || loop {
-                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(chunk) = chunks.get(idx) else {
-                    break;
-                };
-                let local: Vec<(&'ir str, Point3)> = chunk
-                    .iter()
-                    .filter_map(|&id| {
-                        let (position, _) = index.vertex_position(id)?;
-                        Some((id, *position))
-                    })
-                    .collect();
-                *results[idx]
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = local;
-            };
-            let helpers = workers.min(chunks.len()) - 1;
-            cadmpeg_core::parallelism::join_pool(helpers, &run, run);
-            let mut map = HashMap::with_capacity_and_hasher(kept.len(), FastBuildHasher::default());
-            for part in results {
-                map.extend(
-                    part.into_inner()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner),
-                );
-            }
-            return map;
-        }
-    }
+    let kept = vertices
+        .iter()
+        .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
+        .map(|vertex| vertex.id.as_str());
+    let position = |id: &'ir str| {
+        let (position, _) = index.vertex_position(id)?;
+        Some((id, *position))
+    };
     let mut map = HashMap::with_capacity_and_hasher(vertices.len(), FastBuildHasher::default());
+    if workers <= 1 || vertices.len() < 1024 {
+        map.extend(kept.filter_map(position));
+        return map;
+    }
+    let kept: Vec<&'ir str> = kept.collect();
+    let chunk = kept.len().div_ceil(workers).max(256);
     map.extend(
-        vertices
-            .iter()
-            .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
-            .filter_map(|vertex| {
-                let (position, _) = index.vertex_position(vertex.id.as_str())?;
-                Some((vertex.id.as_str(), *position))
-            }),
+        Schedule::at_once(workers)
+            .map_chunks(&kept, chunk, |id| position(id))
+            .flatten(),
     );
     map
 }
@@ -1135,18 +1117,16 @@ fn surface_distance(
     let Some(solved) = surface.solved() else {
         return Ok(None);
     };
-    let parameters = match solved {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            crate::eval::nurbs_surface_closest_parameter_with_budget(
-                ctx,
-                nurbs,
-                point,
-                None,
-                &WorkBudget::new(SURFACE_PROJECTION_WORK),
-            )?
-        }
-        _ => crate::eval::analytic_surface_parameters_solved(solved, point),
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = solved else {
+        return Ok(solved.signed_distance(point).map(f64::abs));
     };
+    let parameters = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        ctx,
+        nurbs,
+        point,
+        None,
+        &WorkBudget::new(SURFACE_PROJECTION_WORK),
+    )?;
     let Some(parameters) = parameters else {
         return Ok(None);
     };
@@ -1159,6 +1139,23 @@ fn surface_distance(
     ))?
     .map(|at| Point3::distance(at.get(), point))
     .filter(|distance| distance.is_finite()))
+}
+
+/// Whether a carrier whose distance from `point` was not measured is known to
+/// lie at least `radius` from it. Only a NURBS surface is bounded.
+fn clears(carrier: ComparedCarrier<'_>, point: Point3, radius: f64) -> bool {
+    let ComparedCarrier::Surface(_, surface) = carrier else {
+        return false;
+    };
+    let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.solved() else {
+        return false;
+    };
+    crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
+        nurbs,
+        point,
+        radius,
+        &WorkBudget::new(SURFACE_CLEARANCE_WORK),
+    ) == Some(true)
 }
 
 /// The distance of `point` from `curve` over the curve's own domain, or

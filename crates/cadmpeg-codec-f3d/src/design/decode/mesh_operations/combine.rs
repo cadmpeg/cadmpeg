@@ -1,18 +1,12 @@
-use super::{MeshOperationFraming, MeshOperationRecords};
-use crate::bytes::take_reference;
+use super::{
+    read_reference_slot, MeshOperationFraming, MeshOperationRecords, MeshReference, ScopeCursor,
+};
 use crate::layout::mesh_operation_scope_prefix as prefix;
+use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 pub(crate) const SOURCE_KIND: &str = "MeshCombine";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CombineReference<'a> {
-    Null,
-    Local(u32),
-    TypedLocal { target: u32, inline_type: &'a str },
-    Other(&'a [u8]),
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct MeshCombineScope<'a> {
@@ -24,54 +18,51 @@ pub(crate) struct MeshCombineScope<'a> {
     pub(crate) extra_word: Option<u32>,
     pub(crate) raw_byte: Option<u8>,
     pub(crate) tool_count: Option<u32>,
-    pub(crate) tools: Vec<CombineReference<'a>>,
-    pub(crate) output_geometry: Option<CombineReference<'a>>,
-    pub(crate) input_geometry: Option<CombineReference<'a>>,
+    pub(crate) tools: Vec<MeshReference<'a>>,
+    pub(crate) output_geometry: Option<MeshReference<'a>>,
+    pub(crate) input_geometry: Option<MeshReference<'a>>,
     pub(crate) tail_word: Option<u32>,
-    pub(crate) target: Option<CombineReference<'a>>,
+    pub(crate) target: Option<MeshReference<'a>>,
     pub(crate) framing: Option<MeshOperationFraming>,
 }
 
-struct Cursor<'a>(View<'a>);
-
-impl<'a> Cursor<'a> {
-    fn word(&mut self, field: &'static str) -> Result<u32, MeshOperationFraming> {
-        self.0.u32_le().ok_or(MeshOperationFraming(field))
+impl MeshCombineScope<'_> {
+    /// The target group, then the tool groups in source order, and the
+    /// operation of a scope whose fields all parse.
+    pub(crate) fn operation(&self) -> Option<(Vec<Option<u32>>, DesignMeshOperation)> {
+        if self.framing.is_some() || self.prefix.iter().any(|byte| *byte != 0) {
+            return None;
+        }
+        let target = self.target?.local()?;
+        let groups = std::iter::once(Some(target))
+            .chain(self.tools.iter().map(|tool| tool.local()))
+            .collect();
+        let operation = DesignMeshOperation {
+            prefix_word: self.prefix_word,
+            input_geometry: self.input_geometry?.local(),
+            output_geometry: self.output_geometry?.local(),
+            settings: DesignMeshSettings::Combine {
+                operation: self.control?,
+                algorithm: self.extra_word,
+                keep_tools: self.raw_byte?,
+            },
+            deviations: self
+                .tail_word
+                .filter(|word| *word != 0)
+                .map(|word| ("combine-tail-word".to_owned(), word))
+                .into_iter()
+                .collect(),
+        };
+        Some((groups, operation))
     }
+}
 
-    fn byte(&mut self, field: &'static str) -> Result<u8, MeshOperationFraming> {
-        self.0.u8().ok_or(MeshOperationFraming(field))
-    }
-
+impl<'a> ScopeCursor<'a> {
     fn reference(
         &mut self,
         field: &'static str,
-    ) -> Result<CombineReference<'a>, MeshOperationFraming> {
-        let start = self.0.position() - self.0.start();
-        let mut end = start;
-        let reference =
-            take_reference(self.0.window(), &mut end).ok_or(MeshOperationFraming(field))?;
-        let at = self
-            .0
-            .start()
-            .checked_add(end)
-            .ok_or(MeshOperationFraming(field))?;
-        self.0.seek(at).ok_or(MeshOperationFraming(field))?;
-        if end == start + 1 {
-            return Ok(CombineReference::Null);
-        }
-        if let Some((target, inline_type)) = reference.into_local() {
-            if let Some(target) = u32::try_from(target).ok().filter(|target| *target != 0) {
-                return Ok(match inline_type {
-                    Some(inline_type) => CombineReference::TypedLocal {
-                        target,
-                        inline_type,
-                    },
-                    None => CombineReference::Local(target),
-                });
-            }
-        }
-        Ok(CombineReference::Other(&self.0.window()[start..end]))
+    ) -> Result<MeshReference<'a>, MeshOperationFraming> {
+        read_reference_slot(&mut self.0, field)
     }
 }
 
@@ -121,7 +112,7 @@ pub(crate) fn read_scope<'a>(
         target: None,
         framing: None,
     };
-    let mut cursor = Cursor(frame);
+    let mut cursor = ScopeCursor(frame);
     let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
         let result = (|| -> Result<(), MeshOperationFraming> {
             let at = frame
@@ -153,7 +144,7 @@ pub(crate) fn read_scope<'a>(
         let declared = parsed.tool_count.unwrap_or(0);
         let complete = bounded_len(u64::from(declared), 1, cursor.0.remaining());
         let count = complete.unwrap_or(cursor.0.remaining());
-        parsed.tools = ctx.alloc_filled(count, CombineReference::Null, "F3D mesh combine tools")?;
+        parsed.tools = ctx.alloc_filled(count, MeshReference::Null, "F3D mesh combine tools")?;
         for ordinal in 0..count {
             match cursor.reference("combine tool reference") {
                 Ok(reference) => parsed.tools[ordinal] = reference,

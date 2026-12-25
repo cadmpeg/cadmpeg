@@ -17,25 +17,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::layout::pm_dc_work_point_fields as work_point;
 use crate::pmdc::{
-    content_header, inventor_id, reference_list, state_content_header, type_id_string, u32_list,
-    Cursor, PmDcContentHeader, PmDcReferenceList, PmDcU32List,
+    content_header, entity_values, inventor_id, reference_list, state_content_header,
+    type_id_string, u32_list, PmDcContentHeader, PmDcReferenceList, PmDcU32List,
 };
+use crate::reader::Cursor;
 use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 use crate::sketch::read::{ReadEntity, ReadSketch};
 use crate::{
     design::{DesignInventory, ReadParameter},
     sketch::SketchInventory,
 };
-use operation::operands::{ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleHead, PlateSide};
+use operation::operands::{ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleHead};
 use operation::{Operation, PlaneSource, PlaneTarget, Termination};
 use result::FeatureResult;
-use sheet_metal::refusal::PlateError;
+use sheet_metal::refusal::{require, PlateError, PlateRefusal, Refuse as _};
 
 pub(crate) mod base;
 mod bend_part;
 pub(crate) mod body_selection;
+pub(crate) mod boundary_patch;
 pub(crate) mod chamfer;
 pub(crate) mod circpat;
 pub(crate) mod coil;
@@ -56,6 +58,7 @@ pub(crate) mod loft_sweep;
 pub(crate) mod maps;
 pub(crate) mod mirror;
 pub(crate) mod motion;
+pub(crate) mod naming_attribute;
 pub(crate) mod node;
 pub(crate) mod operation;
 pub(crate) mod pattern;
@@ -159,6 +162,12 @@ pub(crate) const MIRROR_FEATURE_TYPE: [u8; 16] = [
 ];
 pub(crate) const CIRCULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
     0x31, 0x71, 0x97, 0x06, 0xd2, 0x11, 0x32, 0x32, 0x60, 0x00, 0x2c, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
+];
+/// The record types of the pattern features.
+pub(crate) const PATTERN_FEATURE_TYPES: [[u8; 16]; 3] = [
+    RECTANGULAR_PATTERN_FEATURE_TYPE,
+    MIRROR_FEATURE_TYPE,
+    CIRCULAR_PATTERN_FEATURE_TYPE,
 ];
 /// Mode enumeration of a circular pattern, which its tail names.
 const CIRCULAR_PATTERN_MODE_TYPE: [u8; 16] = [
@@ -310,6 +319,45 @@ pub(crate) struct PmDcFeaturePropertyPayload {
     pub(crate) kind: PmDcFeaturePropertyKind,
 }
 
+impl PmDcFeatureProperty {
+    /// The code of a part-operation enumeration.
+    pub(crate) fn part_operation(&self) -> Option<u16> {
+        match self.kind {
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::PartOperation,
+                type_value: 5,
+                value,
+            } => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The members of a reference list of one family.
+    pub(crate) fn listed(
+        &self,
+        family: PmDcFeatureReferenceFamily,
+    ) -> Option<&crate::pmdc::PmDcReferenceList> {
+        match &self.kind {
+            PmDcFeaturePropertyKind::References {
+                family: stored,
+                items,
+            } if *stored == family => Some(items),
+            _ => None,
+        }
+    }
+
+    /// The one body that an object collection states.
+    pub(crate) fn sole_result(&self) -> Option<crate::pmdc::PmDcReference> {
+        match self
+            .listed(PmDcFeatureReferenceFamily::ObjectCollection)?
+            .references()
+        {
+            [body] if body.index() != 0 => Some(*body),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "form", rename_all = "snake_case")]
 pub(crate) enum PmDcFeaturePropertyKind {
@@ -388,6 +436,20 @@ pub(crate) enum PmDcFeaturePropertyKind {
         transform: crate::pmdc::PmDcReference,
         point: crate::pmdc::PmDcReference,
         value: crate::pmdc::PmDcReference,
+    },
+    VariableFilletSet {
+        edges: crate::pmdc::PmDcReference,
+        stations: crate::pmdc::PmDcReference,
+        control: crate::pmdc::PmDcReference,
+    },
+    FilletStation {
+        point: crate::pmdc::PmDcReference,
+        radius: crate::pmdc::PmDcReference,
+        edge: crate::pmdc::PmDcReference,
+    },
+    FilletStations {
+        items: crate::pmdc::PmDcReferenceList,
+        extra: crate::pmdc::PmDcReferenceList,
     },
     FilletEdgeSet {
         edges: crate::pmdc::PmDcReference,
@@ -519,6 +581,7 @@ pub(crate) enum PmDcFeatureReferenceFamily {
     FeatureDimensions,
     ObjectCollection,
     FilletEdgeSets,
+    VariableFilletSets,
     EdgeCollection,
     FaceCollection,
     LoftSections,
@@ -769,9 +832,11 @@ pub(crate) struct PmDcFeatureTerminatorPayload {
 pub(crate) fn inventory(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
+    history: &history_states::History<'_>,
 ) -> Result<FeatureInventory, CodecError> {
+    let mut issues = Vec::new();
     let mut inventory = FeatureInventory {
-        edge_inputs: edge_selection::inventory(ctx, document)?,
+        edge_inputs: edge_selection::inventory(ctx, document, &mut issues)?,
         record_types: HashMap::new(),
         features: Vec::new(),
         pattern_features: Vec::new(),
@@ -783,31 +848,17 @@ pub(crate) fn inventory(
         entity_style_links: Vec::new(),
         kernel_entity_links: Vec::new(),
         work_planes: Vec::new(),
-        issues: Vec::new(),
+        issues,
         ..Default::default()
     };
     for segment in &document.segments {
         if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::PmBRep) {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        // The record framing removes the class-offset words of `PmDc` and
-        // `PmBRep` records of the versions that store them. The records of
-        // the other segment kinds of those versions keep their stored bytes
-        // and are not read.
-        if !crate::pmdc::record_version_supported(version)
-            || (segment.kind != SegmentKind::PmDc
-                && segment.kind != SegmentKind::PmBRep
-                && crate::pmdc::class_offsets::stores_class_offsets(version))
-        {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         let record_types = inventory
@@ -855,7 +906,7 @@ pub(crate) fn inventory(
                         )
                     }),
                 sheet_metal::flange::TYPE | sheet_metal::flange::CONTOUR_TYPE => {
-                    sheet_metal::flange::parse(ctx, record.payload, version).and_then(|flange| {
+                    sheet_metal::flange::parse(record.payload, version).and_then(|flange| {
                         push_record(
                             ctx,
                             &mut inventory.sheet_metal_flanges,
@@ -1043,18 +1094,17 @@ pub(crate) fn inventory(
                     ),
             };
             if let Err(error) = parsed {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Feature {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Feature {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    segment_token: segment.pair.token.key().clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc feature issue",
+                    error,
+                )?;
             }
         }
         if has_circular_pattern {
@@ -1083,20 +1133,47 @@ pub(crate) fn inventory(
                     );
                 });
                 if let Err(error) = pairs {
-                    if matches!(error, CodecError::ResourceLimit(_)) {
-                        return Err(error);
-                    }
-                    ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                    inventory.issues.push(RecordIssue {
-                        family: RecordIssueFamily::Feature {
+                    RecordIssue::admit(
+                        ctx,
+                        &mut inventory.issues,
+                        RecordIssueFamily::Feature {
                             type_id: crate::record_identity::RecordTypeId::from_bytes(
                                 record.type_id,
                             ),
                         },
-                        segment_token: segment.pair.token.key().clone(),
-                        record_ordinal: record.ordinal,
-                        detail: crate::issue_detail(error)?,
-                    });
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc feature issue",
+                        error,
+                    )?;
+                }
+            }
+        }
+        if has_circular_pattern || has_rectangular_pattern {
+            for record in table
+                .records
+                .iter()
+                .filter(|record| record.type_id == pattern::COUNT_BINDING_TYPE)
+            {
+                if let Err(error) = inventory.pattern_operands.read_count_binding(
+                    ctx,
+                    segment.pair.token.as_str(),
+                    record.payload,
+                    version,
+                ) {
+                    RecordIssue::admit(
+                        ctx,
+                        &mut inventory.issues,
+                        RecordIssueFamily::Feature {
+                            type_id: crate::record_identity::RecordTypeId::from_bytes(
+                                record.type_id,
+                            ),
+                        },
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc feature issue",
+                        error,
+                    )?;
                 }
             }
         }
@@ -1118,30 +1195,6 @@ pub(crate) fn inventory(
             })
             .collect::<HashSet<_>>();
         for record in &table.records {
-            if record.type_id == pattern::COUNT_BINDING_TYPE {
-                if let Err(error) = inventory.pattern_operands.read_count_binding(
-                    ctx,
-                    segment.pair.token.as_str(),
-                    record.payload,
-                    version,
-                ) {
-                    if matches!(error, CodecError::ResourceLimit(_)) {
-                        return Err(error);
-                    }
-                    ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                    inventory.issues.push(RecordIssue {
-                        family: RecordIssueFamily::Feature {
-                            type_id: crate::record_identity::RecordTypeId::from_bytes(
-                                record.type_id,
-                            ),
-                        },
-                        segment_token: segment.pair.token.key().clone(),
-                        record_ordinal: record.ordinal,
-                        detail: crate::issue_detail(error)?,
-                    });
-                }
-                continue;
-            }
             if !operand_references.contains(&record.ordinal) || !pattern::is_operand(record.type_id)
             {
                 continue;
@@ -1154,18 +1207,17 @@ pub(crate) fn inventory(
                 record.payload,
                 version,
             ) {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Feature {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Feature {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    segment_token: segment.pair.token.key().clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc feature issue",
+                    error,
+                )?;
             }
         }
         for pattern in inventory.pattern_features.iter().filter(|pattern| {
@@ -1176,15 +1228,17 @@ pub(crate) fn inventory(
                 .pattern_operands
                 .validate_suppression(pattern, &inventory.properties)
             {
-                ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Feature {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Feature {
                         type_id: pattern.identity.type_id.clone(),
                     },
-                    segment_token: pattern.identity.segment_token.clone(),
-                    record_ordinal: pattern.identity.record_ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    &pattern.identity.segment_token,
+                    pattern.identity.record_ordinal,
+                    "admit Inventor PmDc feature issue",
+                    error,
+                )?;
             }
         }
     }
@@ -1196,8 +1250,8 @@ pub(crate) fn inventory(
         &mut inventory.issues,
     )?;
     mirror::admit_operands(ctx, document, &mut inventory)?;
-    sheet_metal::contour::read_attachments(ctx, document, &mut inventory)?;
-    sheet_metal::plate_inputs::read(ctx, document, &mut inventory)?;
+    sheet_metal::contour::read_attachments(ctx, document, history, &mut inventory)?;
+    sheet_metal::plate_inputs::read(ctx, document, history, &mut inventory)?;
     Ok(inventory)
 }
 
@@ -1343,9 +1397,24 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         PART_OPERATION_TYPE => Some(parse_part_operation),
         EXTENT_TYPE => Some(parse_extent),
         HOLE_TYPE => Some(parse_hole),
+        [0x50, 0xa8, 0x7a, 0xca, 0xd2, 0x11, 0x52, 0x2d, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
+            Some(fillet::variable::parse_sets)
+        }
+        [0xb2, 0xe9, 0x99, 0xb7, 0xd2, 0x11, 0x52, 0x2d, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
+            Some(fillet::variable::parse_set)
+        }
+        [0x12, 0x31, 0x6e, 0xba, 0xd2, 0x11, 0xde, 0x2c, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
+            Some(fillet::variable::parse_stations)
+        }
+        [0x2c, 0x9a, 0xb9, 0x91, 0xd2, 0x11, 0xde, 0x2c, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
+            Some(fillet::variable::parse_station)
+        }
         FILLET_TYPE => Some(parse_fillet),
         CHAMFER_TYPE => Some(parse_chamfer),
-        FILLET_EDGE_SELECTION_TYPE => Some(parse_fillet_edge_selection),
+        FILLET_EDGE_SELECTION_TYPE
+        | face_draft::CONSTRUCTION_TYPE
+        | face_draft::HOLD_TYPE
+        | face_draft::CONTROL_16_TYPE => Some(parse_wide_enumeration),
         AUXILIARY_ENUM_TYPE => Some(parse_auxiliary_enum),
         PLATE_SIDE_TYPE => Some(parse_plate_side),
         BOOLEAN_TYPE => Some(parse_boolean),
@@ -1393,6 +1462,21 @@ fn property(
     }
 }
 
+/// Decodes a feature property record: the content header, then the fields that
+/// `kind` reads, and nothing after them.
+fn parse_property(
+    source: View<'_>,
+    version: u8,
+    record: &str,
+    kind: impl FnOnce(&mut Cursor<'_>) -> Result<PmDcFeaturePropertyKind, CodecError>,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = content_header(&mut cursor, version)?;
+    let kind = kind(&mut cursor)?;
+    cursor.finish(record)?;
+    Ok(property(version, header, kind))
+}
+
 fn parse_shell_direction(
     _: &DecodeContext<'_>,
     source: View<'_>,
@@ -1406,20 +1490,15 @@ fn parse_enumeration(
     version: u8,
     family: PmDcFeatureEnumFamily,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let type_value = cursor.i16("feature enumeration type value")?;
-    let value = cursor.u16("feature enumeration value")?;
-    cursor.finish("feature enumeration")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Enumeration {
+    parse_property(source, version, "feature enumeration", |cursor| {
+        let type_value = cursor.i16("feature enumeration type value")?;
+        let value = cursor.u16("feature enumeration value")?;
+        Ok(PmDcFeaturePropertyKind::Enumeration {
             family,
             type_value,
             value,
-        },
-    ))
+        })
+    })
 }
 
 macro_rules! enum_parser {
@@ -1448,24 +1527,19 @@ fn parse_circular_pattern_mode(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let type_value = cursor.i16("circular-pattern mode type value")?;
-    let value = cursor.u16("circular-pattern mode value")?;
-    let mut values = Vec::new();
-    for _ in 0..cursor.remaining() / 4 {
-        values.push(cursor.u32("circular-pattern mode extension value")?);
-    }
-    cursor.finish("circular-pattern mode")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::CircularPatternMode {
+    parse_property(source, version, "circular-pattern mode", |cursor| {
+        let type_value = cursor.i16("circular-pattern mode type value")?;
+        let value = cursor.u16("circular-pattern mode value")?;
+        let mut values = Vec::new();
+        for _ in 0..cursor.remaining() / 4 {
+            values.push(cursor.u32("circular-pattern mode extension value")?);
+        }
+        Ok(PmDcFeaturePropertyKind::CircularPatternMode {
             type_value,
             value,
             values,
-        },
-    ))
+        })
+    })
 }
 
 fn parse_chamfer(
@@ -1473,43 +1547,33 @@ fn parse_chamfer(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let type_value = cursor.i16("chamfer enumeration type value")?;
-    let value = cursor.u16("chamfer enumeration value")?;
-    let terminal = cursor.u32("chamfer enumeration terminal")?;
-    if terminal != 0 {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor PmDc chamfer enumeration terminal value is {terminal}"
-        )));
-    }
-    cursor.finish("chamfer enumeration")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Enumeration {
+    parse_property(source, version, "chamfer enumeration", |cursor| {
+        let type_value = cursor.i16("chamfer enumeration type value")?;
+        let value = cursor.u16("chamfer enumeration value")?;
+        let terminal = cursor.u32("chamfer enumeration terminal")?;
+        if terminal != 0 {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor PmDc chamfer enumeration terminal value is {terminal}"
+            )));
+        }
+        Ok(PmDcFeaturePropertyKind::Enumeration {
             family: PmDcFeatureEnumFamily::Chamfer,
             type_value,
             value,
-        },
-    ))
+        })
+    })
 }
 
-fn parse_fillet_edge_selection(
+fn parse_wide_enumeration(
     _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let type_value = cursor.u32("fillet edge-selection type value")?;
-    let value = cursor.u32("fillet edge-selection value")?;
-    cursor.finish("fillet edge-selection enumeration")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::WideEnumeration { type_value, value },
-    ))
+    parse_property(source, version, "wide enumeration", |cursor| {
+        let type_value = cursor.u32("wide enumeration type value")?;
+        let value = cursor.u32("wide enumeration value")?;
+        Ok(PmDcFeaturePropertyKind::WideEnumeration { type_value, value })
+    })
 }
 
 fn parse_boolean(
@@ -1517,34 +1581,29 @@ fn parse_boolean(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    // Segment major versions with class-offset words store no name and no
-    // name value.
-    let (name, name_value) = if crate::pmdc::class_offsets::stores_class_offsets(version) {
-        (String::new(), 0)
-    } else {
-        (
-            cursor.utf16(ctx, "feature Boolean name")?,
-            cursor.u32("feature Boolean name value")?,
-        )
-    };
-    let raw = cursor.u8("feature Boolean raw value")?;
-    if raw > 1 {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor PmDc feature Boolean value is {raw}"
-        )));
-    }
-    cursor.finish("feature Boolean")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Boolean {
+    parse_property(source, version, "feature Boolean", |cursor| {
+        // Segment major versions with class-offset words store no name and no
+        // name value.
+        let (name, name_value) = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+            (String::new(), 0)
+        } else {
+            (
+                cursor.utf16(ctx, "feature Boolean name")?,
+                cursor.u32("feature Boolean name value")?,
+            )
+        };
+        let raw = cursor.u8("feature Boolean raw value")?;
+        if raw > 1 {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor PmDc feature Boolean value is {raw}"
+            )));
+        }
+        Ok(PmDcFeaturePropertyKind::Boolean {
             name,
             name_value,
             value: raw != 0,
-        },
-    ))
+        })
+    })
 }
 
 fn parse_references(
@@ -1552,15 +1611,10 @@ fn parse_references(
     version: u8,
     family: PmDcFeatureReferenceFamily,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let items = reference_list(&mut cursor, 2, "feature-property references")?;
-    cursor.finish("feature-property references")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::References { family, items },
-    ))
+    parse_property(source, version, "feature-property references", |cursor| {
+        let items = reference_list(cursor, 2, "feature-property references")?;
+        Ok(PmDcFeaturePropertyKind::References { family, items })
+    })
 }
 
 macro_rules! reference_parser {
@@ -1589,16 +1643,11 @@ fn parse_body_set(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let value = cursor.u32("body-set value")?;
-    let items = reference_list(&mut cursor, 2, "body-set members")?;
-    cursor.finish("body set")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::BodySet { value, items },
-    ))
+    parse_property(source, version, "body set", |cursor| {
+        let value = cursor.u32("body-set value")?;
+        let items = reference_list(cursor, 2, "body-set members")?;
+        Ok(PmDcFeaturePropertyKind::BodySet { value, items })
+    })
 }
 
 fn parse_rdx_variable(
@@ -1606,28 +1655,23 @@ fn parse_rdx_variable(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let name = cursor.utf16(ctx, "feature RDx variable name")?;
-    // Segment major versions with class-offset words store no name value.
-    let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
-        0
-    } else {
-        cursor.u32("feature RDx variable name value")?
-    };
-    let nominal_value = cursor.u32("feature RDx variable nominal value")?;
-    let model_value = cursor.u32("feature RDx variable model value")?;
-    cursor.finish("feature RDx variable")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::RdxVariable {
+    parse_property(source, version, "feature RDx variable", |cursor| {
+        let name = cursor.utf16(ctx, "feature RDx variable name")?;
+        // Segment major versions with class-offset words store no name value.
+        let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+            0
+        } else {
+            cursor.u32("feature RDx variable name value")?
+        };
+        let nominal_value = cursor.u32("feature RDx variable nominal value")?;
+        let model_value = cursor.u32("feature RDx variable model value")?;
+        Ok(PmDcFeaturePropertyKind::RdxVariable {
             name,
             name_value,
             nominal_value,
             model_value,
-        },
-    ))
+        })
+    })
 }
 
 fn parse_surface_body(
@@ -1635,15 +1679,10 @@ fn parse_surface_body(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let body = cursor.reference("feature surface body reference")?;
-    cursor.finish("feature surface body")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::SurfaceBody { body },
-    ))
+    parse_property(source, version, "feature surface body", |cursor| {
+        let body = cursor.reference("feature surface body reference")?;
+        Ok(PmDcFeaturePropertyKind::SurfaceBody { body })
+    })
 }
 
 fn parse_profile_selection(
@@ -1651,16 +1690,11 @@ fn parse_profile_selection(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let entity_link = cursor.reference("profile selection entity link")?;
-    let value = cursor.u8("profile selection value")?;
-    cursor.finish("profile selection")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::ProfileSelection { entity_link, value },
-    ))
+    parse_property(source, version, "profile selection", |cursor| {
+        let entity_link = cursor.reference("profile selection entity link")?;
+        let value = cursor.u8("profile selection value")?;
+        Ok(PmDcFeaturePropertyKind::ProfileSelection { entity_link, value })
+    })
 }
 
 pub(crate) fn parse_kernel_entity_link(
@@ -1688,11 +1722,17 @@ pub(crate) fn parse_kernel_entity_link(
     })
 }
 
-fn f64_triple(
+/// Reads the frame marker word when the record stores one, and reports whether
+/// it did.
+pub(crate) fn frame_marker(
     cursor: &mut Cursor<'_>,
     field: &'static str,
-) -> Result<[cadmpeg_ir::scalar::FiniteReal; 3], CodecError> {
-    Ok([cursor.f64(field)?, cursor.f64(field)?, cursor.f64(field)?])
+) -> Result<bool, CodecError> {
+    let marker = cursor.peek_u32(field)? == WORK_PLANE_FRAME_MARKER;
+    if marker {
+        cursor.u32(field)?;
+    }
+    Ok(marker)
 }
 
 pub(crate) fn parse_work_plane(
@@ -1702,21 +1742,12 @@ pub(crate) fn parse_work_plane(
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let entity_flags = cursor.u32("work plane entity flags")?;
-    let mut values = vec![
-        cursor.u32("work plane value")?,
-        cursor.u32("work plane value")?,
-    ];
-    if version > 21 {
-        values.push(cursor.u32("work plane value")?);
-    }
-    let marker = cursor.peek_u32("work plane frame marker")? == WORK_PLANE_FRAME_MARKER;
-    if marker {
-        cursor.u32("work plane frame marker")?;
-    }
+    let mut values = entity_values(&mut cursor, version, "work plane value")?;
+    let marker = frame_marker(&mut cursor, "work plane frame marker")?;
     values.push(cursor.u32("work plane value")?);
-    let origin = f64_triple(&mut cursor, "work plane origin")?;
-    let u_axis = f64_triple(&mut cursor, "work plane u axis")?;
-    let v_axis = f64_triple(&mut cursor, "work plane v axis")?;
+    let origin = cursor.f64_array("work plane origin")?;
+    let u_axis = cursor.f64_array("work plane u axis")?;
+    let v_axis = cursor.f64_array("work plane v axis")?;
     cursor.finish("work plane")?;
     Ok(PmDcWorkPlanePayload {
         save_version_major: version,
@@ -1735,29 +1766,15 @@ pub(crate) fn parse_work_axis(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let entity_flags = cursor.u32("work axis entity flags")?;
-    let mut values = vec![
-        cursor.u32("work axis value")?,
-        cursor.u32("work axis value")?,
-    ];
-    if version > 21 {
-        values.push(cursor.u32("work axis value")?);
-    }
-    let references = reference_list(&mut cursor, 2, "work axis references")?;
-    let marker = cursor.peek_u32("work axis frame marker")? == WORK_PLANE_FRAME_MARKER;
-    if marker {
-        cursor.u32("work axis frame marker")?;
-    }
-    let origin = f64_triple(&mut cursor, "work axis origin")?;
-    let span = f64_triple(&mut cursor, "work axis span")?;
-    let state = cursor.u8("work axis state")?;
-    cursor.finish("work axis")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::WorkAxis {
+    parse_property(source, version, "work axis", |cursor| {
+        let entity_flags = cursor.u32("work axis entity flags")?;
+        let values = entity_values(cursor, version, "work axis value")?;
+        let references = reference_list(cursor, 2, "work axis references")?;
+        let marker = frame_marker(cursor, "work axis frame marker")?;
+        let origin = cursor.f64_array("work axis origin")?;
+        let span = cursor.f64_array("work axis span")?;
+        let state = cursor.u8("work axis state")?;
+        Ok(PmDcFeaturePropertyKind::WorkAxis {
             entity_flags,
             values,
             references,
@@ -1765,8 +1782,8 @@ pub(crate) fn parse_work_axis(
             origin,
             span,
             state,
-        },
-    ))
+        })
+    })
 }
 
 pub(crate) fn parse_work_point(
@@ -1774,39 +1791,28 @@ pub(crate) fn parse_work_point(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let extension_len = if version > 21 { 4 } else { 0 };
-    if cursor.remaining() < work_point::LEN + extension_len {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor PmDc work point body has {} bytes before its reference lists",
-            cursor.remaining()
-        )));
-    }
-    let entity_flags = cursor.u32("work point entity flags")?;
-    let mut values = vec![
-        cursor.u32("work point value")?,
-        cursor.u32("work point value")?,
-    ];
-    if version > 21 {
-        values.push(cursor.u32("work point value")?);
-    }
-    let origin = f64_triple(&mut cursor, "work point origin")?;
-    let references = [
-        reference_list(&mut cursor, 2, "work point references")?,
-        reference_list(&mut cursor, 2, "work point references")?,
-    ];
-    cursor.finish("work point")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::WorkPoint {
+    parse_property(source, version, "work point", |cursor| {
+        let extension_len = if version > 21 { 4 } else { 0 };
+        if cursor.remaining() < work_point::LEN + extension_len {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor PmDc work point body has {} bytes before its reference lists",
+                cursor.remaining()
+            )));
+        }
+        let entity_flags = cursor.u32("work point entity flags")?;
+        let values = entity_values(cursor, version, "work point value")?;
+        let origin = cursor.f64_array("work point origin")?;
+        let references = [
+            reference_list(cursor, 2, "work point references")?,
+            reference_list(cursor, 2, "work point references")?,
+        ];
+        Ok(PmDcFeaturePropertyKind::WorkPoint {
             entity_flags,
             values,
             origin,
             references,
-        },
-    ))
+        })
+    })
 }
 
 fn parse_termination_flag(
@@ -1814,15 +1820,10 @@ fn parse_termination_flag(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let value = cursor.u8("termination flag value")?;
-    cursor.finish("termination flag")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::TerminationFlag { value },
-    ))
+    parse_property(source, version, "termination flag", |cursor| {
+        let value = cursor.u8("termination flag value")?;
+        Ok(PmDcFeaturePropertyKind::TerminationFlag { value })
+    })
 }
 
 /// Parse a surface record. Only the plane form is typed; other forms are not
@@ -1872,9 +1873,9 @@ fn parse_surface(
         return Ok(None);
     }
     let value = cursor.u32("surface value")?;
-    let origin = f64_triple(&mut cursor, "surface plane origin")?;
-    let u_axis = f64_triple(&mut cursor, "surface plane u axis")?;
-    let v_axis = f64_triple(&mut cursor, "surface plane v axis")?;
+    let origin = cursor.f64_array("surface plane origin")?;
+    let u_axis = cursor.f64_array("surface plane u axis")?;
+    let v_axis = cursor.f64_array("surface plane v axis")?;
     cursor.finish("plane surface")?;
     Ok(Some(property(
         version,
@@ -1931,21 +1932,16 @@ fn parse_placement(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let transform = cursor.reference("feature placement transform reference")?;
-    let point = cursor.reference("feature placement point reference")?;
-    let value = cursor.reference("feature placement value reference")?;
-    cursor.finish("feature placement")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Placement {
+    parse_property(source, version, "feature placement", |cursor| {
+        let transform = cursor.reference("feature placement transform reference")?;
+        let point = cursor.reference("feature placement point reference")?;
+        let value = cursor.reference("feature placement value reference")?;
+        Ok(PmDcFeaturePropertyKind::Placement {
             transform,
             point,
             value,
-        },
-    ))
+        })
+    })
 }
 
 /// The segment major version whose fillet edge sets store no continuity
@@ -1957,34 +1953,29 @@ fn parse_fillet_edge_set(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let edges = cursor.reference("fillet edge-set edges reference")?;
-    let radius = cursor.reference("fillet edge-set radius reference")?;
-    let selection = cursor.reference("fillet edge-set selection reference")?;
-    // Segment major version 10 stores no continuity reference.
-    let continuity = if version == FILLET_EDGE_SET_NO_CONTINUITY_MAJOR {
-        crate::pmdc::PmDcReference::from_packed(0)
-    } else {
-        cursor.reference("fillet edge-set continuity reference")?
-    };
-    let option = if version >= 23 {
-        Some(cursor.reference("fillet edge-set option reference")?)
-    } else {
-        None
-    };
-    cursor.finish("fillet edge set")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::FilletEdgeSet {
+    parse_property(source, version, "fillet edge set", |cursor| {
+        let edges = cursor.reference("fillet edge-set edges reference")?;
+        let radius = cursor.reference("fillet edge-set radius reference")?;
+        let selection = cursor.reference("fillet edge-set selection reference")?;
+        // Segment major version 10 stores no continuity reference.
+        let continuity = if version == FILLET_EDGE_SET_NO_CONTINUITY_MAJOR {
+            crate::pmdc::PmDcReference::from_packed(0)
+        } else {
+            cursor.reference("fillet edge-set continuity reference")?
+        };
+        let option = if version >= 23 {
+            Some(cursor.reference("fillet edge-set option reference")?)
+        } else {
+            None
+        };
+        Ok(PmDcFeaturePropertyKind::FilletEdgeSet {
             edges,
             radius,
             selection,
             continuity,
             option,
-        },
-    ))
+        })
+    })
 }
 
 fn parse_edge_item(
@@ -1992,25 +1983,20 @@ fn parse_edge_item(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let index_references = u32_list(&mut cursor, 2, "edge-item index references")?;
-    let index_reference_value = if index_references.values().is_empty() {
-        -1
-    } else {
-        cursor.i32("edge-item index reference value")?
-    };
-    let value = cursor.u32("edge-item value")?;
-    cursor.finish("edge item")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::EdgeItem {
+    parse_property(source, version, "edge item", |cursor| {
+        let index_references = u32_list(cursor, 2, "edge-item index references")?;
+        let index_reference_value = if index_references.values().is_empty() {
+            -1
+        } else {
+            cursor.i32("edge-item index reference value")?
+        };
+        let value = cursor.u32("edge-item value")?;
+        Ok(PmDcFeaturePropertyKind::EdgeItem {
             index_references,
             index_reference_value,
             value,
-        },
-    ))
+        })
+    })
 }
 
 fn parse_face_item(
@@ -2018,20 +2004,15 @@ fn parse_face_item(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let index_references = u32_list(&mut cursor, 2, "face-item index references")?;
-    if !index_references.values().is_empty() && cursor.i32("face-item terminal value")? != -1 {
-        return Err(CodecError::malformed(
-            "Inventor PmDc face item has an invalid terminal value",
-        ));
-    }
-    cursor.finish("face item")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::FaceItem { index_references },
-    ))
+    parse_property(source, version, "face item", |cursor| {
+        let index_references = u32_list(cursor, 2, "face-item index references")?;
+        if !index_references.values().is_empty() && cursor.i32("face-item terminal value")? != -1 {
+            return Err(CodecError::malformed(
+                "Inventor PmDc face item has an invalid terminal value",
+            ));
+        }
+        Ok(PmDcFeaturePropertyKind::FaceItem { index_references })
+    })
 }
 
 fn linked_header(cursor: &mut Cursor<'_>, version: u8) -> Result<PmDcLinkedHeader, CodecError> {
@@ -2059,7 +2040,7 @@ pub(crate) fn parse_label(
     let index = cursor.u32("feature label index")?;
     let participants = reference_list(&mut cursor, 2, "feature-label participants")?;
     let (name, name_units) = cursor.utf16_units(ctx, "feature label")?;
-    let class_id_bytes = cursor.take_array("feature-label class id")?;
+    let class_id_bytes = cursor.array("feature-label class id")?;
     let class_id = type_id_string(class_id_bytes);
     cursor.finish("feature label")?;
     PmDcFeatureLabelPayload::try_from(PmDcFeatureLabelPayloadWire {
@@ -2314,6 +2295,8 @@ pub(crate) enum FeatureFamily {
     Combine,
     Split,
     Stitch,
+    BoundaryPatch,
+    FaceDraft,
 }
 
 impl FeatureFamily {
@@ -2343,6 +2326,8 @@ impl FeatureFamily {
             Self::Combine => &[combine::CLASS_ID],
             Self::Split => &[split::CLASS_ID],
             Self::Stitch => &[stitch::CLASS_ID],
+            Self::BoundaryPatch => &[boundary_patch::CLASS_ID],
+            Self::FaceDraft => &[face_draft::CLASS_ID],
         }
     }
 
@@ -2381,6 +2366,8 @@ impl FeatureFamily {
             Self::Combine => 0,
             Self::Split => 9,
             Self::Stitch => stitch::RESULT_SLOT,
+            Self::BoundaryPatch => boundary_patch::RESULT_SLOT,
+            Self::FaceDraft => face_draft::RESULT_SLOT,
         }
     }
 
@@ -2405,6 +2392,8 @@ impl FeatureFamily {
             Self::Combine,
             Self::Split,
             Self::Stitch,
+            Self::BoundaryPatch,
+            Self::FaceDraft,
         ]
         .into_iter()
         .find(|family| family.class_ids().contains(&class_id))
@@ -2783,7 +2772,7 @@ pub(crate) fn project(
     let mut plate_refusals = sheet_metal::projection::Refusals::default();
     let mut contour_refusals = sheet_metal::contour::Refusals::default();
     let mut fold_refusals = sheet_metal::fold::Refusals::default();
-    let mut face_refusals = BTreeMap::<String, &'static str>::new();
+    let mut face_refusals = BTreeMap::<String, PlateRefusal>::new();
     let mut neutral = 0_usize;
     for feature in &inventory.features {
         let token = feature.identity.segment_token.as_str();
@@ -2841,100 +2830,99 @@ pub(crate) fn project(
             match label.and_then(|label| {
                 FeatureFamily::from_class_id(label.class_id()).map(|family| (label, family))
             }) {
-                Some((label, family)) => {
-                    match family {
-                        FeatureFamily::Base => None,
-                        FeatureFamily::Extrusion => {
-                            extrusion::project(ctx, feature, label, &index, &mut extrusion_losses)
-                        }
-                        FeatureFamily::SurfaceExtrusion => extrusion::project_surface(
-                            ctx,
-                            feature,
-                            label,
-                            &index,
-                            &mut extrusion_losses,
-                        ),
-                        FeatureFamily::Fillet => project_fillet(ctx, feature, label, &index),
-                        FeatureFamily::Chamfer => project_chamfer(ctx, feature, &index),
-                        FeatureFamily::Hole => project_hole(ctx, feature, label, &index),
-                        FeatureFamily::Plate => project_plate(ctx, feature, &index).or_else(|| {
-                            match sheet_metal::projection::project_plate(
-                                ctx, feature, &index, inventory,
-                            ) {
-                                Ok(value) => Some(Ok(value)),
-                                Err(PlateError::Codec(error)) => Some(Err(error)),
-                                Err(PlateError::Refused(refusal)) => {
-                                    if let Some(result) =
-                                        sheet_metal::projection::project_partial_plate(
-                                            ctx, feature, &index, inventory,
-                                        )
-                                    {
-                                        plate_refusals.insert(feature.id(), refusal);
-                                        return Some(result);
-                                    }
-                                    if is_bent_plate(feature) {
-                                        plate_refusals.insert(feature.id(), refusal);
-                                    } else {
-                                        face_refusals
-                                            .insert(feature.id(), face_refusal(feature, &index));
-                                    }
-                                    None
-                                }
-                            }
-                        }),
-                        FeatureFamily::Bend => None,
-                        FeatureFamily::Thicken => project_thicken(ctx, feature, &index, inventory),
-                        FeatureFamily::Shell => project_shell(ctx, feature, &index),
-                        FeatureFamily::Sweep | FeatureFamily::Loft | FeatureFamily::SurfaceLoft => {
-                            if matches!(family, FeatureFamily::SurfaceLoft)
-                                && loft_sweep::projection::refuse_used_wrapper(
-                                    feature,
-                                    &inventory.features,
-                                    &index.positions,
-                                    &mut loft_losses,
-                                )
-                            {
-                                refused_surface_lofts.insert(feature.id());
-                                None
-                            } else {
-                                loft_sweep::projection::project(
-                                    ctx,
-                                    feature,
-                                    label,
-                                    &index,
-                                    family,
-                                    |ordinal| {
-                                        inventory
-                                            .record_types
-                                            .get(&feature.identity.segment_token)?
-                                            .get(&ordinal)?
-                                            .as_deref()
-                                    },
-                                    &mut loft_losses,
-                                )
-                            }
-                        }
-                        FeatureFamily::Coil => {
-                            coil::project(ctx, feature, label, &index, &mut revolve_losses)
-                        }
-                        FeatureFamily::Revolve => {
-                            project_revolve(ctx, feature, label, &index, &mut revolve_losses)
-                        }
-                        FeatureFamily::Motion => motion::project(ctx, feature, label, &index),
-                        FeatureFamily::Combine => combine::project(ctx, feature, &index),
-                        FeatureFamily::Split => split::project(
-                            ctx,
-                            feature,
-                            Some(label),
-                            &index,
-                            &history,
-                            &mut split_losses,
-                        ),
-                        FeatureFamily::Stitch => stitch::project(ctx, feature, &index),
+                Some((label, family)) => match family {
+                    FeatureFamily::Base => None,
+                    FeatureFamily::Extrusion => {
+                        extrusion::project(ctx, feature, label, &index, &mut extrusion_losses)
                     }
-                    .transpose()?
-                    .map(Some)
+                    FeatureFamily::SurfaceExtrusion => extrusion::project_surface(
+                        ctx,
+                        feature,
+                        label,
+                        &index,
+                        &mut extrusion_losses,
+                    ),
+                    FeatureFamily::Fillet => project_fillet(ctx, feature, label, &index),
+                    FeatureFamily::Chamfer => project_chamfer(ctx, feature, &index),
+                    FeatureFamily::Hole => project_hole(ctx, feature, label, &index),
+                    FeatureFamily::Plate if is_bent_plate(feature) => {
+                        match sheet_metal::projection::project_plate(
+                            ctx, feature, &index, inventory,
+                        ) {
+                            Ok(value) => Some(Ok(value)),
+                            Err(PlateError::Codec(error)) => Some(Err(error)),
+                            Err(PlateError::Refused(refusal)) => {
+                                plate_refusals.insert(feature.id(), refusal);
+                                sheet_metal::projection::project_partial_plate(
+                                    ctx, feature, &index, inventory,
+                                )
+                            }
+                        }
+                    }
+                    FeatureFamily::Plate => match project_plate(ctx, feature, &index) {
+                        Ok(value) => Some(Ok(value)),
+                        Err(PlateError::Codec(error)) => Some(Err(error)),
+                        Err(PlateError::Refused(refusal)) => {
+                            face_refusals.insert(feature.id(), refusal);
+                            None
+                        }
+                    },
+                    FeatureFamily::Bend => None,
+                    FeatureFamily::Thicken => project_thicken(ctx, feature, &index, inventory),
+                    FeatureFamily::Shell => project_shell(ctx, feature, &index),
+                    FeatureFamily::Sweep | FeatureFamily::Loft | FeatureFamily::SurfaceLoft => {
+                        if matches!(family, FeatureFamily::SurfaceLoft)
+                            && loft_sweep::projection::refuse_used_wrapper(
+                                feature,
+                                &inventory.features,
+                                &index.positions,
+                                &mut loft_losses,
+                            )
+                        {
+                            refused_surface_lofts.insert(feature.id());
+                            None
+                        } else {
+                            loft_sweep::projection::project(
+                                ctx,
+                                feature,
+                                label,
+                                &index,
+                                family,
+                                |ordinal| {
+                                    inventory
+                                        .record_types
+                                        .get(&feature.identity.segment_token)?
+                                        .get(&ordinal)?
+                                        .as_deref()
+                                },
+                                &mut loft_losses,
+                            )
+                        }
+                    }
+                    FeatureFamily::Coil => {
+                        coil::project(ctx, feature, label, &index, &mut revolve_losses)
+                    }
+                    FeatureFamily::Revolve => {
+                        project_revolve(ctx, feature, label, &index, &mut revolve_losses)
+                    }
+                    FeatureFamily::Motion => motion::project(ctx, feature, label, &index),
+                    FeatureFamily::Combine => combine::project(ctx, feature, &index),
+                    FeatureFamily::Split => split::project(
+                        ctx,
+                        feature,
+                        Some(label),
+                        &index,
+                        &history,
+                        &mut split_losses,
+                    ),
+                    FeatureFamily::Stitch => stitch::project(ctx, feature, &index),
+                    FeatureFamily::BoundaryPatch => {
+                        boundary_patch::project(ctx, feature, label, &index)
+                    }
+                    FeatureFamily::FaceDraft => face_draft::project(ctx, feature, &index),
                 }
+                .transpose()?
+                .map(Some),
                 None => None,
             }
         };
@@ -3009,15 +2997,26 @@ pub(crate) fn project(
                         || label.class_id() == CORNER_ROUND_CLASS_ID
                     {
                         let corner = label.class_id() == CORNER_ROUND_CLASS_ID;
-                        let reason = fillet::operands(feature, corner, property, |reference| {
-                            length_reference(
-                                feature.identity.segment_token.as_str(),
-                                reference.index(),
-                                &index,
-                            )
-                        })
-                        .err()
-                        .unwrap_or(fillet::NativeReason::Result);
+                        let reason = if feature
+                            .properties
+                            .references()
+                            .get(1)
+                            .is_some_and(|r| r.index() != 0)
+                        {
+                            fillet::variable::read(feature, &index)
+                                .err()
+                                .unwrap_or(fillet::NativeReason::Result)
+                        } else {
+                            fillet::operands(feature, corner, property, |reference| {
+                                length_reference(
+                                    feature.identity.segment_token.as_str(),
+                                    reference.index(),
+                                    &index,
+                                )
+                            })
+                            .err()
+                            .unwrap_or(fillet::NativeReason::Result)
+                        };
                         if let Some(note) = fillet::native_loss(reason, corner) {
                             edge_treatment_losses.push(note);
                         }
@@ -3040,15 +3039,12 @@ pub(crate) fn project(
                     }
                 }
                 charge_history_feature(ctx)?;
-                let mut node = node::Node::feature(
+                let node = node::Node::feature(
                     &feature.identity,
                     feature.id(),
                     feature.header.flags,
                     label,
                 )?;
-                if let Some(kind) = face_draft::node_kind(label, feature) {
-                    node.kind = kind;
-                }
                 projected.push(HistoryItem {
                     record: feature.identity.record_ordinal,
 
@@ -3124,14 +3120,17 @@ pub(crate) fn project(
             }),
             PmDcPatternFamily::Rectangular => {
                 pattern::project(ctx, pattern, &index, &inventory.pattern_operands, &history)
+                    .map(|result| result.map(Some))
             }
             PmDcPatternFamily::Circular => circpat::project(
                 ctx,
                 pattern,
                 &index,
+                &inventory.pattern_operands,
                 &history,
                 &inventory.circular_suppressions,
-            ),
+            )
+            .map(|result| result.map(Some)),
         }
         .transpose()?;
         match value {
@@ -3149,7 +3148,7 @@ pub(crate) fn project(
             )?,
             label,
             neutral: value.is_some(),
-            result: value,
+            result: value.flatten(),
         });
     }
     for record in &sketch.sketches {
@@ -3400,6 +3399,16 @@ pub(crate) fn project(
             .iter()
             .map(|source| (source.id(), source)),
     );
+    let walls = projected
+        .iter()
+        .filter(|item| item.neutral && item.node.is_of(PLATE_CLASS_ID))
+        .map(|item| {
+            (
+                item.node.record.clone(),
+                (item.node.id.clone(), item.node.ordinal),
+            )
+        })
+        .collect::<HashMap<_, _>>();
     for item in &mut projected {
         if item.neutral || !item.node.is_of(sheet_metal::BEND_CLASS) {
             continue;
@@ -3411,9 +3420,17 @@ pub(crate) fn project(
         else {
             continue;
         };
-        let Some(result) =
-            sheet_metal::projection::project_bend_with_unread_line(ctx, source, &index)
-        else {
+        let ordinal = item.node.ordinal;
+        let Some(result) = sheet_metal::projection::project_bend_with_unread_line(
+            ctx,
+            source,
+            &index,
+            inventory,
+            |plate| {
+                let (id, place) = walls.get(&plate.id())?;
+                (*place < ordinal).then(|| id.clone())
+            },
+        ) else {
             continue;
         };
         item.result = Some(result?);
@@ -3629,7 +3646,7 @@ pub(crate) fn unrecognized_class_losses(
     let mut classes = BTreeMap::<&str, usize>::new();
     for (_, family) in nodes.native() {
         if let Some(class) = family.strip_prefix("InventorClass:") {
-            if family != derived && family != face_draft::KIND {
+            if family != derived {
                 *classes.entry(class).or_default() += 1;
             }
         }
@@ -3687,6 +3704,8 @@ fn native_kind(class_id: Option<ClassId>) -> Cow<'static, str> {
             FeatureFamily::Combine => "Combine".into(),
             FeatureFamily::Split => "Split".into(),
             FeatureFamily::Stitch => "Stitch".into(),
+            FeatureFamily::BoundaryPatch => boundary_patch::KIND.into(),
+            FeatureFamily::FaceDraft => face_draft::KIND.into(),
         };
     }
     NATIVE_CLASSES
@@ -3778,8 +3797,8 @@ fn project_thread(
         |reference| {
             reference
                 .checked_sub(1)
-                .and_then(|ordinal| index.parameters.get(&(token, ordinal)))
-                .is_some_and(Option::is_some)
+                .and_then(|ordinal| index.parameter(token, ordinal))
+                .is_some()
         },
     )?;
     if let Err(error) = ctx.charge_entities(1, "project Inventor thread annotation") {
@@ -3880,12 +3899,34 @@ impl<'a> BoundaryProfile<'a> {
     }
 
     /// The native selection of the profile curves. A surface extrusion keeps
-    /// the selection: it does not state whether a closed ring is filled.
+    /// it for a closed ring: it does not state whether the ring is filled.
     fn selection(self) -> maps::ProfileRead {
         maps::ProfileRead::Selection {
             sketch: self.sketch_id,
             names: self.selections,
         }
+    }
+
+    /// The sketch curves of the one selected wire, when it is an open path
+    /// whose edges each cover a whole curve.
+    fn open_path(&self, index: &ProjectionIndex<'_>) -> Option<maps::ProfileRead> {
+        let ([link], [selection]) = (self.links.as_slice(), self.selections.as_slice()) else {
+            return None;
+        };
+        let sketch = *index.sketches_by_id.get(self.sketch_id.as_str())?;
+        let path = index.profiles.selected_path(
+            self.sketch.identity.segment_token.as_str(),
+            *link,
+            selection.clone(),
+            &[(self.sketch.identity.record_ordinal, sketch)],
+        )?;
+        let operation::PathRead::Curves { curves } = path.reference else {
+            return None;
+        };
+        Some(maps::ProfileRead::Entities {
+            sketch: self.sketch_id.clone(),
+            entities: curves,
+        })
     }
 
     /// The selected sketch regions, or the native selection when they do not
@@ -4175,8 +4216,9 @@ fn record_source_index(inventory: &FeatureInventory, token: &str, ordinal: u32) 
         .map(|record| record.header.source_index)
 }
 
-/// The profile of a surface extrusion: the native selection of the boundary
-/// patch, or the native patch record when no neutral sketch exists.
+/// The profile of a surface extrusion: the curves of a selected open path,
+/// else the native selection of the boundary patch, or the native patch record
+/// when no neutral sketch exists.
 fn surface_extrusion_profile(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -4214,7 +4256,11 @@ fn surface_extrusion_profile(
         return None;
     }
     match BoundaryProfile::new(source, label, 1, index) {
-        Some(boundary) => Some(boundary.selection()),
+        Some(boundary) => Some(
+            boundary
+                .open_path(index)
+                .unwrap_or_else(|| boundary.selection()),
+        ),
         None => extrusion::native_profile(source, label, index),
     }
 }
@@ -4406,44 +4452,9 @@ const PLATE_BEND_SLOTS: [usize; 6] = [4, 9, 10, 11, 12, 13];
 /// Whether a plate names a bend or relief option, so the attached-plate form
 /// owns it.
 fn is_bent_plate(source: &PmDcFeature) -> bool {
-    PLATE_BEND_SLOTS.iter().any(|slot| {
-        source
-            .properties
-            .references()
-            .get(*slot)
-            .is_some_and(|reference| reference.index() != 0)
-    })
-}
-
-/// The first check that keeps a sheet-metal plate without a bend native, in
-/// the order [`project_plate`] evaluates them. The string is the pinned
-/// `detail` of the loss note.
-fn face_refusal(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> &'static str {
-    let Some((_, normal)) = plate_profile(source, index) else {
-        return "profile";
-    };
-    let Some(direction) = resolve_direction(source, 1, index).and_then(|record| {
-        cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
-            record.direction[0].get(),
-            record.direction[1].get(),
-            record.direction[2].get(),
-        ))
-    }) else {
-        return "direction";
-    };
-    if direction.as_raw().dot(*normal.as_raw()) < 1.0 - EPS_FEATURE_PROJECT_HOLE_E10 {
-        return "direction-normal";
-    }
-    if plate_side(source, index).is_none() {
-        return "side";
-    }
-    if length_parameter(source, 3, index)
-        .and_then(|length| cadmpeg_ir::scalar::PositiveLength::try_from(length).ok())
-        .is_none()
-    {
-        return "thickness";
-    }
-    "result"
+    PLATE_BEND_SLOTS
+        .iter()
+        .any(|slot| source.slot_is_set(*slot))
 }
 
 /// A sheet-metal plate without a bend: the profile of its face sketch,
@@ -4453,43 +4464,34 @@ fn project_plate(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
-) -> Option<Result<FeatureResult, CodecError>> {
-    let references = source.properties.references();
-    if PLATE_BEND_SLOTS.iter().any(|slot| {
-        references
-            .get(*slot)
-            .is_some_and(|reference| reference.index() != 0)
-    }) {
-        return None;
-    }
-    let (profile, normal) = plate_profile(source, index)?;
-    let direction_record = resolve_direction(source, 1, index)?;
-    let stored = Vector3::new(
-        direction_record.direction[0].get(),
-        direction_record.direction[1].get(),
-        direction_record.direction[2].get(),
-    );
-    let direction = cadmpeg_ir::units::UnitVector3::normalized(stored)?;
-    if direction.as_raw().dot(*normal.as_raw()) < 1.0 - EPS_FEATURE_PROJECT_HOLE_E10 {
-        return None;
-    }
+) -> Result<FeatureResult, PlateError> {
+    let (profile, normal) = plate_profile(source, index).refuse(PlateRefusal::Profile)?;
+    let direction = resolve_direction(source, 1, index)
+        .and_then(|record| {
+            cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
+                record.direction[0].get(),
+                record.direction[1].get(),
+                record.direction[2].get(),
+            ))
+        })
+        .refuse(PlateRefusal::Direction)?;
+    require(
+        direction.as_raw().dot(*normal.as_raw()) >= 1.0 - EPS_FEATURE_PROJECT_HOLE_E10,
+        PlateRefusal::DirectionNormal,
+    )?;
+    let side = slot_property(source, 2, index)
+        .and_then(sheet_metal::operands::plate_side)
+        .refuse(PlateRefusal::Side)?;
+    let thickness = length_parameter(source, 3, index)
+        .and_then(|length| cadmpeg_ir::scalar::PositiveLength::try_from(length).ok())
+        .refuse(PlateRefusal::Thickness)?;
+    let result = plate_result(ctx, source, index);
     let operation = Operation::Wall {
         profile,
-        thickness: cadmpeg_ir::scalar::PositiveLength::try_from(length_parameter(
-            source, 3, index,
-        )?)
-        .ok()?,
-        side: plate_side(source, index)?,
+        thickness,
+        side,
     };
-    let result = match plate_result(ctx, source, index)? {
-        Ok(value) => value,
-        Err(error) => return Some(Err(error)),
-    };
-    if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
-        return Some(Err(error));
-    }
-    index.note_operation(&source.id(), operation);
-    Some(Ok(result))
+    Ok(noted_result(ctx, source, index, result, operation).refuse(PlateRefusal::Result)??)
 }
 
 fn plate_profile(
@@ -4517,29 +4519,6 @@ fn plate_profile(
     Some((profile, neutral_sketch.axes.normal))
 }
 
-fn plate_side(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Option<PlateSide> {
-    Some(match slot_property(source, 2, index)?.kind {
-        PmDcFeaturePropertyKind::Boolean { value, .. } => {
-            if value {
-                PlateSide::Reverse
-            } else {
-                PlateSide::Forward
-            }
-        }
-        PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PlateSide,
-            type_value: 2,
-            value: 0,
-        } => PlateSide::Forward,
-        PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PlateSide,
-            type_value: 2,
-            value: 1,
-        } => PlateSide::Reverse,
-        _ => return None,
-    })
-}
-
 fn plate_result(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -4554,13 +4533,7 @@ fn plate_result(
         }
         feature_result(ctx, source, output_slot, index)
     } else {
-        if [15, 16].iter().any(|slot| {
-            source
-                .properties
-                .references()
-                .get(*slot)
-                .is_some_and(|reference| reference.index() != 0)
-        }) {
+        if [15, 16].iter().any(|slot| source.slot_is_set(*slot)) {
             return None;
         }
         body_result(ctx, source, output_slot, index)
@@ -4730,13 +4703,7 @@ fn extrusion_side(
 }
 
 fn side_has_point(source: &PmDcFeature, slots: ExtrusionSideSlots) -> bool {
-    slots.point.is_some_and(|slot| {
-        source
-            .properties
-            .references()
-            .get(slot)
-            .is_some_and(|reference| reference.index() != 0)
-    })
+    slots.point.is_some_and(|slot| source.slot_is_set(slot))
 }
 
 /// The work point that ends an extent-7 extrusion: its position in
@@ -4794,6 +4761,23 @@ fn extent_target_point(
     })
 }
 
+/// Passes when the property at `reference` is a termination flag that holds
+/// `expected`.
+fn require_termination_flag(
+    token: &str,
+    reference: u32,
+    expected: u8,
+    index: &ProjectionIndex<'_>,
+) -> Option<()> {
+    let flag = resolve_property(token, reference, index)?;
+    (flag.identity.type_id.as_str() == type_id_string(TERMINATION_FLAG_TYPE)
+        && matches!(
+            flag.kind,
+            PmDcFeaturePropertyKind::TerminationFlag { value } if value == expected
+        ))
+    .then_some(())
+}
+
 /// Resolve an extent target: a work plane, or a model face recorded as a
 /// termination flag with value 1 and its plane surface. Both store a plane
 /// in centimetres and no face identity.
@@ -4824,15 +4808,7 @@ fn extent_target_plane(
             source: PlaneSource::WorkPlane,
         });
     }
-    let flag = resolve_property(token, flag, index)?;
-    if flag.identity.type_id.as_str() != type_id_string(TERMINATION_FLAG_TYPE)
-        || !matches!(
-            flag.kind,
-            PmDcFeaturePropertyKind::TerminationFlag { value: 1 }
-        )
-    {
-        return None;
-    }
+    require_termination_flag(token, flag, 1, index)?;
     let surface = resolve_property(token, surface, index)?;
     if surface.identity.type_id.as_str() != type_id_string(SURFACE_TYPE) {
         return None;
@@ -4883,15 +4859,7 @@ fn extent_target_parametric_face(
         return None;
     }
     let token = source.identity.segment_token.as_str();
-    let flag = resolve_property(token, references.get(flag_slot)?.index(), index)?;
-    if flag.identity.type_id.as_str() != type_id_string(TERMINATION_FLAG_TYPE)
-        || !matches!(
-            flag.kind,
-            PmDcFeaturePropertyKind::TerminationFlag { value: 1 }
-        )
-    {
-        return None;
-    }
+    require_termination_flag(token, references.get(flag_slot)?.index(), 1, index)?;
     let surface = resolve_property(token, references.get(surface_slot)?.index(), index)?;
     if surface.identity.type_id.as_str() != type_id_string(SURFACE_TYPE) {
         return None;
@@ -4938,15 +4906,7 @@ fn extent_target_face_item(
         return None;
     }
     let token = source.identity.segment_token.as_str();
-    let flag = resolve_property(token, references.get(flag_slot)?.index(), index)?;
-    if flag.identity.type_id.as_str() != type_id_string(TERMINATION_FLAG_TYPE)
-        || !matches!(
-            flag.kind,
-            PmDcFeaturePropertyKind::TerminationFlag { value: 0 }
-        )
-    {
-        return None;
-    }
+    require_termination_flag(token, references.get(flag_slot)?.index(), 0, index)?;
     let item = resolve_property(token, references.get(item_slot)?.index(), index)?;
     if item.identity.type_id.as_str() != type_id_string(FACE_ITEM_TYPE) {
         return None;
@@ -4993,46 +4953,54 @@ fn project_fillet(
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<FeatureResult, CodecError>> {
-    let operands = fillet::operands(
-        source,
-        label.class_id() == CORNER_ROUND_CLASS_ID,
-        |reference| {
-            resolve_property(
-                source.identity.segment_token.as_str(),
-                reference.index(),
-                index,
-            )
-        },
-        |reference| {
-            length_reference(
-                source.identity.segment_token.as_str(),
-                reference.index(),
-                index,
-            )
-        },
-    )
-    .ok()?;
-    let sets = operands
-        .into_iter()
-        .map(|operand| FilletSet {
-            edges: if operand.direct {
-                edge_selection::resolve(operand.collection, index)
-            } else {
-                EdgeRead::Native(operand.set.id())
+    let sets = if source
+        .properties
+        .references()
+        .get(1)
+        .is_some_and(|r| r.index() != 0)
+    {
+        fillet::variable::read(source, index).ok()?
+    } else {
+        let operands = fillet::operands(
+            source,
+            label.class_id() == CORNER_ROUND_CLASS_ID,
+            |reference| {
+                resolve_property(
+                    source.identity.segment_token.as_str(),
+                    reference.index(),
+                    index,
+                )
             },
-            radius: operand.radius,
-        })
-        .collect::<Vec<_>>();
-    let operation = Operation::Fillet { sets };
-    let result = match versioned_result(ctx, source, ResultSlots::FILLET, index)? {
-        Ok(value) => value,
-        Err(error) => return Some(Err(error)),
+            |reference| {
+                length_reference(
+                    source.identity.segment_token.as_str(),
+                    reference.index(),
+                    index,
+                )
+            },
+        )
+        .ok()?;
+        operands
+            .into_iter()
+            .map(|operand| FilletSet {
+                edges: if operand.direct {
+                    edge_selection::resolve(operand.collection, index)
+                } else {
+                    EdgeRead::Native(operand.set.id())
+                },
+                radius: operand.radius,
+                stations: Vec::new(),
+            })
+            .collect()
     };
-    if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
-        return Some(Err(error));
-    }
-    index.note_operation(&source.id(), operation);
-    Some(Ok(result))
+    let operation = Operation::Fillet { sets };
+    noted_result(
+        ctx,
+        source,
+        index,
+        versioned_result(ctx, source, ResultSlots::FILLET, index),
+        operation,
+    )
 }
 
 fn project_chamfer(
@@ -5069,15 +5037,13 @@ fn project_chamfer(
         size,
         flip: flip_direction,
     };
-    let result = match versioned_result(ctx, source, ResultSlots::CHAMFER, index)? {
-        Ok(value) => value,
-        Err(error) => return Some(Err(error)),
-    };
-    if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
-        return Some(Err(error));
-    }
-    index.note_operation(&source.id(), operation);
-    Some(Ok(result))
+    noted_result(
+        ctx,
+        source,
+        index,
+        versioned_result(ctx, source, ResultSlots::CHAMFER, index),
+        operation,
+    )
 }
 
 fn project_shell(
@@ -5138,13 +5104,10 @@ fn project_shell(
             index,
         )?)
         .ok()?;
-        let raw = index
-            .parameters
-            .get(&(
-                source.identity.segment_token.as_str(),
-                parameter.index().checked_sub(1)?,
-            ))?
-            .as_ref()?;
+        let raw = index.parameter(
+            source.identity.segment_token.as_str(),
+            parameter.index().checked_sub(1)?,
+        )?;
         overrides.push((FaceRead::Native(collection.id()), value, raw.id()));
     }
     let operation = Operation::Shell {
@@ -5157,15 +5120,13 @@ fn project_shell(
         },
         thickness,
     };
-    let result = match feature_result(ctx, source, 9, index)? {
-        Ok(value) => value,
-        Err(error) => return Some(Err(error)),
-    };
-    if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
-        return Some(Err(error));
-    }
-    index.note_operation(&source.id(), operation);
-    Some(Ok(result))
+    noted_result(
+        ctx,
+        source,
+        index,
+        feature_result(ctx, source, 9, index),
+        operation,
+    )
 }
 
 fn project_hole(
@@ -5238,15 +5199,13 @@ fn project_hole(
         end,
         thread,
     }));
-    let result = match versioned_result(ctx, source, ResultSlots::HOLE, index)? {
-        Ok(value) => value,
-        Err(error) => return Some(Err(error)),
-    };
-    if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
-        return Some(Err(error));
-    }
-    index.note_operation(&source.id(), operation);
-    Some(Ok(result))
+    noted_result(
+        ctx,
+        source,
+        index,
+        versioned_result(ctx, source, ResultSlots::HOLE, index),
+        operation,
+    )
 }
 
 pub(crate) fn thicken_operand_losses(
@@ -5322,12 +5281,9 @@ fn indexed_thicken_operation(
         },
         |reference| {
             let ordinal = reference.record_ordinal()?;
-            let parameter = index
-                .parameters
-                .get(&(source.identity.segment_token.as_str(), ordinal))?
-                .as_ref()?;
+            let parameter = index.parameter(source.identity.segment_token.as_str(), ordinal)?;
             let value = index.parameter_values.get(parameter.id().as_str())?;
-            Some((*parameter, value))
+            Some((parameter, value))
         },
         |reference| {
             index
@@ -5367,7 +5323,18 @@ fn project_thicken(
     } else {
         feature_result(ctx, source, 15, index)
     };
-    let result = match projected? {
+    noted_result(ctx, source, index, projected, operation)
+}
+
+/// Charges the feature whose result is `result` and records its operation.
+fn noted_result(
+    ctx: &DecodeContext<'_>,
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+    result: Option<Result<FeatureResult, CodecError>>,
+    operation: Operation,
+) -> Option<Result<FeatureResult, CodecError>> {
+    let result = match result? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
@@ -5483,6 +5450,19 @@ fn slot_property<'a>(
         source.properties.references().get(slot)?.index(),
         index,
     )
+}
+
+/// Whether exactly one label owns `feature`.
+fn unique_owner(labels: &[PmDcFeatureLabel], feature: &PmDcFeature) -> bool {
+    labels
+        .iter()
+        .filter(|label| {
+            label.identity.segment_token == feature.identity.segment_token
+                && label.header.owner.record_ordinal() == Some(feature.identity.record_ordinal)
+        })
+        .take(2)
+        .count()
+        == 1
 }
 
 fn resolve_property<'a>(
@@ -5601,12 +5581,21 @@ fn length_parameter(
     )
 }
 
+impl<'a> ProjectionIndex<'a> {
+    /// The parameter record at `ordinal` of the segment `token`.
+    fn parameter(&self, token: &str, ordinal: u32) -> Option<&'a crate::design::PmDcParameter> {
+        self.parameters.get(&(token, ordinal)).copied().flatten()
+    }
+
+    /// The value that one read states for the parameter at `ordinal`.
+    fn parameter_value(&self, token: &str, ordinal: u32) -> Option<&ParameterValue> {
+        let parameter = self.parameter(token, ordinal)?;
+        self.parameter_values.get(parameter.id().as_str())
+    }
+}
+
 fn length_reference(token: &str, reference: u32, index: &ProjectionIndex<'_>) -> Option<Length> {
-    let parameter = index
-        .parameters
-        .get(&(token, reference.checked_sub(1)?))
-        .and_then(Option::as_ref)?;
-    match index.parameter_values.get(parameter.id().as_str())? {
+    match index.parameter_value(token, reference.checked_sub(1)?)? {
         ParameterValue::Length(value) if value.get() >= 0.0 => Some(*value),
         _ => None,
     }
@@ -5619,11 +5608,7 @@ fn raw_length_reference(
     reference: u32,
     index: &ProjectionIndex<'_>,
 ) -> Option<Length> {
-    let parameter = index
-        .parameters
-        .get(&(token, reference.checked_sub(1)?))
-        .and_then(Option::as_ref)?;
-    stitch::millimetres(parameter)
+    stitch::millimetres(index.parameter(token, reference.checked_sub(1)?)?)
 }
 
 fn angle_parameter(
@@ -5632,14 +5617,10 @@ fn angle_parameter(
     index: &ProjectionIndex<'_>,
 ) -> Option<Angle> {
     let reference = source.properties.references().get(slot)?;
-    let parameter = index
-        .parameters
-        .get(&(
-            source.identity.segment_token.as_str(),
-            reference.index().checked_sub(1)?,
-        ))
-        .and_then(Option::as_ref)?;
-    match index.parameter_values.get(parameter.id().as_str())? {
+    match index.parameter_value(
+        source.identity.segment_token.as_str(),
+        reference.index().checked_sub(1)?,
+    )? {
         ParameterValue::Angle(value) => Some(*value),
         _ => None,
     }
@@ -5674,6 +5655,14 @@ pub(crate) type PmDcFeature = Located<PmDcFeaturePayload>;
 impl PmDcFeaturePayload {
     pub(crate) fn save_version_major(&self) -> u8 {
         self.save_version_major
+    }
+
+    /// Whether the property vector has `slot` and the slot holds a reference.
+    fn slot_is_set(&self, slot: usize) -> bool {
+        self.properties
+            .references()
+            .get(slot)
+            .is_some_and(|reference| reference.index() != 0)
     }
 }
 
@@ -5718,10 +5707,10 @@ pub(crate) mod tests {
     mod thicken;
 
     use super::{
-        inventory, json_wire, parse_boolean, parse_boundary_patch, parse_chamfer, parse_edge_item,
-        parse_entity_style_link, parse_feature, parse_fillet_edge_selection, parse_fillet_edge_set,
-        parse_label, parse_part_operation, parse_pattern_feature, parse_placement,
-        parse_profile_selection, parse_rdx_variable, parse_surface_body, parse_terminator, ClassId,
+        json_wire, parse_boolean, parse_boundary_patch, parse_chamfer, parse_edge_item,
+        parse_entity_style_link, parse_feature, parse_fillet_edge_set, parse_label,
+        parse_part_operation, parse_pattern_feature, parse_placement, parse_profile_selection,
+        parse_rdx_variable, parse_surface_body, parse_terminator, parse_wide_enumeration, ClassId,
         FeatureInventory, PmDcEntityStyleLink, PmDcEntityStyleLinkPayload, PmDcFeature,
         PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureLabelPayload,
         PmDcFeatureLabelPayloadWire, PmDcFeaturePayload, PmDcFeatureProperty,
@@ -5732,19 +5721,21 @@ pub(crate) mod tests {
         FILLET_EDGE_SET_NO_CONTINUITY_MAJOR, MIRROR_FEATURE_TYPE, PLANE_SURFACE_FORM,
         RECTANGULAR_PATTERN_FEATURE_TYPE, SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
     };
-    fn read_fillet(
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        source: &PmDcFeature,
-        label: &PmDcFeatureLabel,
-        index: &ProjectionIndex<'_>,
-    ) -> Option<
+    type ReadResult = Option<
         Result<
             (super::operation::Operation, super::result::FeatureResult),
             cadmpeg_core::CodecError,
         >,
-    > {
-        let result = super::project_fillet(ctx, source, label, index)?;
-        Some(result.map(|result| {
+    >;
+
+    /// Pairs a projected feature result with the operation that the projection
+    /// recorded for `source`.
+    fn with_recorded_operation(
+        source: &PmDcFeature,
+        index: &ProjectionIndex<'_>,
+        result: Option<Result<super::result::FeatureResult, cadmpeg_core::CodecError>>,
+    ) -> ReadResult {
+        Some(result?.map(|result| {
             (
                 index
                     .operations
@@ -5755,6 +5746,16 @@ pub(crate) mod tests {
                 result,
             )
         }))
+    }
+
+    fn read_fillet(
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        source: &PmDcFeature,
+        label: &PmDcFeatureLabel,
+        index: &ProjectionIndex<'_>,
+    ) -> ReadResult {
+        let result = super::project_fillet(ctx, source, label, index);
+        with_recorded_operation(source, index, result)
     }
 
     fn read_chamfer(
@@ -5762,35 +5763,23 @@ pub(crate) mod tests {
         source: &PmDcFeature,
         _: &PmDcFeatureLabel,
         index: &ProjectionIndex<'_>,
-    ) -> Option<
-        Result<
-            (super::operation::Operation, super::result::FeatureResult),
-            cadmpeg_core::CodecError,
-        >,
-    > {
-        let result = super::project_chamfer(ctx, source, index)?;
-        Some(result.map(|result| {
-            (
-                index
-                    .operations
-                    .borrow()
-                    .get(&source.id())
-                    .expect("operation")
-                    .clone(),
-                result,
-            )
-        }))
+    ) -> ReadResult {
+        let result = super::project_chamfer(ctx, source, index);
+        with_recorded_operation(source, index, result)
     }
 
-    use crate::container::InventorContainer;
     use crate::design::{ParameterValue, PmDcUnitDimension, ReadParameter};
     use crate::pmdc::{PmDcContentHeader, PmDcReferenceList, PmDcU32List};
     use crate::record_identity::Located;
-    use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+    use crate::rse::SegmentKind;
+    use crate::test_support::reference_list::counted_list;
+    use crate::test_support::reference_list::reference_list_bytes;
+    use crate::test_support::test_fixtures::assert_issue_refused_before_push;
+    use crate::test_support::test_fixtures::with_first_record;
     use crate::test_support::test_fixtures::{
         content, content_at, parse, primary_envelope_fixture,
     };
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, View};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::design::ids::SketchId;
@@ -5853,11 +5842,7 @@ pub(crate) mod tests {
         );
         // A plate with a bend to an existing face stays native.
         let bent = test_feature(100, 15, &[(4, 7)]);
-        let index = test_projection_index(&[], &[], &[], &[], &[], &[], &[], &[]);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        assert!(super::project_plate(&ctx, &bent, &index).is_none());
+        assert!(super::is_bent_plate(&bent));
     }
 
     #[test]
@@ -5926,15 +5911,15 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn feature_result_refuses_entity_limit_before_creation() {
-        let source = test_feature(0, 1, &[(0, 1)]);
+    /// Builds a feature whose first result slot is an object collection of
+    /// `items`.
+    fn object_collection_result(items: &[u32]) -> (PmDcFeature, [PmDcFeatureProperty; 2]) {
         let properties = [
             test_property(
                 1,
                 PmDcFeaturePropertyKind::References {
                     family: PmDcFeatureReferenceFamily::ObjectCollection,
-                    items: reference_list(&[3]),
+                    items: reference_list(items),
                 },
             ),
             test_property(
@@ -5942,6 +5927,12 @@ pub(crate) mod tests {
                 PmDcFeaturePropertyKind::SurfaceBody { body: reference(0) },
             ),
         ];
+        (test_feature(0, 1, &[(0, 1)]), properties)
+    }
+
+    #[test]
+    fn feature_result_refuses_entity_limit_before_creation() {
+        let (source, properties) = object_collection_result(&[3]);
         let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
@@ -5964,20 +5955,7 @@ pub(crate) mod tests {
 
     #[test]
     fn duplicate_feature_result_members_skip_without_entity_charge() {
-        let source = test_feature(0, 1, &[(0, 1)]);
-        let properties = [
-            test_property(
-                1,
-                PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::ObjectCollection,
-                    items: reference_list(&[3, 3]),
-                },
-            ),
-            test_property(
-                2,
-                PmDcFeaturePropertyKind::SurfaceBody { body: reference(0) },
-            ),
-        ];
+        let (source, properties) = object_collection_result(&[3, 3]);
         let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
@@ -5995,7 +5973,7 @@ pub(crate) mod tests {
         payload: &[u8],
         policy: DecodePolicy,
     ) -> Result<super::FeatureInventory, CodecError> {
-        with_record(type_id, payload, policy, inventory)
+        with_record(type_id, payload, policy, crate::test_support::features)
     }
 
     /// Run `read` over a `PmDc` segment whose first record has `type_id` and
@@ -6006,25 +5984,14 @@ pub(crate) mod tests {
         policy: DecodePolicy,
         read: impl FnOnce(&DecodeContext<'_>, &crate::rse::RseInventory<'_>) -> Result<T, CodecError>,
     ) -> Result<T, CodecError> {
-        let bytes = primary_envelope_fixture();
-        let payload = payload.to_vec();
-        let arena = DecodeArena::new();
-        let (setup_ctx, source) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("envelope view");
-        let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
-        let segment = &mut container.rse.segments[0];
-        segment.kind = SegmentKind::PmDc;
-        let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
-            panic!("framed bulk fixture");
-        };
-        let RecordFrameState::Framed(table) = &mut bulk.records else {
-            panic!("framed record fixture");
-        };
-        table.records[0].type_id = type_id;
-        table.records[0].payload = View::over_retained(&payload);
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input view");
-        read(&ctx, &container.rse)
+        with_first_record(
+            &primary_envelope_fixture(),
+            type_id,
+            payload,
+            policy,
+            |segment| segment.kind = SegmentKind::PmDc,
+            read,
+        )
     }
 
     #[test]
@@ -6082,54 +6049,62 @@ pub(crate) mod tests {
 
     #[test]
     fn feature_parse_issue_refuses_entity_limit_before_push() {
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_entities = 0;
-        assert!(matches!(
-            inventory_with_record(END_OF_FEATURES_TYPE, &[], policy),
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == "admit Inventor PmDc feature issue"
-        ));
-        assert_eq!(
-            inventory_with_record(END_OF_FEATURES_TYPE, &[], DecodePolicy::service())
-                .expect("build the record inventory")
-                .issues
-                .len(),
-            1
-        );
+        assert_issue_refused_before_push("admit Inventor PmDc feature issue", |policy| {
+            inventory_with_record(END_OF_FEATURES_TYPE, &[], policy).map(|found| found.issues.len())
+        });
+    }
+
+    /// A selected edge of item `item`, straight along X from the origin to `end`.
+    pub(in crate::feature) fn straight_edge(
+        item: u32,
+        end: f64,
+    ) -> crate::feature::edge_selection::historical::SelectedEdge {
+        let point = |x| {
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, 0.0, 0.0))
+                .expect("point")
+        };
+        crate::feature::edge_selection::historical::SelectedEdge {
+            owner: 7,
+            owners: 1,
+            item,
+            geometry: crate::feature::edge_selection::geometry::EdgeGeometry {
+                start: point(0.0),
+                end: point(end),
+                interior: point(end / 2.0),
+                tangent: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            },
+            faces: None,
+            qualifier_assumed: false,
+            fitted: false,
+        }
+    }
+
+    pub(crate) fn work_point(ordinal: u32, origin: [f64; 3]) -> PmDcFeatureProperty {
+        crate::record_identity::Located::new(
+            PmDcFeaturePropertyPayload {
+                save_version_major: 19,
+                header: test_header(),
+                kind: PmDcFeaturePropertyKind::WorkPoint {
+                    entity_flags: 0,
+                    values: vec![0; 3],
+                    origin: origin
+                        .map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite")),
+                    references: [reference_list(&[]), reference_list(&[])],
+                },
+            },
+            crate::record_identity::RecordTypeId::from_bytes(super::WORK_POINT_TYPE),
+            segment(),
+            ordinal,
+        )
     }
 
     pub(crate) fn segment() -> cadmpeg_ir::ids::IdentityKey {
         cadmpeg_ir::identity_key!("generated")
     }
 
-    fn references(values: &[u32]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&2u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-        bytes.extend_from_slice(
-            &(u32::try_from(values.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        if !values.is_empty() {
-            bytes.extend_from_slice(
-                &(u32::try_from(values.len()).expect("fixture value fits u32")).to_le_bytes(),
-            );
-            bytes.extend_from_slice(&0u32.to_le_bytes());
-        }
-        for value in values {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes
-    }
-
     fn utf16(value: &str) -> Vec<u8> {
-        let units = value.encode_utf16().collect::<Vec<_>>();
-        let mut bytes = (u32::try_from(units.len()).expect("fixture value fits u32"))
-            .to_le_bytes()
-            .to_vec();
-        for unit in units {
-            bytes.extend_from_slice(&unit.to_le_bytes());
-        }
+        let mut bytes = Vec::new();
+        cadmpeg_test_support::bytes::push_lp_utf16(&mut bytes, value);
         bytes
     }
 
@@ -6139,15 +6114,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn reference_list(values: &[u32]) -> PmDcReferenceList {
-        PmDcReferenceList::new(
-            2,
-            (!values.is_empty()).then_some(crate::pmdc::PmDcListMetadata::U32([
-                u32::try_from(values.len()).expect("fixture value fits u32"),
-                0,
-            ])),
-            values.iter().copied().map(reference).collect(),
-        )
-        .expect("test list metadata matches length")
+        counted_list(2, values.iter().copied().map(reference).collect())
     }
 
     pub(crate) fn test_header() -> PmDcContentHeader {
@@ -6310,6 +6277,87 @@ pub(crate) mod tests {
         assert_eq!(inventory.unnamed_optional_label_count(&fixed_owners), 1);
     }
 
+    /// The payload of a feature label owned by the record at `owner_ordinal`
+    /// that lists the records `participants`.
+    pub(super) fn label_payload(
+        save_version_major: u8,
+        owner_ordinal: u32,
+        index: u32,
+        participants: &[u32],
+        name: String,
+        class_id: ClassId,
+    ) -> PmDcFeatureLabelPayload {
+        PmDcFeatureLabelPayload::try_from(PmDcFeatureLabelPayloadWire {
+            save_version_major,
+            header: PmDcLinkedHeader {
+                header_value: 0,
+                header_id: 0,
+                values: [0; 2],
+                flags_extension: None,
+                owner: reference(owner_ordinal + 1),
+                parent: reference(0),
+                next: reference(0),
+            },
+            index,
+            participants: reference_list(participants),
+            name,
+            name_units: None,
+            class_id: class_id.into(),
+        })
+        .expect("valid label fixture")
+    }
+
+    /// The version 18 kernel entity link at `ordinal` that joins body record 1
+    /// to the kernel entity `entity_id`.
+    pub(super) fn body_entity_link(
+        segment: cadmpeg_ir::ids::IdentityKey,
+        ordinal: u32,
+        entity_id: u32,
+    ) -> crate::feature::PmDcKernelEntityLink {
+        Located::new(
+            crate::feature::PmDcKernelEntityLinkPayload {
+                save_version_major: 18,
+                header_value: 0,
+                header_id: 77,
+                selection_source: 0,
+                state: 0,
+                body: reference(1),
+                entity_id,
+                entity_type: 42,
+            },
+            crate::record_identity::RecordTypeId::from_bytes(
+                crate::feature::KERNEL_ENTITY_LINK_TYPE,
+            ),
+            segment,
+            ordinal,
+        )
+    }
+
+    /// The work axis through `origin` along `span`.
+    pub(super) fn work_axis(ordinal: u32, origin: [f64; 3], span: [f64; 3]) -> PmDcFeatureProperty {
+        let finite = |values: [f64; 3]| {
+            values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite"))
+        };
+        Located::new(
+            crate::feature::PmDcFeaturePropertyPayload {
+                save_version_major: 19,
+                header: test_header(),
+                kind: PmDcFeaturePropertyKind::WorkAxis {
+                    entity_flags: 0,
+                    values: vec![0; 3],
+                    references: reference_list(&[]),
+                    marker: false,
+                    origin: finite(origin),
+                    span: finite(span),
+                    state: 0,
+                },
+            },
+            crate::record_identity::RecordTypeId::from_bytes(crate::feature::WORK_AXIS_TYPE),
+            segment(),
+            ordinal,
+        )
+    }
+
     pub(crate) fn test_label(
         owner_ordinal: u32,
         index: u32,
@@ -6317,24 +6365,14 @@ pub(crate) mod tests {
         participants: &[u32],
     ) -> PmDcFeatureLabel {
         Located::new(
-            PmDcFeatureLabelPayload::try_from(PmDcFeatureLabelPayloadWire {
-                save_version_major: 16,
-                header: PmDcLinkedHeader {
-                    header_value: 0,
-                    header_id: 0,
-                    values: [0; 2],
-                    flags_extension: None,
-                    owner: reference(owner_ordinal + 1),
-                    parent: reference(0),
-                    next: reference(0),
-                },
+            label_payload(
+                16,
+                owner_ordinal,
                 index,
-                participants: reference_list(participants),
-                name: format!("Feature {index}"),
-                name_units: None,
-                class_id: class_id.into(),
-            })
-            .expect("valid label fixture"),
+                participants,
+                format!("Feature {index}"),
+                class_id,
+            ),
             crate::record_identity::RecordTypeId::from_bytes(FEATURE_LABEL_TYPE),
             segment().clone(),
             owner_ordinal + 1000,
@@ -6384,11 +6422,8 @@ pub(crate) mod tests {
             ))
             .expect("identity grammar"),
             owner: None,
-            source_ordinal: raw.identity.record_ordinal,
-            closure_ordinal: raw.identity.record_ordinal,
             name: raw.name.clone(),
-            expression: String::new(),
-            dependencies: Vec::new(),
+            formula: crate::design::Formula::default(),
             dimension: PmDcUnitDimension::Dimensionless,
             number: None,
             symbol: None,
@@ -6414,22 +6449,14 @@ pub(crate) mod tests {
     }
 
     fn test_sketch(raw: &crate::sketch::PmDcSketch) -> crate::sketch::read::ReadSketch {
-        use crate::sketch::read::{frame_value, ReadSketch, SketchAxes};
-        let axes = SketchAxes::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("placement");
-        ReadSketch {
-            id: SketchId::mint(format!("inventor:design:sketch#{}-50", segment())).expect("id"),
-            owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
-                .expect("owner"),
-            name: None,
-            frame: frame_value(axes.origin, axes.normal, axes.u_axis),
-            axes,
-            profiles: Vec::new(),
+        crate::sketch::read::ReadSketch {
             native_ref: Some(raw.id()),
+            ..crate::test_support::origin_plane_sketch(
+                SketchId::mint(format!("inventor:design:sketch#{}-50", segment())).expect("id"),
+                "inventor:design:feature#sketch-owner",
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
         }
     }
 
@@ -6586,9 +6613,9 @@ pub(crate) mod tests {
         };
         bytes.extend_from_slice(&69u32.to_le_bytes());
         bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(&references(&[]));
+        bytes.extend_from_slice(&reference_list_bytes(&[]));
         bytes.extend_from_slice(&7u32.to_le_bytes());
-        bytes.extend_from_slice(&references(&[0x8000_0010, 0x8000_0011]));
+        bytes.extend_from_slice(&reference_list_bytes(&[0x8000_0010, 0x8000_0011]));
         for index in 0..6 {
             bytes.extend_from_slice(&(0x8000_0020u32 + index).to_le_bytes());
         }
@@ -6641,7 +6668,7 @@ pub(crate) mod tests {
         label.extend_from_slice(&18u16.to_le_bytes());
         label.extend_from_slice(&[0; 20]);
         label.extend_from_slice(&0u32.to_le_bytes());
-        label.extend(references(&[]));
+        label.extend(reference_list_bytes(&[]));
         label.extend(utf16("a"));
         label.extend_from_slice(&[0xab; 16]);
         label
@@ -6667,7 +6694,7 @@ pub(crate) mod tests {
     fn feature_record_forms_are_admitted() {
         let mut feature = content(0);
         feature.extend_from_slice(&[0; 8]);
-        feature.extend(references(&[]));
+        feature.extend(reference_list_bytes(&[]));
         feature.extend_from_slice(&0u32.to_le_bytes());
         let mut property = content(0);
         property.extend(utf16("a"));
@@ -7063,7 +7090,7 @@ pub(crate) mod tests {
         fillet_selection.extend_from_slice(&4u32.to_le_bytes());
         fillet_selection.extend_from_slice(&0u32.to_le_bytes());
         let parsed = parse(&fillet_selection, |ctx, source| {
-            parse_fillet_edge_selection(ctx, source, 16).expect("fillet edge selection")
+            parse_wide_enumeration(ctx, source, 16).expect("fillet edge selection")
         });
         assert!(matches!(
             parsed.kind,
@@ -7086,7 +7113,7 @@ pub(crate) mod tests {
         ));
 
         let mut collection = content(12);
-        collection.extend_from_slice(&references(&[0x8000_0004, 0x8000_0005]));
+        collection.extend_from_slice(&reference_list_bytes(&[0x8000_0004, 0x8000_0005]));
         let parsed = parse(&collection, |ctx, source| {
             parse_boundary_patch(ctx, source, 16).expect("boundary patch")
         });
@@ -7220,7 +7247,7 @@ pub(crate) mod tests {
         label.extend_from_slice(&0u32.to_le_bytes());
         label.extend_from_slice(&0u32.to_le_bytes());
         label.extend_from_slice(&4u32.to_le_bytes());
-        label.extend_from_slice(&references(&[0x8000_0013]));
+        label.extend_from_slice(&reference_list_bytes(&[0x8000_0013]));
         label.extend_from_slice(&utf16("Extrude1"));
         label.extend_from_slice(&[0xabu8; 16]);
         let parsed = parse(&label, |ctx, source| {
@@ -7243,7 +7270,7 @@ pub(crate) mod tests {
         for value in [0u32, 0, 0x8000_000d, 0, 0, 4] {
             label.extend_from_slice(&value.to_le_bytes());
         }
-        label.extend_from_slice(&references(&[0x8000_0013]));
+        label.extend_from_slice(&reference_list_bytes(&[0x8000_0013]));
         label.extend_from_slice(&3u32.to_le_bytes());
         for unit in stored {
             label.extend_from_slice(&unit.to_le_bytes());
@@ -7277,7 +7304,7 @@ pub(crate) mod tests {
         let mut feature = content_at(7, 29, &[]);
         feature.extend_from_slice(&2908i32.to_le_bytes());
         feature.extend_from_slice(&0u32.to_le_bytes());
-        feature.extend_from_slice(&references(&[0x8000_0004]));
+        feature.extend_from_slice(&reference_list_bytes(&[0x8000_0004]));
         feature.extend_from_slice(&9u32.to_le_bytes());
         let parsed = parse(&feature, |_, source| {
             parse_feature(source, 29).expect("feature")

@@ -248,78 +248,69 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
             design_parameter_scopes: vec![scope],
             ..Default::default()
         };
-        crate::test_support::with_decode_context(|decode| {
-            let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-            let findings = |native: &crate::native::F3dNative| {
-                let ctx = crate::validate::Ctx::new(
-                    &ir,
-                    native,
-                    decode,
-                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                );
-                let mut findings = Vec::new();
-                crate::validate::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings)
+        let findings = |native: &crate::native::F3dNative| {
+            super::findings_of(native, |ctx, findings| {
+                crate::validate::parameter_scopes::validate_parameter_scopes(ctx, findings)
                     .unwrap();
-                findings
-            };
-            assert!(findings(&native).is_empty());
-            // A group of three members keeps every kind code.
-            let mut group = native.clone();
-            group.design_parameter_scopes[0]
-                .try_edit(|draft| {
-                    crate::design::test_support::lengthen_scope_frame(draft, 268);
-                    draft.payload = DesignScopePayload::AsBuilt(Some(
-                        DesignAssemblyAlignment::try_new(
-                            0.0,
-                            [0.0; 3],
-                            Vec::new(),
-                            Some(DesignAssemblyAlignmentForm::Qualified(
-                                placement_operands.clone(),
-                            )),
-                        )
-                        .unwrap()
-                        .with_additional_members(vec![third.clone()])
-                        .unwrap(),
-                    ));
-                })
-                .unwrap();
-            for code in [None, Some(0), Some(5), Some(11)] {
-                for native in [&mut native, &mut group] {
-                    native.design_parameter_scopes[0]
-                        .assembly_alignment_mut()
-                        .unwrap()
-                        .joint_code = code.map(|value| Located { value, offset: 90 });
-                    let findings = findings(native);
-                    assert!(findings.is_empty(), "{code:?}: {findings:?}");
-                }
+            })
+        };
+        assert!(findings(&native).is_empty());
+        // A group of three members keeps every kind code.
+        let mut group = native.clone();
+        group.design_parameter_scopes[0]
+            .try_edit(|draft| {
+                crate::design::test_support::lengthen_scope_frame(draft, 268);
+                draft.payload = DesignScopePayload::AsBuilt(Some(
+                    DesignAssemblyAlignment::try_new(
+                        0.0,
+                        [0.0; 3],
+                        Vec::new(),
+                        Some(DesignAssemblyAlignmentForm::Qualified(
+                            placement_operands.clone(),
+                        )),
+                    )
+                    .unwrap()
+                    .with_additional_members(vec![third.clone()])
+                    .unwrap(),
+                ));
+            })
+            .unwrap();
+        for code in [None, Some(0), Some(5), Some(11)] {
+            for native in [&mut native, &mut group] {
+                native.design_parameter_scopes[0]
+                    .assembly_alignment_mut()
+                    .unwrap()
+                    .joint_code = code.map(|value| Located { value, offset: 90 });
+                let findings = findings(native);
+                assert!(findings.is_empty(), "{code:?}: {findings:?}");
             }
-            for wrong_version in [1, 2, 3, 4, 5, 6]
-                .into_iter()
-                .filter(|other| *other != version)
-            {
-                native.design_types[0].set_version(wrong_version);
-                let rejected = findings(&native);
-                assert_eq!(rejected.len(), 1);
-                assert_eq!(
-                    rejected[0].check,
-                    cadmpeg_ir::report::check::Check::NativeLinks
-                );
-                assert_eq!(
-                    rejected[0].entity.as_deref(),
-                    Some(native.design_parameter_scopes[0].id.as_str())
-                );
-                assert_eq!(
-                    rejected[0].message,
-                    "Fusion Design parameter scope has an invalid paired frame"
-                );
-            }
-        });
+        }
+        for wrong_version in [1, 2, 3, 4, 5, 6]
+            .into_iter()
+            .filter(|other| *other != version)
+        {
+            native.design_types[0].set_version(wrong_version);
+            let rejected = findings(&native);
+            assert_eq!(rejected.len(), 1);
+            assert_eq!(
+                rejected[0].check,
+                cadmpeg_ir::report::check::Check::NativeLinks
+            );
+            assert_eq!(
+                rejected[0].entity.as_deref(),
+                Some(native.design_parameter_scopes[0].id.as_str())
+            );
+            assert_eq!(
+                rejected[0].message,
+                "Fusion Design parameter scope has an invalid paired frame"
+            );
+        }
         let assemble = DesignParameterScope::empty(
             &format!("{segment}/BulkStream.dat:design-parameter-scope#3"),
             DesignFeatureKind::Assemble,
             3,
         );
-        let mut types = std::collections::HashMap::from([
+        let mut types = crate::design::decode::meta::StreamTypes::from_iter([
             (
                 3,
                 (crate::design::decode::scopes::assembly_v3::TYPE_GUID, 3),
@@ -334,7 +325,7 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
         assert!(crate::validate::assembly::valid_assembly_operand_path_link(
             &assemble, path, 41, &types,
         ));
-        types.get_mut(&64).unwrap().1 = 1;
+        types.get_mut(64).unwrap().1 = 1;
         assert!(
             !crate::validate::assembly::valid_assembly_operand_path_link(
                 &assemble, path, 41, &types,
@@ -370,7 +361,7 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
                         &placement,
                         path,
                         &operand.frame,
-                        &std::collections::HashMap::new(),
+                        &crate::design::decode::meta::StreamTypes::default(),
                     ),
                     "{length}-byte locator under a placement-ordered scope"
                 );

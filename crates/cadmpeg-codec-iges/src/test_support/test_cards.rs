@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Card, directory, and parameter byte builders for crate tests.
 
+use crate::card::write::{lay_out, FreeFormat};
+use cadmpeg_core::CodecError;
 use std::fmt::Write as _;
 
 // A card is columns 1-72 of data, the section letter in column 73, the
@@ -23,15 +25,50 @@ pub(crate) fn card_with_ending(data: &[u8], section: u8, sequence: u32, ending: 
     card
 }
 
-pub(crate) fn fixed_ascii_with_global(global: &[u8]) -> Vec<u8> {
-    match crate::global::layout_global_cards(global) {
-        Ok(cards) => {
-            fixed_ascii_with_global_cards(&cards.iter().map(Vec::as_slice).collect::<Vec<_>>())
-        }
-        Err(_) => {
-            fixed_ascii_with_global_cards(&global.chunks(CARD_DATA_COLUMNS).collect::<Vec<_>>())
-        }
+/// The card payloads that the writer gives the fields of `section`.
+pub(crate) fn laid_out(
+    section: FreeFormat,
+    bytes: &[u8],
+    delimiters: (u8, u8),
+) -> Result<Vec<Vec<u8>>, CodecError> {
+    let mut cards = Vec::new();
+    lay_out(section, bytes, delimiters, |card| {
+        cards.push(card.to_vec());
+        Ok(())
+    })?;
+    Ok(cards)
+}
+
+/// The parameter and record delimiters that a Global record states.
+fn stated_delimiters(global: &[u8]) -> Option<(u8, u8)> {
+    let (parameter, record) = match global {
+        [b',', record @ ..] => (b',', record),
+        [b'1', b'H', parameter, end, record @ ..] if parameter == end => (*parameter, record),
+        _ => return None,
+    };
+    match record {
+        [end, ..] if *end == parameter => Some((parameter, b';')),
+        [b'1', b'H', record, end, ..] if *end == parameter => Some((parameter, *record)),
+        _ => None,
     }
+}
+
+/// The payloads of the Global cards of `global`, laid out as the writer lays
+/// them out. A record that has no layout fills each card.
+pub(crate) fn global_payloads(global: &[u8]) -> Vec<Vec<u8>> {
+    stated_delimiters(global)
+        .and_then(|delimiters| laid_out(FreeFormat::Global, global, delimiters).ok())
+        .unwrap_or_else(|| {
+            global
+                .chunks(CARD_DATA_COLUMNS)
+                .map(<[u8]>::to_vec)
+                .collect()
+        })
+}
+
+pub(crate) fn fixed_ascii_with_global(global: &[u8]) -> Vec<u8> {
+    let cards = global_payloads(global);
+    fixed_ascii_with_global_cards(&cards.iter().map(Vec::as_slice).collect::<Vec<_>>())
 }
 
 pub(crate) fn fixed_ascii_with_global_cards(cards: &[&[u8]]) -> Vec<u8> {
@@ -48,10 +85,7 @@ pub(crate) fn fixed_ascii_with_global_cards(cards: &[&[u8]]) -> Vec<u8> {
 }
 
 pub(crate) fn global_card_count(global: &[u8]) -> usize {
-    crate::global::layout_global_cards(global).map_or_else(
-        |_| global.len().div_ceil(CARD_DATA_COLUMNS),
-        |cards| cards.len(),
-    )
+    global_payloads(global).len()
 }
 
 pub(crate) fn directory_card(fields: [&str; 9], sequence: u32) -> Vec<u8> {
@@ -70,12 +104,13 @@ pub(crate) fn parameter_card(data: &[u8], directory_sequence: u32, sequence: u32
     card(&payload, b'P', sequence)
 }
 
-pub(super) fn parameter_cards(
-    data: &[u8],
+/// One Parameter Data card for each fragment, numbered from `first_sequence`.
+fn numbered_parameter_cards<'a>(
+    fragments: impl IntoIterator<Item = &'a [u8]>,
     directory_sequence: u32,
     first_sequence: u32,
 ) -> Vec<u8> {
-    parameter_fragments(data)
+    fragments
         .into_iter()
         .enumerate()
         .flat_map(|(index, chunk)| {
@@ -88,6 +123,18 @@ pub(super) fn parameter_cards(
         .collect()
 }
 
+pub(super) fn parameter_cards(
+    data: &[u8],
+    directory_sequence: u32,
+    first_sequence: u32,
+) -> Vec<u8> {
+    numbered_parameter_cards(
+        parameter_fragments(data),
+        directory_sequence,
+        first_sequence,
+    )
+}
+
 pub(super) fn parameter_fragment_count(data: &[u8]) -> usize {
     parameter_fragments(data).len()
 }
@@ -97,16 +144,7 @@ pub(super) fn raw_parameter_cards(
     directory_sequence: u32,
     first_sequence: u32,
 ) -> Vec<u8> {
-    data.chunks(64)
-        .enumerate()
-        .flat_map(|(index, chunk)| {
-            parameter_card(
-                chunk,
-                directory_sequence,
-                first_sequence + u32::try_from(index).unwrap(),
-            )
-        })
-        .collect()
+    numbered_parameter_cards(data.chunks(64), directory_sequence, first_sequence)
 }
 
 pub(super) fn raw_parameter_fragment_count(data: &[u8]) -> usize {

@@ -1,13 +1,93 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Indexed procedural admission at explicit append-only model boundaries.
+//! The link of a carrier to the construction that defines it, and indexed
+//! admission of such links at explicit append-only model boundaries.
 
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 
 use super::{ProceduralCarrierError, Topology};
-use crate::geometry::{ProceduralCurve, ProceduralSurface};
+use crate::geometry::{
+    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+};
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+
+impl Surface {
+    /// Make `procedural` the construction of this carrier. Its solved geometry
+    /// becomes the construction's cache. Geometry that is not stated is no
+    /// cache, except where the construction states the fit of one: that cache
+    /// stays `Unknown`.
+    pub fn attach(&mut self, procedural: &ProceduralSurface) -> Result<(), ProceduralCarrierError> {
+        let fitted = procedural.cache_fit_tolerance().is_some();
+        let cache = match &mut self.geometry {
+            SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            } if *construction == procedural.id => {
+                if fitted {
+                    return Err(ProceduralCarrierError::new(format!(
+                        "direct procedural surface {} cannot carry a solved-cache tolerance",
+                        self.id
+                    )));
+                }
+                return Ok(());
+            }
+            SurfaceGeometry::Procedural { construction, .. } => {
+                return Err(ProceduralCarrierError::new(format!(
+                    "surface {} is already owned by procedural construction {construction}",
+                    self.id
+                )));
+            }
+            SurfaceGeometry::Solved(solved) => {
+                std::mem::replace(solved, SolvedSurfaceGeometry::Unknown { record: None })
+            }
+        };
+        self.geometry = SurfaceGeometry::Procedural {
+            construction: procedural.id.clone(),
+            cache: (fitted || cache.is_stated()).then_some(cache),
+        };
+        Ok(())
+    }
+}
+
+impl Curve {
+    /// Make `procedural` the construction of this carrier. Its solved geometry
+    /// becomes the construction's cache. Geometry that is not stated is no
+    /// cache, except where the construction states the fit of one: that cache
+    /// stays `Unknown`.
+    pub fn attach(&mut self, procedural: &ProceduralCurve) -> Result<(), ProceduralCarrierError> {
+        let fitted = procedural.cache_fit_tolerance().is_some();
+        let cache = match &mut self.geometry {
+            CurveGeometry::Procedural {
+                construction,
+                cache: None,
+            } if *construction == procedural.id => {
+                if fitted {
+                    return Err(ProceduralCarrierError::new(format!(
+                        "direct procedural curve {} cannot carry a solved-cache tolerance",
+                        self.id
+                    )));
+                }
+                return Ok(());
+            }
+            CurveGeometry::Procedural { construction, .. } => {
+                return Err(ProceduralCarrierError::new(format!(
+                    "curve {} is already owned by procedural construction {construction}",
+                    self.id
+                )));
+            }
+            CurveGeometry::Solved(solved) => {
+                std::mem::replace(solved, SolvedCurveGeometry::Unknown { record: None })
+            }
+        };
+        self.geometry = CurveGeometry::Procedural {
+            construction: procedural.id.clone(),
+            cache: (fitted || cache.is_stated()).then_some(cache),
+        };
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 struct FamilyIndex {
@@ -65,27 +145,50 @@ impl FamilyIndex {
         construction: &str,
         owner_at: impl Fn(usize) -> &'text str,
     ) -> Result<usize, ProceduralCarrierError> {
-        if self.constructions.contains(construction) {
-            return Err(ProceduralCarrierError::new(format!(
-                "procedural {noun} construction {construction} already exists"
-            )));
-        }
-        if let Some(group) = self.associations.get(construction) {
-            for &slot in group {
-                let other = owner_at(slot);
-                if owner != other {
-                    return Err(ProceduralCarrierError::new(format!(
-                        "procedural {noun} construction {construction} already owns {noun} {other}"
-                    )));
-                }
-            }
-        }
-        self.owners.get(owner).copied().ok_or_else(|| {
-            ProceduralCarrierError::new(format!(
-                "procedural {noun} {construction} references missing {noun} {owner}"
-            ))
-        })
+        owner_slot(
+            noun,
+            owner,
+            construction,
+            self.constructions.contains(construction),
+            || match self.associations.get(construction).and_then(|group| {
+                group
+                    .iter()
+                    .map(|&slot| owner_at(slot))
+                    .find(|&other| owner != other)
+            }) {
+                Some(other) => Err(other),
+                None => Ok(self.owners.get(owner).copied()),
+            },
+        )
     }
+}
+
+/// The slot of the carrier that takes a new construction. `exists` states that
+/// the model already holds the construction. `carriers` returns the slot of the
+/// carrier with the identity `owner`, or else the identity of another carrier
+/// that the construction already owns.
+pub(super) fn owner_slot<'text>(
+    noun: &str,
+    owner: &str,
+    construction: &str,
+    exists: bool,
+    carriers: impl FnOnce() -> Result<Option<usize>, &'text str>,
+) -> Result<usize, ProceduralCarrierError> {
+    if exists {
+        return Err(ProceduralCarrierError::new(format!(
+            "procedural {noun} construction {construction} already exists"
+        )));
+    }
+    let slot = carriers().map_err(|other| {
+        ProceduralCarrierError::new(format!(
+            "procedural {noun} construction {construction} already owns {noun} {other}"
+        ))
+    })?;
+    slot.ok_or_else(|| {
+        ProceduralCarrierError::new(format!(
+            "procedural {noun} {construction} references missing {noun} {owner}"
+        ))
+    })
 }
 
 /// Owned indexes for a scope that only appends carriers and constructions.
@@ -151,7 +254,7 @@ impl ProceduralIndex {
             .geometry
             .procedural_construction()
             .is_some();
-        let result = geometry.attach_procedural_curve(owner, slot, procedural);
+        let result = geometry.attach_procedural_curve(slot, procedural);
         if result.is_ok() {
             let construction = geometry
                 .procedural_curves
@@ -208,7 +311,7 @@ impl ProceduralIndex {
             .geometry
             .procedural_construction()
             .is_some();
-        let result = geometry.attach_procedural_surface(owner, slot, procedural);
+        let result = geometry.attach_procedural_surface(slot, procedural);
         if result.is_ok() {
             let construction = geometry
                 .procedural_surfaces
@@ -294,61 +397,14 @@ impl Topology {
     }
 }
 
-// Serde reconstruction has no decode session. It uses standard allocation
-// with the same owner selection and semantic rejection as decode admission.
-pub(super) struct ReconstructedAdmission {
-    owners: HashMap<String, usize>,
-    associations: HashMap<String, Vec<String>>,
-    constructions: HashSet<String>,
-}
-
-impl ReconstructedAdmission {
-    pub(super) fn new<'a>(carriers: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> Self {
-        let mut owners = HashMap::new();
-        let mut associations: HashMap<String, Vec<String>> = HashMap::new();
-        for (slot, (owner, construction)) in carriers.enumerate() {
-            owners.entry(owner.to_owned()).or_insert(slot);
-            if let Some(construction) = construction {
-                associations
-                    .entry(construction.to_owned())
-                    .or_default()
-                    .push(owner.to_owned());
-            }
-        }
-        Self {
-            owners,
-            associations,
-            constructions: HashSet::new(),
-        }
-    }
-
-    pub(super) fn owner(
-        &self,
-        noun: &str,
-        owner: &str,
-        construction: &str,
-    ) -> Result<usize, ProceduralCarrierError> {
-        if self.constructions.contains(construction) {
-            return Err(ProceduralCarrierError::new(format!(
-                "procedural {noun} construction {construction} already exists"
-            )));
-        }
-        if let Some(associated) = self.associations.get(construction) {
-            if let Some(other) = associated.iter().find(|other| other.as_str() != owner) {
-                return Err(ProceduralCarrierError::new(format!(
-                    "procedural {noun} construction {construction} already owns {noun} {other}"
-                )));
-            }
-        }
-        self.owners.get(owner).copied().ok_or_else(|| {
-            ProceduralCarrierError::new(format!(
-                "procedural {noun} {construction} references missing {noun} {owner}"
-            ))
-        })
-    }
-
-    pub(super) fn accept(&mut self, construction: &str) {
-        self.constructions.insert(construction.to_owned());
+/// The text of an attachment that is refused.
+pub(super) fn refusal(
+    attached: Result<Result<(), ProceduralCarrierError>, CodecError>,
+) -> Option<String> {
+    match attached {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(error.to_string()),
+        Err(error) => Some(error.to_string()),
     }
 }
 

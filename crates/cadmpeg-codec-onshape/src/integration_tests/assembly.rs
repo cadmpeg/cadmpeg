@@ -5,25 +5,6 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use std::path::Path;
 
-fn read(definition: serde_json::Value) -> (crate::reader::Model, Report) {
-    let mut report = Report::default();
-    let model = read_bytes(
-        Path::new("synthetic.onshape-bundle"),
-        &bundle(definition),
-        &mut report,
-    )
-    .unwrap();
-    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir).unwrap();
-    assert!(
-        !validation
-            .findings
-            .iter()
-            .any(|finding| finding.severity == cadmpeg_ir::report::Severity::Error),
-        "{:?}",
-        validation.findings
-    );
-    (model, report)
-}
 #[test]
 fn shared_part_instances_keep_transforms_and_fixed_state() {
     let (model, report) = read(definition());
@@ -417,16 +398,26 @@ fn a_given_up_instance_names_only_the_joints_its_mates_map_to() {
     definition["rootAssembly"]["features"] = json!([
         mate("planar", "PLANAR"),
         frameless,
-        mate("fastened", "FASTENED")
+        mate("fastened", "FASTENED"),
+        mate("slot", "PIN_SLOT")
     ]);
     let (_, report) = read(definition);
     let charges = charges(&report, &format!("{DEFINITION}#/rootAssembly/instances/1"));
     let [charge] = charges.as_slice() else {
         panic!("one charge: {:?}", report.losses());
     };
-    let joint = crate::reader::id("joint", "[]:fastened");
-    assert!(
-        charge.ends_with(&format!("; dropped=[{joint}]")),
+    let dropped = charge.rsplit_once("; dropped=[").unwrap().1;
+    let mut joints = dropped
+        .trim_end_matches(']')
+        .split(", ")
+        .collect::<Vec<_>>();
+    joints.sort_unstable();
+    assert_eq!(
+        joints,
+        [
+            crate::reader::id("joint", "[]:fastened"),
+            crate::reader::id("joint", "[]:slot")
+        ],
         "{charge}"
     );
 }
@@ -510,11 +501,12 @@ fn a_repeated_mate_id_is_given_up_only_where_its_content_differs() {
 #[test]
 fn fetched_external_part_binds_final_part_id() {
     use std::io::{Cursor, Write};
-    for (version, fetched, format, bound) in [
-        ("v", true, 1, true),
-        ("other", true, 1, false),
-        ("v", false, 1, false),
-        ("v", true, 0, false),
+    for (version, fetched, format, part_id, bound) in [
+        ("v", true, 1, "part", true),
+        ("other", true, 1, "part", false),
+        ("v", false, 1, "part", false),
+        ("v", true, 0, "part", false),
+        ("v", true, 1, "different-part", false),
     ] {
         let mut definition = definition();
         for pointer in ["/rootAssembly/instances", "/parts"] {
@@ -524,6 +516,7 @@ fn fetched_external_part_binds_final_part_id() {
                 .as_array_mut()
                 .unwrap()
             {
+                row["partId"] = json!(part_id);
                 row["documentId"] = json!("remote");
                 row["documentVersion"] = json!(version);
                 row["configuration"] = json!("Yj0yO2E9MQ==");
@@ -598,6 +591,72 @@ fn external_bundle(entry: &serde_json::Value, rows: impl Fn(&mut serde_json::Val
     zip.start_file("external/0/export.step", options).unwrap();
     zip.write_all(crate::test_support::step()).unwrap();
     zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn instances_of_two_versions_of_a_part_place_two_definitions() {
+    let entry = json!({"documentId":"remote","elementId":"studio","versionId":"v0","microversionId":"m","fetched":"external/0"});
+    let versions = |row: &mut serde_json::Value| {
+        let version = if row["name"] == json!("second") {
+            "v2"
+        } else {
+            "v1"
+        };
+        row["documentVersion"] = json!(version);
+    };
+    let mut report = Report::default();
+    let bytes = external_bundle(&entry, versions);
+    let model = read_bytes(Path::new("synthetic.onshape-bundle"), &bytes, &mut report).unwrap();
+    let version = |name: &str| {
+        let model = &model.ir.model;
+        let placed = |o: &&cadmpeg_ir::products::Occurrence| o.name.as_deref() == Some(name);
+        let prototype = &model.occurrences.iter().find(placed).unwrap().prototype;
+        let mut definitions = model.product_definitions.iter();
+        let definition = definitions.find(|part| part.id == *prototype).unwrap();
+        let cadmpeg_ir::products::Storage::External(document) = &definition.storage else {
+            panic!("a part of another document")
+        };
+        document.version.as_ref().unwrap().as_str().to_owned()
+    };
+    assert_eq!(version("first"), "v1");
+    assert_eq!(version("second"), "v2");
+}
+
+#[test]
+fn an_instance_of_another_document_without_a_state_takes_the_one_record_of_its_element() {
+    for (versions, label) in [(&["v1"][..], Some("unit cube")), (&["v1", "v2"], None)] {
+        let mut definition = definition();
+        let remote = |mut row: serde_json::Value| {
+            row["documentId"] = json!("remote");
+            row
+        };
+        let of_versions = |row: serde_json::Value| {
+            let rows = versions.iter().map(|version| {
+                let mut row = remote(row.clone());
+                row["versionId"] = json!(version);
+                row
+            });
+            rows.collect::<serde_json::Value>()
+        };
+        let nested = json!({"elementId":"nested","instances":[remote(part("child"))]});
+        definition["parts"] = of_versions(definition["parts"][0].clone());
+        definition["subAssemblies"] = of_versions(nested);
+        definition["rootAssembly"]["instances"] = json!([
+            remote(part("first")),
+            remote(json!({"id":"second","type":"Assembly","elementId":"nested"}))
+        ]);
+        let (model, _) = read(definition);
+        let model = &model.ir.model;
+        let label_of = |name: &str| {
+            let placed = |o: &&cadmpeg_ir::products::Occurrence| o.name.as_deref() == Some(name);
+            let prototype = &model.occurrences.iter().find(placed)?.prototype;
+            let mut definitions = model.product_definitions.iter();
+            let definition = definitions.find(|part| part.id == *prototype)?;
+            definition.label.as_deref()
+        };
+        assert_eq!(label_of("first"), label, "{versions:?}");
+        assert_eq!(label_of("child"), label, "{versions:?}");
+    }
 }
 
 #[test]

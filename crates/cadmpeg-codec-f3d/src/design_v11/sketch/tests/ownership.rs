@@ -1,7 +1,7 @@
 //! Where the sketch owners that no timeline item lists take their place.
 
 use super::super::timeline;
-use super::super::{group_id, hold, project, Sketches};
+use super::super::{group_id, hold, listed, project, Listed, Sketches};
 use super::*;
 
 const FIRST: &str = "f3d:model:feature#extrude:1";
@@ -14,6 +14,7 @@ fn tail(state: i64, history: Option<&'static str>) -> Tail<'static> {
         previous: Some(state - 1),
         flags: None,
         history,
+        linked: &[],
     }
 }
 
@@ -54,7 +55,7 @@ fn held(tail: Option<Tail<'static>>) -> (Vec<String>, Vec<LossNote>) {
             "",
             vec![unresolved_sketch(OWNER)],
             &[sketch_feature()],
-            &tails,
+            (&tails, &Listed::new()),
             &mut projected,
             &mut losses,
         )
@@ -137,7 +138,7 @@ fn unlisted_owners_join_the_first_timeline_or_stay_in_a_root_group() {
                 "",
                 vec![unresolved_sketch(OWNER)],
                 &[],
-                &Tails::new(),
+                (&Tails::new(), &Listed::new()),
                 into,
                 &mut Vec::new(),
             )
@@ -209,7 +210,7 @@ fn a_synthesized_owner_beside_timeline_items_is_a_member_of_the_timeline_not_a_n
             "",
             vec![unresolved_sketch(OWNER)],
             &[],
-            &tails,
+            (&tails, &Listed::new()),
             &mut projected,
             &mut losses,
         )
@@ -303,7 +304,7 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
             "",
             vec![unresolved_sketch(OWNER)],
             &[],
-            &Tails::new(),
+            (&Tails::new(), &Listed::new()),
             &mut projected,
             &mut Vec::new(),
         )
@@ -357,4 +358,111 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
     };
     assert_eq!(findings_of(&unordered), 1);
     assert_eq!(findings_of(&ir), 0);
+}
+
+/// The order of the timeline of [`two_items`] after it takes the owner of the
+/// sketch, whose scope stores no tail, and the losses, where the item at the
+/// record `item` lists the sketch.
+fn listed_by(item: u64) -> (Vec<String>, usize) {
+    let (mut projected, tails) = two_items(None);
+    let mut owner = unresolved_sketch(OWNER);
+    owner.definition.operation = FeatureOperation::Sketch(SketchId::mint(SKETCH).unwrap());
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        hold(
+            ctx,
+            "",
+            vec![owner],
+            &[sketch_feature()],
+            (&tails, &Listed::from([(SKETCH.to_owned(), (STREAM, item))])),
+            &mut projected,
+            &mut losses,
+        )
+    })
+    .unwrap();
+    let Container::Ordered { members, .. } = &projected.containers[0] else {
+        panic!("expected timeline")
+    };
+    let order = members
+        .iter()
+        .map(|member| match member {
+            Member::Feature(id) => id.as_str().to_owned(),
+            Member::Container(id) => id.as_str().to_owned(),
+        })
+        .collect();
+    (order, losses.len())
+}
+
+#[test]
+fn a_sketch_without_a_state_lies_before_the_item_whose_result_owner_lists_it() {
+    let order = |ids: [&str; 3]| ids.map(str::to_owned).to_vec();
+    assert_eq!(listed_by(2), (order([FIRST, OWNER, SECOND]), 0));
+    assert_eq!(listed_by(1), (order([OWNER, FIRST, SECOND]), 0));
+    // No item of the timeline has this record.
+    assert_eq!(listed_by(9), (order([OWNER, FIRST, SECOND]), 1));
+}
+
+#[test]
+fn the_sketch_of_a_placement_is_listed_by_the_result_owner_of_its_container() {
+    use crate::records::references::DesignClassTag;
+    use crate::records::sketch_placement::DesignSketchPlacement;
+    let placement = DesignSketchPlacement {
+        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+            0,
+            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+        )
+        .unwrap(),
+        id: format!("{STREAM}:sketch-placement#0"),
+        scope_record_index: Some(20),
+        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_33".to_owned())
+            .unwrap(),
+        visibility: None,
+        display_name: None,
+        class_tag: DesignClassTag::try_from("000".to_owned()).unwrap(),
+        record_index: 20,
+        paired_class_tag: DesignClassTag::try_from("001".to_owned()).unwrap(),
+    };
+    let mut scope = work_point();
+    let planar = crate::record_ids::neutral_sketch_id(&placement).to_string();
+    let spatial = crate::record_ids::neutral_spatial_sketch_id(&placement).to_string();
+    let placements = [placement];
+    assert!(listed(std::slice::from_ref(&scope), &placements).is_empty());
+    scope.result_sketches = vec![33];
+    assert_eq!(
+        listed(std::slice::from_ref(&scope), &placements),
+        Listed::from([(planar, (STREAM, 21)), (spatial, (STREAM, 21))])
+    );
+    scope.result_sketches = vec![34];
+    assert!(listed(std::slice::from_ref(&scope), &placements).is_empty());
+}
+
+#[test]
+fn the_feature_that_holds_a_sketch_is_found_by_the_entity_of_the_sketch() {
+    use super::super::owners;
+    let placement = crate::test_support::region_selection::sketch_placement();
+    let planar = crate::record_ids::neutral_sketch_id(&placement);
+    let spatial = crate::record_ids::neutral_spatial_sketch_id(&placement);
+    let placements = [placement];
+    let stream = crate::ids::native_stream(&placements[0].id).unwrap();
+    let holder = |operation| bare_feature(FeatureId::mint(FIRST).unwrap(), operation);
+    let of_first = |stored: &[Stored<'_>], feature: Feature| {
+        owners(&placements, stored, std::iter::once(&feature))
+            == HashMap::from([((stream, 42), &feature.id)])
+    };
+    assert!(of_first(
+        &[],
+        holder(FeatureOperation::Sketch(planar.clone()))
+    ));
+    assert!(of_first(
+        &[],
+        holder(FeatureOperation::SpatialSketch(spatial.clone()))
+    ));
+    // A listed Sketch feature takes its sketch as its operation later.
+    let listed = Stored {
+        id: FeatureId::mint(FIRST).unwrap(),
+        sketch: Some((planar, spatial)),
+        ..sketch_feature()
+    };
+    assert!(of_first(&[listed], unresolved_sketch(FIRST)));
+    assert!(!of_first(&[sketch_feature()], unresolved_sketch(FIRST)));
 }

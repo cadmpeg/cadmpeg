@@ -13,9 +13,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{code_of, features_of, millimetres, option_key};
+use super::{code_of, millimetres, option_key};
 use crate::extents::{double_slot, measure_slot};
-use crate::features::{feature_id, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::corner_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
@@ -33,7 +33,8 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
+    let feature_indices = feature_indices(&ir.design.features);
+    for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
         let loss_start = losses.len();
         let code = |after: usize, what: &str| {
             let stored = double_slot(cluster, types, &object, end, after, what)?;
@@ -84,7 +85,10 @@ pub(crate) fn project(
             }
         }
         let id = feature_id(entry);
-        let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) else {
+        let Some(feature) = feature_indices
+            .get(&id)
+            .and_then(|&index| ir.design.features.get_mut(index))
+        else {
             continue;
         };
         if losses.len() != loss_start {

@@ -27,7 +27,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::{
     construction::DesignConstructionOperandGroupFrame, extrude_selection::DesignOperandRole,
 };
-use std::collections::HashMap;
+use crate::test_support::operand_group_frame;
 
 fn tested_surface_extend_operation(
     bytes: &[u8],
@@ -80,7 +80,8 @@ pub(super) fn fixed_kind_tail_operations(
     scope: DesignParameterScope,
     transform: [[f64; 4]; 4],
 ) {
-    let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row =
+        crate::design::test_support::fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let class_types = super::move_transform_types(&row, &[368, 296, 362, 433]);
     let move_at = bytes.len();
     let mut move_frame = vec![0; 254];
@@ -106,10 +107,7 @@ pub(super) fn fixed_kind_tail_operations(
                 .try_into()
                 .unwrap();
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![90]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let decoded = crate::design::decode::scopes::direct_face::exact_move_operation(
@@ -144,10 +142,7 @@ pub(super) fn fixed_kind_tail_operations(
                 .try_into()
                 .unwrap();
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![91]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let decoded = crate::design::decode::scopes::direct_face::exact_move_operation(
@@ -198,10 +193,7 @@ pub(super) fn fixed_kind_tail_operations(
                 .try_into()
                 .unwrap();
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![92]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let decoded = crate::design::decode::scopes::direct_face::exact_move_operation(
@@ -254,7 +246,7 @@ pub(super) fn fixed_kind_tail_operations(
             &bytes,
             &scale_records,
             &scale_scope,
-            &HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
             &mut Vec::new()
         ),
         Some(DesignScaleOperation {
@@ -337,9 +329,11 @@ pub(super) fn fixed_kind_tail_operations(
     torus[30] = 1;
     torus[31..35].copy_from_slice(&71u32.to_le_bytes());
     torus[41] = 1;
+    torus[42..46].copy_from_slice(&70u32.to_le_bytes());
     torus[52] = 1;
     torus[53..57].copy_from_slice(&72u32.to_le_bytes());
     torus[63] = 1;
+    torus[64..68].copy_from_slice(&73u32.to_le_bytes());
     for (ordinal, value) in transform.into_iter().flatten().enumerate() {
         let at = 75 + ordinal * 8;
         torus[at..at + 8].copy_from_slice(&value.to_le_bytes());
@@ -364,6 +358,8 @@ pub(super) fn fixed_kind_tail_operations(
                 .try_into()
                 .unwrap();
             draft.frame_length = 486;
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(vec![70, 72, 71, 73]);
             draft.reference_count_offset = draft.byte_offset + 9;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.layout_fixture_references();
@@ -419,7 +415,7 @@ pub(super) fn fixed_kind_tail_operations(
         })
         .unwrap();
     assert!(matches!(
-        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope, &mut Vec::new()),
+        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope),
         Some(DesignDirectFaceOperation::OffsetFaces(
             crate::records::feature::direct_face::DesignOffsetFacesOperation {
                 distance,
@@ -440,7 +436,6 @@ pub(super) fn fixed_kind_tail_operations(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         &distance_first_scope,
-        &mut Vec::new()
     )
     .is_none());
 
@@ -473,7 +468,7 @@ pub(super) fn fixed_kind_tail_operations(
         })
         .unwrap();
     assert!(matches!(
-        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope, &mut Vec::new()),
+        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope),
         Some(DesignDirectFaceOperation::OffsetFaces(
             crate::records::feature::direct_face::DesignOffsetFacesOperation {
                 distance,
@@ -517,7 +512,6 @@ pub(super) fn fixed_kind_tail_operations(
                     bytes,
                     &crate::design::test_support::indexed_record_offsets_for_test(bytes),
                     scope,
-                    &mut Vec::new(),
                 )
             };
         assert!(matches!(
@@ -581,22 +575,11 @@ pub(super) fn fixed_kind_tail_operations(
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
                 crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 0,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
                     trailing_records: vec![crate::records::identity::Located {
                         value: 202,
                         offset: 0,
                     }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 18,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 22,
-                    variant: false,
-                    closing_flag: false,
+                    ..operand_group_frame(0, 18)
                 },
             )
             .unwrap(),
@@ -643,8 +626,10 @@ pub(super) fn fixed_kind_tail_operations(
             thickness_offset: 0,
             outward: true,
             outward_offset: 0,
-            wall_slots: None,
-            prefix_flag: None,
+            tangent_chain: false,
+            rounded_corners: None,
+            outside: None,
+            group_record_index: None,
             auxiliary_references: Vec::new(),
         });
     }
@@ -673,8 +658,10 @@ pub(super) fn fixed_kind_tail_operations(
             thickness_offset: 0,
             outward: true,
             outward_offset: 0,
-            wall_slots: None,
-            prefix_flag: None,
+            tangent_chain: false,
+            rounded_corners: None,
+            outside: None,
+            group_record_index: None,
             auxiliary_references: Vec::new(),
         });
     }
@@ -687,7 +674,6 @@ pub(super) fn fixed_kind_tail_operations(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             &offset_scope,
-            &mut Vec::new(),
         );
         match (offset_scope.payload_mut(), construction) {
             (
@@ -767,10 +753,7 @@ pub(super) fn fixed_kind_tail_operations(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![50, 75, 76, 51]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -805,10 +788,7 @@ pub(super) fn fixed_kind_tail_operations(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![50, 75, 51]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -844,10 +824,7 @@ pub(super) fn fixed_kind_tail_operations(
                 values.push(75);
                 crate::records::identity::ReferenceRun::unlocated(values)
             };
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -946,10 +923,7 @@ pub(super) fn fixed_kind_tail_operations(
                 extend_edge_record_indices[0],
                 extend_edge_record_indices[1],
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let operation = tested_surface_extend_operation(
@@ -1126,10 +1100,7 @@ pub(super) fn fixed_kind_tail_operations(
                 grouped_record_index,
                 grouped_member_record_index,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let grouped_operation = tested_surface_offset_operation(
@@ -1296,10 +1267,7 @@ pub(super) fn fixed_kind_tail_operations(
                 embedded_distance_record_index,
                 51,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -1369,10 +1337,7 @@ pub(super) fn fixed_kind_tail_operations(
                 values.insert(2, 273);
                 crate::records::identity::ReferenceRun::unlocated(values)
             };
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -1392,10 +1357,7 @@ pub(super) fn fixed_kind_tail_operations(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![50, 273, 274, 51]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -1430,10 +1392,7 @@ pub(super) fn fixed_kind_tail_operations(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![50, 274, 273, 51]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(

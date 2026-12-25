@@ -8,9 +8,8 @@ use crate::feature::operation::{
     Operation,
 };
 use crate::feature::tests::{
-    cache, inventory, neutral_parameter, raw_parameter, reference, reference_list, references,
-    segment, test_feature, test_header, test_label, test_projection_index, test_property,
-    with_record,
+    cache, neutral_parameter, raw_parameter, reference, reference_list, segment, test_feature,
+    test_header, test_label, test_projection_index, test_property, with_record,
 };
 use crate::feature::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
@@ -19,6 +18,8 @@ use crate::feature::{
 };
 use crate::pmdc::{PmDcReferenceList, PmDcU32List};
 use crate::record_identity::Located;
+use crate::test_support::features;
+use crate::test_support::reference_list::reference_list_bytes;
 use crate::test_support::test_fixtures::content;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
@@ -426,7 +427,7 @@ fn hole_targets_use_plane_frames_or_native_face_selections() {
         panic!("plane termination")
     };
     assert_eq!(plane.origin.get(), Point3::new(10.0, 20.0, 0.0));
-    assert_eq!(plane.normal.get(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(*plane.normal.as_raw(), Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(native.as_str(), fixture.plane.id());
     assert!(fixture.project(&[(14, 42)]).is_none());
     fixture.properties[5] = test_property(6, PmDcFeaturePropertyKind::TerminationFlag { value: 0 });
@@ -635,7 +636,7 @@ fn hole_inventory_reads_only_referenced_selection_records() {
     let slot = 7;
     let type_id = hole::CENTERS_TYPE;
     let mut bytes = content(0);
-    bytes.extend(references(&[81]));
+    bytes.extend(reference_list_bytes(&[81]));
     for selected in [false, true] {
         for malformed in [false, true] {
             let payload = if malformed {
@@ -707,7 +708,7 @@ fn inventory_with_hole(
     document: &crate::rse::RseInventory<'_>,
     slots: &[(usize, u32)],
 ) -> Result<super::super::FeatureInventory, CodecError> {
-    let mut parsed = inventory(ctx, document)?;
+    let mut parsed = features(ctx, document)?;
     let token = document.segments[0].pair.token.key();
     let mut feature = test_feature(100, 25, slots);
     feature.identity.segment_token = token.clone();

@@ -31,9 +31,10 @@ use crate::test_support::test_b2::{
     b2_resolved_revolution_stream, b2_sphere_stream, b2_torus_stream,
     b2_width_coded_owner_with_allocation_stream, class61_false_long_stream,
 };
-use crate::test_support::test_bytes::{be32, le_f64};
+use crate::test_support::test_bytes::le_f64;
 use crate::test_support::test_container::{
-    grouped_surface_alias_stream, standard_catpart, surface_alias_stream,
+    grouped_surface_alias_stream, standard_catpart, standard_catpart_with_outer_body,
+    surface_alias_stream,
 };
 use crate::CatiaCodec;
 
@@ -73,20 +74,11 @@ fn native_namespace_retains_unbound_consolidated_pcurve_jets() {
         vec![[0.0, 0.0], [1.0, 1.0]]
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native.store(&mut namespace).expect("store CATIA pcurves");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA pcurves"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native;
     invalid.consolidated_pcurves[0].degree = 4;
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid CATIA pcurve for load validation");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -103,24 +95,13 @@ fn native_namespace_retains_counted_class60_references() {
         crate::native::CatiaAllocationReferenceEncoding::BackwardDistance
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store CATIA class-0x60 records");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA class-0x60 records"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native;
     invalid.consolidated_class60_records[0]
         .id
         .push_str("-changed");
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid class-0x60 record for load validation");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -152,21 +133,10 @@ fn native_namespace_retains_counted_class61_members_and_refuses_false_long_fixtu
             .collect::<Vec<_>>(),
         [false, false, true, false]
     );
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store CATIA counted roster");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA counted roster"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
     let mut invalid = native;
     invalid.consolidated_class61_records[0].members[0].orientation_bit = true;
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid occurrence bit for load validation");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -191,14 +161,7 @@ fn native_namespace_retains_class5b5c_control_records_without_assigning_roles() 
         .iter()
         .all(|record| !record.frame.payload.is_empty()));
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store CATIA class-0x5b/0x5c records");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA class-0x5b/0x5c records"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]
@@ -236,14 +199,7 @@ fn native_namespace_retains_all_consolidated_parameter_point_layouts() {
             if *values == [-1.0, 2.0, 3.0, 0.6, 0.8]
     ));
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store CATIA parameter points");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA parameter points"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]
@@ -274,14 +230,7 @@ fn parameter_operand_native_round_trip_preserves_all_compact_widths() {
             .collect::<Vec<_>>(),
         [220, 65_390, 1_727_824, u32::MAX, 1]
     );
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store compact parameter operands");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load compact parameter operands"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
     for (encoding, invalid) in [
         ("inline", 64),
         ("u8", 256),
@@ -325,19 +274,9 @@ fn native_namespace_retains_all_consolidated_plane_carrier_layouts() {
         );
     }
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store CATIA plane carriers");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA plane carriers"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
-    let mut file = standard_catpart();
-    file.splice(16..16, plane_stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    let file = standard_catpart_with_outer_body(plane_stream);
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode CATIA plane carrier coverage");
@@ -378,14 +317,7 @@ fn native_namespace_retains_unclassified_consolidated_plane_carrier_lanes() {
             if cadmpeg_ir::scalar::FiniteReal::raw_lane(lane) == values
     ));
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store unclassified plane carrier");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load unclassified plane carrier"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]
@@ -396,22 +328,11 @@ fn native_namespace_retains_consolidated_reference_lists() {
     };
     assert_eq!(list.references, (0u32..26).collect::<Vec<_>>());
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store CATIA reference list");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA reference list"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native;
     invalid.consolidated_reference_lists[0].references.clear();
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid CATIA reference list");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -438,12 +359,7 @@ fn native_namespace_retains_standalone_consolidated_circle_supports() {
         crate::test_support::test_b5::finite(0.0)
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native.store(&mut namespace).expect("store CATIA circle");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA circle"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]
@@ -467,21 +383,10 @@ fn consolidated_circle_retained_limit_refuses_json_record() {
     };
     let json_len = json::to_vec(circle).expect("circle JSON").len();
     let arena_name = "consolidated_circles";
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(circle))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, circle, json_len);
     crate::test_support::with_retained_limit(
         u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(circle))
-                .expect("store the native arena");
-        },
+        |ctx| crate::test_support::store_record(ctx, arena_name, circle),
     );
 }
 
@@ -507,21 +412,10 @@ fn consolidated_parameter_point_retained_limit_refuses_json_record() {
         .expect("parameter point");
     let arena_name = "consolidated_parameter_points";
     let json_len = json::to_vec(point).expect("parameter point JSON").len();
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(point))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, point, json_len);
     crate::test_support::with_retained_limit(
         u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(point))
-                .expect("store the native arena");
-        },
+        |ctx| crate::test_support::store_record(ctx, arena_name, point),
     );
 }
 
@@ -547,21 +441,10 @@ fn consolidated_plane_carrier_retained_limit_refuses_json_record() {
         .expect("plane carrier");
     let arena_name = "consolidated_plane_carriers";
     let json_len = canonical_record_json_len(arena_name, carrier);
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(carrier))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, carrier, json_len);
     crate::test_support::with_retained_limit(
         u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(carrier))
-                .expect("store the native arena");
-        },
+        |ctx| crate::test_support::store_record(ctx, arena_name, carrier),
     );
 }
 
@@ -587,21 +470,10 @@ fn consolidated_cylinder_retained_limit_refuses_json_record() {
     let cylinder = native.consolidated_cylinders.first().expect("cylinder");
     let arena_name = "consolidated_cylinders";
     let json_len = canonical_record_json_len(arena_name, cylinder);
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(cylinder))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, cylinder, json_len);
     crate::test_support::with_retained_limit(
         u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(cylinder))
-                .expect("store the native arena");
-        },
+        |ctx| crate::test_support::store_record(ctx, arena_name, cylinder),
     );
 }
 
@@ -634,21 +506,10 @@ fn consolidated_owner_packet_retained_limit_refuses_json_record() {
         .expect("owner packet");
     let arena_name = "consolidated_owner_packets";
     let json_len = canonical_record_json_len(arena_name, packet);
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(packet))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, packet, json_len);
     crate::test_support::with_retained_limit(
         u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(packet))
-                .expect("store the native arena");
-        },
+        |ctx| crate::test_support::store_record(ctx, arena_name, packet),
     );
 }
 
@@ -713,12 +574,7 @@ fn native_namespace_retains_all_consolidated_cylinder_layouts() {
                 == ((0.0 + 8.0) * 0.5 - std::f64::consts::PI * 4.0).to_bits()
     ));
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native.store(&mut namespace).expect("store CATIA cylinders");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA cylinders"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native;
     let crate::native::CatiaConsolidatedCylinderPayload::RangeOrigin { range_origin, .. } =
@@ -727,11 +583,7 @@ fn native_namespace_retains_all_consolidated_cylinder_layouts() {
         panic!("range-origin cylinder")
     };
     *range_origin += 1.0;
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid CATIA cylinder for load validation");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -741,13 +593,13 @@ fn native_namespace_retains_exact_consolidated_cone_charts() {
         panic!("one consolidated cone")
     };
     assert_eq!(
-        cone.apex,
+        cone.origin,
         crate::test_support::test_b5::finite_vector([1.0, 2.0, 3.0])
     );
     assert_eq!(cone.direction_x.get(), [1.0, 0.0, 0.0]);
     assert_eq!(cone.direction_y.get(), [0.0, 1.0, 0.0]);
     assert_eq!(cone.axis.get(), [0.0, 0.0, 1.0]);
-    assert_eq!(cone.half_angle.get(), 0.25);
+    assert_eq!(cone.radial_angle.get(), 0.25);
     assert_eq!(
         cone.reference_radius,
         crate::test_support::test_b5::finite(4.0)
@@ -766,22 +618,13 @@ fn native_namespace_retains_exact_consolidated_cone_charts() {
         ])
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native.store(&mut namespace).expect("store CATIA cone");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA cone"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native;
     let [lower, upper] = invalid.consolidated_cones[0].angular_domain.endpoints();
     invalid.consolidated_cones[0].angular_domain =
         crate::test_support::test_b5::increasing([lower + 0.25, upper]);
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid CATIA cone for load validation");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -817,38 +660,22 @@ fn native_namespace_retains_two_support_chamfers() {
         ]
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native.store(&mut namespace).expect("store CATIA chamfer");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA chamfer"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native.clone();
     invalid.consolidated_chamfers[0].byte_len += 1;
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid CATIA chamfer");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 
     let mut invalid = native.clone();
     invalid.consolidated_chamfers[0].parameter_points.swap(0, 1);
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid CATIA chamfer contact run");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 
     let mut mixed = b2_chamfer_contact_stream();
     mixed.extend_from_slice(&[0xb2, 0x03, 0x18, 0x02, 0x05, 0x99, 0x99]);
     let mixed = crate::native::CatiaNative::decode(&mixed);
     assert_eq!(mixed.consolidated_chamfers[0].parameter_points.len(), 4);
 
-    let mut file = standard_catpart();
-    file.splice(16..16, b2_chamfer_contact_stream());
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    let file = standard_catpart_with_outer_body(b2_chamfer_contact_stream());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode CATIA chamfer");
@@ -907,36 +734,22 @@ fn native_namespace_retains_resolved_consolidated_revolution_carriers() {
         Some("catia:consolidated:circle#0")
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store CATIA revolution");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA revolution"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native.clone();
     invalid.consolidated_revolutions[0].profile_circle = None;
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid CATIA revolution profile binding");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 
     let mut invalid = native;
     invalid.consolidated_revolutions[0].axis =
         crate::checked::ExactUnitVector3::new([0.0, 0.0, -1.0]).expect("unit axis");
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid CATIA revolution for load validation");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 
     let mut file = standard_catpart();
-    file.splice(16..16, b2_resolved_revolution_stream());
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(
+        &mut file,
+        b2_resolved_revolution_stream(),
+    );
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode resolved CATIA revolution");
@@ -1034,14 +847,7 @@ fn native_namespace_retains_exact_consolidated_line_profiles() {
     assert_eq!(line.direction.get(), [0.0, 0.6, 0.8]);
     assert_eq!(line.range.endpoints(), [-4.0, 9.0]);
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store CATIA line profile");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA line profile"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]
@@ -1067,12 +873,7 @@ fn consolidated_cylinder_frames_round_trip_at_the_stored_pair_tolerance_edge() {
         cylinder
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native.store(&mut namespace).expect("store CATIA cylinder");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA cylinder"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]
@@ -1115,12 +916,7 @@ fn native_namespace_retains_exact_consolidated_torus_charts() {
     assert_eq!(torus.major_scale.get(), 14.0);
     assert_eq!(torus.minor_scale.get(), 4.0);
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native.store(&mut namespace).expect("store CATIA torus");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA torus"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native;
     let [lower, upper] = invalid.consolidated_tori[0]
@@ -1128,11 +924,7 @@ fn native_namespace_retains_exact_consolidated_torus_charts() {
         .endpoints();
     invalid.consolidated_tori[0].major_angular_domain =
         crate::test_support::test_b5::increasing([lower + 0.25, upper]);
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid CATIA torus for load validation");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -1158,12 +950,7 @@ fn native_namespace_retains_exact_consolidated_sphere_charts() {
         crate::test_support::test_b5::increasing([-1.0, std::f64::consts::FRAC_PI_2])
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native.store(&mut namespace).expect("store CATIA sphere");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA sphere"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     // A sphere holds its admitted increasing latitude range, so a reversed
     // range is refused before a native record can hold it.
@@ -1216,14 +1003,7 @@ fn native_namespace_retains_consolidated_owner_packet_and_face_node_relation() {
     assert_eq!(face_node.terminal, [0x03, 0x05]);
     assert_eq!(face_node.target + 1, references[8]);
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store CATIA owner packet");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA owner packet"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native;
     invalid.consolidated_owner_packets[0]
@@ -1231,11 +1011,7 @@ fn native_namespace_retains_consolidated_owner_packet_and_face_node_relation() {
         .as_mut()
         .expect("face-node relation")
         .target -= 1;
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut namespace)
-        .expect("store invalid CATIA owner packet");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -1397,14 +1173,7 @@ fn native_namespace_retains_source_closed_owner_chart() {
     assert_eq!(construction_radius.get(), 1.0);
     assert!(chart.parameter_point_byte_offsets[3] < packet.frame.pos);
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store CATIA owner chart");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA owner chart"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]
@@ -1561,14 +1330,7 @@ fn native_namespace_retains_count_framed_owner_packet_and_face_node_relation() {
         *references.last().expect("final owner reference")
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store count-framed CATIA owner packet");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load count-framed CATIA owner packet"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = json::to_value(packet).expect("owner packet wire");
     invalid["payload"]["tail"] = cadmpeg_core::json!("");
@@ -1611,10 +1373,7 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
         ["catia:consolidated:edge-node#0"]
     );
 
-    let mut file = standard_catpart();
-    file.splice(16..16, bytes.clone());
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    let file = standard_catpart_with_outer_body(bytes.clone());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode consolidated edge-run coverage");
@@ -1668,20 +1427,11 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
         0
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native.store(&mut namespace).expect("store CATIA edge run");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load CATIA edge run"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native;
     invalid.consolidated_edge_runs[0].pcurves[1] = "missing".to_string();
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid CATIA edge run for load validation");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 
     let mut invalid = json::to_value(crate::native::CatiaNative::decode(&bytes))
         .expect("serialize CATIA edge definition");
@@ -1690,21 +1440,13 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
 
     let mut invalid = crate::native::CatiaNative::decode(&bytes);
     invalid.consolidated_edge_nodes[0].uses = None;
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store orphaned CATIA edge definition");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 
     let mut invalid = crate::native::CatiaNative::decode(&bytes);
     invalid.consolidated_vertex_identities[0]
         .incident_edge_nodes
         .clear();
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid CATIA vertex incidence for load validation");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -1753,6 +1495,33 @@ fn compact_owner_does_not_type_unresolved_edge_references_as_vertices() {
     );
 }
 
+/// Two edge nodes whose endpoints are `records`, in that order, name the same
+/// two vertex identities.
+#[track_caller]
+fn assert_edge_pair_shares_vertex_identities(
+    native: &crate::native::CatiaNative,
+    records: [u64; 2],
+) {
+    assert_eq!(native.consolidated_edge_nodes.len(), 2);
+    assert_eq!(native.consolidated_vertex_identities.len(), 2);
+    assert_eq!(
+        native.consolidated_edge_nodes[0].endpoint_records,
+        Some(records)
+    );
+    assert_eq!(
+        native.vertex_identity_ids(&native.consolidated_edge_nodes[0]),
+        native.vertex_identity_ids(&native.consolidated_edge_nodes[1])
+    );
+    assert_eq!(
+        native
+            .consolidated_vertex_identities
+            .iter()
+            .map(|identity| identity.endpoint_record)
+            .collect::<Vec<_>>(),
+        records.map(Some)
+    );
+}
+
 #[test]
 fn compact_vertex_identity_uses_resolved_endpoint_records() {
     let first_edge = [
@@ -1770,27 +1539,10 @@ fn compact_vertex_identity_uses_resolved_endpoint_records() {
     bytes.extend_from_slice(&second_edge);
 
     let native = crate::native::CatiaNative::decode(&bytes);
-    assert_eq!(native.consolidated_edge_nodes.len(), 2);
-    assert_eq!(native.consolidated_vertex_identities.len(), 2);
-    assert_eq!(
-        native.consolidated_edge_nodes[0].endpoint_records,
-        Some([first_vertex_pos, second_vertex_pos])
-    );
+    assert_edge_pair_shares_vertex_identities(&native, [first_vertex_pos, second_vertex_pos]);
     assert_eq!(
         native.consolidated_edge_nodes[1].endpoint_records,
         Some([first_vertex_pos, second_vertex_pos])
-    );
-    assert_eq!(
-        native.vertex_identity_ids(&native.consolidated_edge_nodes[0]),
-        native.vertex_identity_ids(&native.consolidated_edge_nodes[1])
-    );
-    assert_eq!(
-        native
-            .consolidated_vertex_identities
-            .iter()
-            .map(|identity| identity.endpoint_record)
-            .collect::<Vec<_>>(),
-        vec![Some(first_vertex_pos), Some(second_vertex_pos)]
     );
 }
 
@@ -1828,24 +1580,7 @@ fn width_coded_forward_endpoints_merge_by_class18_record_identity() {
     bytes.extend_from_slice(&endpoint);
 
     let native = crate::native::CatiaNative::decode(&bytes);
-    assert_eq!(native.consolidated_edge_nodes.len(), 2);
-    assert_eq!(native.consolidated_vertex_identities.len(), 2);
-    assert_eq!(
-        native.consolidated_edge_nodes[0].endpoint_records,
-        Some([first_endpoint, second_endpoint])
-    );
-    assert_eq!(
-        native.vertex_identity_ids(&native.consolidated_edge_nodes[0]),
-        native.vertex_identity_ids(&native.consolidated_edge_nodes[1])
-    );
-    assert_eq!(
-        native
-            .consolidated_vertex_identities
-            .iter()
-            .map(|identity| identity.endpoint_record)
-            .collect::<Vec<_>>(),
-        [Some(first_endpoint), Some(second_endpoint)]
-    );
+    assert_edge_pair_shares_vertex_identities(&native, [first_endpoint, second_endpoint]);
 }
 
 mod vertex_identity;
@@ -1862,15 +1597,15 @@ fn consolidated_cone_deserialization_rejects_combined_frame_and_chart_defects() 
     );
     for (field, value) in [
         ("direction_y", cadmpeg_core::json!([1.0, 0.0, 0.0])),
-        ("axis", cadmpeg_core::json!([0.0, 0.0, -1.0])),
-        ("half_angle", cadmpeg_core::json!(0.0)),
+        ("axis", cadmpeg_core::json!([1.0, 0.0, 0.0])),
+        ("radial_angle", cadmpeg_core::json!(0.0)),
         (
-            "half_angle",
+            "radial_angle",
             cadmpeg_core::json!(std::f64::consts::FRAC_PI_2),
         ),
         ("angular_range", cadmpeg_core::json!([-10.0, -9.0])),
         ("angular_domain", cadmpeg_core::json!([0.0, 1.0])),
-        ("slant_range", cadmpeg_core::json!([-1.0, 1.0])),
+        ("slant_range", cadmpeg_core::json!([-5.0, 1.0])),
     ] {
         let mut invalid = valid.clone();
         invalid[field] = value;
@@ -1903,7 +1638,7 @@ fn plane_wire_rejects_selector_direction_and_range_contradictions() {
 fn b2_owner_packet_stream_projects_one_owner_packet() {
     let bytes = crate::test_support::test_b2::b2_owner_packet_stream();
     let records = crate::wire::records::consolidated_records(&bytes);
-    let packets = super::super::projection::consolidated_owner_packets(&bytes, &records)
+    let packets = super::super::projection::consolidated_owner_packets(&bytes, &records, &[])
         .expect("valid source fixture");
     assert_eq!(packets.len(), 1);
 }

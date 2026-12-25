@@ -739,7 +739,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0/m0@step:feature#193",
-                "index": 4,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0/m0@step:sketch-entity#162"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -765,7 +768,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0/m0@step:feature#193",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0/m0@step:sketch-entity#159"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -816,7 +822,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0/m0@step:feature#193",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0/m0@step:sketch-entity#160"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -867,7 +876,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0/m0@step:feature#193",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0/m0@step:sketch-entity#161"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -918,7 +930,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0/m1@step:feature#159",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0/m1@step:sketch-entity#128"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -969,7 +984,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -1059,12 +1074,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -1078,7 +1087,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "15[mm]"
+                "text": "0.590551181102362[in]"
               }
             }
           },
@@ -1168,12 +1177,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 15.0
@@ -5697,6 +5700,7 @@
             }
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         },
@@ -5750,6 +5754,7 @@
             }
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         },
@@ -5766,6 +5771,10 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "in"
           }
         },
         {
@@ -5804,6 +5813,10 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "angle": "deg",
+            "length": "in"
           }
         }
       ],
@@ -6264,7 +6277,19 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
+        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.presentation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
         "severity": "warning"
       },
       {
@@ -6276,7 +6301,19 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3: streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
+        "message": "component sub3: streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.presentation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component sub3: document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
         "severity": "warning"
       },
       {
@@ -6300,7 +6337,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_box: state E1: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "component sub3/asm_box: state E1: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -6312,7 +6349,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_box: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component sub3/asm_box: document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -6336,7 +6373,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_cylinder: state E1: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "component sub3/asm_cylinder: state E1: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -6348,7 +6385,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_cylinder: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component sub3/asm_cylinder: document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -7365,9 +7402,13 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "c14f17c8eaa9db39f68e8b70328ad3f258c3e5508d228cf1ccdd5875db793b66",
+    "content_digest": "b08171fe9facf93facfccd3187546a2c9f8f5b95eff419c4de2f15a3e46850ee",
     "decode_digest": "2f8cdd0f10a105ec65eb593271e7e56ee0fead0ea62c981892e622e2393a17e7",
-    "file_digests": {},
+    "file_digests": {
+      "alibre:m0@xref:product-definition#m0/m0": "c4fee18548575072bd060addde07f1647145d54ccf46e7eb4fba30d98b76dbcc",
+      "alibre:m0@xref:product-definition#m0/m1": "02d37143c4f702dc0abc11a2bfd0c9cae0efbaf91797a2063043c98e4915411f",
+      "alibre:xref:product-definition#m0": "00ce2719cd98942ccd85a72a548125189f93c01d44edd24f3d88e1b212e33ef3"
+    },
     "retained_records": {},
     "unrepresented": []
   }

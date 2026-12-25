@@ -7,13 +7,16 @@ use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::{model_curve_point_by_id, EvaluationFailure};
 use crate::geometry::analytic::TorusSurface;
-use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::ids::{FaceId, SurfaceId};
+use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::ids::{FaceId, ProceduralSurfaceId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
 use crate::math::Point3;
+use crate::report::loss::LossNote;
 use crate::topology::LoopBoundary;
-use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
+use cadmpeg_core::CodecError;
 
 /// Interior parameters of an edge's range, as fractions of the range, at which
 /// the edge carrier is sampled.
@@ -279,6 +282,55 @@ pub struct SpindleSheetSelection {
     /// Why the sheet is an assumption: a boundary point outside its tolerance
     /// of both sheets. `None` where every sample fits the sheet.
     pub assumption: Option<String>,
+}
+
+/// States the sheet of each plain spindle torus as a degenerate torus
+/// construction. `id` names a construction from its surface and the count of
+/// procedural surfaces before it. `unresolved` and `assumed` word the codec's losses.
+pub fn state_spindle_sheets(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+    id: impl Fn(&SurfaceId, u64) -> ProceduralSurfaceId,
+    unresolved: impl Fn(String) -> LossNote,
+    assumed: impl Fn(String) -> LossNote,
+) -> Result<(), CodecError> {
+    for selection in spindle_sheet_selections(ir, ctx)? {
+        let surface = selection.surface;
+        let sheet = match selection.sheet {
+            Ok(sheet) => sheet,
+            Err(reason) => {
+                losses.push(unresolved(format!(
+                    "torus surface {surface} carries no sheet selection: {reason}"
+                )));
+                continue;
+            }
+        };
+        let procedural = ProceduralSurface::new(
+            id(
+                &surface,
+                u64_from_index(ir.geometry.procedural_surfaces.len()),
+            ),
+            ProceduralSurfaceDefinition::DegenerateTorus {
+                select_outer: sheet.select_outer(),
+            },
+            None,
+        );
+        if let Err(error) = ir
+            .geometry
+            .add_procedural_surfaces(vec![(surface.clone(), procedural)])?
+        {
+            losses.push(unresolved(format!(
+                "torus surface {surface}: sheet selection was refused: {error}"
+            )));
+        } else if let Some(reason) = selection.assumption {
+            losses.push(assumed(format!(
+                "torus surface {surface} is assumed to be the nearer, {} sheet: {reason}",
+                sheet.name()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Select the sheet shared by all faces of each plain spindle torus.

@@ -9,11 +9,13 @@ use crate::layout::compact_offset_front_plane_component as offset_front;
 use crate::layout::compact_principal_plane_component as principal_component;
 use crate::layout::compact_principal_plane_component_second_rotation as principal_second_rotation;
 use crate::layout::compact_principal_plane_component_second_translation as principal_second_translation;
+use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FiniteVector3;
 use std::collections::HashMap;
-
-const EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9: f64 = 1e-9;
 
 /// Millimetres per metre: the component records store metres.
 const NATIVE_TO_IR: f64 = 1000.0;
@@ -523,17 +525,11 @@ fn agreed_source(
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
 ) -> Option<PlaneSource> {
     let sources = sources.collect::<Vec<_>>();
-    let (&first, rest) = sources.split_first()?;
-    if rest.iter().all(|source| *source == first) {
-        return Some(first);
+    let first = *sources.first()?;
+    if let Some(&source) = unanimous(&sources) {
+        return Some(source);
     }
-    let feature = first.feature(plane_frames)?;
-    if !rest
-        .iter()
-        .all(|source| source.feature(plane_frames) == Some(feature))
-    {
-        return None;
-    }
+    let feature = unanimous(sources.iter().map(|source| source.feature(plane_frames)))??;
     Some(
         if sources
             .iter()
@@ -673,7 +669,7 @@ fn second_frame(
     let (form, inward) = match bytes.get(layout.flag)? {
         0 => (&layout.translation, false),
         1 => {
-            let rotation = read_matrix(bytes, layout.rotation.basis?)?;
+            let rotation = View::finite_f64s_le_at::<9>(bytes, layout.rotation.basis?)?;
             let admitted = identity_or_half_turn(rotation)
                 || (rule == SecondRotation::AlsoAboutNormal && turn_about_normal(rotation));
             if !admitted {
@@ -684,7 +680,7 @@ fn second_frame(
         _ => return None,
     };
     let bytes = bytes.get(..form.len)?;
-    let translation = read_vector(bytes, form.translation)?;
+    let translation = View::finite_f64s_le_at::<3>(bytes, form.translation)?;
     let translation_reads = if form.in_plane_translation {
         translation[2].abs() <= SECOND_TRANSLATION_NORMAL_EPS_M
     } else {
@@ -729,14 +725,16 @@ fn principal_record(payload: &[u8], start: usize) -> Option<PrincipalRecord> {
     if View::u32_le_at(bytes, principal_component::SOURCE)? == 0
         || bytes.get(principal_component::RESERVED..principal_component::SELECTOR) != Some(&[0; 2])
         || bytes.get(principal_component::MATRIX_PRESENT) != Some(&1)
-        || read_vector(bytes, principal_component::TRANSLATION)? != [0.0; 3]
+        || View::finite_f64s_le_at::<3>(bytes, principal_component::TRANSLATION)? != [0.0; 3]
         || View::f64_le_at(bytes, principal_component::SCALE) != Some(1.0)
     {
         return None;
     }
     let (origin, normal, _) = principal_sketch_frame(plane);
-    let (_, stored_normal, u_axis) =
-        axes_frame(read_matrix(bytes, principal_component::BASIS)?, [0.0; 3])?;
+    let (_, stored_normal, u_axis) = axes_frame(
+        View::finite_f64s_le_at::<9>(bytes, principal_component::BASIS)?,
+        [0.0; 3],
+    )?;
     if stored_normal != normal {
         return None;
     }
@@ -892,20 +890,32 @@ fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame, bool, bool)> 
     })
 }
 
+/// Whether the word after the time stamp of a component frame record is zero,
+/// or the handle of an object that the stream wrote before: the plane that the
+/// feature number names. A handle has bit 15 clear.
+fn plane_handle(bytes: &[u8]) -> bool {
+    const TAG: u16 = 0x8000;
+    let word = View::u16_le_at(bytes, component_frame::RESERVED);
+    let source = View::u32_le_at(bytes, component_frame::SOURCE);
+    word.is_some_and(|word| word == 0 || (word & TAG == 0 && source != Some(0)))
+}
+
 /// The first frame of a component frame record with a matrix, whatever
 /// follows it: the reserved fields and the selector zero, the matrix-present
 /// byte `1`, a row-major orthonormal right-handed matrix `M` whose columns
 /// are the u-axis, v-axis and normal, a translation `t` and the scale `1`.
 fn first_frame(bytes: &[u8]) -> Option<PlaneFrame> {
-    if bytes.get(component_frame::RESERVED..component_frame::MATRIX_PRESENT) != Some(&[0; 6])
+    if !plane_handle(bytes)
+        || bytes.get(component_frame::RESERVED + 2..component_frame::MATRIX_PRESENT)
+            != Some(&[0; 4])
         || bytes.get(component_frame::MATRIX_PRESENT) != Some(&1)
         || View::f64_le_at(bytes, component_frame::SCALE) != Some(1.0)
     {
         return None;
     }
     axes_frame(
-        read_matrix(bytes, component_frame::BASIS)?,
-        read_vector(bytes, component_frame::TRANSLATION)?,
+        View::finite_f64s_le_at::<9>(bytes, component_frame::BASIS)?,
+        View::finite_f64s_le_at::<3>(bytes, component_frame::TRANSLATION)?,
     )
 }
 
@@ -920,47 +930,24 @@ fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
         && diagonal.iter().product::<f64>() == 1.0
 }
 
-fn read_matrix(bytes: &[u8], offset: usize) -> Option<[f64; 9]> {
-    let mut matrix = [0.0; 9];
-    for (index, value) in matrix.iter_mut().enumerate() {
-        *value = View::f64_le_at(bytes, offset + index * 8).filter(|value| value.is_finite())?;
-    }
-    Some(matrix)
-}
-
-fn read_vector(bytes: &[u8], offset: usize) -> Option<[f64; 3]> {
-    let mut vector = [0.0; 3];
-    for (index, value) in vector.iter_mut().enumerate() {
-        *value = View::f64_le_at(bytes, offset + index * 8).filter(|value| value.is_finite())?;
-    }
-    Some(vector)
-}
-
 /// The `(origin, normal, u-axis)` frame, in millimetres, of the row-major
 /// matrix `matrix` whose columns are the u-axis, v-axis and normal, and of the
 /// translation `translation` in metres, for which the origin is
 /// `-matrix * translation`.
 fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
-    let u_axis = Vector3::new(matrix[0], matrix[3], matrix[6]);
-    let v_axis = Vector3::new(matrix[1], matrix[4], matrix[7]);
-    let normal = Vector3::new(matrix[2], matrix[5], matrix[8]);
-    let expected_normal = u_axis.cross(v_axis);
-    let tolerance = EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9;
-    if [u_axis, v_axis, normal]
-        .iter()
-        .any(|axis| (axis.dot(*axis) - 1.0).abs() > tolerance)
-        || u_axis.dot(v_axis).abs() > tolerance
-        || (expected_normal.x - normal.x).abs() > tolerance
-        || (expected_normal.y - normal.y).abs() > tolerance
-        || (expected_normal.z - normal.z).abs() > tolerance
-    {
+    let [x, y, z] = translation;
+    let row = |axis: usize| {
+        let at = |column: usize| matrix[axis * 3 + column];
+        let origin = -(at(0) * x + at(1) * y + at(2) * z) * NATIVE_TO_IR;
+        [at(0), at(1), at(2), origin]
+    };
+    let placement = Transform::affine([row(0), row(1), row(2)])?;
+    if !placement.is_proper_rigid() {
         return None;
     }
-    let [x, y, z] = translation;
-    let origin = |axis: usize| {
-        -(matrix[axis * 3] * x + matrix[axis * 3 + 1] * y + matrix[axis * 3 + 2] * z) * NATIVE_TO_IR
-    };
-    Some((Point3::new(origin(0), origin(1), origin(2)), normal, u_axis))
+    let [u_axis, _, normal] = placement.linear_columns().map(FiniteVector3::get);
+    let origin = placement.translation().get();
+    Some((Point3::new(origin.x, origin.y, origin.z), normal, u_axis))
 }
 
 /// The sketch frame of a matrix-free component record
@@ -968,13 +955,14 @@ fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
 /// with the origin `-t` for its translation `t`.
 fn offset_front_frame(bytes: &[u8]) -> Option<PlaneFrame> {
     if View::u32_le_at(bytes, offset_front::SOURCE)? == 0
-        || bytes.get(offset_front::RESERVED..offset_front::TRANSLATION) != Some(&[0; 7])
+        || !plane_handle(bytes)
+        || bytes.get(offset_front::RESERVED + 2..offset_front::TRANSLATION) != Some(&[0; 5])
         || View::f64_le_at(bytes, offset_front::SCALE) != Some(1.0)
     {
         return None;
     }
     let sentinel = bytes.get(offset_front::TRAILER_SENTINEL..offset_front::TRAILER_ZERO)?;
-    let translation = read_vector(bytes, offset_front::TRANSLATION)?;
+    let translation = View::finite_f64s_le_at::<3>(bytes, offset_front::TRANSLATION)?;
     if translation == [0.0; 3]
         || bytes.get(offset_front::TRAILER_RESERVED..offset_front::TRAILER_KIND) != Some(&[0; 3])
         || !matches!(
@@ -1109,13 +1097,9 @@ impl PlaneGroups {
 
 impl std::fmt::Display for PlaneGroups {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, (plane, named)) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(", ")?;
-            }
-            write!(f, "{} on {plane} ({named})", named.count())?;
-        }
-        Ok(())
+        write_separated(f, &self.0, ", ", |f, (plane, named)| {
+            write!(f, "{} on {plane} ({named})", named.count())
+        })
     }
 }
 

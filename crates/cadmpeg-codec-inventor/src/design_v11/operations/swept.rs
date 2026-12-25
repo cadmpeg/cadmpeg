@@ -4,11 +4,11 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, InputReference, InputRole, PlaneValue,
-    Relation, Subject,
+    kinds, AxisValue, Construction, ConstructionInput, PlaneValue,
 };
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput, Targets};
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
@@ -46,28 +46,14 @@ pub(super) fn axis(
     })
 }
 
-pub(super) fn reference(
-    reference: cadmpeg_ir::design::selection::OrderedSelection,
-) -> ConstructionInput {
-    ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        }),
-        reference: Some(InputReference::Picks(reference)),
-        value: None,
-        reversed: None,
-    }
-}
-
 pub(super) fn datum_plane(id: &FeatureId) -> Projected<Construction<kinds::Plane>> {
     Ok(Construction {
-        inputs: vec![reference(selections::selection(vec![selections::picked(
-            cadmpeg_ir::design::selection::PickTarget::Datum {
+        inputs: vec![ConstructionInput::coincident(selections::selection(vec![
+            Picked::new(cadmpeg_ir::design::selection::PickTarget::Datum {
                 feature: id.clone(),
                 part: None,
-            },
-        )])?)],
+            }),
+        ])?)],
         after: Vec::new(),
         solution: None,
         mode: None,
@@ -82,9 +68,9 @@ pub(super) fn plane(
     source: Option<PlaneSource>,
 ) -> Projected<Construction<kinds::Plane>> {
     Ok(Construction {
-        inputs: vec![reference(selections::selection(vec![selections::named(
-            native, None,
-        )?])?)],
+        inputs: vec![ConstructionInput::coincident(selections::selection(vec![
+            selections::named(native, None)?,
+        ])?)],
         mode: source.map(|source| {
             source_mode(match source {
                 PlaneSource::WorkPlane => {
@@ -100,10 +86,8 @@ pub(super) fn plane(
         }),
         resolved: Some(PlaneValue {
             origin: value.origin,
-            normal: UnitVector3::normalized_nonzero(value.normal.into())
-                .ok_or("the plane normal is degenerate")?,
-            x_axis: UnitVector3::normalized_nonzero(value.u_axis.into())
-                .ok_or("the plane x axis is degenerate")?,
+            normal: value.normal,
+            x_axis: value.u_axis,
         }),
         after: Vec::new(),
         solution: None,
@@ -122,7 +106,7 @@ fn source_mode(
     }
 }
 
-fn boolean(op: BodyBoolean) -> Boolean {
+pub(in crate::design_v11) fn boolean(op: BodyBoolean) -> Boolean {
     let apply = |op| Boolean::Apply {
         op,
         targets: Some(cadmpeg_ir::design::options::Targets::unread(

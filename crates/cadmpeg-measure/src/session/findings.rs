@@ -23,30 +23,41 @@
 //! a slice of one findings allowance; an item whose slice runs out gives no finding, and
 //! one [`Check::MeasurementIncomplete`] info finding states how many faces
 //! and bodies the pass did not check.
+//!
+//! A body that a declared measure covers is measured first, under a second
+//! allowance, for its row. The pass reads those results and measures only
+//! what that work did not finish.
 
-use crate::{fast_map, fast_map_with_capacity, FastMap};
+use crate::{fast_map, FastMap};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::declared_measures::DeclaredQuantity;
+use cadmpeg_ir::ids::ShellId;
+use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
+use cadmpeg_ir::topology::loop_order::LoopOrderError;
+use cadmpeg_ir::topology::{Body, Edge, Face, LoopBoundary};
 
 use super::{
-    face_weight, faces_by_inverted_boundary, measured_faces_in_order, measured_in_order, Measurer,
+    face_weight, faces_by_inverted_boundary, measured_faces_in_order, measured_in_order,
+    MeasureSession,
 };
 use crate::body::{closure, BodyInput};
-use crate::budget::{ItemBudget, ItemKind, PassAllowance};
+use crate::budget::{ItemKind, PassAllowance};
 use crate::canonical::placement::Placement;
 use crate::context::{Eval, Work};
 use crate::edges::{measure_edge, EdgeGeometry};
 use crate::face::{FaceInput, FaceNeeds, FaceResult, Verdict};
 use crate::failure::Outcome;
-use crate::reason::CaveatCode;
-use crate::report::{BodyMeasures, ListedOrder, NormalReading, RegionRule, WitnessKind};
-use crate::traversal::{traverse_counted, TraversalError};
-use crate::witness::WitnessInput;
+use crate::owners::Owners;
+use crate::reason::{CaveatCode, UnavailableReason};
+use crate::report::{BodyMeasures, ListedOrder, NormalReading, WitnessKind};
+use crate::traversal::traverse_counted;
+use crate::witness::{established, WitnessInput};
 
 /// The serialized name of a normal reading.
 const fn reading_name(reading: NormalReading) -> &'static str {
@@ -74,312 +85,430 @@ fn warning(
     }
 }
 
-impl<'ir> Measurer<'ir> {
+impl<'ir> MeasureSession<'_, 'ir> {
     /// The ring-order and orientation findings of the document, under one
     /// pass allowance. A session refusal of `ctx` ends the call.
     pub(super) fn orientation_findings(
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<Vec<Finding>, ResourceLimit> {
-        self.findings_under(ctx, &self.pass("measurement findings allowance")?)
+        self.combined_findings_and_rows(ctx, &BTreeSet::new())
+            .map(|(findings, _)| findings)
     }
 
-    /// Combined orientation findings and declared-measure body rows in one
-    /// measurement pass so bodies covered by `declared_scope` are measured
-    /// once rather than once per pass.
+    /// The findings of the document with the rows of the bodies in
+    /// `declared_scope`. Such a body is measured once, for its row and for
+    /// its findings, under a pass allowance for the rows.
     pub(super) fn combined_findings_and_rows(
         &self,
         ctx: &DecodeContext<'_>,
         declared_scope: &BTreeSet<&'ir str>,
     ) -> Result<(Vec<Finding>, Vec<BodyMeasures>), ResourceLimit> {
-        let orientation_pass = self.pass("measurement findings allowance")?;
-        let declared_pass = self.pass("measurement pass allowance")?;
-        let (mut findings, mut unchecked) = self.ring_findings(&orientation_pass);
-        let placements = self.body_placements()?;
-        let pass = CombinedPass {
+        let pass = self.pass("measurement findings allowance")?;
+        let row_pass = self.pass("measurement pass allowance")?;
+        self.findings_under(ctx, &pass, &row_pass, declared_scope)
+    }
+
+    /// The findings under `pass`, and the rows of the bodies in
+    /// `declared_scope` under `row_pass`. What `row_pass` did not finish of
+    /// them is measured under `pass` with the other bodies. A face or edge
+    /// whose slice refused a charge is starved: no finding names it or the
+    /// body that owns it, and the info finding counts the faces and bodies
+    /// left unchecked.
+    fn findings_under(
+        &self,
+        ctx: &DecodeContext<'_>,
+        pass: &PassAllowance,
+        row_pass: &PassAllowance,
+        declared_scope: &BTreeSet<&'ir str>,
+    ) -> Result<(Vec<Finding>, Vec<BodyMeasures>), ResourceLimit> {
+        let owners = &self.owners;
+        let geometry = &self.input.ir.geometry;
+        let (mut findings, mut unchecked) = self.ring_findings(pass);
+        let placements = &self.body_placements()?;
+
+        let stage = |pass| Stage {
             measurer: self,
             ctx,
-            orientation_pass: &orientation_pass,
-            declared_pass: &declared_pass,
-            placements: &placements,
-            declared_scope,
+            pass,
+            placements,
         };
-        let scope = pass.collect_scope();
-        let mut starved: BTreeSet<&'ir str> = BTreeSet::new();
-        let edges = pass.measure_edges(&scope, &mut starved)?;
-        let (flux_bodies, flux_origins) = pass.flux_origins(&edges);
-        let mut measured =
-            pass.measure_faces(&scope, &edges, &flux_bodies, &flux_origins, &mut starved)?;
-        let witness_slice = declared_pass.face_slice();
-        WitnessInput {
-            owners: &self.owners,
-            edges: &edges,
-            pass: &declared_pass,
-            eval: Eval {
-                ctx,
-                index: &self.owners.index,
-                work: &witness_slice,
-            },
-            placements: &placements,
-        }
-        .run(&mut measured.faces)?;
-        if !measured.orientation_override.is_empty() {
-            let orient_witness_slice = orientation_pass.face_slice();
-            WitnessInput {
-                owners: &self.owners,
-                edges: &edges,
-                pass: &orientation_pass,
-                eval: Eval {
-                    ctx,
-                    index: &self.owners.index,
-                    work: &orient_witness_slice,
-                },
-                placements: &placements,
-            }
-            .run(&mut measured.orientation_override)?;
-        }
-        if let Some(limit) = ctx.resource_refusal() {
-            return Err(limit);
-        }
-        let rows = pass.emit_results(
-            &CombinedResults {
-                faces: &measured.faces,
-                orientation_faces_override: &measured.orientation_override,
-                edges: &edges,
-                flux_bodies: &flux_bodies,
-                flux_origins: &flux_origins,
-                starved: &starved,
-                witness_exhausted: witness_slice.exhausted(),
-            },
-            &mut unchecked,
-            &mut findings,
-        );
-        Ok((findings, rows))
-    }
-}
-
-/// The placement of `body` in `placements`, the identity for no body.
-fn placement_in(
-    placements: &FastMap<&str, Outcome<Placement>>,
-    body: Option<&str>,
-) -> Outcome<Placement> {
-    body.and_then(|body| placements.get(body))
-        .cloned()
-        .unwrap_or(Ok(Placement::identity()))
-}
-
-struct MeasuredFaces<'ir> {
-    faces: FastMap<&'ir str, FaceResult<'ir>>,
-    orientation_override: FastMap<&'ir str, FaceResult<'ir>>,
-}
-
-struct CombinedScope<'ir> {
-    declared_faces: BTreeSet<&'ir str>,
-    declared_edges: BTreeSet<&'ir str>,
-    needed_edges: BTreeSet<&'ir str>,
-}
-
-struct CombinedPass<'a, 'ir> {
-    measurer: &'a Measurer<'ir>,
-    ctx: &'a DecodeContext<'a>,
-    orientation_pass: &'a PassAllowance,
-    declared_pass: &'a PassAllowance,
-    placements: &'a FastMap<&'ir str, Outcome<Placement>>,
-    declared_scope: &'a BTreeSet<&'ir str>,
-}
-
-struct CombinedResults<'a, 'ir> {
-    faces: &'a FastMap<&'ir str, FaceResult<'ir>>,
-    orientation_faces_override: &'a FastMap<&'ir str, FaceResult<'ir>>,
-    edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
-    flux_bodies: &'a BTreeSet<&'ir str>,
-    flux_origins: &'a FastMap<&'ir str, cadmpeg_ir::math::Point3>,
-    starved: &'a BTreeSet<&'ir str>,
-    witness_exhausted: bool,
-}
-
-impl<'ir> CombinedPass<'_, 'ir> {
-    fn collect_scope(&self) -> CombinedScope<'ir> {
-        let mut declared_faces: BTreeSet<&'ir str> = BTreeSet::new();
-        let mut declared_edges: BTreeSet<&'ir str> = BTreeSet::new();
-        for &body_id in self.declared_scope {
-            declared_faces.extend(self.measurer.owners.body_faces(body_id));
-            declared_edges.extend(self.measurer.owners.body_edges(body_id));
-        }
-        let mut needed_edges: BTreeSet<&'ir str> = declared_edges.clone();
-        for face in &self.measurer.input.ir.geometry.faces {
-            let in_declared = declared_faces.contains(face.id.as_str());
-            for loop_id in face.loops.stated() {
-                if let Some(face_loop) = self.measurer.owners.loop_(loop_id.as_str()) {
-                    for coedge in face_loop.coedges() {
-                        if let Some(coedge) = self.measurer.owners.coedge(coedge.as_str()) {
-                            let edge_id = coedge.edge.as_str();
-                            needed_edges.insert(edge_id);
-                            if in_declared {
-                                declared_edges.insert(edge_id);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        CombinedScope {
-            declared_faces,
-            declared_edges,
-            needed_edges,
-        }
-    }
-
-    /// The edges of `scope`: those of declared bodies under the declared
-    /// pass, then, in edge order under the orientation pass, the other edges
-    /// and the declared edges whose declared slice ran out. Each pass is
-    /// charged in the order a single walk over the edges charges it.
-    fn measure_edges(
-        &self,
-        scope: &CombinedScope<'ir>,
-        starved: &mut BTreeSet<&'ir str>,
-    ) -> Result<FastMap<&'ir str, EdgeGeometry<'ir>>, ResourceLimit> {
-        let owners = &self.measurer.owners;
-        let index = &owners.index;
-        let placements = self.placements;
-        let measure = |work: Work| {
-            move |ctx: &DecodeContext<'_>,
-                  slice: &ItemBudget<'_>,
-                  &(edge_id, edge): &(&'ir str, &'ir Edge)| {
-                let eval = Eval {
-                    ctx,
-                    index,
-                    work: slice,
-                };
-                let placement = placement_in(placements, owners.edge_body(edge_id));
-                measure_edge(&eval, owners, edge, &placement, work)
-            }
-        };
-        let needed: Vec<(&'ir str, &'ir Edge)> = scope
-            .needed_edges
-            .iter()
-            .filter_map(|&edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
-            .collect();
-        let declared: Vec<(&'ir str, &'ir Edge)> = needed
-            .iter()
-            .copied()
-            .filter(|(edge_id, _)| scope.declared_edges.contains(edge_id))
-            .collect();
-        let rows = measured_in_order(
-            self.ctx,
-            self.declared_pass,
-            ItemKind::Edge,
-            cadmpeg_core::parallelism(),
-            &declared,
-            measure(Work::Row),
-        )?;
-        let mut edges = fast_map_with_capacity(needed.len());
-        let mut ran_out: BTreeSet<&'ir str> = BTreeSet::new();
-        for (&(edge_id, _), (geometry, exhausted)) in declared.iter().zip(rows) {
-            if exhausted {
-                ran_out.insert(edge_id);
-            }
-            edges.insert(edge_id, geometry);
-        }
-        let oriented: Vec<(&'ir str, &'ir Edge)> = needed
-            .into_iter()
-            .filter(|(edge_id, _)| {
-                !scope.declared_edges.contains(edge_id) || ran_out.contains(edge_id)
-            })
-            .collect();
-        let orientations = measured_in_order(
-            self.ctx,
-            self.orientation_pass,
-            ItemKind::Edge,
-            cadmpeg_core::parallelism(),
-            &oriented,
-            measure(Work::Orientation),
-        )?;
-        for (&(edge_id, _), (geometry, exhausted)) in oriented.iter().zip(orientations) {
-            if exhausted {
-                starved.insert(edge_id);
-            }
-            // A declared edge keeps its row geometry; its orientation
-            // measurement only tells whether the edge is starved.
-            edges.entry(edge_id).or_insert(geometry);
-        }
-        Ok(edges)
-    }
-
-    fn flux_origins(
-        &self,
-        edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
-    ) -> (
-        BTreeSet<&'ir str>,
-        FastMap<&'ir str, cadmpeg_ir::math::Point3>,
-    ) {
-        let owners = &self.measurer.owners;
-        let no_faces: FastMap<&'ir str, FaceResult<'ir>> = fast_map();
-        let flux_bodies: BTreeSet<&'ir str> = self
-            .measurer
-            .input
-            .ir
-            .geometry
+        let mut measured = stage(row_pass).rows(declared_scope)?;
+        let bodies = measured.bodies(self, placements);
+        let rows = geometry
             .bodies
             .iter()
-            .filter(|body| {
-                let Some(regions) = owners.complete_body_shells(&body.id) else {
-                    return false;
-                };
-                let shells: Vec<_> = regions
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|shell| owners.shell(shell.as_str()))
-                    .collect();
-                !shells.is_empty()
-                    && shells.iter().all(|shell| {
-                        !owners.stated_shell_faces(&shell.id).is_empty()
-                            && closure(owners, &no_faces, edges, shell).closed()
-                    })
-            })
-            .map(|body| body.id.as_str())
+            .filter(|body| declared_scope.contains(body.id.as_str()))
+            .map(|body| bodies.row(body))
             .collect();
-        let mut flux_origins = fast_map();
-        for &id in flux_bodies.iter().chain(self.declared_scope.iter()) {
-            flux_origins.entry(id).or_insert_with(|| {
-                self.measurer
-                    .flux_origin(id, edges, &placement_in(self.placements, Some(id)))
+        stage(pass).checks(&mut measured)?;
+
+        for face in &geometry.faces {
+            let id = face.id.as_str();
+            if measured.starved.contains(id) {
+                unchecked.insert(id);
+                continue;
+            }
+            let Some(result) = measured.faces.get(id) else {
+                continue;
+            };
+            findings.extend(pcurve_order_findings(result));
+            findings.extend(face_finding(result));
+        }
+        let bodies = measured.bodies(self, placements);
+        let mut unchecked_bodies = 0_usize;
+        for body in &geometry.bodies {
+            let id = body.id.as_str();
+            if !measured.closed.contains(id) {
+                continue;
+            }
+            if !measured.finished(owners, id) {
+                unchecked_bodies += 1;
+                continue;
+            }
+            if let Some(conflict) = bodies.volume_conflict(body) {
+                findings.push(warning(
+                    (
+                        Check::Orientation,
+                        cadmpeg_ir::rule_name!("measure/findings.body-volume-readings-conflict"),
+                    ),
+                    id,
+                    conflict.related,
+                    format!(
+                        "the body's volume readings conflict ({}): {}",
+                        conflict.reason.code(),
+                        conflict.message
+                    ),
+                ));
+            }
+        }
+        if !unchecked.is_empty() || unchecked_bodies > 0 {
+            findings.push(Finding {
+                rule: cadmpeg_ir::rule_name!(
+                    "measure/findings.measurement-checks-skipped-findings-allowance-ran"
+                ),
+                check: Check::MeasurementIncomplete,
+                severity: Severity::Info,
+                message: format!(
+                    "measurement checks were skipped: the findings allowance ran out before {} \
+                     and {} were checked",
+                    counted(unchecked.len(), "face", "faces"),
+                    counted(unchecked_bodies, "body", "bodies")
+                ),
+                entity: None,
+                related: Vec::new(),
             });
         }
-        (flux_bodies, flux_origins)
+        Ok((findings, rows))
     }
 
-    fn face_uses_starved(
-        &self,
-        face: &cadmpeg_ir::topology::Face,
-        starved: &BTreeSet<&'ir str>,
-    ) -> bool {
-        let owners = &self.measurer.owners;
+    /// Whether a loop of `face` uses an edge in `starved`.
+    fn uses_starved_edge(&self, face: &Face, starved: &BTreeSet<&str>) -> bool {
+        self.face_edges(face).any(|edge| starved.contains(edge))
+    }
+
+    /// The edges that the loops of `face` use, once for each use.
+    fn face_edges<'a>(&'a self, face: &'a Face) -> impl Iterator<Item = &'ir str> + 'a {
         face.loops
             .stated()
-            .filter_map(|loop_id| owners.loop_(loop_id.as_str()))
+            .filter_map(|loop_id| self.owners.loop_(loop_id.as_str()))
             .flat_map(cadmpeg_ir::topology::Loop::coedges)
-            .filter_map(|coedge| owners.coedge(coedge.as_str()))
-            .any(|coedge| starved.contains(coedge.edge.as_str()))
+            .filter_map(|coedge| self.owners.coedge(coedge.as_str()))
+            .map(|coedge| coedge.edge.as_str())
     }
 
-    /// The faces of the document: those of declared bodies under the
-    /// declared pass, then under the orientation pass the declared faces
-    /// whose declared slice ran out and the other faces. Each pass is
-    /// charged in the order a single walk over the faces charges it.
-    fn measure_faces(
+    /// One finding per face ring whose listed coedges are not a closed
+    /// traversal by vertex identity, and the faces with a ring left
+    /// unchecked when the face's slice ran out.
+    fn ring_findings(&self, pass: &PassAllowance) -> (Vec<Finding>, BTreeSet<&'ir str>) {
+        self.ring_findings_with_workers(pass, cadmpeg_core::parallelism())
+            .0
+    }
+
+    /// Runs [`Self::ring_findings`] with an explicit worker count, returning
+    /// the findings/unchecked set alongside how many prefix faces committed
+    /// through the parallel frontier.
+    fn ring_findings_with_workers(
         &self,
-        scope: &CombinedScope<'ir>,
-        edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
-        flux_bodies: &BTreeSet<&'ir str>,
-        flux_origins: &FastMap<&'ir str, cadmpeg_ir::math::Point3>,
-        starved: &mut BTreeSet<&'ir str>,
-    ) -> Result<MeasuredFaces<'ir>, ResourceLimit> {
+        pass: &PassAllowance,
+        workers: usize,
+    ) -> ((Vec<Finding>, BTreeSet<&'ir str>), usize) {
+        const RING_BATCH_CAP: usize = 32;
+        struct RingFrontier {
+            next: usize,
+            reserved: usize,
+            active: usize,
+            results: Vec<Option<(Vec<Finding>, bool, usize)>>,
+        }
+
+        let faces = &self.input.ir.geometry.faces;
+        if faces.len() < 64 || workers <= 1 {
+            return (self.ring_findings_range(faces, pass), 0);
+        }
+        let face_limit = pass.face_limit();
+        let edge_limit = pass.edge_limit();
+        let Some(spare) = pass.remaining().checked_sub(face_limit) else {
+            return (self.ring_findings_range(faces, pass), 0);
+        };
+        if face_limit == 0 || spare < face_limit {
+            return (self.ring_findings_range(faces, pass), 0);
+        }
+
+        let frontier = Mutex::new(RingFrontier {
+            next: 0,
+            reserved: 0,
+            active: 0,
+            results: std::iter::repeat_with(|| None).take(faces.len()).collect(),
+        });
+        let cvar = Condvar::new();
+        let worker_count = workers.min(faces.len());
+        cadmpeg_core::parallelism::Schedule::at_once(worker_count).map(worker_count, |_| loop {
+            let range = {
+                let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
+                loop {
+                    let avail_slots = spare
+                        .checked_sub(state.reserved)
+                        .map_or(0, |rem| rem / face_limit);
+                    if state.next < faces.len() && avail_slots > 0 {
+                        let remaining_faces = faces.len() - state.next;
+                        let target_batch = (avail_slots / worker_count).clamp(1, RING_BATCH_CAP);
+                        let batch = target_batch.min(avail_slots).min(remaining_faces);
+                        let Some(reserve) = batch.checked_mul(face_limit) else {
+                            cvar.notify_all();
+                            return;
+                        };
+                        let Some(next_reserved) = state.reserved.checked_add(reserve) else {
+                            cvar.notify_all();
+                            return;
+                        };
+                        let start = state.next;
+                        let end = start + batch;
+                        state.next = end;
+                        state.reserved = next_reserved;
+                        state.active += 1;
+                        break (start, end, reserve);
+                    }
+                    if state.active == 0 || state.next >= faces.len() {
+                        cvar.notify_all();
+                        return;
+                    }
+                    state = cvar.wait(state).unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+            let (start, end, reserve) = range;
+            let mut batch_out = Vec::with_capacity(end - start);
+            let mut batch_used = 0_usize;
+            for face in &faces[start..end] {
+                let local_pass = PassAllowance::with_limits(face_limit, face_limit, edge_limit);
+                let slice = local_pass.face_slice();
+                let (face_findings, face_unchecked) = self.ring_findings_with_slice(face, &slice);
+                drop(slice);
+                let face_used = local_pass.used().min(face_limit);
+                batch_used = batch_used.checked_add(face_used).unwrap_or(reserve);
+                batch_out.push((face_findings, face_unchecked, face_used));
+            }
+            let refund = reserve.checked_sub(batch_used);
+            let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
+            for (offset, entry) in batch_out.into_iter().enumerate() {
+                state.results[start + offset] = Some(entry);
+            }
+            if let Some(next_reserved) =
+                refund.and_then(|refund| state.reserved.checked_sub(refund))
+            {
+                state.reserved = next_reserved;
+            }
+            state.active -= 1;
+            cvar.notify_all();
+        });
+
+        let state = frontier
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut findings = Vec::new();
+        let mut unchecked = BTreeSet::new();
+        let mut committed = 0_usize;
+        let mut total_used = 0_usize;
+        for (idx, entry) in state.results.into_iter().enumerate() {
+            let Some((face_findings, face_unchecked, face_used)) = entry else {
+                break;
+            };
+            let Some(next_used) = total_used.checked_add(face_used) else {
+                break;
+            };
+            if next_used > spare {
+                break;
+            }
+            total_used = next_used;
+            findings.extend(face_findings);
+            if face_unchecked {
+                unchecked.insert(faces[idx].id.as_str());
+            }
+            committed = idx + 1;
+        }
+        if total_used > 0 {
+            // discarded-value: frontier reservations kept total_used <= spare < pass.remaining().
+            let _ = pass.charge_committed(total_used);
+        }
+        if committed < faces.len() {
+            let (tail_findings, tail_unchecked) =
+                self.ring_findings_range(&faces[committed..], pass);
+            findings.extend(tail_findings);
+            unchecked.extend(tail_unchecked);
+        }
+        ((findings, unchecked), committed)
+    }
+
+    fn ring_findings_range(
+        &self,
+        faces: &'ir [Face],
+        pass: &PassAllowance,
+    ) -> (Vec<Finding>, BTreeSet<&'ir str>) {
+        let mut findings = Vec::new();
+        let mut unchecked = BTreeSet::new();
+        for face in faces {
+            let slice = pass.face_slice();
+            let (face_findings, face_unchecked) = self.ring_findings_with_slice(face, &slice);
+            findings.extend(face_findings);
+            if face_unchecked {
+                unchecked.insert(face.id.as_str());
+            }
+        }
+        (findings, unchecked)
+    }
+
+    fn ring_findings_with_slice(
+        &self,
+        face: &'ir Face,
+        slice: &crate::budget::ItemBudget<'_>,
+    ) -> (Vec<Finding>, bool) {
+        let mut findings = Vec::new();
+        let mut unchecked = false;
+        for loop_id in face.loops.stated() {
+            let Some(face_loop) = self.owners.loop_(loop_id.as_str()) else {
+                continue;
+            };
+            let LoopBoundary::Ring(ring) = &face_loop.boundary else {
+                continue;
+            };
+            let Some(coedges) = ring
+                .coedges()
+                .iter()
+                .map(|coedge| self.owners.coedge(coedge.as_str()))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let ends: Vec<(&str, &str)> = coedges
+                .iter()
+                .map(|coedge| self.owners.oriented_ends(coedge))
+                .collect();
+            let Some(steps) = slice.remaining().checked_sub(ends.len()) else {
+                unchecked = true;
+                break;
+            };
+            let (result, work) = traverse_counted(&ends, steps);
+            if slice.charge(work).is_err() {
+                unchecked = true;
+                break;
+            }
+            let message = match result {
+                Ok(traversal) => match traversal.listed {
+                    ListedOrder::Traversal => continue,
+                    ListedOrder::Reversed => {
+                        "the ring lists its coedges in reversed traversal order"
+                    }
+                    ListedOrder::Other => "the ring lists its coedges out of traversal order",
+                },
+                Err(LoopOrderError::Failed) => {
+                    "the ring's coedges form no closed traversal by vertex identity"
+                }
+                Err(LoopOrderError::Ambiguous) => {
+                    "the ring's coedges are not listed in traversal order and form several \
+                     closed traversals"
+                }
+                Err(LoopOrderError::Exhausted) => {
+                    unchecked = true;
+                    continue;
+                }
+            };
+            findings.push(warning(
+                (
+                    Check::RingOrder,
+                    cadmpeg_ir::rule_name!("measure/findings.loop-coedge-ring-order"),
+                ),
+                face_loop.id.as_str(),
+                vec![face.id.as_str().to_owned()],
+                message.to_owned(),
+            ));
+        }
+        (findings, unchecked)
+    }
+}
+
+/// What the stages measured.
+#[derive(Default)]
+struct Measured<'ir> {
+    edges: FastMap<&'ir str, EdgeGeometry<'ir>>,
+    faces: FastMap<&'ir str, FaceResult<'ir>>,
+    /// The bodies of the last stage whose shells are all closed.
+    closed: BTreeSet<&'ir str>,
+    /// The reference point of each body whose fluxes the faces hold.
+    origins: FastMap<&'ir str, Point3>,
+    /// The edges and faces that a slice of the last stage did not finish, and
+    /// the bodies that lack the detail of a face.
+    starved: BTreeSet<&'ir str>,
+    witnesses_ran_out: bool,
+}
+
+impl<'ir> Measured<'ir> {
+    /// Whether the stages did all the work that the findings of `body` read.
+    fn finished(&self, owners: &Owners<'_, 'ir>, body: &str) -> bool {
+        !self.witnesses_ran_out
+            && !self.starved.contains(body)
+            && !owners
+                .body_faces(body)
+                .any(|face| self.starved.contains(face))
+            && !owners
+                .body_edges(body)
+                .any(|edge| self.starved.contains(edge))
+    }
+
+    fn bodies<'a>(
+        &'a self,
+        measurer: &'a MeasureSession<'a, 'ir>,
+        placements: &'a FastMap<&'ir str, Outcome<Placement>>,
+    ) -> BodyInput<'a, 'ir> {
+        BodyInput {
+            owners: &measurer.owners,
+            faces: &self.faces,
+            edges: &self.edges,
+            origins: &self.origins,
+            placements,
+            density: measurer.options.density,
+        }
+    }
+}
+
+/// Measurement work under one allowance.
+struct Stage<'a, 'ir> {
+    measurer: &'a MeasureSession<'a, 'ir>,
+    ctx: &'a DecodeContext<'a>,
+    pass: &'a PassAllowance,
+    placements: &'a FastMap<&'ir str, Outcome<Placement>>,
+}
+
+impl<'ir> Stage<'_, 'ir> {
+    /// Every quantity of the rows of the bodies in `scope`.
+    fn rows(&self, scope: &BTreeSet<&'ir str>) -> Result<Measured<'ir>, ResourceLimit> {
         let owners = &self.measurer.owners;
-        let index = &owners.index;
-        let placements = self.placements;
-        let fidelity = self.measurer.input.fidelity;
-        let geometry = &self.measurer.input.ir.geometry;
+        let mut measured = Measured::default();
+        let edges = scope
+            .iter()
+            .flat_map(|body| owners.body_edges(body))
+            .collect();
+        self.edges(&mut measured, edges, Work::Row)?;
+        measured.closed = self.closed(&measured.edges, |body| scope.contains(body));
+        self.origins(&mut measured, scope);
         // A declared volume or centroid can print the adaptive error itself.
         let reports_moments =
             self.measurer
@@ -396,300 +525,166 @@ impl<'ir> CombinedPass<'_, 'ir> {
                             | DeclaredQuantity::SolidCentroid { .. }
                     )
                 });
-        let measure = |work: Work| {
-            move |ctx: &DecodeContext<'_>, slice: &ItemBudget<'_>, &face: &&'ir Face| {
-                let body = owners.face_body(face);
-                let eval = Eval {
-                    ctx,
-                    index,
-                    work: slice,
-                };
-                let (fidelity, flux_body) = match work {
-                    Work::Body => (fidelity, body),
-                    _ => (None, body.filter(|body| flux_bodies.contains(body))),
-                };
-                let input = FaceInput {
-                    work,
-                    owners,
-                    edges,
-                    fidelity,
-                    body,
-                    placement: placement_in(placements, body),
-                    flux_origin: flux_body.and_then(|body| flux_origins.get(body).copied()),
-                };
-                let needs = if work == Work::Body
-                    && !reports_moments
-                    && body.is_some_and(|id| flux_bodies.contains(id))
-                {
+        let faces = scope
+            .iter()
+            .flat_map(|body| owners.body_faces(body))
+            .collect();
+        let faces: Vec<(&'ir Face, FaceNeeds)> = faces_by_inverted_boundary(owners, &faces)
+            .into_iter()
+            .filter_map(|id| owners.face(id))
+            .map(|face| {
+                let solid = !reports_moments
+                    && owners
+                        .face_body(face)
+                        .is_some_and(|body| measured.closed.contains(body));
+                let needs = if solid {
                     FaceNeeds::Solid
                 } else {
                     FaceNeeds::Report
                 };
-                input.measure_for(&eval, face, needs)
-            }
-        };
-        let declared: Vec<&'ir Face> = faces_by_inverted_boundary(owners, &scope.declared_faces)
-            .into_iter()
-            .filter_map(|face_id| owners.face(face_id))
+                (face, needs)
+            })
             .collect();
-        let rows = measured_faces_in_order(
-            self.ctx,
-            self.declared_pass,
-            cadmpeg_core::parallelism(),
-            &declared,
-            |&face| face_weight(owners, face),
-            measure(Work::Body),
-        )?;
-        let mut faces = fast_map_with_capacity(geometry.faces.len());
-        let mut oriented: Vec<&'ir Face> = Vec::new();
-        for (&face, (result, exhausted)) in declared.iter().zip(rows) {
-            if exhausted {
-                oriented.push(face);
-            } else if self.face_uses_starved(face, starved) {
-                starved.insert(face.id.as_str());
-            }
-            faces.insert(face.id.as_str(), result);
-        }
-        let overridden = oriented.len();
-        oriented.extend(
-            geometry
-                .faces
-                .iter()
-                .filter(|face| !scope.declared_faces.contains(face.id.as_str())),
-        );
-        let orientations = measured_faces_in_order(
-            self.ctx,
-            self.orientation_pass,
-            cadmpeg_core::parallelism(),
-            &oriented,
-            |&face| face_weight(owners, face),
-            measure(Work::Orientation),
-        )?;
-        let mut orientation_override = fast_map();
-        for (position, (&face, (result, exhausted))) in
-            oriented.iter().zip(orientations).enumerate()
-        {
-            let face_id = face.id.as_str();
-            if exhausted || self.face_uses_starved(face, starved) {
-                starved.insert(face_id);
-            }
-            if position < overridden {
-                orientation_override.insert(face_id, result);
-            } else {
-                faces.insert(face_id, result);
-            }
-        }
-        Ok(MeasuredFaces {
-            faces,
-            orientation_override,
-        })
+        let results = self.faces(&measured, &faces, Work::Body)?;
+        self.keep_faces(&mut measured, &faces, results);
+        self.witnesses(&mut measured)?;
+        Ok(measured)
     }
 
-    fn emit_results(
-        &self,
-        results: &CombinedResults<'_, 'ir>,
-        unchecked: &mut BTreeSet<&'ir str>,
-        findings: &mut Vec<Finding>,
-    ) -> Vec<BodyMeasures> {
-        let CombinedResults {
-            faces,
-            orientation_faces_override,
-            edges,
-            flux_bodies,
-            flux_origins,
-            starved,
-            witness_exhausted,
-        } = *results;
-        let geometry = &self.measurer.input.ir.geometry;
-        for face in &geometry.faces {
-            let face_id = face.id.as_str();
-            if starved.contains(face_id) {
-                unchecked.insert(face_id);
-                continue;
-            }
-            let Some(result) = orientation_faces_override
-                .get(face_id)
-                .or_else(|| faces.get(face_id))
-            else {
-                continue;
-            };
-            findings.extend(pcurve_order_findings(result));
-            if let Some(finding) = face_finding(result) {
-                findings.push(finding);
-            }
-        }
-        let bodies = BodyInput {
-            owners: &self.measurer.owners,
-            faces,
-            edges,
-            origins: flux_origins,
-            placements: self.placements,
-            density: self.measurer.options.density,
-        };
-        let mut unchecked_bodies = 0_usize;
-        for body in &geometry.bodies {
-            let id = body.id.as_str();
-            let starved_member = witness_exhausted
-                || self
-                    .measurer
-                    .owners
-                    .body_faces(id)
-                    .any(|face| starved.contains(face))
-                || self
-                    .measurer
-                    .owners
-                    .body_edges(id)
-                    .any(|edge| starved.contains(edge));
-            if !flux_bodies.contains(id) {
-                continue;
-            }
-            if starved_member {
-                unchecked_bodies += 1;
-                continue;
-            }
-            if let Some(conflict) = bodies.volume_conflict(body) {
-                findings.push(warning(
-                    (
-                        Check::Orientation,
-                        cadmpeg_ir::rule_name!("measure/findings.body-volume-readings-conflict"),
-                    ),
-                    body.id.as_str(),
-                    conflict.related,
-                    format!(
-                        "the body's volume readings conflict ({}): {}",
-                        conflict.reason.code(),
-                        conflict.message
-                    ),
-                ));
-            }
-        }
-        if !unchecked.is_empty() || unchecked_bodies > 0 {
-            findings.push(Finding {
-                rule: cadmpeg_ir::rule_name!(
-                    "measure/findings.measurement-checks-skipped-findings-allowance-ran"
-                ),
-                check: Check::MeasurementIncomplete,
-                severity: Severity::Info,
-                message: format!(
-                    "measurement checks were skipped: the findings allowance ran out before {} \
-                     and {} were checked",
-                    counted(unchecked.len(), "face", "faces"),
-                    counted(unchecked_bodies, "body", "bodies")
-                ),
-                entity: None,
-                related: Vec::new(),
-            });
-        }
-        geometry
-            .bodies
+    /// What the findings read of every face and body, where `measured` lacks
+    /// it: no stage measured it, or a slice of the stage before did not
+    /// finish it.
+    fn checks(&self, measured: &mut Measured<'ir>) -> Result<(), ResourceLimit> {
+        let starved = std::mem::take(&mut measured.starved);
+        measured.witnesses_ran_out = false;
+        let faces: Vec<(&'ir Face, FaceNeeds)> = self
+            .measurer
+            .input
+            .ir
+            .geometry
+            .faces
             .iter()
-            .filter(|body| self.declared_scope.contains(body.id.as_str()))
-            .map(|body| bodies.row(body))
-            .collect()
-    }
-}
-
-impl<'ir> Measurer<'ir> {
-    /// Whether a loop of `face` uses an edge in `starved`.
-    fn uses_starved_edge(&self, face: &Face, starved: &BTreeSet<&str>) -> bool {
-        face.loops
-            .stated()
-            .filter_map(|loop_id| self.owners.loop_(loop_id.as_str()))
-            .flat_map(cadmpeg_ir::topology::Loop::coedges)
-            .filter_map(|coedge| self.owners.coedge(coedge.as_str()))
-            .any(|coedge| starved.contains(coedge.edge.as_str()))
-    }
-
-    /// The findings under `pass`. A face or edge whose slice refused a
-    /// charge is starved: no finding names it or the body that owns it, and
-    /// the info finding counts the faces and bodies left unchecked.
-    fn findings_under(
-        &self,
-        ctx: &DecodeContext<'_>,
-        pass: &PassAllowance,
-    ) -> Result<Vec<Finding>, ResourceLimit> {
-        let geometry = &self.input.ir.geometry;
-        let (mut findings, mut unchecked) = self.ring_findings(pass);
-        let mut starved: BTreeSet<&'ir str> = BTreeSet::new();
-
-        let placements = self.body_placements()?;
-
-        let mut needed_edges: BTreeSet<&'ir str> = BTreeSet::new();
-        for face in &geometry.faces {
-            for loop_id in face.loops.stated() {
-                if let Some(face_loop) = self.owners.loop_(loop_id.as_str()) {
-                    for coedge in face_loop.coedges() {
-                        if let Some(coedge) = self.owners.coedge(coedge.as_str()) {
-                            needed_edges.insert(coedge.edge.as_str());
-                        }
-                    }
-                }
-            }
-        }
-        let owners = &self.owners;
-        let index = &self.owners.index;
-        let needed_edges: Vec<(&'ir str, &'ir Edge)> = needed_edges
-            .into_iter()
-            .filter_map(|edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
+            .filter(|face| {
+                let id = face.id.as_str();
+                starved.contains(id) || !measured.faces.contains_key(id)
+            })
+            .map(|face| (face, FaceNeeds::Orientation))
             .collect();
-        let measured_edges = measured_in_order(
-            ctx,
-            pass,
+        let edges = faces
+            .iter()
+            .flat_map(|(face, _)| self.measurer.face_edges(face))
+            .filter(|edge| starved.contains(edge) || !measured.edges.contains_key(edge))
+            .collect();
+        self.edges(measured, edges, Work::Orientation)?;
+        measured.closed = self.closed(&measured.edges, |_| true);
+        let closed = measured.closed.clone();
+        // No finding reads a flux of an open body.
+        measured.origins.retain(|body, _| closed.contains(body));
+        self.origins(measured, &closed);
+        let results = self.faces(measured, &faces, Work::Orientation)?;
+        self.keep_faces(measured, &faces, results);
+        let coarse = faces.iter().map(|(face, _)| face.id.as_str()).collect();
+        self.detail(measured, &coarse)?;
+        self.witnesses(measured)
+    }
+
+    /// Measure the edges `ids` under `work`.
+    fn edges(
+        &self,
+        measured: &mut Measured<'ir>,
+        ids: BTreeSet<&'ir str>,
+        work: Work,
+    ) -> Result<(), ResourceLimit> {
+        let owners = &self.measurer.owners;
+        let index: &ModelIndex<'ir> = &owners.index;
+        let placements = self.placements;
+        let needed: Vec<(&'ir str, &'ir Edge)> = ids
+            .into_iter()
+            .filter_map(|id| owners.edge(id).map(|edge| (id, edge)))
+            .collect();
+        let results = measured_in_order(
+            self.ctx,
+            self.pass,
             ItemKind::Edge,
             cadmpeg_core::parallelism(),
-            &needed_edges,
-            |ctx, slice, &(edge_id, edge)| {
+            &needed,
+            |ctx, slice, &(id, edge)| {
                 let eval = Eval {
                     ctx,
                     index,
                     work: slice,
                 };
-                let placement = placement_in(&placements, owners.edge_body(edge_id));
-                measure_edge(&eval, owners, edge, &placement, Work::Orientation)
+                let placement = placement_in(placements, owners.edge_body(id));
+                measure_edge(&eval, owners, edge, &placement, work)
             },
         )?;
-        let mut edges: FastMap<&'ir str, EdgeGeometry<'ir>> =
-            fast_map_with_capacity(needed_edges.len());
-        for (&(edge_id, _), (geometry, exhausted)) in needed_edges.iter().zip(measured_edges) {
+        measured.edges.reserve(needed.len());
+        for (&(id, _), (geometry, exhausted)) in needed.iter().zip(results) {
             if exhausted {
-                starved.insert(edge_id);
+                measured.starved.insert(id);
             }
-            edges.insert(edge_id, geometry);
+            measured.edges.insert(id, geometry);
         }
+        Ok(())
+    }
 
-        let no_faces: FastMap<&'ir str, FaceResult<'ir>> = fast_map();
-        let flux_bodies: BTreeSet<&'ir str> = geometry
-            .bodies
+    /// The bodies that `member` admits whose shells are all closed over
+    /// `edges`.
+    fn closed(
+        &self,
+        edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
+        member: impl Fn(&str) -> bool,
+    ) -> BTreeSet<&'ir str> {
+        let owners = &self.measurer.owners;
+        let bodies = &self.measurer.input.ir.geometry.bodies;
+        bodies
             .iter()
-            .filter(|body| {
-                let Some(regions) = self.owners.complete_body_shells(&body.id) else {
-                    return false;
-                };
-                let shells: Vec<_> = regions
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|shell| self.owners.shell(shell.as_str()))
-                    .collect();
-                !shells.is_empty()
-                    && shells.iter().all(|shell| {
-                        !self.owners.stated_shell_faces(&shell.id).is_empty()
-                            && closure(&self.owners, &no_faces, &edges, shell).closed()
-                    })
-            })
+            .filter(|body| member(body.id.as_str()) && all_shells_closed(owners, edges, body))
             .map(|body| body.id.as_str())
-            .collect();
-        let mut flux_origins: FastMap<&'ir str, cadmpeg_ir::math::Point3> =
-            fast_map_with_capacity(flux_bodies.len());
-        for id in &flux_bodies {
-            flux_origins.insert(
-                *id,
-                self.flux_origin(id, &edges, &placement_in(&placements, Some(id))),
-            );
-        }
+            .collect()
+    }
 
-        let (edge_map, placement_map, origin_map) = (&edges, &placements, &flux_origins);
-        let measure = |needs| {
-            move |ctx: &DecodeContext<'_>, slice: &ItemBudget<'_>, face: &'ir Face| {
+    /// Give each of `bodies` a reference point for its fluxes. A body keeps
+    /// the one that its measured faces refer to.
+    fn origins(&self, measured: &mut Measured<'ir>, bodies: &BTreeSet<&'ir str>) {
+        let Measured { edges, origins, .. } = measured;
+        for &body in bodies {
+            origins.entry(body).or_insert_with(|| {
+                let placement = placement_in(self.placements, Some(body));
+                self.measurer.flux_origin(body, edges, &placement)
+            });
+        }
+    }
+
+    /// `faces` in order under `work`, each with whether its slice ran out.
+    /// A face has a flux when its body has a reference point.
+    fn faces(
+        &self,
+        measured: &Measured<'ir>,
+        faces: &[(&'ir Face, FaceNeeds)],
+        work: Work,
+    ) -> Result<Vec<(FaceResult<'ir>, bool)>, ResourceLimit> {
+        self.faces_with_reuse(measured, faces, work, false)
+    }
+
+    fn faces_with_reuse(
+        &self,
+        measured: &Measured<'ir>,
+        faces: &[(&'ir Face, FaceNeeds)],
+        work: Work,
+        reuse_cached: bool,
+    ) -> Result<Vec<(FaceResult<'ir>, bool)>, ResourceLimit> {
+        let owners = &self.measurer.owners;
+        let index: &ModelIndex<'ir> = &owners.index;
+        let fidelity = self.measurer.input.fidelity;
+        let placements = self.placements;
+        measured_faces_in_order(
+            self.ctx,
+            self.pass,
+            cadmpeg_core::parallelism(),
+            faces,
+            |&(face, _)| face_weight(owners, face),
+            |ctx, slice, &(face, needs)| {
                 let body = owners.face_body(face);
                 let eval = Eval {
                     ctx,
@@ -697,292 +692,185 @@ impl<'ir> Measurer<'ir> {
                     work: slice,
                 };
                 let input = FaceInput {
-                    work: Work::Orientation,
+                    work,
                     owners,
-                    edges: edge_map,
-                    fidelity: None,
+                    edges: &measured.edges,
+                    fidelity,
                     body,
-                    placement: placement_in(placement_map, body),
-                    flux_origin: body.and_then(|body| origin_map.get(body).copied()),
+                    placement: placement_in(placements, body),
+                    flux_origin: body.and_then(|body| measured.origins.get(body).copied()),
                 };
-                input.measure_for(&eval, face, needs)
+                if reuse_cached {
+                    let prev = measured.faces.get(face.id.as_str());
+                    input.measure_with_cached(
+                        &eval,
+                        face,
+                        needs,
+                        prev.and_then(|r| r.chart.as_ref()),
+                        prev.and_then(|r| r.span_bases.as_ref()),
+                    )
+                } else {
+                    input.measure_for(&eval, face, needs)
+                }
+            },
+        )
+    }
+
+    /// Keep the results of `faces`.
+    fn keep_faces(
+        &self,
+        measured: &mut Measured<'ir>,
+        faces: &[(&'ir Face, FaceNeeds)],
+        results: Vec<(FaceResult<'ir>, bool)>,
+    ) {
+        measured.faces.reserve(faces.len());
+        for (&(face, _), (result, exhausted)) in faces.iter().zip(results) {
+            let id = face.id.as_str();
+            if exhausted || self.measurer.uses_starved_edge(face, &measured.starved) {
+                measured.starved.insert(id);
             }
-        };
-        let measured_faces = measured_faces_in_order(
-            ctx,
-            pass,
-            cadmpeg_core::parallelism(),
-            &geometry.faces,
-            |face| face_weight(owners, face),
-            measure(FaceNeeds::Orientation),
-        )?;
-        let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
-            fast_map_with_capacity(geometry.faces.len());
-        for (face, (result, exhausted)) in geometry.faces.iter().zip(measured_faces) {
-            if exhausted || self.uses_starved_edge(face, &starved) {
-                starved.insert(face.id.as_str());
-            }
-            faces.insert(face.id.as_str(), result);
+            measured.faces.insert(id, result);
         }
-        // A shell-sign witness bounds its uncertainty with every member's
-        // area. A closure warning prints the adaptive error. Only these
-        // bodies need those readings, and their work draws on the same pass.
-        let provisional = BodyInput {
-            owners,
-            faces: &faces,
-            edges: &edges,
-            origins: &flux_origins,
-            placements: &placements,
-            density: None,
-        };
+    }
+
+    /// Measure again, with their areas or adaptive errors, the faces of
+    /// `coarse` whose orientation readings leave that detail open. A
+    /// shell-sign witness bounds its uncertainty with the area of every
+    /// member, and a closure warning prints the adaptive error.
+    fn detail(
+        &self,
+        measured: &mut Measured<'ir>,
+        coarse: &BTreeSet<&'ir str>,
+    ) -> Result<(), ResourceLimit> {
+        let owners = &self.measurer.owners;
+        let bodies = measured.bodies(self.measurer, self.placements);
         let mut detailed: BTreeMap<&'ir str, FaceNeeds> = BTreeMap::new();
-        for &id in &flux_bodies {
-            if !owners.body_faces(id).any(|face| starved.contains(face))
-                && !owners.body_edges(id).any(|edge| starved.contains(edge))
+        for &id in &measured.closed {
+            if measured.finished(owners, id)
                 && owners
                     .body(id)
-                    .and_then(|body| provisional.volume_conflict(body))
-                    .is_some_and(|c| {
-                        c.reason == crate::reason::UnavailableReason::VolumeClosureFlux
-                    })
+                    .and_then(|body| bodies.volume_conflict(body))
+                    .is_some_and(|conflict| conflict.reason == UnavailableReason::VolumeClosureFlux)
             {
                 for face in owners.body_faces(id) {
                     detailed.entry(face).or_insert(FaceNeeds::ClosureFlux);
                 }
                 continue;
             }
-            let mut shells = BTreeSet::new();
-            for face in owners.body_faces(id) {
-                if faces
-                    .get(face)
-                    .is_some_and(|r| r.verdict == Verdict::Unconfirmed)
-                {
-                    if let Some(face) = owners.face(face) {
-                        shells.insert(&face.shell);
-                    }
-                }
-            }
-            for shell in shells {
-                let members = owners.stated_shell_faces(shell);
-                if members.iter().all(|face| {
-                    faces.get(face.id.as_str()).is_some_and(|result| {
-                        matches!(result.flux, Some(Ok(_)))
-                            && match result.verdict {
-                                Verdict::Unconfirmed | Verdict::Confirmed => true,
-                                Verdict::Settled => {
-                                    result.row.orientation.consistent == Some(true)
-                                        || result.row.measures.region
-                                            == Some(RegionRule::WholeSurface)
-                                }
-                                Verdict::Conflict | Verdict::Contradicted => false,
-                            }
-                    })
-                }) {
-                    // A witness can establish the last orientation and make
-                    // the body's closure error observable for the first time.
-                    for face in owners.body_faces(id) {
-                        detailed.insert(face, FaceNeeds::Report);
-                    }
-                    break;
+            let unconfirmed: BTreeSet<&ShellId> = owners
+                .body_faces(id)
+                .filter(|face| {
+                    measured
+                        .faces
+                        .get(face)
+                        .is_some_and(|result| result.verdict == Verdict::Unconfirmed)
+                })
+                .filter_map(|face| Some(&owners.face(face)?.shell))
+                .collect();
+            // A witness can establish the last orientation and make the
+            // body's closure error observable for the first time.
+            if unconfirmed
+                .into_iter()
+                .any(|shell| can_settle_by_sign(owners, &measured.faces, shell))
+            {
+                for face in owners.body_faces(id) {
+                    detailed.insert(face, FaceNeeds::Report);
                 }
             }
         }
         let detailed: Vec<(&'ir Face, FaceNeeds)> = detailed
             .into_iter()
-            .filter(|(face, _)| !starved.contains(face))
+            .filter(|(face, _)| coarse.contains(face) && !measured.starved.contains(face))
             .filter(|&(face, needs)| {
-                faces
+                measured
+                    .faces
                     .get(face)
                     .is_none_or(|result| result.needs_detailed_remeasure(needs))
             })
-            .filter_map(|(face, needs)| owners.face(face).map(|f| (f, needs)))
+            .filter_map(|(face, needs)| owners.face(face).map(|face| (face, needs)))
             .collect();
-        let readings = measured_faces_in_order(
-            ctx,
-            pass,
-            cadmpeg_core::parallelism(),
-            &detailed,
-            |&(face, _)| face_weight(owners, face),
-            |ctx, slice, &(face, needs)| measure(needs)(ctx, slice, face),
-        )?;
-        for ((face, _), (result, exhausted)) in detailed.into_iter().zip(readings) {
-            if exhausted {
-                // The face check finished. Only the shell witness and body
-                // check lack a reading, so keep the original face findings.
-                if let Some(original) = faces.get_mut(face.id.as_str()) {
-                    original.flux = None;
-                }
-                if let Some(body) = owners.face_body(face) {
-                    starved.insert(body);
-                }
-            } else {
-                faces.insert(face.id.as_str(), result);
+        let results = self.faces_with_reuse(measured, &detailed, Work::Orientation, true)?;
+        for ((face, _), (result, exhausted)) in detailed.into_iter().zip(results) {
+            if !exhausted {
+                measured.faces.insert(face.id.as_str(), result);
+                continue;
             }
+            // The face check finished. Only the shell witness and the body
+            // check lack a reading, so keep the original face findings.
+            if let Some(original) = measured.faces.get_mut(face.id.as_str()) {
+                original.flux = None;
+            }
+            measured.starved.extend(owners.face_body(face));
         }
+        Ok(())
+    }
 
-        let witness_slice = pass.face_slice();
+    /// Run the witnesses over the measured faces.
+    fn witnesses(&self, measured: &mut Measured<'ir>) -> Result<(), ResourceLimit> {
+        let slice = self.pass.face_slice();
         WitnessInput {
-            owners: &self.owners,
-            edges: &edges,
-            pass,
+            owners: &self.measurer.owners,
+            edges: &measured.edges,
+            pass: self.pass,
             eval: Eval {
-                ctx,
-                index: &self.owners.index,
-                work: &witness_slice,
+                ctx: self.ctx,
+                index: &self.measurer.owners.index,
+                work: &slice,
             },
-            placements: &placements,
+            placements: self.placements,
         }
-        .run(&mut faces)?;
-        if let Some(limit) = ctx.resource_refusal() {
-            return Err(limit);
-        }
-
-        for face in &geometry.faces {
-            if starved.contains(face.id.as_str()) {
-                unchecked.insert(face.id.as_str());
-                continue;
-            }
-            let Some(result) = faces.get(face.id.as_str()) else {
-                continue;
-            };
-            findings.extend(pcurve_order_findings(result));
-            if let Some(finding) = face_finding(result) {
-                findings.push(finding);
-            }
-        }
-        let bodies = BodyInput {
-            owners: &self.owners,
-            faces: &faces,
-            edges: &edges,
-            origins: &flux_origins,
-            placements: &placements,
-            density: None,
-        };
-        let mut unchecked_bodies = 0_usize;
-        for body in &geometry.bodies {
-            let id = body.id.as_str();
-            let starved_member = witness_slice.exhausted()
-                || starved.contains(id)
-                || self
-                    .owners
-                    .body_faces(id)
-                    .any(|face| starved.contains(face))
-                || self
-                    .owners
-                    .body_edges(id)
-                    .any(|edge| starved.contains(edge));
-            if !flux_bodies.contains(id) {
-                continue;
-            }
-            if starved_member {
-                unchecked_bodies += 1;
-                continue;
-            }
-            if let Some(conflict) = bodies.volume_conflict(body) {
-                findings.push(warning(
-                    (
-                        Check::Orientation,
-                        cadmpeg_ir::rule_name!("measure/findings.body-volume-readings-conflict"),
-                    ),
-                    body.id.as_str(),
-                    conflict.related,
-                    format!(
-                        "the body's volume readings conflict ({}): {}",
-                        conflict.reason.code(),
-                        conflict.message
-                    ),
-                ));
-            }
-        }
-        if !unchecked.is_empty() || unchecked_bodies > 0 {
-            findings.push(Finding {
-                rule: cadmpeg_ir::rule_name!(
-                    "measure/findings.measurement-checks-skipped-findings-allowance-ran"
-                ),
-                check: Check::MeasurementIncomplete,
-                severity: Severity::Info,
-                message: format!(
-                    "measurement checks were skipped: the findings allowance ran out before {} \
-                     and {} were checked",
-                    counted(unchecked.len(), "face", "faces"),
-                    counted(unchecked_bodies, "body", "bodies")
-                ),
-                entity: None,
-                related: Vec::new(),
-            });
-        }
-        Ok(findings)
+        .run(&mut measured.faces)?;
+        measured.witnesses_ran_out = slice.exhausted();
+        self.ctx.resource_refusal().map_or(Ok(()), Err)
     }
+}
 
-    /// One finding per face ring whose listed coedges are not a closed
-    /// traversal by vertex identity, and the faces with a ring left
-    /// unchecked when the face's slice ran out.
-    fn ring_findings(&self, pass: &PassAllowance) -> (Vec<Finding>, BTreeSet<&'ir str>) {
-        let mut findings = Vec::new();
-        let mut unchecked = BTreeSet::new();
-        for face in &self.input.ir.geometry.faces {
-            let slice = pass.face_slice();
-            for loop_id in face.loops.stated() {
-                let Some(face_loop) = self.owners.loop_(loop_id.as_str()) else {
-                    continue;
-                };
-                let LoopBoundary::Ring(ring) = &face_loop.boundary else {
-                    continue;
-                };
-                let Some(coedges) = ring
-                    .coedges()
-                    .iter()
-                    .map(|coedge| self.owners.coedge(coedge.as_str()))
-                    .collect::<Option<Vec<_>>>()
-                else {
-                    continue;
-                };
-                let ends: Vec<(&str, &str)> = coedges
-                    .iter()
-                    .map(|coedge| self.owners.oriented_ends(coedge))
-                    .collect();
-                let Some(steps) = slice.remaining().checked_sub(ends.len()) else {
-                    unchecked.insert(face.id.as_str());
-                    break;
-                };
-                let (result, work) = traverse_counted(&ends, steps);
-                if slice.charge(work).is_err() {
-                    unchecked.insert(face.id.as_str());
-                    break;
-                }
-                let message = match result {
-                    Ok(traversal) => match traversal.listed {
-                        ListedOrder::Traversal => continue,
-                        ListedOrder::Reversed => {
-                            "the ring lists its coedges in reversed traversal order"
-                        }
-                        ListedOrder::Other => "the ring lists its coedges out of traversal order",
-                    },
-                    Err(TraversalError::Failed) => {
-                        "the ring's coedges form no closed traversal by vertex identity"
-                    }
-                    Err(TraversalError::Ambiguous) => {
-                        "the ring's coedges are not listed in traversal order and form several \
-                         closed traversals"
-                    }
-                    Err(TraversalError::Exhausted) => {
-                        unchecked.insert(face.id.as_str());
-                        continue;
-                    }
-                };
-                findings.push(warning(
-                    (
-                        Check::RingOrder,
-                        cadmpeg_ir::rule_name!("measure/findings.loop-coedge-ring-order"),
-                    ),
-                    face_loop.id.as_str(),
-                    vec![face.id.as_str().to_owned()],
-                    message.to_owned(),
-                ));
-            }
-        }
-        (findings, unchecked)
-    }
+/// The placement of `body` in `placements`, the identity for no body.
+fn placement_in(
+    placements: &FastMap<&str, Outcome<Placement>>,
+    body: Option<&str>,
+) -> Outcome<Placement> {
+    body.and_then(|body| placements.get(body))
+        .cloned()
+        .unwrap_or(Ok(Placement::identity()))
+}
+
+/// Whether `body` states all of its shells, and each has faces and is closed
+/// over `edges`.
+fn all_shells_closed<'ir>(
+    owners: &Owners<'_, 'ir>,
+    edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
+    body: &Body,
+) -> bool {
+    let Some(regions) = owners.complete_body_shells(&body.id) else {
+        return false;
+    };
+    let no_faces = fast_map();
+    let mut shells = regions
+        .into_iter()
+        .flatten()
+        .filter_map(|shell| owners.shell(shell.as_str()))
+        .peekable();
+    shells.peek().is_some()
+        && shells.all(|shell| {
+            !owners.stated_shell_faces(&shell.id).is_empty()
+                && closure(owners, &no_faces, edges, shell).closed()
+        })
+}
+
+/// Whether the sign of the volume of `shell` can settle its unconfirmed
+/// faces: every face has a flux and none of them conflicts.
+fn can_settle_by_sign(
+    owners: &Owners<'_, '_>,
+    faces: &FastMap<&str, FaceResult<'_>>,
+    shell: &ShellId,
+) -> bool {
+    owners.stated_shell_faces(shell).iter().all(|face| {
+        faces.get(face.id.as_str()).is_some_and(|result| {
+            matches!(result.flux, Some(Ok(_)))
+                && (result.verdict == Verdict::Unconfirmed || established(result))
+        })
+    })
 }
 
 /// `count` followed by the singular or plural noun.
@@ -1062,6 +950,8 @@ fn face_finding(result: &FaceResult<'_>) -> Option<Finding> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use crate::fast_map;
 
     use cadmpeg_ir::report::check::{Check, Finding};
@@ -1074,7 +964,7 @@ mod tests {
     use crate::edges::measure_edge;
     use crate::face::FaceInput;
     use crate::flux::Flux;
-    use crate::session::{MeasureInput, MeasureOptions, Measurer};
+    use crate::session::{MeasureInput, MeasureOptions, MeasureSession};
     use crate::test_support::builders::{
         rotated_cuboid, rotation, service_context, TEST_ABSOLUTE_FLOOR,
     };
@@ -1095,16 +985,43 @@ mod tests {
     }
 
     fn findings_under(allowance: usize) -> Vec<Finding> {
-        let cube = defective_cube();
+        declared_findings_under(allowance, 0, &[])
+    }
+
+    /// The findings of the defective cube where `declared` bodies have a row
+    /// under an allowance of `rows`.
+    fn declared_findings_under(allowance: usize, rows: usize, declared: &[&str]) -> Vec<Finding> {
+        findings_of(&defective_cube(), allowance, rows, declared)
+    }
+
+    /// The findings of `ir` where `declared` bodies have a row under an
+    /// allowance of `rows`.
+    fn findings_of(
+        ir: &cadmpeg_ir::CadIr,
+        allowance: usize,
+        rows: usize,
+        declared: &[&str],
+    ) -> Vec<Finding> {
         let ctx = service_context();
         let input = MeasureInput {
-            ir: &cube,
+            ir,
             fidelity: None,
             geometry_transferred: true,
         };
-        Measurer::new(input, MeasureOptions::default())
-            .findings_under(&ctx, &PassAllowance::new(allowance))
-            .expect("findings")
+        let scope: BTreeSet<&str> = ir
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.as_str())
+            .filter(|id| declared.contains(id))
+            .collect();
+        assert_eq!(scope.len(), declared.len());
+        let [pass, row_pass] = [allowance, rows].map(PassAllowance::new);
+        let (findings, body_rows) = MeasureSession::new(input, MeasureOptions::default())
+            .findings_under(&ctx, &pass, &row_pass, &scope)
+            .expect("findings");
+        assert_eq!(body_rows.len(), declared.len());
+        findings
     }
 
     fn checks(found: &[Finding]) -> Vec<Check> {
@@ -1190,7 +1107,7 @@ mod tests {
             fidelity: None,
             geometry_transferred: true,
         };
-        let measurer = Measurer::new(input, MeasureOptions::default());
+        let measurer = MeasureSession::new(input, MeasureOptions::default());
         let owners = &measurer.owners;
         let face = &ir.geometry.faces[0];
         let body = Placement::identity();
@@ -1229,7 +1146,10 @@ mod tests {
         let resolution = before - slice.remaining();
         let run = |cap| {
             let pass = PassAllowance::with_limits(pass.allowance(), cap, pass.edge_limit());
-            measurer.findings_under(&ctx, &pass).unwrap()
+            measurer
+                .findings_under(&ctx, &pass, &PassAllowance::new(0), &BTreeSet::new())
+                .unwrap()
+                .0
         };
         let found = run(resolution);
         assert_eq!(checks(&found), [Check::PcurveOrder]);
@@ -1346,6 +1266,79 @@ mod tests {
         );
     }
 
+    /// A body with a declared measure has the findings of the same body
+    /// without one, under every allowance of its row. An allowance that ends
+    /// inside the row leaves the checks to the findings allowance.
+    #[test]
+    fn a_declared_measure_changes_no_finding_and_no_unchecked_count() {
+        let cube = defective_cube();
+        let body = cube.geometry.bodies[0].id.as_str();
+        let full = 1 << 26;
+        let expected = findings_under(full);
+        for rows in (0..26).step_by(2).map(|power| 1 << power).chain([0, full]) {
+            let found = declared_findings_under(full, rows, &[body]);
+            assert_eq!(found, expected, "row allowance {rows}");
+        }
+        assert_eq!(declared_findings_under(0, 0, &[body]), findings_under(0));
+    }
+
+    /// One face on a curved patch with straight sides over the unit square,
+    /// with the sense against its ring.
+    fn reversed_patch() -> cadmpeg_ir::CadIr {
+        use cadmpeg_ir::topology::BodyKind;
+
+        let mut builder = crate::test_support::builders::Builder::new();
+        let rows: Vec<Vec<([f64; 3], f64)>> = (0_u8..3)
+            .map(|i| {
+                (0_u8..3)
+                    .map(|j| {
+                        let height = if (i, j) == (1, 1) { 1.0 } else { 0.0 };
+                        (
+                            [f64::from(i) / 2.0, f64::from(j) / 2.0, height],
+                            1.0 + f64::from(i % 2) * f64::from(j % 2),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let knots = || (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        let patch = builder.nurbs(knots(), knots(), &rows);
+        let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let vertices = corners.map(|[x, y]| builder.vertex([x, y, 0.0]));
+        let ring = (0..4)
+            .map(|at| {
+                let edge = builder.line(&vertices[at], &vertices[(at + 1) % 4]);
+                (edge, Sense::Forward)
+            })
+            .collect();
+        let face = builder.face(&patch, Sense::Reversed, &[ring], true);
+        for (at, start) in corners.into_iter().enumerate() {
+            let end = corners[(at + 1) % 4];
+            let direction = [end[0] - start[0], end[1] - start[1]];
+            builder.line_pcurve(&face, [0, at], start, direction, [0.0, 1.0]);
+        }
+        builder.finish(BodyKind::Sheet)
+    }
+
+    /// No finding reads a flux of an open body, so a declared measure of one
+    /// spends nothing on it.
+    #[test]
+    fn a_declared_measure_of_an_open_body_takes_no_work_from_its_checks() {
+        let patch = reversed_patch();
+        let body = patch.geometry.bodies[0].id.as_str();
+        let found = findings_of(&patch, 1 << 26, 0, &[]);
+        assert_eq!(checks(&found), [Check::Orientation]);
+        let mut allowance = 0;
+        while allowance < 1 << 20 {
+            assert_eq!(
+                findings_of(&patch, allowance, 0, &[body]),
+                findings_of(&patch, allowance, 0, &[]),
+                "allowance {allowance}"
+            );
+            allowance += allowance / 8 + 1;
+        }
+    }
+
     #[test]
     fn a_pass_that_pays_only_the_rings_gives_only_the_ring_finding() {
         let cube = defective_cube();
@@ -1382,7 +1375,7 @@ mod tests {
             fidelity: None,
             geometry_transferred: true,
         };
-        let measurer = Measurer::new(input, MeasureOptions::default());
+        let measurer = MeasureSession::new(input, MeasureOptions::default());
         let pass = PassAllowance::new(1 << 30);
         let placement = Ok(Placement::identity());
         let mut edges = fast_map();
@@ -1709,5 +1702,141 @@ mod tests {
             0,
             "workers must not jump ahead to evaluate ultra-heavy tail faces past the prefix cutoff"
         );
+    }
+
+    #[test]
+    fn ring_findings_parallel_matches_serial_and_starvation() {
+        let base = defective_cube();
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let surf = base.geometry.surfaces[0].clone();
+        let shell = base.geometry.shells[0].clone();
+        ir.geometry.surfaces.push(surf);
+        ir.geometry.shells.push(shell);
+        // Replicate the defective cube's faces/loops/coedges/edges/vertices 14× (84 faces >= 64).
+        for rep in 0..14_usize {
+            let remap = |s: &str| format!("{s}_r{rep}");
+            for v in &base.geometry.vertices {
+                let mut v = v.clone();
+                v.id = cadmpeg_ir::ids::VertexId::mint(remap(v.id.as_str())).unwrap();
+                ir.geometry.vertices.push(v);
+            }
+            for e in &base.geometry.edges {
+                let mut e = e.clone();
+                e.id = cadmpeg_ir::ids::EdgeId::mint(remap(e.id.as_str())).unwrap();
+                e.ends = e.ends.map(|ends| cadmpeg_ir::topology::EdgeEnds {
+                    start: cadmpeg_ir::ids::VertexId::mint(remap(ends.start.as_str())).unwrap(),
+                    end: cadmpeg_ir::ids::VertexId::mint(remap(ends.end.as_str())).unwrap(),
+                });
+                ir.geometry.edges.push(e);
+            }
+            for c in &base.geometry.coedges {
+                let mut c = c.clone();
+                c.id = cadmpeg_ir::ids::CoedgeId::mint(remap(c.id.as_str())).unwrap();
+                c.edge = cadmpeg_ir::ids::EdgeId::mint(remap(c.edge.as_str())).unwrap();
+                c.owner_loop = cadmpeg_ir::ids::LoopId::mint(remap(c.owner_loop.as_str())).unwrap();
+                c.radial_next =
+                    cadmpeg_ir::ids::CoedgeId::mint(remap(c.radial_next.as_str())).unwrap();
+                ir.geometry.coedges.push(c);
+            }
+            for lp in &base.geometry.loops {
+                let mut lp = lp.clone();
+                lp.id = cadmpeg_ir::ids::LoopId::mint(remap(lp.id.as_str())).unwrap();
+                lp.face = cadmpeg_ir::ids::FaceId::mint(remap(lp.face.as_str())).unwrap();
+                let coedges: Vec<_> = lp
+                    .coedges()
+                    .iter()
+                    .map(|id| cadmpeg_ir::ids::CoedgeId::mint(remap(id.as_str())).unwrap())
+                    .collect();
+                lp.boundary = cadmpeg_ir::topology::LoopBoundary::Ring(
+                    cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new()).unwrap(),
+                );
+                ir.geometry.loops.push(lp);
+            }
+            for f in &base.geometry.faces {
+                let mut f = f.clone();
+                f.id = cadmpeg_ir::ids::FaceId::mint(remap(f.id.as_str())).unwrap();
+                f.loops = match &f.loops {
+                    cadmpeg_ir::topology::FaceLoops::Classified { outer, inner } => {
+                        cadmpeg_ir::topology::FaceLoops::Classified {
+                            outer: cadmpeg_ir::ids::LoopId::mint(remap(outer.as_str())).unwrap(),
+                            inner: inner
+                                .iter()
+                                .map(|id| {
+                                    cadmpeg_ir::ids::LoopId::mint(remap(id.as_str())).unwrap()
+                                })
+                                .collect(),
+                        }
+                    }
+                    cadmpeg_ir::topology::FaceLoops::Unspecified { loops } => {
+                        cadmpeg_ir::topology::FaceLoops::Unspecified {
+                            loops: loops
+                                .iter()
+                                .map(|id| {
+                                    cadmpeg_ir::ids::LoopId::mint(remap(id.as_str())).unwrap()
+                                })
+                                .collect(),
+                        }
+                    }
+                    other => other.clone(),
+                };
+                ir.geometry.faces.push(f);
+            }
+        }
+        assert!(ir.geometry.faces.len() >= 64);
+        let session = MeasureSession::new(
+            MeasureInput {
+                ir: &ir,
+                fidelity: None,
+                geometry_transferred: true,
+            },
+            MeasureOptions::default(),
+        );
+        let pass_full_par = PassAllowance::with_limits(1 << 20, 1000, 1000);
+        let pass_full_ser = PassAllowance::with_limits(1 << 20, 1000, 1000);
+        let ((f_par, u_par), committed_full) =
+            session.ring_findings_with_workers(&pass_full_par, 8);
+        let (f_ser, u_ser) = session.ring_findings_range(&ir.geometry.faces, &pass_full_ser);
+        assert_eq!(f_par, f_ser);
+        assert_eq!(u_par, u_ser);
+        assert_eq!(pass_full_par.used(), pass_full_ser.used());
+        assert_eq!(committed_full, ir.geometry.faces.len());
+        assert!(!f_par.is_empty());
+
+        // Per-face cap exhaustion with plenty of pass allowance must commit
+        // all faces in parallel without falling back serially.
+        let pass_cap_par = PassAllowance::with_limits(1 << 20, 4, 4);
+        let pass_cap_ser = PassAllowance::with_limits(1 << 20, 4, 4);
+        let ((cf_par, cu_par), committed_cap) =
+            session.ring_findings_with_workers(&pass_cap_par, 8);
+        let (cf_ser, cu_ser) = session.ring_findings_range(&ir.geometry.faces, &pass_cap_ser);
+        assert_eq!(cf_par, cf_ser);
+        assert_eq!(cu_par, cu_ser);
+        assert_eq!(pass_cap_par.used(), pass_cap_ser.used());
+        assert_eq!(committed_cap, ir.geometry.faces.len());
+        assert!(!cu_par.is_empty());
+
+        // Tight pass allowance stops dispatching at the prefix cutoff and
+        // matches serial findings, unchecked faces, and work usage exactly.
+        let pass_cut_par = PassAllowance::with_limits(160, 40, 40);
+        let pass_cut_ser = PassAllowance::with_limits(160, 40, 40);
+        let ((xf_par, xu_par), committed_cut) =
+            session.ring_findings_with_workers(&pass_cut_par, 8);
+        let (xf_ser, xu_ser) = session.ring_findings_range(&ir.geometry.faces, &pass_cut_ser);
+        assert_eq!(xf_par, xf_ser);
+        assert_eq!(xu_par, xu_ser);
+        assert_eq!(pass_cut_par.used(), pass_cut_ser.used());
+        assert!(committed_cut > 0 && committed_cut < ir.geometry.faces.len());
+        assert!(!xu_par.is_empty());
+
+        let pass_tight_par = PassAllowance::with_limits(25, 1000, 1000);
+        let pass_tight_ser = PassAllowance::with_limits(25, 1000, 1000);
+        let ((tf_par, tu_par), committed_tight) =
+            session.ring_findings_with_workers(&pass_tight_par, 8);
+        let (tf_ser, tu_ser) = session.ring_findings_range(&ir.geometry.faces, &pass_tight_ser);
+        assert_eq!(tf_par, tf_ser);
+        assert_eq!(tu_par, tu_ser);
+        assert_eq!(pass_tight_par.used(), pass_tight_ser.used());
+        assert_eq!(committed_tight, 0);
+        assert!(!tu_par.is_empty());
     }
 }

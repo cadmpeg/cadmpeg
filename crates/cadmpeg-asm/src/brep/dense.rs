@@ -4,10 +4,10 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{Identity, IdentityNamespace};
+use cadmpeg_ir::ids::{AdmittedPrefix, Identity};
 use cadmpeg_ir::topology::Sense;
 
-use super::geometry::is_asm_stream_delimiter;
+use super::geometry::is_stream_delimiter;
 use super::FastMap;
 use crate::ids::IdFormat;
 use crate::sab::{Record, Token, TokenSlice};
@@ -220,11 +220,11 @@ impl RecordTableView {
             let head = record.head();
             let kind = RecordKind::from_head(head);
             let mut flag = record.tokens.flags() & TOKEN_MASK;
-            if record.name.ends_with("-attrib") {
+            if record.is_attribute() {
                 flag |= FLAG_ENDS_WITH_ATTRIB;
                 attribs.push(pos);
             }
-            if is_asm_stream_delimiter(&record.name) {
+            if is_stream_delimiter(&record.name) {
                 flag |= FLAG_IS_DELIMITER;
             }
             if head.is_empty() {
@@ -463,6 +463,7 @@ impl ReachableBits {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn from_reachable(view: &RecordTableView, reach: &super::Reachable) -> Self {
         let mut out = Self::new(view, reach.neutral);
         let mark_set = |out: &mut Self, set: &super::FastSet<i64>, flag: u32| {
@@ -487,27 +488,22 @@ impl ReachableBits {
             .clone_from(&reach.cached_unknown_procedural_surfaces);
         out.approximated_procedural_curves
             .clone_from(&reach.approximated_procedural_curves);
-        #[cfg(test)]
-        {
-            out.extra_reach = Some(super::Reachable {
-                neutral: reach.neutral,
-                faces: reach.faces.clone(),
-                loops: reach.loops.clone(),
-                coedges: reach.coedges.clone(),
-                edges: reach.edges.clone(),
-                vertices: reach.vertices.clone(),
-                points: reach.points.clone(),
-                surfaces: reach.surfaces.clone(),
-                curves: reach.curves.clone(),
-                pcurves: reach.pcurves.clone(),
-                unknown_surface_records: reach.unknown_surface_records.clone(),
-                cached_unknown_procedural_surfaces: reach
-                    .cached_unknown_procedural_surfaces
-                    .clone(),
-                undecoded_carriers: reach.undecoded_carriers.clone(),
-                approximated_procedural_curves: reach.approximated_procedural_curves.clone(),
-            });
-        }
+        out.extra_reach = Some(super::Reachable {
+            neutral: reach.neutral,
+            faces: reach.faces.clone(),
+            loops: reach.loops.clone(),
+            coedges: reach.coedges.clone(),
+            edges: reach.edges.clone(),
+            vertices: reach.vertices.clone(),
+            points: reach.points.clone(),
+            surfaces: reach.surfaces.clone(),
+            curves: reach.curves.clone(),
+            pcurves: reach.pcurves.clone(),
+            unknown_surface_records: reach.unknown_surface_records.clone(),
+            cached_unknown_procedural_surfaces: reach.cached_unknown_procedural_surfaces.clone(),
+            undecoded_carriers: reach.undecoded_carriers.clone(),
+            approximated_procedural_curves: reach.approximated_procedural_curves.clone(),
+        });
         out
     }
 
@@ -688,12 +684,7 @@ impl VisitedMarks {
 
     #[inline]
     pub(super) fn next_epoch(&mut self) {
-        if let Some(next) = self.gen.checked_add(1) {
-            self.gen = next;
-        } else {
-            self.marks.fill(0);
-            self.gen = 1;
-        }
+        cadmpeg_core::collections::next_epoch(&mut self.gen, &mut self.marks);
     }
 
     #[inline]
@@ -710,8 +701,7 @@ impl VisitedMarks {
 
 /// Per-`decode_graph` identity cache sharing a single `Arc<str>` per entity.
 pub(super) struct IdCache {
-    namespace: IdentityNamespace,
-    prefix: String,
+    prefix: AdmittedPrefix,
     by_pos: Vec<Option<Identity>>,
     overflow: FastMap<i64, Identity>,
 }
@@ -719,14 +709,8 @@ pub(super) struct IdCache {
 impl IdCache {
     pub(super) fn new(format: IdFormat, view: &RecordTableView) -> Self {
         let namespace = format.brep_namespace(&cadmpeg_ir::identity_component!("entity"));
-        let prefix = format!(
-            "{}:{}:{}#",
-            namespace.format(),
-            namespace.scope(),
-            namespace.kind()
-        );
+        let prefix = AdmittedPrefix::from_namespace(&namespace);
         Self {
-            namespace,
             prefix,
             by_pos: vec![None; view.indices.len()],
             overflow: FastMap::default(),
@@ -735,37 +719,7 @@ impl IdCache {
 
     #[inline]
     fn mint(&self, index: i64) -> Identity {
-        let mut buf = [0_u8; 128];
-        let prefix_bytes = self.prefix.as_bytes();
-        let mut digits = [0_u8; 20];
-        let mut d_pos = digits.len();
-        let neg = index < 0;
-        let mut abs = index.unsigned_abs();
-        loop {
-            d_pos -= 1;
-            let rem = u8::try_from(abs % 10).unwrap_or(0);
-            digits[d_pos] = b'0' + rem;
-            abs /= 10;
-            if abs == 0 {
-                break;
-            }
-        }
-        if neg {
-            d_pos -= 1;
-            digits[d_pos] = b'-';
-        }
-        let digit_bytes = &digits[d_pos..];
-        let total = prefix_bytes.len() + digit_bytes.len();
-        if total <= buf.len() {
-            buf[..prefix_bytes.len()].copy_from_slice(prefix_bytes);
-            buf[prefix_bytes.len()..total].copy_from_slice(digit_bytes);
-            if let Ok(text) = std::str::from_utf8(&buf[..total]) {
-                if let Ok(id) = Identity::from_shared(std::sync::Arc::from(text)) {
-                    return id;
-                }
-            }
-        }
-        Identity::compose(&self.namespace, index)
+        Identity::compose_admitted_i64(&self.prefix, index)
     }
 
     #[inline]
@@ -807,28 +761,19 @@ pub(super) struct DenseEmit<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn mk_rec(index: usize, name: &str, tokens: Vec<Token>) -> Record {
-        Record {
-            index,
-            name: name.to_owned(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }
-    }
+    use crate::test_support::sab::record;
 
     #[test]
     fn record_lookup_dense_sparse_and_duplicate_indices_match_fastmap() {
         // SmallSorted + duplicate index + payload-ident slow path vs O(1) fast path.
         let small_records = vec![
-            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(7)]),
-            mk_rec(
+            record(2, "face", vec![Token::Ref(1), Token::Long(7)]),
+            record(
                 1,
                 "edge",
                 vec![Token::Ident("marker".into()), Token::Ref(2), Token::Long(9)],
             ),
-            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(99)]),
+            record(2, "face", vec![Token::Ref(1), Token::Long(99)]),
         ];
         let small_view = RecordTableView::new(None, &small_records).expect("small view builds");
         assert!(matches!(small_view.lookup, RecordLookup::SmallSorted(_)));
@@ -843,16 +788,16 @@ mod tests {
 
         // Dense (> 32 records) + duplicate index + payload-ident slow path vs O(1) fast path.
         let mut dense_records = vec![
-            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(7)]),
-            mk_rec(
+            record(2, "face", vec![Token::Ref(1), Token::Long(7)]),
+            record(
                 1,
                 "edge",
                 vec![Token::Ident("marker".into()), Token::Ref(2), Token::Long(9)],
             ),
-            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(99)]),
+            record(2, "face", vec![Token::Ref(1), Token::Long(99)]),
         ];
         for idx in 3..40_usize {
-            dense_records.push(mk_rec(idx, "point", vec![Token::Position([0.0, 0.0, 0.0])]));
+            dense_records.push(record(idx, "point", vec![Token::Position([0.0, 0.0, 0.0])]));
         }
         let view = RecordTableView::new(None, &dense_records).expect("dense view builds");
         assert!(matches!(view.lookup, RecordLookup::Dense(_)));
@@ -886,9 +831,9 @@ mod tests {
 
         // Sparse index space (> 32 records, index > 4 * len and > 1024).
         let mut sparse_records: Vec<Record> = (0..35_usize)
-            .map(|i| mk_rec(i * 1000, "body", vec![Token::Ref(100_000)]))
+            .map(|i| record(i * 1000, "body", vec![Token::Ref(100_000)]))
             .collect();
-        sparse_records.push(mk_rec(100_000, "lump", vec![Token::Ref(0)]));
+        sparse_records.push(record(100_000, "lump", vec![Token::Ref(0)]));
         let sparse_view = RecordTableView::new(None, &sparse_records).expect("sparse view builds");
         assert!(matches!(sparse_view.lookup, RecordLookup::Sparse(_)));
         assert!(!sparse_view.has_duplicates);
@@ -901,7 +846,7 @@ mod tests {
     #[test]
     fn small_sorted_lookup_and_zero_scan_flags_preserve_last_duplicate() {
         let records = vec![
-            mk_rec(
+            record(
                 40,
                 "edge",
                 vec![
@@ -910,8 +855,8 @@ mod tests {
                     Token::SubtypeClose,
                 ],
             ),
-            mk_rec(10, "face", vec![Token::Ref(5)]),
-            mk_rec(40, "edge", vec![Token::Ref(7)]),
+            record(10, "face", vec![Token::Ref(5)]),
+            record(40, "edge", vec![Token::Ref(7)]),
         ];
         let view = RecordTableView::new(None, &records).expect("small sorted view builds");
         assert!(matches!(view.lookup, RecordLookup::SmallSorted(_)));
@@ -928,7 +873,7 @@ mod tests {
     #[test]
     fn id_cache_shares_arc_ptr_and_matches_brep_id() {
         let format = crate::asm_format!("f3d");
-        let records = vec![mk_rec(10, "face", vec![]), mk_rec(20, "edge", vec![])];
+        let records = vec![record(10, "face", vec![]), record(20, "edge", vec![])];
         let view = RecordTableView::new(None, &records).expect("view builds");
         let mut cache = IdCache::new(format, &view);
 

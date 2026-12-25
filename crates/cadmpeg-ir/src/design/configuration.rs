@@ -7,7 +7,7 @@
 //! the user activates independently of a configuration. A publication is a
 //! named entry point into a scope.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]
@@ -103,6 +103,64 @@ impl DesignConfiguration {
             && self.active_arrangements.is_empty()
             && self.materials.is_empty()
     }
+
+    /// The configuration and those it inherits from through `parent`. `held`
+    /// gives the configuration of an id.
+    pub fn chain<'a>(
+        &'a self,
+        held: impl Fn(&ConfigurationId) -> Option<&'a Self>,
+    ) -> ConfigurationChain<'a> {
+        let mut levels = vec![self];
+        let mut seen = HashSet::new();
+        let mut last = self;
+        let end = loop {
+            let Some(parent) = &last.parent else {
+                break ChainEnd::Base;
+            };
+            seen.insert(&last.id);
+            if seen.contains(parent) {
+                break ChainEnd::Cycle(parent);
+            }
+            let Some(next) = held(parent) else {
+                break ChainEnd::Missing(parent);
+            };
+            levels.push(next);
+            last = next;
+        };
+        ConfigurationChain { levels, end }
+    }
+}
+
+/// A configuration and those it inherits from (§5.11, Resolution).
+#[derive(Debug, Clone)]
+pub struct ConfigurationChain<'a> {
+    /// The configuration, then its parent, and so on.
+    pub levels: Vec<&'a DesignConfiguration>,
+    /// Why the chain has no further level.
+    pub end: ChainEnd<'a>,
+}
+
+/// The end of a [`ConfigurationChain`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainEnd<'a> {
+    /// The last level names no parent.
+    Base,
+    /// The last level names a level of the chain.
+    Cycle(&'a ConfigurationId),
+    /// The last level names a configuration that is not held.
+    Missing(&'a ConfigurationId),
+}
+
+impl<'a> ConfigurationChain<'a> {
+    /// The nearest level that is marked: what resolves through it is not
+    /// known.
+    #[must_use]
+    pub fn marked(&self) -> Option<&'a DesignConfiguration> {
+        self.levels
+            .iter()
+            .copied()
+            .find(|level| level.unstated.is_some())
+    }
 }
 
 /// What the overrides that apply where a parameter is read state, beyond the
@@ -127,95 +185,170 @@ impl Stated {
     }
 }
 
-/// Whether a parameter's own `value` holds where overrides apply (§5.13):
-/// nothing it rests on can differ there from the base. `overridden` tells
-/// whether an override that applies states a parameter; `parameter` and
-/// `program` look up records of the design.
+/// The parameters that the definition of `record` reads itself, or `None`
+/// where the definition alone keeps the record's own value from holding, as
+/// [`ParameterCaches`] states.
+fn own_reads<'a>(
+    record: &'a DesignParameter,
+    stated: Stated,
+    stating: &dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
+    program: &dyn Fn(&ParameterProgramId) -> Option<&'a ParameterProgram>,
+) -> Option<Vec<ParameterId>> {
+    let mut nodes = Vec::new();
+    match &record.definition {
+        ParameterDefinition::Driven
+        | ParameterDefinition::Unset
+        | ParameterDefinition::Expression(Expression::Source { .. }) => return None,
+        ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) => {
+            nodes.push(node);
+        }
+        ParameterDefinition::Assigned(id) => {
+            let ParameterProgram {
+                body: ProgramBody::Neutral(statements),
+                ..
+            } = program(id)?
+            else {
+                return None;
+            };
+            let mut statements: Vec<&Statement> = statements.iter().collect();
+            while let Some(statement) = statements.pop() {
+                match statement {
+                    Statement::Assign { value, .. } => nodes.push(&value.0),
+                    Statement::If {
+                        condition,
+                        then,
+                        otherwise,
+                    } => {
+                        nodes.push(&condition.0);
+                        statements.extend(then.iter().chain(otherwise));
+                    }
+                }
+            }
+        }
+    }
+    let mut targets = Vec::new();
+    for node in nodes {
+        let printed = print(node).ok()?;
+        if !printed.measures.is_empty() {
+            return None;
+        }
+        for reference in printed.refs {
+            if reference.through.is_some() {
+                return None;
+            }
+            match reference.target {
+                RefTarget::External { .. } if stated.occurrences => return None,
+                RefTarget::External { .. } => {}
+                RefTarget::Parameter(target) if stating(&target).is_some() => return None,
+                RefTarget::Parameter(target) => targets.push(target),
+            }
+        }
+    }
+    Some(targets)
+}
+
+/// The caches of parameters where one set of overrides applies (§5.13): the
+/// `value` of the nearest override that states the parameter, else the
+/// parameter's own `value` where it holds, which is where nothing it rests on
+/// can differ from the base.
 ///
-/// It does not hold where the parameter's definition reads, directly or
-/// through other parameters, an overridden parameter. Where `stated`
-/// holds anything it also does not hold where the parameter or one it reads
+/// An own value does not hold where the parameter's definition reads, directly or
+/// through other parameters, an overridden parameter. Where the overrides
+/// state anything it also does not hold where the parameter or one it reads
 /// is `Driven`, is assigned by a `Source` program, or has a `Source`
 /// expression; where a definition among them reads a measure or a reference
-/// `through` an occurrence path; or, where `stated` holds an occurrence
+/// `through` an occurrence path; or, where they state an occurrence
 /// override, an `External` reference. An `Assigned` parameter reads what its
 /// `Neutral` program's conditions and assigned values read. A record that
 /// does not resolve or print does not let the value hold.
-pub(crate) fn own_value_holds<'a>(
-    record: &'a DesignParameter,
+///
+/// The definition of each parameter is read once.
+pub(crate) struct ParameterCaches<'a, 'f> {
     stated: Stated,
-    overridden: &dyn Fn(&ParameterId) -> bool,
-    parameter: &dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
-    program: &dyn Fn(&ParameterProgramId) -> Option<&'a ParameterProgram>,
-) -> bool {
-    if !stated.anything {
-        return true;
-    }
-    let mut seen = BTreeSet::from([&record.id]);
-    let mut pending = vec![record];
-    while let Some(record) = pending.pop() {
-        let mut nodes = Vec::new();
-        match &record.definition {
-            ParameterDefinition::Driven
-            | ParameterDefinition::Unset
-            | ParameterDefinition::Expression(Expression::Source { .. }) => return false,
-            ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) => {
-                nodes.push(node);
-            }
-            ParameterDefinition::Assigned(id) => {
-                let Some(ParameterProgram {
-                    body: ProgramBody::Neutral(statements),
-                    ..
-                }) = program(id)
-                else {
-                    return false;
-                };
-                let mut statements: Vec<&Statement> = statements.iter().collect();
-                while let Some(statement) = statements.pop() {
-                    match statement {
-                        Statement::Assign { value, .. } => nodes.push(&value.0),
-                        Statement::If {
-                            condition,
-                            then,
-                            otherwise,
-                        } => {
-                            nodes.push(&condition.0);
-                            statements.extend(then.iter().chain(otherwise));
-                        }
-                    }
-                }
-            }
-        }
-        for node in nodes {
-            let Ok(printed) = print(node) else {
-                return false;
-            };
-            if !printed.measures.is_empty() {
-                return false;
-            }
-            for reference in printed.refs {
-                if reference.through.is_some() {
-                    return false;
-                }
-                match &reference.target {
-                    RefTarget::External { .. } if stated.occurrences => return false,
-                    RefTarget::External { .. } => {}
-                    RefTarget::Parameter(target) => {
-                        if overridden(target) {
-                            return false;
-                        }
-                        let Some(next) = parameter(target) else {
-                            return false;
-                        };
-                        if seen.insert(&next.id) {
-                            pending.push(next);
-                        }
-                    }
-                }
-            }
+    stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
+    parameter: &'f dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
+    program: &'f dyn Fn(&ParameterProgramId) -> Option<&'a ParameterProgram>,
+    found: HashMap<&'a ParameterId, bool>,
+}
+
+impl<'a, 'f> ParameterCaches<'a, 'f> {
+    /// The caches where the overrides that apply state `stated`. `stating`
+    /// gives the nearest of them that states a parameter; `parameter` and
+    /// `program` look up records of the design.
+    pub(crate) fn new(
+        stated: Stated,
+        stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
+        parameter: &'f dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
+        program: &'f dyn Fn(&ParameterProgramId) -> Option<&'a ParameterProgram>,
+    ) -> Self {
+        Self {
+            stated,
+            stating,
+            parameter,
+            program,
+            found: HashMap::new(),
         }
     }
-    true
+
+    /// The cache of the parameter `record`.
+    pub(crate) fn of(&mut self, record: &'a DesignParameter) -> Option<&'a ParameterValue> {
+        match (self.stating)(&record.id) {
+            Some(entry) => entry.value.as_ref(),
+            None => record.value.as_ref().filter(|_| self.hold(&record.id)),
+        }
+    }
+
+    /// Whether the own value of the parameter `id` holds.
+    fn hold(&mut self, id: &ParameterId) -> bool {
+        let Some(record) = (self.parameter)(id) else {
+            return false;
+        };
+        if !self.stated.anything {
+            return true;
+        }
+        if let Some(holds) = self.found.get(&record.id) {
+            return *holds;
+        }
+        let mut records = vec![record];
+        let mut at = HashMap::from([(&record.id, 0)]);
+        let mut readers: Vec<Vec<usize>> = vec![Vec::new()];
+        let mut failed = Vec::new();
+        let mut next = 0;
+        while let Some(record) = records.get(next).copied() {
+            let targets = own_reads(record, self.stated, self.stating, self.program);
+            let holds = targets.is_some_and(|targets| {
+                targets.iter().all(|target| {
+                    let Some(read) = (self.parameter)(target) else {
+                        return false;
+                    };
+                    if let Some(holds) = self.found.get(&read.id) {
+                        return *holds;
+                    }
+                    let index = *at.entry(&read.id).or_insert_with(|| {
+                        records.push(read);
+                        readers.push(Vec::new());
+                        records.len() - 1
+                    });
+                    readers[index].push(next);
+                    true
+                })
+            });
+            if !holds {
+                failed.push(next);
+            }
+            next += 1;
+        }
+        let mut holding = vec![true; records.len()];
+        while let Some(index) = failed.pop() {
+            if std::mem::replace(&mut holding[index], false) {
+                failed.append(&mut readers[index]);
+            }
+        }
+        let holds = holding[0];
+        self.found
+            .extend(records.iter().map(|record| &record.id).zip(holding));
+        holds
+    }
 }
 
 /// A configuration's or an arrangement's own values.

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::chamfer_set::{
-    chamfer_set_conflict_loss, chamfer_set_conflicts, chamfer_set_list,
+    chamfer_set_conflict_loss, chamfer_set_conflicts, chamfer_set_list, ChamferVersions,
 };
-use crate::records::feature::chamfer_set::{DesignChamferSetListForm, DesignChamferSetSpec};
+use crate::records::feature::chamfer_set::DesignChamferSetSpec;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 
@@ -146,10 +146,7 @@ fn stream_with(
                 FIRST_OWNER,
                 SECOND_OWNER,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let frame_length = usize::try_from(scope.frame_length()).unwrap();
@@ -191,6 +188,8 @@ fn decode_bytes(
         bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(bytes),
         scope,
+        ChamferVersions::default(),
+        &mut Vec::new(),
     )
 }
 
@@ -205,14 +204,14 @@ fn decode(
 #[test]
 fn each_set_form_names_its_group_owners_and_auxiliary_record() {
     let list = decode(Form::Equal, false).unwrap();
-    assert_eq!(list.form, DesignChamferSetListForm::Current);
+    assert!(list.flag);
     assert_eq!(list.entry_count(), Some(2));
     let [set] = list.sets.as_slice() else {
         panic!("one set");
     };
     assert_eq!(
         (set.record_index, set.frame_length, set.group_record_index),
-        (SET, 83, GROUP)
+        (SET, 83, Some(GROUP))
     );
     assert_eq!(set.auxiliary_record_index, AUXILIARY);
     assert!(set.tangent_chain);
@@ -244,7 +243,7 @@ fn each_set_form_names_its_group_owners_and_auxiliary_record() {
         }
     );
     let compact = decode(Form::CompactEqual, true).unwrap();
-    assert_eq!(compact.form, DesignChamferSetListForm::Compact);
+    assert!(compact.flag);
     assert_eq!(compact.sets[0].frame_length, 82);
 }
 
@@ -336,7 +335,7 @@ fn crossed_sets(crossed: bool) -> (DesignParameterScope, [DesignParameterOwner; 
         record_index: SET,
         byte_offset: 0,
         frame_length: 83,
-        group_record_index,
+        group_record_index: Some(group_record_index),
         face_group_record_index: None,
         spec: DesignChamferSetSpec::EqualDistance {
             distance_owner_record_index,
@@ -344,14 +343,16 @@ fn crossed_sets(crossed: bool) -> (DesignParameterScope, [DesignParameterOwner; 
         auxiliary_record_index: AUXILIARY,
         entry_count: 1,
         tangent_chain: true,
-        distance_reversed: false,
+        distance_reversed: Some(false),
+        no_result: false,
+        rolled_back: false,
     };
     if let crate::records::feature::scope::DesignScopePayloadMut::Chamfer(slot) =
         scope.payload_mut()
     {
         slot.sets = Some(DesignChamferSetList {
-            form: DesignChamferSetListForm::Current,
             corner_type: crate::records::feature::chamfer_set::DesignChamferCornerType::Chamfer,
+            flag: true,
             entry_keys: vec![1],
             sets: vec![set(GROUP, first), set(GROUP + 1, second)],
         });
@@ -470,6 +471,8 @@ fn a_scope_can_name_equal_and_two_distance_set_frames_together() {
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         &scope,
+        ChamferVersions::default(),
+        &mut Vec::new(),
     )
     .unwrap();
     assert_eq!(list.sets.len(), 2);
@@ -486,6 +489,8 @@ fn a_scope_can_name_equal_and_two_distance_set_frames_together() {
             &bytes[..end],
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes[..end]),
             &scope,
+            ChamferVersions::default(),
+            &mut Vec::new(),
         )
         .is_none());
     }
@@ -508,9 +513,11 @@ fn recognized_sets_keep_references_whose_definitions_or_generic_members_are_miss
     );
 }
 
-#[test]
-fn two_distances_reversal_is_independent_of_tangent_chain_and_keeps_its_owners() {
-    let (bytes, scope) = stream(Form::TwoDistances, false);
+/// The chamfer set of `form` reads its two flag bytes independently and keeps
+/// `spec`.
+#[track_caller]
+fn assert_reversal_is_independent_of_tangent_chain(form: Form, spec: DesignChamferSetSpec) {
+    let (bytes, scope) = stream(form, false);
     let set_start =
         crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
     for tangent in [0, 1] {
@@ -520,18 +527,12 @@ fn two_distances_reversal_is_independent_of_tangent_chain_and_keeps_its_owners()
             changed[set_start + 22] = reversed;
             let list = decode_bytes(&changed, &scope).unwrap();
             let [set] = list.sets.as_slice() else {
-                panic!("one two-distances set");
+                panic!("one set");
             };
             assert_eq!(set.tangent_chain, tangent == 1);
-            assert_eq!(set.distance_reversed, reversed == 1);
-            assert_eq!(set.group_record_index, GROUP);
-            assert_eq!(
-                set.spec,
-                DesignChamferSetSpec::TwoDistances {
-                    first_owner_record_index: FIRST_OWNER,
-                    second_owner_record_index: SECOND_OWNER,
-                }
-            );
+            assert_eq!(set.distance_reversed, Some(reversed == 1));
+            assert_eq!(set.group_record_index, Some(GROUP));
+            assert_eq!(set.spec, spec);
         }
     }
     for invalid in 2..=u8::MAX {
@@ -542,36 +543,25 @@ fn two_distances_reversal_is_independent_of_tangent_chain_and_keeps_its_owners()
 }
 
 #[test]
+fn two_distances_reversal_is_independent_of_tangent_chain_and_keeps_its_owners() {
+    assert_reversal_is_independent_of_tangent_chain(
+        Form::TwoDistances,
+        DesignChamferSetSpec::TwoDistances {
+            first_owner_record_index: FIRST_OWNER,
+            second_owner_record_index: SECOND_OWNER,
+        },
+    );
+}
+
+#[test]
 fn distance_angle_reversal_is_independent_of_tangent_chain_and_keeps_its_owners() {
-    let (bytes, scope) = stream(Form::DistanceAngle, false);
-    let set_start =
-        crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-    for tangent in [0, 1] {
-        for reversed in [0, 1] {
-            let mut changed = bytes.clone();
-            changed[set_start + 21] = tangent;
-            changed[set_start + 22] = reversed;
-            let list = decode_bytes(&changed, &scope).unwrap();
-            let [set] = list.sets.as_slice() else {
-                panic!("one distance-angle set");
-            };
-            assert_eq!(set.tangent_chain, tangent == 1);
-            assert_eq!(set.distance_reversed, reversed == 1);
-            assert_eq!(set.group_record_index, GROUP);
-            assert_eq!(
-                set.spec,
-                DesignChamferSetSpec::DistanceAngle {
-                    distance_owner_record_index: FIRST_OWNER,
-                    angle_owner_record_index: SECOND_OWNER,
-                }
-            );
-        }
-    }
-    for invalid in 2..=u8::MAX {
-        let mut changed = bytes.clone();
-        changed[set_start + 22] = invalid;
-        assert!(decode_bytes(&changed, &scope).is_none());
-    }
+    assert_reversal_is_independent_of_tangent_chain(
+        Form::DistanceAngle,
+        DesignChamferSetSpec::DistanceAngle {
+            distance_owner_record_index: FIRST_OWNER,
+            angle_owner_record_index: SECOND_OWNER,
+        },
+    );
 }
 
 #[test]
@@ -622,9 +612,9 @@ fn a_reversed_distance_angle_set_keeps_all_four_mixed_sets() {
     assert_eq!(list.sets.len(), 4);
     for (ordinal, set) in list.sets.iter().enumerate() {
         assert_eq!(set.record_index, set_indices[ordinal]);
-        assert_eq!(set.group_record_index, group_indices[ordinal]);
+        assert_eq!(set.group_record_index, Some(group_indices[ordinal]));
         assert_eq!(set.entry_count, 1);
-        assert_eq!(set.distance_reversed, ordinal == 1);
+        assert_eq!(set.distance_reversed, Some(ordinal == 1));
         assert_eq!(
             set.spec,
             if ordinal < 2 {
@@ -698,7 +688,7 @@ fn a_set_names_its_face_group_after_its_edge_group_and_entry_keys_can_skip() {
             first.face_group_record_index,
             first.entry_count
         ),
-        (93, GROUP, Some(FACE_GROUP), 2)
+        (93, Some(GROUP), Some(FACE_GROUP), 2)
     );
     assert_eq!(
         first.spec,
@@ -713,7 +703,7 @@ fn a_set_names_its_face_group_after_its_edge_group_and_entry_keys_can_skip() {
             second.face_group_record_index,
             second.entry_count
         ),
-        (other_group, None, 1)
+        (Some(other_group), None, 1)
     );
     for groups in [
         &[FACE_GROUP, GROUP, other_group][..],
@@ -721,5 +711,448 @@ fn a_set_names_its_face_group_after_its_edge_group_and_entry_keys_can_skip() {
         &[GROUP, FACE_GROUP, other_group, GROUP + 30][..],
     ] {
         assert!(decode_bytes(&with_sets(prefix(groups)), &scope).is_none());
+    }
+}
+
+/// The parts of one chamfer scope and its one set that the versions, the
+/// groups, and the entry run select.
+#[derive(Clone, Copy)]
+struct Stored {
+    versions: (u32, u32, u32),
+    flag: u8,
+    entries: u32,
+    kind: u32,
+    groups: (Option<u32>, Option<u32>),
+    chain: u8,
+    level_flags: [u8; 2],
+}
+
+impl Stored {
+    const BASE: Self = Self {
+        versions: (2, 2, 1),
+        flag: 1,
+        entries: 2,
+        kind: 1,
+        groups: (Some(GROUP), None),
+        chain: 1,
+        level_flags: [0, 0],
+    };
+
+    fn versions(self) -> ChamferVersions {
+        let (scope, set, item) = self.versions;
+        ChamferVersions {
+            scope: Some(scope),
+            set: Some(set),
+            item: Some(item),
+        }
+    }
+
+    /// The set frame in the order of `f3d.md`, "A chamfer set is one indexed
+    /// record".
+    fn set(self) -> Vec<u8> {
+        let nullable = |record: Option<u32>| record.map_or(vec![0], reference);
+        let mut out = header(b"366", SET);
+        out.extend([0; 10]);
+        out.push(self.chain);
+        if self.versions.1 == 2 {
+            out.push(0);
+        }
+        out.extend(nullable((self.kind == 3).then_some(SECOND_OWNER)));
+        out.extend(reference(FIRST_OWNER));
+        out.extend(nullable((self.kind == 2).then_some(SECOND_OWNER)));
+        out.extend(self.kind.to_le_bytes());
+        out.extend(nullable(self.groups.0));
+        out.extend(nullable(self.groups.1));
+        out.push(0);
+        out.extend(u32::from(self.entries != 0).to_le_bytes());
+        if self.versions.2 == 2 {
+            out.push(1);
+        }
+        out.extend(self.level_flags);
+        out.extend(reference(AUXILIARY));
+        out.push(0);
+        out.extend(reference(SCOPE));
+        out
+    }
+
+    fn stream(self) -> (Vec<u8>, DesignParameterScope) {
+        let (_, scope) = stream(Form::Equal, false);
+        let mut bytes = header(b"261", SCOPE);
+        bytes.extend([0; 10]);
+        bytes.extend(1_u32.to_le_bytes());
+        if self.versions.0 == 3 {
+            bytes.push(0);
+        }
+        bytes.push(self.flag);
+        bytes.extend(self.entries.to_le_bytes());
+        for key in 1..=u64::from(self.entries) {
+            bytes.extend(key.to_le_bytes());
+            bytes.extend([1, 0]);
+        }
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(reference(SET));
+        let groups = [self.groups.0, self.groups.1];
+        let groups = groups.into_iter().flatten().collect::<Vec<_>>();
+        bytes.extend(u32::try_from(groups.len()).unwrap().to_le_bytes());
+        for group in groups {
+            bytes.extend(reference(group));
+        }
+        bytes.extend(36_u32.to_le_bytes());
+        bytes.resize(usize::try_from(scope.frame_length()).unwrap(), 0);
+        bytes.extend(header(b"257", SCOPE));
+        bytes.extend(self.set());
+        bytes.extend(header(b"267", SET));
+        bytes.extend(header(b"285", AUXILIARY));
+        bytes.resize(bytes.len() + 47, 0);
+        (bytes, scope)
+    }
+
+    fn read(
+        self,
+        versions: ChamferVersions,
+    ) -> Option<crate::records::feature::chamfer_set::DesignChamferSetList> {
+        let (bytes, scope) = self.stream();
+        chamfer_set_list(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            &scope,
+            versions,
+            &mut Vec::new(),
+        )
+    }
+
+    fn losses(self, versions: ChamferVersions) -> Vec<String> {
+        let (bytes, scope) = self.stream();
+        let mut losses = Vec::new();
+        chamfer_set_list(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            &scope,
+            versions,
+            &mut losses,
+        );
+        losses
+            .into_iter()
+            .map(|loss| {
+                assert_eq!(loss.code.local_code(), "feature.chamfer-set-layout-assumed");
+                loss.message
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn the_type_rows_give_the_versions_of_the_scope_the_set_and_the_item_base() {
+    use crate::design::test_support::fusion_segment_type;
+    let (_, scope) = Stored::BASE.stream();
+    let scope_row = fusion_segment_type("11111111-2222-3333-4444-555555555555", 3);
+    let set_row = |version| fusion_segment_type("0D383DB2-A6E5-48C7-82D5-ED3DD0C275C5", version);
+    let item_row = |version| fusion_segment_type("A0A15D26-1F3B-4120-A3F1-9CDDA189AB74", version);
+    let code = scope.class_tag.code();
+    let (set, other_set, item) = (set_row(2), set_row(0), item_row(2));
+    let read = |rows: &[(u32, &crate::records::entity_header::SegmentType)]| {
+        let rows = rows.iter().copied().collect();
+        let versions = ChamferVersions::from_rows(&rows).of_scope(&scope, &rows);
+        (versions.scope, versions.set, versions.item)
+    };
+    let rows = [(code, &scope_row), (code + 1, &set), (code + 2, &item)];
+    assert_eq!(read(&rows), (Some(3), Some(2), Some(2)));
+    let same = [rows[0], rows[1], rows[2], (code + 3, &set)];
+    assert_eq!(read(&same), (Some(3), Some(2), Some(2)));
+    let different = [rows[0], rows[1], rows[2], (code + 3, &other_set)];
+    assert_eq!(read(&different), (Some(3), None, Some(2)));
+    assert_eq!(read(&[]), (None, None, None));
+}
+
+#[test]
+fn the_type_table_versions_select_the_prefix_and_the_set_frame() {
+    for (versions, length) in [
+        ((2, 0, 1), 81),
+        ((2, 2, 1), 82),
+        ((2, 2, 2), 83),
+        ((3, 2, 2), 83),
+    ] {
+        let stored = Stored {
+            versions,
+            ..Stored::BASE
+        };
+        let list = stored.read(stored.versions()).unwrap();
+        let [set] = list.sets.as_slice() else {
+            panic!("one set");
+        };
+        assert_eq!(set.frame_length, length, "{versions:?}");
+        let layout = crate::records::feature::chamfer_set::ChamferSetLayout {
+            reversal_byte: versions.1 == 2,
+            item_byte: versions.2 == 2,
+        };
+        assert_eq!(layout.frame_length(set), length, "{versions:?}");
+        assert!(list.flag && set.tangent_chain);
+        assert_eq!(set.distance_reversed, (versions.1 == 2).then_some(false));
+        assert_eq!(stored.read(ChamferVersions::default()), Some(list));
+        let known = stored.versions();
+        let losses = stored.losses(known);
+        assert!(losses.is_empty(), "{versions:?}: {losses:?}");
+        for unknown in [
+            ChamferVersions::default(),
+            ChamferVersions {
+                scope: None,
+                ..known
+            },
+            ChamferVersions {
+                set: Some(3),
+                ..known
+            },
+            ChamferVersions {
+                item: None,
+                ..known
+            },
+        ] {
+            let losses = stored.losses(unknown);
+            assert!(
+                matches!(losses.as_slice(), [loss] if loss.contains("the one layout that fits")),
+                "{versions:?} as {unknown:?}: {losses:?}"
+            );
+        }
+        for other in [
+            ChamferVersions {
+                scope: Some(5 - versions.0),
+                ..known
+            },
+            ChamferVersions {
+                set: Some(2 - versions.1),
+                ..known
+            },
+            ChamferVersions {
+                item: Some(3 - versions.2),
+                ..known
+            },
+        ] {
+            assert_eq!(stored.read(other), stored.read(known));
+            let losses = stored.losses(other);
+            assert!(
+                matches!(losses.as_slice(), [loss] if loss.contains("the one layout that fits")),
+                "{versions:?} as {other:?}: {losses:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_set_of_item_version_one_can_store_two_distances_or_an_angle() {
+    for kind in [2, 3] {
+        let stored = Stored {
+            kind,
+            ..Stored::BASE
+        };
+        let list = stored.read(stored.versions()).unwrap();
+        assert_eq!(list.sets[0].frame_length, 92);
+        let layout = crate::records::feature::chamfer_set::ChamferSetLayout::WITHOUT_ITEM_BYTE;
+        assert_eq!(layout.frame_length(&list.sets[0]), 92);
+        assert_eq!(
+            list.sets[0].spec,
+            if kind == 2 {
+                DesignChamferSetSpec::TwoDistances {
+                    first_owner_record_index: FIRST_OWNER,
+                    second_owner_record_index: SECOND_OWNER,
+                }
+            } else {
+                DesignChamferSetSpec::DistanceAngle {
+                    distance_owner_record_index: FIRST_OWNER,
+                    angle_owner_record_index: SECOND_OWNER,
+                }
+            }
+        );
+    }
+}
+
+#[test]
+fn a_set_can_name_a_face_group_only_and_no_set_names_no_group() {
+    let stored = Stored {
+        groups: (None, Some(FACE_GROUP)),
+        ..Stored::BASE
+    };
+    let set = stored.read(stored.versions()).unwrap().sets.remove(0);
+    assert_eq!(
+        (set.group_record_index, set.face_group_record_index),
+        (None, Some(FACE_GROUP))
+    );
+    let stored = Stored {
+        groups: (None, None),
+        ..Stored::BASE
+    };
+    assert!(stored.read(stored.versions()).is_none());
+}
+
+#[test]
+fn an_empty_entry_run_numbers_its_set_zero_or_by_position_and_keeps_the_level_flags() {
+    for level_flags in [[0, 0], [1, 0], [1, 1]] {
+        let stored = Stored {
+            entries: 0,
+            chain: 0,
+            level_flags,
+            ..Stored::BASE
+        };
+        let list = stored.read(stored.versions()).unwrap();
+        assert!(list.entry_keys.is_empty());
+        let set = &list.sets[0];
+        assert_eq!((set.entry_count, set.tangent_chain), (0, false));
+        assert_eq!(
+            [set.no_result, set.rolled_back],
+            level_flags.map(|flag| flag == 1)
+        );
+        assert_eq!(set.auxiliary_record_index, AUXILIARY);
+        let (mut bytes, scope) = stored.stream();
+        let start =
+            crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
+        for (number, admitted) in [(0, true), (1, true), (2, false)] {
+            bytes[start + 53] = number;
+            assert_eq!(decode_bytes(&bytes, &scope).is_some(), admitted, "{number}");
+        }
+    }
+}
+
+#[test]
+fn the_prefix_flag_byte_is_kept() {
+    for flag in [0, 1] {
+        let stored = Stored {
+            flag,
+            ..Stored::BASE
+        };
+        let list = stored.read(stored.versions()).unwrap();
+        assert_eq!(list.flag, flag == 1);
+    }
+    let stored = Stored {
+        flag: 2,
+        ..Stored::BASE
+    };
+    assert!(stored.read(stored.versions()).is_none());
+}
+
+#[test]
+fn each_assumed_part_of_a_set_list_has_its_loss() {
+    let base = Stored {
+        versions: (3, 2, 2),
+        ..Stored::BASE
+    };
+    let older = Stored::BASE;
+    let empty = Stored { entries: 0, ..base };
+    let face_only = (None, Some(FACE_GROUP));
+    let both = (Some(GROUP), Some(FACE_GROUP));
+    let level = "or the no-result flag of a set with entries";
+    let faces = "where an equal-distance set does";
+    let cases: [(Stored, &[&str]); 21] = [
+        (base, &[]),
+        (empty, &[]),
+        (Stored { kind: 2, ..base }, &[]),
+        (Stored { kind: 3, ..base }, &[]),
+        (
+            Stored {
+                groups: both,
+                ..base
+            },
+            &[],
+        ),
+        (
+            Stored {
+                level_flags: [1, 0],
+                ..empty
+            },
+            &[],
+        ),
+        (older, &[]),
+        (Stored { kind: 2, ..older }, &[]),
+        (Stored { kind: 3, ..older }, &[]),
+        (
+            Stored {
+                groups: both,
+                ..older
+            },
+            &[],
+        ),
+        (
+            Stored {
+                entries: 0,
+                ..older
+            },
+            &[],
+        ),
+        (
+            Stored {
+                groups: face_only,
+                ..base
+            },
+            &[],
+        ),
+        (
+            Stored {
+                groups: face_only,
+                ..older
+            },
+            &[],
+        ),
+        (
+            Stored {
+                kind: 2,
+                groups: both,
+                ..base
+            },
+            &[faces],
+        ),
+        (
+            Stored {
+                kind: 3,
+                groups: both,
+                ..older
+            },
+            &[faces],
+        ),
+        (
+            Stored {
+                kind: 3,
+                groups: face_only,
+                ..base
+            },
+            &[],
+        ),
+        (
+            Stored {
+                versions: (3, 2, 1),
+                ..base
+            },
+            &[],
+        ),
+        (
+            Stored {
+                level_flags: [1, 0],
+                ..base
+            },
+            &[level],
+        ),
+        (
+            Stored {
+                level_flags: [0, 1],
+                ..base
+            },
+            &[level],
+        ),
+        (
+            Stored {
+                level_flags: [1, 1],
+                ..empty
+            },
+            &[level],
+        ),
+        (Stored { flag: 0, ..base }, &["clear flag byte"]),
+    ];
+    for (ordinal, (stored, texts)) in cases.into_iter().enumerate() {
+        let losses = stored.losses(stored.versions());
+        assert_eq!(losses.len(), usize::from(!texts.is_empty()), "{ordinal}");
+        for loss in losses {
+            let parts = loss.split("; ").collect::<Vec<_>>();
+            assert_eq!(parts.len(), texts.len(), "case {ordinal}: {loss}");
+            for (part, text) in parts.iter().zip(texts) {
+                assert!(part.contains(text), "case {ordinal}: {loss}");
+            }
+        }
     }
 }

@@ -37,6 +37,8 @@ pub(crate) enum CreoLossCode {
     /// No persistence-layout discriminant matched, so no layout-specific
     /// decode strategy was applied.
     SourceDialectUnverified,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// Legacy type-3 or type-4 byte-string retains non-UTF-8 source bytes.
     LegacyByteStringEncodingRetained,
     /// Legacy type-0 object array element count differs from declared extents.
@@ -220,8 +222,10 @@ pub(crate) enum CreoLossCode {
     CarrierTorusParameterRetention,
     /// Remaining topology components lack complete face, curve, or vertex data.
     TopologyIncompleteComponents,
-    /// A face component whose faces have no visible surface row stays native.
+    /// A face component whose faces have no visible surface row or non-body row stays native.
     TopologyUnownedComponent,
+    /// A face component whose faces name a quilt or only non-visible/active-datum rows stays native.
+    TopologyNonBodyComponent,
     /// A visible face row with a null body and quilt owner stays native.
     TopologyExplicitUnownedSurface,
     /// A half-edge orbit is past the stated topological vertex identifier width.
@@ -250,6 +254,11 @@ pub(crate) enum CreoLossCode {
     FeatureHoleDirectionAssumed,
     /// Shell wall direction follows linked planar surface offsets.
     FeatureShellDirectionInferred,
+    /// A sweep profile circle is the only source of the sweep table that the
+    /// section holds.
+    FeatureSweepProfileInferred,
+    /// The face a shell removes is the one its entity table references without an offset.
+    FeatureShellRemovedFaceAssumed,
     /// A shell wall dimension, direction, or removed-face selection is unread.
     FeatureShellDefinitionIncomplete,
     /// History feature definitions retain only source-native semantics.
@@ -283,6 +292,12 @@ pub(crate) enum CreoLossCode {
     SectionIncidenceNative,
     /// Active section dimension relations retain native operands.
     SectionRelationNative,
+    /// Section relations name a point that their curve does not have.
+    SectionRelationLocusUnplaced,
+    /// Section relations name one point for all operands.
+    SectionRelationSinglePoint,
+    /// Section relations name a parameter that states no quantity.
+    SectionRelationValueUnread,
     /// Full-width section variable lanes retain opaque scalar roles.
     SectionVariableScalarOpaque,
     /// Declared section solver variable rows did not decode.
@@ -314,6 +329,9 @@ pub(crate) enum CreoLossCode {
     TocScanCapped,
     /// Component occurrences reference model files the decode does not open.
     AssemblyComponentsExternal,
+    /// A component occurrence takes a `ConfigName` attribute as its prototype
+    /// family-table configuration name.
+    AssemblyConfigurationNameAssumed,
     /// The component table closes with a row count other than its declared
     /// count.
     AssemblyMemberTableIncomplete,
@@ -338,6 +356,7 @@ impl CreoLossCode {
             Self::SurfaceRowRepeated => "container.surface-row-repeated",
             Self::ReferenceConicPrefixUnresolved => "reference.conic-prefix-unresolved",
             Self::SourceDialectUnverified => "source.dialect-unverified",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::LegacyByteStringEncodingRetained => "legacy.byte-string-encoding-retained",
             Self::LegacyObjectArrayIncomplete => "legacy.object-array-incomplete",
             Self::LegacyObjectPayloadUndefined => "legacy.object-payload-undefined",
@@ -453,6 +472,7 @@ impl CreoLossCode {
             Self::CarrierTorusParameterRetention => "carrier.torus-parameter-retention",
             Self::TopologyIncompleteComponents => "topology.incomplete-components",
             Self::TopologyUnownedComponent => "topology.unowned-component",
+            Self::TopologyNonBodyComponent => "topology.non-body-component",
             Self::TopologyExplicitUnownedSurface => "topology.explicit-unowned-surface",
             Self::TopologyVertexIdentifierUnstatable => "topology.vertex-identifier-unstatable",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
@@ -467,6 +487,8 @@ impl CreoLossCode {
             Self::FeatureChamferDistanceAssumed => "feature.chamfer-distance-assumed",
             Self::FeatureHoleDirectionAssumed => "feature.hole-direction-assumed",
             Self::FeatureShellDirectionInferred => "feature.shell-direction-inferred",
+            Self::FeatureSweepProfileInferred => "feature.sweep-profile-inferred",
+            Self::FeatureShellRemovedFaceAssumed => "feature.shell-removed-face-assumed",
             Self::FeatureShellDefinitionIncomplete => "feature.shell-definition-incomplete",
             Self::FeatureNativeSemantics => "feature.native-semantics",
             Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
@@ -483,6 +505,9 @@ impl CreoLossCode {
             Self::SectionRelationJoinMissing => "section.relation-join-missing",
             Self::SectionIncidenceNative => "section.incidence-native",
             Self::SectionRelationNative => "section.relation-native",
+            Self::SectionRelationLocusUnplaced => "section.relation-locus-unplaced",
+            Self::SectionRelationSinglePoint => "section.relation-single-point",
+            Self::SectionRelationValueUnread => "section.relation-value-unread",
             Self::SectionVariableScalarOpaque => "section.variable-scalar-opaque",
             Self::SectionSolverVariableMissing => "section.solver-variable-missing",
             Self::SectionDimensionValueUnresolved => "section.dimension-value-unresolved",
@@ -500,6 +525,7 @@ impl CreoLossCode {
             Self::CurveExpressionTextCapped => "curve-expression.text-capped",
             Self::TocScanCapped => "container.toc-scan-capped",
             Self::AssemblyComponentsExternal => "assembly.components-external",
+            Self::AssemblyConfigurationNameAssumed => "assembly.configuration-name-assumed",
             Self::AssemblyMemberTableIncomplete => "assembly.member-table-incomplete",
             Self::AssemblyMemberTableUnread => "assembly.member-table-unread",
             Self::AssemblyMemberReferenceUnresolved => "assembly.member-reference-unresolved",
@@ -546,6 +572,7 @@ impl CreoLossCode {
             | Self::GeometryInstanceCarriersGated
             | Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
+            | Self::TopologyNonBodyComponent
             | Self::TopologyExplicitUnownedSurface
             | Self::TopologyVertexIdentifierUnstatable
             | Self::ExtrusionBodyRejected => Severity::Blocking,
@@ -586,6 +613,7 @@ impl CreoLossCode {
             | Self::RevolutionCarrierUnresolved
             | Self::RevolutionBoundaryIntervalUnresolved
             | Self::SourceDialectUnverified
+            | Self::HeaderControlsOmitted
             | Self::LegacyByteStringEncodingRetained
             | Self::LegacyObjectArrayIncomplete
             | Self::LegacyObjectPayloadUndefined
@@ -626,6 +654,8 @@ impl CreoLossCode {
             | Self::FeatureChamferDistanceAssumed
             | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
+            | Self::FeatureSweepProfileInferred
+            | Self::FeatureShellRemovedFaceAssumed
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
@@ -640,6 +670,9 @@ impl CreoLossCode {
             | Self::SectionRelationJoinMissing
             | Self::SectionIncidenceNative
             | Self::SectionRelationNative
+            | Self::SectionRelationLocusUnplaced
+            | Self::SectionRelationSinglePoint
+            | Self::SectionRelationValueUnread
             | Self::SectionVariableScalarOpaque
             | Self::SectionSolverVariableMissing
             | Self::SectionDimensionValueUnresolved
@@ -658,6 +691,7 @@ impl CreoLossCode {
             | Self::AssemblyMemberTableUnread
             | Self::AssemblyMemberReferenceUnresolved
             | Self::AssemblyConstraintsNotTransferred
+            | Self::AssemblyConfigurationNameAssumed
             | Self::DesignParameterReferenceAsText
             | Self::DesignParameterKindUnresolved
             | Self::TopologyFaceBoundaryUnstated
@@ -772,6 +806,7 @@ impl CreoLossCode {
             }
             Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
+            | Self::TopologyNonBodyComponent
             | Self::TopologyExplicitUnownedSurface
             | Self::TopologyVertexIdentifierUnstatable
             | Self::TopologyFaceBoundaryUnstated
@@ -787,6 +822,8 @@ impl CreoLossCode {
             | Self::FeatureChamferDistanceAssumed
             | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
+            | Self::FeatureSweepProfileInferred
+            | Self::FeatureShellRemovedFaceAssumed
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
@@ -801,6 +838,9 @@ impl CreoLossCode {
             | Self::SectionRelationJoinMissing
             | Self::SectionIncidenceNative
             | Self::SectionRelationNative
+            | Self::SectionRelationLocusUnplaced
+            | Self::SectionRelationSinglePoint
+            | Self::SectionRelationValueUnread
             | Self::SectionVariableScalarOpaque
             | Self::SectionSolverVariableMissing
             | Self::SectionDimensionValueUnresolved
@@ -819,9 +859,10 @@ impl CreoLossCode {
             Self::DesignParameterReferenceAsText | Self::DesignParameterKindUnresolved => {
                 LossTaxonomy::ParametricRecordOmitted
             }
-            Self::NonVisibleCarrierVisibilityNotStated | Self::GeneralToleranceUnresolved => {
-                LossTaxonomy::MetadataNotTransferred
-            }
+            Self::NonVisibleCarrierVisibilityNotStated
+            | Self::GeneralToleranceUnresolved
+            | Self::HeaderControlsOmitted
+            | Self::AssemblyConfigurationNameAssumed => LossTaxonomy::MetadataNotTransferred,
             Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
             | Self::AssemblyConstraintsNotTransferred => {
@@ -846,12 +887,7 @@ impl CreoLossCode {
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
-            const {
-                match cadmpeg_ir::report::loss::LossNamespace::new("creo") {
-                    Ok(namespace) => namespace,
-                    Err(_) => panic!("reserved codec namespace"),
-                }
-            },
+            cadmpeg_ir::loss_namespace!("creo"),
             self.code(),
             self.shared_taxonomy(),
         )
@@ -875,7 +911,6 @@ pub(crate) const NAMED_INSTANCES_PER_NOTE: usize = 8;
 #[cfg(test)]
 mod tests {
     use super::CreoLossCode;
-    use std::collections::BTreeSet;
 
     /// Value-level golden: the stable string form of every code, pinned.
     #[test]
@@ -890,6 +925,7 @@ mod tests {
                 "container.surface-row-repeated",
                 "reference.conic-prefix-unresolved",
                 "source.dialect-unverified",
+                "metadata.header-controls-omitted",
                 "legacy.byte-string-encoding-retained",
                 "legacy.object-array-incomplete",
                 "legacy.object-payload-undefined",
@@ -987,6 +1023,7 @@ mod tests {
                 "carrier.torus-parameter-retention",
                 "topology.incomplete-components",
                 "topology.unowned-component",
+                "topology.non-body-component",
                 "topology.explicit-unowned-surface",
                 "topology.vertex-identifier-unstatable",
                 "topology.face-boundary-unstated",
@@ -1001,6 +1038,8 @@ mod tests {
                 "feature.chamfer-distance-assumed",
                 "feature.hole-direction-assumed",
                 "feature.shell-direction-inferred",
+                "feature.sweep-profile-inferred",
+                "feature.shell-removed-face-assumed",
                 "feature.shell-definition-incomplete",
                 "feature.native-semantics",
                 "feature.state-selection-unresolved",
@@ -1017,6 +1056,9 @@ mod tests {
                 "section.relation-join-missing",
                 "section.incidence-native",
                 "section.relation-native",
+                "section.relation-locus-unplaced",
+                "section.relation-single-point",
+                "section.relation-value-unread",
                 "section.variable-scalar-opaque",
                 "section.solver-variable-missing",
                 "section.dimension-value-unresolved",
@@ -1032,6 +1074,7 @@ mod tests {
                 "curve-expression.text-capped",
                 "container.toc-scan-capped",
                 "assembly.components-external",
+                "assembly.configuration-name-assumed",
                 "assembly.member-table-incomplete",
                 "assembly.member-table-unread",
                 "assembly.member-reference-unresolved",
@@ -1043,18 +1086,10 @@ mod tests {
     /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in CreoLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            CreoLossCode::ALL.iter().map(|code| code.code()),
+            u8::is_ascii_lowercase,
+        );
     }
 
     /// The floor codes `creo_prt.md` §10 lists pin Warning, and no other
@@ -1099,6 +1134,10 @@ mod tests {
         assert_eq!(
             super::CreoLossCode::FeatureShellDirectionInferred.code(),
             "feature.shell-direction-inferred"
+        );
+        assert_eq!(
+            super::CreoLossCode::FeatureShellRemovedFaceAssumed.code(),
+            "feature.shell-removed-face-assumed"
         );
         assert_eq!(
             super::CreoLossCode::FeatureShellDefinitionIncomplete.code(),

@@ -8,9 +8,10 @@ use crate::test_support::container::synthetic_sldprt;
 use crate::test_support::parasolid::parasolid_payload;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
-use crate::test_support::parasolid::world_point;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
+use cadmpeg_parasolid::test_support::parasolid::world_point;
+use cadmpeg_parasolid::xt::stream::DescriptionKind;
 use flate2::{write::ZlibEncoder, Compression};
 
 fn zlib_member(bytes: &[u8]) -> Vec<u8> {
@@ -42,14 +43,27 @@ const WRAPPED_MAGIC: [u8; 16] = [
     0x23, 0x1d, 0xd5, 0x71, 0xda, 0x81, 0x48, 0xa2, 0xa8, 0x58, 0x98, 0xb2, 0x1b, 0x89, 0xef, 0x99,
 ];
 
+/// The wrapped frame that stores `stream` as the zlib member `member`.
+fn wrapped_frame(stream: &[u8], member: &[u8]) -> Vec<u8> {
+    let mut frame = WRAPPED_MAGIC.to_vec();
+    frame.extend_from_slice(&u32::try_from(stream.len()).unwrap().to_le_bytes());
+    frame.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
+    frame.extend_from_slice(member);
+    frame
+}
+
+/// The chained section `section` after its length.
+fn length_prefixed(section: &[u8]) -> Vec<u8> {
+    let mut payload = u32::try_from(section.len()).unwrap().to_le_bytes().to_vec();
+    payload.extend_from_slice(section);
+    payload
+}
+
 #[test]
 fn inner_parasolid_frame_refuses_before_expansion_exceeds_per_expand_limit() {
     let stream = parasolid_payload("partition body", "SCH_SW_33103_11000");
     let member = zlib_member(&stream);
-    let mut payload = WRAPPED_MAGIC.to_vec();
-    payload.extend_from_slice(&u32::try_from(stream.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&member);
+    let payload = wrapped_frame(&stream, &member);
 
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
@@ -89,8 +103,9 @@ fn declared_frame_above_local_cap_is_skipped_without_allocation() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
+    let frame = super::ZlibFrame::at(&payload, WRAPPED_MAGIC.len()).unwrap();
     let (result, allocations) = crate::test_support::allocation::count_allocations(|| {
-        super::inflate_zlib_frame(&ctx, &member, usize::try_from(declared).unwrap())
+        super::inflate_kernel_frame(&ctx, &payload, &frame)
     });
     assert!(result.unwrap().is_none());
     assert_eq!(allocations, 0);
@@ -335,10 +350,7 @@ fn parasolid_reassembles_the_degenerate_one_frame_wrapper() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let stream = parasolid_payload("partition body", "SCH_SW_33103_11000");
     let member = zlib_member(&stream);
-    let mut payload = WRAPPED_MAGIC.to_vec();
-    payload.extend_from_slice(&u32::try_from(stream.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&member);
+    let mut payload = wrapped_frame(&stream, &member);
     payload.extend_from_slice(b"trailer!");
 
     let streams = crate::parasolid::extract_streams_with_offsets(&payload, &ctx)
@@ -356,10 +368,7 @@ fn wrapped_member_requires_the_parasolid_header_at_byte_zero() {
     let mut stream = b"prefix".to_vec();
     stream.extend(parasolid_payload("partition body", "SCH_SW_33103_11000"));
     let member = zlib_member(&stream);
-    let mut payload = WRAPPED_MAGIC.to_vec();
-    payload.extend_from_slice(&u32::try_from(stream.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&member);
+    let payload = wrapped_frame(&stream, &member);
 
     assert!(
         crate::parasolid::extract_streams_with_offsets(&payload, &ctx)
@@ -377,13 +386,9 @@ fn a_malformed_chained_continuation_keeps_the_frames_before_it() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let stream = parasolid_payload("partition body", "SCH_SW_33103_11000");
     let member = zlib_member(&stream);
-    let mut section = WRAPPED_MAGIC.to_vec();
-    section.extend_from_slice(&u32::try_from(stream.len()).unwrap().to_le_bytes());
-    section.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
-    section.extend_from_slice(&member);
+    let mut section = wrapped_frame(&stream, &member);
     section.extend_from_slice(b"bad");
-    let mut payload = u32::try_from(section.len()).unwrap().to_le_bytes().to_vec();
-    payload.extend_from_slice(&section);
+    let payload = length_prefixed(&section);
 
     let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
     let [read] = extracted.streams.as_slice() else {
@@ -405,10 +410,7 @@ fn a_second_chained_frame_that_does_not_read_keeps_the_first() {
     let stream = parasolid_payload("partition body", "SCH_SW_33103_11000");
     let member = zlib_member(&stream);
     for past_section in [false, true] {
-        let mut section = WRAPPED_MAGIC.to_vec();
-        section.extend_from_slice(&u32::try_from(stream.len()).unwrap().to_le_bytes());
-        section.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
-        section.extend_from_slice(&member);
+        let mut section = wrapped_frame(&stream, &member);
         let second = b"not a zlib member";
         let declared = if past_section {
             second.len() + 1
@@ -418,8 +420,7 @@ fn a_second_chained_frame_that_does_not_read_keeps_the_first() {
         section.extend_from_slice(&64_u32.to_le_bytes());
         section.extend_from_slice(&u32::try_from(declared).unwrap().to_le_bytes());
         section.extend_from_slice(second);
-        let mut payload = u32::try_from(section.len()).unwrap().to_le_bytes().to_vec();
-        payload.extend_from_slice(&section);
+        let payload = length_prefixed(&section);
 
         let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
         let [read] = extracted.streams.as_slice() else {
@@ -454,8 +455,7 @@ fn a_zero_frame_between_chained_frames_adds_no_bytes() {
         section.extend_from_slice(&member);
     }
     section.extend_from_slice(&[0; 8]);
-    let mut payload = u32::try_from(section.len()).unwrap().to_le_bytes().to_vec();
-    payload.extend_from_slice(&section);
+    let payload = length_prefixed(&section);
 
     let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
     assert_eq!(extracted.streams.len(), 1);
@@ -590,6 +590,7 @@ fn body_stream_identity_follows_the_partition_deltas_descriptions() {
         ("PARTITION", true),
         ("my deltas stream", true),
         ("DELTAS", true),
+        (": TRANSMIT FILE created by the deltas modeller", false),
         ("construction curve", false),
         ("boundary_polyline mesh", false),
         ("", false),
@@ -648,9 +649,11 @@ fn mesh_file_stream_pairs_with_preceding_body_stream() {
         .streams;
     assert_eq!(streams.len(), 4);
     assert!(crate::parasolid::is_body_stream(&streams[0].header));
-    assert!(!crate::parasolid::is_mesh_file_stream(&streams[0].header));
     assert!(!crate::parasolid::is_body_stream(&streams[1].header));
-    assert!(crate::parasolid::is_mesh_file_stream(&streams[1].header));
+    assert_eq!(
+        crate::parasolid::stream_kind(&streams[1].header),
+        DescriptionKind::Mesh
+    );
 
     assert_eq!(
         crate::parasolid::following_mesh_file(&streams, streams[0].offset),

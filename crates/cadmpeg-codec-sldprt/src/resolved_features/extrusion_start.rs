@@ -5,8 +5,10 @@
 //! tail of a drafted block. Its leading u32 is the start type. Type `0`
 //! starts on the profile plane. Type `5` starts on
 //! a plane offset from the profile plane by the display-distance dimension
-//! that follows the type. Every other type names no plane, and the definition
-//! keeps that start unresolved. The decoder and the native validator both
+//! that follows the type. Type `1` starts at the face or the plane of the
+//! reference that follows the type, and type `2` at the point of its
+//! reference; only the archive walk reads these references. The condition of
+//! both, and of every other type, is unresolved. The decoder and the native validator both
 //! reach the definition through [`condition`], so a start that is not type `0`
 //! cannot be reported as the profile plane.
 
@@ -19,6 +21,10 @@ use std::collections::BTreeMap;
 const START_PROFILE_PLANE: u32 = 0;
 /// The start type that names a plane offset from the profile plane.
 const START_OFFSET: u32 = 5;
+/// The start type that names a face or a plane.
+pub(crate) const START_SURFACE: u32 = 1;
+/// The start type that names a point.
+pub(crate) const START_VERTEX: u32 = 2;
 /// The largest start type word; a larger word is not a start type.
 // resource-cap: MAX_START_TYPE = 1
 const MAX_START_TYPE: u32 = 0xff;
@@ -216,6 +222,8 @@ fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize
 pub(crate) struct WalkedStartTags {
     tags: std::collections::HashMap<String, Vec<u16>>,
     ends: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
+    starts: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
+    types: std::collections::HashMap<String, Vec<(usize, u32)>>,
 }
 
 impl WalkedStartTags {
@@ -224,12 +232,39 @@ impl WalkedStartTags {
         Self {
             tags: exact.class_tags(CLASS),
             ends: exact.end_specs().clone(),
+            starts: exact.starts().clone(),
+            types: exact.start_types().clone(),
         }
     }
 
     /// The tags that the walk of the lane `lane` gives the start class.
     pub(crate) fn lane(&self, lane: &str) -> &[u16] {
         self.tags.get(lane).map_or(&[], Vec::as_slice)
+    }
+
+    /// The start of the lane `lane` whose type word stands at `kind_at`, where the walk read it
+    /// at a named entity.
+    pub(crate) fn start(
+        &self,
+        lane: &str,
+        kind_at: usize,
+    ) -> Option<&crate::carchive::reader::WalkedStart> {
+        let mut starts = self.starts.get(lane)?.iter();
+        starts.find(|start| start.kind_at == kind_at)
+    }
+
+    /// Adds to `found`, the starts found in `span` of the lane `lane`, the ones that the walk
+    /// read there.
+    pub(crate) fn add_starts(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+        found: &mut Vec<(usize, u32)>,
+    ) {
+        let types = self.types.get(lane).map_or(&[][..], Vec::as_slice);
+        found.extend(types.iter().filter(|(at, _)| span.contains(at)));
+        found.sort_unstable();
+        found.dedup();
     }
 
     /// The end specs that the walk of the lane `lane` read, in stream order.
@@ -350,17 +385,12 @@ pub(crate) fn block74_at(payload: &[u8], offset: usize) -> bool {
         )
 }
 
-/// The condition of the extrusion object spanning `span` of the lane payload:
-/// the common condition of the start objects written inside it. `None` when no
-/// start object has its written form there.
-pub(crate) fn object_condition(
-    payload: &[u8],
-    span: std::ops::Range<usize>,
-    tokens: &[u16],
-) -> Option<StartCondition> {
-    let conditions = object_starts(payload, span, tokens)
-        .into_iter()
-        .map(|(_, kind)| condition(kind))
+/// The condition of an extrusion object that holds the start objects
+/// `starts`: their common condition. `None` when it holds none.
+pub(crate) fn object_condition(starts: &[(usize, u32)]) -> Option<StartCondition> {
+    let conditions = starts
+        .iter()
+        .map(|(_, kind)| condition(*kind))
         .collect::<Vec<_>>();
     (!conditions.is_empty()).then(|| common_condition(&conditions))
 }

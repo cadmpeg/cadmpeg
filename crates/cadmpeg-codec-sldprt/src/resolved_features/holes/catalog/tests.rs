@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{read, EndCondition, Family, Field, HoleData, TypeEnd};
+use crate::test_support::put_cstring;
 use cadmpeg_core::text::NonBlankString;
-
-fn text(bytes: &mut Vec<u8>, value: &str) {
-    let units = u8::try_from(value.encode_utf16().count()).expect("short test string");
-    bytes.extend([0xff, 0xfe, 0xff, units]);
-    for unit in value.encode_utf16() {
-        bytes.extend(unit.to_le_bytes());
-    }
-}
 
 fn header(bytes: &mut Vec<u8>, end: u32, depth: f64) {
     bytes.extend(end.to_le_bytes());
@@ -27,13 +20,13 @@ fn data(names: [&str; 2], words: [u32; 2], end: u32, designation: [&str; 3]) -> 
 /// The parameter names, control words and designation after a header.
 fn body(mut bytes: Vec<u8>, names: [&str; 2], words: [u32; 2], designation: [&str; 3]) -> Vec<u8> {
     for name in names {
-        text(&mut bytes, name);
+        put_cstring(&mut bytes, name);
     }
     for value in [words[0], words[1], 0] {
         bytes.extend(value.to_le_bytes());
     }
     for value in designation {
-        text(&mut bytes, value);
+        put_cstring(&mut bytes, value);
     }
     bytes
 }
@@ -209,26 +202,26 @@ fn a_complete_record_states_what_its_leading_fields_state() {
     for value in [0.006f64, 0.012, 0.0, 0.0, 0.0] {
         bytes.extend(value.to_le_bytes());
     }
-    text(&mut bytes, "Label C");
+    put_cstring(&mut bytes, "Label C");
     bytes.extend(1u32.to_le_bytes());
     bytes.extend(1u32.to_le_bytes());
-    text(&mut bytes, "Description");
-    text(&mut bytes, "");
+    put_cstring(&mut bytes, "Description");
+    put_cstring(&mut bytes, "");
     bytes.extend(1u32.to_le_bytes());
     bytes.extend(1u32.to_le_bytes());
-    text(&mut bytes, "Label D");
+    put_cstring(&mut bytes, "Label D");
     bytes.extend(0u32.to_le_bytes());
     bytes.extend(1u32.to_le_bytes());
     bytes.extend(0u32.to_le_bytes());
     bytes.extend(0.006f64.to_le_bytes());
     bytes.extend([0; 52]);
-    text(&mut bytes, "Label E");
+    put_cstring(&mut bytes, "Label E");
     bytes.extend([0; 12]);
     for value in [1u32, 1, u32::MAX, 0, 0] {
         bytes.extend(value.to_le_bytes());
     }
-    text(&mut bytes, "");
-    text(&mut bytes, "");
+    put_cstring(&mut bytes, "");
+    put_cstring(&mut bytes, "");
     bytes.extend([0; 32]);
     assert_eq!(read(&bytes), leading);
     assert_eq!(leading.end, Field::Stated(EndCondition::Blind));
@@ -238,4 +231,26 @@ fn a_complete_record_states_what_its_leading_fields_state() {
         leading.designation.value().unwrap().standard.as_str(),
         "ANSI Metric"
     );
+}
+
+/// The third control word is `0` or `3`, and the record states its fields with either.
+#[test]
+fn a_record_with_the_third_control_word_three_states_its_fields() {
+    let with = |third: u32| {
+        let mut bytes = vec![0; 8];
+        header(&mut bytes, 0, 0.012);
+        put_cstring(&mut bytes, "Hole Dia.");
+        put_cstring(&mut bytes, "Hole Depth");
+        for word in [200, 1, third] {
+            bytes.extend(word.to_le_bytes());
+        }
+        for value in ["ANSI Inch", "Binding Head Screw", "#00"] {
+            put_cstring(&mut bytes, value);
+        }
+        read(&bytes)
+    };
+    assert_eq!(with(3), with(0));
+    assert_eq!(with(3).end, Field::Stated(EndCondition::Blind));
+    assert_eq!(with(3).designation.value().unwrap().size, Some(size("#00")));
+    assert_eq!(with(7), HoleData::UNSTATED);
 }

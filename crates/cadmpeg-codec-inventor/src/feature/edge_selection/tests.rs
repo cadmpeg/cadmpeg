@@ -6,8 +6,148 @@ use crate::feature::operation::{
     Operation,
 };
 use crate::feature::result::FeatureResult;
+use cadmpeg_asm::test_support::sab::record;
 
 mod native;
+
+/// The content header of a `PmDc` record that carries `source`.
+fn header(source: u32) -> Vec<u8> {
+    let mut bytes = 0_u32.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    for word in [0_u32, 0, 0x8000_0003, source] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes
+}
+
+/// The edge inventory and its issues for a part whose record 1 is `selector`
+/// and whose record 0 has `type_id` and the source index 3. The records at
+/// ordinals 3, 7 and 9 are the context, item and body that the selector names.
+fn selector_inventory(type_id: [u8; 16], selector: Vec<u8>) -> (EdgeInventory, usize) {
+    let mut design = vec![([0; 16], Vec::new()); 10];
+    design[0] = (type_id, header(3));
+    design[1] = (SELECTOR_TYPE, selector);
+    design[3] = (crate::feature::face_selection::CONTEXT_TYPE, header(0));
+    design[7] = (crate::feature::EDGE_ITEM_TYPE, header(0));
+    design[9] = (crate::feature::face_selection::BODY_TYPE, header(2));
+    let envelope = crate::test_support::test_fixtures::primary_envelope_fixture_with_design(
+        &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
+        &design,
+    );
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &envelope,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("context");
+    let mut container =
+        crate::container::InventorContainer::open(&ctx, root).expect("framed envelope");
+    let ActiveCarrierState::Selected(carrier) = &mut container.rse.active_carrier else {
+        panic!("a selected carrier")
+    };
+    carrier.schema = 44;
+    let mut issues = Vec::new();
+    let edges = inventory(&ctx, &container.rse, &mut issues).expect("edge inventory");
+    (edges, issues.len())
+}
+
+#[test]
+fn a_secondary_name_may_be_the_source_of_a_circular_pattern() {
+    let selector = crate::test_support::selector::DirectSelector::new().bytes(18);
+    let (edges, _) = selector_inventory(
+        crate::feature::CIRCULAR_PATTERN_FEATURE_TYPE,
+        selector.clone(),
+    );
+    assert!(!matches!(edges.unavailable, Some(Unavailable::Selectors)));
+    let (edges, _) = selector_inventory(crate::feature::BOOLEAN_TYPE, selector);
+    assert!(matches!(edges.unavailable, Some(Unavailable::Selectors)));
+}
+
+#[test]
+fn a_selector_that_does_not_parse_is_recorded() {
+    let mut selector = crate::test_support::selector::DirectSelector::new().bytes(18);
+    selector.push(0);
+    let (_, issues) = selector_inventory(crate::feature::BOOLEAN_TYPE, selector);
+    assert_eq!(issues, 1);
+}
+
+/// The records of an edge on a straight carrier with its two vertices.
+pub(super) fn line_edge_records() -> Vec<Record> {
+    vec![
+        record(
+            1,
+            "edge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Double(1.0),
+                Token::Ref(3),
+                Token::Double(5.0),
+                Token::Ref(-1),
+                Token::Ref(6),
+                Token::False,
+            ],
+        ),
+        record(
+            2,
+            "vertex",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Long(0),
+                Token::Ref(4),
+            ],
+        ),
+        record(
+            3,
+            "vertex",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Long(1),
+                Token::Ref(5),
+            ],
+        ),
+        record(
+            4,
+            "point",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([3.0, 0.0, 0.0]),
+            ],
+        ),
+        record(
+            5,
+            "point",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([11.0, 0.0, 0.0]),
+            ],
+        ),
+        record(
+            6,
+            "straight",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([1.0, 0.0, 0.0]),
+                Token::Vector3([2.0, 0.0, 0.0]),
+            ],
+        ),
+    ]
+}
 
 fn attribute(index: usize, owner: i64, family: &str, suffix: &[i64]) -> Record {
     let mut tokens = vec![
@@ -221,6 +361,7 @@ fn feature_with_generated_group() -> (Vec<Node>, Operations) {
     let consumer = node(1, "test-2");
     let operation = Operation::Fillet {
         sets: vec![FilletSet {
+            stations: Vec::new(),
             edges: EdgeRead::Generated {
                 edges: vec![GeneratedEdge {
                     feature: producer.id.clone(),
@@ -403,12 +544,12 @@ fn legacy_names_preserve_every_source_pair_and_require_the_full_family_tail() {
         tokens.extend(std::iter::repeat_n(Token::Long(0), tail_len));
         record.tokens = tokens.clone().into();
         assert_eq!(
-            source_names(&record, &values(&record), 38),
+            source_names(&record, 38).map(|(owner, _, sources)| (owner, sources)),
             Some((0, HashSet::from([61, 63])))
         );
         tokens.pop();
         record.tokens = tokens.into();
-        assert!(source_names(&record, &values(&record), 38).is_none());
+        assert!(source_names(&record, 38).is_none());
     }
 }
 
@@ -922,7 +1063,7 @@ fn schema_41_dispatches_generated_names_by_record_family() {
         }))
     );
     assert_eq!(
-        source_names(&records[2], &values(&records[2]), 41),
+        source_names(&records[2], 41).map(|(owner, _, sources)| (owner, sources)),
         Some((140, HashSet::from([115])))
     );
     assert_eq!(matched_qualified(&legacy_records(38)[1], 41), None);

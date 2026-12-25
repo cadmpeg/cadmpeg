@@ -38,7 +38,7 @@ pub(in crate::writer::generate::design) const CURVE_SECONDARY_IDENTITY: u64 = 0;
 /// The first origin plane record, `XY`; `XZ` and `YZ` follow.
 pub(super) const ORIGIN_PLANES: u32 = 29;
 /// The family name of a `Sketch` scope.
-pub(super) const FAMILY: &str = "Sketch";
+pub(in crate::writer::generate::design) const FAMILY: &str = "Sketch";
 /// The zero GUID of a scope frame.
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 /// The `EntityGenesis` value of a container, a point and a line.
@@ -50,7 +50,7 @@ const SKETCH_WORD: u32 = 7;
 /// The flags and state of the origin point.
 const ORIGIN_FLAGS: [u8; 8] = [0, 0, 0, 1, 1, 1, 0, 0];
 /// The flag bytes of the placement tracking flag.
-pub(super) const TRACKING_FLAGS: [u8; 3] = [1, 1, 0];
+const TRACKING_FLAGS: [u8; 3] = [1, 1, 0];
 /// The relation masks of f3d.md §3.1, "Sketch relations".
 const COINCIDENT: u64 = 0x1;
 const COLLINEAR: u64 = 0x2;
@@ -886,7 +886,7 @@ impl Item<'_> {
             .u32(2)
             .byte(0)
             .u32(0);
-        placement_base(
+        placement_tail(
             out,
             classes,
             &PlacementBase {
@@ -897,19 +897,9 @@ impl Item<'_> {
                 stamps: records.placement_stamps,
                 scope: records.scope,
             },
-        );
-        timestamp_table(
-            out,
-            &classes.stamps,
-            records.placement_stamps,
-            true,
             &[(records.path, stamp)],
-            (records.placement, stamp),
+            stamp,
         )?;
-        item_companion(out, &classes.item_companion, records.placement_companion);
-        out.record(&classes.tracking_flag, records.tracking_flag)
-            .zeros(10)
-            .raw(&TRACKING_FLAGS);
         placement_transform(
             classes,
             out,
@@ -1027,8 +1017,15 @@ pub(super) struct PlacementBase {
 }
 
 /// The base level of a placement after its `values` list, its paired
-/// header and the owner collection reference.
-pub(super) fn placement_base(out: &mut DesignRecords, classes: &Classes, base: &PlacementBase) {
+/// header and the owner collection reference, then its record-timestamp table
+/// of `stamped` entries, item-tail companion and tracking flag.
+pub(super) fn placement_tail(
+    out: &mut DesignRecords,
+    classes: &Classes,
+    base: &PlacementBase,
+    stamped: &[(u32, u64)],
+    stamp: u64,
+) -> Result<(), CodecError> {
     out.u32(1)
         .reference(base.path)
         .zeros(2)
@@ -1048,6 +1045,19 @@ pub(super) fn placement_base(out: &mut DesignRecords, classes: &Classes, base: &
         .header(&classes.object, base.placement)
         .zeros(8)
         .reference(OWNER_COLLECTION);
+    timestamp_table(
+        out,
+        &classes.stamps,
+        base.stamps,
+        true,
+        stamped,
+        (base.placement, stamp),
+    )?;
+    item_companion(out, &classes.item_companion, base.companion);
+    out.record(&classes.tracking_flag, base.tracking_flag)
+        .zeros(10)
+        .raw(&TRACKING_FLAGS);
+    Ok(())
 }
 
 /// The records a scope's 78-byte feature item tail names.

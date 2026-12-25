@@ -3,6 +3,7 @@
 use super::{ctx, decoded_without_a_model, named_block, synthetic_scan, tree};
 use crate::assembly::{read, TREE_SECTION};
 use crate::loss::SldprtLossCode;
+use crate::test_support::cstring;
 
 /// A one-mate list: a coincident mate between one face of the instance `Sub-1`
 /// and one face of `Sub-2`, in the `sides` order. `count` is the stored operand
@@ -14,16 +15,11 @@ fn face_mate_list(count: u8, sides: &[(&str, &[&str])]) -> Vec<u8> {
 /// A one-mate list of the mate class `class` with the alignment word
 /// `alignment`, between the faces of `sides`.
 fn mate_list(class: &str, alignment: u16, count: u8, sides: &[(&str, &[&str])]) -> Vec<u8> {
-    let framed = |text: &str| {
-        let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).expect("short")];
-        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-        bytes
-    };
     let mut bytes = vec![0xc8, 0, 0, 0, 1, 0, 0xff, 0xff, 1, 0];
     bytes.extend(u16::try_from(class.len()).expect("short").to_le_bytes());
     bytes.extend(class.as_bytes());
     bytes.extend([0x06, 0x80]);
-    bytes.extend(framed("Coincident1"));
+    bytes.extend(cstring("Coincident1"));
     let mut tail = [0; 163];
     tail[7] = 0x40;
     tail[8] = 30;
@@ -42,7 +38,7 @@ fn mate_list(class: &str, alignment: u16, count: u8, sides: &[(&str, &[&str])]) 
         bytes.extend([0; 16]);
         for text in *texts {
             bytes.extend([0x42, 0x80]);
-            bytes.extend(framed(text));
+            bytes.extend(cstring(text));
         }
     }
     bytes
@@ -199,26 +195,29 @@ const FACE_SIDES: [(&str, &[&str]); 2] = [
     ("", &["Sub-2@Earlier", "moEndFaceSurfIdRep_c,40,1,0,"]),
 ];
 
-#[test]
-fn a_face_mate_whose_alignment_word_does_not_read_picks_its_two_faces() {
-    let decoded = applied_mates(mate_list("moMateCoincident", 7, 2, &FACE_SIDES));
-    assert_eq!(face_joint(&decoded).alignment, None);
-    let codes = local_codes(&decoded);
+/// Asserts that `decoded` charges the faces of its joint as unresolved, charges
+/// no unresolved connector and notes that `unread` does not read.
+#[track_caller]
+fn assert_faces_picked_beside_unread(decoded: &cadmpeg_ir::codec::Decoded, unread: &str) {
+    let codes = local_codes(decoded);
     let code = |code: SldprtLossCode| code.kind().local_code().to_string();
     assert!(codes.contains(&code(SldprtLossCode::AssemblyJointFacesUnresolved)));
     assert!(codes.contains(&code(SldprtLossCode::AssemblyMateUnread)));
     assert!(!codes.contains(&code(SldprtLossCode::AssemblyMateConnectorUnresolved)));
-    let unread = decoded
+    let note = decoded
         .body
         .losses
         .iter()
         .find(|loss| loss.code == SldprtLossCode::AssemblyMateUnread.kind())
-        .expect("the unread alignment");
-    assert!(
-        unread.message.contains("Coincident1: alignment"),
-        "{}",
-        unread.message
-    );
+        .expect("the unread mate");
+    assert!(note.message.contains(unread), "{}", note.message);
+}
+
+#[test]
+fn a_face_mate_whose_alignment_word_does_not_read_picks_its_two_faces() {
+    let decoded = applied_mates(mate_list("moMateCoincident", 7, 2, &FACE_SIDES));
+    assert_eq!(face_joint(&decoded).alignment, None);
+    assert_faces_picked_beside_unread(&decoded, "Coincident1: alignment");
 }
 
 #[test]
@@ -231,19 +230,5 @@ fn a_distance_face_mate_whose_value_does_not_read_picks_its_two_faces() {
             limits: None
         }
     );
-    let codes = local_codes(&decoded);
-    let code = |code: SldprtLossCode| code.kind().local_code().to_string();
-    assert!(codes.contains(&code(SldprtLossCode::AssemblyJointFacesUnresolved)));
-    assert!(!codes.contains(&code(SldprtLossCode::AssemblyMateConnectorUnresolved)));
-    let unread = decoded
-        .body
-        .losses
-        .iter()
-        .find(|loss| loss.code == SldprtLossCode::AssemblyMateUnread.kind())
-        .expect("the unread distance");
-    assert!(
-        unread.message.contains("Coincident1: distance"),
-        "{}",
-        unread.message
-    );
+    assert_faces_picked_beside_unread(&decoded, "Coincident1: distance");
 }

@@ -7,6 +7,14 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 const LOOP_UNION_TOLERANCE: f64 = 1.0e-7;
 
+/// The losses of the closed selections of `work`, all of one feature.
+fn circle_piece_losses(work: &ProfileGeometryWork) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let feature = crate::ids::neutral_feature_id_parts("f3d:design", "Extrude", 1, 10);
+    let mut losses = work.losses();
+    losses.extend(work.coincident_losses([0; 2], &feature));
+    losses
+}
+
 fn divided_rectangle() -> (Sketch, Vec<SketchEntity>, Vec<SketchEntityUse>) {
     let id = SketchId::mint("synthetic:test:id#loop-union").unwrap();
     let points = [
@@ -362,12 +370,14 @@ fn divided_half_annuli() -> (Sketch, Vec<SketchEntity>) {
     (sketch, entities)
 }
 
-fn half_annulus(
+/// The regions of a program that uses the leading `entities` in order, one for
+/// each `(reversed, fields)` member.
+fn resolve_members<const N: usize>(
     sketch: &Sketch,
     entities: &[SketchEntity],
-    members: [(bool, [u32; 2]); 4],
+    members: [(bool, [u32; 2]); N],
 ) -> Option<Vec<SketchProfileRegion>> {
-    let program = entities[..4]
+    let program = entities
         .iter()
         .zip(members)
         .map(|(entity, (reversed, fields))| {
@@ -415,7 +425,7 @@ fn circle_use_midpoints(regions: &[SketchProfileRegion], circles: &[&SketchEntit
 fn traversal_directions_select_one_of_two_half_annuli_with_the_named_curves() {
     let (sketch, entities) = divided_half_annuli();
     let circles = [entities[0].id(), entities[2].id()];
-    let upper = half_annulus(
+    let upper = resolve_members(
         &sketch,
         &entities,
         [
@@ -433,7 +443,7 @@ fn traversal_directions_select_one_of_two_half_annuli_with_the_named_curves() {
         .iter()
         .all(|angle| *angle > 0.0 && *angle < std::f64::consts::PI));
 
-    let lower = half_annulus(
+    let lower = resolve_members(
         &sketch,
         &entities,
         [
@@ -455,7 +465,7 @@ fn traversal_directions_select_one_of_two_half_annuli_with_the_named_curves() {
 #[test]
 fn circle_piece_words_that_name_the_other_half_annulus_stay_native() {
     let (sketch, entities) = divided_half_annuli();
-    assert!(half_annulus(
+    assert!(resolve_members(
         &sketch,
         &entities,
         [
@@ -887,7 +897,7 @@ fn notched_selection_with(
     })
     .unwrap();
     work.finish_selection();
-    (regions, work.losses())
+    (regions, circle_piece_losses(&work))
 }
 
 /// The sweep of the circle uses of one selected region, on the circle that
@@ -945,6 +955,63 @@ fn twin_circles_with_one_extra_piece_take_a_node_at_pi() {
     let large = std::f64::consts::TAU - tab_sweep();
     assert!((rim_sweep(&regions.unwrap()) - large).abs() < 1.0e-9);
     assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn twin_circles_take_a_node_at_pi_beside_a_spline() {
+    let (sketch, mut entities) = notched_disk(0.0, true);
+    let base = entities.len() - 2;
+    let SketchGeometry::Curve(PlanarCurve::Line { start, end }) = entities[base].geometry else {
+        panic!("the notch has a line at its base");
+    };
+    entities[base] = SketchEntity::new(
+        entities[base].id().clone(),
+        sketch.id.clone(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(
+            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![start.get(), end.get()],
+                None,
+                false,
+            )
+            .unwrap(),
+        )),
+    );
+    let program = entities
+        .iter()
+        .enumerate()
+        .map(|(index, entity)| {
+            let use_ = SketchEntityUse {
+                entity: entity.id().clone(),
+                reversed: false,
+            };
+            (use_, if index < 2 { [1, 3] } else { [1, 1] })
+        })
+        .collect::<Vec<_>>();
+    let work = ProfileGeometryWork::new();
+    let held = crate::test_support::with_decode_context(|ctx| {
+        let faces =
+            curve_arrangement_faces(&sketch, &entities, LOOP_UNION_TOLERANCE, &work, ctx, true)
+                .unwrap()
+                .unwrap();
+        faces
+            .iter()
+            .map(|face| {
+                validate_twin_circle_coincident(
+                    &face.ring,
+                    &entities,
+                    &program,
+                    LOOP_UNION_TOLERANCE,
+                    &work,
+                    ctx,
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(held.len(), 2);
+    assert_eq!(held.iter().filter(|held| **held).count(), 1);
 }
 
 #[test]
@@ -1102,30 +1169,7 @@ fn divided_half_disk() -> (Sketch, Vec<SketchEntity>) {
 /// directions and piece words select.
 fn half_disk_quarter(members: [(bool, [u32; 2]); 3]) -> Option<Vec<SketchProfileRegion>> {
     let (sketch, entities) = divided_half_disk();
-    let program = entities
-        .iter()
-        .zip(members)
-        .map(|(entity, (reversed, fields))| {
-            (
-                SketchEntityUse {
-                    entity: entity.id().clone(),
-                    reversed,
-                },
-                fields,
-            )
-        })
-        .collect::<Vec<_>>();
-    crate::test_support::with_decode_context(|ctx| {
-        resolve(
-            &sketch,
-            &entities,
-            &program,
-            LOOP_UNION_TOLERANCE,
-            &ProfileGeometryWork::new(),
-            ctx,
-        )
-    })
-    .unwrap()
+    resolve_members(&sketch, &entities, members)
 }
 
 /// The arc interval of the one region in `regions`.
@@ -1282,7 +1326,7 @@ fn twin_circles_with_adjacent_pieces_canceling_pi_resolve_with_assumption() {
         })
         .unwrap();
         work.finish_selection();
-        (regions, work.losses())
+        (regions, circle_piece_losses(&work))
     };
 
     let (regions, losses) = run(program.clone(), true);
@@ -1441,7 +1485,8 @@ fn coincident_overlapping_line_split_by_interior_curve_resolves_independently_of
         work.finish_selection();
         let regions = regions.expect("coincident overlapping line split by divider must resolve");
         assert_eq!(regions.len(), 2);
-        assert!(work.losses().is_empty(), "{:?}", work.losses());
+        let losses = circle_piece_losses(&work);
+        assert!(losses.is_empty(), "{losses:?}");
     }
 
     // Negative case: omitting the non-coincident piece [2, 3] leaves the ring uncovered.

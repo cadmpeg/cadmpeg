@@ -12,6 +12,7 @@
 //! between the wall and the flange, and the final B-rep holds the flange's
 //! two bend faces over the whole edge.
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
 
 use cadmpeg_core::text::NonBlankString;
@@ -21,11 +22,11 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendPosition, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, NormalSide, RadiusSide,
-    SheetMetal, SheetMetalKind, SheetMetalRule,
+    SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue as DesignValue};
-use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks, Witness};
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -34,10 +35,12 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 pub(super) use self::sheet::Brep;
 use self::sheet::{Sheet, Vec3};
 use super::parameters::Entries;
-use super::sketch::{pick, selection};
+use super::sheet_metal::{native_position, restate_native};
+use super::sketch::selection;
 use super::swept::Context;
+use super::typed::{counted_note, listed};
 use crate::design_read::DesignRead;
-use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::edge_flanges::{Datum, EdgeFlange, Position};
 use crate::resolved_features::template_dimensions::TemplateDimensions;
@@ -49,9 +52,10 @@ const MM_PER_M: f64 = 1000.0;
 /// The widest angle, in radians, of a flange.
 const ANGLE_CEILING: f64 = std::f64::consts::PI;
 
-/// The native kinds of features that make no geometry between a base flange
-/// and an edge flange: the template's sheet-metal records, the flat pattern's
-/// bookkeeping and the cut list.
+/// The native kinds, in English and in German, of the features that make no
+/// geometry between a base flange and an edge flange: the template's
+/// sheet-metal records, the flat pattern's bookkeeping and the cut list. A
+/// record whose class is known is told by it.
 const NEUTRAL_KINDS: [&str; 9] = [
     "sldprt:Sheet-Metal",
     "sldprt:Flat-Pattern",
@@ -169,21 +173,9 @@ pub(super) fn project(
 ) -> EdgeFlanges {
     let mut out = EdgeFlanges::default();
     for flange in inputs.edge_flanges {
-        let Some(at) = features.iter().position(|feature| {
-            feature
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str)
-                == Some(flange.feature.as_str())
-        }) else {
+        let Some(at) = native_position(features, &flange.feature) else {
             continue;
         };
-        if !matches!(
-            features[at].definition.operation,
-            FeatureOperation::Native { .. }
-        ) {
-            continue;
-        }
         match build(features, at, brep, flange, inputs) {
             Ok(built) => {
                 out.notes
@@ -192,22 +184,10 @@ pub(super) fn project(
                         features[at].id
                     )));
                 features[at].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                let FeatureOperation::Native {
-                    native_options,
-                    source_settings,
-                    ..
-                } = &mut features[at].definition.operation
-                else {
-                    continue;
-                };
-                let native_options = std::mem::take(native_options);
-                let source_settings = std::mem::take(source_settings);
-                features[at].definition.operation =
-                    FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                        kind: SheetMetalKind::Flange(built.flange),
-                        native_options,
-                        source_settings,
-                    }));
+                restate_native(
+                    &mut features[at].definition.operation,
+                    SheetMetalKind::Flange(built.flange),
+                );
             }
             Err(reason) => out.unprojected.push((features[at].id.clone(), reason)),
         }
@@ -232,7 +212,7 @@ fn quantity_of(
 }
 
 /// The length in millimetres that the design parameter `id` states.
-fn length_of(parameters: &[DesignParameter], id: &ParameterId) -> Option<f64> {
+pub(super) fn length_of(parameters: &[DesignParameter], id: &ParameterId) -> Option<f64> {
     quantity_of(parameters, id, Quantity::LENGTH)
 }
 
@@ -257,7 +237,7 @@ fn polygon(
     let origin = [origin.x, origin.y, origin.z];
     let normal = sheet::unit([normal.x, normal.y, normal.z])?;
     let across = sheet::unit([across.x, across.y, across.z])?;
-    let up = sheet::cross(normal, across);
+    let up = cross(normal, across);
     let place = |u: f64, v: f64| {
         sheet::add(
             origin,
@@ -311,13 +291,24 @@ fn wall_sketch(kind: &SheetMetalKind) -> Option<&cadmpeg_ir::design::ids::Sketch
     }
 }
 
-/// Whether the feature `feature` makes no change to the sheet.
-fn leaves_sheet(feature: &Feature) -> bool {
+/// Whether the feature `feature`, a record of `histories`, makes no change to
+/// the sheet.
+fn leaves_sheet(feature: &Feature, histories: &[crate::records::FeatureHistory]) -> bool {
+    let bookkeeping = || {
+        let native = feature.native_ref.as_ref()?.as_str();
+        histories.iter().find_map(|history| {
+            let record = history.features.iter().find(|record| record.id == native)?;
+            Some(super::sheet_native::is_bookkeeping(
+                record,
+                &history.features,
+            ))
+        })
+    };
     let operation = &feature.definition.operation;
     operation.cannot_change_state()
         || match operation {
             FeatureOperation::Native { kind, .. } => {
-                NEUTRAL_KINDS.iter().any(|known| *known == kind.as_str())
+                NEUTRAL_KINDS.contains(&kind.as_str()) || bookkeeping() == Some(true)
             }
             FeatureOperation::SheetMetal(sheet) => {
                 matches!(sheet.kind, SheetMetalKind::FlatPattern { .. })
@@ -427,7 +418,9 @@ fn picked_edge(
         }
         if !features.iter().all(|between| {
             source_of(between).is_none_or(|between_source| {
-                between_source <= wall_source || between_source >= source || leaves_sheet(between)
+                between_source <= wall_source
+                    || between_source >= source
+                    || leaves_sheet(between, inputs.histories)
             })
         }) {
             return Err("a feature that changes the sheet lies between the wall and the flange");
@@ -541,6 +534,7 @@ fn build(
             rule: Some(picked.rule.id),
             height_datum: Some(datum),
             position: Some(position),
+            corner: None,
             outline: None,
         },
     })
@@ -557,7 +551,7 @@ fn edge_pick(
         .map_or(feature.as_str(), |(_, key)| key);
     let name = format!("sldprt:model:input-edge#{key}:0");
     let direction = sheet::unit(sheet::sub(end, start))?;
-    let mut picked = pick(PickTarget::Native {
+    let mut picked = Picked::new(PickTarget::Native {
         within: Some(NativeOwner::Feature(feature.clone())),
     });
     picked.native = Some(NativeName {
@@ -610,41 +604,21 @@ pub(super) fn child_list_note(flanges: &[EdgeFlange], features: &[Feature]) -> O
     if named.is_empty() {
         return None;
     }
-    let shown = named
-        .iter()
-        .take(NAMED_INSTANCES_PER_NOTE)
-        .map(FeatureId::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = match named.len().checked_sub(NAMED_INSTANCES_PER_NOTE) {
-        Some(rest) if rest > 0 => format!(", and {rest} more"),
-        _ => String::new(),
-    };
+    let names = listed(named.iter().map(|id| id.as_str().to_owned()));
     Some(SldprtLossCode::DesignOperandUnread.note(format!(
         "operands of features that the decoder does not read: bend children of an edge flange \
-         whose lanes name different children: {shown}{more}"
+         whose lanes name different children: {names}"
     )))
 }
 
 /// The note naming the edge flanges that stay native, with why.
 pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
-    if unprojected.is_empty() {
-        return None;
-    }
-    let shown = unprojected
-        .iter()
-        .take(NAMED_INSTANCES_PER_NOTE)
-        .map(|(feature, why)| format!("{} ({why})", feature.as_str()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = match unprojected.len().checked_sub(NAMED_INSTANCES_PER_NOTE) {
-        Some(rest) if rest > 0 => format!(", and {rest} more"),
-        _ => String::new(),
-    };
-    Some(SldprtLossCode::DesignSheetFlangeUnread.note(format!(
-        "{} sheet-metal edge flanges stay native: {shown}{more}",
-        unprojected.len()
-    )))
+    counted_note(
+        SldprtLossCode::DesignSheetFlangeUnread,
+        unprojected,
+        format_args!("sheet-metal edge flanges stay native"),
+        |(feature, why)| format!("{} ({why})", feature.as_str()),
+    )
 }
 
 #[cfg(test)]

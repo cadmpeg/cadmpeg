@@ -20,7 +20,7 @@ use super::ops::assembly::{
 };
 use super::ops::body::{
     Combine, DeleteBodies, DeleteFaces, Extract, Flex, Graft, MoveFaces, Pattern, ReplaceFaces,
-    Split, TemplateInstance, TransformBodies,
+    ReverseBodies, Split, TemplateInstance, TransformBodies,
 };
 use super::ops::datum::Datum;
 use super::ops::dressup::{
@@ -34,7 +34,7 @@ use super::ops::surface::{
     UnsewFaces,
 };
 use super::ops::swept::{Extrude, HelicalSweep, Loft, Primitive, Revolve, Rib, Sweep};
-use super::options::{Boolean, NativeOptions};
+use super::options::{Boolean, NativeOptions, SolidOutput};
 use super::selection::{DefinitionRef, SetSelection};
 use crate::design::ids::FeatureId;
 use crate::design::ids::SpreadsheetId;
@@ -108,6 +108,23 @@ pub struct Feature {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<Identity>,
+}
+
+impl Feature {
+    /// Whether the feature states that it is suppressed, as a literal.
+    #[must_use]
+    pub const fn is_suppressed(&self) -> bool {
+        matches!(self.suppressed, Some(Dimension::Literal(true)))
+    }
+
+    /// Whether the feature is stateless (§5.4) by its own statement: it is
+    /// suppressed, or its operation cannot change a state.
+    /// [`CadIr::is_stateless`](crate::CadIr::is_stateless) also reads the
+    /// configurations and the parameters.
+    #[must_use]
+    pub fn is_stateless(&self) -> bool {
+        self.is_suppressed() || self.definition.operation.cannot_change_state()
+    }
 }
 
 /// The feature that defines a feature generated in another scope.
@@ -248,6 +265,8 @@ pub enum FeatureOperation {
     Split(Box<Split>),
     /// A deletion of bodies (§6.5).
     DeleteBodies(Box<DeleteBodies>),
+    /// A reversal of surface bodies (§6.5).
+    ReverseBodies(Box<ReverseBodies>),
     /// An extraction (§6.5).
     Extract(Box<Extract>),
     /// A transformation of bodies (§6.5).
@@ -379,6 +398,18 @@ pub enum TimelineMarker {
 }
 
 impl FeatureOperation {
+    /// An operation kept as its source names it, with no marker and no
+    /// retained option or setting.
+    #[must_use]
+    pub const fn native(kind: CodecName) -> Self {
+        Self::Native {
+            kind,
+            marker: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }
+    }
+
     /// An operation of which only the family is known.
     #[must_use]
     pub const fn unresolved(family: OperationFamily) -> Self {
@@ -618,6 +649,8 @@ pub enum OperationFamily {
     Split,
     /// A deletion of bodies.
     DeleteBodies,
+    /// A reversal of surface bodies.
+    ReverseBodies,
     /// An extraction.
     Extract,
     /// A transformation of bodies.
@@ -689,8 +722,164 @@ cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 
+/// What an operation states about the body it builds.
+enum Built<Output, Field> {
+    /// A solid output, with its form and its `Boolean`.
+    Solid(Output),
+    /// A `Boolean` only.
+    Joined(Field),
+    /// A result whose output is unstated.
+    Unstated,
+    /// No `Boolean`.
+    Absent,
+}
+
+/// What `$operation` states about the body it builds, borrowed with
+/// `$borrow`.
+macro_rules! built {
+    ($operation:expr, $($borrow:tt)+) => {
+        match $operation {
+            FeatureOperation::Extrude(op) => Built::Solid($($borrow)+ op.output),
+            FeatureOperation::Revolve(op) => Built::Solid($($borrow)+ op.output),
+            FeatureOperation::Sweep(op) => Built::Solid($($borrow)+ op.output),
+            FeatureOperation::HelicalSweep(op) => Built::Solid($($borrow)+ op.output),
+            FeatureOperation::Primitive(op) => Built::Solid($($borrow)+ op.output),
+            FeatureOperation::Loft(op) => Built::Solid($($borrow)+ op.output),
+            FeatureOperation::ImplicitSweep(op) => Built::Solid($($borrow)+ op.output),
+            FeatureOperation::Rib(op) => Built::Joined($($borrow)+ op.boolean),
+            FeatureOperation::Thicken(op) => Built::Joined($($borrow)+ op.boolean),
+            FeatureOperation::BoundaryFill(op) => Built::Joined($($borrow)+ op.boolean),
+            FeatureOperation::Patch(op) => Built::Joined($($borrow)+ op.output.boolean),
+            FeatureOperation::Knit(op) => Built::Joined($($borrow)+ op.output.boolean),
+            FeatureOperation::Extend(op) => match $($borrow)+ op.output {
+                Some(output) => Built::Joined($($borrow)+ output.boolean),
+                None => Built::Unstated,
+            },
+            FeatureOperation::Offset(op) => match $($borrow)+ op.result {
+                OffsetResult::Copy(output) => Built::Joined($($borrow)+ output.boolean),
+                OffsetResult::Move {} => Built::Absent,
+            },
+            FeatureOperation::Sketch(_)
+            | FeatureOperation::SpatialSketch(_)
+            | FeatureOperation::Spreadsheet(_)
+            | FeatureOperation::Datum(_)
+            | FeatureOperation::Fillet(_)
+            | FeatureOperation::Chamfer(_)
+            | FeatureOperation::Shell(_)
+            | FeatureOperation::Draft(_)
+            | FeatureOperation::Hole(_)
+            | FeatureOperation::Thread(_)
+            | FeatureOperation::Emboss(_)
+            | FeatureOperation::Dome(_)
+            | FeatureOperation::Decal(_)
+            | FeatureOperation::Pattern(_)
+            | FeatureOperation::TemplateInstance(_)
+            | FeatureOperation::Combine(_)
+            | FeatureOperation::Split(_)
+            | FeatureOperation::DeleteBodies(_)
+            | FeatureOperation::ReverseBodies(_)
+            | FeatureOperation::Extract(_)
+            | FeatureOperation::TransformBodies(_)
+            | FeatureOperation::Flex(_)
+            | FeatureOperation::MoveFaces(_)
+            | FeatureOperation::DeleteFaces(_)
+            | FeatureOperation::ReplaceFaces(_)
+            | FeatureOperation::Graft(_)
+            | FeatureOperation::Unsew(_)
+            | FeatureOperation::UnsewFaces(_)
+            | FeatureOperation::Curve(_)
+            | FeatureOperation::Form(_)
+            | FeatureOperation::SheetMetal(_)
+            | FeatureOperation::Mesh(_)
+            | FeatureOperation::Place(_)
+            | FeatureOperation::PlaceSet(_)
+            | FeatureOperation::Joint(_)
+            | FeatureOperation::RigidGroup(_)
+            | FeatureOperation::ComponentPattern(_)
+            | FeatureOperation::MirrorComponents(_)
+            | FeatureOperation::MaterialRemoval
+            | FeatureOperation::Stored { .. }
+            | FeatureOperation::Unresolved { .. }
+            | FeatureOperation::Native { .. } => Built::Absent,
+        }
+    };
+}
+
+/// `$field` of the operation `$operation`, where the operation and no record
+/// of its own holds it.
+macro_rules! option_field {
+    ($operation:expr, $field:ident, [$($kind:ident),* $(,)?]) => {
+        match $operation {
+            $(FeatureOperation::$kind(op) => Some(&mut op.$field),)*
+            FeatureOperation::Stored { $field, .. }
+            | FeatureOperation::Unresolved { $field, .. }
+            | FeatureOperation::Native { $field, .. } => Some($field),
+            FeatureOperation::Sketch(_)
+            | FeatureOperation::SpatialSketch(_)
+            | FeatureOperation::Spreadsheet(_)
+            | FeatureOperation::MaterialRemoval => None,
+        }
+    };
+    ($operation:expr, $field:ident) => {
+        option_field!($operation, $field, [
+            Datum, Extrude, Revolve, Sweep, HelicalSweep, Rib, Primitive, Loft, Fillet, Chamfer,
+            Shell, Draft, Thicken, Offset, Hole, Thread, Emboss, Dome, Decal, Pattern,
+            TemplateInstance, Combine, Split, DeleteBodies, ReverseBodies, Extract, TransformBodies, Flex,
+            MoveFaces, DeleteFaces, ReplaceFaces, Graft, Patch, Knit, Unsew, UnsewFaces, Extend,
+            ImplicitSweep, BoundaryFill, Curve, Form, SheetMetal, Mesh, Place, PlaceSet, Joint,
+            RigidGroup, ComponentPattern, MirrorComponents,
+        ])
+    };
+}
+
+/// The fields that operations of several kinds have.
+impl FeatureOperation {
+    /// The options whose meaning or typed home is not established. `None` for
+    /// a sketch and a spreadsheet, whose own records hold what they state, and
+    /// for a material removal.
+    pub fn native_options_mut(&mut self) -> Option<&mut NativeOptions> {
+        option_field!(self, native_options)
+    }
+
+    /// The options that have no design meaning. `None` where
+    /// [`Self::native_options_mut`] is.
+    pub fn source_settings_mut(&mut self) -> Option<&mut NativeOptions> {
+        option_field!(self, source_settings)
+    }
+
+    /// The form and the `Boolean` of the solid, thin-walled, or sheet body
+    /// that a swept, primitive, or implicit operation builds.
+    #[must_use]
+    pub fn solid_output(&self) -> Option<&SolidOutput> {
+        match built!(self, &) {
+            Built::Solid(output) => Some(output),
+            Built::Joined(_) | Built::Unstated | Built::Absent => None,
+        }
+    }
+
+    /// The output that [`Self::solid_output`] gives, to change it.
+    pub fn solid_output_mut(&mut self) -> Option<&mut SolidOutput> {
+        match built!(self, &mut) {
+            Built::Solid(output) => Some(output),
+            Built::Joined(_) | Built::Unstated | Built::Absent => None,
+        }
+    }
+
+    /// The `Boolean` field of the operation's result.
+    #[must_use]
+    pub fn boolean(&self) -> BooleanField<'_> {
+        match built!(self, &) {
+            Built::Solid(output) => output.boolean.as_ref().into(),
+            Built::Joined(boolean) => boolean.as_ref().into(),
+            Built::Unstated => BooleanField::Unstated,
+            Built::Absent => BooleanField::Absent,
+        }
+    }
+}
+
 /// The `Boolean` field of an operation's result.
-pub(crate) enum BooleanField<'a> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BooleanField<'a> {
     /// The operation's result has no `Boolean`.
     Absent,
     /// The operation leaves its `Boolean` unstated.
@@ -702,34 +891,6 @@ pub(crate) enum BooleanField<'a> {
 impl<'a> From<Option<&'a Boolean>> for BooleanField<'a> {
     fn from(boolean: Option<&'a Boolean>) -> Self {
         boolean.map_or(Self::Unstated, Self::Stated)
-    }
-}
-
-/// The `Boolean` field of `operation`'s result.
-pub(crate) fn boolean_field(operation: &FeatureOperation) -> BooleanField<'_> {
-    match operation {
-        FeatureOperation::Extrude(op) => op.output.boolean.as_ref().into(),
-        FeatureOperation::Revolve(op) => op.output.boolean.as_ref().into(),
-        FeatureOperation::Sweep(op) => op.output.boolean.as_ref().into(),
-        FeatureOperation::HelicalSweep(op) => op.output.boolean.as_ref().into(),
-        FeatureOperation::Primitive(op) => op.output.boolean.as_ref().into(),
-        FeatureOperation::Loft(op) => op.output.boolean.as_ref().into(),
-        FeatureOperation::ImplicitSweep(op) => op.output.boolean.as_ref().into(),
-        FeatureOperation::Rib(op) => op.boolean.as_ref().into(),
-        FeatureOperation::Thicken(op) => op.boolean.as_ref().into(),
-        FeatureOperation::BoundaryFill(op) => op.boolean.as_ref().into(),
-        FeatureOperation::Patch(op) => op.output.boolean.as_ref().into(),
-        FeatureOperation::Knit(op) => op.output.boolean.as_ref().into(),
-        FeatureOperation::Extend(op) => op
-            .output
-            .as_ref()
-            .and_then(|output| output.boolean.as_ref())
-            .into(),
-        FeatureOperation::Offset(op) => match &op.result {
-            OffsetResult::Copy(output) => output.boolean.as_ref().into(),
-            OffsetResult::Move {} => BooleanField::Absent,
-        },
-        _ => BooleanField::Absent,
     }
 }
 
@@ -746,10 +907,43 @@ pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
             EmbossEffect::Scribe => Some(false),
             EmbossEffect::Native(_) => None,
         },
-        _ => match boolean_field(operation) {
+        _ => match operation.boolean() {
             BooleanField::Absent => Some(false),
             BooleanField::Unstated => None,
             BooleanField::Stated(boolean) => Some(matches!(boolean, Boolean::Apply { .. })),
         },
+    }
+}
+
+impl crate::document::Design {
+    /// Every feature definition the design states, with the record that
+    /// states it and the feature it defines: each feature's own, and each
+    /// definition override of a configuration or an arrangement.
+    pub(crate) fn feature_definitions(
+        &self,
+    ) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
+        let overrides = self
+            .configurations
+            .iter()
+            .map(|configuration| (configuration.id.as_str(), &configuration.overrides))
+            .chain(
+                self.arrangements
+                    .iter()
+                    .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
+            );
+        self.features
+            .iter()
+            .map(|feature| {
+                let id = feature.id.as_str();
+                (id, id, &feature.definition)
+            })
+            .chain(overrides.flat_map(|(holder, overrides)| {
+                overrides
+                    .features
+                    .iter()
+                    .filter_map(move |(feature, state)| {
+                        Some((holder, feature.as_str(), state.definition.as_ref()?))
+                    })
+            }))
     }
 }

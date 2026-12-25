@@ -242,11 +242,8 @@ fn projected_document(
         reads.push(ReadParameter {
             id: ParameterId::mint("inventor:design:parameter#kfactor").expect("id"),
             owner: None,
-            source_ordinal: 0,
-            closure_ordinal: 0,
             name: STYLE_FACTOR_NAME.into(),
-            expression: "0.44".into(),
-            dependencies: Vec::new(),
+            formula: crate::test_support::formula("0.44", &[]),
             dimension: PmDcUnitDimension::Dimensionless,
             number: Some(value),
             symbol: None,
@@ -403,11 +400,11 @@ fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
     let parameter_read = ReadParameter {
         id: ParameterId::mint("inventor:design:parameter#thickness").expect("id"),
         owner: None,
-        source_ordinal: 0,
-        closure_ordinal: 0,
         name: "Thickness".into(),
-        expression: "width / 2".into(),
-        dependencies: Vec::new(),
+        formula: crate::design::Formula {
+            text: "width / 2".into(),
+            ..Default::default()
+        },
         dimension: PmDcUnitDimension::Length,
         number: Some(FiniteReal::new(0.75).expect("length")),
         symbol: None,
@@ -442,11 +439,46 @@ fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
     }
 }
 
-#[test]
-fn sheet_metal_binds_projected_length_parameters() {
+/// Adds the document parameter `name` that the record `raw` states.
+fn push_parameter(
+    ir: &mut cadmpeg_ir::CadIr,
+    raw: &crate::design::PmDcParameter,
+    id: cadmpeg_ir::design::ids::ParameterId,
+    name: &str,
+    quantity: cadmpeg_ir::design::units::Quantity,
+    value: Option<cadmpeg_ir::design::parameter::ParameterValue>,
+) {
     use cadmpeg_ir::design::expr::{Expression, ExpressionDialect};
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
-    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    use cadmpeg_ir::design::units::ValueKind;
+
+    ir.design.parameters.push(DesignParameter {
+        id,
+        scope: ir.model.product_definitions[0].id.clone(),
+        owner: None,
+        position: None,
+        name: cadmpeg_core::text::NonBlankString::new(name),
+        kind: Some(ValueKind::Quantity(quantity)),
+        unit: None,
+        definition: ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::Inventor,
+            tokens: Vec::new(),
+            unplaced: Vec::new(),
+        }),
+        value,
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+        native_ref: cadmpeg_ir::native::native_record_id(raw.id()),
+    });
+}
+
+#[test]
+fn sheet_metal_binds_projected_length_parameters() {
+    use cadmpeg_ir::design::units::Quantity;
 
     let mut ir = root_part_ir();
     let (raw, parameter_read) = crate::feature::fillet::tests::parameter(
@@ -454,28 +486,14 @@ fn sheet_metal_binds_projected_length_parameters() {
         ParameterValue::Length(Length::new(0.75).expect("length")),
     );
     let id = parameter_read.id.clone();
-    ir.design.parameters.push(DesignParameter {
-        id: id.clone(),
-        scope: ir.model.product_definitions[0].id.clone(),
-        owner: None,
-        position: None,
-        name: cadmpeg_core::text::NonBlankString::new("Thickness"),
-        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        unit: None,
-        definition: ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::Inventor,
-            tokens: Vec::new(),
-            unplaced: Vec::new(),
-        }),
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: cadmpeg_ir::native::native_record_id(raw.id()),
-    });
+    push_parameter(
+        &mut ir,
+        &raw,
+        id.clone(),
+        "Thickness",
+        Quantity::LENGTH,
+        None,
+    );
     let mut inventory = FeatureInventory::default();
     let mut style = style(20);
     style.identity.segment_token = raw.identity.segment_token.clone();
@@ -577,9 +595,8 @@ fn relief_keeps_enumeration_pair_and_positive_dimensions() {
 
 #[test]
 fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
-    use cadmpeg_ir::design::expr::{Expression, ExpressionDialect};
-    use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
-    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    use cadmpeg_ir::design::units::Quantity;
+
     let mut ir = root_part_ir();
     let (mut raw, mut parameter_read) = crate::feature::fillet::tests::parameter(
         0,
@@ -588,30 +605,16 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
     raw.edit(|payload| payload.name = STYLE_FACTOR_NAME.into());
     parameter_read.name = STYLE_FACTOR_NAME.into();
     let id = parameter_read.id.clone();
-    ir.design.parameters.push(DesignParameter {
-        id: id.clone(),
-        scope: ir.model.product_definitions[0].id.clone(),
-        owner: None,
-        position: None,
-        name: cadmpeg_core::text::NonBlankString::new("KFactor"),
-        kind: Some(ValueKind::Quantity(Quantity::REAL)),
-        unit: None,
-        definition: ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::Inventor,
-            tokens: Vec::new(),
-            unplaced: Vec::new(),
-        }),
-        value: Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+    push_parameter(
+        &mut ir,
+        &raw,
+        id.clone(),
+        "KFactor",
+        Quantity::REAL,
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
             FiniteReal::new(0.42).expect("factor"),
         )),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: cadmpeg_ir::native::native_record_id(raw.id()),
-    });
+    );
     let mut inventory = FeatureInventory::default();
     let mut style = style(20);
     style.identity.segment_token = raw.identity.segment_token.clone();
@@ -676,6 +679,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
             vertex_bends: Vec::new(),
             rule: None,
         },
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));

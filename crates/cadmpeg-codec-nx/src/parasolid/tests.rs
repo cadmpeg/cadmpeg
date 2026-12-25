@@ -2,8 +2,11 @@
 
 #![allow(clippy::default_trait_access)]
 
+use crate::test_support::decode_prt;
 use crate::test_support::test_prt::prt_with_partition;
+use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_parasolid::test_support::transmit::transmit_header_of;
 
 use crate::container;
 use crate::parasolid::{self, StreamKind};
@@ -12,6 +15,7 @@ use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_bytes::zlib_compress_at_level;
 use crate::test_support::test_om::segment_stream_payload;
 use crate::test_support::test_prt::prt_with_named_payloads;
+use crate::test_support::test_prt::prt_with_streams;
 use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_streams::parasolid_entity_records_stream;
 use crate::test_support::test_streams::partition_stream;
@@ -70,7 +74,7 @@ fn chart_layout_requires_a_recognized_counted_transmit_description() {
 #[test]
 fn unresolved_chart_descriptions_preserve_bytes_without_admitting_hvecs() {
     let original =
-        crate::test_support::test_streams::two_support_charted_intersection_curve_stream();
+        cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream();
     let description_end =
         6 + usize::try_from(cadmpeg_core::decode::View::u32_be_at(&original, 2).unwrap()).unwrap();
     for description in [": MESH FILE created by test", ": UNKNOWN created by test"] {
@@ -79,7 +83,7 @@ fn unresolved_chart_descriptions_preserve_bytes_without_admitting_hvecs() {
         stream.extend_from_slice(description.as_bytes());
         stream.extend_from_slice(&original[description_end..]);
         let bytes = prt_with_partition(&stream);
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &bytes,
             |_| {},
             |ctx| {
@@ -164,7 +168,7 @@ fn legacy_short_sections_are_bounded_by_complete_transmit_headers() {
     bytes.extend_from_slice(second_description);
     bytes.extend_from_slice(&[0; 64]);
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -185,7 +189,7 @@ fn legacy_part_with_compressed_sections_yields_its_parasolid_streams() {
     let member = bytes.len();
     bytes.extend_from_slice(&zlib_compress(&partition_stream()));
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -208,7 +212,7 @@ fn legacy_part_view_inside_a_larger_file_scans_its_members_without_failing() {
     let member = bytes.len();
     bytes.extend_from_slice(&zlib_compress(&partition_stream()));
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -285,6 +289,11 @@ fn parasolid_entity_51_definition_uses_extended_xmt_framing() {
 
 #[test]
 fn parasolid_entity_51_reference_count_is_five_plus_flags() {
+    // No two bytes of these references are the tag of a node type, so a lane
+    // read in the wrong form does not end where a record starts.
+    let reference_xmt = |reference: u32| {
+        (u16::try_from(reference).expect("fixture value fits u16") + 0x0503).to_be_bytes()
+    };
     crate::test_support::with_decode_context(|_ctx| {
         for flags in 1..=0x20u32 {
             let mut direct = vec![0, 0x51];
@@ -293,9 +302,7 @@ fn parasolid_entity_51_reference_count_is_five_plus_flags() {
             direct.extend_from_slice(&2u32.to_be_bytes());
             direct.extend_from_slice(&0x21u16.to_be_bytes());
             for reference in 0..flags + 5 {
-                direct.extend_from_slice(
-                    &(u16::try_from(reference).expect("fixture value fits u16") + 3).to_be_bytes(),
-                );
+                direct.extend_from_slice(&reference_xmt(reference));
             }
             direct.extend_from_slice(&[0xaa, 0xbb]);
 
@@ -315,9 +322,7 @@ fn parasolid_entity_51_reference_count_is_five_plus_flags() {
             prefixed.extend_from_slice(&0x21u16.to_be_bytes());
             for reference in 0..flags + 5 {
                 prefixed.push(u8::from(reference % 2 == 0));
-                prefixed.extend_from_slice(
-                    &(u16::try_from(reference).expect("fixture value fits u16") + 3).to_be_bytes(),
-                );
+                prefixed.extend_from_slice(&reference_xmt(reference));
             }
             prefixed.push(0);
             prefixed.extend_from_slice(&[0xaa, 0xbb]);
@@ -509,10 +514,7 @@ fn extraction_uses_ug_part_bounds_and_all_standard_zlib_headers() {
     let mut decoy_stream = partition_stream();
     let schema = b"SCH_TEST_1_9999";
     let decoy = b"SCH_FAKE_1_9999";
-    let pos = decoy_stream
-        .windows(schema.len())
-        .position(|w| w == schema)
-        .unwrap();
+    let pos = find(&decoy_stream, schema).unwrap();
     decoy_stream[pos..pos + schema.len()].copy_from_slice(decoy);
     let decoy = zlib_compress(&decoy_stream);
 
@@ -557,7 +559,7 @@ fn extraction_rejects_zlib_members_with_invalid_integrity_trailers() {
     *indexed.last_mut().expect("indexed zlib integrity trailer") ^= 0x01;
     let indexed = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", indexed)]);
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &indexed,
         |_| {},
         |ctx| {
@@ -570,6 +572,28 @@ fn extraction_rejects_zlib_members_with_invalid_integrity_trailers() {
     );
 }
 
+/// A segment index whose one wrapper holds `wrapped` and follows the `leading`
+/// members, which no index row addresses.
+fn indexed_wrapper_payload(leading: &[&[u8]], wrapped: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    for word in [0_u32, 9, 11, 1, 1, 24] {
+        payload.extend_from_slice(&word.to_le_bytes());
+    }
+    for member in leading {
+        payload.extend_from_slice(member);
+    }
+    let wrapper_offset = payload.len();
+    payload[0..4].copy_from_slice(
+        &u32::try_from(wrapper_offset)
+            .expect("synthetic wrapper offset")
+            .to_le_bytes(),
+    );
+    payload.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    payload.extend_from_slice(&u32::try_from(wrapped.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(wrapped);
+    payload
+}
+
 #[test]
 fn extraction_uses_ordered_segment_wrappers_in_indexed_payloads() {
     let decoy = zlib_compress(
@@ -579,26 +603,49 @@ fn extraction_uses_ordered_segment_wrappers_in_indexed_payloads() {
         ": TRANSMIT FILE (deltas) created by test indexed payload",
         "SCH_REAL_1_9999",
     ));
-    let mut payload = Vec::new();
-    for word in [0_u32, 9, 11, 1, 1, 24] {
-        payload.extend_from_slice(&word.to_le_bytes());
-    }
-    payload.extend_from_slice(&decoy);
-    let wrapper_offset = payload.len();
-    payload[0..4].copy_from_slice(
-        &u32::try_from(wrapper_offset)
-            .expect("synthetic wrapper offset")
-            .to_le_bytes(),
-    );
-    payload.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
-    payload.extend_from_slice(&u32::try_from(real.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&real);
+    let payload = indexed_wrapper_payload(&[&decoy], &real);
 
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
     let streams = extract_streams(&file);
     assert_eq!(streams.len(), 1);
     assert_eq!(streams[0].kind(), StreamKind::Deltas);
     assert_eq!(streams[0].schema_token(), Some(&token("SCH_REAL_1_9999")));
+}
+
+#[test]
+fn a_mesh_file_joins_the_partition_or_plain_stream_directly_before_it() {
+    let partition = b": TRANSMIT FILE (partition) created by test".as_slice();
+    let deltas = b": TRANSMIT FILE (deltas) created by test".as_slice();
+    let plain = b": TRANSMIT FILE created by test".as_slice();
+    let mesh = b": MESH FILE created by test".as_slice();
+    for (order, kept, receiver) in [
+        (vec![partition, mesh], 1, Some(0)),
+        (vec![plain, mesh], 1, Some(0)),
+        (vec![partition, plain, mesh], 2, Some(1)),
+        (vec![partition, mesh, mesh], 2, Some(0)),
+        (vec![partition, deltas, mesh], 3, None),
+        (vec![mesh, partition], 2, None),
+    ] {
+        let members = order
+            .iter()
+            .map(|description| transmit_header_of(description, b"SCH_999_13006", None))
+            .collect::<Vec<_>>();
+        let file = prt_with_streams(&members.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        let streams = extract_streams(&file);
+        let order = order
+            .iter()
+            .map(|description| String::from_utf8_lossy(description))
+            .collect::<Vec<_>>();
+        assert_eq!(streams.len(), kept, "{order:?}");
+        let receivers = streams
+            .iter()
+            .enumerate()
+            .filter(|(_, stream)| stream.mesh_file.is_some())
+            .map(|(at, _)| at)
+            .collect::<Vec<_>>();
+        assert_eq!(receivers, Vec::from_iter(receiver), "{order:?}");
+        assert!(streams.iter().all(|stream| !stream.inflated.is_empty()));
+    }
 }
 
 fn indexed_member_payload(header: &[u8], member: &[u8]) -> Vec<u8> {
@@ -742,7 +789,7 @@ fn duplicate_indexed_starts_require_one_compressed_extent_in_either_order() {
             }
             payload.push(0);
             let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-            crate::test_support::with_decode_context_over(
+            cadmpeg_core::decode::test_support::with_decode_context_over(
                 &file,
                 |_| {},
                 |ctx| {
@@ -769,21 +816,14 @@ fn duplicate_indexed_starts_require_one_compressed_extent_in_either_order() {
 
 #[test]
 fn overlapping_indexed_members_are_rejected_in_either_order() {
-    use std::io::Write;
-
     let inner = zlib_compress(&primary_point_stream());
     let mut inner_header = 0x8000_0000_u32.to_le_bytes().to_vec();
     inner_header.extend_from_slice(&u32::try_from(inner.len()).unwrap().to_le_bytes());
     let mut literal = primary_point_stream();
     literal.extend_from_slice(&inner_header);
     literal.extend_from_slice(&inner);
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::none());
-    encoder.write_all(&literal).unwrap();
-    let outer = encoder.finish().unwrap();
-    let inner_at = outer
-        .windows(inner_header.len())
-        .position(|bytes| bytes == inner_header)
-        .unwrap();
+    let outer = zlib_compress_at_level(&literal, 0);
+    let inner_at = find(&outer, &inner_header).unwrap();
     assert_eq!(
         &outer[inner_at + inner_header.len()..][..inner.len()],
         inner
@@ -800,7 +840,7 @@ fn overlapping_indexed_members_are_rejected_in_either_order() {
             payload[word * 4..word * 4 + 4].copy_from_slice(&offset.to_le_bytes());
         }
         let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &file,
             |_| {},
             |ctx| {
@@ -822,8 +862,6 @@ fn overlapping_indexed_members_are_rejected_in_either_order() {
 
 #[test]
 fn supplemental_members_cannot_enclose_an_indexed_member() {
-    use std::io::Write;
-
     let inner_bytes = primary_point_stream();
     let inner = zlib_compress(&inner_bytes);
     let mut inner_header = 0x8000_0000_u32.to_le_bytes().to_vec();
@@ -831,13 +869,8 @@ fn supplemental_members_cannot_enclose_an_indexed_member() {
     let mut outer_bytes = primary_point_stream();
     outer_bytes.extend_from_slice(&inner_header);
     outer_bytes.extend_from_slice(&inner);
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::none());
-    encoder.write_all(&outer_bytes).unwrap();
-    let outer = encoder.finish().unwrap();
-    let inner_wrapper = outer
-        .windows(inner_header.len())
-        .position(|bytes| bytes == inner_header)
-        .unwrap();
+    let outer = zlib_compress_at_level(&outer_bytes, 0);
+    let inner_wrapper = find(&outer, &inner_header).unwrap();
     let mut payload = [0; 24].to_vec();
     for (at, word) in [
         (0, u32::try_from(24 + inner_wrapper).unwrap()),
@@ -855,25 +888,30 @@ fn supplemental_members_cannot_enclose_an_indexed_member() {
     assert_eq!(streams[0].consumed, u64::try_from(inner.len()).unwrap());
 }
 
+/// A part whose one indexed member sits behind a `0xc000_0000` wrapper header.
+fn c0_wrapper_prt(fixed_len: usize, code: u32, version: u16, member: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(member.len()).unwrap();
+    let mut header = [0].repeat(fixed_len);
+    header[..4].copy_from_slice(&0xc000_0000_u32.to_le_bytes());
+    header[4..8].copy_from_slice(&length.to_le_bytes());
+    header[8..12].copy_from_slice(&code.to_le_bytes());
+    header[12..14].copy_from_slice(&version.to_le_bytes());
+    if fixed_len == 45 {
+        header[14..18].copy_from_slice(&length.to_le_bytes());
+    }
+    header.extend_from_slice(&[0; 4]);
+    prt_with_named_payloads(&[(
+        "/Root/UG_PART/UG_PART",
+        indexed_member_payload(&header, member),
+    )])
+}
+
 #[test]
 fn unresolved_index_targets_do_not_address_nearby_structural_members() {
     let expanded = primary_point_stream();
     let member = zlib_compress(&expanded);
-    let length = u32::try_from(member.len()).unwrap();
     for (fixed_len, code, version) in [(33, 37_u32, 4_u16), (45, 45, 5)] {
-        let mut header = [0].repeat(fixed_len);
-        header[..4].copy_from_slice(&0xc000_0000_u32.to_le_bytes());
-        header[4..8].copy_from_slice(&length.to_le_bytes());
-        header[8..12].copy_from_slice(&code.to_le_bytes());
-        header[12..14].copy_from_slice(&version.to_le_bytes());
-        if fixed_len == 45 {
-            header[14..18].copy_from_slice(&length.to_le_bytes());
-        }
-        header.extend_from_slice(&[0; 4]);
-        let file = prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            indexed_member_payload(&header, &member),
-        )]);
+        let file = c0_wrapper_prt(fixed_len, code, version, &member);
         let container =
             crate::test_support::with_decode_context(|_ctx| container::scan_bytes(file.clone()))
                 .unwrap();
@@ -911,7 +949,7 @@ fn indexed_member_length_must_equal_the_checksum_validated_extent() {
             let mut payload = indexed_member_payload(&header, &member);
             payload.push(0);
             let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-            crate::test_support::with_decode_context_over(
+            cadmpeg_core::decode::test_support::with_decode_context_over(
                 &file,
                 |_| {},
                 |ctx| {
@@ -983,21 +1021,7 @@ fn extraction_falls_back_to_unindexed_primary_geometry_when_index_has_no_parasol
     );
     let real = zlib_compress(&primary_point_stream());
     let indexed_preview = zlib_compress(b"preview payload");
-    let mut payload = Vec::new();
-    for word in [0_u32, 9, 11, 1, 1, 24] {
-        payload.extend_from_slice(&word.to_le_bytes());
-    }
-    payload.extend_from_slice(&decoy);
-    payload.extend_from_slice(&real);
-    let wrapper_offset = payload.len();
-    payload[0..4].copy_from_slice(
-        &u32::try_from(wrapper_offset)
-            .expect("synthetic wrapper offset")
-            .to_le_bytes(),
-    );
-    payload.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
-    payload.extend_from_slice(&u32::try_from(indexed_preview.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&indexed_preview);
+    let payload = indexed_wrapper_payload(&[&decoy, &real], &indexed_preview);
 
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
     let streams = extract_streams(&file);
@@ -1018,16 +1042,10 @@ fn unindexed_primary_candidates_require_schema_owned_records() {
         let bytes = primary_point_stream();
         assert!(super::structural_stream_candidate(StreamKind::Partition, &bytes).unwrap());
         let mut unknown = bytes.clone();
-        let version = unknown
-            .windows(5)
-            .position(|window| window == b"13006")
-            .unwrap();
+        let version = find(&unknown, b"13006").unwrap();
         unknown[version..version + 5].copy_from_slice(b"99999");
         assert!(!super::structural_stream_candidate(StreamKind::Partition, &unknown).unwrap());
-        let point = bytes
-            .windows(2)
-            .position(|window| window == [0, 29])
-            .unwrap();
+        let point = find(&bytes, &[0, 29]).unwrap();
         assert!(
             !super::structural_stream_candidate(StreamKind::Partition, &bytes[..point + 39])
                 .unwrap()
@@ -1105,21 +1123,8 @@ fn structural_entity_references_do_not_own_value_records() {
 #[test]
 fn unresolved_index_targets_do_not_probe_for_nonstructural_members() {
     let member = zlib_compress(b"PS\0\0 (partition) SCH_DECOY text without owned records");
-    let length = u32::try_from(member.len()).unwrap();
     for (fixed_len, code, version) in [(33, 37_u32, 4_u16), (45, 45, 5)] {
-        let mut header = [0].repeat(fixed_len);
-        header[..4].copy_from_slice(&0xc000_0000_u32.to_le_bytes());
-        header[4..8].copy_from_slice(&length.to_le_bytes());
-        header[8..12].copy_from_slice(&code.to_le_bytes());
-        header[12..14].copy_from_slice(&version.to_le_bytes());
-        if fixed_len == 45 {
-            header[14..18].copy_from_slice(&length.to_le_bytes());
-        }
-        header.extend_from_slice(&[0; 4]);
-        let file = prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            indexed_member_payload(&header, &member),
-        )]);
+        let file = c0_wrapper_prt(fixed_len, code, version, &member);
         let container =
             crate::test_support::with_decode_context(|_ctx| container::scan_bytes(file.clone()))
                 .unwrap();
@@ -1151,8 +1156,6 @@ fn attribute_owner_grouping_retains_trailing_references() {
 
 #[test]
 fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
     // Every sixteenth byte starts a type-79 identifier whose name runs to the
     // stream end, so the candidates declare about 2^31 name bytes.
     let header = b"PS\0\0 (partition) SCH_TEST_1_9999";
@@ -1185,9 +1188,7 @@ fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
     assert_eq!(definitions[0].name.as_str(), "CLASS");
 
     let file = crate::test_support::test_prt::prt_with_partition(&stream);
-    let result = crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
     assert!(!result
         .report()
         .losses
@@ -1221,7 +1222,7 @@ fn legacy_text_wrapped_sections_inflate_their_zlib_members() {
     bytes.extend(text_header(b" not a terminator line\n"));
     bytes.extend_from_slice(&member);
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -1245,7 +1246,7 @@ fn legacy_text_wrapped_sections_inflate_their_zlib_members() {
 }
 
 fn extract_legacy(bytes: &[u8]) -> Vec<super::Stream> {
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         bytes,
         |_| {},
         |ctx| {
@@ -1323,49 +1324,45 @@ fn an_unestablished_schema_base_maps_to_its_named_loss() {
     assert!(note.message.contains("14000"), "{}", note.message);
 }
 
+/// The loss note of `fact` carries `code`, and its message starts with
+/// `message_start`.
+#[track_caller]
+fn assert_xt_loss_maps(
+    fact: &cadmpeg_parasolid::xt::issue::XtLoss,
+    code: crate::loss::NxLossCode,
+    message_start: &str,
+) {
+    let note = crate::loss::xt_loss(fact);
+    assert_eq!(note.code.local_code(), code.code(), "{note:?}");
+    assert!(note.message.starts_with(message_start), "{}", note.message);
+}
+
 #[test]
 fn an_unverified_cache_tolerance_maps_to_its_named_loss() {
-    let note = crate::loss::xt_loss(
+    assert_xt_loss_maps(
         &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionCacheToleranceUnverified { count: 3 },
+        crate::loss::NxLossCode::IntersectionCacheToleranceUnverified,
+        "3 ",
     );
-    assert_eq!(
-        note.code.local_code(),
-        crate::loss::NxLossCode::IntersectionCacheToleranceUnverified.code(),
-        "{note:?}"
-    );
-    assert!(note.message.starts_with("3 "), "{}", note.message);
 }
 
 #[test]
 fn an_off_edge_blend_boundary_maps_to_its_named_loss() {
-    let note = crate::loss::xt_loss(
+    assert_xt_loss_maps(
         &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionOffEdgeBoundaryAssumed { count: 3 },
+        crate::loss::NxLossCode::IntersectionOffEdgeBoundaryAssumed,
+        "3 ",
     );
-    assert_eq!(
-        note.code.local_code(),
-        crate::loss::NxLossCode::IntersectionOffEdgeBoundaryAssumed.code(),
-        "{note:?}"
-    );
-    assert!(note.message.starts_with("3 "), "{}", note.message);
 }
 
 #[test]
 fn an_absent_intersection_limit_maps_to_its_named_loss() {
-    let note = crate::loss::xt_loss(
+    assert_xt_loss_maps(
         &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionLimitAbsent {
             stream: 1,
             offset: 40,
         },
-    );
-    assert_eq!(
-        note.code.local_code(),
-        crate::loss::NxLossCode::IntersectionLimitAbsentAssumed.code(),
-        "{note:?}"
-    );
-    assert!(
-        note.message
-            .starts_with("parasolid#1 intersection at byte 40 "),
-        "{}",
-        note.message
+        crate::loss::NxLossCode::IntersectionLimitAbsentAssumed,
+        "parasolid#1 intersection at stream byte 40 ",
     );
 }

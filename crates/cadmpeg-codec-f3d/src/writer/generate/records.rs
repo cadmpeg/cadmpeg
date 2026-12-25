@@ -14,6 +14,7 @@ use cadmpeg_ir::ids::CoedgeId;
 
 use super::{
     index::NativeGenerationIndex,
+    metastream::{GeneratedMetaStream, SegmentHeader},
     native_bytes::{native_f64, native_i64, native_ref},
     native_geometry::native_nurbs_curve,
     presentation::GeneratedDesignRegistry,
@@ -418,9 +419,10 @@ pub(super) fn encode_design_bulkstream(
             point.companion(),
         )?;
     }
+    let curve_base_version = registry.sketch_curve_base_version().unwrap_or(9);
     for curve in &native.sketch_curve_identities {
         primary_records.push(primary_record(curve.record_index, out.len())?);
-        encode_sketch_curve_identity(&mut out, curve)?;
+        encode_sketch_curve_identity(&mut out, curve, curve_base_version)?;
     }
     for text in &native.sketch_texts {
         primary_records.push(primary_record(text.record_index, out.len())?);
@@ -644,6 +646,7 @@ fn encode_sketch_point_companion(
 fn encode_sketch_curve_identity(
     out: &mut Vec<u8>,
     curve: &crate::records::sketch_geometry::SketchCurveIdentity,
+    base_version: u32,
 ) -> Result<(), CodecError> {
     let owner_reference = curve.owner_reference.ok_or_else(|| {
         CodecError::malformed(format_args!(
@@ -755,18 +758,54 @@ fn encode_sketch_curve_identity(
             )));
         }
     }
-    write_reference(&mut record, owner_reference);
     if let Some(construction) = curve.construction.filter(|_| {
         matches!(
             curve.geometry,
             Some(SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. })
         )
     }) {
-        record.extend_from_slice(&[0; 9]);
-        record.extend_from_slice(&u32::from(construction).to_le_bytes());
-        record.push(1);
-        write_reference(&mut record, owner_reference);
+        use crate::layout::{
+            sketch_curve_members_end as members_end, sketch_curve_members_v7 as members_v7,
+            sketch_curve_members_v8 as members_v8, sketch_curve_members_v9 as members_v9,
+        };
+        let slot_count = match curve.geometry {
+            Some(SketchCurveGeometry::Line { .. }) => 2,
+            Some(SketchCurveGeometry::Arc { .. }) => 3,
+            _ => 0,
+        };
+        record.extend(std::iter::repeat_n(0u8, slot_count));
+        match base_version {
+            7 => {
+                let mut head = [0u8; members_v7::LEN];
+                head[members_v7::CONSTRUCTION] = u8::from(construction);
+                head[members_v7::FLAG_I] = 1;
+                record.extend_from_slice(&head);
+            }
+            8 => {
+                let mut head = [0u8; members_v8::LEN];
+                head[members_v8::CONSTRUCTION..members_v8::CONSTRUCTION + 4]
+                    .copy_from_slice(&u32::from(construction).to_le_bytes());
+                head[members_v8::FLAG_I] = 1;
+                record.extend_from_slice(&head);
+            }
+            _ => {
+                let mut head = [0u8; members_v9::LEN];
+                head[members_v9::CONSTRUCTION..members_v9::CONSTRUCTION + 4]
+                    .copy_from_slice(&u32::from(construction).to_le_bytes());
+                head[members_v9::FLAG_I] = 1;
+                record.extend_from_slice(&head);
+            }
+        }
+        record.extend_from_slice(&0u32.to_le_bytes());
+        let mut end = [0u8; members_end::LEN];
+        end[members_end::PROJECTED_MARKER] = 1;
+        end[members_end::SCALE_A..members_end::SCALE_A + 4]
+            .copy_from_slice(&members_end::SCALE_A_VALUE.to_le_bytes());
+        end[members_end::SCALE_B..members_end::SCALE_B + 4]
+            .copy_from_slice(&members_end::SCALE_B_VALUE.to_le_bytes());
+        record.extend_from_slice(&end);
     }
+    write_reference(&mut record, owner_reference);
     out.extend_from_slice(&record);
     Ok(())
 }
@@ -1074,100 +1113,33 @@ pub(super) fn encode_design_metastream(
     let written = bulk
         .map(EncodedDesignBulkStream::written)
         .unwrap_or_default();
-    let primary_records = bulk.map_or(&[][..], |bulk| bulk.primary_records.as_slice());
-
-    // A generated segment writes the modern header shape, the type table, and
-    // the primary offsets captured while writing its sibling BulkStream.
-    let mut out = Vec::new();
-    native_lp_ascii(&mut out, "Design")?;
-    out.extend_from_slice(&0u32.to_le_bytes());
-    native_lp_utf16(&mut out, GENERATED_ASSET_GUID)?;
-    out.extend_from_slice(&1234u32.to_le_bytes());
-    out.extend_from_slice(&[0; 12]);
-    native_lp_ascii(&mut out, "FusionDesignSegmentType")?;
-    native_lp_ascii(&mut out, "Fusion")?;
-    out.extend_from_slice(&1u32.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    let type_count = u32::try_from(registry.types.len()).map_err(|_| {
-        CodecError::NotImplemented("Design MetaStream registers more than u32::MAX types".into())
-    })?;
-    out.extend_from_slice(&type_count.to_le_bytes());
-    let mut next_entity_id = 1u64;
-    for design_type in &registry.types {
-        native_lp_ascii(&mut out, design_type.type_guid.as_str())?;
-        match &design_type.base_type_guid {
-            Some(base) => {
-                native_lp_ascii(&mut out, base.as_str())?;
-            }
-            None => out.extend_from_slice(&0u32.to_le_bytes()),
-        }
-        out.extend_from_slice(&design_type.version.to_le_bytes());
-        if crate::bytes::is_guid_relaxed(&design_type.module) {
-            return Err(CodecError::NotImplemented(format!(
-                "Design type module name is GUID-shaped: {}",
-                design_type.module
-            )));
-        }
-        native_lp_ascii(&mut out, &design_type.module)?;
-        let entity_ids = design_type
-            .entity_ids
-            .iter()
-            .filter(|entity_id| written.contains(entity_id))
-            .collect::<Vec<_>>();
-        let count = u32::try_from(entity_ids.len()).map_err(|_| {
-            CodecError::NotImplemented("Design type owns more than u32::MAX entities".into())
-        })?;
-        out.extend_from_slice(&count.to_le_bytes());
-        for entity_id in entity_ids {
-            out.extend_from_slice(&entity_id.to_le_bytes());
-            let next = entity_id.checked_add(1).ok_or_else(|| {
-                CodecError::Malformed("generated Design next entity id overflows".into())
-            })?;
-            if next > next_entity_id {
-                next_entity_id = next;
-            }
-        }
-    }
-    // Named-entity list, primary record index, and secondary index.
-    out.extend_from_slice(&0u32.to_le_bytes());
-    let record_count = u32::try_from(primary_records.len()).map_err(|_| {
-        CodecError::NotImplemented("Design primary index exceeds u32::MAX records".into())
-    })?;
-    out.extend_from_slice(&record_count.to_le_bytes());
-    let registered_entities = registry
+    let types = registry
         .types
         .iter()
-        .flat_map(|design_type| design_type.entity_ids.iter().copied())
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut indexed_entities = std::collections::BTreeSet::new();
-    let mut previous_offset = None;
-    for record in primary_records {
-        if !registered_entities.contains(&record.entity_id) {
-            return Err(CodecError::malformed(format_args!(
-                "generated Design primary entity {} has no type registration",
-                record.entity_id
-            )));
-        }
-        if !indexed_entities.insert(record.entity_id) {
-            return Err(CodecError::malformed(format_args!(
-                "generated Design primary entity {} is indexed more than once",
-                record.entity_id
-            )));
-        }
-        if previous_offset.is_some_and(|previous| previous >= record.bulk_offset) {
-            return Err(CodecError::Malformed(
-                "generated Design primary offsets are not strictly increasing".into(),
-            ));
-        }
-        previous_offset = Some(record.bulk_offset);
-        out.extend_from_slice(&record.entity_id.to_le_bytes());
-        out.extend_from_slice(&record.bulk_offset.to_le_bytes());
+        .map(|row| row.listing(&written))
+        .collect::<Vec<_>>();
+    let highest = types.iter().flat_map(|row| &row.entity_ids).max();
+    let next_entity = highest.map_or(Ok(1), |id| {
+        id.checked_add(1).ok_or_else(|| {
+            CodecError::Malformed("generated Design next entity id overflows".into())
+        })
+    })?;
+    GeneratedMetaStream {
+        header: SegmentHeader {
+            name: "Design",
+            id: 0,
+            generation: [0; 3],
+            type_name: "FusionDesignSegmentType",
+            type_code: 1,
+        },
+        types: &types,
+        named: &[],
+        primary: bulk.map_or(&[], |bulk| &bulk.primary_records),
+        secondary: &[],
+        next_entity,
     }
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&next_entity_id.to_le_bytes());
-    // Trailing flag and empty property block.
-    out.extend_from_slice(&[0; 8]);
-    Ok(Some(out))
+    .encode()
+    .map(Some)
 }
 
 fn encode_browser_nodes(
@@ -1192,11 +1164,7 @@ fn encode_browser_nodes(
     Ok(())
 }
 
-/// Asset GUID written into a generated Design `MetaStream`, which has no source
-/// asset to name.
-const GENERATED_ASSET_GUID: &str = "00000000-0000-0000-0000-000000000000";
-
-fn native_lp_ascii(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
+pub(super) fn native_lp_ascii(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
     if !value.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(CodecError::NotImplemented(
             "Design MetaStream strings must contain printable ASCII".into(),
@@ -1210,7 +1178,7 @@ fn native_lp_ascii(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
     Ok(())
 }
 
-fn native_lp_utf16(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
+pub(super) fn native_lp_utf16(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
     let units = value.encode_utf16().collect::<Vec<_>>();
     let length = u32::try_from(units.len())
         .map_err(|_| CodecError::NotImplemented("Design UTF-16 string exceeds u32::MAX".into()))?;

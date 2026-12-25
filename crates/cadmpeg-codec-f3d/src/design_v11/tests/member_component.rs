@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use cadmpeg_ir::report::loss::LossNote;
 
 #[test]
 fn a_member_design_without_a_scope_is_held_by_the_nearest_member_that_places_it() {
@@ -113,24 +114,12 @@ fn a_file_stored_member_without_a_scope_is_spanned_by_no_scope() {
     assert_eq!(spans.len(), 1);
 }
 
-#[test]
-fn a_group_scope_excludes_unreachable_member_bodies() {
-    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
-    let member = "f3d:xref:product-definition#member.f3d";
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.product_definitions = vec![
-        definition(member, Storage::Embedded, &[]),
-        definition(
-            "f3d:member.f3d@model:component#part",
-            Storage::Embedded,
-            &["f3d:member.f3d@brep:entity#1"],
-        ),
-    ];
-    let feature = Feature {
-        id: FeatureId::mint("f3d:member.f3d@model:feature#sketch").unwrap(),
+fn sketch_feature(id: &str) -> cadmpeg_ir::design::feature::Feature {
+    cadmpeg_ir::design::feature::Feature {
+        id: FeatureId::mint(id).unwrap(),
         name: None,
         suppressed: None,
-        definition: FeatureDefinition {
+        definition: cadmpeg_ir::design::feature::FeatureDefinition {
             operation: FeatureOperation::unresolved(OperationFamily::Sketch),
             assembly: None,
             refine: None,
@@ -141,34 +130,69 @@ fn a_group_scope_excludes_unreachable_member_bodies() {
         driven_by: None,
         native_ref: None,
         unstated: None,
-    };
+    }
+}
+
+/// The scope `definition` of the stream prefix `prefix`, which holds
+/// `features` as sketch features.
+fn held_scopes(
+    prefix: &str,
+    definition: ProductDefinitionId,
+    features: Vec<cadmpeg_ir::design::feature::Feature>,
+) -> BTreeMap<String, (ProductDefinitionId, super::super::timeline::Projected)> {
     let mut projected = super::super::timeline::Projected::default();
     crate::test_support::with_decode_context(|ctx| {
         super::super::sketch::hold(
             ctx,
-            "member.f3d@",
-            vec![feature],
+            prefix,
+            features,
             &[],
-            &HashMap::default(),
+            (&HashMap::default(), &HashMap::default()),
             &mut projected,
             &mut Vec::new(),
         )
     })
     .unwrap();
-    let scopes = BTreeMap::from([(
-        "member.f3d@".to_owned(),
-        (ProductDefinitionId::mint(member).unwrap(), projected),
-    )]);
+    BTreeMap::from([(prefix.to_owned(), (definition, projected))])
+}
+
+/// The validator spans of `scopes` over the product definitions of `ir`,
+/// restricted to the groups that place their bodies, and the losses.
+fn restricted_spans(
+    ir: &cadmpeg_ir::CadIr,
+    scopes: &BTreeMap<String, (ProductDefinitionId, super::super::timeline::Projected)>,
+) -> (BTreeMap<String, super::super::Span>, Vec<LossNote>) {
+    let mut spans = validator_spans(&ir.model.product_definitions, scopes, &[]);
     let mut losses = Vec::new();
-    let mut spans = validator_spans(&ir.model.product_definitions, &scopes, &[]);
     super::super::restrict_group_spans(
-        &ir,
+        ir,
         &super::super::Placers::new(&ir.model.product_definitions),
         &HashMap::new(),
-        &scopes,
+        scopes,
         &mut spans,
         &mut losses,
     );
+    (spans, losses)
+}
+
+#[test]
+fn a_group_scope_excludes_unreachable_member_bodies() {
+    let member = "f3d:xref:product-definition#member.f3d";
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.product_definitions = vec![
+        definition(member, Storage::Embedded, &[]),
+        definition(
+            "f3d:member.f3d@model:component#part",
+            Storage::Embedded,
+            &["f3d:member.f3d@brep:entity#1"],
+        ),
+    ];
+    let scopes = held_scopes(
+        "member.f3d@",
+        ProductDefinitionId::mint(member).unwrap(),
+        vec![sketch_feature("f3d:member.f3d@model:feature#sketch")],
+    );
+    let (spans, losses) = restricted_spans(&ir, &scopes);
     assert_eq!(scopes.len(), 1);
     assert!(spans["member.f3d@"].bodies.is_empty());
     assert_eq!(losses.len(), 1);
@@ -188,30 +212,8 @@ fn a_group_scope_with_its_own_bodies_is_retained() {
         Storage::Embedded,
         &["f3d:brep:entity#1"],
     )];
-    let mut projected = super::super::timeline::Projected::default();
-    crate::test_support::with_decode_context(|ctx| {
-        super::super::sketch::hold(
-            ctx,
-            "",
-            Vec::new(),
-            &[],
-            &HashMap::default(),
-            &mut projected,
-            &mut Vec::new(),
-        )
-    })
-    .unwrap();
-    let scopes = BTreeMap::from([(String::new(), (root, projected))]);
-    let mut losses = Vec::new();
-    let mut spans = validator_spans(&ir.model.product_definitions, &scopes, &[]);
-    super::super::restrict_group_spans(
-        &ir,
-        &super::super::Placers::new(&ir.model.product_definitions),
-        &HashMap::new(),
-        &scopes,
-        &mut spans,
-        &mut losses,
-    );
+    let scopes = held_scopes("", root, Vec::new());
+    let (spans, losses) = restricted_spans(&ir, &scopes);
     assert_eq!(scopes.len(), 1);
     assert!(losses.is_empty());
     assert!(spans[""]
@@ -221,7 +223,6 @@ fn a_group_scope_with_its_own_bodies_is_retained() {
 
 #[test]
 fn a_root_group_excludes_unplaced_member_bodies() {
-    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
     let mut ir = cadmpeg_ir::CadIr::empty();
     let root = crate::tree::file_root_id();
     ir.model.product_definitions = vec![
@@ -232,46 +233,8 @@ fn a_root_group_excludes_unplaced_member_bodies() {
             &["f3d:member.f3d@brep:entity#1"],
         ),
     ];
-    let feature = Feature {
-        id: FeatureId::mint("f3d:model:feature#sketch").unwrap(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Sketch),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-        unstated: None,
-    };
-    let mut projected = super::super::timeline::Projected::default();
-    crate::test_support::with_decode_context(|ctx| {
-        super::super::sketch::hold(
-            ctx,
-            "",
-            vec![feature],
-            &[],
-            &HashMap::default(),
-            &mut projected,
-            &mut Vec::new(),
-        )
-    })
-    .unwrap();
-    let scopes = BTreeMap::from([(String::new(), (root, projected))]);
-    let mut spans = validator_spans(&ir.model.product_definitions, &scopes, &[]);
-    let mut losses = Vec::new();
-    super::super::restrict_group_spans(
-        &ir,
-        &super::super::Placers::new(&ir.model.product_definitions),
-        &HashMap::new(),
-        &scopes,
-        &mut spans,
-        &mut losses,
-    );
+    let scopes = held_scopes("", root, vec![sketch_feature("f3d:model:feature#sketch")]);
+    let (spans, losses) = restricted_spans(&ir, &scopes);
     assert!(spans[""].bodies.is_empty());
     assert_eq!(losses.len(), 1);
     assert_eq!(
@@ -293,7 +256,7 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
         let stream = "f3d:outer.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
         let mut scope = scope(stream, DesignFeatureKind::Extrude, 10);
         scope.product_owner = Some(owner);
-        crate::design_v11::owning_definition(&definitions, &scope)
+        crate::design_v11::owning_definition(&definitions, &[], &scope)
     };
     let component = |id: &str| {
         crate::records::feature::owner::DesignScopeOwner::Component(
@@ -310,6 +273,80 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
         owner(crate::records::feature::owner::DesignScopeOwner::Document),
         id(member)
     );
+}
+
+/// The document owns the features of the root component without a definition in a
+/// stream that binds a naming space, and they name the root definition where the
+/// scope spans another one. The document of a stream that binds none gives its
+/// features no component, and neither does a scope without an owner.
+#[test]
+fn a_feature_of_the_document_names_the_root_definition() {
+    let root = crate::tree::file_root_id();
+    let part = "f3d:model:component#part";
+    let space = |record: u64| crate::records::recipes::DesignComponentNamingSpace {
+        id: format!("{STREAM}:component-naming-space#{record}"),
+        byte_offset: 0,
+        component_record_index: record,
+        context_uuid: format!("11111111-1111-1111-1111-{record:012}")
+            .try_into()
+            .unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+        body_context: None,
+    };
+    let document = Some(crate::records::feature::owner::DesignScopeOwner::Document);
+    for (spaces, product_owner, expected) in [
+        (vec![space(3)], document.clone(), Some(root.clone())),
+        (vec![space(3)], None, None),
+        (
+            vec![space(3), space(7)],
+            document.clone(),
+            Some(root.clone()),
+        ),
+        (Vec::new(), document, None),
+    ] {
+        let mut file = file_definition(root.as_str());
+        let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#part").unwrap();
+        file.occurrences.push(occurrence.clone());
+        let (mut ir, _, mut owners) = component_document(
+            root.as_str(),
+            vec![file, definition(part, Storage::Embedded, &[])],
+            &[("10", root.as_str())],
+        );
+        ir.model
+            .occurrences
+            .push(cadmpeg_ir::products::Occurrence::new(
+                occurrence,
+                ProductDefinitionId::mint(part).unwrap(),
+                None,
+            ));
+        let mut stated = scope(STREAM, DesignFeatureKind::Extrude, 10);
+        stated.product_owner = product_owner;
+        let owner =
+            crate::design_v11::owning_definition(&ir.model.product_definitions, &spaces, &stated);
+        assert_eq!(owner, expected);
+        let id = ir.design.features[0].id.clone();
+        owners.clear();
+        owners.extend(owner.map(|owner| (id, owner)));
+        let projected = crate::design_v11::timeline::Projected {
+            features: std::mem::take(&mut ir.design.features),
+            containers: std::mem::take(&mut ir.design.containers),
+            ..Default::default()
+        };
+        ir.design.scopes.clear();
+        let mut scopes = BTreeMap::from([(String::new(), (root.clone(), projected))]);
+        let mut losses = Vec::new();
+        crate::design_v11::settle_projected_components(
+            &mut ir,
+            &mut scopes,
+            &owners,
+            &BTreeSet::new(),
+            &mut losses,
+        );
+        assert_eq!(scopes[""].1.features[0].component, expected);
+        assert!(losses.is_empty());
+    }
 }
 
 #[test]

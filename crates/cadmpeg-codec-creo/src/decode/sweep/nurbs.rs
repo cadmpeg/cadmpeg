@@ -20,41 +20,7 @@ const EPS_TABULATED_ENDPOINT_ROUNDING: f64 = 1e-4;
 const EPS_TABULATED_FRAME_EXACT: f64 = 1.0e-9;
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-12;
 const EPS_FILLET_ANGULAR_SWEEP: f64 = 1.0e-9;
-const EPS_FILLET_QUADRANT_PAD: f64 = 1.0e-6;
 const EPS_FILLET_ARC_WEIGHT: f64 = 1.0e-6;
-
-/// Dense matrix entries one interpolation spline curve or surface may build.
-/// Interpolating `n` samples solves an `(n + 2) x (n + 2)` system whose
-/// entries each evaluate a basis function, and the elimination is cubic in
-/// `n`, so the work is bounded before any matrix is built.
-// resource-cap: MAX_INTERPOLATION_MATRIX_ENTRIES = 4
-const MAX_INTERPOLATION_MATRIX_ENTRIES: usize = 1 << 20;
-
-/// Entries of `solves` dense systems that each interpolate `sample_count`
-/// samples, or `None` when the count does not fit in `usize`.
-fn interpolation_matrix_entries(sample_count: usize, solves: usize) -> Option<usize> {
-    let control_count = sample_count.checked_add(2)?;
-    control_count
-        .checked_mul(control_count)?
-        .checked_mul(solves)
-}
-
-fn interpolation_matrix_cap_reason(entries: Option<usize>) -> impl std::fmt::Display {
-    struct Reason(Option<usize>);
-    impl std::fmt::Display for Reason {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            match self.0 {
-                Some(entries) => write!(f, "interpolation needs {entries} dense matrix entries")?,
-                None => f.write_str("interpolation needs more dense matrix entries than fit")?,
-            }
-            write!(
-                f,
-                ", above MAX_INTERPOLATION_MATRIX_ENTRIES ({MAX_INTERPOLATION_MATRIX_ENTRIES})"
-            )
-        }
-    }
-    Reason(entries)
-}
 
 /// Names one saved-section spline entity by its stored entity identifier and
 /// the byte offset of its entity label. A saved section states the entity
@@ -118,207 +84,105 @@ pub(in super::super) fn extruded_geometry_surface(
     }
 }
 
-pub(in super::super) fn bspline_basis(
-    ctx: &DecodeContext<'_>,
-    index: usize,
-    degree: usize,
-    parameter: f64,
-    knots: &[f64],
-    count: usize,
-) -> Result<Option<f64>, CodecError> {
-    let _depth = ctx.enter_nested("creo interpolation basis depth")?;
-    let Some(end) = index.checked_add(degree).and_then(|end| end.checked_add(1)) else {
-        return Ok(None);
-    };
-    let Some(window) = knots.get(index..=end) else {
-        return Ok(None);
-    };
-    let (Some(&first), Some(&second), Some(&last), Some(&last_knot)) =
-        (window.first(), window.get(1), window.last(), knots.last())
-    else {
-        return Ok(None);
-    };
-    if parameter == last_knot {
-        return Ok(Some(f64::from(index.checked_add(1) == Some(count))));
-    }
-    if degree == 0 {
-        return Ok(Some(f64::from(first <= parameter && parameter < second)));
-    }
-    let left_denominator = window[degree] - first;
-    let right_denominator = last - second;
-    let left = if left_denominator > 0.0 {
-        let Some(basis) = bspline_basis(ctx, index, degree - 1, parameter, knots, count)? else {
-            return Ok(None);
-        };
-        (parameter - first) / left_denominator * basis
-    } else {
-        0.0
-    };
-    let right = if right_denominator > 0.0 {
-        let Some(basis) = bspline_basis(ctx, index + 1, degree - 1, parameter, knots, count)?
-        else {
-            return Ok(None);
-        };
-        (last - parameter) / right_denominator * basis
-    } else {
-        0.0
-    };
-    Ok(Some(left + right))
-}
-
-pub(in super::super) fn bspline_basis_derivative(
-    ctx: &DecodeContext<'_>,
-    index: usize,
-    degree: usize,
-    parameter: f64,
-    knots: &[f64],
-    count: usize,
-) -> Result<Option<f64>, CodecError> {
-    let _depth = ctx.enter_nested("creo interpolation basis depth")?;
-    let Some(end) = index.checked_add(degree).and_then(|end| end.checked_add(1)) else {
-        return Ok(None);
-    };
-    let Some(window) = knots.get(index..=end) else {
-        return Ok(None);
-    };
-    if degree == 0 {
-        return Ok(Some(0.0));
-    }
-    let Ok(degree_value) = u32::try_from(degree).map(f64::from) else {
-        return Ok(None);
-    };
-    let left_denominator = window[degree] - window[0];
-    let right_denominator = window[degree + 1] - window[1];
-    let left = if left_denominator > 0.0 {
-        let Some(basis) = bspline_basis(ctx, index, degree - 1, parameter, knots, count)? else {
-            return Ok(None);
-        };
-        degree_value / left_denominator * basis
-    } else {
-        0.0
-    };
-    let right = if right_denominator > 0.0 {
-        let Some(basis) = bspline_basis(ctx, index + 1, degree - 1, parameter, knots, count)?
-        else {
-            return Ok(None);
-        };
-        degree_value / right_denominator * basis
-    } else {
-        0.0
-    };
-    Ok(Some(left - right))
-}
-
-fn solve_vector_system(
-    mut matrix: Vec<Vec<f64>>,
-    mut values: Vec<[f64; 3]>,
-) -> Option<Vec<[f64; 3]>> {
-    const EPS_INTERPOLATION_PIVOT: f64 = 1e-14;
-    let count = matrix.len();
-    if values.len() != count || matrix.iter().any(|row| row.len() != count) {
-        return None;
-    }
-    for column in 0..count {
-        let pivot = (column..count).max_by(|left, right| {
-            matrix[*left][column]
-                .abs()
-                .total_cmp(&matrix[*right][column].abs())
-        })?;
-        if matrix[pivot][column].abs() <= EPS_INTERPOLATION_PIVOT || matrix[pivot][column].is_nan()
-        {
-            return None;
-        }
-        matrix.swap(column, pivot);
-        values.swap(column, pivot);
-        let scale = matrix[column][column];
-        for value in &mut matrix[column][column..] {
-            *value /= scale;
-        }
-        values[column] = values[column].map(|value| value / scale);
-        let pivot_value = values[column];
-        let (before, pivot_and_after) = matrix.split_at_mut(column);
-        let (pivot_row, after) = pivot_and_after.split_first_mut()?;
-        let (before_values, pivot_and_after_values) = values.split_at_mut(column);
-        let (_, after_values) = pivot_and_after_values.split_first_mut()?;
-        for (row, values) in before
-            .iter_mut()
-            .chain(after.iter_mut())
-            .zip(before_values.iter_mut().chain(after_values.iter_mut()))
-        {
-            let factor = row[column];
-            if factor == 0.0 {
-                continue;
-            }
-            for (entry, pivot_entry) in row[column..].iter_mut().zip(&pivot_row[column..]) {
-                *entry -= factor * pivot_entry;
-            }
-            for (value, pivot) in values.iter_mut().zip(pivot_value) {
-                *value -= factor * pivot;
-            }
-        }
-    }
-    Some(values)
-}
-
+/// The clamped cubic interpolation system of one parameter sequence, shared by
+/// every curve that interpolates samples at those parameters.
+///
+/// Each interior sample is a simple knot, where three cubic basis functions are
+/// nonzero, so the interior controls solve a tridiagonal system. Elimination of
+/// a B-spline collocation matrix needs no pivoting.
 #[derive(Debug)]
-struct InterpolationCurveData {
+struct InterpolationSystem {
     knots: Vec<f64>,
-    controls: Vec<[f64; 3]>,
+    /// A third of the first and of the last parameter span: the distance from
+    /// an end control to its neighbor per unit of the endpoint derivative.
+    end_thirds: [f64; 2],
+    interior: Vec<InteriorRow>,
 }
 
-fn interpolation_curve_data(
-    ctx: &DecodeContext<'_>,
-    points: &[[f64; 3]],
-    parameters: &[f64],
-    endpoint_derivatives: [[f64; 3]; 2],
-) -> Result<Option<InterpolationCurveData>, CodecError> {
-    const DEGREE: usize = 3;
-    let point_count = points.len();
-    if point_count < 2
-        || parameters.len() != point_count
-        || !parameters
+/// One interior sample after forward elimination.
+#[derive(Debug)]
+struct InteriorRow {
+    /// The basis value of the control before the sample's own.
+    lower: f64,
+    pivot: f64,
+    /// The basis value of the control after the sample's own, over the pivot.
+    upper: f64,
+}
+
+impl InterpolationSystem {
+    fn new(ctx: &DecodeContext<'_>, parameters: &[f64]) -> Result<Option<Self>, CodecError> {
+        const DEGREE: usize = 3;
+        let (&[first, second, ..], &[.., before_last, last]) = (parameters, parameters) else {
+            return Ok(None);
+        };
+        if !parameters
             .windows(2)
             .all(|pair| pair[0].is_finite() && pair[0] < pair[1])
-        || !parameters.last().is_some_and(|value| value.is_finite())
-    {
-        return Ok(None);
-    }
-    let Some(control_count) = point_count.checked_add(2) else {
-        return Ok(None);
-    };
-    let mut knots =
-        ctx.alloc_filled(DEGREE + 1, parameters[0], "creo interpolation curve knots")?;
-    knots.extend_from_slice(&parameters[1..point_count - 1]);
-    knots.extend(std::iter::repeat_n(parameters[point_count - 1], DEGREE + 1));
-    let mut matrix = Vec::new();
-    for parameter in parameters {
-        let mut row = ctx.alloc_filled(control_count, 0.0, "creo interpolation matrix values")?;
-        for (index, value) in row.iter_mut().enumerate() {
-            let Some(basis) = bspline_basis(ctx, index, DEGREE, *parameter, &knots, control_count)?
-            else {
+            || !last.is_finite()
+        {
+            return Ok(None);
+        }
+        let mut knots = ctx.alloc_filled(DEGREE + 1, first, "creo interpolation curve knots")?;
+        knots.extend_from_slice(&parameters[1..parameters.len() - 1]);
+        knots.extend([last; DEGREE + 1]);
+        let mut interior = Vec::<InteriorRow>::new();
+        for window in knots[2..knots.len() - 2].windows(5) {
+            let &[outer_before, before, at, after, outer_after] = window else {
                 return Ok(None);
             };
-            *value = basis;
-        }
-        matrix.push(row);
-    }
-    for parameter in [parameters[0], parameters[point_count - 1]] {
-        let mut row = ctx.alloc_filled(control_count, 0.0, "creo interpolation matrix values")?;
-        for (index, value) in row.iter_mut().enumerate() {
-            let Some(basis) =
-                bspline_basis_derivative(ctx, index, DEGREE, parameter, &knots, control_count)?
-            else {
+            let span = after - before;
+            let lower = (after - at) / span * ((after - at) / (after - outer_before));
+            let upper = (at - before) / span * ((at - before) / (outer_after - before));
+            let center = (after - at) / span * ((at - outer_before) / (after - outer_before))
+                + (at - before) / span * ((outer_after - at) / (outer_after - before));
+            let pivot = center - lower * interior.last().map_or(0.0, |row| row.upper);
+            if !(pivot.is_finite() && pivot > 0.0) {
                 return Ok(None);
-            };
-            *value = basis;
+            }
+            interior.push(InteriorRow {
+                lower,
+                pivot,
+                upper: upper / pivot,
+            });
         }
-        matrix.push(row);
+        Ok(Some(Self {
+            knots,
+            end_thirds: [(second - first) / 3.0, (last - before_last) / 3.0],
+            interior,
+        }))
     }
-    let mut values = Vec::new();
-    values.extend_from_slice(points);
-    values.extend(endpoint_derivatives);
-    Ok(solve_vector_system(matrix, values)
-        .map(|controls| InterpolationCurveData { knots, controls }))
+
+    /// The control points of the curve through `points` with endpoint
+    /// tangents, or `None` when the system does not have one sample per point.
+    fn controls(
+        &self,
+        points: &[[f64; 3]],
+        [start_derivative, end_derivative]: [[f64; 3]; 2],
+    ) -> Option<Vec<[f64; 3]>> {
+        let [first, interior @ .., last] = points else {
+            return None;
+        };
+        if interior.len() != self.interior.len() {
+            return None;
+        }
+        let along = |origin: &[f64; 3], direction: [f64; 3], step: f64| -> [f64; 3] {
+            std::array::from_fn(|axis| origin[axis] + step * direction[axis])
+        };
+        let mut previous = along(first, start_derivative, self.end_thirds[0]);
+        let mut controls = Vec::new();
+        controls.extend([*first, previous]);
+        for (row, point) in self.interior.iter().zip(interior) {
+            previous = along(point, previous, -row.lower).map(|value| value / row.pivot);
+            controls.push(previous);
+        }
+        let mut next = along(last, end_derivative, -self.end_thirds[1]);
+        for (row, control) in self.interior.iter().zip(&mut controls[2..]).rev() {
+            *control = along(control, next, -row.upper);
+            next = *control;
+        }
+        controls.extend([along(last, end_derivative, -self.end_thirds[1]), *last]);
+        Some(controls)
+    }
 }
 
 /// Clamped cubic B-spline through `points` at `parameters` with endpoint
@@ -330,13 +194,14 @@ pub(in crate::decode) fn interpolation_nurbs_curve(
     parameters: &[f64],
     endpoint_derivatives: [[f64; 3]; 2],
 ) -> Result<Option<NurbsCurve>, CodecError> {
-    let Some(InterpolationCurveData { knots, controls }) =
-        interpolation_curve_data(ctx, points, parameters, endpoint_derivatives)?
-    else {
+    let Some(system) = InterpolationSystem::new(ctx, parameters)? else {
+        return Ok(None);
+    };
+    let Some(controls) = system.controls(points, endpoint_derivatives) else {
         return Ok(None);
     };
     let control_points = controls.into_iter().map(Point3::from).collect();
-    Ok(NurbsCurve::from_lanes(3, knots, control_points, None, false).ok())
+    Ok(NurbsCurve::from_lanes(3, system.knots, control_points, None, false).ok())
 }
 
 pub(in super::super) fn saved_spline_nurbs(
@@ -365,24 +230,15 @@ pub(in super::super) fn saved_spline_nurbs(
     else {
         return Ok(None);
     };
-    let entries = interpolation_matrix_entries(spline.interpolation_points.len(), 1);
-    if entries.is_none_or(|entries| entries > MAX_INTERPOLATION_MATRIX_ENTRIES) {
-        refusal.note(
-            format_args!("{} NURBS record", saved_spline_record(spline)),
-            &interpolation_matrix_cap_reason(entries),
-        );
+    let Some(system) = InterpolationSystem::new(ctx, parameters)? else {
         return Ok(None);
-    }
-    let Some(InterpolationCurveData {
-        knots,
-        controls: control_points,
-    }) = interpolation_curve_data(ctx, &spline.interpolation_points, parameters, tangents)?
-    else {
+    };
+    let Some(control_points) = system.controls(&spline.interpolation_points, tangents) else {
         return Ok(None);
     };
     let mut converted_controls = Vec::new();
     converted_controls.extend(control_points.into_iter().map(Point3::from));
-    match NurbsCurve::from_lanes(3, knots, converted_controls, None, false) {
+    match NurbsCurve::from_lanes(3, system.knots, converted_controls, None, false) {
         Ok(curve) => Ok(Some(curve)),
         Err(error) => {
             refusal.note(
@@ -512,22 +368,6 @@ pub(in super::super) fn interpolation_spline_surface(
     let corner_mixed_derivatives = grid.mixed_derivatives();
     let u_sample_count = u_parameters.len();
     let v_sample_count = v_parameters.len();
-    let entries = v_sample_count
-        .checked_add(2)
-        .and_then(|u_solves| interpolation_matrix_entries(u_sample_count, u_solves))
-        .zip(
-            u_sample_count
-                .checked_add(2)
-                .and_then(|v_solves| interpolation_matrix_entries(v_sample_count, v_solves)),
-        )
-        .and_then(|(u_entries, v_entries)| u_entries.checked_add(v_entries));
-    if entries.is_none_or(|entries| entries > MAX_INTERPOLATION_MATRIX_ENTRIES) {
-        refusal.note(
-            format_args!("creo interpolation-spline surface record for {record}"),
-            &interpolation_matrix_cap_reason(entries),
-        );
-        return Ok(None);
-    }
     let Some(u_control_count) = u_sample_count.checked_add(2) else {
         return Ok(None);
     };
@@ -546,20 +386,21 @@ pub(in super::super) fn interpolation_spline_surface(
             "creo interpolation surface position row",
         )?;
     }
-    let mut u_knots = None;
+    let Some(u_system) = InterpolationSystem::new(ctx, u_parameters)? else {
+        return Ok(None);
+    };
+    let Some(v_system) = InterpolationSystem::new(ctx, v_parameters)? else {
+        return Ok(None);
+    };
     for v in 0..v_sample_count {
         let mut samples = Vec::new();
         samples.extend((0..u_sample_count).map(|u| points[u * v_sample_count + v]));
-        let Some(InterpolationCurveData { knots, controls }) = interpolation_curve_data(
-            ctx,
+        let Some(controls) = u_system.controls(
             &samples,
-            u_parameters,
             [end_u_derivatives[v], end_u_derivatives[v_sample_count + v]],
-        )?
-        else {
+        ) else {
             return Ok(None);
         };
-        u_knots.get_or_insert(knots);
         for (u, control) in controls.into_iter().enumerate() {
             position_controls[u][v] = control;
         }
@@ -582,40 +423,29 @@ pub(in super::super) fn interpolation_spline_surface(
         samples.extend(
             (0..u_sample_count).map(|u| end_v_derivatives[v_boundary * u_sample_count + u]),
         );
-        let Some(InterpolationCurveData { controls, .. }) = interpolation_curve_data(
-            ctx,
+        let Some(controls) = u_system.controls(
             &samples,
-            u_parameters,
             [
                 corner_mixed_derivatives[v_boundary * 2],
                 corner_mixed_derivatives[v_boundary * 2 + 1],
             ],
-        )?
-        else {
+        ) else {
             return Ok(None);
         };
         v_derivative_controls[v_boundary] = controls;
     }
 
     let mut control_points = Vec::new();
-    let mut v_knots = None;
     for u in 0..u_control_count {
-        let Some(InterpolationCurveData { knots, controls }) = interpolation_curve_data(
-            ctx,
+        let Some(controls) = v_system.controls(
             &position_controls[u],
-            v_parameters,
             [v_derivative_controls[0][u], v_derivative_controls[1][u]],
-        )?
-        else {
+        ) else {
             return Ok(None);
         };
-        v_knots.get_or_insert(knots);
         control_points.extend(controls.into_iter().map(Point3::from));
     }
 
-    let (Some(u_knots), Some(v_knots)) = (u_knots, v_knots) else {
-        return Ok(None);
-    };
     if u32::try_from(v_control_count).is_err() {
         return Ok(None);
     }
@@ -626,8 +456,8 @@ pub(in super::super) fn interpolation_spline_surface(
         pole_rows.push(row);
     }
     match NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(3, u_knots, false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(3, v_knots, false),
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(3, u_system.knots, false),
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(3, v_system.knots, false),
         cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(pole_rows, None),
         false,
     ) {
@@ -670,95 +500,24 @@ pub(in super::super) fn extruded_nurbs_surface(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<NurbsSurface> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis, WeightedPole3};
-    use cadmpeg_ir::scalar::NonZeroReal;
-    use cadmpeg_ir::units::FinitePoint3;
-
-    let count = directrix.pole_count();
-    let rational = matches!(
-        directrix.pole_rows(),
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { .. }
-    );
-    let mut polynomial_rows = Vec::new();
-    let mut rational_rows = Vec::new();
-    for index in 0..count {
-        let point = directrix.pole_rows().point_at(index)?;
-        let source = point.get();
-        let translated = Point3::new(
-            source.x + sweep[0],
-            source.y + sweep[1],
-            source.z + sweep[2],
-        );
-        let Some(translated) = FinitePoint3::new(translated) else {
-            refusal.note(
-                format_args!("creo extruded NURBS surface record for {record}"),
-                &cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                    "control_points contains a non-finite point".into(),
-                ),
-            );
-            return None;
-        };
-        if rational {
-            let weight = directrix
-                .pole_rows()
-                .weight_at(index)
-                .and_then(NonZeroReal::new)?;
-            let mut row = Vec::new();
-            row.extend([
-                WeightedPole3 { point, weight },
-                WeightedPole3 {
-                    point: translated,
-                    weight,
-                },
-            ]);
-            rational_rows.push(row);
-        } else {
-            let mut row = Vec::new();
-            row.extend([point, translated]);
-            polynomial_rows.push(row);
-        }
-    }
-    let poles = if rational {
-        NurbsPoleGrid::Rational {
-            rows: rational_rows,
-        }
-    } else {
-        NurbsPoleGrid::Polynomial {
-            rows: polynomial_rows,
-        }
-    };
-    let u_knots = directrix.knots().clone();
-    let mut v_knots = Vec::new();
-    v_knots.extend([0.0, 0.0, 1.0, 1.0]);
-    let v_knots = match cadmpeg_ir::geometry::nurbs::KnotVector::new(v_knots) {
-        Ok(knots) => knots,
-        Err(error) => {
+    NurbsSurface::extruded(directrix, Vector3::from(sweep), [0.0, 1.0])
+        .map_err(|error| {
             refusal.note(
                 format_args!("creo extruded NURBS surface record for {record}"),
                 &error,
             );
-            return None;
-        }
-    };
-    match NurbsSurface::new(
-        NurbsSurfaceAxis::new(directrix.degree(), u_knots, directrix.periodic()),
-        NurbsSurfaceAxis::new(1, v_knots, false),
-        poles,
-        false,
-    ) {
-        Ok(surface) => Some(surface),
-        Err(error) => {
-            refusal.note(
-                format_args!("creo extruded NURBS surface record for {record}"),
-                &error,
-            );
-            None
-        }
-    }
+        })
+        .ok()
 }
 
 /// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`
 /// tensor-product [`NurbsSurface`] for a decoded `fillet_srf` (`0x29`) carrier.
+///
+/// The native `u` chart is the rolling-ball sweep angle. A rational
+/// quadratic arc is exact in its own rational parameter, not in angle, so
+/// the sweep is split into short rational-quadratic spans whose knots are the
+/// native angles. Each span stays an exact circular arc, while evaluation at
+/// the native angle matches the source chart within stored-sample precision.
 pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     ctx: &DecodeContext<'_>,
     carrier: &crate::surface::fillet::FilletSurfaceCarrier,
@@ -767,21 +526,23 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::Point3;
 
+    const FILLET_ANGLE_STEP: f64 = 0.01;
+
     let [u0, u1] = carrier.u_bounds;
     let sweep = u1 - u0;
     if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
         return Ok(None);
     }
-    let segments: u8 = if sweep <= std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
-        1
-    } else if sweep <= std::f64::consts::PI + EPS_FILLET_QUADRANT_PAD {
-        2
-    } else if sweep <= 3.0 * std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
-        3
-    } else {
-        4
+    let segment_count_f64 = (sweep / FILLET_ANGLE_STEP).ceil();
+    if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
+        return Ok(None);
+    }
+    let Some(segments_u16) = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)
+    else {
+        return Ok(None);
     };
-    let delta = sweep / f64::from(segments);
+    let segments = usize::from(segments_u16);
+    let delta = sweep / f64::from(segments_u16);
     let half = 0.5 * delta;
     let w_mid = half.cos();
     if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
@@ -789,24 +550,26 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     }
     let inv_w_mid = 1.0 / w_mid;
 
-    let mut u_knots = Vec::with_capacity(2 * usize::from(segments) + 4);
+    let mut u_knots = Vec::with_capacity(2 * segments + 4);
     u_knots.extend([u0, u0, u0]);
     for segment in 1..segments {
-        let knot = u0 + f64::from(segment) * delta;
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
+        };
+        let knot = u0 + segment_f64 * delta;
         u_knots.push(knot);
         u_knots.push(knot);
     }
     u_knots.extend([u1, u1, u1]);
 
-    let u_count = 2 * usize::from(segments) + 1;
+    let u_count = 2 * segments + 1;
     let mut u_profile = Vec::with_capacity(u_count);
     for segment in 0..segments {
-        let start_angle = if segment == 0 {
-            u0
-        } else {
-            u0 + f64::from(segment) * delta
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
         };
-        let mid_angle = u0 + (f64::from(segment) + 0.5) * delta;
+        let start_angle = u0 + segment_f64 * delta;
+        let mid_angle = u0 + (segment_f64 + 0.5) * delta;
         u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
         u_profile.push((
             w_mid,
@@ -856,49 +619,51 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
         return Ok(None);
     };
 
-    let mut pole_rows = Vec::with_capacity(u_count);
-    let mut weight_rows = Vec::with_capacity(u_count);
-    let mut v_knots: Option<Vec<f64>> = None;
-
-    for (weight, coeff_r, coeff_b) in u_profile {
-        let mut row_points = Vec::with_capacity(station_count);
-        for index in 0..station_count {
-            let point = add(
-                carrier.ctr_points[index],
-                add(
-                    scale(radials[index], coeff_r),
-                    scale(perp_vectors[index], coeff_b),
-                ),
-            );
-            row_points.push(point);
-        }
-        let deriv0 = add(c_d0, add(scale(r_d0, coeff_r), scale(b_d0, coeff_b)));
-        let deriv1 = add(c_d1, add(scale(r_d1, coeff_r), scale(b_d1, coeff_b)));
-        let Some(curve) =
-            interpolation_curve_data(ctx, &row_points, &carrier.params, [deriv0, deriv1])?
-        else {
-            return Ok(None);
-        };
-        if let Some(ref expected) = v_knots {
-            if expected.len() != curve.knots.len() {
-                return Ok(None);
-            }
-        } else {
-            v_knots = Some(curve.knots);
-        }
-        let v_count = curve.controls.len();
-        pole_rows.push(
-            curve
-                .controls
-                .into_iter()
-                .map(|[x, y, z]| Point3::new(x, y, z))
-                .collect(),
-        );
-        weight_rows.push(ctx.alloc_filled(v_count, weight, "creo rolling-ball fillet weights")?);
-    }
-    let Some(v_knots) = v_knots else {
+    let Some(system) = InterpolationSystem::new(ctx, &carrier.params)? else {
         return Ok(None);
     };
+    let Some(c_controls) = system.controls(&carrier.ctr_points, [c_d0, c_d1]) else {
+        return Ok(None);
+    };
+    let Some(r_controls) = system.controls(&radials, [r_d0, r_d1]) else {
+        return Ok(None);
+    };
+    let Some(b_controls) = system.controls(&perp_vectors, [b_d0, b_d1]) else {
+        return Ok(None);
+    };
+    if c_controls.len() != r_controls.len() || c_controls.len() != b_controls.len() {
+        return Ok(None);
+    }
+    let v_count = c_controls.len();
+
+    // The three carrier vector splines are linear, so every `u` row is a
+    // fixed linear combination of these three interpolated control lanes.
+    let mut pole_rows = Vec::with_capacity(u_count);
+    let mut weight_rows = Vec::with_capacity(u_count);
+    for (weight, coeff_r, coeff_b) in u_profile {
+        let mut row = Vec::with_capacity(v_count);
+        for index in 0..v_count {
+            let point = add(
+                c_controls[index],
+                add(
+                    scale(r_controls[index], coeff_r),
+                    scale(b_controls[index], coeff_b),
+                ),
+            );
+            row.push(Point3::new(point[0], point[1], point[2]));
+        }
+        pole_rows.push(row);
+        weight_rows.push(ctx.alloc_filled(v_count, weight, "creo rolling-ball fillet weights")?);
+    }
+    let par_v_span = carrier.par_v[1] - carrier.par_v[0];
+    if !par_v_span.is_finite() || par_v_span <= 0.0 {
+        return Ok(None);
+    }
+    let v_knots = system
+        .knots
+        .into_iter()
+        .map(|knot| (knot - carrier.par_v[0]) / par_v_span)
+        .collect::<Vec<_>>();
     let Ok(surface) = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(2, u_knots, false),
         NurbsSurfaceAxis::new(3, v_knots, false),
@@ -910,7 +675,7 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     Ok(Some(surface))
 }
 
-pub(super) fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {
+fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
     use cadmpeg_ir::scalar::FiniteReal;
@@ -1351,15 +1116,60 @@ mod tests {
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::{Point2, Point3};
 
+    /// A clamped cubic interpolant reproduces a cubic, between its samples too.
     #[test]
-    fn interpolation_dense_solver_solves_two_row_system() {
-        assert_eq!(
-            super::solve_vector_system(
-                vec![vec![1.0, 0.0], vec![1.0, 1.0]],
-                vec![[1.0; 3], [2.0; 3]]
-            ),
-            Some(vec![[1.0; 3]; 2])
-        );
+    fn interpolation_reproduces_a_cubic_on_uneven_parameters() {
+        let cubic = |t: f64| [t, 2.0 - t * t, t * t * t - 4.0 * t];
+        let derivative = |t: f64| [1.0, -2.0 * t, 3.0 * t * t - 4.0];
+        let parameters = [-1.0, -0.99, 0.5, 0.75, 2.0, 5.0];
+        for count in 2..=parameters.len() {
+            let parameters = &parameters[..count];
+            let ends = [parameters[0], parameters[count - 1]];
+            let curve = crate::decode::with_service_context(|ctx| {
+                super::interpolation_nurbs_curve(
+                    ctx,
+                    &parameters.iter().copied().map(cubic).collect::<Vec<_>>(),
+                    parameters,
+                    ends.map(derivative),
+                )
+            })
+            .expect("test spline allocation")
+            .expect("interpolating curve");
+            for step in 0..=20 {
+                let t = ends[0] + (ends[1] - ends[0]) * f64::from(step) / 20.0;
+                let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    &curve,
+                    t,
+                )
+                .expect("point on the curve")
+                .get();
+                assert!(
+                    point.distance(Point3::from(cubic(t))) < 1e-10,
+                    "{count} at {t}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn interpolation_needs_one_increasing_parameter_per_point() {
+        let interpolate = |points: usize, parameters: &[f64]| {
+            crate::decode::with_service_context(|ctx| {
+                super::interpolation_nurbs_curve(
+                    ctx,
+                    &[[0.0; 3]].repeat(points),
+                    parameters,
+                    [[1.0; 3]; 2],
+                )
+            })
+            .expect("test spline allocation")
+            .is_some()
+        };
+        assert!(interpolate(3, &[0.0, 1.0, 2.0]));
+        assert!(!interpolate(2, &[0.0, 1.0, 2.0]));
+        assert!(!interpolate(3, &[0.0, 2.0, 1.0]));
+        assert!(!interpolate(1, &[0.0]));
     }
 
     #[test]
@@ -1442,34 +1252,29 @@ mod tests {
         }
     }
 
+    /// The sketch geometry of `spline` with the refusals its conversion states.
+    fn spline_geometry_and_records(
+        spline: &crate::feature::definitions::FeatureSavedSpline,
+    ) -> (Option<SectionGeometry>, Vec<String>) {
+        let mut refusal = crate::lane_refusal::LaneRefusals::new();
+        let geometry = crate::decode::with_service_context(|ctx| {
+            super::saved_spline_sketch_geometry(ctx, spline, &mut refusal)
+        })
+        .expect("test spline allocation");
+        (geometry, refusal.take_records())
+    }
+
     #[test]
     fn a_planar_saved_spline_is_sketch_geometry_and_states_no_refusal() {
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        assert!(
-            crate::decode::with_service_context(|ctx| super::saved_spline_sketch_geometry(
-                ctx,
-                &planar_or_offset_spline(0.0),
-                &mut refusal
-            ))
-            .expect("test spline allocation")
-            .is_some()
-        );
-        assert!(refusal.take_records().is_empty());
+        let (geometry, records) = spline_geometry_and_records(&planar_or_offset_spline(0.0));
+        assert!(geometry.is_some());
+        assert!(records.is_empty());
     }
 
     #[test]
     fn a_non_planar_saved_spline_states_the_interpolation_point_that_left_the_sketch_plane() {
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        assert!(
-            crate::decode::with_service_context(|ctx| super::saved_spline_sketch_geometry(
-                ctx,
-                &planar_or_offset_spline(2.0),
-                &mut refusal
-            ))
-            .expect("test spline allocation")
-            .is_none()
-        );
-        let records = refusal.take_records();
+        let (geometry, records) = spline_geometry_and_records(&planar_or_offset_spline(2.0));
+        assert!(geometry.is_none());
         assert_eq!(records.len(), 1);
         // The fixture states `z = 2` at interpolation point 1, and the note
         // names that point and that number: both are bytes of the record.
@@ -1489,17 +1294,8 @@ mod tests {
             .expect("endpoint tangents")
             .value[1] = [1.0, 0.0, 3.0];
 
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        assert!(
-            crate::decode::with_service_context(|ctx| super::saved_spline_sketch_geometry(
-                ctx,
-                &spline,
-                &mut refusal
-            ))
-            .expect("test spline allocation")
-            .is_none()
-        );
-        let records = refusal.take_records();
+        let (geometry, records) = spline_geometry_and_records(&spline);
+        assert!(geometry.is_none());
         assert_eq!(records.len(), 1);
         assert_eq!(
             records[0],
@@ -1528,26 +1324,6 @@ mod tests {
             super::saved_spline_record(&spline).to_string(),
             "creo saved-spline entity at offset 2048"
         );
-    }
-
-    #[test]
-    fn malformed_basis_knots_are_rejected() {
-        for knots in [&[][..], &[0.0][..]] {
-            assert_eq!(
-                crate::decode::with_service_context(|ctx| super::bspline_basis(
-                    ctx, 0, 3, 0.5, knots, 4
-                ))
-                .expect("evaluate the B-spline basis"),
-                None
-            );
-            assert_eq!(
-                crate::decode::with_service_context(|ctx| super::bspline_basis_derivative(
-                    ctx, 0, 3, 0.5, knots, 4
-                ))
-                .expect("evaluate the B-spline basis derivative"),
-                None
-            );
-        }
     }
 
     #[test]

@@ -22,24 +22,6 @@ pub(crate) fn signed_area(points: &[Uv]) -> f64 {
     sum
 }
 
-/// Whether `point` lies inside the closed polygon `points`, by the
-/// even-odd rule.
-pub(crate) fn contains(points: &[Uv], point: Uv) -> bool {
-    let mut inside = false;
-    let count = points.len();
-    for index in 0..count {
-        let a = points[index];
-        let b = points[(index + count - 1) % count];
-        if (a[1] > point[1]) != (b[1] > point[1]) {
-            let cut = a[0] + (point[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
-            if point[0] < cut {
-                inside = !inside;
-            }
-        }
-    }
-    inside
-}
-
 pub(crate) fn midpoint(a: Uv, b: Uv) -> Uv {
     [f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1])]
 }

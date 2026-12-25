@@ -21,20 +21,16 @@
               },
               {
                 "kind": "feature",
-                "value": "fcstd:design:feature#AdditiveCylinder"
+                "value": "fcstd:design:feature#SketchDatumPoint"
               },
               {
                 "kind": "feature",
-                "value": "fcstd:design:feature#SketchDatumPoint"
+                "value": "fcstd:design:feature#AdditiveCylinder"
               }
             ],
             "name": "Body",
             "rollback": {
-              "kind": "before",
-              "value": {
-                "kind": "feature",
-                "value": "fcstd:design:feature#SketchDatumPoint"
-              }
+              "kind": "end"
             }
           }
         }
@@ -74,17 +70,28 @@
                                   "codec": "fcstd",
                                   "value": {
                                     "kind": "text",
-                                    "value": "SketchDatumPoint.Vertex1"
+                                    "value": "Vertex1"
                                   }
                                 },
                                 "target": {
                                   "kind": "native",
-                                  "value": {}
+                                  "value": {
+                                    "within": {
+                                      "kind": "feature",
+                                      "value": "fcstd:design:feature#SketchDatumPoint"
+                                    }
+                                  }
                                 }
                               }
                             ]
                           }
                         }
+                      },
+                      "role": {
+                        "relation": {
+                          "kind": "coincident"
+                        },
+                        "subject": "whole"
                       }
                     }
                   ],
@@ -917,7 +924,7 @@
       ],
       "sketch_entities": [
         {
-          "construction": false,
+          "construction": true,
           "definition": {
             "kind": "free",
             "value": {
@@ -1048,8 +1055,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                6.283185307179586
+                6.283185307179586,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Body:Shape:PartShape.brp:5%3A2%3A1"
             }
@@ -1096,8 +1103,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                12.0
+                12.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Body:Shape:PartShape.brp:3%3A2%3A1"
             }
@@ -2100,7 +2107,16 @@
                   1.0
                 ]
               ],
-              "supports": []
+              "supports": [
+                {
+                  "document": null,
+                  "document_attribute": null,
+                  "object": "fcstd:native:object#XY_Plane",
+                  "subelements": [
+                    ""
+                  ]
+                }
+              ]
             },
             {
               "effective_frame": [
@@ -2184,7 +2200,16 @@
                   1.0
                 ]
               ],
-              "supports": []
+              "supports": [
+                {
+                  "document": null,
+                  "document_attribute": null,
+                  "object": "fcstd:native:object#DatumPlane",
+                  "subelements": [
+                    ""
+                  ]
+                }
+              ]
             },
             {
               "effective_frame": [
@@ -2450,21 +2475,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -2480,21 +2505,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -2509,21 +2534,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -2539,21 +2564,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -2568,21 +2593,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -2598,21 +2623,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -2713,18 +2738,6 @@
           }
         },
         "message": "payload fcstd:native:shape-payload#DatumPlane:Shape:PartShape1.brp face shape 1 states no boundary wire on a plane, which no face covers whole: face fcstd:model:face#DatumPlane:Shape:PartShape1.brp:1%40location1 is stated partial",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.operand-not-transferred",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "feature fcstd:design:feature#AdditiveCylinder is attached to an object that no design pick restates in a state the feature reads; its support is the native pick of each reference",
         "severity": "warning"
       }
     ],

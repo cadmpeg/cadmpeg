@@ -6,6 +6,7 @@
     clippy::uninlined_format_args
 )]
 
+use crate::test_support::lp_utf16;
 use cadmpeg_core::decode::index_from_u32;
 
 use super::{
@@ -13,6 +14,7 @@ use super::{
     form_class_328_envelope, form_typed_serializers, FormCageSerializers, FormRecordTypes,
 };
 use crate::design::feature_project::form_cages::construction::*;
+use crate::metastream::IndexedRecordOffsets;
 
 mod empty_form;
 mod final_boundaries;
@@ -54,6 +56,20 @@ fn indexed_frame(class: &[u8; 3], record_index: u32, length: usize) -> Vec<u8> {
     frame[4..7].copy_from_slice(class);
     frame[7..11].copy_from_slice(&record_index.to_le_bytes());
     frame
+}
+
+/// A 132-byte serializer record that names the entry `entry_name` for
+/// `surface`.
+fn serializer_frame(class: &[u8; 3], record: u32, entry_name: &str, surface: u64) -> Vec<u8> {
+    let mut serializer = indexed_frame(class, record, 132);
+    serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
+    for (ordinal, code_unit) in entry_name.encode_utf16().enumerate() {
+        let at = 25 + ordinal * 2;
+        serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
+    }
+    serializer[121] = 1;
+    serializer[122..130].copy_from_slice(&surface.to_le_bytes());
+    serializer
 }
 
 #[test]
@@ -176,14 +192,7 @@ fn resolves_cage_surface_through_owned_object_chain() {
 fn serializer_joins_surface_to_exact_cage_entry_name() {
     let entry_name = "TSpline.00000000-0000-0000-0000-000000000000.tsm";
     for class in [b"315", b"349", b"360", b"431", b"446"] {
-        let mut serializer = indexed_frame(class, 8305, 132);
-        serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
-        for (ordinal, code_unit) in entry_name.encode_utf16().enumerate() {
-            let at = 25 + ordinal * 2;
-            serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
-        }
-        serializer[121] = 1;
-        serializer[122..130].copy_from_slice(&8304u64.to_le_bytes());
+        let serializer = serializer_frame(class, 8305, entry_name, 8304);
         let following = indexed_frame(b"457", 8306, 15);
         let bytes = [serializer, following].concat();
         assert_eq!(
@@ -201,14 +210,7 @@ fn serializer_joins_surface_to_exact_cage_entry_name() {
 fn form_serializer_unicode_name_round_trips() {
     let entry_name = format!("TSpline.{}😀.tsm", "é".repeat(34));
     assert_eq!(entry_name.encode_utf16().count(), 48);
-    let mut serializer = indexed_frame(b"315", 8305, 132);
-    serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
-    for (ordinal, code_unit) in entry_name.encode_utf16().enumerate() {
-        let at = 25 + ordinal * 2;
-        serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
-    }
-    serializer[121] = 1;
-    serializer[122..130].copy_from_slice(&8304u64.to_le_bytes());
+    let serializer = serializer_frame(b"315", 8305, &entry_name, 8304);
     let following = indexed_frame(b"457", 8306, 15);
     let bytes = [serializer, following].concat();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
@@ -221,14 +223,7 @@ fn form_serializer_unicode_name_round_trips() {
 #[test]
 fn serializer_joins_class_335_surface_with_class_331_pair() {
     let entry_name = "TSpline.00000000-0000-0000-0000-000000000000.tsm";
-    let mut serializer = indexed_frame(b"335", 8305, 132);
-    serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
-    for (ordinal, code_unit) in entry_name.encode_utf16().enumerate() {
-        let at = 25 + ordinal * 2;
-        serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
-    }
-    serializer[121] = 1;
-    serializer[122..130].copy_from_slice(&8304u64.to_le_bytes());
+    let serializer = serializer_frame(b"335", 8305, entry_name, 8304);
     let following = indexed_frame(b"331", 8306, 15);
     let surface = indexed_frame(b"358", 8304, 15);
     let bytes = [serializer, following, surface].concat();
@@ -269,14 +264,7 @@ fn serializers_preserve_primary_frame_order() {
     let mut chunks = Vec::new();
     for (ordinal, (name, surface)) in names.iter().zip([8304u64, 8307]).enumerate() {
         let record = 8305 + u32::try_from(ordinal).expect("fixture value fits u32") * 2;
-        let mut serializer = indexed_frame(b"315", record, 132);
-        serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
-        for (name_ordinal, code_unit) in name.encode_utf16().enumerate() {
-            let at = 25 + name_ordinal * 2;
-            serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
-        }
-        serializer[121] = 1;
-        serializer[122..130].copy_from_slice(&surface.to_le_bytes());
+        let serializer = serializer_frame(b"315", record, name, surface);
         chunks.push(serializer);
         chunks.push(indexed_frame(b"457", record + 1, 15));
     }
@@ -426,10 +414,7 @@ fn class_328_form_fixture() -> (
                 group_record,
                 metadata_record,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     (bytes, records, scope)
@@ -656,7 +641,7 @@ fn legacy_catalog_keeps_siblings_and_all_ambiguous_surface_paths() {
         .concat();
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, options);
         for uuid in [FIRST_CAGE_UUID, SECOND_CAGE_UUID, THIRD] {
             archive
@@ -758,14 +743,7 @@ fn duplicate_surface_serializers_stay_ambiguous() {
     let mut chunks = Vec::new();
     for (ordinal, surface) in [8304u64, 8307, 8304, 8304].into_iter().enumerate() {
         let record = 8400 + u32::try_from(ordinal).expect("fixture value fits u32") * 2;
-        let mut serializer = indexed_frame(b"315", record, 132);
-        serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
-        for (name_ordinal, code_unit) in entry_name.encode_utf16().enumerate() {
-            let at = 25 + name_ordinal * 2;
-            serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
-        }
-        serializer[121] = 1;
-        serializer[122..130].copy_from_slice(&surface.to_le_bytes());
+        let serializer = serializer_frame(b"315", record, entry_name, surface);
         chunks.push(serializer);
         chunks.push(indexed_frame(b"457", record + 1, 15));
     }
@@ -827,21 +805,25 @@ fn class_328_form_metadata_rejects_each_duplicate_member_without_heap_growth() {
     }
 }
 
-fn push_lp_utf16(out: &mut Vec<u8>, text: &str) {
-    out.extend_from_slice(
-        &u32::try_from(text.encode_utf16().count())
-            .unwrap()
-            .to_le_bytes(),
-    );
-    for unit in text.encode_utf16() {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
-}
-
 fn push_marked(out: &mut Vec<u8>, record_index: u32) {
     out.push(1);
     out.extend_from_slice(&u64::from(record_index).to_le_bytes());
     out.extend_from_slice(&[0, 0]);
+}
+
+/// The reference runs of the form body record `body`.
+fn body_reference_runs(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    body: u32,
+) -> Vec<[Option<super::FormReference>; 4]> {
+    crate::design::test_support::with_test_decode_context(|ctx| {
+        form_body_references(ctx, bytes, records, body)
+    })
+    .unwrap()
+    .into_iter()
+    .map(|run| run.references)
+    .collect()
 }
 
 fn expected_local_run(
@@ -857,10 +839,10 @@ fn expected_local_run(
 }
 
 fn push_material_envelope(out: &mut Vec<u8>, token: &str) {
-    push_lp_utf16(out, "00000000-0000-4000-8000-000000000001");
-    push_lp_utf16(out, "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C");
+    lp_utf16(out, "00000000-0000-4000-8000-000000000001");
+    lp_utf16(out, "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C");
     out.extend_from_slice(&0u32.to_le_bytes());
-    push_lp_utf16(out, token);
+    lp_utf16(out, token);
 }
 
 fn form_body_frame(
@@ -897,7 +879,7 @@ fn form_body_frame(
 
 fn form_serializer_frame(serializer: u32, surface: u32, uuid: &str) -> Vec<u8> {
     let mut frame = indexed_frame(b"377", serializer, 21);
-    push_lp_utf16(&mut frame, &format!("TSpline.{uuid}.tsm"));
+    lp_utf16(&mut frame, &format!("TSpline.{uuid}.tsm"));
     push_marked(&mut frame, surface);
     frame
 }
@@ -960,10 +942,7 @@ fn form_scope(
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(references);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     scope
@@ -1017,13 +996,7 @@ fn form_body_record_reference_run_follows_its_first_material_envelope() {
         let bytes = form_body_frame(1300, prefix, [1200, 23, 1297, 1301], None);
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert_eq!(
-            crate::design::test_support::with_test_decode_context(|ctx| form_body_references(
-                ctx, &bytes, &records, 1300
-            ))
-            .unwrap()
-            .into_iter()
-            .map(|run| run.references)
-            .collect::<Vec<_>>(),
+            body_reference_runs(&bytes, &records, 1300),
             vec![expected_local_run(
                 [Some(1200), Some(23), Some(1297), Some(1301)],
                 None
@@ -1043,13 +1016,7 @@ fn form_body_record_preserves_both_reference_run_alternatives() {
     );
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     assert_eq!(
-        crate::design::test_support::with_test_decode_context(|ctx| form_body_references(
-            ctx, &bytes, &records, 1300
-        ))
-        .unwrap()
-        .into_iter()
-        .map(|run| run.references)
-        .collect::<Vec<_>>(),
+        body_reference_runs(&bytes, &records, 1300),
         vec![expected_local_run([Some(1200), Some(23), Some(1297), Some(1301)], None); 2]
     );
 }
@@ -1094,7 +1061,7 @@ fn body_construction_in(
 ) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use std::io::{Cursor, Write};
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
     for uuid in entries {
         archive
@@ -1470,10 +1437,10 @@ fn form_body_envelopes_accept_empty_library_labels_and_inline_typed_references()
         ),
     ] {
         let mut bytes = indexed_frame(b"274", 300, 11);
-        push_lp_utf16(&mut bytes, "00000000-0000-4000-8000-000000000001");
-        push_lp_utf16(&mut bytes, library);
-        push_lp_utf16(&mut bytes, label);
-        push_lp_utf16(&mut bytes, token);
+        lp_utf16(&mut bytes, "00000000-0000-4000-8000-000000000001");
+        lp_utf16(&mut bytes, library);
+        lp_utf16(&mut bytes, label);
+        lp_utf16(&mut bytes, token);
         for target in [201u64, 22, 296, 301] {
             bytes.push(1);
             bytes.extend_from_slice(&target.to_le_bytes());
@@ -1484,13 +1451,7 @@ fn form_body_envelopes_accept_empty_library_labels_and_inline_typed_references()
         bytes.extend_from_slice(&indexed_frame(b"258", 300, 15));
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert_eq!(
-            crate::design::test_support::with_test_decode_context(|ctx| form_body_references(
-                ctx, &bytes, &records, 300
-            ))
-            .unwrap()
-            .into_iter()
-            .map(|run| run.references)
-            .collect::<Vec<_>>(),
+            body_reference_runs(&bytes, &records, 300),
             vec![expected_local_run(
                 [Some(201), Some(22), Some(296), Some(301)],
                 Some("00000000-0000-4000-8000-000000000002")
@@ -1556,7 +1517,7 @@ fn form_resource_activity_uses_the_exact_active_asset_without_a_parse_diagnosis(
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use std::io::{Cursor, Write};
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
     archive
         .start_file(
@@ -1682,7 +1643,7 @@ fn form_source_recovery_propagates_a_resource_refusal() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(
         &mut archive,
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
     );
     let archive = archive.finish().unwrap().into_inner();
     let arena = DecodeArena::new();

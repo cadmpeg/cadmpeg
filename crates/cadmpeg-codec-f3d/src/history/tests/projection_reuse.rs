@@ -6,29 +6,17 @@ use crate::history::topology_cache::TopologyQueryCache;
 use crate::history::vertex_recipes::common_face_vertex;
 use crate::history_records::states::history_state_index;
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation,
-    AsmHistoricalTopology,
+    AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 fn state(state_id: i64) -> crate::test_support::history::State {
     (
-        AsmDeltaState {
-            id: format!("f3d:history:state#{state_id}"),
-            parent: "f3d:history".into(),
-            byte_offset: 0,
+        crate::test_support::history::delta_state(
+            format!("f3d:history:state#{state_id}"),
+            "f3d:history",
             state_id,
-            version_flag: 1,
-            state_flag: 0,
-            previous_ref: None,
-            next_ref: None,
-            node_index: state_id,
-            partner_ref: None,
-            owner_ref: 0,
-            bulletin_boards: Vec::new(),
-            records: Vec::new(),
-            transition: None,
-        },
+        ),
         None,
         Vec::new(),
     )
@@ -53,8 +41,8 @@ fn history_state_queries_reuse_indexes_and_reject_duplicate_states() {
 }
 fn boundary(vertex: i64, edge: i64) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
-        faces: vec![10],
-        vertices: vec![vertex],
+        faces: vec![10].into(),
+        vertices: vec![vertex].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![20],

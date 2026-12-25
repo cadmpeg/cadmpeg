@@ -3,6 +3,7 @@ use super::*;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, RegionId, ShellId, SurfaceId};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
 
 fn cylinder(radius: f64) -> CylinderSurface {
@@ -75,23 +76,24 @@ fn pick() -> Picked {
     }
 }
 
+fn resolve_in_state(pick: &mut Picked, state: &Topology, body: BodyId, losses: &mut Vec<LossNote>) {
+    resolve_pick(
+        pick,
+        Some(state),
+        &[body],
+        &Tolerances::new(1e-6, 1e-9).unwrap(),
+        &FeatureId::mint("f3d:test:feature#2").unwrap(),
+        losses,
+    );
+}
+
 #[test]
 fn one_face_of_the_input_body_resolves_without_changing_the_witness() {
     let (state, body) = state(1);
     let mut pick = pick();
     let witness = pick.witness.clone();
     let mut losses = Vec::new();
-    resolve_pick(
-        &mut pick,
-        Some(&state),
-        &[body],
-        &Tolerances::new(1e-6, 1e-9).unwrap(),
-        &FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("f3d", "test", "feature"),
-            cadmpeg_ir::ids::IdentityKey::from(2usize),
-        ),
-        &mut losses,
-    );
+    resolve_in_state(&mut pick, &state, body, &mut losses);
     assert_eq!(
         pick.resolved,
         Some(vec![EntityRef::Face(state.faces[0].id.clone())])
@@ -106,17 +108,7 @@ fn two_matching_faces_keep_the_pick_native_and_charge_the_existing_loss() {
     let mut pick = pick();
     let before = pick.clone();
     let mut losses = Vec::new();
-    resolve_pick(
-        &mut pick,
-        Some(&state),
-        &[body],
-        &Tolerances::new(1e-6, 1e-9).unwrap(),
-        &FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("f3d", "test", "feature"),
-            cadmpeg_ir::ids::IdentityKey::from(2usize),
-        ),
-        &mut losses,
-    );
+    resolve_in_state(&mut pick, &state, body, &mut losses);
     assert_eq!(pick, before);
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.ends_with("2 faces of base bodies considered, 0 skipped for placement, 2 matching; 2 faces share the witness carrier."));
@@ -183,14 +175,7 @@ fn equal_carriers_in_distinct_records_keep_the_faces_ambiguous() {
     state.surfaces.push(other);
     let mut pick = pick();
     let mut losses = Vec::new();
-    resolve_pick(
-        &mut pick,
-        Some(&state),
-        &[body],
-        &Tolerances::new(1e-6, 1e-9).unwrap(),
-        &FeatureId::mint("f3d:test:feature#2").unwrap(),
-        &mut losses,
-    );
+    resolve_in_state(&mut pick, &state, body, &mut losses);
     assert!(pick.resolved.is_none());
     assert!(losses[0]
         .message
@@ -203,14 +188,7 @@ fn an_explicit_identity_body_transform_allows_a_unique_match() {
     state.bodies[0].transform = Some(cadmpeg_ir::transform::Transform::identity());
     let mut pick = pick();
     let mut losses = Vec::new();
-    resolve_pick(
-        &mut pick,
-        Some(&state),
-        &[body],
-        &Tolerances::new(1e-6, 1e-9).unwrap(),
-        &FeatureId::mint("f3d:test:feature#2").unwrap(),
-        &mut losses,
-    );
+    resolve_in_state(&mut pick, &state, body, &mut losses);
     assert_eq!(
         pick.resolved,
         Some(vec![EntityRef::Face(state.faces[0].id.clone())])
@@ -473,7 +451,10 @@ mod validated {
     fn a_pick_resolved_by_its_witness_is_marked_inferred() {
         let (ir, _, _, marks) = resolve_marked(Some(true));
         assert_eq!(marks.len(), 1);
-        assert_eq!(marks[0].feature, ir.design.features[1].id);
+        assert_eq!(
+            marks[0].owner,
+            crate::design_v11::exactness::MarkOwner::Feature(ir.design.features[1].id.clone())
+        );
         assert_eq!(marks[0].field, "value.face.picks.value.0.resolved");
         assert_eq!(marks[0].exactness, cadmpeg_ir::Exactness::Inferred);
         assert!(resolve_marked(Some(false)).3.is_empty());

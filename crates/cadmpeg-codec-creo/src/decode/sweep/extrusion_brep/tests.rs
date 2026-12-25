@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod face_senses;
+
 use super::{
     cap_coedge_ids, copy_ring_coedges, generated_extrusion_identity, push_rejected_extrusion,
     refused_lane_message, sketch_profiles_cover_generated_extrusion_sides, JoinedLaneRecords,
 };
 use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::{Section, SectionGeometry};
-use crate::decode::tests::surface_row;
+use crate::test_support::blank_definition;
+use crate::test_support::feature_entity_table;
+use crate::test_support::surface_row;
+use crate::test_support::table_entry;
+use crate::test_support::{model_surface, plane_geometry};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::AnnotationBuilder;
 
 #[test]
@@ -60,55 +64,17 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
             offset: 0,
         });
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             7,
             29,
             vec![
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 31,
-                    payload: crate::feature::entity::entry_payload(204, None, None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 32,
-                    payload: crate::feature::entity::entry_payload(203, None, None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 33,
-                    payload: crate::feature::entity::entry_payload(200, Some(11), None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 34,
-                    payload: crate::feature::entity::entry_payload(200, Some(12), None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 35,
-                    payload: crate::feature::entity::entry_payload(200, Some(13), None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 36,
-                    payload: crate::feature::entity::entry_payload(200, Some(14), None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
+                table_entry(31, 204, None),
+                table_entry(32, 203, None),
+                table_entry(33, 200, Some(11)),
+                table_entry(34, 200, Some(12)),
+                table_entry(35, 200, Some(13)),
+                table_entry(36, 200, Some(14)),
             ],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([31, 32, 33, 34, 35, 36]),
     );
@@ -122,17 +88,11 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
         offset: usize::try_from(id).expect("fixture index fits usize"),
     };
     scan.surfaces.rows.extend((31..=36).map(row));
-    let plane = |id, z| Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("surface identity"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-        )),
-        source_object: None,
+    let plane = |id, z| {
+        model_surface(
+            id,
+            plane_geometry([0.0, 0.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        )
     };
     let mut ir = CadIr::empty();
     ir.geometry
@@ -206,6 +166,65 @@ fn closed_extrusion_reaches_brep_admission() {
     assert_eq!(count, 1);
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert!(diagnostics.rejected_extrusion_bodies.is_empty());
+}
+
+#[test]
+fn concentric_saved_circles_extrude_as_a_ring() {
+    let (mut scan, mut ir, _) = admitted_extrusion_fixture();
+    scan.features.entity_tables[0] = feature_entity_table(
+        7,
+        29,
+        vec![
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(11)),
+            table_entry(34, 200, Some(12)),
+        ],
+    )
+    .with_surface_ids([31, 32, 33, 34]);
+    scan.surfaces.rows.truncate(4);
+    for row in &mut scan.surfaces.rows[2..] {
+        row.kind = crate::surface::SurfaceKind::Cylinder;
+    }
+    let sketch_id = SketchId::mint("creo:model:sketch#7").expect("sketch identity");
+    let circle = |radius| {
+        SectionGeometry::circle(
+            Point2::new(1.0, 2.0),
+            cadmpeg_ir::scalar::Length::new(radius).expect("radius"),
+        )
+        .expect("circle")
+    };
+    let geometries = [(11, circle(1.0)), (12, circle(3.0))];
+    let mut diagnostics = crate::decode::surfaces::brep::BrepTransferDiagnostics::default();
+    let count = crate::decode::with_service_context(|ctx| {
+        let chains = crate::decode::sketch::geometry::saved_profile_chains(&sketch_id, &geometries);
+        assert_eq!(chains.len(), 2);
+        let entities = geometries
+            .iter()
+            .zip(&chains)
+            .map(|((_, geometry), chain)| entity(&chain[0].entity, geometry.clone()))
+            .collect();
+        super::transfer_resolved_extrusion_breps(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut diagnostics,
+            &mut carriers(section(&sketch_id, entities, chains)),
+        )
+    })
+    .expect("admitted transfer");
+    assert_eq!(count, 1);
+    assert!(diagnostics.rejected_extrusion_bodies.is_empty());
+    let mut loops = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.loops.stated().count())
+        .collect::<Vec<_>>();
+    loops.sort_unstable();
+    assert_eq!(loops.len(), 4);
+    assert_eq!(loops[2..], [2, 2]);
 }
 
 #[test]
@@ -305,49 +324,13 @@ fn ring_copy_preserves_coedge_identity_order() {
 
 fn definition() -> crate::feature::definitions::FeatureDefinition {
     crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(7),
-            owner_feature_id: Some(7),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            sketch_plane_entity_id: None,
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
-            offset: 0,
-        }),
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        section_3d: Some(crate::test_support::blank_section()),
+        ..blank_definition(7, Some(7))
     }
 }
 
 fn generated_side_table() -> crate::feature::entity::FeatureEntityTable {
-    crate::feature::entity::FeatureEntityTable::new(
-        7,
-        29,
-        vec![crate::feature::entity::FeatureEntityTableEntry {
-            entity_id: 31,
-            payload: crate::feature::entity::entry_payload(200, Some(11), None, None),
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        }],
-        &std::collections::BTreeSet::new(),
-        0,
-    )
-    .with_surface_ids([31])
+    feature_entity_table(7, 29, vec![table_entry(31, 200, Some(11))]).with_surface_ids([31])
 }
 
 fn section_of_one_side() -> Section {
@@ -365,7 +348,7 @@ fn generated_side_coverage_rejects_duplicate_surface_rows() {
         scan.features.entity_tables.push(generated_side_table());
         scan.surfaces
             .rows
-            .push(surface_row(31, 7, crate::surface::SurfaceKind::Plane));
+            .push(surface_row(31, crate::surface::SurfaceKind::Plane, 7, 0));
         let section = section_of_one_side();
 
         assert!(sketch_profiles_cover_generated_extrusion_sides(
@@ -402,21 +385,8 @@ fn generated_side_coverage_accepts_explicit_rowless_results() {
         let definition = definition();
         let mut scan = crate::test_support::empty_container_scan();
         let mut table = generated_side_table();
-        let cap = |entity_id, class_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, None, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
-        let materialized = crate::feature::entity::FeatureEntityTableEntry {
-            entity_id: 32,
-            payload: crate::feature::entity::entry_payload(200, Some(13), None, None),
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
+        let cap = |entity_id, class_id| table_entry(entity_id, class_id, None);
+        let materialized = table_entry(32, 200, Some(13));
         table.entries = vec![
             cap(29, 204),
             cap(30, 203),
@@ -427,13 +397,13 @@ fn generated_side_coverage_accepts_explicit_rowless_results() {
         scan.features.entity_tables.push(table);
         scan.surfaces
             .rows
-            .extend([surface_row(29, 7, crate::surface::SurfaceKind::Plane)]);
+            .extend([surface_row(29, crate::surface::SurfaceKind::Plane, 7, 0)]);
         scan.surfaces
             .rows
-            .extend([surface_row(30, 7, crate::surface::SurfaceKind::Plane)]);
+            .extend([surface_row(30, crate::surface::SurfaceKind::Plane, 7, 0)]);
         scan.surfaces
             .rows
-            .extend([surface_row(32, 7, crate::surface::SurfaceKind::Plane)]);
+            .extend([surface_row(32, crate::surface::SurfaceKind::Plane, 7, 0)]);
         let mut section = section_of_one_side();
         section.profiles[0].push(forward(
             &SketchEntityId::mint("creo:featdefs:sketch_entity#7:13".to_string())

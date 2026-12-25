@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::{InputRole, PlaneValue, PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferSet, ChamferSize, Draft, DraftAngle, DraftSet, FaceMeeting,
     Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
@@ -50,7 +50,7 @@ pub(super) fn fillet(
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: controls(),
+        controls: BlendControls::default(),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
@@ -76,21 +76,66 @@ pub(super) fn chamfer(
             angle: Some(stating.dimension("Angle", angle, angle.get())),
         },
     };
-    let set = ChamferSet {
-        edges: edges(&read.edges, stating, &mut dropped),
-        size: Some(size),
-        reference: None,
-        flip: Some(Dimension::Literal(read.flip)),
-        measure: None,
-    };
+    let sets = chamfer_sets(
+        &read.edges,
+        read.against.as_deref(),
+        &size,
+        read.flip,
+        stating,
+        &mut dropped,
+    );
+    let mut native_options = NativeOptions::new();
+    if read.flip && sets.iter().any(|set| set.flip.is_none()) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:FlipDirection"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        );
+    }
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Chamfer(Box::new(Chamfer {
-        sets: vec![set],
-        controls: controls(),
-        native_options: BTreeMap::new(),
+        sets,
+        controls: BlendControls::default(),
+        native_options,
         source_settings: BTreeMap::new(),
     }));
     (operation, false)
+}
+
+/// The sets of a chamfer of `size` on the edges of `read`: one set, or, where
+/// its two sizes differ, one for each direction that the first face goes along
+/// its edges in. `flip` exchanges the two faces. The set states no side where
+/// `against`, the direction at each edge, is not known.
+pub(super) fn chamfer_sets(
+    read: &ReadEdges,
+    against: Option<&[bool]>,
+    size: &ChamferSize,
+    flip: bool,
+    stating: &Stating<'_>,
+    dropped: &mut Vec<&'static str>,
+) -> Vec<ChamferSet> {
+    let set = |edges, flip: Option<bool>| ChamferSet {
+        edges,
+        size: Some(size.clone()),
+        reference: None,
+        flip: flip.map(Dimension::Literal),
+        measure: None,
+    };
+    if matches!(size, ChamferSize::Distance(_)) {
+        return vec![set(edges(read, stating, dropped), Some(flip))];
+    }
+    let sides = against.and_then(|against| Some((against, *against.first()?)));
+    let Some((against, first)) = sides else {
+        dropped.push("face that the first size of the chamfer is on");
+        return vec![set(edges(read, stating, dropped), None)];
+    };
+    [first, !first]
+        .into_iter()
+        .filter(|side| against.contains(side))
+        .filter_map(|side| {
+            let part = read.filtered(|place| against.get(place) == Some(&side))?;
+            Some(set(edges(&part, stating, dropped), Some(flip != side)))
+        })
+        .collect()
 }
 
 /// The design shell of `read`, and whether a stored operand is not in it. A
@@ -198,43 +243,32 @@ pub(super) fn draft(
         value: None,
         reversed: None,
     };
-    let neutral_resolved = read.neutral_plane.and_then(|(origin, normal)| {
-        Some(PlaneValue {
-            origin,
-            normal,
-            x_axis: super::across(normal)?,
-        })
-    });
     let neutral = Construction::<kinds::Plane> {
         inputs: vec![input(Relation::Coincident, &read.neutral)],
         after: Vec::new(),
         solution: None,
         mode: None,
-        resolved: neutral_resolved,
+        resolved: read
+            .neutral_plane
+            .map(|(origin, normal)| super::plane(origin, normal)),
         resolved_in: BTreeMap::new(),
     };
     let (relation, source) = match &read.pull_source {
         ReadPullSource::NeutralPlane => (Relation::Perpendicular, &read.neutral),
         ReadPullSource::Link(selection) => (Relation::Parallel, selection),
     };
-    let pull = Construction::<kinds::Direction> {
-        inputs: vec![input(relation, source)],
-        after: if read.reversed {
-            vec![PostStep::Flip(stating.flag("Reversed", true))]
-        } else {
-            Vec::new()
-        },
-        solution: None,
-        mode: None,
-        resolved: read.pull.map(|direction| {
-            if read.reversed {
-                direction.reversed()
-            } else {
-                direction
-            }
-        }),
-        resolved_in: BTreeMap::new(),
-    };
+    let mut pull_input = input(relation.clone(), source);
+    if matches!(read.pull_source, ReadPullSource::Link(_))
+        && super::along_line(&mut pull_input, source, relation)
+    {
+        stating.assumed_pull.set(true);
+    }
+    let mut pull = Construction::<kinds::Direction>::new(vec![pull_input], read.pull);
+    if read.reversed {
+        pull = pull.flipped(stating.flag("Reversed", true));
+    } else {
+        pull.after = stating.flips("Reversed", false);
+    }
     let mut dropped = Vec::new();
     let faces = faces(&read.faces, stating, &mut dropped);
     stating.note(&dropped, losses);
@@ -256,19 +290,6 @@ pub(super) fn draft(
         source_settings: BTreeMap::new(),
     }));
     (operation, false)
-}
-
-fn controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
 }
 
 /// The faces a selection names. A link that names an object and no face of it
@@ -295,7 +316,7 @@ fn faces(read: &ReadFaces, stating: &Stating<'_>, dropped: &mut Vec<&'static str
     stating.selection(picks, selection)
 }
 
-fn edges<O: MemberOrder>(
+pub(super) fn edges<O: MemberOrder>(
     read: &ReadEdges,
     stating: &Stating<'_>,
     dropped: &mut Vec<&'static str>,

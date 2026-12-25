@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `DisplayLists` descriptor tables.
 
-use cadmpeg_ir::math::planar::{point_segment_distance, segments_intersect};
+use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::evaluate;
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
+use crate::carchive::declaration::schema_one_declarations;
 use crate::container::{ContainerScan, Section};
+use crate::framed_string::text_range;
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -18,7 +22,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
-use cadmpeg_ir::topology::{FaceBoundary, Sense};
+use cadmpeg_ir::topology::FaceBoundary;
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
@@ -29,7 +33,6 @@ use crate::layout::display_lists_extended_face_header as extended_face;
 use crate::layout::display_lists_extended_metadata as extended_meta;
 use crate::layout::display_lists_scene_source_binding as scene_src;
 
-const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 const SCENE_SOURCE_MARKER: &[u8] = &scene_src::MARKER_VALUE;
 const EPS_DISPLAY_QUANTIZATION: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
@@ -111,24 +114,18 @@ pub(crate) fn display_parse_calls() -> usize {
 
 /// The evaluation tolerance of one face in the display lane.
 ///
-/// The display lane quantizes coordinates to `f32`, so a tolerance below
-/// [`EPS_DISPLAY_QUANTIZATION`] states a resolution the lane does not carry.
-/// [`FaceEvaluationTolerance::of`] is the only constructor: a stated tolerance
-/// under that bound is refused, so no stated value is floored, and a face that
-/// states no tolerance evaluates at the bound.
+/// The display lane quantizes coordinates to `f32`. It holds no detail finer
+/// than [`EPS_DISPLAY_QUANTIZATION`], so a face that states a finer tolerance,
+/// or none, evaluates at that bound. The face keeps the tolerance it states.
 #[derive(Debug, Clone, Copy)]
 struct FaceEvaluationTolerance(f64);
 
 impl FaceEvaluationTolerance {
-    /// The evaluation tolerance of `face`, or `None` when its stated
-    /// tolerance is finer than the display lane resolves. Callers validate
-    /// every face before evaluating any trim, so this `None` cannot silently
-    /// discard a source face during assignment.
-    fn of(face: &cadmpeg_ir::topology::Face) -> Option<Self> {
-        let Some(stated) = face.tolerance else {
-            return Some(Self(EPS_DISPLAY_QUANTIZATION));
-        };
-        (stated.get() >= EPS_DISPLAY_QUANTIZATION).then_some(Self(stated.get()))
+    /// The evaluation tolerance of `face`.
+    fn of(face: &cadmpeg_ir::topology::Face) -> Self {
+        Self(face.tolerance.map_or(EPS_DISPLAY_QUANTIZATION, |stated| {
+            stated.get().max(EPS_DISPLAY_QUANTIZATION)
+        }))
     }
 
     /// The tolerance value.
@@ -560,35 +557,14 @@ pub(crate) struct ClassInterval {
 }
 
 pub(crate) fn class_intervals(payload: &[u8]) -> Vec<ClassInterval> {
-    let mut declarations = Vec::new();
-    for offset in memchr::memmem::find_iter(payload, CLASS_MARKER) {
-        let Some(length) = View::u16_le_at(payload, offset + 4).map(usize::from) else {
-            continue;
-        };
-        if !(1..=128).contains(&length) {
-            continue;
-        }
-        let Some(name_bytes) = payload.get(offset + 6..offset + 6 + length) else {
-            continue;
-        };
-        if !name_bytes
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        {
-            continue;
-        }
-        let Ok(name_text) = std::str::from_utf8(name_bytes) else {
-            continue;
-        };
-        let name = name_text.to_owned();
-        declarations.push((offset, name));
-    }
     let scene_finder = memchr::memmem::Finder::new(SCENE_SOURCE_MARKER);
-    let mut declarations = declarations.into_iter().peekable();
+    let mut declarations = schema_one_declarations(payload).peekable();
     let mut intervals = Vec::new();
-    while let Some((offset, name)) = declarations.next() {
-        let start = offset + 6 + name.len();
-        let end = declarations.peek().map_or(payload.len(), |(next, _)| *next);
+    while let Some(declaration) = declarations.next() {
+        let start = declaration.body();
+        let end = declarations
+            .peek()
+            .map_or(payload.len(), |next| next.offset);
         let Some(content) = ByteRange::new(start, end) else {
             continue;
         };
@@ -611,8 +587,8 @@ pub(crate) fn class_intervals(payload: &[u8]) -> Vec<ClassInterval> {
             source_ids.push(source);
         }
         intervals.push(ClassInterval {
-            name,
-            class_offset: offset,
+            name: declaration.name.to_owned(),
+            class_offset: declaration.offset,
             content,
             source_ids,
         });
@@ -1108,28 +1084,17 @@ fn persistent_surface_references(
     payload: &[u8],
     range: ByteRange,
 ) -> Result<Vec<PersistentSurfaceReference>, cadmpeg_core::CodecError> {
-    const MARKER: &[u8] = &[0xff, 0xfe, 0xff];
+    let payload = &payload[..range.end().min(payload.len())];
     let mut references = Vec::new();
     let mut at = range.start();
-    while at + 4 <= range.end() && at + 4 <= payload.len() {
-        if payload.get(at..at + MARKER.len()) != Some(MARKER) {
-            at += 1;
-            continue;
-        }
-        let count = usize::from(payload[at + 3]);
-        let start = at + 4;
-        let Some(end) = count
-            .checked_mul(2)
-            .and_then(|length| start.checked_add(length))
-            .filter(|end| *end <= range.end())
-        else {
+    while at < payload.len() {
+        let Some(text) = text_range(payload, at) else {
             at += 1;
             continue;
         };
-        let Some(raw) = payload.get(start..end) else {
-            at += 1;
-            continue;
-        };
+        let end = text.end;
+        let raw = &payload[text];
+        let count = raw.len() / 2;
         let text = match ctx.utf16le_text(raw, count, false, "decode display-list reference text") {
             Ok(text) => text,
             Err(cadmpeg_core::CodecError::Malformed(_)) => {
@@ -1350,18 +1315,6 @@ fn assign_unique_surface_owners_with_workers(
     work_limit: usize,
     workers: usize,
 ) -> Result<Vec<cadmpeg_ir::tessellation::TessellationId>, cadmpeg_core::CodecError> {
-    for face in &ir.geometry.faces {
-        if let Some(stated) = face.tolerance {
-            if stated.get() < EPS_DISPLAY_QUANTIZATION {
-                return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                    "sldprt face {} evaluation tolerance {} is below display quantization floor {}",
-                    face.id,
-                    stated.get(),
-                    EPS_DISPLAY_QUANTIZATION
-                )));
-            }
-        }
-    }
     if !ir.model.tessellations.iter().any(needs_surface_owner) {
         return Ok(Vec::new());
     }
@@ -1467,33 +1420,16 @@ fn assign_unique_surface_owners_with_workers(
             candidates.push(candidate);
         }
     }
-    if candidates.len() >= 64 {
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            candidates.len(),
-            |idx| {
-                candidates[idx]
-                    .surface
-                    .solved()
-                    .and_then(NurbsPatchBoxes::of)
-            },
-            || Some(()),
-            |(), idx| {
-                candidates[idx]
-                    .surface
-                    .solved()
-                    .and_then(NurbsPatchBoxes::of)
-            },
-        );
-        for (candidate, boxes) in candidates
-            .iter_mut()
-            .zip(ordered.serial.into_iter().chain(ordered.parallel))
-        {
-            candidate.patch_boxes = boxes;
-        }
-    } else {
-        for candidate in &mut candidates {
-            candidate.patch_boxes = candidate.surface.solved().and_then(NurbsPatchBoxes::of);
-        }
+    let boxes = Schedule::default()
+        .when(candidates.len() >= 64)
+        .map(candidates.len(), |at| {
+            candidates[at]
+                .surface
+                .solved()
+                .and_then(NurbsPatchBoxes::of)
+        });
+    for (candidate, boxes) in candidates.iter_mut().zip(boxes) {
+        candidate.patch_boxes = boxes;
     }
 
     let solves = cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default();
@@ -1944,61 +1880,21 @@ pub(crate) fn assign_persistent_owners(
     stored: &HashSet<BodyId>,
 ) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
     let face_bodies = face_bodies(&ir.geometry);
-    let mut faces_by_identity = HashMap::<&PersistentFaceIdentity, Option<&FaceId>>::new();
-    for (target, identity) in face_identities
-        .iter()
-        .filter(|(face, _)| owns_display(&face_bodies, face, stored))
-    {
-        match faces_by_identity.entry(identity) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(target));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if entry.get().as_ref().is_some_and(|face| face != &target) {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
-    }
-
-    let mut bindings_by_mesh = HashMap::<&str, Option<&PersistentFaceIdentity>>::new();
-    for binding in bindings {
-        let key = binding.tessellation.as_str();
-        let identity = &binding.identity;
-        match bindings_by_mesh.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(identity));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if entry.get() != &Some(identity) {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
-    }
-
-    let mut assigned = Vec::new();
-    for mesh in &mut ir.model.tessellations {
-        if !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Unresolved) {
-            continue;
-        }
-        let Some(Some(identity)) = bindings_by_mesh.get(mesh.id.as_str()) else {
-            continue;
-        };
-        let Some(Some(face)) = faces_by_identity.get(identity) else {
-            continue;
-        };
-        let Some(body) = face_bodies.get(*face) else {
-            continue;
-        };
-        let assigned_id = mesh.id.clone();
-        mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
-            body: body.clone(),
-            faces: vec![(*face).clone()],
-        };
-        assigned.push(assigned_id);
-    }
-    assigned
+    let faces_by_identity = unique_by_key(
+        face_identities
+            .iter()
+            .filter(|(face, _)| owns_display(&face_bodies, face, stored))
+            .map(|(face, identity)| (identity, face)),
+    );
+    let identities_by_table = unique_by_key(
+        bindings
+            .iter()
+            .map(|binding| (binding.tessellation.as_str(), &binding.identity)),
+    );
+    assign_owners(&mut ir.model.tessellations, &face_bodies, |table| {
+        let identity = (*identities_by_table.get(table)?)?;
+        *faces_by_identity.get(identity)?
+    })
 }
 
 /// Bind `DisplayLists` tables to faces through the face key at `M+0x64`.
@@ -2025,26 +1921,38 @@ pub(crate) fn assign_face_key_owners(
             .iter()
             .map(|binding| (binding.key, binding.tessellation.as_str())),
     );
-    let mut owners = HashMap::new();
+    let mut faces_by_table = HashMap::new();
     for (key, table) in &tables_by_key {
-        let (Some(table), Some(Some(face))) = (table, faces_by_key.get(key)) else {
-            continue;
-        };
-        if let Some(body) = face_bodies.get(*face) {
-            owners.insert(*table, (*face, body));
+        if let (Some(table), Some(Some(face))) = (table, faces_by_key.get(key)) {
+            faces_by_table.insert(*table, *face);
         }
     }
+    assign_owners(&mut ir.model.tessellations, &face_bodies, |table| {
+        faces_by_table.get(table).copied()
+    })
+}
+
+/// Gives each mesh without an owner the face that `face_of` states for its
+/// table, with the body of that face. Returns the meshes that gain an owner.
+fn assign_owners<'a>(
+    meshes: &mut [cadmpeg_ir::tessellation::Tessellation],
+    face_bodies: &HashMap<FaceId, BodyId>,
+    face_of: impl Fn(&str) -> Option<&'a FaceId>,
+) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
     let mut assigned = Vec::new();
-    for mesh in &mut ir.model.tessellations {
+    for mesh in meshes {
         if !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Unresolved) {
             continue;
         }
-        let Some((face, body)) = owners.get(mesh.id.as_str()) else {
+        let Some(face) = face_of(mesh.id.as_str()) else {
+            continue;
+        };
+        let Some(body) = face_bodies.get(face) else {
             continue;
         };
         mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
-            body: (*body).clone(),
-            faces: vec![(*face).clone()],
+            body: body.clone(),
+            faces: vec![face.clone()],
         };
         assigned.push(mesh.id.clone());
     }
@@ -2055,22 +1963,9 @@ pub(crate) fn assign_face_key_owners(
 fn unique_by_key<K: Eq + std::hash::Hash, V: PartialEq>(
     pairs: impl IntoIterator<Item = (K, V)>,
 ) -> HashMap<K, Option<V>> {
-    let mut found = HashMap::<K, Option<V>>::new();
+    let mut found = HashMap::new();
     for (key, value) in pairs {
-        match found.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(value));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if entry
-                    .get()
-                    .as_ref()
-                    .is_some_and(|previous| *previous != value)
-                {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
+        insert_consistent(&mut found, key, value);
     }
     found
 }
@@ -2180,7 +2075,7 @@ enum PlanarOuter {
 #[derive(Debug, Clone)]
 enum PlanarHole {
     Polygon {
-        boundary: TrimPolygon,
+        boundary: Box<TrimPolygon>,
         triangles: Vec<[Point2; 3]>,
         bounds: Option<(Point2, Point2)>,
         triangle_boxes: Vec<(Point2, Point2)>,
@@ -2189,24 +2084,9 @@ enum PlanarHole {
 }
 
 impl PlanarHole {
-    fn polygon(boundary: Vec<Point2>, tolerance: f64, work: &WorkBudget) -> Option<Self> {
-        let triangles = triangulate_polygon_checked(&boundary, tolerance, work, true)?;
-        Some(Self::from_triangulated(
-            TrimPolygon::new(boundary),
-            triangles,
-        ))
-    }
-
-    fn polygon_presumed_simple(
-        boundary: Vec<Point2>,
-        tolerance: f64,
-        work: &WorkBudget,
-    ) -> Option<Self> {
-        let triangles = triangulate_polygon_checked(&boundary, tolerance, work, false)?;
-        Some(Self::from_triangulated(
-            TrimPolygon::new_simple_at(boundary, tolerance),
-            triangles,
-        ))
+    fn polygon(boundary: TrimPolygon, tolerance: f64, work: &WorkBudget) -> Option<Self> {
+        let triangles = triangulate_polygon(&boundary, tolerance, work)?;
+        Some(Self::from_triangulated(boundary, triangles))
     }
 
     fn from_triangulated(boundary: TrimPolygon, triangles: Vec<[Point2; 3]>) -> Self {
@@ -2224,7 +2104,7 @@ impl PlanarHole {
             });
         }
         Self::Polygon {
-            boundary,
+            boundary: Box::new(boundary),
             triangles,
             bounds: overall,
             triangle_boxes,
@@ -2567,8 +2447,8 @@ fn closed_planar_circle(
     let end_point = *points.get(&vertices.get(edge.end()?)?.point)?;
     if radius <= tolerance
         || axis.dot(frame.normal).abs() < 1.0 - EPS_AXIS_ALIGNMENT
-        || analytic_surface_residual(surface.solved()?, center)? > tolerance
-        || analytic_surface_residual(surface.solved()?, boundary_point)? > tolerance
+        || surface.solved()?.signed_distance(center)?.abs() > tolerance
+        || surface.solved()?.signed_distance(boundary_point)?.abs() > tolerance
         || boundary_point.distance(end_point) > tolerance
         || (boundary_point.distance(center) - radius).abs() > tolerance
     {
@@ -2609,7 +2489,7 @@ fn planar_boundary_samples(
             let radius = circle_curve.radius().get();
             if axis.dot(frame.normal).abs() < 1.0 - EPS_AXIS_ALIGNMENT
                 || radius <= tolerance
-                || analytic_surface_residual(surface.solved()?, center)? > tolerance
+                || surface.solved()?.signed_distance(center)?.abs() > tolerance
             {
                 return None;
             }
@@ -2663,7 +2543,7 @@ fn planar_boundary_samples(
             if axis.dot(frame.normal).abs() < 1.0 - EPS_AXIS_ALIGNMENT
                 || major_radius <= tolerance
                 || minor_radius <= tolerance
-                || analytic_surface_residual(surface.solved()?, center)? > tolerance
+                || surface.solved()?.signed_distance(center)?.abs() > tolerance
             {
                 return None;
             }
@@ -2749,8 +2629,9 @@ impl PlanarArc {
                 .center
                 .translated(self.first_direction, self.first_radius * parameter.cos())
                 .translated(self.second_direction, self.second_radius * parameter.sin());
-            if analytic_surface_residual(solved_surface, point)
-                .is_none_or(|residual| residual > tolerance)
+            if solved_surface
+                .signed_distance(point)
+                .is_none_or(|distance| distance.abs() > tolerance)
             {
                 return None;
             }
@@ -2839,7 +2720,7 @@ fn planar_trim(
         coordinate_scale,
     } = *topology;
     let frame = plane_frame(surface.solved()?)?;
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let sampling_tolerance = tolerance.max(
         coordinate_scale * f64::from(f32::EPSILON) * DISPLAY_QUANTIZATION_ULPS
             + EPS_DISPLAY_QUANTIZATION,
@@ -2868,15 +2749,11 @@ fn planar_trim(
             if coedge.owner_loop != loop_.id {
                 return None;
             }
-            let ends = edge.ends.as_ref()?;
-            let (start, end) = match coedge.sense {
-                Sense::Forward => (&ends.start, &ends.end),
-                Sense::Reversed => (&ends.end, &ends.start),
-            };
+            let (start, end) = edge.ends.as_ref()?.along(coedge.sense);
             let start = *points.get(&vertices.get(start)?.point)?;
             let end = *points.get(&vertices.get(end)?.point)?;
-            if analytic_surface_residual(surface.solved()?, start)? > tolerance
-                || analytic_surface_residual(surface.solved()?, end)? > tolerance
+            if surface.solved()?.signed_distance(start)?.abs() > tolerance
+                || surface.solved()?.signed_distance(end)?.abs() > tolerance
                 || previous_end.is_some_and(|previous: Point3| previous.distance(start) > tolerance)
             {
                 return None;
@@ -2916,13 +2793,16 @@ fn planar_trim(
         }
         (PlanarOuter::Circle(outer), planar_holes)
     } else {
+        let mut polygons = polygons
+            .into_iter()
+            .map(TrimPolygon::new)
+            .collect::<Vec<_>>();
         // Every polygon participates in a containment pair when more than
         // one is present. Establish simplicity once before testing pairs.
-        let presumed_simple = polygons.len() > 1;
-        if presumed_simple
+        if polygons.len() > 1
             && !polygons.iter().all(|polygon| {
-                charge_product(work, polygon.len(), polygon.len())
-                    && is_simple_polygon(polygon, sampling_tolerance)
+                charge_product(work, polygon.points.len(), polygon.points.len())
+                    && polygon.is_simple(sampling_tolerance)
             })
         {
             return None;
@@ -2934,20 +2814,17 @@ fn planar_trim(
                 if index == inner_index {
                     continue;
                 }
-                if !charge_product(work, inner.len(), outer.len()) {
-                    return None;
-                }
-                if !polygon_inside_polygon(inner, outer, sampling_tolerance) {
+                if !polygon_inside_polygon(inner, outer, sampling_tolerance, work)? {
                     contains_all = false;
                     break;
                 }
             }
             if contains_all {
                 for circle in &circles {
-                    if !work.charge_by(outer.len()) {
+                    if !work.charge_by(outer.points.len()) {
                         return None;
                     }
-                    if !circle_inside_polygon(outer, *circle, sampling_tolerance) {
+                    if !circle_inside_polygon(&outer.points, *circle, sampling_tolerance) {
                         contains_all = false;
                         break;
                     }
@@ -2958,24 +2835,17 @@ fn planar_trim(
             }
         }
         let outer_index = outer_index?;
-        let outer_polygon = &polygons[outer_index];
-        let mut polygon_holes = Vec::new();
-        for (index, polygon) in polygons.iter().enumerate() {
-            if index != outer_index {
-                polygon_holes.push(polygon);
-            }
-        }
+        let outer_trim = polygons.remove(outer_index);
+        let polygon_holes = polygons;
         for (index, left) in polygon_holes.iter().enumerate() {
             for right in &polygon_holes[index + 1..] {
-                if !charge_product(work, left.len(), right.len())
-                    || polygons_overlap(left, right, sampling_tolerance)
-                {
+                if polygons_overlap(left, right, sampling_tolerance, work)? {
                     return None;
                 }
             }
             for circle in &circles {
-                if !work.charge_by(left.len())
-                    || circle_overlaps_polygon(*circle, left, sampling_tolerance)
+                if !work.charge_by(left.points.len())
+                    || circle_overlaps_polygon(*circle, &left.points, sampling_tolerance)
                 {
                     return None;
                 }
@@ -2998,22 +2868,8 @@ fn planar_trim(
             holes.push(PlanarHole::Circle(circle));
         }
         for polygon in polygon_holes {
-            let mut boundary = Vec::new();
-            boundary.extend_from_slice(polygon);
-            let hole = if presumed_simple {
-                PlanarHole::polygon_presumed_simple(boundary, sampling_tolerance, work)?
-            } else {
-                PlanarHole::polygon(boundary, sampling_tolerance, work)?
-            };
-            holes.push(hole);
+            holes.push(PlanarHole::polygon(polygon, sampling_tolerance, work)?);
         }
-        let mut outer = Vec::new();
-        outer.extend_from_slice(outer_polygon);
-        let outer_trim = if presumed_simple {
-            TrimPolygon::new_simple_at(outer, sampling_tolerance)
-        } else {
-            TrimPolygon::new(outer)
-        };
         (PlanarOuter::Polygon(outer_trim), holes)
     };
     Some(PlanarTrim {
@@ -3031,7 +2887,7 @@ fn planar_hole_trim(
 ) -> Option<PlanarTrim> {
     let loops = topology.loops;
     let frame = plane_frame(surface.solved()?)?;
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let mut has_polygon_loop = false;
     for loop_id in face.loops.boundary()? {
         let loop_ = loops.get(loop_id)?;
@@ -3096,7 +2952,7 @@ fn cylindrical_trim(
     if loop_.face != face.id || loop_.coedges().is_empty() || loop_.vertices().next().is_some() {
         return None;
     }
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let mut axial_bounds = None::<(f64, f64)>;
     for coedge_id in loop_.coedges() {
         let coedge = *coedges.get(coedge_id)?;
@@ -3126,7 +2982,7 @@ fn cylindrical_trim(
         for vertex_id in edge.vertices() {
             let vertex = vertices.get(vertex_id)?;
             let point = *points.get(&vertex.point)?;
-            if analytic_surface_residual(surface.solved()?, point)? > tolerance {
+            if surface.solved()?.signed_distance(point)?.abs() > tolerance {
                 return None;
             }
             let axial = point.vector_from(origin).dot(axis);
@@ -3204,7 +3060,7 @@ fn conical_trim(
     if loop_.face != face.id || loop_.coedges().is_empty() || loop_.vertices().next().is_some() {
         return None;
     }
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let mut axial_bounds = None::<(f64, f64)>;
     let mut angles = Vec::new();
     for coedge_id in loop_.coedges() {
@@ -3227,8 +3083,9 @@ fn conical_trim(
                     || nurbs.pole_rows().count() != 2
                     || nurbs.control_points().iter().any(|point| {
                         surface.solved().is_none_or(|surface| {
-                            analytic_surface_residual(surface, point.get())
-                                .is_none_or(|residual| residual > tolerance)
+                            surface
+                                .signed_distance(point.get())
+                                .is_none_or(|distance| distance.abs() > tolerance)
                         })
                     })
                 {
@@ -3290,7 +3147,7 @@ fn conical_trim(
         for vertex_id in edge.vertices() {
             let vertex = vertices.get(vertex_id)?;
             let point = *points.get(&vertex.point)?;
-            if analytic_surface_residual(surface.solved()?, point)? > tolerance {
+            if surface.solved()?.signed_distance(point)?.abs() > tolerance {
                 return None;
             }
             let axial = point.vector_from(origin).dot(axis);
@@ -3362,6 +3219,8 @@ fn cone_angle(
         .then_some(angle.rem_euclid(std::f64::consts::TAU))
 }
 
+/// The start and the span of the smallest arc that holds `angles`, each in
+/// `[0, 2π)`: a full turn where they are one direction, on either side of zero.
 fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
     angles.retain(|angle| angle.is_finite());
     if angles.is_empty() {
@@ -3369,6 +3228,11 @@ fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
     }
     angles.sort_by(f64::total_cmp);
     angles.dedup_by(|left, right| (*left - *right).abs() <= EPS_CYLINDER_ANGLE);
+    if let [first, .., last] = angles[..] {
+        if first + std::f64::consts::TAU - last <= EPS_CYLINDER_ANGLE {
+            angles.pop();
+        }
+    }
     if angles.len() == 1 {
         return Some((angles[0], std::f64::consts::TAU));
     }
@@ -3447,117 +3311,83 @@ fn signed_area_twice(left: Point2, middle: Point2, right: Point2) -> f64 {
     (middle.u - left.u) * (right.v - middle.v) - (middle.v - left.v) * (right.u - middle.u)
 }
 
-fn is_simple_polygon(polygon: &[Point2], tolerance: f64) -> bool {
-    simple_polygon_area_twice(polygon, tolerance).is_some()
+/// One edge of a polygon, with the box of its ends.
+#[derive(Debug, Clone)]
+struct SweptEdge {
+    /// The index of the start vertex.
+    index: usize,
+    start: Point2,
+    end: Point2,
+    u: (f64, f64),
+    v: (f64, f64),
 }
 
-/// Twice the signed area of a simple polygon: at least three vertices, an
-/// area above the squared tolerance, and no two non-adjacent edges that
-/// meet.
-fn simple_polygon_area_twice(
-    polygon: &[Point2],
-    tolerance: f64,
-) -> Option<cadmpeg_ir::scalar::FiniteReal> {
-    if polygon.len() < 3 {
-        return None;
-    }
-    let area = cadmpeg_ir::math::planar::polygon_area_twice(polygon)?;
-    if area.get().abs() <= tolerance * tolerance {
-        return None;
-    }
-    let len = polygon.len();
-    if len >= 12 && tolerance.is_finite() && tolerance >= 0.0 {
-        let mut edges = Vec::with_capacity(len);
-        for index in 0..len {
-            let start = polygon[index];
-            let end = polygon[(index + 1) % len];
-            edges.push((
+impl SweptEdge {
+    /// The edges of `polygon` by their lowest `u`.
+    fn of(polygon: &[Point2]) -> Vec<Self> {
+        let mut edges = polygon
+            .iter()
+            .zip(polygon.iter().cycle().skip(1))
+            .enumerate()
+            .map(|(index, (&start, &end))| Self {
                 index,
-                start.u.min(end.u),
-                start.u.max(end.u),
-                start.v.min(end.v),
-                start.v.max(end.v),
-            ));
-        }
-        edges.sort_by(|left, right| left.1.total_cmp(&right.1));
-        for (i, &(left_idx, _, left_max_u, left_min_v, left_max_v)) in edges.iter().enumerate() {
-            let u_limit = left_max_u + tolerance;
-            for &(right_idx, right_min_u, _, right_min_v, right_max_v) in &edges[i + 1..] {
-                if right_min_u > u_limit {
-                    break;
-                }
-                if right_min_v > left_max_v + tolerance || left_min_v > right_max_v + tolerance {
-                    continue;
-                }
-                let (lo, hi) = if left_idx < right_idx {
-                    (left_idx, right_idx)
-                } else {
-                    (right_idx, left_idx)
-                };
-                if hi == lo + 1 || (lo == 0 && hi + 1 == len) {
-                    continue;
-                }
-                if segments_intersect(
-                    polygon[lo],
-                    polygon[(lo + 1) % len],
-                    polygon[hi],
-                    polygon[(hi + 1) % len],
-                    tolerance,
-                ) {
-                    return None;
-                }
-            }
-        }
-        return Some(area);
+                start,
+                end,
+                u: (start.u.min(end.u), start.u.max(end.u)),
+                v: (start.v.min(end.v), start.v.max(end.v)),
+            })
+            .collect::<Vec<_>>();
+        edges.sort_by(|left, right| left.u.0.total_cmp(&right.u.0));
+        edges
     }
-    for left in 0..len {
-        for right in left + 1..len {
-            if right == left + 1 || (left == 0 && right + 1 == len) {
-                continue;
-            }
-            if segments_intersect(
-                polygon[left],
-                polygon[(left + 1) % len],
-                polygon[right],
-                polygon[(right + 1) % len],
-                tolerance,
-            ) {
-                return None;
-            }
-        }
+
+    /// The edges of `later` that start within the `u` range of this edge.
+    /// `later` is in order and starts no lower than this edge.
+    fn reached<'a>(&self, later: &'a [Self], tolerance: f64) -> impl Iterator<Item = &'a Self> {
+        let limit = self.u.1 + tolerance;
+        later.iter().take_while(move |other| other.u.0 <= limit)
     }
-    Some(area)
+
+    /// As [`segments_intersect`] answers.
+    fn meets(&self, other: &Self, tolerance: f64) -> bool {
+        other.v.0 <= self.v.1 + tolerance
+            && self.v.0 <= other.v.1 + tolerance
+            && segments_intersect(self.start, self.end, other.start, other.end, tolerance)
+    }
 }
 
-#[cfg(test)]
+/// Whether the polygon with these `edges` is simple: at least three vertices, an
+/// area above the squared tolerance, and no two non-adjacent edges that meet.
+fn is_simple_polygon(polygon: &[Point2], edges: &[SweptEdge], tolerance: f64) -> bool {
+    // The area admits only a polygon of finite vertices.
+    if polygon.len() < 3
+        || cadmpeg_ir::math::planar::polygon_area_twice(polygon)
+            .is_none_or(|area| area.get().abs() <= tolerance * tolerance)
+    {
+        return false;
+    }
+    let adjacent = |left: usize, right: usize| {
+        let (low, high) = (left.min(right), left.max(right));
+        high - low == 1 || (low == 0 && high + 1 == polygon.len())
+    };
+    edges.iter().enumerate().all(|(place, edge)| {
+        edge.reached(&edges[place + 1..], tolerance)
+            .all(|other| adjacent(edge.index, other.index) || !edge.meets(other, tolerance))
+    })
+}
+
 fn triangulate_polygon(
-    polygon: &[Point2],
+    boundary: &TrimPolygon,
     tolerance: f64,
     work: &WorkBudget,
 ) -> Option<Vec<[Point2; 3]>> {
-    triangulate_polygon_checked(polygon, tolerance, work, true)
-}
-
-fn triangulate_polygon_checked(
-    polygon: &[Point2],
-    tolerance: f64,
-    work: &WorkBudget,
-    check_simple: bool,
-) -> Option<Vec<[Point2; 3]>> {
-    if !charge_product(work, polygon.len(), polygon.len()) {
+    let polygon = boundary.points.as_slice();
+    if !charge_product(work, polygon.len(), polygon.len()) || !boundary.is_simple(tolerance) {
         return None;
     }
-    // The area admits only a polygon of finite vertices.
-    let area = if check_simple {
-        simple_polygon_area_twice(polygon, tolerance)?
-    } else {
-        let area = cadmpeg_ir::math::planar::polygon_area_twice(polygon)?;
-        if area.get().abs() <= tolerance * tolerance {
-            return None;
-        }
-        area
-    };
-    let orientation = area.get().signum();
+    let orientation = cadmpeg_ir::math::planar::polygon_area_twice(polygon)?
+        .get()
+        .signum();
     let finite_tol = tolerance.is_finite() && tolerance >= 0.0;
     let mut remaining = Vec::new();
     remaining.extend(0..polygon.len());
@@ -3723,19 +3553,10 @@ fn crossings_odd(
     edges: impl IntoIterator<Item = usize>,
     point: Point2,
 ) -> bool {
-    let mut inside = false;
-    for index in edges {
-        let start = polygon[index];
+    edges.into_iter().fold(false, |inside, index| {
         let end = polygon[(index + 1) % polygon.len()];
-        if (start.v > point.v) == (end.v > point.v) {
-            continue;
-        }
-        let crossing = start.u + (point.v - start.v) * (end.u - start.u) / (end.v - start.v);
-        if crossing > point.u {
-            inside = !inside;
-        }
-    }
-    inside
+        inside ^ ray_crosses(point, polygon[index], end)
+    })
 }
 
 /// Polygons with fewer edges are scanned whole.
@@ -3750,11 +3571,18 @@ const MIN_EDGE_BANDS: usize = 4;
 /// stays a normal number.
 const MIN_INDEXED_POLYGON_SCALE: f64 = 1.0e-200;
 
-/// A planar trim boundary, with its edges indexed by `v` when that pays.
+/// A planar trim boundary and the indexes that its tests read.
 #[derive(Debug, Clone)]
 struct TrimPolygon {
     points: Vec<Point2>,
+    /// The edges by `v`, when that pays.
     bands: Option<EdgeBands>,
+    /// The edges by their lowest `u`.
+    edges: Vec<SweptEdge>,
+    /// `None` when a vertex is not finite.
+    bounds: Option<(Point2, Point2)>,
+    /// Whether the polygon is convex, if it is simple.
+    convex: bool,
     /// The first tolerance whose simplicity was tested, and the answer.
     simple_at: std::sync::OnceLock<(u64, bool)>,
 }
@@ -3763,31 +3591,34 @@ impl TrimPolygon {
     fn new(points: Vec<Point2>) -> Self {
         Self {
             bands: EdgeBands::new(&points),
+            edges: SweptEdge::of(&points),
+            bounds: polygon_bounds(&points),
+            convex: polygon_is_convex(&points),
             points,
             simple_at: std::sync::OnceLock::new(),
         }
     }
 
-    fn new_simple_at(points: Vec<Point2>, tolerance: f64) -> Self {
-        let simple_at = std::sync::OnceLock::new();
-        simple_at.get_or_init(|| (tolerance.to_bits(), true));
-        Self {
-            bands: EdgeBands::new(&points),
-            points,
-            simple_at,
-        }
-    }
-
     fn is_simple(&self, tolerance: f64) -> bool {
         let key = tolerance.to_bits();
-        let cached = self
-            .simple_at
-            .get_or_init(|| (key, is_simple_polygon(&self.points, tolerance)));
+        let test = || is_simple_polygon(&self.points, &self.edges, tolerance);
+        let cached = self.simple_at.get_or_init(|| (key, test()));
         if cached.0 == key {
             cached.1
         } else {
-            is_simple_polygon(&self.points, tolerance)
+            test()
         }
+    }
+
+    /// Charges the edges that a containment test of `point` reads. `None` when
+    /// the budget is spent.
+    fn charge_containment(&self, point: Point2, tolerance: f64, work: &WorkBudget) -> Option<()> {
+        let read = self
+            .bands
+            .as_ref()
+            .and_then(|bands| bands.near(point, tolerance))
+            .map_or(self.points.len(), |edges| edges.len());
+        work.charge_by(read.max(1)).then_some(())
     }
 
     /// [`polygon_boundary_within`] over this polygon.
@@ -3981,7 +3812,11 @@ impl EdgeBands {
     /// The reach doubles that test's margin, which leaves room for rounding
     /// millions of times larger than its few ulps. `None` when `point` or
     /// `tolerance` is not finite.
-    fn near(&self, point: Point2, tolerance: f64) -> Option<impl Iterator<Item = usize> + '_> {
+    fn near(
+        &self,
+        point: Point2,
+        tolerance: f64,
+    ) -> Option<impl ExactSizeIterator<Item = usize> + '_> {
         if !point.is_finite() || !tolerance.is_finite() {
             return None;
         }
@@ -4003,7 +3838,6 @@ impl EdgeBands {
 struct CheckedPlanarPolygon<'a> {
     boundary: &'a TrimPolygon,
     tolerance: f64,
-    convex: bool,
     work: &'a WorkBudget,
 }
 
@@ -4013,10 +3847,9 @@ impl<'a> CheckedPlanarPolygon<'a> {
         if !charge_product(work, length, length) {
             return None;
         }
-        boundary.is_simple(tolerance).then(|| Self {
+        boundary.is_simple(tolerance).then_some(Self {
             boundary,
             tolerance,
-            convex: polygon_is_convex(&boundary.points),
             work,
         })
     }
@@ -4025,7 +3858,6 @@ impl<'a> CheckedPlanarPolygon<'a> {
         let Self {
             boundary,
             tolerance,
-            convex,
             work,
         } = *self;
         if triangle
@@ -4035,7 +3867,7 @@ impl<'a> CheckedPlanarPolygon<'a> {
             return false;
         }
         let points = &boundary.points;
-        if convex {
+        if boundary.convex {
             return charge_product(work, 3, points.len())
                 && triangle
                     .iter()
@@ -4186,16 +4018,23 @@ fn polygon_bounds(polygon: &[Point2]) -> Option<(Point2, Point2)> {
     Some((minimum, maximum))
 }
 
-/// Both polygons passed the owning trim's simplicity check.
-fn polygon_inside_polygon(inner: &[Point2], outer: &[Point2], tolerance: f64) -> bool {
-    let Some(first) = inner.first() else {
-        return true;
+/// Whether `outer` contains `inner`. Both polygons passed the owning trim's
+/// simplicity check. `None` when the budget is spent.
+fn polygon_inside_polygon(
+    inner: &TrimPolygon,
+    outer: &TrimPolygon,
+    tolerance: f64,
+    work: &WorkBudget,
+) -> Option<bool> {
+    let Some((first, rest)) = inner.points.split_first() else {
+        return Some(true);
     };
-    if !polygon_contains(outer, *first, tolerance) {
-        return false;
+    outer.charge_containment(*first, tolerance, work)?;
+    if !outer.contains(*first, tolerance) {
+        return Some(false);
     }
-    if tolerance.is_finite() && tolerance >= 0.0 && polygon_is_convex(outer) {
-        if let Some((minimum, maximum)) = polygon_bounds(inner) {
+    if tolerance.is_finite() && tolerance >= 0.0 && outer.convex {
+        if let Some((minimum, maximum)) = inner.bounds {
             let corners = [
                 minimum,
                 Point2::new(minimum.u, maximum.v),
@@ -4204,88 +4043,94 @@ fn polygon_inside_polygon(inner: &[Point2], outer: &[Point2], tolerance: f64) ->
             ];
             let mut contained = true;
             for corner in corners {
-                if !polygon_strictly_contains(outer, corner, tolerance) {
+                outer.charge_containment(corner, tolerance, work)?;
+                if !outer.strictly_contains(corner, tolerance) {
                     contained = false;
                     break;
                 }
             }
             // Convexity and strict containment of the box exclude boundary contact.
             if contained {
-                return true;
+                return Some(true);
             }
         }
     }
-    for point in &inner[1..] {
-        if !polygon_contains(outer, *point, tolerance) {
-            return false;
+    for point in rest {
+        outer.charge_containment(*point, tolerance, work)?;
+        if !outer.contains(*point, tolerance) {
+            return Some(false);
         }
     }
-    for (left_index, left) in inner.iter().enumerate() {
-        for (right_index, right) in outer.iter().enumerate() {
-            if segments_intersect(
-                *left,
-                inner[(left_index + 1) % inner.len()],
-                *right,
-                outer[(right_index + 1) % outer.len()],
-                tolerance,
-            ) {
-                return false;
-            }
-        }
-    }
-    true
+    Some(!boundaries_meet(inner, outer, tolerance, work)?)
 }
 
-fn polygons_overlap(first: &[Point2], second: &[Point2], tolerance: f64) -> bool {
-    // Preserve the first-pair early exit before the linear bounds pass.
-    if let Some((first_start, second_start)) = first.first().zip(second.first()) {
-        if segments_intersect(
-            *first_start,
-            first[1 % first.len()],
-            *second_start,
-            second[1 % second.len()],
-            tolerance,
-        ) {
-            return true;
+/// Whether an edge of `first` meets an edge of `second`, as
+/// [`segments_intersect`] answers. `None` when the budget is spent.
+fn boundaries_meet(
+    first: &TrimPolygon,
+    second: &TrimPolygon,
+    tolerance: f64,
+    work: &WorkBudget,
+) -> Option<bool> {
+    let (mut first, mut second) = (first.edges.as_slice(), second.edges.as_slice());
+    // The edge that starts at the lowest `u` meets only later edges that start
+    // within its own `u` range.
+    while let (Some(left), Some(right)) = (first.first(), second.first()) {
+        if !work.charge() {
+            return None;
+        }
+        let (edge, others) = if left.u.0.total_cmp(&right.u.0).is_le() {
+            first = &first[1..];
+            (left, second)
+        } else {
+            second = &second[1..];
+            (right, first)
+        };
+        for other in edge.reached(others, tolerance) {
+            if !work.charge() {
+                return None;
+            }
+            if edge.meets(other, tolerance) {
+                return Some(true);
+            }
         }
     }
+    Some(false)
+}
+
+/// Whether two simple polygons overlap or touch. `None` when the budget is
+/// spent.
+fn polygons_overlap(
+    first: &TrimPolygon,
+    second: &TrimPolygon,
+    tolerance: f64,
+    work: &WorkBudget,
+) -> Option<bool> {
     if tolerance.is_finite() && tolerance >= 0.0 {
         if let Some(((first_min, first_max), (second_min, second_max))) =
-            polygon_bounds(first).zip(polygon_bounds(second))
+            first.bounds.zip(second.bounds)
         {
             if first_max.u + tolerance < second_min.u
                 || second_max.u + tolerance < first_min.u
                 || first_max.v + tolerance < second_min.v
                 || second_max.v + tolerance < first_min.v
             {
-                return false;
+                return work.charge().then_some(false);
             }
         }
     }
-    for (first_index, first_start) in first.iter().enumerate() {
-        for (second_index, second_start) in second.iter().enumerate() {
-            if first_index == 0 && second_index == 0 {
-                continue;
-            }
-            if segments_intersect(
-                *first_start,
-                first[(first_index + 1) % first.len()],
-                *second_start,
-                second[(second_index + 1) % second.len()],
-                tolerance,
-            ) {
-                return true;
+    if boundaries_meet(first, second, tolerance, work)? {
+        return Some(true);
+    }
+    for (inner, outer) in [(first, second), (second, first)] {
+        for point in &inner.points {
+            outer.charge_containment(*point, tolerance, work)?;
+            if outer.strictly_contains(*point, tolerance) {
+                return Some(true);
             }
         }
     }
-    for (points, boundary) in [(first, second), (second, first)] {
-        for point in points {
-            if polygon_strictly_contains(boundary, *point, tolerance) {
-                return true;
-            }
-        }
-    }
-    false
+    Some(false)
 }
 
 fn triangles_have_positive_overlap(
@@ -4495,152 +4340,6 @@ fn circle_overlaps_polygon(circle: CircularHole, polygon: &[Point2], tolerance: 
         })
 }
 
-fn analytic_surface_normal(surface: &SolvedSurfaceGeometry, point: Point3) -> Option<Vector3> {
-    let subtract = |left: Point3, right: Point3| {
-        Vector3::new(left.x - right.x, left.y - right.y, left.z - right.z)
-    };
-    match surface {
-        SolvedSurfaceGeometry::Plane(plane_surface) => Some(*plane_surface.frame().axis().as_raw()),
-        SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = *cylinder_surface.frame().axis().as_raw();
-            let delta = subtract(point, origin);
-            let radial = delta - axis.scale(delta.dot(axis));
-            radial.unit()
-        }
-        SolvedSurfaceGeometry::Sphere(sphere_surface) => {
-            let center = sphere_surface.center().get();
-            subtract(point, center).unit()
-        }
-        SolvedSurfaceGeometry::Torus(torus_surface) => {
-            let center = torus_surface.center().get();
-            let axis = *torus_surface.frame().axis().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let delta = subtract(point, center);
-            let axial = delta.dot(axis);
-            let radial = delta - axis.scale(axial);
-            let radial_unit = radial.unit()?;
-            (radial_unit.scale(radial.norm() - major_radius) + axis.scale(axial)).unit()
-        }
-        SolvedSurfaceGeometry::Cone(cone_surface) => {
-            let origin = cone_surface.origin().get();
-            let axis = *cone_surface.frame().axis().as_raw();
-            let (reference, transverse) = perpendicular_basis(cone_surface.frame());
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            let slope = half_angle.tan();
-            if !slope.is_finite() {
-                return None;
-            }
-            let delta = point.vector_from(origin);
-            let axial = delta.dot(axis);
-            let major = delta.dot(reference);
-            let minor = delta.dot(transverse);
-            let elliptical_radius = major.hypot(minor / ratio);
-            if elliptical_radius <= f64::EPSILON {
-                return None;
-            }
-            let local_radius = radius + axial * slope;
-            (reference.scale(major / elliptical_radius)
-                + transverse.scale(minor / (ratio * ratio * elliptical_radius))
-                - axis.scale(slope * local_radius.signum()))
-            .unit()
-        }
-        SolvedSurfaceGeometry::Transformed(placed) if placed.transform().is_proper_rigid() => {
-            let transform = placed.transform();
-            transform
-                .apply_vector(analytic_surface_normal(
-                    placed.basis(),
-                    transform
-                        .try_inverse_affine()
-                        .ok()?
-                        .apply_point(point)?
-                        .get(),
-                )?)?
-                .unit()
-        }
-        SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => None,
-    }
-}
-
-fn analytic_surface_residual(surface: &SolvedSurfaceGeometry, point: Point3) -> Option<f64> {
-    let subtract = |left: Point3, right: Point3| {
-        Vector3::new(left.x - right.x, left.y - right.y, left.z - right.z)
-    };
-    match surface {
-        SolvedSurfaceGeometry::Plane(plane_surface) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            Some(subtract(point, origin).dot(*normal).abs())
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = *cylinder_surface.frame().axis().as_raw();
-            let radius = cylinder_surface.radius().get();
-            let delta = subtract(point, origin);
-            let radial = delta - axis.scale(delta.dot(axis));
-            Some((radial.norm() - radius).abs())
-        }
-        SolvedSurfaceGeometry::Sphere(sphere_surface) => {
-            let center = sphere_surface.center().get();
-            let radius = sphere_surface.radius().get();
-            Some((subtract(point, center).norm() - radius).abs())
-        }
-        SolvedSurfaceGeometry::Torus(torus_surface) => {
-            let center = torus_surface.center().get();
-            let axis = *torus_surface.frame().axis().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            let delta = subtract(point, center);
-            let axial = delta.dot(axis);
-            let radial = delta - axis.scale(axial);
-            Some(
-                (((radial.norm() - major_radius).powi(2) + axial.powi(2)).sqrt() - minor_radius)
-                    .abs(),
-            )
-        }
-        SolvedSurfaceGeometry::Cone(cone_surface) => {
-            let origin = cone_surface.origin().get();
-            let axis = *cone_surface.frame().axis().as_raw();
-            let (reference, transverse) = perpendicular_basis(cone_surface.frame());
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            let slope = half_angle.tan();
-            if !slope.is_finite() {
-                return None;
-            }
-            let delta = subtract(point, origin);
-            let axial = delta.dot(axis);
-            let major = delta.dot(reference);
-            let minor = delta.dot(transverse);
-            let local_radius = radius + axial * slope;
-            let elliptical_radius = major.hypot(minor / ratio);
-            Some((elliptical_radius - local_radius.abs()).abs())
-        }
-        SolvedSurfaceGeometry::Transformed(placed) if placed.transform().is_proper_rigid() => {
-            analytic_surface_residual(
-                placed.basis(),
-                placed
-                    .transform()
-                    .try_inverse_affine()
-                    .ok()?
-                    .apply_point(point)?
-                    .get(),
-            )
-        }
-        SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => None,
-    }
-    .filter(|residual| residual.is_finite())
-}
-
 #[derive(Debug, Clone, Copy)]
 struct SurfaceMeasure {
     residual: f64,
@@ -4781,14 +4480,15 @@ fn surface_measure_with(
             return Ok(Some(measure));
         }
     }
-    let Some(residual) = analytic_surface_residual(surface, point) else {
+    let Some(distance) = surface.signed_distance(point) else {
         return Ok(None);
     };
     Ok(Some(SurfaceMeasure {
-        residual,
+        residual: distance.abs(),
         normal: with_normal
-            .then(|| analytic_surface_normal(surface, point))
-            .flatten(),
+            .then(|| surface.normal_at(point))
+            .flatten()
+            .map(|normal| *normal.as_raw()),
     }))
 }
 

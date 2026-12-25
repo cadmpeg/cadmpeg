@@ -24,9 +24,31 @@ fn read_fixture(diameter: f64) -> (CadIr, crate::design_read::DesignRead) {
     }
     (ir, read)
 }
-use crate::design_read::relations::{SketchConstraintDefinitionInput as Kind, SketchLocus};
+use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
 use crate::design_read::sketches::{EllipseRadii, SketchEntity, SketchGeometryDefinition};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::scalar::{Angle, Length};
+
+/// Adds the sketch point `id` at (50, 0) of the record `native_ref` to the
+/// first sketch of `read`.
+fn push_corner_point(
+    read: &mut crate::design_read::DesignRead,
+    id: &cadmpeg_ir::design::ids::SketchEntityId,
+    native_ref: &str,
+) {
+    read.sketch_entities.push(
+        SketchEntity::new(
+            id.clone(),
+            read.sketches[0].id.clone(),
+            SketchGeometryDefinition::Point {
+                position: cadmpeg_ir::math::Point2::new(50.0, 0.0),
+            }
+            .try_into()
+            .unwrap(),
+        )
+        .with_native_ref(Some(native_ref.to_owned())),
+    );
+}
 
 fn design_entity<'a>(
     ir: &'a CadIr,
@@ -295,22 +317,9 @@ fn three_coincident_loci_are_restated_by_their_shared_point() {
 
 #[test]
 fn duplicate_corner_point_prefers_stated_endpoint_of_both_lines() {
-    use cadmpeg_ir::math::Point2;
-
     let (mut ir, mut read) = read_fixture(10.0);
     let extra = entity("duplicate-corner");
-    read.sketch_entities.push(
-        SketchEntity::new(
-            extra.clone(),
-            read.sketches[0].id.clone(),
-            SketchGeometryDefinition::Point {
-                position: Point2::new(50.0, 0.0),
-            }
-            .try_into()
-            .unwrap(),
-        )
-        .with_native_ref(Some("synthetic:test:record#duplicate-b".to_owned())),
-    );
+    push_corner_point(&mut read, &extra, "synthetic:test:record#duplicate-b");
     project_read(&mut ir, &read, &HashSet::new());
     let stated = design_entity(&ir, &entity("b"));
     assert_eq!(
@@ -331,22 +340,9 @@ fn duplicate_corner_point_prefers_stated_endpoint_of_both_lines() {
 
 #[test]
 fn duplicate_corner_point_sharing_stated_record_remains_ambiguous() {
-    use cadmpeg_ir::math::Point2;
-
     let (mut ir, mut read) = read_fixture(10.0);
     let ambiguous = entity("ambiguous-corner");
-    read.sketch_entities.push(
-        SketchEntity::new(
-            ambiguous.clone(),
-            read.sketches[0].id.clone(),
-            SketchGeometryDefinition::Point {
-                position: Point2::new(50.0, 0.0),
-            }
-            .try_into()
-            .unwrap(),
-        )
-        .with_native_ref(Some("synthetic:test:record#b".to_owned())),
-    );
+    push_corner_point(&mut read, &ambiguous, "synthetic:test:record#b");
     project_read(&mut ir, &read, &HashSet::new());
     assert!(design_entity(&ir, &entity("b")).roles.is_empty());
     assert!(design_entity(&ir, &ambiguous).roles.is_empty());

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{
+    assert_lossless, assert_valid_model, code_count, decode, first_nurbs_surface, nurbs_curve_at,
+    nurbs_surface_at, reports_text, split_keeping_levels, GLOBAL_V4_0, GLOBAL_V5_0,
+};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 use std::io::Cursor;
@@ -10,10 +14,16 @@ use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::Surface;
+use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Edge;
@@ -51,7 +61,78 @@ use crate::global::GlobalTable;
 const EPS_RATIONAL_RULED: f64 = 1.0e-10;
 const EPS_LINEAR_BEZIER_RULED: f64 = 1.0e-5;
 
-use super::{angular_basis, offset_indicator_parameters, tabulated_directrix_type_allowed};
+use super::{offset_indicator_parameters, revolution_turn, tabulated_directrix_type_allowed};
+
+/// Asserts the version that governed the decode of `result`.
+#[track_caller]
+fn assert_effective_version(result: &DecodeResult, version: &str) {
+    assert_eq!(
+        result.report().dialects().unwrap().primary().declared()["effective_version"],
+        version
+    );
+}
+
+/// The surface `id` of `result` and the definition of the construction that
+/// backs it.
+#[track_caller]
+fn constructed_surface<'a>(
+    result: &'a DecodeResult,
+    id: &str,
+) -> (&'a Surface, &'a ProceduralSurfaceDefinition) {
+    let geometry = &result.ir().geometry;
+    let surface = geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == id)
+        .unwrap_or_else(|| panic!("no surface {id}"));
+    let SurfaceGeometry::Procedural { construction, .. } = &surface.geometry else {
+        panic!("expected a construction-backed surface at {id}");
+    };
+    let procedural = geometry
+        .procedural_surfaces
+        .iter()
+        .find(|procedural| procedural.id == *construction)
+        .unwrap_or_else(|| panic!("no construction of {id}"));
+    (surface, procedural.definition())
+}
+
+/// The geometry of the curve `id` of `result`.
+#[track_caller]
+fn curve_geometry<'a>(result: &'a DecodeResult, id: &CurveId) -> &'a CurveGeometry {
+    &result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id == *id)
+        .unwrap_or_else(|| panic!("no curve {id:?}"))
+        .geometry
+}
+
+/// The point of `geometry` at `parameter`.
+#[track_caller]
+fn point_on_curve(geometry: &CurveGeometry, parameter: f64) -> FinitePoint3 {
+    cadmpeg_ir::eval::decode::curve_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        geometry,
+        parameter,
+    )
+    .expect("directrix evaluates")
+}
+
+/// The point of the surface `id` of `result` at `(u, v)`.
+#[track_caller]
+fn point_on_surface(result: &DecodeResult, id: &SurfaceId, u: f64, v: f64) -> FinitePoint3 {
+    let index = cadmpeg_ir::index::ModelIndex::build(result.ir());
+    cadmpeg_ir::eval::model_surface_point_by_id(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &index,
+        id,
+        u,
+        v,
+    )
+    .expect("surface evaluates")
+}
 
 fn type128_surface_with_closure(
     global: &[u8],
@@ -62,16 +143,37 @@ fn type128_surface_with_closure(
     let parameters =
         format!("128,1,1,1,1,{closed_u},{closed_v},1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,{poles},0,1,0,1;");
     owned_test_file_with_global_and_line_fonts(
-        &[OwnedTestEntity {
-            entity_type: 128,
-            form: 0,
-            label: "SURFACE".into(),
-            status: "00000000",
-            parameters,
-        }],
+        &[OwnedTestEntity::new(
+            128, 0, "SURFACE", "00000000", parameters,
+        )],
         global,
         &[(1, 1)],
     )
+}
+
+/// Asserts that `surface` at `(u, v)` lies the fraction `v` of the way from the
+/// first rail at `u` to the second rail at `u * second_rate`.
+#[track_caller]
+fn assert_ruled_between<const N: usize>(
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    rails: [&NurbsCurve; 2],
+    second_rate: f64,
+    samples: [(f64, f64); N],
+) {
+    for (u, v) in samples {
+        let first_point = nurbs_curve_at(rails[0], u).expect("first rail point");
+        let second_point = nurbs_curve_at(rails[1], second_rate * u).expect("second rail point");
+        let expected = Point3::new(
+            (1.0 - v) * first_point.x + v * second_point.x,
+            (1.0 - v) * first_point.y + v * second_point.y,
+            (1.0 - v) * first_point.z + v * second_point.z,
+        );
+        let actual = nurbs_surface_at(surface, u, v).expect("ruled surface point");
+        assert!(
+            actual.distance(expected) <= EPS_RATIONAL_RULED,
+            "({u}, {v})"
+        );
+    }
 }
 
 #[test]
@@ -119,12 +221,7 @@ fn decode_type_140_uses_the_bounded_support_midpoint_normal() {
             "offset indicator is not the support normal at the designated parameters",
         ),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(offset_nurbs_surface_file(indicator)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(offset_nurbs_surface_file(indicator));
 
         assert!(result
             .ir()
@@ -154,24 +251,20 @@ fn decode_type_140_uses_the_bounded_support_midpoint_normal() {
 
 #[test]
 fn decode_skips_a_nurbs_surface_over_its_pole_limit() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                entity_type: 128,
-                form: 0,
-                label: "SURFACE".into(),
-                status: "00000000",
-                parameters: "128,1000,1000,1,1,0,0,0,0,0;".into(),
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(owned_test_file(&[OwnedTestEntity::new(
+        128,
+        0,
+        "SURFACE",
+        "00000000",
+        "128,1000,1000,1,1,0,0,0,0,0;",
+    )]));
 
     assert!(decoded.ir().geometry.surfaces.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss.message.contains("surface pole count exceeds 1000000")
-    }));
+    assert!(reports_text(
+        decoded.report(),
+        IgesLossCode::GeometryNotProjected,
+        "surface pole count exceeds 1000000"
+    ));
     crate::test_support::assert_gives_up(decoded.report(), &[("entity", 1)]);
 }
 
@@ -187,27 +280,21 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
     assert!(!super::revolution_pole_count_exceeds_limit(2, 9));
 
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "AXIS".into(),
-            status: "00010000",
-            parameters: "110,0,0,0,0,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: "PROFILE".into(),
-            status: "00010000",
-            parameters: "126,1,1,1,0,1,0,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 120,
-            form: 0,
-            label: "REVOLVE".into(),
-            status: "00000000",
-            parameters: "120,1,3,0,6.283185307179586;".into(),
-        },
+        OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
+        OwnedTestEntity::new(
+            126,
+            0,
+            "PROFILE",
+            "00010000",
+            "126,1,1,1,0,1,0,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,0,1;",
+        ),
+        OwnedTestEntity::new(
+            120,
+            0,
+            "REVOLVE",
+            "00000000",
+            "120,1,3,0,6.283185307179586;",
+        ),
     ]);
     let scan = crate::card::scan(&bytes).unwrap();
     let (global, _) = crate::test_support::parse_global(&scan).unwrap();
@@ -318,12 +405,12 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
 }
 
 #[test]
-fn angular_basis_canonicalizes_a_full_sweep_with_decimal_roundoff() {
-    let basis = angular_basis(0.0, std::f64::consts::TAU + std::f64::consts::TAU * 5.0e-13)
+fn a_revolution_turn_canonicalizes_a_full_sweep_with_decimal_roundoff() {
+    let turn = revolution_turn([0.0, std::f64::consts::TAU + std::f64::consts::TAU * 5.0e-13])
         .expect("a near-full finite sweep has an exact rational basis");
 
-    assert_eq!(basis.controls.len(), 9);
-    assert_eq!(basis.knots.last(), Some(&std::f64::consts::TAU));
+    assert_eq!(turn.poles().count(), 9);
+    assert_eq!(turn.knots().last(), Some(&std::f64::consts::TAU));
 }
 
 #[test]
@@ -360,46 +447,26 @@ fn ruled_carrier_keeps_a_resource_refusal_out_of_the_loss_text() {
 
 #[test]
 fn decode_solves_a_parameter_matched_ruled_surface() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(ruled_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(ruled_surface_file());
 
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected an exact NURBS ruled cache");
-    };
+    let surface = first_nurbs_surface(&result);
     assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            surface,
-            0.25,
-            0.75
-        )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        nurbs_surface_at(surface, 0.25, 0.75),
         Ok(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0))
     );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::RuledDevelopabilityNotTransferred.kind()));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(
+        code_count(
+            result.report(),
+            IgesLossCode::RuledDevelopabilityNotTransferred
+        ) > 0
+    );
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_projects_an_interval_certified_linear_bezier_ruled_surface() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(interval_certified_linear_bezier_ruled_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(interval_certified_linear_bezier_ruled_surface_file());
 
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
     assert!(!result.report().losses.iter().any(|loss| {
@@ -435,12 +502,7 @@ fn decode_projects_an_interval_certified_linear_bezier_ruled_surface() {
 
 #[test]
 fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(rational_ruled_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(rational_ruled_surface_file());
     let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
         result.ir().geometry.surfaces[0].geometry.solved()
     else {
@@ -492,32 +554,6 @@ fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
         .is_ok());
 }
 
-/// De Casteljau's split that keeps every level.
-fn split_keeping_levels(controls: &[[f64; 4]], parameter: f64) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
-    let mut levels = vec![controls.to_vec()];
-    while levels.last().unwrap().len() > 1 {
-        let next = levels
-            .last()
-            .unwrap()
-            .windows(2)
-            .map(|pair| {
-                std::array::from_fn(|axis| {
-                    (1.0 - parameter) * pair[0][axis] + parameter * pair[1][axis]
-                })
-            })
-            .collect();
-        levels.push(next);
-    }
-    (
-        levels.iter().map(|level| level[0]).collect(),
-        levels
-            .iter()
-            .rev()
-            .map(|level| *level.last().unwrap())
-            .collect(),
-    )
-}
-
 #[test]
 fn ruled_span_split_of_a_high_degree_polygon_matches_the_level_split() {
     let span = cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan {
@@ -564,8 +600,7 @@ fn ruled_carrier_of_long_interleaved_rails_partitions_by_search() {
     let first = ruled_rail(1, &first_boundaries, 0.0);
     let second = ruled_rail(2, &second_boundaries, 1.0);
 
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let surface = super::ruled_surface_carrier(&first, &second, &ctx)
+    let surface = super::ruled_surface_carrier(&first, &second)
         .expect("ruled lanes pair")
         .expect("partition-aligned ruled carrier");
     let aligned = 2 * cadmpeg_core::decode::index_from_u32(spans) - 1;
@@ -579,31 +614,22 @@ fn ruled_rails_over_the_blend_limit_are_skipped_with_a_loss() {
 
     // 129 + 129 - 1 aligned spans of degree 255 + 256 need 257 * 512² blends,
     // over 2^26.
-    let rail = |label: &str, degree: u32, y: f64| OwnedTestEntity {
-        entity_type: 126,
-        form: 0,
-        label: label.into(),
-        status: "00010000",
-        parameters: planar_nurbs_parameters(degree, 129, false, |index| {
-            [f64::from(index) / f64::from(degree), y]
-        }),
-    };
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[
-                rail("RAIL1", 255, 0.0),
-                rail("RAIL2", 256, 1.0),
-                OwnedTestEntity {
-                    entity_type: 118,
-                    form: 1,
-                    label: "RULED".into(),
-                    status: "00000000",
-                    parameters: "118,1,3,0,0;".into(),
-                },
-            ])),
-            &DecodeOptions::default(),
+    let rail = |label: &str, degree: u32, y: f64| {
+        OwnedTestEntity::new(
+            126,
+            0,
+            label,
+            "00010000",
+            planar_nurbs_parameters(degree, 129, false, |index| {
+                [f64::from(index) / f64::from(degree), y]
+            }),
         )
-        .unwrap();
+    };
+    let result = decode(owned_test_file(&[
+        rail("RAIL1", 255, 0.0),
+        rail("RAIL2", 256, 1.0),
+        OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,0,0;"),
+    ]));
 
     assert!(!result
         .ir()
@@ -643,8 +669,7 @@ fn homogeneous_ruled_carrier_splits_mismatched_knot_partitions() {
         false,
     )
     .expect("valid second rail");
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let surface = super::ruled_surface_carrier(&first, &second, &ctx)
+    let surface = super::ruled_surface_carrier(&first, &second)
         .expect("ruled lanes pair")
         .expect("partition-aligned rational ruled carrier");
     assert_eq!((surface.u_degree(), surface.v_degree()), (2, 1));
@@ -653,43 +678,12 @@ fn homogeneous_ruled_carrier_splits_mismatched_knot_partitions() {
         surface.u_knots().as_slice(),
         [0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0]
     );
-    for (u, v) in [(0.25, 0.4), (0.75, 0.6)] {
-        let first_point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &first,
-            u,
-        )
-        .expect("first rail point");
-        let second_point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &second,
-            u,
-        )
-        .expect("second rail point");
-        let expected = Point3::new(
-            (1.0 - v) * first_point.x + v * second_point.x,
-            (1.0 - v) * first_point.y + v * second_point.y,
-            (1.0 - v) * first_point.z + v * second_point.z,
-        );
-        let actual = cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &surface,
-            u,
-            v,
-        )
-        .expect("ruled surface point");
-        assert!(actual.distance(expected) <= EPS_RATIONAL_RULED);
-    }
+    assert_ruled_between(&surface, [&first, &second], 1.0, [(0.25, 0.4), (0.75, 0.6)]);
 }
 
 #[test]
 fn decode_projects_rational_circular_arc_length_ruled_surface() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(circular_ruled_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(circular_ruled_surface_file());
     let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
         result.ir().geometry.surfaces[0].geometry.solved()
     else {
@@ -709,12 +703,7 @@ fn decode_projects_rational_circular_arc_length_ruled_surface() {
 #[test]
 fn decode_retains_both_ruled_surface_developability_values_in_native_parameters() {
     for developable_flag in [0, 1] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(ruled_surface_file_with_developable_flag(developable_flag)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(ruled_surface_file_with_developable_flag(developable_flag));
         let entity = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
             .iter()
             .find(|entity| entity.id() == "iges:entity:directory#5")
@@ -733,12 +722,7 @@ fn decode_retains_both_ruled_surface_developability_values_in_native_parameters(
 
 #[test]
 fn decode_projects_composite_ruled_and_tabulated_carriers() {
-    let ruled = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_ruled_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let ruled = decode(composite_ruled_surface_file());
     assert_eq!(ruled.ir().geometry.procedural_surfaces.len(), 1);
     assert!(ruled
         .report()
@@ -749,12 +733,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
         .expect("validate the neutral model")
         .is_ok());
 
-    let tabulated = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_tabulated_cylinder_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let tabulated = decode(composite_tabulated_cylinder_file());
     assert_eq!(tabulated.ir().geometry.procedural_surfaces.len(), 1);
     assert!(
         tabulated.report().losses.is_empty(),
@@ -768,59 +747,29 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
 
 #[test]
 fn decode_solves_a_surface_of_revolution_as_rational_quadratic_spans() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(surface_of_revolution_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(surface_of_revolution_file());
 
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected an exact rational revolution cache");
-    };
+    let surface = first_nurbs_surface(&result);
     assert_eq!(surface.v_degree(), 2);
     assert_eq!(surface.pole_weights().unwrap().len(), 6);
-    let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        surface,
-        0.5,
-        std::f64::consts::FRAC_PI_4,
-    )
-    .unwrap();
+    let point = nurbs_surface_at(surface, 0.5, std::f64::consts::FRAC_PI_4).unwrap();
     let expected = 0.5_f64.sqrt();
     assert!((point.x - expected).abs() < 1.0e-12);
     assert!((point.y - expected).abs() < 1.0e-12);
     assert!((point.z - 1.0).abs() < 1.0e-12);
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_solves_a_surface_of_revolution_from_an_ellipse_carrier() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(ellipse_surface_of_revolution_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(ellipse_surface_of_revolution_file());
 
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected an exact rational ellipse revolution cache");
-    };
-    let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+    assert_lossless(&result);
+    let surface = first_nurbs_surface(&result);
+    let point = nurbs_surface_at(
         surface,
         std::f64::consts::FRAC_PI_4,
         std::f64::consts::FRAC_PI_4,
@@ -829,8 +778,7 @@ fn decode_solves_a_surface_of_revolution_from_an_ellipse_carrier() {
     assert!((point.x - 0.5).abs() < 1.0e-12);
     assert!((point.y - 1.5).abs() < 1.0e-12);
     assert!(point.z.abs() < 1.0e-12);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -940,51 +888,23 @@ fn decode_uses_recovered_global_resolution_for_line_revolution_admission() {
 fn decode_solves_a_surface_of_revolution_from_an_exact_hyperbola_carrier() {
     const EPS_REVOLUTION_POINT: f64 = 1.0e-12;
 
-    let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     let fixtures = [
         ("5.3", hyperbola_surface_of_revolution_file()),
         (
             "4.0",
-            hyperbola_surface_of_revolution_file_with_global(global_v4),
+            hyperbola_surface_of_revolution_file_with_global(GLOBAL_V4_0),
         ),
         (
             "5.0",
-            hyperbola_surface_of_revolution_file_with_global(global_v5),
+            hyperbola_surface_of_revolution_file_with_global(GLOBAL_V5_0),
         ),
     ];
     for (version, bytes) in fixtures {
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
-        assert_eq!(
-            result.report().dialects().unwrap().primary().declared()["effective_version"],
-            version
-        );
+        let result = decode(bytes);
+        assert_effective_version(&result, version);
 
-        let surface = result
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id.as_str() == "iges:model:surface#D5")
-            .expect("hyperbola revolution surface");
-        let cadmpeg_ir::geometry::SurfaceGeometry::Procedural { construction, .. } =
-            &surface.geometry
-        else {
-            panic!("expected a construction-backed revolution surface");
-        };
-        let procedural = result
-            .ir()
-            .geometry
-            .procedural_surfaces
-            .iter()
-            .find(|procedural| procedural.id == *construction)
-            .expect("hyperbola revolution construction");
-        let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Revolution(
-            definition_payload_0,
-        ) = procedural.definition()
-        else {
+        let (surface, definition) = constructed_surface(&result, "iges:model:surface#D5");
+        let ProceduralSurfaceDefinition::Revolution(definition_payload_0) = definition else {
             panic!("expected an exact revolution definition");
         };
         let directrix = definition_payload_0.directrix();
@@ -997,59 +917,30 @@ fn decode_solves_a_surface_of_revolution_from_an_exact_hyperbola_carrier() {
         let angular_interval = definition_payload_0.angular_interval().endpoints();
         assert_eq!(directrix.as_str(), "iges:model:curve#D3");
         assert_eq!(angular_interval, [0.0, std::f64::consts::FRAC_PI_2]);
-        let directrix_geometry = &result
-            .ir()
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id == *directrix)
-            .expect("hyperbola directrix")
-            .geometry;
+        let directrix_geometry = curve_geometry(&result, directrix);
         assert!(matches!(
             directrix_geometry,
             cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(_))
         ));
         let parameter = parameter_interval[0].midpoint(parameter_interval[1]);
-        let source_point = cadmpeg_ir::eval::decode::curve_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            directrix_geometry,
-            parameter,
-        )
-        .expect("hyperbola directrix evaluates");
-        let index = cadmpeg_ir::index::ModelIndex::build(result.ir());
-        let quarter_turn = cadmpeg_ir::eval::model_surface_point_by_id(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &index,
-            &surface.id,
-            parameter,
-            std::f64::consts::FRAC_PI_2,
-        )
-        .expect("hyperbola revolution evaluates");
+        let source_point = point_on_curve(directrix_geometry, parameter);
+        let quarter_turn =
+            point_on_surface(&result, &surface.id, parameter, std::f64::consts::FRAC_PI_2);
         let expected = Point3::new(-source_point.y, source_point.x, source_point.z);
         assert!(quarter_turn.distance(expected) < EPS_REVOLUTION_POINT);
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code != IgesLossCode::GeometryNotProjected.kind()),
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::GeometryNotProjected),
+            0,
             "{:#?}",
             result.report().losses
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_valid_model(result.ir());
     }
 }
 
 #[test]
 fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_surface_of_revolution_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_surface_of_revolution_file());
 
     assert!(
         result
@@ -1117,12 +1008,7 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
 
 #[test]
 fn decode_places_a_surface_of_revolution_and_its_procedural_carriers_once() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(placed_surface_of_revolution_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(placed_surface_of_revolution_file());
 
     let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
         result.ir().geometry.surfaces[0].geometry.solved()
@@ -1158,31 +1044,11 @@ mod tabulated;
 fn ruled_developability_claim_does_not_hide_readable_rails() {
     for claim in ["2", "", "3Hbad", "1E999", "bad"] {
         let bytes = owned_test_file(&[
-            OwnedTestEntity {
-                entity_type: 110,
-                form: 0,
-                label: "FIRST".into(),
-                status: "00000000",
-                parameters: "110,0,0,0,1,0,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 110,
-                form: 0,
-                label: "SECOND".into(),
-                status: "00000000",
-                parameters: "110,0,1,0,1,1,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 118,
-                form: 0,
-                label: "RULED".into(),
-                status: "00000000",
-                parameters: format!("118,1,3,0,{claim};"),
-            },
+            OwnedTestEntity::new(110, 0, "FIRST", "00000000", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "SECOND", "00000000", "110,0,1,0,1,1,0;"),
+            OwnedTestEntity::new(118, 0, "RULED", "00000000", format!("118,1,3,0,{claim};")),
         ]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         assert_eq!(result.ir().geometry.surfaces.len(), 1, "claim {claim}");
         let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
             result.ir().geometry.surfaces[0].geometry.solved()
@@ -1210,24 +1076,16 @@ fn ruled_developability_claim_does_not_hide_readable_rails() {
 #[test]
 fn type122_projection_keeps_rational_directrix_weights() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: "RATIONAL".into(),
-            status: "00000000",
-            parameters: "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.5,1,0,0,0,1,1,0,2,0,0,0,1,0,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 122,
-            form: 0,
-            label: "TABULATE".into(),
-            status: "00000000",
-            parameters: "122,1,0,0,2;".into(),
-        },
+        OwnedTestEntity::new(
+            126,
+            0,
+            "RATIONAL",
+            "00000000",
+            "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.5,1,0,0,0,1,1,0,2,0,0,0,1,0,0,1;",
+        ),
+        OwnedTestEntity::new(122, 0, "TABULATE", "00000000", "122,1,0,0,2;"),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert!(result.ir().geometry.surfaces.iter().any(|surface| matches!(
         &surface.geometry,
         cadmpeg_ir::geometry::SurfaceGeometry::Procedural {
@@ -1241,16 +1099,14 @@ fn type122_projection_keeps_rational_directrix_weights() {
 fn a_directrix_pointer_to_no_directory_entry_is_unreadable() {
     // The Directory section is read in full and holds no D9, so the pointer
     // breaks the format.
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 122,
-        form: 0,
-        label: "TABULATE".into(),
-        status: "00000000",
-        parameters: "122,9,0,0,2;".into(),
-    }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        122,
+        0,
+        "TABULATE",
+        "00000000",
+        "122,9,0,0,2;",
+    )]);
+    let result = decode(bytes);
     assert!(
         result.report().losses.iter().any(|loss| {
             loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
@@ -1263,14 +1119,9 @@ fn a_directrix_pointer_to_no_directory_entry_is_unreadable() {
 
 #[test]
 fn decode_projects_an_exact_placed_hyperbola_revolution() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(
-                crate::test_support::test_surface_fixtures::placed_hyperbola_surface_of_revolution_file(),
-            ),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(
+        crate::test_support::test_surface_fixtures::placed_hyperbola_surface_of_revolution_file(),
+    );
     assert!(!result.ir().geometry.surfaces.is_empty());
 }
 
@@ -1286,9 +1137,7 @@ fn a_nonfinite_placed_carrier_gives_up_undecoded_and_a_pinned_decode_accepts_it(
                 &crate::test_support::strict_options(),
             )
             .unwrap();
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         let losses = &result.report().losses;
         assert!(
             losses.iter().any(|loss| {
@@ -1310,32 +1159,17 @@ fn a_nonfinite_placed_carrier_gives_up_undecoded_and_a_pinned_decode_accepts_it(
 #[test]
 fn reversed_ruled_rail_with_nonfinite_knots_reports_a_transform_loss() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "RAIL1".into(),
-            status: "00010000",
-            parameters: "110,0,0,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: "RAIL2".into(),
-            status: "00010000",
-            parameters:
-                "126,1,1,1,0,1,0,8D307,8D307,1D308,1D308,1,1,0,1,0,1,1,0,8D307,1D308,0,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 118,
-            form: 1,
-            label: "RULED".into(),
-            status: "00000000",
-            parameters: "118,1,3,1,1;".into(),
-        },
+        OwnedTestEntity::new(110, 0, "RAIL1", "00010000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(
+            126,
+            0,
+            "RAIL2",
+            "00010000",
+            "126,1,1,1,0,1,0,8D307,8D307,1D308,1D308,1,1,0,1,0,1,1,0,8D307,1D308,0,0,1;",
+        ),
+        OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,1,1;"),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert!(
         result.report().losses.iter().any(|loss| {
             loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
@@ -1370,39 +1204,17 @@ fn homogeneous_ruled_carrier_aligns_relative_parameter_partitions() {
         false,
     )
     .expect("valid second rail");
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let surface = super::ruled_surface_carrier(&first, &second, &ctx)
+    let surface = super::ruled_surface_carrier(&first, &second)
         .expect("ruled lanes pair")
         .expect("relative-parameter rational ruled carrier");
     assert_eq!((surface.u_degree(), surface.v_degree()), (3, 1));
     assert_eq!((surface.u_count(), surface.v_count()), (4, 2));
-    for (u, v) in [(0.2, 0.25), (0.6, 0.75), (0.9, 0.5)] {
-        let first_point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &first,
-            u,
-        )
-        .expect("first rail point");
-        let second_point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &second,
-            2.0 * u,
-        )
-        .expect("second rail point");
-        let expected = Point3::new(
-            (1.0 - v) * first_point.x + v * second_point.x,
-            (1.0 - v) * first_point.y + v * second_point.y,
-            (1.0 - v) * first_point.z + v * second_point.z,
-        );
-        let actual = cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &surface,
-            u,
-            v,
-        )
-        .expect("ruled surface point");
-        assert!(actual.distance(expected) <= EPS_RATIONAL_RULED);
-    }
+    assert_ruled_between(
+        &surface,
+        [&first, &second],
+        2.0,
+        [(0.2, 0.25), (0.6, 0.75), (0.9, 0.5)],
+    );
 }
 
 #[test]
@@ -1412,28 +1224,22 @@ fn type128_parallel_staging_matches_serial_and_refuses_deterministically() {
     let mut entities = Vec::with_capacity(70);
     for i in 0..70 {
         let z = f64::from(i);
-        entities.push(OwnedTestEntity {
-            entity_type: 128,
-            form: 0,
-            label: format!("S{i}"),
-            status: "00000000",
-            parameters: format!(
+        entities.push(OwnedTestEntity::new(
+            128,
+            0,
+            format!("S{i}"),
+            "00000000",
+            format!(
                 "128,1,1,1,1,0,0,1,0,0,0.0,0.0,1.0,1.0,0.0,0.0,1.0,1.0,1.0,1.0,1.0,1.0,\
                  0.0,0.0,{z},1.0,0.0,{z},0.0,1.0,{z},1.0,1.0,{z},0.0,1.0,0.0,1.0;"
             ),
-        });
+        ));
     }
     let bytes = owned_test_file(&entities);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert_eq!(result.ir().geometry.surfaces.len(), 70);
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 70);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 
     // Directory parse charges 70 entities; each Type 128 surface charges 2 entities.
     let mut options = DecodeOptions::default();

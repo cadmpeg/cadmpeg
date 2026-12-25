@@ -5,13 +5,14 @@
 //! and their native incidence graph, and resolves edge-block side carriers
 //! against typed analytic and NURBS charts.
 
-use crate::math::{distance_at_most, distance_below};
+use crate::math::distance_at_most;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::nurbs_surface_partials;
 #[cfg(test)]
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
@@ -47,6 +48,8 @@ const EPS_TRANSVERSE_RESIDUAL: f64 = 1.0e-6;
 const EPS_SAMPLE_AGREEMENT: f64 = 1.0e-6;
 const EPS_ENDPOINT_RANGE: f64 = 1.0e-6;
 const EPS_CIRCLE_ENDPOINT: f64 = 1.0e-9;
+/// Millimetres between a lifted pcurve site and the point that it meets.
+const LIFT_TOLERANCE: f64 = 2.0e-3;
 
 /// Serialized consolidated edge block formed by two pcurves and one range packet.
 #[derive(Debug, Clone)]
@@ -438,112 +441,6 @@ pub(crate) struct ResolvedConsolidatedEdgeBlock {
     pub(crate) endpoint_loci: Option<[Point3; 2]>,
 }
 
-/// The points of each grid cell with their indices, keyed by cell coordinates.
-type GridCells = HashMap<(i64, i64, i64), Vec<(Point3, usize)>, cadmpeg_ir::index::FastBuildHasher>;
-
-struct PointGrid3 {
-    cell_size: f64,
-    cells: GridCells,
-    overflow: Vec<(Point3, usize)>,
-}
-
-impl PointGrid3 {
-    fn new(cell_size: f64) -> Self {
-        Self {
-            cell_size,
-            cells: HashMap::default(),
-            overflow: Vec::new(),
-        }
-    }
-
-    fn cell_coords(&self, point: Point3) -> Option<(i64, i64, i64)> {
-        let inv = 1.0 / self.cell_size;
-        let scaled = [point.x * inv, point.y * inv, point.z * inv];
-        if scaled.iter().any(|v| !v.is_finite() || v.abs() > 1.0e15) {
-            return None;
-        }
-        let cx = cadmpeg_core::convert::truncate_f64_to_i64(scaled[0].floor())?;
-        let cy = cadmpeg_core::convert::truncate_f64_to_i64(scaled[1].floor())?;
-        let cz = cadmpeg_core::convert::truncate_f64_to_i64(scaled[2].floor())?;
-        Some((cx, cy, cz))
-    }
-
-    fn insert(&mut self, point: Point3, index: usize) {
-        if let Some(key) = self.cell_coords(point) {
-            self.cells.entry(key).or_default().push((point, index));
-        } else {
-            self.overflow.push((point, index));
-        }
-    }
-
-    fn any_within_strict(&self, point: Point3, radius: f64) -> bool {
-        if self
-            .overflow
-            .iter()
-            .any(|&(candidate, _)| distance_below(point, candidate, radius))
-        {
-            return true;
-        }
-        let Some((cx, cy, cz)) = self.cell_coords(point) else {
-            return self
-                .cells
-                .values()
-                .flatten()
-                .any(|&(candidate, _)| distance_below(point, candidate, radius));
-        };
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    if let Some(bucket) = self.cells.get(&(cx + dx, cy + dy, cz + dz)) {
-                        if bucket
-                            .iter()
-                            .any(|&(candidate, _)| distance_below(point, candidate, radius))
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    fn visit_within_inclusive(
-        &self,
-        point: Point3,
-        radius: f64,
-        mut visit: impl FnMut(usize) -> Result<bool, CodecError>,
-    ) -> Result<(), CodecError> {
-        for &(candidate, index) in &self.overflow {
-            if distance_at_most(point, candidate, radius) && !visit(index)? {
-                return Ok(());
-            }
-        }
-        let Some((cx, cy, cz)) = self.cell_coords(point) else {
-            for &(candidate, index) in self.cells.values().flatten() {
-                if distance_at_most(point, candidate, radius) && !visit(index)? {
-                    return Ok(());
-                }
-            }
-            return Ok(());
-        };
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    if let Some(bucket) = self.cells.get(&(cx + dx, cy + dy, cz + dz)) {
-                        for &(candidate, index) in bucket {
-                            if distance_at_most(point, candidate, radius) && !visit(index)? {
-                                return Ok(());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
 struct ConsolidatedCarriers<'a> {
     cylinders: &'a [B2Cylinder],
     circles: &'a [B2Circle],
@@ -675,12 +572,12 @@ fn consolidated_edge_blocks_from_records(
         let [first_record, second_record, parameter_record] = window else {
             continue;
         };
-        if records_are_contiguous(window)
-            && first_record.class() == 0x20
+        if first_record.class() == 0x20
             && second_record.class() == 0x20
             && first_record.family() == second_record.family()
             && parameter_record.family() == ConsolidatedFamily::B
             && parameter_record.class() == 0x23
+            && records_are_contiguous(window)
         {
             if let (Some(first), Some(second), Some(parameter)) = (
                 pcurves.get(&first_record.byte_offset()),
@@ -735,8 +632,7 @@ pub(crate) fn consolidated_topology_edge_runs_from_records(
         let [pcurve0, pcurve1, parameters, use0, use1, node] = window else {
             continue;
         };
-        if records_are_contiguous(window)
-            && pcurve0.class() == 0x20
+        if pcurve0.class() == 0x20
             && pcurve1.class() == 0x20
             && pcurve0.family() == pcurve1.family()
             && parameters.family() == ConsolidatedFamily::B
@@ -747,6 +643,7 @@ pub(crate) fn consolidated_topology_edge_runs_from_records(
             && use1.class() == 0x06
             && node.family() == ConsolidatedFamily::B
             && node.class() == 0x5e
+            && records_are_contiguous(window)
         {
             if let (Some(edge), Some(use_run)) = (
                 edges.remove(&pcurve0.byte_offset()),
@@ -790,9 +687,6 @@ pub(crate) fn consolidated_analytic_circle_edge_runs_from_records(
             let [parameter, circle, definition, use0, use1, node] = window else {
                 return None;
             };
-            if !records_are_contiguous(window) {
-                return None;
-            }
             if parameter.family() != ConsolidatedFamily::B
                 || parameter.class() != 0x18
                 || circle.family() != ConsolidatedFamily::B
@@ -805,6 +699,7 @@ pub(crate) fn consolidated_analytic_circle_edge_runs_from_records(
                 || use1.class() != 0x06
                 || node.family() != ConsolidatedFamily::B
                 || node.class() != 0x5e
+                || !records_are_contiguous(window)
             {
                 return None;
             }
@@ -890,9 +785,6 @@ pub(crate) fn consolidated_class25_edge_runs_from_records(
             let [descriptor, definition, use0, use1, node] = window else {
                 return None;
             };
-            if !records_are_contiguous(window) {
-                return None;
-            }
             if descriptor.family() != ConsolidatedFamily::B
                 || descriptor.class() != 0x18
                 || definition.family() != ConsolidatedFamily::B
@@ -903,6 +795,7 @@ pub(crate) fn consolidated_class25_edge_runs_from_records(
                 || use1.class() != 0x06
                 || node.family() != ConsolidatedFamily::B
                 || node.class() != 0x5e
+                || !records_are_contiguous(window)
             {
                 return None;
             }
@@ -950,13 +843,13 @@ pub(crate) fn consolidated_edge_use_runs_from_records(
         let [use0, use1, node_record] = window else {
             continue;
         };
-        if !records_are_contiguous(window)
-            || use0.family() != ConsolidatedFamily::B
+        if use0.family() != ConsolidatedFamily::B
             || use0.class() != 0x06
             || use1.family() != ConsolidatedFamily::B
             || use1.class() != 0x06
             || node_record.family() != ConsolidatedFamily::B
             || node_record.class() != 0x5e
+            || !records_are_contiguous(window)
         {
             continue;
         }
@@ -1037,8 +930,7 @@ pub(crate) fn consolidated_edge_use_runs_from_records(
         let [node_record, definition_record, use0, use1] = window else {
             continue;
         };
-        if !records_are_contiguous(window)
-            || node_record.family() != ConsolidatedFamily::B
+        if node_record.family() != ConsolidatedFamily::B
             || node_record.class() != 0x5e
             || definition_record.family() != ConsolidatedFamily::B
             || definition_record.class() != 0x24
@@ -1046,6 +938,7 @@ pub(crate) fn consolidated_edge_use_runs_from_records(
             || use0.class() != 0x06
             || use1.family() != ConsolidatedFamily::B
             || use1.class() != 0x06
+            || !records_are_contiguous(window)
         {
             continue;
         }
@@ -1104,22 +997,53 @@ pub(crate) fn consolidated_edge_use_runs_from_records(
     Ok(runs)
 }
 
+/// The places of records in their list by the byte offset of the record.
+struct RecordPlaces<'a> {
+    records: &'a [ConsolidatedRecord],
+    by_offset: Vec<usize>,
+}
+
+impl<'a> RecordPlaces<'a> {
+    fn new(records: &'a [ConsolidatedRecord]) -> Self {
+        let mut by_offset = (0..records.len()).collect::<Vec<_>>();
+        if !records.is_sorted_by_key(ConsolidatedRecord::byte_offset) {
+            by_offset.sort_by_key(|&index| records[index].byte_offset());
+        }
+        Self { records, by_offset }
+    }
+
+    /// The places of the records at `offset`, the last first.
+    fn at(&self, offset: usize) -> impl Iterator<Item = usize> + '_ {
+        let end = self
+            .by_offset
+            .partition_point(|&index| self.records[index].byte_offset() <= offset);
+        self.by_offset[..end]
+            .iter()
+            .rev()
+            .copied()
+            .take_while(move |&index| self.records[index].byte_offset() == offset)
+    }
+
+    /// The last place of a record of `source` at `offset`.
+    fn in_source(&self, source: usize, offset: usize) -> Option<usize> {
+        self.at(offset)
+            .find(|&index| self.records[index].source_index() == source)
+    }
+}
+
 /// Resolve compact owner references that land exactly on class-`0x5e` frames.
 pub(crate) fn consolidated_owned_edge_nodes_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<ConsolidatedOwnedEdgeNode> {
-    let mut indices = BTreeMap::new();
-    for (index, record) in records.iter().enumerate() {
-        indices.insert((record.source_index(), record.byte_offset()), index);
-    }
+    let places = RecordPlaces::new(records);
     let mut nodes = BTreeMap::new();
     for node in b2_edge_nodes_from_records(data, records) {
         nodes.insert(node.pos, node);
     }
     let mut owned = Vec::new();
     for relation in b2_adjacent_face_counted_owners_from_records(data, records) {
-        let Some(&owner_index) = indices.get(&(relation.owner.source_index, relation.owner.pos))
+        let Some(owner_index) = places.in_source(relation.owner.source_index, relation.owner.pos)
         else {
             continue;
         };
@@ -1142,15 +1066,14 @@ pub(crate) fn consolidated_owned_edge_nodes_from_records(
             else {
                 continue;
             };
-            if !records_are_contiguous(&records[owner_index..=target_index])
+            let target = &records[target_index];
+            if target.family() != ConsolidatedFamily::B
+                || target.class() != 0x5e
+                || !records_are_contiguous(&records[owner_index..=target_index])
                 || records[owner_index + 1..=target_index]
                     .iter()
                     .any(|record| counted_owner_allocation_reset(data, record))
             {
-                continue;
-            }
-            let target = &records[target_index];
-            if target.family() != ConsolidatedFamily::B || target.class() != 0x5e {
                 continue;
             }
             let Some(&node) = nodes.get(&target.byte_offset()) else {
@@ -1403,14 +1326,13 @@ fn counted_owner_endpoint_cycles(
 ) -> CountedOwnerEndpointResolution {
     let mut scopes = Vec::with_capacity(records.len());
     let mut scope = 0usize;
-    let mut indices = HashMap::new();
+    let places = RecordPlaces::new(records);
     for (index, record) in records.iter().enumerate() {
         let reset = counted_owner_allocation_reset(data, record);
         if reset || (index > 0 && !records_are_contiguous(&records[index - 1..=index])) {
             scope += 1;
         }
         scopes.push(scope);
-        indices.insert((record.source_index(), record.byte_offset()), index);
     }
     let mut owned_nodes = HashSet::new();
     let mut cycles = Vec::new();
@@ -1419,7 +1341,7 @@ fn counted_owner_endpoint_cycles(
         if owner.references.len() < 5 || owner.references.len() % 2 == 0 {
             continue;
         }
-        let Some(&owner_index) = indices.get(&(owner.source_index, owner.pos)) else {
+        let Some(owner_index) = places.in_source(owner.source_index, owner.pos) else {
             continue;
         };
         let Some(first) = owner_index
@@ -1519,21 +1441,21 @@ fn counted_owner_endpoint_cycles(
 pub(crate) fn consolidated_owner_boundary_cycles_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
+    compact_endpoints: &[ConsolidatedCompactEdgeEndpoints],
 ) -> Vec<ConsolidatedOwnerBoundaryCycle> {
     let mut endpoint_records = HashMap::new();
-    for binding in consolidated_compact_edge_endpoints_from_records(data, records) {
+    for binding in compact_endpoints {
         endpoint_records.insert(binding.node.pos, binding.endpoint_records);
     }
     let mut face_nodes = BTreeMap::new();
     for node in b2_face_nodes_5f_from_records(data, records) {
         face_nodes.insert(node.pos, node);
     }
-    let mut record_indices = BTreeMap::new();
-    let mut record_sources = HashMap::new();
-    for (index, record) in records.iter().enumerate() {
-        record_indices.insert(record.byte_offset(), index);
-        record_sources.insert(record.byte_offset(), record.source_index());
-    }
+    let places = RecordPlaces::new(records);
+    let source_at = |offset| {
+        let index = places.at(offset).next()?;
+        Some(records[index].source_index())
+    };
     let mut targets_by_owner = BTreeMap::<(usize, usize), Vec<_>>::new();
     for target in b2_owner_identity_targets_from_records(data, records) {
         let key = (target.source_index, target.owner_pos);
@@ -1555,14 +1477,14 @@ pub(crate) fn consolidated_owner_boundary_cycles_from_records(
         let cycle = {
             let face_node = (|| {
                 let first_edge_pos = edges.iter().map(|edge| edge.target_pos).min()?;
-                let &first_edge_index = record_indices.get(&first_edge_pos)?;
+                let first_edge_index = places.at(first_edge_pos).next()?;
                 let node_index = first_edge_index.checked_sub(1)?;
                 let node_record = records.get(node_index)?;
                 let face_node = face_nodes.get(&node_record.byte_offset())?;
                 if !matches!(face_node.terminal, [0x27, 0x03 | 0x05]) {
                     return None;
                 }
-                let &owner_index = record_indices.get(&packet.pos)?;
+                let owner_index = places.at(packet.pos).next()?;
                 if owner_index <= first_edge_index
                     || !records_are_contiguous(&records[node_index..=owner_index])
                 {
@@ -1589,10 +1511,11 @@ pub(crate) fn consolidated_owner_boundary_cycles_from_records(
             edges
                 .iter()
                 .all(|edge| {
-                    record_sources.get(&edge.target_pos) == Some(&packet.source_index)
-                        && edge.endpoint_records.iter().all(|endpoint| {
-                            record_sources.get(endpoint) == Some(&packet.source_index)
-                        })
+                    source_at(edge.target_pos) == Some(packet.source_index)
+                        && edge
+                            .endpoint_records
+                            .iter()
+                            .all(|endpoint| source_at(*endpoint) == Some(packet.source_index))
                 })
                 .then_some(ConsolidatedOwnerBoundaryCycle {
                     source_index: packet.source_index,
@@ -1790,10 +1713,7 @@ impl ResolvedEdgeBlocks {
         let spheres = (b2_spheres_from_records(data, records)).collect::<Vec<_>>();
         let tori = (b2_tori_from_records(data, records)).collect::<Vec<_>>();
         let planes = b2_plane_carriers_from_records(data, records);
-        let mut point_grid = PointGrid3::new(2e-3);
-        for (index, point) in points.iter().enumerate() {
-            point_grid.insert(point.get(), index);
-        }
+        let point_grid = PointGrid::of(LIFT_TOLERANCE, points.iter().map(|point| point.get()));
         let carriers = ConsolidatedCarriers::new(
             &standalone,
             &circles,
@@ -1943,7 +1863,7 @@ fn image_key(data: &[u8]) -> (usize, usize) {
 fn resolve_side_support(
     ctx: &DecodeContext<'_>,
     pcurve: &ConsolidatedPcurve,
-    point_grid: &PointGrid3,
+    point_grid: &PointGrid<Point3, 3>,
     carriers: &ConsolidatedCarriers<'_>,
 ) -> Result<Option<ConsolidatedSupportBinding>, CodecError> {
     let circle_indices = carriers
@@ -2085,20 +2005,20 @@ fn unique_agreeing_nurbs_pair(
             starts[side].push(start);
         }
     }
-    let mut second_grid = PointGrid3::new(2e-3);
-    for (second, second_start) in starts[1].iter().enumerate() {
-        if let Some(point) = second_start {
-            second_grid.insert(*point, second);
-        }
-    }
+    let (seconds, second_starts): (Vec<_>, Vec<_>) = starts[1]
+        .iter()
+        .enumerate()
+        .filter_map(|(second, start)| start.map(|start| (second, start)))
+        .unzip();
+    let second_grid = PointGrid::<_, 3>::of(LIFT_TOLERANCE, second_starts);
     let mut lifts = [vec![None; bindings.len()], vec![None; bindings.len()]];
     let mut winner = None;
-    let mut ambiguous = false;
     for (first, first_start) in starts[0].iter().enumerate() {
         let Some(first_start) = first_start else {
             continue;
         };
-        second_grid.visit_within_inclusive(*first_start, 2e-3, |second| {
+        for (near, _) in second_grid.nearby(*first_start) {
+            let second = seconds[near];
             for (side, index, pcurve) in [(0, first, first_pcurve), (1, second, second_pcurve)] {
                 if lifts[side][index].is_none() {
                     lifts[side][index] =
@@ -2108,20 +2028,15 @@ fn unique_agreeing_nurbs_pair(
             let (Some(Some(first_points)), Some(Some(second_points))) =
                 (&lifts[0][first], &lifts[1][second])
             else {
-                return Ok(true);
+                continue;
             };
             if !point_sequences_agree(first_points, second_points) {
-                return Ok(true);
+                continue;
             }
             if winner.is_some() {
-                ambiguous = true;
-                return Ok(false);
+                return Ok(None);
             }
             winner = Some([bindings[first], bindings[second]]);
-            Ok(true)
-        })?;
-        if ambiguous {
-            return Ok(None);
         }
     }
     Ok(winner)
@@ -2133,7 +2048,7 @@ fn point_sequences_agree(first: &[Point3], second: &[Point3]) -> bool {
         && first
             .iter()
             .zip(second)
-            .all(|(&left, &right)| distance_at_most(left, right, 2e-3))
+            .all(|(&left, &right)| distance_at_most(left, right, LIFT_TOLERANCE))
 }
 
 fn resolved_support_loci(
@@ -2395,7 +2310,7 @@ fn pcurve_matches_circle(pcurve: &ConsolidatedPcurve, circle: &B2Circle) -> bool
 
 fn pcurve_endpoints_match(
     pcurve: &ConsolidatedPcurve,
-    point_grid: &PointGrid3,
+    point_grid: &PointGrid<Point3, 3>,
     evaluate: impl Fn([f64; 2]) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit>,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
     let (Some(first), Some(last)) = (
@@ -2405,7 +2320,10 @@ fn pcurve_endpoints_match(
         return Ok(false);
     };
     for uv in [first, last] {
-        let matches = evaluate(uv)?.is_some_and(|point| point_grid.any_within_strict(point, 2e-3));
+        let matches = evaluate(uv)?.is_some_and(|point| {
+            let mut near = point_grid.nearby(point);
+            near.any(|(_, distance)| distance < LIFT_TOLERANCE)
+        });
         if !matches {
             return Ok(false);
         }
@@ -2419,12 +2337,7 @@ fn pcurve_endpoints_match(
 pub(in crate::families) fn object_stream_vertices(
     data: &[u8],
 ) -> Result<Vec<FinitePoint3>, CodecError> {
-    let records = crate::wire::records::consolidated_records_in_sources(
-        data,
-        std::iter::once(std::iter::once(crate::wire::records::SourceExtent::whole(
-            data,
-        ))),
-    )?;
+    let records = crate::wire::records::consolidated_records_in_image(data)?;
     Ok(object_stream_vertices_from_records(data, &records))
 }
 
@@ -2448,7 +2361,10 @@ fn object_stream_vertex_row_ranges_from_records(
     let mut ranges = records
         .iter()
         .filter_map(crate::wire::records::ConsolidatedRecord::range)
-        .chain(crate::families::b5::graph::framed_ranges(data))
+        .chain(
+            crate::families::object_frames::object_stream_frames(data)
+                .map(|frame| frame.start..frame.end),
+        )
         .collect::<Vec<_>>();
     if ranges.is_empty() {
         return Vec::new();
@@ -2722,10 +2638,10 @@ mod tests {
                 cadmpeg_ir::units::FinitePoint3::new(point).expect("finite point")
             })
             .collect();
-        let mut point_grid = super::PointGrid3::new(2e-3);
-        for (index, point) in points.iter().enumerate() {
-            point_grid.insert(point.get(), index);
-        }
+        let point_grid = super::PointGrid::of(
+            super::LIFT_TOLERANCE,
+            points.iter().map(|point| point.get()),
+        );
         let binding = crate::test_support::with_service_context(|ctx| {
             super::resolve_side_support(ctx, pcurve, &point_grid, &carriers)
         })

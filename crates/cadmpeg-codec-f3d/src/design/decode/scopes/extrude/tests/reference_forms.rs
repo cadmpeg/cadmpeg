@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::{legacy_shifted, ShiftedSides};
 use crate::records::feature::extrude::DesignExtrudeExtent;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::extrude::DesignExtrudePrologue;
@@ -145,6 +146,28 @@ fn reference_aware_two_sided_extents_keep_side_specific_references() {
         Some(DesignExtrudeExtent::TwoSidedDistanceToFace)
     );
     assert_eq!(value.side_extent_discriminators(), Some([1, 2]));
+    for (word, read) in [(1, true), (2, true), (3, false)] {
+        let mut worded = mixed.clone();
+        worded[146] = word;
+        let value =
+            super::super::exact_extrude_prologue(&worded, 0, 300, "300", "260", 300, &references);
+        assert_eq!(
+            value.and_then(DesignExtrudePrologue::extent),
+            read.then_some(DesignExtrudeExtent::TwoSidedDistanceToFace)
+        );
+        let words = value.and_then(|value| {
+            super::super::place_words::exact_extrude_target_words(
+                &worded,
+                value,
+                false,
+                &references,
+            )
+        });
+        assert_eq!(
+            words.and_then(|words| words.second),
+            read.then_some(u32::from(word))
+        );
+    }
     let face_first = |target_option: u32, second: u32| {
         let mut bytes = make(28, 1);
         let first = 117;
@@ -417,21 +440,19 @@ fn marked_slots_are_read_when_the_slot_run_ends_at_the_first_side_extent() {
         bytes[cursor..cursor + 4].copy_from_slice(&2u32.to_le_bytes());
         (bytes, cursor)
     };
-    let prologue = |first_side_extent_offset: usize| DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation: DesignExtrudeOperation::Cut,
-        operation_offset: u64::try_from(OPERATION).unwrap(),
-        direction_face_extend_values: [1, 1],
-        side_extent_discriminators: [2, 0],
-        side_extent_discriminator_offsets: [u64::try_from(first_side_extent_offset).unwrap(), 180],
-        extent: Some(DesignExtrudeExtent::OneSidedToFace),
-        direction_face_extend_offsets: [30, 34],
-        direction_reversed: false,
-        direction_reversed_offset: 38,
-        solid_operation: true,
-        solid_operation_offset: 39,
-        start: DesignExtrudeStart::FromFace,
-        start_offset: 40,
+    let prologue = |first_side_extent_offset: usize| {
+        legacy_shifted(
+            u64::try_from(OPERATION).unwrap(),
+            DesignExtrudeOperation::Cut,
+            [1, 1],
+            false,
+            DesignExtrudeStart::FromFace,
+            &ShiftedSides {
+                discriminators: [2, 0],
+                offsets: [u64::try_from(first_side_extent_offset).unwrap(), 180],
+                extent: DesignExtrudeExtent::OneSidedToFace,
+            },
+        )
     };
 
     let (bytes, extent_at) = build([true, false, false, true, false, true, true]);
@@ -520,4 +541,93 @@ fn unmapped_shifted_extent_reports_prologue_admission_loss() {
     assert!(loss
         .message
         .contains("unmapped direction and side-extent combination"));
+}
+
+#[test]
+fn a_typed_prologue_reference_can_follow_an_absent_property_block() {
+    let mut bytes = vec![0; 204];
+    bytes[21] = 1;
+    bytes[22..30].copy_from_slice(&25u64.to_le_bytes());
+    bytes[30..34].copy_from_slice(&36u32.to_le_bytes());
+    bytes[34..70].copy_from_slice(b"2CA5A1CD-C99B-4C9B-91AF-57989148E841");
+    for (at, value) in [(72, 1u32), (76, 1), (80, 2), (121, 1)] {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[85] = 1;
+    bytes[86] = 2;
+    bytes[106..114].copy_from_slice(&1.0f64.to_le_bytes());
+    let value = super::super::exact_typed_extrude_prologue(&bytes, 0, 200, &[25]).unwrap();
+    assert_eq!(value.extent(), Some(DesignExtrudeExtent::OneSidedDistance));
+    assert_eq!(value.operation(), DesignExtrudeOperation::Join);
+    assert_eq!(value.operation_offset(), 72);
+    assert_eq!(value.start(), DesignExtrudeStart::FromFace);
+    let wire = json::to_value(value).unwrap();
+    assert_eq!(wire["reference"]["record_index"], 25);
+    assert_eq!(wire["reference"]["record_index_offset"], 22);
+
+    assert!(super::super::exact_typed_extrude_prologue(&bytes, 0, 200, &[24]).is_none());
+    bytes[34] = b'3';
+    assert!(super::super::exact_typed_extrude_prologue(&bytes, 0, 200, &[25]).is_none());
+}
+
+/// An eleven-byte-reference scope with a solid one-sided Cut at `operation`,
+/// seven absent slots, and the first-side extent `extent`.
+fn one_sided(operation: usize, extent: u32) -> Vec<u8> {
+    let mut bytes = vec![0; 304];
+    for (at, value) in [
+        (operation, 2u32),
+        (operation + 4, 1),
+        (operation + 49, extent),
+    ] {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[operation + 13] = 1;
+    bytes[operation + 18..operation + 26].copy_from_slice(&1.0f64.to_le_bytes());
+    bytes
+}
+
+fn read(bytes: &[u8]) -> Option<DesignExtrudePrologue> {
+    super::super::exact_extrude_prologue(bytes, 0, 300, "300", "260", 300, &[10])
+}
+
+#[test]
+fn a_compact_or_shifted_cut_goes_through_all_on_one_side() {
+    for operation in [26, 27] {
+        let mut bytes = one_sided(operation, 4);
+        bytes[20] = 1;
+        let prologue = read(&bytes).unwrap();
+        assert_eq!(
+            prologue.extent(),
+            Some(DesignExtrudeExtent::OneSidedThroughAll)
+        );
+        assert_eq!(
+            prologue.operation_offset(),
+            cadmpeg_core::decode::u64_from_index(operation)
+        );
+        bytes[operation + 49] = 3;
+        assert!(read(&bytes).is_none());
+    }
+}
+
+#[test]
+fn a_prefix_flag_can_stand_before_an_operation_at_24() {
+    for flag in [0, 1] {
+        let mut bytes = one_sided(24, 1);
+        bytes[23] = flag;
+        let prologue = read(&bytes).unwrap();
+        assert_eq!(
+            prologue.extent(),
+            Some(DesignExtrudeExtent::OneSidedDistance)
+        );
+        assert_eq!(prologue.operation_offset(), 24);
+        let losses = super::super::decoded_prologue_losses(&bytes, 0, "scope", prologue);
+        let expected = [crate::loss::F3dLossCode::FeatureExtrudePrefixByteAssumed.kind()];
+        assert!(losses
+            .iter()
+            .map(|loss| &loss.code)
+            .eq(expected.iter().take(usize::from(flag))));
+    }
+    let mut bytes = one_sided(24, 1);
+    bytes[23] = 2;
+    assert!(read(&bytes).is_none());
 }

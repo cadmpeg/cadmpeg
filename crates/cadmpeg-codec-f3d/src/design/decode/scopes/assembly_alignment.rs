@@ -60,7 +60,7 @@ pub(super) fn exact_assembly_alignment(
             records,
             scope,
             parameter_owners,
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         )
     })
 }
@@ -132,12 +132,12 @@ pub(super) fn exact_assembly_alignment_with_types(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
-    stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
     if stream_types
-        .get(&u64::from(scope.record_index))
+        .get(u64::from(scope.record_index))
         .is_some_and(|(guid, version)| {
-            *version == 5 && guid.eq_ignore_ascii_case(super::assembly_v3::TYPE_GUID)
+            version == 5 && guid.eq_ignore_ascii_case(super::assembly_v3::TYPE_GUID)
         })
     {
         return super::assembly_v3::alignment(
@@ -151,10 +151,44 @@ pub(super) fn exact_assembly_alignment_with_types(
     }
     let existing =
         legacy_assembly_alignment(bytes, records, scope, parameter_owners, stream_types)?;
-    if existing.is_some() {
-        return Ok(existing);
+    let skips_index = super::assembly_v3::registered(scope, stream_types)
+        && existing
+            .as_ref()
+            .and_then(DesignAssemblyAlignment::operand_path_refs)
+            .is_some_and(|paths| {
+                paths.into_iter().any(|path| {
+                    crate::design::assembly::path_has_wrapper_gap(scope, path, stream_types)
+                })
+            });
+    if existing.is_some() && !skips_index {
+        let stated = if super::assembly_v3::version(scope, stream_types) == Some(3) {
+            super::assembly_v3::alignment(
+                ctx,
+                bytes,
+                records,
+                scope,
+                parameter_owners,
+                stream_types,
+            )?
+        } else {
+            None
+        };
+        return Ok(stated
+            .filter(|alignment| alignment.paths_place_occurrences)
+            .or(existing));
     }
-    super::assembly_v3::alignment(ctx, bytes, records, scope, parameter_owners, stream_types)
+    // The registered grammar reads the facing and the joint reference, which a
+    // joint with such a path needs.
+    let registered =
+        super::assembly_v3::alignment(ctx, bytes, records, scope, parameter_owners, stream_types)?;
+    Ok(registered.or_else(|| {
+        existing.map(|mut alignment| {
+            alignment.form = alignment
+                .operand_frames()
+                .map(|frames| assembly::DesignAssemblyAlignmentForm::Frames { frames });
+            alignment
+        })
+    }))
 }
 
 fn legacy_assembly_alignment(
@@ -162,7 +196,7 @@ fn legacy_assembly_alignment(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
-    stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
     use assembly::DesignAssemblyAlignmentForm;
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Assemble) {
@@ -186,9 +220,9 @@ fn legacy_assembly_alignment(
             return Ok(None);
         };
         if !stream_types
-            .get(&u64::from(scope.record_index))
+            .get(u64::from(scope.record_index))
             .is_some_and(|(guid, version)| {
-                *version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
+                version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
             })
             || bytes.get(start + 11..start + layout::FIRST_LEADING_REFERENCE) != Some(&[0; 10])
             || [
@@ -289,14 +323,14 @@ fn legacy_assembly_alignment(
                 }
             }
             if !stream_types
-                .get(&u64::from(scope.record_index))
+                .get(u64::from(scope.record_index))
                 .is_some_and(|(guid, version)| {
-                    *version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
+                    version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
                 })
                 || !stream_types
-                    .get(&u64::from(joint))
+                    .get(u64::from(joint))
                     .is_some_and(|(guid, version)| {
-                        matches!(*version, 4 | 5)
+                        matches!(version, 4 | 5)
                             && guid.eq_ignore_ascii_case(
                                 crate::design::decode::joint_motion::JOINT_TYPE_GUID,
                             )

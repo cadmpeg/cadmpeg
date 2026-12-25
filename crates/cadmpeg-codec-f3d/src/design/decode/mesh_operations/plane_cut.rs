@@ -1,16 +1,9 @@
-use super::{MeshOperationFraming, MeshOperationRecords};
-use crate::bytes::take_reference;
+use super::{read_reference_slot, MeshOperationFraming, MeshOperationRecords, MeshReference};
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_plane_cut_scope_prefix as cut;
+use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 use cadmpeg_core::decode::View;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PlaneCutReference<'a> {
-    Null,
-    Local(u32),
-    TypedLocal { target: u32, inline_type: &'a str },
-    Other(&'a [u8]),
-}
+use cadmpeg_ir::scalar::FiniteReal;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct MeshPlaneCutScope<'a> {
@@ -22,38 +15,50 @@ pub(crate) struct MeshPlaneCutScope<'a> {
     pub(crate) matrix: [Option<u64>; 16],
     pub(crate) fill: Option<u32>,
     pub(crate) side: Option<u8>,
-    pub(crate) references: [Option<PlaneCutReference<'a>>; 6],
+    pub(crate) references: [Option<MeshReference<'a>>; 6],
     pub(crate) tail_word: Option<u32>,
     pub(crate) tail_byte: Option<u8>,
     pub(crate) framing: Option<MeshOperationFraming>,
 }
 
-struct Cursor<'a>(View<'a>);
-
-impl<'a> Cursor<'a> {
-    fn reference(&mut self) -> Result<PlaneCutReference<'a>, MeshOperationFraming> {
-        let error = MeshOperationFraming("plane cut reference");
-        let start = self.0.position() - self.0.start();
-        let mut end = start;
-        let reference = take_reference(self.0.window(), &mut end).ok_or(error)?;
-        self.0
-            .seek(self.0.start().checked_add(end).ok_or(error)?)
-            .ok_or(error)?;
-        if end == start + 1 {
-            return Ok(PlaneCutReference::Null);
+impl MeshPlaneCutScope<'_> {
+    /// The source group and the operation of a scope whose fields all parse.
+    pub(crate) fn operation(&self) -> Option<(u32, DesignMeshOperation)> {
+        if self.framing.is_some() || self.prefix.iter().any(|byte| *byte != 0) {
+            return None;
         }
-        if let Some((target, inline_type)) = reference.into_local() {
-            if let Some(target) = u32::try_from(target).ok().filter(|target| *target != 0) {
-                return Ok(match inline_type {
-                    Some(inline_type) => PlaneCutReference::TypedLocal {
-                        target,
-                        inline_type,
-                    },
-                    None => PlaneCutReference::Local(target),
-                });
-            }
+        let [source, output, plane, output_geometry, input_geometry, repeated] = self.references;
+        let source = source?.local()?;
+        if repeated?.local() != Some(source) {
+            return None;
         }
-        Ok(PlaneCutReference::Other(&self.0.window()[start..end]))
+        let mut matrix = [FiniteReal::ZERO; 16];
+        for (component, bits) in matrix.iter_mut().zip(self.matrix) {
+            *component = FiniteReal::new(f64::from_bits(bits?))?;
+        }
+        let tail = [
+            ("plane-cut-tail-word", self.tail_word?),
+            ("plane-cut-tail-byte", u32::from(self.tail_byte?)),
+        ];
+        let operation = DesignMeshOperation {
+            prefix_word: self.prefix_word,
+            input_geometry: input_geometry?.local(),
+            output_geometry: output_geometry?.local(),
+            settings: DesignMeshSettings::PlaneCut {
+                cut: self.mode?,
+                matrix,
+                fill: self.fill?,
+                side: self.side?,
+                plane_group: plane?.local(),
+                output_group: output?.local(),
+            },
+            deviations: tail
+                .into_iter()
+                .filter(|(_, value)| *value != 0)
+                .map(|(field, value)| (field.to_owned(), value))
+                .collect(),
+        };
+        Some((source, operation))
     }
 }
 
@@ -92,27 +97,22 @@ pub(crate) fn read_scope(frame: View<'_>) -> MeshPlaneCutScope<'_> {
         tail_byte: None,
         framing: None,
     };
-    let mut cursor = Cursor(frame);
+    let mut cursor = frame;
     let result = (|| {
         let at = frame
             .start()
             .checked_add(prefix::FLAG)
             .ok_or(MeshOperationFraming("plane cut prefix"))?;
         cursor
-            .0
             .seek(at)
             .ok_or(MeshOperationFraming("plane cut prefix"))?;
-        let flag = cursor
-            .0
-            .u8()
-            .ok_or(MeshOperationFraming("plane cut flag"))?;
+        let flag = cursor.u8().ok_or(MeshOperationFraming("plane cut flag"))?;
         parsed.flag = Some(flag);
         match flag {
             0 => (),
             1 => {
                 parsed.prefix_word = Some(
                     cursor
-                        .0
                         .u32_le()
                         .ok_or(MeshOperationFraming("plane cut prefix word"))?,
                 );
@@ -121,12 +121,10 @@ pub(crate) fn read_scope(frame: View<'_>) -> MeshPlaneCutScope<'_> {
         }
         parsed.mode = Some(
             cursor
-                .0
                 .u32_le()
                 .ok_or(MeshOperationFraming("plane cut mode"))?,
         );
         let count = cursor
-            .0
             .u32_le()
             .ok_or(MeshOperationFraming("plane cut matrix count"))?;
         parsed.matrix_count = Some(count);
@@ -136,36 +134,27 @@ pub(crate) fn read_scope(frame: View<'_>) -> MeshPlaneCutScope<'_> {
         for bits in &mut parsed.matrix {
             *bits = Some(
                 cursor
-                    .0
                     .u64_le()
                     .ok_or(MeshOperationFraming("plane cut matrix component"))?,
             );
         }
         parsed.fill = Some(
             cursor
-                .0
                 .u32_le()
                 .ok_or(MeshOperationFraming("plane cut fill"))?,
         );
-        parsed.side = Some(
-            cursor
-                .0
-                .u8()
-                .ok_or(MeshOperationFraming("plane cut side"))?,
-        );
+        parsed.side = Some(cursor.u8().ok_or(MeshOperationFraming("plane cut side"))?);
         for reference in &mut parsed.references[..5] {
-            *reference = Some(cursor.reference()?);
+            *reference = Some(read_reference_slot(&mut cursor, "plane cut reference")?);
         }
         parsed.tail_word = Some(
             cursor
-                .0
                 .u32_le()
                 .ok_or(MeshOperationFraming("plane cut tail word"))?,
         );
-        parsed.references[5] = Some(cursor.reference()?);
+        parsed.references[5] = Some(read_reference_slot(&mut cursor, "plane cut reference")?);
         parsed.tail_byte = Some(
             cursor
-                .0
                 .u8()
                 .ok_or(MeshOperationFraming("plane cut tail byte"))?,
         );

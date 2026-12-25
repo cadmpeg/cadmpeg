@@ -5,11 +5,13 @@
 use super::axis::axistail;
 use super::dimension::DISPLAY;
 use super::{
-    bodyhead, feature, isclass, item1, named_object_has_id, named_object_start, next_named_object,
-    objat, u32s, units_after_head, ver_or, M12345, PATTERN_INSTANCE_LIMIT, PMARK,
-    REVOLVE_HEAD_REACH,
+    body_selector, bodyhead, feature, isclass, item1, named_object_has_id, named_object_start,
+    next_named_object, objat, u32s, units_after_head, ver_or, M12345, PATTERN_INSTANCE_LIMIT,
+    PMARK, REVOLVE_HEAD_REACH,
 };
-use crate::carchive::reader::{bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, V};
+use crate::carchive::reader::{
+    bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, WalkedMirror, V,
+};
 use cadmpeg_core::decode::View;
 
 /// The most bytes before a pattern's matrix index helper.
@@ -176,16 +178,13 @@ pub(super) fn pattern_body_count(list: &Ptr) -> Option<usize> {
         .then_some(entries.len())
 }
 
-/// One of a body pattern's two identifier rosters: a u32 count, that many u32,
-/// a u32 word (i32 `-1`, `0` or another value) and eight zero bytes.
-fn pattern_body_ids(reader: &mut Reader<'_>) -> Res<Vec<V>> {
-    let count = reader.u32()?;
-    if count > PATTERN_BODY_ID_LIMIT {
-        return Err(bad("pattern body identifier count"));
+/// One of a body pattern's two identifier rosters: a body selector whose last two words are
+/// zero.
+pub(super) fn pattern_body_ids(reader: &mut Reader<'_>) -> Res<Vec<V>> {
+    let (ids, _) = body_selector(reader)?;
+    if !reader.zeros(reader.p - 8, 8) {
+        return Err(bad("pattern body identifier zeros"));
     }
-    let ids = u32s(reader, count)?;
-    reader.u32()?;
-    reader.expect_zeros(8, "pattern body identifier zeros")?;
     Ok(ids)
 }
 
@@ -210,8 +209,7 @@ pub(super) fn pattern_body_block(
     reader: &mut Reader<'_>,
     body_count: usize,
 ) -> Res<Option<PatternBlock>> {
-    let saved = reader.snapshot();
-    let result = (|| -> Res<PatternBlock> {
+    let block = reader.attempt(|reader| {
         let first = pattern_body_ids(reader)?;
         let Some(flags) = PATTERN_HELPER_FLAGS.into_iter().find(|flags| {
             reader.eq(reader.p, flags)
@@ -233,15 +231,8 @@ pub(super) fn pattern_body_block(
             block.body_ids = Some(first);
         }
         Ok(block)
-    })();
-    match result {
-        Ok(block) => Ok(Some(block)),
-        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
-        Err(_) => {
-            reader.restore(saved);
-            Ok(None)
-        }
-    }
+    })?;
+    Ok(block.ok())
 }
 
 /// A circular pattern's counted end: the map of the pattern's body
@@ -257,8 +248,7 @@ pub(super) fn pattern_body_end(
     if width == 0 || width > PATTERN_BODY_ID_LIMIT {
         return Ok(None);
     }
-    let saved = reader.snapshot();
-    let result = (|| -> Res<PatternBodyEnd> {
+    let end = reader.attempt(|reader| {
         reader.expect_bytes(&[1, 0, 0, 0, 0, 1, 0, 0], "circular body end marker")?;
         let count = reader.u32()?;
         if count > PATTERN_BODY_ROW_LIMIT {
@@ -303,23 +293,17 @@ pub(super) fn pattern_body_end(
             return Err(bad("circular body end named-object boundary"));
         }
         Ok(PatternBodyEnd { rows, body_ids })
-    })();
-    match result {
-        Ok(value) => {
-            reader.layout_assumptions.push(
-                "circular pattern: assume the matching counted end map belongs to its body identifiers".to_owned(),
-            );
-            Ok(Some(value))
-        }
-        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
-        Err(_) => {
-            reader.restore(saved);
-            Ok(None)
-        }
+    })?;
+    if end.is_ok() {
+        reader.layout_assumptions.push(
+            "circular pattern: assume the matching counted end map belongs to its body identifiers"
+                .to_owned(),
+        );
     }
+    Ok(end.ok())
 }
 
-/// The most body identifiers a pattern's roster states.
+/// The most body identifiers of a counted end row.
 const PATTERN_BODY_ID_LIMIT: u32 = 64;
 /// The most rows a circular pattern's counted end states.
 const PATTERN_BODY_ROW_LIMIT: u32 = 4096;
@@ -389,6 +373,8 @@ pub(super) fn seed_head(reader: &mut Reader<'_>, class: &str) -> Res<(V, Ptr)> {
                 body_sources: None,
                 axis_line: false,
                 axis_reference: None,
+                axis_entity: None,
+                directions: [None, None],
                 body_carrier: None,
                 other_sources: false,
                 mirror_plane: None,
@@ -533,14 +519,20 @@ fn pattern_fields(
     if class == "moLPattern_c" {
         let flags = linear_pattern_reverse(reader)?;
         reader.note_pattern_reverse(flags);
+        let first = reader.p;
         let d1 = reader.ptr(None)?;
+        let entity = reader.entity_from(first);
+        reader.note_pattern_direction(0, entity);
         item1(reader, &d1)?;
         axistail(reader)?;
         if reader.zeros(reader.p, 4) && objat(reader, reader.p + 4) {
             reader.skip(4);
         }
+        let second = reader.p;
         let d2 = reader.ptr(None)?;
         if d2.is_obj() {
+            let entity = reader.entity_from(second);
+            reader.note_pattern_direction(1, entity);
             axistail(reader)?;
         }
         let lead = (LPATTERN_FLAGS_LEAD..LPATTERN_FLAGS_REACH).find(|&z| {
@@ -599,6 +591,7 @@ fn pattern_fields(
         }
         let axis_at = reader.p;
         let ax = reader.ptr(None)?;
+        let axis_entity = reader.entity_from(axis_at);
         item1(reader, &ax)?;
         let mut z = 0;
         while z < PATTERN_END_GAP && reader.zeros(reader.p + z, 1) {
@@ -613,7 +606,7 @@ fn pattern_fields(
                 }
             }
             if !ax.is_null() {
-                reader.note_pattern_axis_reference(axis_at);
+                reader.note_pattern_axis_reference(axis_at, axis_entity.clone());
             }
             reader.skip(z);
             if !isclass(reader, reader.p, DISPLAY)? {
@@ -636,7 +629,7 @@ fn pattern_fields(
             }
             reader.note_pattern_axis(&tail, flag, ax.class() == Some("moLineRef_w"));
             if !ax.is_null() {
-                reader.note_pattern_axis_reference(axis_at);
+                reader.note_pattern_axis_reference(axis_at, axis_entity.clone());
             }
             display_objects(reader)?;
             while reader.byte(reader.p)? <= 1 && isclass(reader, reader.p + 1, DISPLAY)? {
@@ -709,6 +702,12 @@ fn pattern_fields(
         reader.st.sk.set_mirror(false);
         let pl = pl?;
         reader.note_pattern_mirror_plane(site, &pl);
+        if let (V::Str(name), Some(plane)) = (count.get("name"), reader.entity_from(site)) {
+            reader.mirrors.push(WalkedMirror {
+                name: name.clone(),
+                plane,
+            });
+        }
         if pl.obj_class() == Some("moCompFace_c") {
             // The face's handle block and plane values up to the next named object.
             let Some(next) = reader

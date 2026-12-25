@@ -9,20 +9,12 @@ use crate::ids::BodyId;
 use crate::products::{ExternalDocument, InstanceBodies, ProductDefinition, Storage};
 use crate::report::check::Finding;
 use crate::report::Severity;
-
-fn source() -> crate::document::SourceMeta {
-    crate::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("test:root"),
-        )),
-        std::collections::BTreeMap::new(),
-    )
-}
+use crate::test_support::root_file_source;
 
 /// The unit cube, decoded, with a root definition that lists no body.
 fn cube() -> (CadIr, BodyId) {
     let mut ir = crate::examples::unit_cube().unwrap();
-    ir.source = Some(source());
+    ir.source = Some(root_file_source());
     ir.model
         .product_definitions
         .retain(|definition| !definition.is_root());
@@ -45,9 +37,8 @@ fn part(key: &str) -> ProductDefinition {
 }
 
 fn owner_findings(ir: &CadIr) -> Vec<Finding> {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();
-    super::super::check_products(&ctx, ir, &mut findings).unwrap();
+    super::super::check_products(ir, &mut findings);
     findings
         .into_iter()
         .filter(|finding| finding.message.starts_with("body is listed by"))

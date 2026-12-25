@@ -261,6 +261,21 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
             .map(|frame| Self(frame, PhantomData))
     }
 
+    /// Admits the frame of `axis` and `reference` when `transverse` is its
+    /// binormal by [`Self::right_handed`], or the reverse of its binormal. Returns
+    /// whether it is the reverse.
+    pub(crate) fn either_handed(
+        axis: UnitVector3<Tolerance, Measurement>,
+        reference: UnitVector3<Tolerance, Measurement>,
+        transverse: UnitVector3<Tolerance, Measurement>,
+    ) -> Option<(Self, bool)> {
+        if let Some(frame) = Self::right_handed(axis, reference, transverse) {
+            return Some((frame, false));
+        }
+        let binormal = UnitVector3::new(transverse.get().map(|component| -component))?;
+        Some((Self::right_handed(axis, reference, binormal)?, true))
+    }
+
     /// Returns the first direction.
     pub(crate) fn axis(self) -> UnitVector3<Tolerance, Measurement> {
         UnitVector3(*self.0.axis(), PhantomData)
@@ -318,25 +333,60 @@ impl ByteExtent for usize {
     }
 }
 
-/// Whether two byte extents share at least one byte. An extent whose end
-/// leaves the width overlaps nothing.
-pub(crate) fn extents_overlap<Extent: ByteExtent>(
-    first_start: Extent,
-    first_len: Extent,
-    second_start: Extent,
-    second_len: Extent,
-) -> bool {
-    first_start
-        .checked_sum(first_len)
-        .zip(second_start.checked_sum(second_len))
-        .is_some_and(|(first_end, second_end)| first_start < second_end && second_start < first_end)
+/// Byte extents, searched by the bytes that they share with another extent. An
+/// extent whose end leaves the width is not among them.
+pub(crate) struct Extents<Extent> {
+    /// The starts in increasing order.
+    starts: Vec<Extent>,
+    /// The greatest end among the extents up to each start.
+    reach: Vec<Extent>,
+}
+
+impl<Extent: ByteExtent> Extents<Extent> {
+    /// The extents of `(start, length)` pairs in any order.
+    pub(crate) fn new(extents: impl IntoIterator<Item = (Extent, Extent)>) -> Self {
+        let mut ends = extents
+            .into_iter()
+            .filter_map(|(start, len)| Some((start, start.checked_sum(len)?)))
+            .collect::<Vec<_>>();
+        ends.sort_unstable();
+        let mut starts = Vec::with_capacity(ends.len());
+        let mut reach = Vec::<Extent>::with_capacity(ends.len());
+        for (start, end) in ends {
+            starts.push(start);
+            reach.push(reach.last().map_or(end, |last| end.max(*last)));
+        }
+        Self { starts, reach }
+    }
+
+    /// The greatest end of the extents that start before `at`.
+    fn reach_before(&self, at: Extent) -> Option<Extent> {
+        let before = self.starts.partition_point(|start| *start < at);
+        self.reach.get(before.checked_sub(1)?).copied()
+    }
+
+    /// Whether one of the extents shares a byte with the extent.
+    pub(crate) fn overlap(&self, start: Extent, len: Extent) -> bool {
+        start
+            .checked_sum(len)
+            .and_then(|end| self.reach_before(end))
+            .is_some_and(|reach| start < reach)
+    }
+
+    /// Whether one of the extents starts before the extent and holds it.
+    pub(crate) fn hold(&self, start: Extent, len: Extent) -> bool {
+        start
+            .checked_sum(len)
+            .zip(self.reach_before(start))
+            .is_some_and(|(end, reach)| end <= reach)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         DeviationTolerance, ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3,
-        ExactUnitVector3, HypotLength, RelaxedDeviation, RelaxedHypotUnitVector3,
+        ExactUnitVector3, Extents, HypotLength, RelaxedDeviation, RelaxedHypotUnitVector3,
         RelaxedUnitVector2, RelaxedUnitVector3, UnitFrame3,
     };
     use cadmpeg_core::serde_erase::json;
@@ -535,6 +585,47 @@ mod tests {
                 ExactHypotUnitVector3::from_scaled(stored, radius).is_some(),
                 admitted
             );
+        }
+    }
+
+    #[test]
+    fn an_extent_index_agrees_with_each_pair() {
+        let extents = [
+            (0, 10),
+            (2, 3),
+            (5, 0),
+            (5, 5),
+            (9, 1),
+            (usize::MAX - 1, 4),
+            (usize::MAX, 0),
+        ];
+        for count in 0..=extents.len() {
+            let owners = &extents[..count];
+            let index = Extents::new(owners.iter().rev().copied());
+            for start in (0..12).chain([usize::MAX - 1, usize::MAX]) {
+                for len in [0, 1, 3, 5, 8, usize::MAX] {
+                    let pairs = owners.iter().filter_map(|&(owner, owner_len)| {
+                        Some((
+                            (owner, owner.checked_add(owner_len)?),
+                            (start, start.checked_add(len)?),
+                        ))
+                    });
+                    assert_eq!(
+                        index.hold(start, len),
+                        pairs
+                            .clone()
+                            .any(|(owner, other)| owner.0 < other.0 && other.1 <= owner.1),
+                        "{owners:?} {start} {len}"
+                    );
+                    assert_eq!(
+                        index.overlap(start, len),
+                        pairs
+                            .clone()
+                            .any(|(owner, other)| owner.0 < other.1 && other.0 < owner.1),
+                        "{owners:?} {start} {len}"
+                    );
+                }
+            }
         }
     }
 }

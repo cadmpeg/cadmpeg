@@ -29,20 +29,38 @@ fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
     // divider that ends on the one-piece bottom line, with a profile table
     // that knows only the outline.
     let sketch_id = SketchId::mint("synthetic:test:id#collinear-plate").unwrap();
-    let line = |id: &str, start: (f64, f64), end: (f64, f64)| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch_id.clone(),
-            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
-        )
-    };
     let entities = vec![
-        line("synthetic:test:id#bottom", (0.0, 0.0), (10.0, 0.0)),
-        line("synthetic:test:id#right", (10.0, 0.0), (10.0, 4.0)),
-        line("synthetic:test:id#top-right", (10.0, 4.0), (5.0, 4.0)),
-        line("synthetic:test:id#top-left", (5.0, 4.0), (0.0, 4.0)),
-        line("synthetic:test:id#left", (0.0, 4.0), (0.0, 0.0)),
-        line("synthetic:test:id#divider", (5.0, 4.0), (5.0, 0.0)),
+        line_entity(
+            &sketch_id,
+            "synthetic:test:id#bottom",
+            (0.0, 0.0),
+            (10.0, 0.0),
+        ),
+        line_entity(
+            &sketch_id,
+            "synthetic:test:id#right",
+            (10.0, 0.0),
+            (10.0, 4.0),
+        ),
+        line_entity(
+            &sketch_id,
+            "synthetic:test:id#top-right",
+            (10.0, 4.0),
+            (5.0, 4.0),
+        ),
+        line_entity(
+            &sketch_id,
+            "synthetic:test:id#top-left",
+            (5.0, 4.0),
+            (0.0, 4.0),
+        ),
+        line_entity(&sketch_id, "synthetic:test:id#left", (0.0, 4.0), (0.0, 0.0)),
+        line_entity(
+            &sketch_id,
+            "synthetic:test:id#divider",
+            (5.0, 4.0),
+            (5.0, 0.0),
+        ),
     ];
     let outline = ["bottom", "right", "top-right", "top-left", "left"]
         .iter()
@@ -90,36 +108,6 @@ fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
 }
 
 #[test]
-fn node_index_matches_linear_arrangement_node_order() {
-    let tol = 1.0e-5;
-    let pts = [
-        Point2::new(0.0, 0.0),
-        Point2::new(4.0e-5, 0.0),
-        Point2::new(4.0e-5 - 0.5e-5, 0.2e-5),
-        Point2::new(-1.0e-6, 1.0e-6),
-        Point2::new(0.2e-5, -0.3e-5),
-        Point2::new(10.0, -20.0),
-        Point2::new(10.0 + 0.9e-5, -20.0),
-        Point2::new(10.0 + 1.5e-5, -20.0),
-        Point2::new(10.0 + 0.4e-5, -20.0),
-        Point2::new(-4.0e-5, -4.0e-5),
-        Point2::new(-4.0e-5 + 0.6e-5, -4.0e-5 + 0.6e-5),
-    ];
-    let mut linear = Vec::new();
-    let mut indexed = super::super::NodeIndex::new(tol);
-    for pt in pts {
-        let a = super::super::arrangement_node(&mut linear, pt, tol);
-        let b = indexed.insert_or_get(pt, tol);
-        assert_eq!(a, b);
-    }
-    assert_eq!(indexed.nodes.len(), linear.len());
-    for (a, b) in indexed.nodes.iter().zip(linear.iter()) {
-        assert_eq!(a.u.to_bits(), b.u.to_bits());
-        assert_eq!(a.v.to_bits(), b.v.to_bits());
-    }
-}
-
-#[test]
 fn sweep_candidate_pairs_matches_brute_force_overlapping_order() {
     let boxes = vec![
         Some([Point2::new(0.0, 0.0), Point2::new(2.0, 2.0)]),
@@ -155,7 +143,7 @@ fn sweep_candidate_pairs_matches_brute_force_overlapping_order() {
 }
 
 #[test]
-fn cached_atomic_and_trimmed_regions_keep_work_charge_parity() {
+fn cached_atomic_regions_charge_one_build() {
     let (sketch, entities, _, _) = super::coincident_circle_arc_arrangement();
     let tol = ARRANGEMENT_FACE_TEST_TOLERANCE;
     let work_first = super::local_profile_work();
@@ -195,6 +183,6 @@ fn cached_atomic_and_trimmed_regions_keep_work_charge_parity() {
         assert_eq!(first_len, uncached.len());
         assert_eq!(second_len, uncached.len());
         assert_eq!(first_consumed, work_first.arrangement.consumed());
-        assert_eq!(second_consumed, first_consumed);
+        assert_eq!(second_consumed, 0);
     });
 }

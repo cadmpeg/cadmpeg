@@ -32,6 +32,48 @@ pub struct UnitFactor {
     pub power: NonZeroI8,
 }
 
+impl From<UnitSymbol> for Unit {
+    /// The unit of one symbol to the first power.
+    fn from(symbol: UnitSymbol) -> Self {
+        const FIRST: NonZeroI8 = match NonZeroI8::new(1) {
+            Some(power) => power,
+            None => NonZeroI8::MAX,
+        };
+        Self(vec![UnitFactor {
+            symbol,
+            power: FIRST,
+        }])
+    }
+}
+
+impl Unit {
+    /// The factor from the unit to the canonical unit of its quantity, and
+    /// that quantity; `None` where an exponent of the quantity overflows.
+    #[must_use]
+    pub fn canonical(&self) -> Option<(f64, Quantity)> {
+        self.0
+            .iter()
+            .try_fold((1.0, Quantity::REAL), |(factor, quantity), item| {
+                let (scale, of) = item.symbol.canonical();
+                let power = item.power.get();
+                Some((
+                    factor * scale.powi(i32::from(power)),
+                    quantity.combined(of, power)?,
+                ))
+            })
+    }
+
+    /// The symbol of a unit of one symbol to the first power, `None` for any
+    /// other unit.
+    #[must_use]
+    pub fn symbol(&self) -> Option<UnitSymbol> {
+        match self.0.as_slice() {
+            [factor] if factor.power.get() == 1 => Some(factor.symbol),
+            _ => None,
+        }
+    }
+}
+
 /// A unit symbol. Its wire name is the symbol that canonical expression
 /// text writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
@@ -268,6 +310,19 @@ impl Quantity {
             angle,
             time,
         }
+    }
+
+    /// The exponents of `self` plus `sign` times those of `other`; `None`
+    /// when an exponent overflows.
+    #[must_use]
+    pub fn combined(self, other: Self, sign: i8) -> Option<Self> {
+        let term = |a: i8, b: i8| a.checked_add(b.checked_mul(sign)?);
+        Some(Self::of(
+            term(self.length, other.length)?,
+            term(self.mass, other.mass)?,
+            term(self.angle, other.angle)?,
+            term(self.time, other.time)?,
+        ))
     }
 
     /// The factor that converts a value of this quantity from a unit system

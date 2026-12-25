@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sets of fillets and chamfers, as the records of a scope store them.
 
+use std::collections::HashSet;
+
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::Quantity;
 
@@ -41,6 +43,10 @@ pub(crate) trait Records<'a> {
 
     /// The owner record whose parameter is at `parameter`.
     fn owner(&self, parameter: u32) -> Option<u32>;
+
+    /// The record that states `scalar` for the scope: its scalar owner or its
+    /// lane.
+    fn scalar_record(&self, scalar: Scalar<'a>) -> Option<u32>;
 
     /// Whether the operand at `record` is an edge recipe.
     fn is_edge(&self, record: u32) -> bool;
@@ -159,21 +165,24 @@ fn held(rounds: &[Round<'_>], group: Option<&Group>) -> bool {
 }
 
 fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
-    match set.law {
+    match &set.law {
         DesignFilletSetLaw::Constant {
             radius_owner_record_index,
-        } => Law::Radius(Scalar::Owner(radius_owner_record_index)),
+        } => Law::Radius(Scalar::Owner(*radius_owner_record_index)),
         DesignFilletSetLaw::Chordal {
             chord_length_owner_record_index,
-        } => Law::Chord(Scalar::Owner(chord_length_owner_record_index)),
+        } => Law::Chord(Scalar::Owner(*chord_length_owner_record_index)),
         DesignFilletSetLaw::Asymmetric {
             offset_one_owner_record_index,
             offset_two_owner_record_index,
             reversed,
         } => Law::Offsets {
-            stored: [offset_one_owner_record_index, offset_two_owner_record_index]
-                .map(Scalar::Owner),
-            reversed,
+            stored: [
+                *offset_one_owner_record_index,
+                *offset_two_owner_record_index,
+            ]
+            .map(Scalar::Owner),
+            reversed: *reversed,
         },
         DesignFilletSetLaw::Variable {
             start_radius_owner_record_index,
@@ -181,11 +190,12 @@ fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
             middle,
         } => Law::Variable {
             ends: [
-                start_radius_owner_record_index,
-                end_radius_owner_record_index,
+                *start_radius_owner_record_index,
+                *end_radius_owner_record_index,
             ]
             .map(Scalar::Owner),
             middle: middle
+                .iter()
                 .map(|station| {
                     [
                         station.radius_owner_record_index,
@@ -193,7 +203,7 @@ fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
                     ]
                     .map(Scalar::Owner)
                 })
-                .to_vec(),
+                .collect(),
         },
     }
 }
@@ -358,6 +368,62 @@ pub(crate) enum Bevel<'a> {
     Unread,
 }
 
+impl<'a> Bevel<'a> {
+    /// The form with each scalar that names a record of `lanes` read as that
+    /// fixed scalar.
+    fn in_lanes(self, lanes: &[Scalar<'a>]) -> Self {
+        let lane = |scalar: Scalar<'a>| match scalar {
+            Scalar::Owner(owner) => lanes
+                .iter()
+                .copied()
+                .find(|lane| matches!(lane, Scalar::Lane { record, .. } if *record == owner))
+                .unwrap_or(scalar),
+            Scalar::Lane { .. } | Scalar::Parameter(_) => scalar,
+        };
+        match self {
+            Self::Distance(distance) => Self::Distance(lane(distance)),
+            Self::Distances(distances) => Self::Distances(distances.map(lane)),
+            Self::DistanceAngle(scalars) => Self::DistanceAngle(scalars.map(lane)),
+            Self::Unread => Self::Unread,
+        }
+    }
+
+    fn scalars(&self) -> &[Scalar<'a>] {
+        match self {
+            Self::Distance(distance) => std::slice::from_ref(distance),
+            Self::Distances(scalars) | Self::DistanceAngle(scalars) => scalars,
+            Self::Unread => &[],
+        }
+    }
+
+    /// Whether a size of the form of `other` can stand for this one.
+    fn admits(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Distance(_) | Self::Unread, Self::Distance(_))
+                | (Self::Distances(_) | Self::Unread, Self::Distances(_))
+                | (
+                    Self::DistanceAngle(_) | Self::Unread,
+                    Self::DistanceAngle(_)
+                )
+        )
+    }
+
+    /// Whether `records` state a scalar of the size.
+    pub(crate) fn is_stated(&self, records: &impl Records<'a>) -> bool {
+        self.scalars()
+            .iter()
+            .any(|scalar| records.scalar_record(*scalar).is_some())
+    }
+
+    /// Whether a scalar of the size is a fixed scalar.
+    pub(crate) fn is_fixed(&self) -> bool {
+        self.scalars()
+            .iter()
+            .any(|scalar| matches!(scalar, Scalar::Lane { .. }))
+    }
+}
+
 /// One set of a chamfer, as its records store it.
 #[derive(Clone, Copy)]
 pub(crate) struct BevelSet<'a> {
@@ -367,6 +433,11 @@ pub(crate) struct BevelSet<'a> {
     pub(crate) reversed: Option<bool>,
     /// Whether one size is the size of an edge group and of face groups.
     pub(crate) shared: bool,
+    /// The number of edges that the prefix of the scope lists for the set.
+    pub(crate) entry_count: Option<u32>,
+    /// Whether the size is the one that the group has without the set list of
+    /// the scope, because the list does not state it.
+    pub(crate) unlisted: bool,
 }
 
 impl<'a> BevelSet<'a> {
@@ -377,6 +448,8 @@ impl<'a> BevelSet<'a> {
             chain: None,
             reversed: None,
             shared: false,
+            entry_count: None,
+            unlisted: false,
         }
     }
 }
@@ -393,46 +466,100 @@ pub(crate) fn bevels<'a>(
         .filter(|group| group.extrude_role().is_none())
         .collect::<Vec<_>>();
     match (&stored.sets, &stored.fixed) {
-        (Some(list), _) => listed(&list.sets, &groups),
-        (None, Some(fixed)) => {
-            let lane = |distance: &DesignFixedChamferDistance| Scalar::Lane {
-                record: distance.record_index,
-                value: distance.value.get(),
-            };
-            let bevel = match fixed {
-                DesignFixedChamferParameters::EqualDistance { distance } => {
-                    Bevel::Distance(lane(distance))
-                }
-                DesignFixedChamferParameters::TwoDistances { first, second } => {
-                    Bevel::Distances([lane(first), lane(second)])
-                }
-            };
-            paired(&[bevel], &groups)
+        (Some(list), None) => completed(
+            listed(&list.sets, &groups),
+            &[],
+            &paired(&by_order(records), &groups),
+            records,
+        ),
+        (Some(list), Some(fixed)) => {
+            let size = fixed_bevel(fixed);
+            completed(
+                listed(&list.sets, &groups),
+                size.scalars(),
+                &paired(&[size], &groups),
+                records,
+            )
         }
-        (None, None) => paired(&by_order(records), &groups),
+        (None, Some(fixed)) => unreversed(stored, paired(&[fixed_bevel(fixed)], &groups)),
+        (None, None) => unreversed(stored, paired(&by_order(records), &groups)),
     }
 }
 
-/// Whether the flag byte of `set` is the tangent-chain byte of its form: true
-/// for the equal-distance form with or without a face group and the
-/// two-distance and distance-angle forms, false for the compact
-/// equal-distance form (`f3d.md` §3.1, DR-460).
-pub(crate) fn tangent_chain_byte(set: &DesignChamferSet) -> bool {
-    use crate::layout::{
-        chamfer_set_distance_angle, chamfer_set_equal, chamfer_set_equal_face_group,
-        chamfer_set_two_distances,
-    };
-    let Ok(length) = usize::try_from(set.frame_length) else {
-        return false;
-    };
-    match set.spec {
-        DesignChamferSetSpec::EqualDistance { .. } => match set.face_group_record_index {
-            Some(_) => length == chamfer_set_equal_face_group::LEN,
-            None => length == chamfer_set_equal::LEN,
-        },
-        DesignChamferSetSpec::TwoDistances { .. } => length == chamfer_set_two_distances::LEN,
-        DesignChamferSetSpec::DistanceAngle { .. } => length == chamfer_set_distance_angle::LEN,
+/// The sets of a scope without a set list, read as not reversed where the
+/// prefix of the scope stores the specification.
+fn unreversed<'a>(stored: &DesignChamferScope, mut sets: Vec<BevelSet<'a>>) -> Vec<BevelSet<'a>> {
+    if stored.specification.is_some() {
+        for set in &mut sets {
+            set.reversed = Some(false);
+        }
     }
+    sets
+}
+
+/// The size that the scalar lanes of a scope give.
+fn fixed_bevel<'a>(fixed: &DesignFixedChamferParameters) -> Bevel<'a> {
+    let lane = |distance: &DesignFixedChamferDistance| Scalar::Lane {
+        record: distance.record_index,
+        value: distance.value.get(),
+    };
+    match fixed {
+        DesignFixedChamferParameters::EqualDistance { distance } => Bevel::Distance(lane(distance)),
+        DesignFixedChamferParameters::TwoDistances { first, second } => {
+            Bevel::Distances([lane(first), lane(second)])
+        }
+    }
+}
+
+/// The named `sets` of a scope: a set takes the `lanes` that its records name.
+/// When its records do not state all of its scalars, the size of its form that
+/// its group has in `unlisted`, the sets of the scope without its list,
+/// replaces them when it has each scalar that the records state. A scalar that
+/// another set names replaces a missing one only where it is of the one size of
+/// all groups.
+fn completed<'a>(
+    mut sets: Vec<BevelSet<'a>>,
+    lanes: &[Scalar<'a>],
+    unlisted: &[BevelSet<'a>],
+    records: &impl Records<'a>,
+) -> Vec<BevelSet<'a>> {
+    let stated = |bevel: &Bevel<'a>| {
+        let scalars = bevel.scalars().iter();
+        scalars
+            .map(|scalar| records.scalar_record(*scalar))
+            .collect::<Vec<_>>()
+    };
+    let mut named = HashSet::new();
+    for set in &mut sets {
+        set.bevel = set.bevel.in_lanes(lanes);
+        named.extend(stated(&set.bevel).into_iter().flatten());
+    }
+    for set in &mut sets {
+        let own = stated(&set.bevel);
+        if !own.is_empty() && own.iter().all(Option::is_some) {
+            continue;
+        }
+        let record = set.group.map(|group| group.record_index);
+        let other = unlisted.iter().find(|other| {
+            other.group.map(|group| group.record_index) == record
+                && set.bevel.admits(&other.bevel)
+                && stated(&other.bevel)
+                    .into_iter()
+                    .enumerate()
+                    .all(|(slot, record)| match own.get(slot).copied().flatten() {
+                        Some(own) => record == Some(own),
+                        None => {
+                            other.shared || record.is_none_or(|record| !named.contains(&record))
+                        }
+                    })
+        });
+        if let Some(other) = other {
+            set.bevel = other.bevel;
+            set.shared |= other.shared;
+            set.unlisted = true;
+        }
+    }
+    sets
 }
 
 /// The sets that the scope names. The face groups beside the edge group of one
@@ -460,24 +587,22 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
         let named = groups
             .iter()
             .copied()
-            .find(|group| group.record_index == set.group_record_index);
+            .find(|group| Some(group.record_index) == set.group());
         let named = BevelSet {
             group: named,
             bevel,
             chain: Some(set.tangent_chain),
-            reversed: Some(set.distance_reversed),
+            reversed: set.distance_reversed,
             shared: false,
+            entry_count: (set.entry_count != 0).then_some(set.entry_count),
+            unlisted: false,
         };
-        let faces = groups
-            .iter()
-            .filter(|group| match set.face_group_record_index {
-                Some(face) => group.record_index == face,
-                None => {
-                    stored.len() == 1
-                        && group.role() == DesignOperandRole::ROLE_0X10
-                        && group.record_index != set.group_record_index
-                }
-            });
+        let faces = groups.iter().filter(|group| {
+            set.group_record_index
+                .is_some_and(|edges| edges != group.record_index)
+                && (set.face_group_record_index == Some(group.record_index)
+                    || stored.len() == 1 && group.role() == DesignOperandRole::ROLE_0X10)
+        });
         let first = sets.len();
         sets.push(named);
         sets.extend(faces.map(|group| BevelSet {
@@ -488,13 +613,14 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             sets[first..].iter_mut().for_each(|set| set.shared = true);
         }
     }
-    for group in groups.iter().filter(|group| {
-        !stored.iter().any(|set| {
-            set.group_record_index == group.record_index
-                || set.face_group_record_index == Some(group.record_index)
-        }) && (stored.len() != 1 || group.role() != DesignOperandRole::ROLE_0X10)
-    }) {
-        sets.push(BevelSet::new(Some(group), Bevel::Unread));
+    for group in groups {
+        let held = |set: &BevelSet<'_>| {
+            set.group
+                .is_some_and(|held| held.record_index == group.record_index)
+        };
+        if !sets.iter().any(held) {
+            sets.push(BevelSet::new(Some(group), Bevel::Unread));
+        }
     }
     sets
 }

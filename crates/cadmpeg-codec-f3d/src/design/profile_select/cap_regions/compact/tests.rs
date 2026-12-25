@@ -9,6 +9,7 @@ use crate::history_records::{
 };
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::test_support::extrusion::distance;
+use crate::test_support::history::{plane_faces, PlaneFace};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const TOLERANCE: f64 = 1.0e-6;
@@ -437,15 +438,17 @@ fn two_sided_lateral_bounds_require_continuations_at_both_ends() {
     };
     let after = prism_moved(Vector3::new(0.0, 0.0, -1.0));
     let outline = [Piece::Line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))];
+    let plane = crate::history_records::AsmHistoricalPlane {
+        surface: 1,
+        origin: Point3::new(0.0, 0.0, 0.0),
+        normal: Vector3::new(0.0, 1.0, 0.0),
+    };
     let side = |low, high| super::DeletedSide {
-        carrier: super::SideCarrier::Plane {
-            origin: Point3::new(0.0, 0.0, 0.0),
-            normal: Vector3::new(0.0, 1.0, 0.0),
-        },
+        carrier: super::Carrier::Plane(&plane),
         low,
         high,
     };
-    let agrees = |deleted: &[super::DeletedSide]| {
+    let agrees = |deleted: &[super::DeletedSide<'_>]| {
         super::inserted_sides_agree(
             &after,
             &[2],
@@ -670,7 +673,7 @@ fn rectangle(name: &'static str, x0: f64, x1: f64) -> [Line; 4] {
 }
 
 /// A body face at `height` over the unit-high strip from `x0` to `x1`.
-fn strip(face: i64, height: f64, x0: f64, x1: f64) -> super::super::tests::PlaneFace {
+fn strip(face: i64, height: f64, x0: f64, x1: f64) -> PlaneFace {
     (
         face,
         height,
@@ -683,12 +686,15 @@ fn strip(face: i64, height: f64, x0: f64, x1: f64) -> super::super::tests::Plane
 /// assumption flags the call left on the shared work.
 fn run_intersect(
     lines: &[Line],
-    before: &[super::super::tests::PlaneFace],
-    after: &[super::super::tests::PlaneFace],
+    before: &[PlaneFace],
+    after: &[PlaneFace],
     operation: DesignExtrudeOperation,
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
-) -> (Option<PlanarProfileRef>, [bool; 13]) {
+) -> (
+    Option<PlanarProfileRef>,
+    crate::design::geometry::AssumedFlags,
+) {
     run_intersect_with_gaps(lines, before, after, operation, named, sweep, &[])
 }
 
@@ -696,14 +702,16 @@ fn run_intersect(
 /// faces have no proven cap.
 fn run_intersect_with_gaps(
     lines: &[Line],
-    before: &[super::super::tests::PlaneFace],
-    after: &[super::super::tests::PlaneFace],
+    before: &[PlaneFace],
+    after: &[PlaneFace],
     operation: DesignExtrudeOperation,
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
     gaps: &[i64],
-) -> (Option<PlanarProfileRef>, [bool; 13]) {
-    use super::super::tests::plane_faces;
+) -> (
+    Option<PlanarProfileRef>,
+    crate::design::geometry::AssumedFlags,
+) {
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
     use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
@@ -1150,9 +1158,7 @@ fn a_face_without_a_proven_cap_blocks_only_the_planes_in_range() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
     lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
     let named = ["middle", "right", "bottom", "top"];
-    let run = |before: &[super::super::tests::PlaneFace],
-               after: &[super::super::tests::PlaneFace],
-               gaps: &[i64]| {
+    let run = |before: &[PlaneFace], after: &[PlaneFace], gaps: &[i64]| {
         run_intersect_with_gaps(
             &lines,
             before,
@@ -1239,10 +1245,10 @@ fn the_extent_interval_follows_the_start_direction_and_sides() {
         interval(from_plane(), forward(), TravelSides::Symmetric(blind(4.0))),
         Some((-2.0, 2.0))
     );
-    // A symmetric extent mirrors across the profile plane, whatever the start.
+    // A symmetric extent has its middle on the start plane.
     assert_eq!(
-        interval(offset(2.0), forward(), TravelSides::Symmetric(blind(4.0))),
-        Some((-2.0, 2.0))
+        interval(offset(3.0), reversed(), TravelSides::Symmetric(blind(4.0))),
+        Some((1.0, 5.0))
     );
     assert_eq!(
         interval(offset(2.0), reversed(), TravelSides::One(blind(1.0))),
@@ -1309,7 +1315,7 @@ fn an_intersect_refuses_material_gained_over_a_removed_region() {
     lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
     let named = ["middle", "right", "bottom", "top"];
     let before = [strip(1, 0.0, 0.0, 1.0)];
-    let run = |after: &[super::super::tests::PlaneFace]| {
+    let run = |after: &[PlaneFace]| {
         run_intersect(
             &lines,
             &before,

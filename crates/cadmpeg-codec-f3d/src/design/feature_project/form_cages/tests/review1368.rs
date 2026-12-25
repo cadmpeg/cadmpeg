@@ -235,12 +235,12 @@ fn review1368_qualified_and_conflicting_foreign_references_keep_siblings() {
         }
         body.push(1);
         body.extend_from_slice(&7u32.to_le_bytes());
-        push_lp_utf16(&mut body, FIRST);
+        lp_utf16(&mut body, FIRST);
         body.push(u8::from(qualified));
         if !qualified {
             body.extend_from_slice(&36u32.to_le_bytes());
             body.extend_from_slice(SECOND.as_bytes());
-            push_lp_utf16(&mut body, "literal link");
+            lp_utf16(&mut body, "literal link");
             body.push(0);
         }
         push_marked(&mut body, 296);
@@ -332,7 +332,7 @@ fn review1368_serializer_primary_identity_is_global_across_routes() {
         .unwrap();
         assert_eq!(serializers.entries[&296][0].ambiguous, case != 3);
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
         for uuid in [FIRST_CAGE_UUID, SECOND_CAGE_UUID] {
             archive

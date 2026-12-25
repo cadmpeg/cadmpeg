@@ -2,6 +2,7 @@
 //! Rollback-mark decode tests of the v11 design of a part.
 
 use super::*;
+use crate::test_support::design;
 
 fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::Feature {
     cadmpeg_ir::design::feature::Feature {
@@ -130,31 +131,6 @@ fn stored_marks_state_how_many_members_are_built() {
     assert_eq!(
         super::super::stated(&features, Reading::Unread(Unread::NoMarkClass)),
         Err(Unread::NoMarkClass)
-    );
-}
-
-#[test]
-fn a_rolled_back_timeline_states_the_member_after_its_bar() {
-    let id = super::super::container_id(cadmpeg_ir::identity_key!("timeline"));
-    let members = ["Sketch1", "Boss-Extrude1", "Sketch2"]
-        .map(|name| Member::Feature(marked_feature(name, false).id));
-    assert_eq!(
-        super::super::built_through(&id, &members, 2),
-        (
-            Rollback::Before(members[2].clone()),
-            Position::After(members[1].clone())
-        )
-    );
-    assert_eq!(
-        super::super::built_through(&id, &members, 3),
-        (Rollback::End, Position::After(members[2].clone()))
-    );
-    assert_eq!(
-        super::super::built_through(&id, &members, 0),
-        (
-            Rollback::Before(members[0].clone()),
-            Position::Start(id.clone())
-        )
     );
 }
 
@@ -390,7 +366,8 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
 
     use crate::test_support::carchive::config_object_stream_declaring;
     use crate::test_support::container::outer_header;
-    use crate::test_support::parasolid::sequence::{loopless_nodes, sequence_of, status_node, F};
+    use crate::test_support::parasolid::sequence::loopless_nodes;
+    use cadmpeg_parasolid::test_support::sequence::{sequence_of, status_node, F};
 
     let alternate = matches!(
         tip_kind,
@@ -525,8 +502,8 @@ fn serialized_marks_order_the_timeline_and_replay_a_nonempty_earlier_brep() {
 
     let result = part_with_earlier_sphere(SphereTip::Changed);
     let ir = result.ir();
-    let boss = feature_named(ir, "Boss").id.clone();
-    let later = feature_named(ir, "Later").id.clone();
+    let boss = design::feature(ir, "Boss").id.clone();
+    let later = design::feature(ir, "Later").id.clone();
     let [Container::Ordered { members, .. }] = ir.design.containers.as_slice() else {
         panic!("expected the part timeline");
     };
@@ -566,7 +543,7 @@ fn an_empty_current_partition_replays_the_deleted_body_from_empty() {
     let [earlier] = ir.design.evaluations.as_slice() else {
         panic!("expected the deleted body: {:#?}", result.report().losses);
     };
-    let boss = feature_named(ir, "Boss").id.clone();
+    let boss = design::feature(ir, "Boss").id.clone();
     assert_eq!(
         earlier.of,
         Evaluated::State(Position::After(Member::Feature(boss)))
@@ -590,7 +567,7 @@ fn a_nonactive_configuration_tip_bases_its_earlier_state() {
         );
     };
     assert_eq!(tip.configuration, earlier.configuration);
-    let boss = feature_named(result.ir(), "Boss").id.clone();
+    let boss = design::feature(result.ir(), "Boss").id.clone();
     assert_eq!(
         earlier.of,
         Evaluated::State(Position::After(Member::Feature(boss)))
@@ -710,8 +687,9 @@ fn an_alternate_configuration_without_a_feature_lane_is_reported() {
 #[test]
 fn an_unclaimed_empty_bookkeeping_mark_is_not_a_missing_feature_state() {
     use crate::test_support::container::outer_header;
-    use crate::test_support::parasolid::sequence::{loopless_nodes, sequence_of};
+    use crate::test_support::parasolid::sequence::loopless_nodes;
     use cadmpeg_parasolid::test_support::replay::{DeltasStream, Mark};
+    use cadmpeg_parasolid::test_support::sequence::sequence_of;
 
     let nodes = loopless_nodes(53);
     let (mut partition, _) = sequence_of(&nodes);
@@ -787,4 +765,30 @@ fn an_imported_current_body_is_outside_the_empty_partitions_index_space() {
     assert_eq!(content.base, StateBase::Empty);
     assert_eq!(content.delta.records.bodies.len(), 1);
     assert_ne!(current.bodies[0], content.delta.records.bodies[0].id);
+}
+
+/// The session admits the records that an evaluation keeps of a stored state, and refuses the
+/// decode where they do not fit.
+#[test]
+fn the_kept_records_of_a_stored_state_are_admitted() {
+    use cadmpeg_core::decode::test_support::charged_at;
+    use cadmpeg_core::decode::ResourceDimension;
+
+    let bytes = earlier_sphere_fixture(SphereTip::Changed);
+    let (result, admitted) = charged_at(
+        ResourceDimension::Entities,
+        "admit SLDPRT stored state records",
+        || {
+            SldprtCodec
+                .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+                .unwrap()
+        },
+    );
+    let [state] = result.ir().design.evaluations.as_slice() else {
+        panic!("one stored state")
+    };
+    let delta = &state.content.as_ref().unwrap().delta;
+    let records = delta.records.entity_count() + delta.removed.len();
+    assert!(records > 0);
+    assert_eq!(admitted, u64::try_from(records).unwrap());
 }

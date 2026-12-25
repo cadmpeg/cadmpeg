@@ -10,7 +10,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
@@ -28,9 +28,10 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_test_support::design::bare_feature;
 
 use super::roster::segment;
-use super::{loss, scoped_cube, write, write_bytes, EXTRUDE};
+use super::{loss, residual_note, scoped_cube, write, write_bytes, EXTRUDE};
 use crate::loss::F3dLossCode;
 
 const TOLERANCE: f64 = 1e-9;
@@ -53,22 +54,7 @@ pub(super) fn constraint_id(sketch: &str, name: &str) -> SketchConstraintId {
 }
 
 pub(super) fn feature(name: &str, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: feature_id(name),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(feature_id(name), operation)
 }
 
 fn unit(x: f64, y: f64, z: f64) -> UnitVector3 {
@@ -103,18 +89,7 @@ pub(super) fn picked(target: PickTarget) -> ConstructionInput {
         }),
         reference: Some(InputReference::Picks(Selection {
             at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target,
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                }])
-                .expect("one pick"),
-            ),
+            picks: Picks::Named(Members::new(vec![Picked::new(target)]).expect("one pick")),
             native: None,
         })),
         value: None,
@@ -857,13 +832,7 @@ pub(super) fn fixed_clock_tables(
                 .eq_ignore_ascii_case(super::super::types::RECORD_TIMESTAMPS.guid)
         })
         .collect::<Vec<_>>();
-    let notes = loss(report, "export/record.residual-unavailable")
-        .into_iter()
-        .filter(|message| message.contains("fixed-clock"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one fixed-clock note: {:#?}", report.losses);
-    };
+    let note = residual_note(report, "fixed-clock", "one fixed-clock note");
     for table in &tables {
         assert!(
             note.contains(&format!("record {table} (")),
@@ -1335,6 +1304,100 @@ fn decoded_point(decoded: &CadIr, id: &SketchEntityId) -> Option<[f64; 3]> {
     ])
 }
 
+/// The positions of the decoded points that hold `role` in the arc.
+fn arc_role_points(decoded: &CadIr, role: &DefiningRole) -> Vec<[f64; 3]> {
+    let arc = decoded
+        .design
+        .sketch_entities
+        .iter()
+        .find(|entity| {
+            matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Arc { .. })
+            )
+        })
+        .expect("the written arc");
+    decoded
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
+            entity
+                .roles
+                .iter()
+                .any(|held| held.of == arc.id && held.role == *role)
+        })
+        .filter_map(|entity| decoded_point(decoded, &entity.id))
+        .collect()
+}
+
+#[test]
+fn a_point_off_the_end_it_names_does_not_bound_the_written_arc() {
+    let mut ir = scoped_cube();
+    let mut sketch = Source::new(
+        "off",
+        picked(principal(PrincipalEntity::XyPlane)),
+        frame([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    );
+    sketch
+        .entity(
+            "start",
+            PlanarCurve::Point(point2(6.0, 0.0)),
+            &[("arc", DefiningRole::Start)],
+        )
+        .entity(
+            "end",
+            PlanarCurve::Point(point2(0.0, 5.0)),
+            &[("arc", DefiningRole::End)],
+        )
+        .entity(
+            "arc",
+            PlanarCurve::Arc {
+                center: point2(0.0, 0.0),
+                radius: PositiveLength::new(5.0).expect("a radius"),
+                start: Angle::ZERO,
+                end: Angle::QUARTER_TURN,
+            },
+            &[],
+        );
+    let id = sketch.add_to(&mut ir);
+    let Some(Container::Ordered { members, .. }) = ir.design.containers.first_mut() else {
+        panic!("the cube's timeline");
+    };
+    members.insert(0, Member::Feature(id));
+
+    let (report, decoded) = write(&ir);
+    let at = |role: &DefiningRole, expected: [f64; 3]| {
+        let points = arc_role_points(&decoded, role);
+        let [point] = points.as_slice() else {
+            panic!("one {role:?} point: {points:?}");
+        };
+        for (value, expected) in point.iter().zip(expected) {
+            assert!((value - expected).abs() < TOLERANCE, "{role:?}: {point:?}");
+        }
+    };
+    at(&DefiningRole::Start, [5.0, 0.0, 0.0]);
+    at(&DefiningRole::End, [0.0, 5.0, 0.0]);
+    let stray = decoded
+        .design
+        .sketch_entities
+        .iter()
+        .filter_map(|entity| decoded_point(&decoded, &entity.id))
+        .any(|[x, y, _]| (x - 6.0).abs() < TOLERANCE && y.abs() < TOLERANCE);
+    assert!(stray, "the source point keeps its position");
+
+    let omitted = loss(
+        &report,
+        &F3dLossCode::WriterSketchContentOmitted.kind().to_string(),
+    );
+    let names = |entity: &str| {
+        let role = format!("{}'s role", entity_id("off", entity));
+        omitted.iter().any(|message| message.contains(&role))
+    };
+    assert!(names("start"), "{omitted:#?}");
+    assert!(!names("end"), "{omitted:#?}");
+}
+
 /// A line along +x to `(10, 0)` and an arc from there turning up to
 /// `(15, 5)`, each with its own end points: a tangent at the shared ends
 /// (`joint`), and a tangent of the arc to a rising line at a point that ends
@@ -1515,13 +1578,7 @@ fn a_tangent_contact_at_the_ends_writes_its_endpoint_branch() {
 fn relation_ordinals_are_named_in_a_sketch_without_dimensions() {
     let (ir, _) = scoped_sketches();
     let (report, _) = write(&ir);
-    let notes = loss(&report, "export/record.residual-unavailable")
-        .into_iter()
-        .filter(|message| message.contains("relation ordinals"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one relation-ordinal note: {:#?}", report.losses);
-    };
+    let note = residual_note(&report, "relation ordinals", "one relation-ordinal note");
     assert!(!note.contains("dimension frames"), "{note}");
 }
 

@@ -2,6 +2,7 @@
 //! The `ExternalDerived` record that names the source document of a derive
 //! operation ([spec §1.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#15-multi-document-archives-f3z)).
 
+use crate::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view_no_control};
 use crate::container::ContainerScan;
 use crate::layout::{
     external_derive_element as element, external_derive_prefix as prefix,
@@ -10,6 +11,7 @@ use crate::layout::{
 use crate::records::entity_header::DESIGN_MODULE_FUSION;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
 
 use super::meta::metadata_for_bulk_stream;
@@ -33,8 +35,6 @@ const KIND_UNITS: u32 = 15;
 const HEADER_LEN: usize = 11;
 /// Largest distance from the end of the result run to the source asset GUID.
 const ASSET_SEARCH: usize = 16;
-/// Characters of a GUID text.
-const GUID_CHARS: usize = 36;
 /// Bytes between the kind string and the derived name.
 const NAME_GAP: usize = 8;
 
@@ -142,14 +142,14 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
     let asset_end = at.checked_add(ASSET_SEARCH)?;
     let (source_asset_guid, after_asset) = (at..asset_end).find_map(|start| {
         let (text, end) = lp_utf16(frame, start)?;
-        guid_text(&text).then_some((text, end))
+        is_guid_hyphenated(&text).then_some((text, end))
     })?;
     let (_, after_root) = external_element(frame, after_asset)?;
     if *frame.get(after_root)? != 0 {
         return None;
     }
-    let (source_name, after_name) = lp_utf16(frame, after_root.checked_add(1)?)?;
-    let (_, mut at) = lp_utf16(frame, after_name)?;
+    let (source_name, after_name) = name(frame, after_root.checked_add(1)?)?;
+    let (_, mut at) = name(frame, after_name)?;
     let mut scope_records = Vec::new();
     let mut source_targets = Vec::new();
     let mut body_targets = Vec::new();
@@ -177,7 +177,7 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
             if let Some((text, kind_end)) = lp_utf16(frame, at) {
                 if text == KIND {
                     derived_name =
-                        lp_utf16(frame, kind_end.checked_add(NAME_GAP)?).map(|(name, _)| name);
+                        name(frame, kind_end.checked_add(NAME_GAP)?).map(|(text, _)| text);
                 }
             }
         }
@@ -218,30 +218,22 @@ fn external_element(frame: &[u8], at: usize) -> Option<((u64, u64, String), usiz
     let target = View::u64_le_at(frame, at.checked_add(element::TARGET)?)?;
     let key = View::u64_le_at(frame, at.checked_add(element::DOCUMENT_KEY)?)?;
     let (type_guid, end) = lp_ascii(frame, at.checked_add(element::TYPE_GUID_LENGTH)?)?;
-    (target != 0 && guid_text(type_guid) && end.checked_sub(at)? == element::LEN)
+    (target != 0 && is_guid_hyphenated(type_guid) && end.checked_sub(at)? == element::LEN)
         .then(|| ((target, key, type_guid.to_owned()), end))
-}
-
-fn guid_text(text: &str) -> bool {
-    text.len() == GUID_CHARS
-        && text.bytes().enumerate().all(|(position, byte)| {
-            if matches!(position, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
 }
 
 /// A u32-length-prefixed printable ASCII string at `at`, and the offset after it.
 fn lp_ascii(frame: &[u8], at: usize) -> Option<(&str, usize)> {
-    let length = usize::try_from(View::u32_le_at(frame, at)?).ok()?;
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(length)?;
-    let text = std::str::from_utf8(frame.get(start..end)?).ok()?;
-    text.bytes()
-        .all(|byte| (0x20..0x7f).contains(&byte))
-        .then_some((text, end))
+    lp_ascii_filtered_view(frame, at, 0..=usize::MAX, |byte| {
+        (0x20..0x7f).contains(byte)
+    })
+}
+
+/// A u32-count-prefixed UTF-16LE name without control characters at `at`, and
+/// the offset after it.
+fn name(frame: &[u8], at: usize) -> Option<(String, usize)> {
+    let (text, end) = lp_utf16_bounded_view_no_control(frame, at, 0..=frame.len())?;
+    Some((text.to_owned_string(), end))
 }
 
 /// A u32-count-prefixed printable ASCII UTF-16LE string at `at`, and the

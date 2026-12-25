@@ -11,9 +11,16 @@ use crate::scalar::FiniteReal;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub mod array;
+/// Whole periods of angles and closed parameters.
+#[doc(hidden)]
+pub mod period;
 /// Scaled planar intersections and exact orientation signs.
 #[doc(hidden)]
 pub mod planar;
+/// Points held in a grid of cells.
+#[doc(hidden)]
+pub mod point_grid;
 #[doc(hidden)]
 pub mod portable;
 
@@ -243,6 +250,17 @@ fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
     }
 }
 
+impl std::ops::Add<Vector3> for Point3 {
+    type Output = Point3;
+
+    /// The point translated by `offset`. The product in `point +
+    /// vector.scale(s)` is rounded before the sum, unlike
+    /// [`Point3::translated`].
+    fn add(self, offset: Vector3) -> Point3 {
+        Point3::new(self.x + offset.x, self.y + offset.y, self.z + offset.z)
+    }
+}
+
 impl std::ops::Add for Vector3 {
     type Output = Vector3;
 
@@ -270,6 +288,18 @@ pub struct Point2 {
     /// V parameter.
     #[serde(serialize_with = "serialize_one_zero")]
     pub v: f64,
+}
+
+impl From<[f64; 2]> for Point2 {
+    fn from([u, v]: [f64; 2]) -> Self {
+        Self { u, v }
+    }
+}
+
+impl From<Point2> for [f64; 2] {
+    fn from(point: Point2) -> Self {
+        [point.u, point.v]
+    }
 }
 
 impl Point2 {
@@ -544,12 +574,38 @@ pub fn reflect_parameter(
     start: FiniteReal,
     end: FiniteReal,
 ) -> Option<FiniteReal> {
+    // Where `start + end` has no rounding error, the subtraction is the one
+    // rounding of the exact result.
+    let ends = start.get() + end.get();
+    let added = ends - start.get();
+    if (start.get() - (ends - added)) + (end.get() - added) == 0.0 {
+        if let Some(reflected) = FiniteReal::new(ends - parameter.get() + 0.0) {
+            return Some(reflected);
+        }
+    }
     let mut sum = sum::ExactSignedSum::default();
     sum.add_product(start.get(), 1.0);
     sum.add_product(end.get(), 1.0);
     sum.add_product(parameter.get(), -1.0);
     sum.finish()
         .map_or(Some(FiniteReal::ZERO), |value| value.finite().ok())
+}
+
+/// The knots of a spline that is traversed as `start + end - t`: each value
+/// reflected by [`reflect_parameter`], in the opposite order. Where that value
+/// is not finite, the knot is the plain `start + end - knot`.
+#[doc(hidden)]
+#[must_use]
+pub fn reflected_knots(knots: &[f64], [start, end]: [f64; 2]) -> Vec<f64> {
+    let exact = |knot| {
+        let [knot, start, end] = [knot, start, end].map(FiniteReal::new);
+        reflect_parameter(knot?, start?, end?).map(FiniteReal::get)
+    };
+    knots
+        .iter()
+        .rev()
+        .map(|knot| exact(*knot).unwrap_or(start + end - knot))
+        .collect()
 }
 
 #[cfg(test)]

@@ -89,6 +89,14 @@ use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
+/// Keep a refusal that a caller reports after it leaves an `Option` chain.
+fn capture_refusal<T>(
+    refusal: &mut Option<CodecError>,
+    result: Result<T, CodecError>,
+) -> Option<T> {
+    result.map_err(|error| *refusal = Some(error)).ok()
+}
+
 /// Codec for Creo Parametric and Pro/ENGINEER PSB `.prt` files.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CreoCodec;

@@ -18,7 +18,7 @@ use crate::records::topology::edge_identity::{
     DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeIdentityOperandDraft,
 };
 
-fn cube_topology_with_slots() -> Topology {
+pub(super) fn cube_topology_with_slots() -> Topology {
     let mut topo = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
     for (idx, body) in topo.bodies.iter_mut().enumerate() {
         let id = format!("f3d:brep:entity#{}", idx + 1);
@@ -67,7 +67,7 @@ fn cube_topology_with_slots() -> Topology {
     topo
 }
 
-fn edge_identity_operand(record: u32, slot: i64) -> DesignEdgeIdentityOperand {
+pub(super) fn edge_identity_operand(record: u32, slot: i64) -> DesignEdgeIdentityOperand {
     DesignEdgeIdentityOperand::try_new(DesignEdgeIdentityOperandDraft {
         id: format!("{STREAM}:edge-identity#{record}"),
         scope_record_index: SCOPE,
@@ -127,13 +127,6 @@ fn vertex_operand(record: u32, slot: Option<i64>) -> DesignEdgeTreatmentVertexOp
     }
 }
 
-fn native_pick(record: u32) -> serde_json::Value {
-    cadmpeg_core::json!({
-        "target": {"kind": "native", "value": {}},
-        "native": {"codec": "f3d", "value": {"kind": "integers", "value": [record]}}
-    })
-}
-
 fn loft_feature(
     scope_id: &str,
     start: Option<u32>,
@@ -147,7 +140,7 @@ fn loft_feature(
                     "role": {"subject": "whole", "relation": {"kind": "coincident"}},
                     "reference": {"kind": "picks", "value": {
                         "at": {"kind": "input"},
-                        "picks": {"kind": "named", "value": [native_pick(record)]}
+                        "picks": {"kind": "named", "value": [native(record)]}
                     }}
                 }],
                 "after": [],
@@ -243,10 +236,7 @@ fn square_face_to_smaller_square_resolves_face_and_preserves_section_order() {
     let loft = loft_feature(
         &scope.id,
         None,
-        &[
-            profile_section("input", &[native_pick(101)]),
-            sketch_section,
-        ],
+        &[profile_section("input", &[native(101)]), sketch_section],
         None,
     );
     let base_id = base.id.clone();
@@ -294,7 +284,7 @@ fn square_face_to_smaller_square_resolves_face_and_preserves_section_order() {
     assert_eq!(marks.len(), 1);
     assert_eq!(
         marks[0].field,
-        "value.sections.0.form.value.picks.value.0.resolved"
+        "value.sections.0.form.picks.value.0.resolved"
     );
 }
 
@@ -314,14 +304,9 @@ fn selected_closed_edge_loop_on_body_orders_and_orients_edges() {
         &[
             profile_section(
                 "input",
-                &[
-                    native_pick(103),
-                    native_pick(101),
-                    native_pick(104),
-                    native_pick(102),
-                ],
+                &[native(103), native(101), native(104), native(102)],
             ),
-            profile_section("input", &[native_pick(110)]),
+            profile_section("input", &[native(110)]),
         ],
         None,
     );
@@ -380,7 +365,7 @@ fn terminal_body_vertex_resolves_to_vertex_and_world_position() {
     let loft = loft_feature(
         &scope.id,
         None,
-        &[profile_section("input", &[native_pick(101)])],
+        &[profile_section("input", &[native(101)])],
         Some(121),
     );
     let base_id = base.id.clone();
@@ -437,8 +422,8 @@ fn face_with_hole_stays_native_with_ambiguity_loss() {
         &scope.id,
         None,
         &[
-            profile_section("input", &[native_pick(101)]),
-            profile_section("input", &[native_pick(102)]),
+            profile_section("input", &[native(101)]),
+            profile_section("input", &[native(102)]),
         ],
         None,
     );
@@ -495,11 +480,11 @@ fn unresolved_later_state_and_ambiguous_selections_stay_native_with_named_reason
         &scope.id,
         Some(130),
         &[
-            profile_section("input", &[native_pick(101)]),
-            profile_section("input", &[native_pick(102)]),
-            profile_section("current", &[native_pick(103)]),
+            profile_section("input", &[native(101)]),
+            profile_section("input", &[native(102)]),
+            profile_section("current", &[native(103)]),
             // Disconnected edges 20 and 22 (opposite sides of bottom face).
-            profile_section("input", &[native_pick(104), native_pick(105)]),
+            profile_section("input", &[native(104), native(105)]),
         ],
         None,
     );
@@ -584,6 +569,58 @@ fn unresolved_later_state_and_ambiguous_selections_stay_native_with_named_reason
 }
 
 #[test]
+fn a_section_without_a_stored_input_state_names_the_reason() {
+    let extrude = |name: &str| {
+        feature(
+            &format!("f3d:model:feature#{name}"),
+            None,
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        )
+    };
+    let scope = scope_at(DesignFeatureKind::Loft, SCOPE);
+    let loft = loft_feature(
+        &scope.id,
+        None,
+        &[
+            profile_section("input", &[native(101)]),
+            profile_section("input", &[native(102)]),
+        ],
+        None,
+    );
+    let mut records = Records::default();
+    records.design_parameter_scopes.push(scope);
+    records
+        .design_face_operands
+        .extend([face_operand(101, 0, vec![10]), face_operand(102, 1, vec![])]);
+    let later = extrude("extrude-2");
+    for stored in [Some((&later.id, cube_topology_with_slots())), None] {
+        let of_later_item = stored.is_some();
+        let (ir, scope_def) = base_ir(
+            vec![extrude("extrude-1"), loft.clone(), later.clone()],
+            stored,
+        );
+        let (loft, losses, _) = run_loft_resolve(ir, &scope_def, &records);
+        for section in &loft.sections {
+            let SectionForm::Profile(selection) = &section.form else {
+                panic!("expected profile")
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                panic!("expected named")
+            };
+            assert!(picks.as_slice().iter().all(|pick| pick.resolved.is_none()));
+        }
+        for at in ["sections.0", "sections.1"] {
+            let named = losses.iter().filter(|loss| {
+                loss.code == F3dLossCode::FeatureLoftSectionUnresolved.kind()
+                    && loss.message.contains(at)
+                    && loss.message.contains("does not store the input state")
+            });
+            assert_eq!(named.count(), 1, "{at}, {of_later_item}: {losses:#?}");
+        }
+    }
+}
+
+#[test]
 fn renaming_native_loft_selections_produces_identical_neutral_operands() {
     let run_with_records = |face_rec: u32, edge_recs: [u32; 4], vertex_rec: u32| {
         let base = feature(
@@ -596,14 +633,14 @@ fn renaming_native_loft_selections_produces_identical_neutral_operands() {
             &scope.id,
             None,
             &[
-                profile_section("input", &[native_pick(face_rec)]),
+                profile_section("input", &[native(face_rec)]),
                 profile_section(
                     "input",
                     &[
-                        native_pick(edge_recs[2]),
-                        native_pick(edge_recs[0]),
-                        native_pick(edge_recs[3]),
-                        native_pick(edge_recs[1]),
+                        native(edge_recs[2]),
+                        native(edge_recs[0]),
+                        native(edge_recs[3]),
+                        native(edge_recs[1]),
                     ],
                 ),
             ],
@@ -676,17 +713,6 @@ fn renaming_native_loft_selections_produces_identical_neutral_operands() {
     );
 }
 
-/// The edges at each vertex.
-fn adjacency_of(ends: &[[VertexId; 2]]) -> HashMap<&VertexId, Vec<usize>> {
-    let mut adjacency = HashMap::<_, Vec<usize>>::new();
-    for (index, edge) in ends.iter().enumerate() {
-        for vertex in edge {
-            adjacency.entry(vertex).or_default().push(index);
-        }
-    }
-    adjacency
-}
-
 #[test]
 fn the_first_branching_vertex_in_pick_order_is_named() {
     let vertex = |name: &str| VertexId::mint(format!("test:model:vertex#{name}")).unwrap();
@@ -699,12 +725,6 @@ fn the_first_branching_vertex_in_pick_order_is_named() {
         edge("d", "f"),
         edge("d", "g"),
     ];
-    assert_eq!(
-        super::super::first_branch(&ends, &adjacency_of(&ends)),
-        Some((&vertex("b"), 3))
-    );
-    assert_eq!(
-        super::super::first_branch(&ends[..2], &adjacency_of(&ends[..2])),
-        None
-    );
+    assert_eq!(super::super::first_branch(&ends), Some((&vertex("b"), 3)));
+    assert_eq!(super::super::first_branch(&ends[..2]), None);
 }

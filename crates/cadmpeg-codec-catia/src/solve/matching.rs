@@ -1,40 +1,24 @@
-//! Bipartite distinct-domain matching and coordinate bijection solvers.
+//! Bipartite distinct-domain matching.
 //!
 //! Pure combinatorics over caller-supplied domains; no byte knowledge.
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use std::collections::{HashMap, HashSet, VecDeque};
-
-pub(super) fn domains_have_distinct_matching<'a>(
-    ctx: &DecodeContext<'_>,
-    domains: impl IntoIterator<Item = &'a [usize]>,
-    point_count: usize,
-) -> Result<bool, CodecError> {
-    Ok(distinct_domain_matching_with_budget(ctx, domains, point_count, None, None)?.is_some())
-}
+use std::collections::VecDeque;
 
 /// Charge one matching visit to the caller's slice.
 ///
 /// Returns `false` when the caller's slice is used up; the search then ends
 /// without a matching.
-fn charge_matching_work(budget: Option<&WorkBudget>) -> bool {
-    budget.is_none_or(|budget| !budget.exhausted() && budget.remaining() != 0 && budget.charge())
+fn charge_matching_work(budget: &WorkBudget) -> bool {
+    !budget.exhausted() && budget.remaining() != 0 && budget.charge()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MatchingEdgeConstraint {
-    Exclude(usize, usize),
-    #[cfg(test)]
-    Require(usize, usize),
-}
-
-pub(crate) fn distinct_domain_matching_with_budget<'a>(
+pub(crate) fn distinct_domain_matching<'a>(
     ctx: &DecodeContext<'_>,
     domains: impl IntoIterator<Item = &'a [usize]>,
     point_count: usize,
-    budget: Option<&WorkBudget>,
-    edge_constraint: Option<MatchingEdgeConstraint>,
+    budget: &WorkBudget,
 ) -> Result<Option<Vec<usize>>, CodecError> {
     let mut admitted_domains = Vec::new();
     for domain in domains {
@@ -44,25 +28,12 @@ pub(crate) fn distinct_domain_matching_with_budget<'a>(
     if domains.len() > point_count {
         return Ok(None);
     }
-    let mut owner = ctx.alloc_filled(point_count, None, "catia_match_owners")?;
+    let mut owner = ctx.alloc_filled(point_count, None::<usize>, "catia_match_owners")?;
     let mut matched = ctx.alloc_filled(domains.len(), false, "catia_match_flags")?;
     let mut matched_count = 0usize;
-    #[cfg(not(test))]
-    let required_domain = None::<usize>;
-    #[cfg(test)]
-    let mut required_domain = None;
-    #[cfg(test)]
-    if let Some(MatchingEdgeConstraint::Require(domain, point)) = edge_constraint {
-        if domain >= domains.len() || point >= point_count || !domains[domain].contains(&point) {
-            return Ok(None);
-        }
-        owner[point] = Some(domain);
-        matched[domain] = true;
-        matched_count = 1;
-        required_domain = Some(domain);
-    }
     while matched_count < domains.len() {
-        let mut distance = ctx.alloc_filled(domains.len(), None, "catia_match_distance")?;
+        let mut distance =
+            ctx.alloc_filled(domains.len(), None::<usize>, "catia_match_distance")?;
         let mut queue = VecDeque::new();
         for root in 0..domains.len() {
             if !matched[root] {
@@ -82,14 +53,11 @@ pub(crate) fn distinct_domain_matching_with_budget<'a>(
                 if !charge_matching_work(budget) {
                     return Ok(None);
                 }
-                if edge_constraint == Some(MatchingEdgeConstraint::Exclude(root, point)) {
-                    continue;
-                }
                 if point >= point_count {
                     continue;
                 }
                 if let Some(next) = owner[point] {
-                    if Some(next) != required_domain && distance[next].is_none() {
+                    if distance[next].is_none() {
                         distance[next] = Some(root_distance + 1);
                         queue.push_back(next);
                     }
@@ -120,9 +88,6 @@ pub(crate) fn distinct_domain_matching_with_budget<'a>(
                     if !charge_matching_work(budget) {
                         return Ok(None);
                     }
-                    if edge_constraint == Some(MatchingEdgeConstraint::Exclude(root, point)) {
-                        continue;
-                    }
                     if point >= point_count {
                         continue;
                     }
@@ -133,9 +98,8 @@ pub(crate) fn distinct_domain_matching_with_budget<'a>(
                             break;
                         }
                         Some(next)
-                            if Some(next) != required_domain
-                                && root_distance
-                                    .is_some_and(|value| distance[next] == Some(value + 1)) =>
+                            if root_distance
+                                .is_some_and(|value| distance[next] == Some(value + 1)) =>
                         {
                             incoming[next] = Some(point);
                             roots.push(next);
@@ -189,103 +153,12 @@ pub(crate) fn distinct_domain_matching_with_budget<'a>(
     Ok(Some(completed))
 }
 
-pub(super) fn repair_distinct_domain_matching_with_budget<'a>(
-    ctx: &DecodeContext<'_>,
-    domains: impl IntoIterator<Item = &'a [usize]>,
-    point_count: usize,
-    matching: &[usize],
-    budget: Option<&WorkBudget>,
-) -> Result<Option<Vec<usize>>, CodecError> {
-    let mut admitted_domains = Vec::new();
-    for domain in domains {
-        admitted_domains.push(domain);
-    }
-    let domains = admitted_domains;
-    if domains.len() != matching.len() || domains.len() > point_count {
-        return Ok(None);
-    }
-    let mut owner = ctx.alloc_filled(point_count, None, "catia_match_repair_owners")?;
-    let mut unmatched = Vec::new();
-    let mut repaired = Vec::new();
-    for (domain, &point) in matching.iter().enumerate() {
-        if point < point_count && domains[domain].contains(&point) && owner[point].is_none() {
-            owner[point] = Some(domain);
-            repaired.push(Some(point));
-        } else {
-            repaired.push(None);
-            unmatched.push(domain);
-        }
-    }
-    for start in unmatched {
-        let mut seen_domains =
-            ctx.alloc_filled(domains.len(), false, "catia_match_repair_seen_domains")?;
-        let mut seen_points =
-            ctx.alloc_filled(point_count, false, "catia_match_repair_seen_points")?;
-        let mut incoming_point =
-            ctx.alloc_filled(domains.len(), None, "catia_match_repair_incoming")?;
-        let mut via_domain = ctx.alloc_filled(point_count, None, "catia_match_repair_via")?;
-        let mut queue = VecDeque::new();
-        queue.push_back(start);
-        seen_domains[start] = true;
-        let mut free_point = None;
-        while let Some(domain) = queue.pop_front() {
-            for &point in domains[domain] {
-                if !charge_matching_work(budget) {
-                    return Ok(None);
-                }
-                if point >= point_count || seen_points[point] {
-                    continue;
-                }
-                seen_points[point] = true;
-                via_domain[point] = Some(domain);
-                let Some(next) = owner[point] else {
-                    free_point = Some(point);
-                    break;
-                };
-                if !seen_domains[next] {
-                    seen_domains[next] = true;
-                    incoming_point[next] = Some(point);
-                    queue.push_back(next);
-                }
-            }
-            if free_point.is_some() {
-                break;
-            }
-        }
-        let Some(mut point) = free_point else {
-            return Ok(None);
-        };
-        loop {
-            let Some(domain) = via_domain[point] else {
-                return Ok(None);
-            };
-            owner[point] = Some(domain);
-            repaired[domain] = Some(point);
-            if domain == start {
-                break;
-            }
-            let Some(previous) = incoming_point[domain] else {
-                return Ok(None);
-            };
-            point = previous;
-        }
-    }
-    let mut completed = Vec::new();
-    for point in repaired {
-        let Some(point) = point else {
-            return Ok(None);
-        };
-        completed.push(point);
-    }
-    Ok(Some(completed))
-}
-
 pub(crate) fn retain_distinct_matching_supports(
     ctx: &DecodeContext<'_>,
     domains: &mut [Vec<usize>],
     point_count: usize,
     matching: &[usize],
-    budget: Option<&WorkBudget>,
+    budget: &WorkBudget,
 ) -> Result<Option<bool>, CodecError> {
     if domains.len() != matching.len()
         || domains.len() > point_count
@@ -405,268 +278,30 @@ pub(crate) fn retain_distinct_matching_supports(
     Ok(Some(changed))
 }
 
-pub(crate) fn unique_coordinate_bijection(
-    ctx: &DecodeContext<'_>,
-    domains: &[HashSet<usize>],
-    points: &[[f64; 3]],
-) -> Result<Option<Vec<usize>>, CodecError> {
-    fn matching(
-        ctx: &DecodeContext<'_>,
-        domains: &[Vec<usize>],
-        slots_by_class: &[Vec<usize>],
-        slot_classes: &[usize],
-        forced: Option<(usize, usize)>,
-    ) -> Result<Option<Vec<usize>>, CodecError> {
-        let mut owner = ctx.alloc_filled(slot_classes.len(), None, "catia_bijection_owners")?;
-        let mut order = Vec::new();
-
-        for (vertex, domain) in domains.iter().enumerate() {
-            let count = if let Some((_, class)) =
-                forced.filter(|(forced_vertex, _)| *forced_vertex == vertex)
-            {
-                slots_by_class[class].len()
-            } else {
-                domain
-                    .iter()
-                    .map(|class| slots_by_class[*class].len())
-                    .sum()
-            };
-            order.push((count, vertex));
-        }
-        order.sort_unstable_by(Ord::cmp);
-        let mut seen_vertices =
-            ctx.alloc_filled(domains.len(), 0usize, "catia_bijection_seen_vertices")?;
-        let mut seen_slots =
-            ctx.alloc_filled(slot_classes.len(), 0usize, "catia_bijection_seen_slots")?;
-        let mut incoming_slot =
-            ctx.alloc_filled(domains.len(), None, "catia_bijection_incoming")?;
-        let mut via_vertex = ctx.alloc_filled(slot_classes.len(), None, "catia_bijection_via")?;
-        for (generation, (_, start)) in order.into_iter().enumerate() {
-            let generation = generation + 1;
-            let mut queue = VecDeque::new();
-            queue.push_back(start);
-            seen_vertices[start] = generation;
-            incoming_slot[start] = None;
-            let mut free_slot = None;
-            while let Some(vertex) = queue.pop_front() {
-                let mut slots = Vec::new();
-                if let Some((_, class)) =
-                    forced.filter(|(forced_vertex, _)| *forced_vertex == vertex)
-                {
-                    for &slot in &slots_by_class[class] {
-                        slots.push(slot);
-                    }
-                } else {
-                    for &class in &domains[vertex] {
-                        for &slot in &slots_by_class[class] {
-                            slots.push(slot);
-                        }
-                    }
-                }
-                for slot in slots {
-                    if seen_slots[slot] == generation {
-                        continue;
-                    }
-                    seen_slots[slot] = generation;
-                    via_vertex[slot] = Some(vertex);
-                    let Some(next) = owner[slot] else {
-                        free_slot = Some(slot);
-                        break;
-                    };
-                    if seen_vertices[next] != generation {
-                        seen_vertices[next] = generation;
-                        incoming_slot[next] = Some(slot);
-                        queue.push_back(next);
-                    }
-                }
-                if free_slot.is_some() {
-                    break;
-                }
-            }
-            let Some(mut slot) = free_slot else {
-                return Ok(None);
-            };
-            loop {
-                let Some(vertex) = via_vertex[slot] else {
-                    return Ok(None);
-                };
-                owner[slot] = Some(vertex);
-                let Some(previous) = incoming_slot[vertex] else {
-                    break;
-                };
-                slot = previous;
-            }
-        }
-        let mut assignment = ctx.alloc_filled(domains.len(), None, "catia_bijection_assignment")?;
-
-        for (slot, vertex) in owner.into_iter().enumerate() {
-            let Some(vertex) = vertex else {
-                return Ok(None);
-            };
-            assignment[vertex] = Some(slot_classes[slot]);
-        }
-        let mut completed = Vec::new();
-        for class in assignment {
-            let Some(class) = class else {
-                return Ok(None);
-            };
-            completed.push(class);
-        }
-        Ok(Some(completed))
-    }
-
-    if domains.len() != points.len()
-        || domains
-            .iter()
-            .any(|domain| domain.is_empty() || domain.iter().any(|point| *point >= points.len()))
-    {
-        return Ok(None);
-    }
-    let mut class_count = 0usize;
-    let mut classes_by_position = HashMap::new();
-    let mut point_classes = Vec::new();
-    for position in points {
-        // A NaN coordinate equals no point and -0.0 equals 0.0, so these keys
-        // give the classes of `==` on coordinates.
-        let class = if position.iter().copied().any(f64::is_nan) {
-            class_count
-        } else {
-            *classes_by_position
-                .entry(position.map(|coordinate| {
-                    let coordinate = if coordinate == 0.0 { 0.0 } else { coordinate };
-                    coordinate.to_bits()
-                }))
-                .or_insert(class_count)
-        };
-        if class == class_count {
-            class_count += 1;
-        }
-        point_classes.push(class);
-    }
-    let mut class_domains = Vec::new();
-    for domain in domains {
-        let mut classes = Vec::new();
-
-        for &point in domain {
-            classes.push(point_classes[point]);
-        }
-        classes.sort_unstable_by(Ord::cmp);
-
-        classes.dedup();
-        class_domains.push(classes);
-    }
-    let mut capacities = ctx.alloc_filled(class_count, 0usize, "catia_bijection_capacities")?;
-    for class in &point_classes {
-        capacities[*class] += 1;
-    }
-    let mut slot_classes = Vec::new();
-    let mut slots_by_class =
-        ctx.alloc_filled(capacities.len(), Vec::new(), "catia_bijection_slots")?;
-    for (class, capacity) in capacities.into_iter().enumerate() {
-        for _ in 0..capacity {
-            let slot = slot_classes.len();
-            slot_classes.push(class);
-            slots_by_class[class].push(slot);
-        }
-    }
-    let Some(classes) = matching(ctx, &class_domains, &slots_by_class, &slot_classes, None)? else {
-        return Ok(None);
-    };
-    for (vertex, domain) in class_domains.iter().enumerate() {
-        for &class in domain {
-            if class != classes[vertex]
-                && matching(
-                    ctx,
-                    &class_domains,
-                    &slots_by_class,
-                    &slot_classes,
-                    Some((vertex, class)),
-                )?
-                .is_some()
-            {
-                return Ok(None);
-            }
-        }
-    }
-    let mut available = ctx.alloc_filled(class_count, Vec::new(), "catia_bijection_available")?;
-    for (point, class) in point_classes.into_iter().enumerate() {
-        available[class].push(point);
-    }
-    let mut used = ctx.alloc_filled(available.len(), 0usize, "catia_bijection_used")?;
-    let mut points = Vec::new();
-    for class in classes {
-        let point = available[class][used[class]];
-        used[class] += 1;
-        points.push(point);
-    }
-    Ok(Some(points))
-}
-
 #[cfg(test)]
 mod tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+
+    use super::{distinct_domain_matching, retain_distinct_matching_supports};
 
     #[test]
     fn used_up_caller_slice_skips_the_matching_without_fusing_the_session() {
         crate::test_support::with_service_context(|ctx| {
-            let budget = cadmpeg_core::decode::WorkBudget::new(1);
+            let budget = WorkBudget::new(1);
             let domains: [&[usize]; 2] = [&[0, 1], &[0, 1]];
             assert_eq!(
-                distinct_domain_matching_with_budget(ctx, domains, 2, Some(&budget), None)
+                distinct_domain_matching(ctx, domains, 2, &budget)
                     .expect("caller slice exhaustion is not a session refusal"),
                 None
             );
             assert!(budget.exhausted() || budget.remaining() == 0);
             assert!(ctx.resource_refusal().is_none());
             assert!(
-                distinct_domain_matching_with_budget(ctx, domains, 2, None, None)
-                    .expect("an unbounded caller completes")
+                distinct_domain_matching(ctx, domains, 2, &WorkBudget::new(1_000))
+                    .expect("a sufficient caller slice completes")
                     .is_some()
             );
         });
-    }
-
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    use super::{
-        distinct_domain_matching_with_budget, repair_distinct_domain_matching_with_budget,
-        retain_distinct_matching_supports, MatchingEdgeConstraint,
-    };
-
-    #[test]
-    fn repairs_matching_after_a_matched_edge_is_removed() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        let domains = [vec![1], vec![0, 2], vec![0, 1]];
-        let repaired = repair_distinct_domain_matching_with_budget(
-            &ctx,
-            domains.iter().map(Vec::as_slice),
-            3,
-            &[0, 1, 2],
-            None,
-        )
-        .expect("repair distinct domain matching")
-        .expect("the remaining augmenting path should repair the matching");
-
-        assert_eq!(repaired, vec![1, 2, 0]);
-    }
-
-    #[test]
-    fn rejects_domains_when_a_removed_edge_cannot_be_repaired() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        let domains = [vec![0], vec![0]];
-
-        assert!(repair_distinct_domain_matching_with_budget(
-            &ctx,
-            domains.iter().map(Vec::as_slice),
-            2,
-            &[0, 1],
-            None,
-        )
-        .expect("repair distinct domain matching")
-        .is_none());
     }
 
     #[test]
@@ -677,8 +312,14 @@ mod tests {
         let mut domains = [vec![0, 1], vec![0, 2]];
 
         assert_eq!(
-            retain_distinct_matching_supports(&ctx, &mut domains, 3, &[1, 0], None)
-                .expect("retain distinct matching supports"),
+            retain_distinct_matching_supports(
+                &ctx,
+                &mut domains,
+                3,
+                &[1, 0],
+                &WorkBudget::new(1_000)
+            )
+            .expect("retain distinct matching supports"),
             Some(false)
         );
         assert_eq!(domains, [vec![0, 1], vec![0, 2]]);
@@ -692,8 +333,14 @@ mod tests {
         let mut domains = [vec![0, 1], vec![0]];
 
         assert_eq!(
-            retain_distinct_matching_supports(&ctx, &mut domains, 2, &[1, 0], None)
-                .expect("retain distinct matching supports"),
+            retain_distinct_matching_supports(
+                &ctx,
+                &mut domains,
+                2,
+                &[1, 0],
+                &WorkBudget::new(1_000)
+            )
+            .expect("retain distinct matching supports"),
             Some(true)
         );
         assert_eq!(domains, [vec![1], vec![0]]);
@@ -713,12 +360,11 @@ mod tests {
                             .filter(|point| mask & (1 << point) != 0)
                             .collect::<Vec<_>>()
                     });
-                    let Some(matching) = distinct_domain_matching_with_budget(
+                    let Some(matching) = distinct_domain_matching(
                         &ctx,
                         original.iter().map(Vec::as_slice),
                         POINT_COUNT,
-                        None,
-                        None,
+                        &WorkBudget::new(1_000),
                     )
                     .expect("find a distinct domain matching") else {
                         continue;
@@ -729,18 +375,19 @@ mod tests {
                         &mut pruned,
                         POINT_COUNT,
                         &matching,
-                        None,
+                        &WorkBudget::new(1_000),
                     )
                     .expect("retain distinct matching supports")
                     .expect("valid matching");
                     for (domain, values) in original.iter().enumerate() {
                         for &point in values {
-                            let supported = distinct_domain_matching_with_budget(
+                            let mut forced = original.clone();
+                            forced[domain] = vec![point];
+                            let supported = distinct_domain_matching(
                                 &ctx,
-                                original.iter().map(Vec::as_slice),
+                                forced.iter().map(Vec::as_slice),
                                 POINT_COUNT,
-                                None,
-                                Some(MatchingEdgeConstraint::Require(domain, point)),
+                                &WorkBudget::new(1_000),
                             )
                             .expect("find a distinct domain matching")
                             .is_some();
@@ -763,32 +410,13 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy)
             .expect("build the decode context");
-        assert!(distinct_domain_matching_with_budget(
+        assert!(distinct_domain_matching(
             &ctx,
             domains.iter().map(Vec::as_slice),
             0,
-            None,
-            None,
+            &WorkBudget::new(1_000),
         )
         .expect("find a distinct domain matching")
-        .is_none());
-    }
-
-    #[test]
-    fn repair_refuses_a_matching_of_the_wrong_length() {
-        let domains = [vec![0]];
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy)
-            .expect("build the decode context");
-        assert!(repair_distinct_domain_matching_with_budget(
-            &ctx,
-            domains.iter().map(Vec::as_slice),
-            1,
-            &[],
-            None,
-        )
-        .expect("repair distinct domain matching")
         .is_none());
     }
 
@@ -799,10 +427,14 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy)
             .expect("build the decode context");
         let mut domains = [vec![0, 2]];
-        assert!(
-            retain_distinct_matching_supports(&ctx, &mut domains, 2, &[0], None)
-                .expect("retain distinct matching supports")
-                .is_none()
-        );
+        assert!(retain_distinct_matching_supports(
+            &ctx,
+            &mut domains,
+            2,
+            &[0],
+            &WorkBudget::new(1_000)
+        )
+        .expect("retain distinct matching supports")
+        .is_none());
     }
 }

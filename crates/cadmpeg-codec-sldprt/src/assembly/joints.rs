@@ -14,10 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::{
-    AxisValue, Construction, ConstructionInput, InputReference, InputRole, PlaneValue, Relation,
-    Subject,
-};
+use cadmpeg_ir::design::construction::{AxisValue, Construction, PlaneValue, Relation};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -27,14 +24,14 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
-    Picks, Selection, StepRef, Witness,
+    Anchor, Members, OrderedSelection, PickContext, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::carchive::reader::V;
@@ -45,9 +42,9 @@ use super::METRES_TO_MILLIMETRES;
 
 /// Smallest admitted length of an axis or normal before it is normalised.
 const EPS_DIRECTION_LENGTH: f64 = 1e-12;
-/// Largest deviation of a selection frame's translation from an occurrence's, in millimetres.
+/// Largest distance of a selection frame's translation from an occurrence's, in millimetres.
 const EPS_FRAME_TRANSLATION: f64 = 1e-6;
-/// Largest deviation of a selection frame's rotation entry from an occurrence's.
+/// Largest distance of a selection frame's axis from an occurrence's.
 const EPS_FRAME_ROTATION: f64 = 1e-9;
 
 /// The joint features of one mate list, and what their mapping left open.
@@ -76,6 +73,13 @@ struct Placed {
     names: Vec<String>,
     /// The occurrence's placement in the root definition, in millimetres.
     world: Option<Transform>,
+}
+
+impl Placed {
+    /// The context of a pick in the occurrence at the end of the path.
+    fn context(&self) -> PickContext {
+        PickContext::Occurrence(self.steps.iter().cloned().collect())
+    }
 }
 
 /// The occurrence paths below the root definition of an assembly.
@@ -177,25 +181,22 @@ impl Tree {
             }
             _ => return None,
         };
-        let rotation = [[r00, r10, r20], [r01, r11, r21], [r02, r12, r22]];
-        let translation = [tx, ty, tz].map(|value| value * METRES_TO_MILLIMETRES);
+        let [tx, ty, tz] = [tx, ty, tz].map(|value| value * METRES_TO_MILLIMETRES);
+        let stated = Transform::affine([
+            [r00, r10, r20, tx],
+            [r01, r11, r21, ty],
+            [r02, r12, r22, tz],
+        ])?;
         let first = self
             .by_x
-            .partition_point(|(x, _)| x - translation[0] < -EPS_FRAME_TRANSLATION);
+            .partition_point(|(x, _)| x - tx < -EPS_FRAME_TRANSLATION);
         let mut found = self.by_x[first..]
             .iter()
-            .take_while(|(x, _)| x - translation[0] <= EPS_FRAME_TRANSLATION)
+            .take_while(|(x, _)| x - tx <= EPS_FRAME_TRANSLATION)
             .map(|&(_, index)| &self.paths[index])
             .filter(|path| {
                 path.world.is_some_and(|world| {
-                    let rows = world.affine_rows();
-                    (0..3).all(|row| {
-                        (rows[row][3] - translation[row]).abs() <= EPS_FRAME_TRANSLATION
-                            && (0..3).all(|column| {
-                                (rows[row][column] - rotation[row][column]).abs()
-                                    <= EPS_FRAME_ROTATION
-                            })
-                    })
+                    world.agrees_with(stated, EPS_FRAME_TRANSLATION, EPS_FRAME_ROTATION)
                 })
             });
         let first = found.next()?;
@@ -336,14 +337,6 @@ fn normalised(vector: [f64; 3]) -> Option<[f64; 3]> {
     (length > EPS_DIRECTION_LENGTH).then(|| vector.map(|value| value / length))
 }
 
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
 impl Operand<'_> {
     /// The transform from assembly coordinates into the coordinates of the
     /// definition the entity lies in: the identity for an entity of the
@@ -370,17 +363,6 @@ impl Operand<'_> {
     /// text, with its cached geometry in the coordinates of its definition
     /// as the witness, through the occurrence path of its component.
     fn pick(&self) -> Option<Picked> {
-        let context = self.path.map(|path| {
-            PickContext::Occurrence(OccurrencePath(
-                path.steps
-                    .iter()
-                    .map(|step| PathStep {
-                        occurrence: StepRef::Occurrence(step.clone()),
-                        configuration: None,
-                    })
-                    .collect(),
-            ))
-        });
         let witness = Witness {
             point: self.local_point(),
             direction: self.local_direction(),
@@ -395,10 +377,9 @@ impl Operand<'_> {
         if native.is_none() && witness.is_none() {
             return None;
         }
-        let context = if self.lost { None } else { context };
         Some(Picked {
             target: PickTarget::Native { within: None },
-            context,
+            context: self.path.map(Placed::context),
             native,
             domain: None,
             witness,
@@ -420,15 +401,13 @@ impl Operand<'_> {
         let point = self.local_point();
         let direction = self.local_direction();
         match self.kind {
-            EntityKind::Plane => JointConnector::Plane(construction(
-                pick,
-                Relation::Coincident,
-                point.zip(direction).and_then(|(origin, normal)| {
-                    Some(PlaneValue {
-                        origin,
-                        normal,
-                        x_axis: in_plane_axis(normal)?,
-                    })
+            EntityKind::Plane => JointConnector::Plane(Construction::on_pick(
+                Some(Relation::Coincident),
+                named(vec![pick]),
+                point.zip(direction).map(|(origin, normal)| PlaneValue {
+                    origin,
+                    normal,
+                    x_axis: ReferenceRule::SLDPRT_MATE.direction(normal),
                 }),
             )),
             EntityKind::Cylinder | EntityKind::Cone | EntityKind::Circle | EntityKind::Line => {
@@ -437,20 +416,24 @@ impl Operand<'_> {
                 } else {
                     Relation::AxisOf
                 };
-                JointConnector::Axis(construction(
-                    pick,
-                    relation,
+                JointConnector::Axis(Construction::on_pick(
+                    Some(relation),
+                    named(vec![pick]),
                     point
                         .zip(direction)
                         .map(|(origin, direction)| AxisValue { origin, direction }),
                 ))
             }
-            EntityKind::Point => {
-                JointConnector::Point(construction(pick, Relation::Coincident, point))
-            }
-            EntityKind::Sphere => {
-                JointConnector::Point(construction(pick, Relation::Center, point))
-            }
+            EntityKind::Point => JointConnector::Point(Construction::on_pick(
+                Some(Relation::Coincident),
+                named(vec![pick]),
+                point,
+            )),
+            EntityKind::Sphere => JointConnector::Point(Construction::on_pick(
+                Some(Relation::Center),
+                named(vec![pick]),
+                point,
+            )),
             EntityKind::Other => JointConnector::Entity(named(vec![pick])),
         }
     }
@@ -458,59 +441,6 @@ impl Operand<'_> {
     /// Whether the connector of the entity picks no resolved entity.
     fn unresolved(&self) -> bool {
         self.lost || self.kind == EntityKind::Other
-    }
-}
-
-/// A unit axis perpendicular to `normal`.
-fn in_plane_axis(normal: UnitVector3) -> Option<UnitVector3> {
-    let z = normal.as_raw();
-    let z = [z.x, z.y, z.z];
-    let seed = if z[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let [x, y, z] = cross(seed, z);
-    UnitVector3::normalized(Vector3::new(x, y, z))
-}
-
-fn construction<K: cadmpeg_ir::design::construction::ConstructionKind>(
-    pick: Picked,
-    relation: Relation,
-    resolved: Option<K::Value>,
-) -> Construction<K> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation,
-            }),
-            reference: Some(InputReference::Picks(named(vec![pick]))),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    }
-}
-
-/// A construction whose one input the decoder did not read.
-fn unread_construction<K: cadmpeg_ir::design::construction::ConstructionKind>() -> Construction<K> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(unread())),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::new(),
     }
 }
 
@@ -560,40 +490,31 @@ fn insert(options: &mut NativeOptions, name: &str, value: NativeOption) {
     }
 }
 
-/// The connector of a component that a mate record names, where the walk
-/// gives no entity: a native pick of the stored instance text through the
-/// occurrence it names, or an unread selection.
-fn named_component(record: &MateRecord, index: usize, tree: &Tree) -> JointConnector {
-    let Some(component) = record.components.get(index) else {
-        return JointConnector::Entity(unread());
-    };
-    let context = component
-        .occurrence
-        .as_ref()
-        .and_then(|occurrence| tree.root_occurrence(occurrence))
-        .map(|path| {
-            PickContext::Occurrence(OccurrencePath(
-                path.steps
-                    .iter()
-                    .map(|step| PathStep {
-                        occurrence: StepRef::Occurrence(step.clone()),
-                        configuration: None,
-                    })
-                    .collect(),
-            ))
-        });
-    match native_name(component.instance.clone()) {
-        Some(native) => JointConnector::Entity(named(vec![Picked {
-            target: PickTarget::Native { within: None },
-            context,
-            native: Some(native),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }])),
-        None => JointConnector::Entity(unread()),
-    }
+/// The connector of a component that a mate record names, where the record
+/// gives no entity: a pick of the stored instance text through the occurrence
+/// it names, or an unread selection.
+fn component_connector(record: &MateRecord, index: usize, tree: &Tree) -> JointConnector {
+    record
+        .components
+        .get(index)
+        .and_then(|component| {
+            let path = component
+                .occurrence
+                .as_ref()
+                .and_then(|occurrence| tree.root_occurrence(occurrence));
+            stored_pick(path, &component.instance)
+        })
+        .unwrap_or_else(|| JointConnector::Entity(unread()))
+}
+
+/// The connector that picks what the stored text `name` names, in the
+/// occurrence at `path`.
+fn stored_pick(path: Option<&Placed>, name: &str) -> Option<JointConnector> {
+    Some(JointConnector::Entity(named(vec![Picked {
+        context: path.map(Placed::context),
+        native: Some(native_name(name.to_owned())?),
+        ..Picked::new(PickTarget::Native { within: None })
+    }])))
 }
 
 /// The joint kind of a mate class, the connectors it relates, and whether
@@ -717,16 +638,11 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
             .map(|(_, operand)| operand)
     };
     let mut reasons = Vec::new();
-    let faces = mate
-        .is_none()
-        .then(|| stated(record))
-        .flatten()
-        .filter(|face| {
-            face.owners
-                .iter()
-                .all(|owner| tree.root_occurrence(owner).is_some())
-        })
-        .map(|face| face.joint.connectors);
+    let faces = if mate.is_none() && matches!(form, Form::Pairwise(_)) {
+        face_connectors(record, tree)
+    } else {
+        None
+    };
     if mate.is_none() {
         if faces.is_some() {
             joints.faces_by_string.push(label.clone());
@@ -745,7 +661,7 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
         None if operands.is_empty() => faces
             .as_ref()
             .and_then(|faces| faces.get(index).cloned())
-            .unwrap_or_else(|| named_component(record, index, tree)),
+            .unwrap_or_else(|| component_connector(record, index, tree)),
         None => JointConnector::Entity(unread()),
     };
     let mut native_options = NativeOptions::new();
@@ -848,12 +764,12 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
                     JointConnector::Plane(plane) => plane,
                     _ => {
                         reasons.push("its symmetry plane is no plane".to_owned());
-                        unread_construction()
+                        Construction::on_pick(None, unread(), None)
                     }
                 },
                 None => {
                     reasons.push("its symmetry plane is not walked".to_owned());
-                    unread_construction()
+                    Construction::on_pick(None, unread(), None)
                 }
             };
             let rest = (0..operands.len().max(2))
@@ -1047,80 +963,21 @@ fn native_kind(class: &str) -> JointKind {
 
 /// The wrapper classes of a side that holds a face.
 const FACE_CLASSES: [&str; 2] = ["moPlaneRef_w", "moCylinderRef_w"];
-/// The number of sides of a mate that a face joint relates.
-const JOINT_SIDES: usize = 2;
 
-/// The joint of a mate that relates one face of a component to one face of
-/// another component, and the occurrences of the two components.
-struct Stated {
-    joint: Joint,
-    owners: [OccurrenceId; 2],
-}
-
-/// The joint of `record`, where the record states two faces of two
-/// components and a mate class that the IR has a joint kind for.
-fn stated(record: &MateRecord) -> Option<Stated> {
-    let kind = kind(record)?;
-    if record.operand_count != Some(2) || record.sides.len() != JOINT_SIDES {
+/// The connectors of `record`, where the record states two faces of two root
+/// components: each picks the face that its side names.
+fn face_connectors(record: &MateRecord, tree: &Tree) -> Option<[JointConnector; 2]> {
+    let [first, second] = record.sides.as_slice() else {
+        return None;
+    };
+    if record.operand_count != Some(2) {
         return None;
     }
-    let first = face(record, &record.sides[0])?;
-    let second = face(record, &record.sides[1])?;
-    let mut native_options = NativeOptions::new();
-    if let Some(lock) = record.lock_rotation {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("sldprt:lock_rotation"),
-            NativeOption::Bool(Dimension::Literal(lock)),
-        );
-    }
-    if let Some(flip) = record.dimension_flip {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("sldprt:dimension_flip"),
-            NativeOption::Bool(Dimension::Literal(flip)),
-        );
-    }
-    let alignment = match record.alignment {
-        Some(MateAlignment::Aligned) => Some(Alignment::Aligned),
-        Some(MateAlignment::AntiAligned) => Some(Alignment::Opposed),
-        Some(MateAlignment::None) | None => None,
+    let connector = |side| {
+        let (occurrence, surface) = face(record, side)?;
+        stored_pick(Some(tree.root_occurrence(occurrence)?), surface)
     };
-    let owners = [first.0.clone(), second.0.clone()];
-    Some(Stated {
-        joint: Joint {
-            connectors: [face_connector(first)?, face_connector(second)?],
-            kind,
-            alignment,
-            native_options,
-            source_settings: NativeOptions::new(),
-        },
-        owners,
-    })
-}
-
-/// The joint kind of the mate class of `record`.
-fn kind(record: &MateRecord) -> Option<JointKind> {
-    Some(match record.class.as_deref()? {
-        "moMateCoincident" => JointKind::Coincident { offset: None },
-        "moMateConcentric" => JointKind::Concentric,
-        "moMateParallel" => JointKind::Parallel,
-        "moMatePerpendicular" => JointKind::Perpendicular,
-        "moMateTangent" => JointKind::Tangent { contact: None },
-        "moMateDistanceDim_c" => JointKind::Distance {
-            distance: record
-                .distance
-                .and_then(|distance| Length::new(distance.get()))
-                .map(Dimension::Literal),
-            limits: None,
-        },
-        "moMatePlanarAngleDim_c" => JointKind::Angle {
-            angle: record
-                .angle
-                .and_then(|angle| Angle::new(angle.get()))
-                .map(Dimension::Literal),
-            limits: None,
-        },
-        _ => return None,
-    })
+    Some([connector(first)?, connector(second)?])
 }
 
 /// The occurrence and the surface string of a listed face side with one
@@ -1148,31 +1005,6 @@ fn face<'a>(record: &'a MateRecord, side: &'a MateSide) -> Option<(&'a Occurrenc
         .occurrence
         .as_ref()?;
     Some((occurrence, surface))
-}
-
-/// The connector that picks the face named `surface` of `occurrence`.
-fn face_connector(face: (&OccurrenceId, &str)) -> Option<JointConnector> {
-    let (occurrence, surface) = face;
-    let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence.clone()),
-            configuration: None,
-        }]))),
-        native: Some(NativeName::text(
-            cadmpeg_ir::codec_id!("sldprt"),
-            NonBlankString::new(surface)?,
-        )),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
-    Some(JointConnector::Entity(Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![pick]).ok()?),
-        native: None,
-    }))
 }
 
 #[cfg(test)]

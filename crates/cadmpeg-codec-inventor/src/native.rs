@@ -9,15 +9,29 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
-use serde::{
-    de::Error as _,
-    ser::{SerializeSeq, SerializeStruct},
-    Deserialize, Serialize,
-};
+use serde::{de::Error as _, ser::SerializeStruct, Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::presentation::RenderingStyleExtension;
+
+/// The one state record of `arena`. The refusal calls the state `name`.
+fn single_state_record<T: serde::de::DeserializeOwned>(
+    ctx: &DecodeContext<'_>,
+    namespace: &NativeNamespace,
+    arena: &str,
+    name: &str,
+) -> Result<T, NativeConvertError> {
+    let [record] = <[_; 1]>::try_from(namespace.arena_as_for_decode::<T>(ctx, arena)?).map_err(
+        |records: Vec<_>| {
+            <serde_json::Error as serde::de::Error>::custom(format!(
+                "Inventor native data has {} {name} state records",
+                records.len()
+            ))
+        },
+    )?;
+    Ok(record)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct VersionTupleRecord {
@@ -467,15 +481,6 @@ impl ComponentInstanceRecord {
     }
 }
 
-/// The hexadecimal text of a record type identifier.
-fn hex_type_id(type_id: &[u8; 16]) -> String {
-    let mut output = String::with_capacity(32);
-    for byte in type_id {
-        crate::decode::push_hex(&mut output, *byte);
-    }
-    output
-}
-
 /// One `AmDc` assembly constraint or joint node record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct AssemblyConstraintRecord {
@@ -517,7 +522,7 @@ impl AssemblyConstraintRecord {
             ),
             segment_token: node.segment_token.clone(),
             record_ordinal: node.record_ordinal,
-            type_id: hex_type_id(&node.type_id),
+            type_id: cadmpeg_core::text::lower_hex(&node.type_id),
             header_value: node.header_value,
             header_id: node.header_id,
             label_reference: node.label_reference,
@@ -542,14 +547,14 @@ impl AssemblyConstraintRecord {
         side: &crate::assembly::constraints::ConstraintSide<'_>,
     ) -> AssemblyConstraintSideRecord {
         AssemblyConstraintSideRecord {
-            type_id: hex_type_id(&side.type_id),
+            type_id: cadmpeg_core::text::lower_hex(&side.type_id),
             header_value: side.header_value,
             header_id: side.header_id,
             occurrence_reference: side.occurrence_reference,
             occurrence_ordinal: side.occurrence_ordinal,
             copy_reference: side.copy_reference,
             copy_ordinal: side.copy_ordinal,
-            copy_type_id: hex_type_id(&side.copy_type_id),
+            copy_type_id: cadmpeg_core::text::lower_hex(&side.copy_type_id),
             copy_payload_len: cadmpeg_core::decode::u64_from_index(
                 side.copy_payload.window().len(),
             ),
@@ -1148,11 +1153,7 @@ struct ReferenceIndexes<'a>(&'a [PmDcReference]);
 
 impl Serialize for ReferenceIndexes<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut items = serializer.serialize_seq(Some(self.0.len()))?;
-        for reference in self.0 {
-            items.serialize_element(&reference.index())?;
-        }
-        items.end()
+        serializer.collect_seq(self.0.iter().map(|reference| reference.index()))
     }
 }
 
@@ -1160,11 +1161,7 @@ struct ReferenceQualifiers<'a>(&'a [PmDcReference]);
 
 impl Serialize for ReferenceQualifiers<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut items = serializer.serialize_seq(Some(self.0.len()))?;
-        for reference in self.0 {
-            items.serialize_element(&reference.qualified())?;
-        }
-        items.end()
+        serializer.collect_seq(self.0.iter().map(|reference| reference.qualified()))
     }
 }
 
@@ -1735,7 +1732,7 @@ pub(crate) enum ActiveCarrierRecord {
         segment_token: String,
         record_ordinal: u32,
         segment_version_major: u8,
-        family: crate::kernel::KernelFamily,
+        family: cadmpeg_asm::kernel_header::KernelFamily,
         header_state: u32,
         header_kind: u16,
         header_value: u32,
@@ -1876,7 +1873,7 @@ impl<'a> From<&'a ActiveCarrierRecord> for ActiveCarrierRecordView<'a> {
                 segment_token: Some(segment_token),
                 record_ordinal: Some(*record_ordinal),
                 segment_version_major: Some(*segment_version_major),
-                family: Some(family.label()),
+                family: Some(family.token()),
                 header_state: Some(*header_state),
                 header_kind: Some(*header_kind),
                 header_value: Some(*header_value),
@@ -1932,8 +1929,8 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
             }
             ActiveCarrierRecordState::Selected => {
                 let family = match wire.family.as_deref() {
-                    Some("asm") => crate::kernel::KernelFamily::Asm,
-                    Some("acis") => crate::kernel::KernelFamily::Acis,
+                    Some("asm") => cadmpeg_asm::kernel_header::KernelFamily::Asm,
+                    Some("acis") => cadmpeg_asm::kernel_header::KernelFamily::Acis,
                     other => {
                         return Err(format!(
                             "selected active carrier family must be asm or acis, got {other:?}"

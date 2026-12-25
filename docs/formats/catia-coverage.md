@@ -9,12 +9,17 @@ in [catia.md](catia.md); unresolved byte meanings belong in
 
 The reader recognizes `V5_CFV2` part documents and classifies their geometry
 storage as `standard_nested`, `fbb_only`, `zero_entity`, `e5_stream`,
-`float_packed_inner_no_fbb`, `inner_no_directory`, or `unknown`.
+`float_packed_inner_no_fbb`, `inner_no_directory`, `no_geometry_store`, or
+`unknown`.
 
 The codec score is L1. Geometry on the `standard_nested` layout (a nested
 `V5_CFV2` stream with an FBB spine and the standard edge-table delimiter)
 shows as extras. `unknown` is an inspection and retention envelope and
-does not inherit geometry support.
+does not inherit geometry support. An `unknown` file, or an `e5_stream`
+file whose stream holds template frames, datum planes, and curves only, that
+stores no boundary representation reports `geometry.brep-absent`. A
+`no_geometry_store` file reports the same code. A product does not. An early geometry stream
+(`catia.md` §9.1) is read as an E5 stream.
 
 These envelopes are not closed release bands. Supported CATIA release bounds,
 required and optional container segments, and the admitted carrier, topology,
@@ -35,6 +40,126 @@ current levels require those matrices and representative fixtures.
 
 ## Implemented slices above the score
 
+- A standard face-local roster admits a 47-byte freeform core whose mid-bytes
+  are `00 00` or `ff ff`, and a `0x60` spline row whose discriminator is
+  `00 00` or `ff ff`. The decoder charges
+  `geometry.freeform-core-mid-bytes-assumed` and
+  `topology.curve-support-spline-form-assumed` for the `ff ff` forms. When the
+  unique contiguous chain of the face count is absent, the first sequential
+  SURFACE walk from `SurfacicReps` byte 14 supplies the roster and charges
+  `topology.surface-roster-sequential-assumed`. That walk covers the header
+  that states the face count and the roster that null cores follow. When that sequential walk is
+  also absent, the decoder takes the analytic prefixes in raw `00 33`
+  signature order and charges `topology.surface-roster-signature-assumed`.
+- A standard face with one loop takes that loop as its outer boundary. On a
+  plane, cylinder, or cone, several loops take the unique largest chart polygon
+  as the outer loop when every other polygon lies strictly inside it and the
+  boundaries do not touch or cross. The cylinder and cone chart is unwrapped
+  axial angle and height. A full-turn loop, a boundary through the axis, and
+  every other multi-loop carrier stay unspecified.
+- After the display tessellation is attached, the boundary direction of the
+  stored triangles directs every component of standard and point-run loops
+  joined by shared edges. The largest triangle of a face gives the face sense.
+  A component without display triangles takes its loop direction from the
+  stored senses of its planar faces.
+- A complete standard face run emits a display tessellation. A unique complete
+  indexed visualization-point table supplies trim handle `h` from table entry
+  `h`. Triangle groups keep trim-record order.
+  Edge-table handle sequences are feature edges. The run keys its faces to one
+  transferred body when exactly one standard face-ordinal group has the run's
+  face count. A point-run solid emits the same tessellation from its
+  width-1 trim chain. That run keys trim record `i` to face `i` when every
+  nonempty record lies on the carrier of its face. Otherwise it keys a trim
+  face to the unique transferred plane that holds every triangle vertex
+  within one binary32 ulp. A trim face that lies on no such plane keys to the unique analytic carrier that
+  holds every triangle vertex within `2e-3` mm and whose loop AABB holds
+  those vertices. The loop AABB is the box of the loop vertices and of each
+  circular edge's axis-aligned extrema on the stored parameter range. Entry,
+  secondary, and scalar counts use `count()`, and an
+  attribute prefix with either coordinate mode is the same header. A face
+  with a handle outside the
+  admitted rows is omitted and reported as `geometry.display-mesh-face-unmapped`.
+  Several complete tables that store different points pair to a face run
+  by vertex-table containment, then by the nearest preceding table.
+  Table starts and the vertex-table position are offsets in the
+  reconstructed main data stream.
+  A face run whose edge tables do not close reads the trim chain that a
+  `00 <form> 02 0a` marker declares, when that chain has one packet per face
+  row and ends on the first row. Its table is the nearest closed table before
+  the marker. Several complete tables that neither the face runs nor a
+  declared trim chain read are `geometry.display-mesh-table-unreadable`.
+  When the standard and FBB edge walks do not close, one display walk uses
+  delimiter `10 14 04 ff ff 00 00 00`: either one width-2 table of kind `0x01`
+  or `0x02`, or a width-1 kind `0x01` table and a kind `0x02` table. Exactly
+  one of those two forms must close. A mesh from that walk charges
+  `geometry.display-mesh-delimiter-assumed`.
+- A compact face-mesh node emits a display tessellation when §5.4.2 emitted
+  none. The node count is `count()` after `ff ff 02 00`, `u32le` after
+  `ff ff 00 ff`, or one byte other than `ff` after `ff ff 00`. Kind `01` stores XYZ rows. Kind `00` reconstructs rows from the 2-bit
+  codes of §5.4.2. An upfront `50` or `51` face record supplies triangles,
+  strips, and fans. Color `20` and `30` use mark `04 04 ff ff`. Color `b0` uses
+  mark `04 04 ff`. A `51` record may omit the color header. A tagged `51`
+  record stores `00 03` at flag `+49`. An untagged `51` record stores `00 03`
+  at flag `+47`. Each admitted face is one triangle group. The stored sag
+  is the chordal deflection. A face record that does not close is omitted and
+  reported as `geometry.display-mesh-compact-face-unread`. A node that admits
+  no oriented triangle, whose mesh leaves the decoded surfaces beyond the
+  sag plus the binary32 spacing of the compared coordinates, whose mesh box
+  does not contain the stored vertex box within that allowance, or whose
+  vertices lie on no measurable surface, is
+  `geometry.display-mesh-compact-unreadable`. A one-byte count, color `b0`, or
+  a `51` record without a color header charges
+  `geometry.display-mesh-compact-form-assumed`.
+- A store of any layout emits its declared trim chains when §5.4.2 and §5.4.3
+  emitted no display tessellation. A closed `count()` visualization-point table
+  supplies the coordinates. The marker `00 <form> 02 0a` and a `count()` of
+  §5.3 trim packets supply the triangles. The table entry count states a
+  handle width of one, two, or three bytes. Each nonempty packet is one
+  triangle group. The stored sag is the chordal deflection. Each admitted
+  table is one tessellation. A mesh that uses an edge more than twice, that
+  repeats a directed edge, that holds a zero-area triangle, or that covers
+  the loop vertices of a transferred analytic face with no group on its
+  surface, is `geometry.display-mesh-surfacic-unreadable`, and the meshes of
+  the other tables stay. When a stored `05 08 01` vertex of a counted `01 06`
+  table misses every vertex of the complete reading, the decode keeps no
+  surfacic tessellation and reports the same
+  loss. A table whose marker is present and whose declared trim chain
+  admits no oriented triangle is the same loss.
+- An E5 part emits a display tessellation when §5.4.2 and §5.4.3 emitted
+  none and every transferred face is an E5 face. The file image supplies a
+  closed `count()` visualization-point table, a finite non-negative sag,
+  the marker `00 <form> 02 0a`, and a `count()` of §5.3 trim packets.
+  Exactly one chain whose packet count equals the transferred face count
+  is admitted. When no such chain exists, one closed table and one
+  following one-packet trim chain for each transferred face are admitted
+  in file order. The decoder searches and parses each chain up to the next
+  closed table. Transferred face `i` is the E5 face in ascending numeric
+  record-id order. Trim packet `i` binds to transferred face `i`. The mesh is
+  emitted when every triangle vertex lies on that face's decoded surface
+  within the stored sag of that chain plus the Euclidean length of the
+  binary32 spacings of the three vertex coordinates, and the stored vertex
+  box lies inside the mesh box within the largest stored sag plus the
+  binary32 spacing of the mesh coordinate and the binary32 spacing of the
+  stored coordinate. The decode
+  charges
+  `geometry.display-mesh-surfacic-form-assumed`. A chain that fails either
+  check, or a one-packet table that holds more than one closed one-packet
+  chain, is `geometry.display-mesh-surfacic-unreadable`. When two or more
+  chains match the transferred face count, each table emits one unresolved
+  tessellation. An extrusion, revolution, or rolling-ball face takes the
+  surface check on its construction. Each transferred body of the faces has its
+  own tessellation.
+- An unresolved display tessellation binds to the one transferred body whose
+  stored vertices are mesh vertices and whose faces hold every triangle group
+  within the stored sag. A triangle group names its face when the groups and
+  the shown faces are one to one. Coincident bodies, a body that several
+  meshes show, and a mesh with a group of no decoded face stay unresolved.
+- An inner-body-without-directory store emits no display tessellation. Its
+  `MainDataStream` stores no closed visualization-point table, no walked
+  compact face-mesh node, and no triangle index block (SN-4565C). The
+  consolidated reference-plane complex of §3.2 is not transferred as the
+  part body.
+
 - Consolidated support tags remain separate from carrier offsets, record order,
   and header tokens. The existing circle resolver requires a unique identity
   and a compatible constant-V arc chart; a conflicting identity does not fall
@@ -46,6 +171,16 @@ current levels require those matrices and representative fixtures.
   `[directory_length,directory_offset)` range. The trailing stream directory
   cannot contribute FINJPL segments, E5 census markers, E5 candidates,
   previews, version metadata, or external references.
+- A `CATStorageProperty` block whose tail is `3b 10` and sixteen zero bytes is the
+  document's own save-time name. Exactly one nonempty name becomes the root definition's
+  `source_name` and the source attribute `document_name`. An external-document
+  reference is a different block. The atom `__NULL_POINTER` after the name is neither.
+  A project-flags segment that starts before the outer body still stores the block.
+- Outer `Data` declarations use tables `0x00030001`, `0x00040001`, and `0x00050001`.
+  The `u32le` at `r+36` is `ceil((n1+n2+2)/8)+1`, and the two names occupy
+  `8*ceil((n1+n2+2)/8)` bytes. Table `0x00030001` is published from that frame.
+  The other two tables are published when the identifier selects one logical stream,
+  or when a block of the declaration holds the content of the container.
 - Stream-directory inspection retains every extent's raw trailing word in logical
   extent order.
 - Admitted outer `Data` declarations bind canonical or leading-underscore
@@ -58,44 +193,52 @@ current levels require those matrices and representative fixtures.
   select one part graph, coverage counts every retained object graph and field
   record outside the unresolved modeling scope. Other application feature
   containers remain independently retained.
-- Exact `EB 01 R G B` visualization packets transfer as one opaque appearance
-  bound to every decoded face. A singular `EC 03 R G B A` packet transfers as
-  one body appearance. A population of `EC` packets transfers positionally to
-  standard faces only when its cardinality and every RGBA value equal the
-  governing FBB face-row population; that population supersedes an accompanying
-  `EB` binding. Appearance assets are deduplicated by RGBA value. A singular
-  `EC` packet accompanying an `EB` packet retains its
-  color asset and remains an unresolved binding until its presentation-target
-  incidence is known. Coverage counts decoded packets, unresolved
-  packets, emitted assets, and emitted bindings independently.
+- Each transferred standard face population takes the effective colors of its
+  source-ordered FBB face rows when each of its faces has a row. The faces of
+  an E5 result take the concatenated FBB rows of the nested stream in record
+  order when the two counts are equal. A display color of a
+  `7C0B` group binds to the body, the feature, the container, the sketch
+  entity, or the sketch constraint of its record (`catia.md` §7.4). A second, different color of a record
+  and the color of a record that does not transfer stay unresolved bindings that
+  name the entity and the value block. In a product document, the color of an
+  instance binds to its occurrence, and the color of a definition to its product
+  definition; `assembly.component-color-rank-assumed` counts these colors.
+  Appearance assets are deduplicated by
+  RGBA value. Coverage counts decoded colors, unresolved colors, assets, and
+  bindings. `attributes.visualization-unbound` gives the number of face colors
+  without a face, of unresolved colors by the class of their record, of display
+  values without a transfer by their property, and of blocks without a reading.
+  It does not count the look that a user did not change.
+- A material name of the part, of a body, or of a set transfers with the
+  density and the rendering that the material container stores (`catia.md`
+  §7.4). Other properties of a material, and its texture, stay native. A
+  material name without a target, a density or a rendering value without a
+  reading, or a texture reports `attributes.material-untransferred`.
 - Structurally complete object graphs retain design objects, ordered fields,
-  exact field classes, definition-bound values, and inter-object reference
+  exact field classes, and inter-object reference
   occurrences. Each graph retains its exact outer `Data` declaration and
   selected stream when one declared stream completely contains the graph, and
   its exact containing FINJPL segment when one completely contains the graph;
-  cross-container and cross-segment references remain valid. A literal
-  occupying an assigned owner slot remains distinct from both a reference owner
-  and a head without an owner role. Payload references distinguish resolved
-  fields, the graph's terminal null identity, and other unresolved identities.
+  cross-container and cross-segment references remain valid. The decoder reads
+  every entity identity with the token table of `catia.md` §7.3, assigns owner
+  and root roles only to a head that the head grammar covers completely, and
+  names each object by the compact class of its paired entity. Payload
+  references distinguish resolved fields, null, and other unresolved
+  identities.
   Complete reference-signature packets retain the exact signature and its
   validated source-ordered symbol, decimal, call, comma, hexadecimal qualifier,
   and difference instruction program with payload-relative offsets. Coverage
   partitions the two prefix atoms. Fixed type atoms, the signature-length
-  extent, and the `E`-symbol count equation gate the packet. The exact
-  consecutive stored
-  identity pair with each same-graph entity, class, terminal-null, or unresolved
-  incidence state. Records sharing one pair form a source-ordered cohort whose
-  members retain exact entity-record identities. A cohort retains the unique
-  catalog entry selected after `_SpecList` when every member uses the
-  `_SpecList` production and all present second selectors agree.
+  extent, and the `E`-symbol count equation gate the packet. The two field
+  ordinals of the packet name catalog entries, not entities.
 - Equal-cardinality all-reference lists spanning every field of a design object
   retain their source-ordered columns and ordinal-aligned rows as one parallel
   reference table. Each column retains its source field, list-tag payload
   offset, and source field class as one incidence. The row position retains the
   aligned list-item ordinal, and every cell retains its payload-relative byte
-  offset. Resolved cells retain the exact target field class; resolved, terminal-null,
+  offset. Resolved cells retain the exact target field class; resolved, null,
   and unresolved target identities remain distinct. Coverage partitions
-  classified and unclassified columns, resolved, terminal-null, and unresolved
+  classified and unclassified columns, resolved, null, and unresolved
   target cells, classified and unclassified target cells, and matched and
   unmatched rows. A row retains its
   matching design object only when every classified column selects a distinct,
@@ -104,241 +247,236 @@ current levels require those matrices and representative fixtures.
 - Complete non-value entity suffixes retain escaped words and states,
   standalone `81 49` tokens, fixed `FE F6` payloads, and paged-atom state
   values as disjoint typed productions.
-- Schema-selected entity suffixes retain the record-suffix-relative marker
-  offsets of their outer selector and nested value selector when present.
-- Direct, schema-selected, and zero-padded entity-suffix evaluations retain
-  their record-suffix-relative effective opcode offsets. Named parameter values
-  and constraint ranges retain the same incidence.
-- Complete two-definition value chains retain the repeated schema selector,
-  second role definition, catalog-resolved selected value, and structural
-  ownership. Every typed definition or value role retains its selector offset,
-  ordinal, selected catalog entry, and value. Each design object retains its
-  chain-value entity identities in field order. Finite and unset evaluations,
-  atoms, controls, separators, and nested schema selectors are counted
-  independently. A chain with a non-empty first definition, a canonical
-  scalar or unset second role, and an evaluation value transfers one typed
-  parameter in source order. Its name comes from the first definition and its
-  type from the second; exact selector, role, and evaluation-opcode offsets
-  remain properties. Unsupported value states, roles, and conflicting
-  candidates remain native.
-- Relation-expression coverage partitions distinct expressions referenced by
-  formulas, compound relation-program instances, either incidence, and neither
-  incidence. An expression selected by both incidence forms is counted once in
-  the referenced total.
-- Legacy typed relations retain their `body` and `param` role selectors and
-  exact parameter identities when those selectors close within one identity
-  run. Complete `synchrone` fields retain synchronous and asynchronous
-  relation-update state independently of unresolved relation-expression
-  incidence. Legacy identity runs admit and retain the `81`, `82`, `E5`, and
-  `FD` record leads. Vendor-footer- and outer-directory-bounded compact schema
+- Relation-expression coverage partitions distinct expressions into those that
+  a formula relation references and those that none references.
+- The stream header of a legacy run states the version and the byte
+  order that its productions have, and a record opening stands before each
+  identity. A run whose extents do not abut is read from its logical stream.
+  Legacy identity runs admit and retain the `81`, `82`, `83`, `84`, `E5`, and
+  `FD` record leads. A run without record leads transfers its design records and
+  has no native record. The object records of a run state the type, the prototype,
+  the owner, and the references of each entity. A product document transfers its
+  definitions, instances, components, and placements from them. An instance
+  without a stored position takes the frame of its assembly, and the decode
+  reports `assembly.instance-placement-assumed`. In an object graph, the same
+  reading has no report. The descriptive texts, the user properties, and the show
+  states of the definitions and the instances transfer, and so do the positions,
+  the show states, and the activation states of nested instances.
+  `assembly.nested-placement-assumed` counts these positions, and
+  `assembly.nested-state-not-transferred` counts the nested instances with a
+  state that no override holds, also a flexible component.
+  `assembly.activation-assumed` counts the instances that a stored state leaves
+  out. The constraints between components transfer as joints, also for a
+  picked element without readable geometry and for the copies of a flexible
+  sub-assembly. The connections of assembly features do not
+  transfer, and `assembly.application-data-not-transferred` counts the
+  containers of other applications. Vendor-footer- and outer-directory-bounded compact schema
   programs retain their exact bytes, offsets, boundary kinds, and
   inclusive-length identifier packets. Each legacy identity run retains its
-  exact outer container binding. Every complete schema role
-  selector retains its fixed or paged
-  production, containing identity, role representation, and value. Legacy text
-  fields retain both `FE`-closed values and values carrying an inline `E3`
-  paged-role tail. Field-bound roles retain literal names or exact unresolved
-  schema-selector bytes, and every immediately bound role retains its field
-  code. Exact `1200` name fields followed by `17C4` evaluation fields bind
-  evaluated scalar, string, and integer names without resolving either role
-  selector. Consecutive field-bound roles retain the intervening schema-field
-  code and exact payload.
-  Inclusive-length UTF-8 string packets and inline or wide signed-integer
-  packets transfer as typed parameters when their descriptors resolve to the
-  matching type. Their packet opcodes supply intrinsic `String` and `Integer`
-  types when the exact evaluated-value name production is present and the
-  containing identity has no type descriptor. A present contradictory,
-  ambiguous, or unresolved descriptor prevents transfer.
+  exact outer container binding. Every schema field retains its role text or
+  table entry, selector, lead, flags, kind, stored value, and exact payload.
+  Every typed value retains its type, type name, and value. Legacy relations
+  retain their expression and signature. `synchrone` fields count the synchronous and
+  asynchronous relations. An inline real transfers as a parameter under its role
+  from a run the outer-container rule admits. When the modeling container
+  is unresolved, a run bound to `CATPrtCont` or `CATProdCont` admits it
+  too. The value has no unit. A final
+  role segment `Diameter`, `CBDiameter`, or `Radius` is a length in
+  millimetres; every other role is a dimensionless real. A named value record
+  transfers as a length, angle, real, integer, Boolean, or string parameter. A
+  value of another quantity or enumeration transfers as its stored number.
   Legacy parameter transfer is restricted to the unique declared part-history
   container; unbound runs remain eligible only in declaration-free fragments.
-- Complete numeric parameters and formula relations transfer when their type,
-  owner, evaluation state, expression, and dependency identities resolve
-  exactly. Typed unset inputs transfer independently while preventing formula
-  evaluation; a complete formula still transfers its typed expression and
-  dependencies as an unset result when its output is unset. Each formula
-  relation retains typed expression and output
-  incidences with their payload-relative byte offsets, stored identities,
-  same-graph entities, and entity classes; the output also retains terminal-null
-  state. Coverage distinguishes resolved, terminal-null, unresolved, classified,
-  and unclassified outputs and classified or unclassified expression
-  incidences. Every formula symbol
-  occurrence retains its UTF-8 byte offset, exact text, and all same-graph
-  parameter binding candidate identities, entities, and classes; coverage
-  partitions classified and unclassified candidates. Exactly one candidate
-  resolves the dependency. Symbol-shaped string-literal content does not create
-  a dependency. Typed signature inputs require canonical `#<digits>_` parameter
+  The design run of a part and the runs of its materials have an object graph,
+  a value block, and a catalog that restate them, and the readers of a stored
+  object graph give their design: the feature tree and its bodies, the operands,
+  the sketches and their constraints, the picks of edges and faces, the
+  formulas, the parameters, the names, the display colors, the visibility, and
+  the materials. The class of a record is the one that its type identity
+  states. `history.legacy-runs-unresolved` counts the runs without such a graph.
+  An inline value of a feature record is owned by the feature; another inline
+  value stays at document scope.
+- A typed, named value of a lead-`2` record that a formula relation reads or
+  drives transfers as one parameter with its value type, name, and stored value.
+  It is document-scoped, unless a feature's direct parameter collection selects
+  it: then the feature owns it, and gives its name and position. A value that no
+  collection selects goes to the first feature on its owner chain. A value without
+  a reading, or a check without an evaluation, gives a parameter without a
+  value, and `history.parameter-value-unread` counts these parameters. An active formula
+  relation transfers its expression and dependencies on its result when the
+  evaluated expression agrees with the stored result, or when the result stores
+  no value. `history.formulas-unchecked` counts the relations that transfer
+  without this check, because an operand has no read value or a function has no
+  neutral form. `history.formulas-untransferred` counts the other active formula
+  relations, and their results keep the stored value.
+  A formula that reads or drives a parameter of another document does not
+  transfer. `history.external-parameter-unlinked` counts these formulas, the
+  other relations that name such a parameter, and the values that repeat one.
+  `history.formulas-inactive` counts the relations that the document holds
+  inactive, which do not drive their results.
+  `history.parameter-unit-assumed` counts area, volume, mass, and density
+  values, whose unit is an assumption. Each formula relation retains typed
+  expression and output incidences with their payload-relative byte offsets,
+  stored identities, same-graph entities, and entity classes; the output also
+  retains its null state. Coverage distinguishes resolved, null, unresolved,
+  classified, and unclassified outputs and classified or unclassified expression
+  incidences. Every formula symbol occurrence retains its UTF-8 byte offset,
+  exact text, and the identity, entity, and class of the input that its number
+  selects in the relation's `paramin` list; coverage partitions classified and
+  unclassified inputs. Symbol-shaped string-literal content does not create a
+  dependency. Typed signature inputs require canonical `#<digits>_` parameter
   symbols.
-  Every transferred numeric
-  parameter retains its canonical
-  `LENGTH`, `ANGLE`, `Real`, or `Integer` value type independently of whether
-  an evaluated value exists. Complete lead-`2` parameters also retain the
-  second selector's exact value in `properties["catia_binding"]`, including
-  an empty value, without assigning a feature or configuration role.
+- Each member of a `ParameterSet` transfers as a document-scoped parameter with
+  the name that the user gave, also where no relation reads it. The option
+  `catia:parameter_set` holds the name of its set, and `catia:external` marks a
+  copy of a parameter of another document. A value type without a neutral
+  quantity gives a native kind with the stored value, which
+  `history.parameter-quantity-native` counts. The permitted values of a
+  parameter are the options `catia:permitted_values`, `catia:minimum`,
+  `catia:maximum`, `catia:minimum_excluded`, `catia:maximum_excluded`, and
+  `catia:range` (for a `Range` whose length is not four), and
+  `history.parameter-domains-native` counts these parameters. A finite
+  `Tolerance` pair `[lower, upper]` with `lower < upper` on a quantity parameter
+  transfers as neutral `Tolerance::Deviations` in canonical units; any other
+  nonempty `Tolerance` stays native under `catia:tolerance` and
+  `history.parameter-tolerance-native` counts these parameters.
+- An active rule or law transfers as a parameter program, and each output that
+  only it drives is assigned by that program. The program holds neutral
+  statements where every construct has a neutral form and every output is a
+  parameter; elsewhere it holds the source text with its resolved operands. The
+  evaluated statements must give each stored output.
+  `history.rules-unchecked` counts the programs without this check,
+  `history.rules-untransferred` the rules and laws that state no program, and
+  `history.laws-as-programs` the laws, whose formal parameters transfer as
+  parameters with their stored values.
+- An active check transfers as the Boolean parameter of its result, with the
+  name of the check and its predicate as the expression.
+  `history.checks-as-parameters` counts the checks, and the options
+  `catia:check_severity` and `catia:check_message` hold their other fields. An
+  equivalence transfers as one formula for each output.
+- A design table that binds parameters and stores its cells transfers one
+  configuration for each row, where the row in force holds the stored values.
+  That configuration is active and has no overrides.
+  `design.table-rows-assumed` counts the rows, and
+  `design.table-rows-unstated` the tables that state no configuration. Each
+  bound parameter has the options `catia:design_table`,
+  `catia:design_table_column`, and `catia:design_table_row`.
+- A reaction, a rule base, and an optimization set stay native, and
+  `history.knowledge-objects-native` counts them.
 - Complete native numeric-pair payloads retain their two prefix atoms and two
   source-ordered nullable binary64 slots with exact bits and payload-relative
   offsets. The fixed type, layout, and value atoms and exact two-slot framing
   gate this view. A field class does not assign coordinate or parameter
   semantics to the pair.
-  Placeholder-state, Boolean-prefixed parser-version, unprefixed
-  parser-version, and opened Boolean parser-version relation-expression
-  framings retain their source expressions and typed signatures. Coverage
-  partitions the four framings, typed and untyped signatures, and expressions
-  referenced or unreferenced by complete formula relations. Parser-version
-  expressions remain native when their formula-instance incidence does not
-  resolve. Exact compact lead-`12` and separator-form lead-`54` compound
-  instance frames retain their program identity,
-  independently resolve it within the same graph, and classify selected
-  relation-expression programs without assigning unresolved input and output
-  roles. Every exact reference occurrence is retained in payload order with
-  its payload-relative byte offset, terminal-null state, selected same-graph
-  entity, and selected class, including repeated identities. Coverage
-  partitions resolved, terminal-null, unresolved, classified, and unclassified
-  reference occurrences. It also
-  partitions compact lead-`12` and separator-form lead-`54`
-  framings, resolved, terminal-null, unresolved, relation-expression, and other
-  program instances, partitions the resolved, terminal-null, and unresolved identity
-  repeated in the atom/reference slots, partitions classified and unclassified
-  program and repeated-identity entities, and counts distinct selected
-  expressions. A program instance selecting a complete relation expression
-  retains every source-symbol occurrence with its UTF-8 byte offset and exact
-  text and all same-graph named parameter
-  candidates; coverage partitions uniquely resolved, ambiguous, and other
-  unresolved dependencies. When its typed signature and every source occurrence
-  uniquely bind all distinct declared inputs, the instance retains complete
-  inputs in signature order with declared types and selected entity incidences.
-  Coverage partitions typed instances with complete and incomplete input
-  bindings, resolved input occurrences, and distinct selected input entity
-  identities.
-  Each complete input whose selected entity carries a compatible finite or unset
-  evaluation transfers as a typed document parameter independently of program
-  output binding. Conflicting type assignments prevent transfer.
-  Compact-form coverage partitions its resolved,
-  terminal-null, and unresolved `ref(h)` context identity and classifies
-  selected `paramout`, other named, and unclassified context entities without
-  assigning a parameter role. Separator-form coverage also partitions its
-  resolved, terminal-null, and unresolved trailing entity identity.
+  Each `Formula` record retains its source expression and type signature.
+  Coverage partitions typed and untyped signatures, and expressions
+  referenced or unreferenced by complete formula relations.
   Parameters remain document-scoped until feature-instance ownership resolves.
-  Typed `Boolean` and `String` parameters transfer when their complete
-  evaluation production is unset. Binary64 evaluation productions do not
-  transfer as values of either type.
-  Legacy named scalar packets also transfer with either a finite or unset
-  evaluation when a unique acyclic descriptor chain resolves their literal
-  numeric type. A uniquely bound local-input legacy relation replaces a finite
-  parameter value when its typed evaluation agrees exactly, records its input
-  dependencies, and supplies the expression of an unset parameter when its
-  result type agrees.
-  Arithmetic evaluation retains length and angle exponents through intermediate
-  products, quotients, extrema, linear and cubic interpolation, trigonometric
-  calls, absolute values, and square roots. Typed comparisons, Boolean literals,
-  negation, lazy conjunctions and disjunctions, and equal-dimension numeric or
-  equal-type nonnumeric lazy ternaries transfer predicate and conditional
-  formulas. Unset-formula type checking retains unknown scalar, Boolean, and string
-  values, rejects known invalid domains and non-finite constant arithmetic, and
-  preserves runtime lazy-branch semantics.
-  String literals, concatenation,
-  occurrence removal, equality, replacement, case conversion, signed-integer
-  formatting, Unicode-scalar length and extraction, indexed directional
-  search, and finite decimal conversion evaluate with typed results. Length
-  and angle values support compatible-unit decimal rounding. Length literals normalize
-  `micron`, `mm`, `cm`, `m`, `km`,
-  `in`, `ft`, `yard`, and `mile` to millimetres; angle literals normalize
-  `rad`, `grad`, and `deg` to radians.
-  Complete constraint-range productions are counted separately as dimension or
-  complex-constraint ranges and finite or unset evaluations. Coverage retains
-  complete schema-selected `Range` intervals independently of constraint roles.
-  It counts no-slot productions and finite and unset interval slots separately.
-  The native interval retains the exact prefix form, nullable lower and upper
-  slots, scalar bits, payload-relative offsets, incoming payload references,
-  and incoming object-head storage selectors. Coverage partitions payload and
-  storage incidences, classified and unclassified source entities, and
-  intervals with zero, one, or multiple total incoming incidences.
-  Constraint-range coverage retains
-  every exact incoming payload-reference occurrence with its source object,
-  paired source entity identity and class when present, payload offset, and
-  field or list position. Object-head storage selectors targeting the range are
-  retained separately with their source object and paired source entity.
-  Coverage partitions payload and storage occurrences, classified and
-  unclassified source entities, and ranges with zero, one, or multiple total
-  incoming occurrences. An incoming occurrence and design-field containment alone do
-  not establish constraint identity, ownership, operands, or sketch incidence.
-  A complete range transfers as one opaque sketch constraint only when exactly
-  one total incoming incidence selects it, the source incidence resolves to the
-  same graph's paired entity and object record, and that source object's
-  complete owner chain reaches one transferred Sketch before another
-  transferred feature. The source object record is retained as one unresolved
-  native operand. A paired Range interval with a finite nominal whose bits
-  equal the finite CstAttr_Dimension evaluation supplies one neutral
-  millimetre length parameter on the constraint; the nominal framing, bits,
-  and opcode offset remain parameter properties. The transfer assigns no
-  neutral sketch entity, locus, dimensional subtype, driving state, or
-  operation role; exact selector, framing, evaluation, and opcode-offset
-  properties remain available on the constraint.
-  An exact two-selector `Range`/`CstAttr_Dimension` production transfers a
-  document PMI dimension when its admitted dimension framing carries a finite
-  nominal, the paired constraint evaluation is finite, and the two scalar
-  values have identical binary64 bits. The transfer carries the nullable lower
-  and upper range slots as millimetre deviations and derives the PMI identity
-  from the native entity identity. It assigns the selector name as an opaque
-  dimension kind and no target or sketch binding; the exact selector, framing,
-  evaluation, and range source remain in the native namespace. A range that
-  enters the proven sketch-constraint lane is not duplicated as PMI. Range-only
-  intervals and other selector sequences remain native until their semantic
-  owner is established.
-  Exact schema-configuration `Configuration` records retain the first
-  reference's payload-relative byte offset, selected value-schema ordinal,
-  entry, and name, and retain the second reference as an independently resolved,
-  terminal-null, or unresolved same-graph entity identity with its
-  payload-relative byte offset and selected object class when present. Exact
-  `configrow` successor links retain their
-  class and successor identities and the successor atom's payload-relative byte
-  offset.
-  Coverage partitions schema references, resolved, terminal-null, and
-  unresolved entity references, classified and unclassified referenced
-  entities, row classes, and row successors. Complete root-to-terminal chains
-  retain ordered link incidences carrying each row identity, successor payload
-  offset, successor identity, and every available selected entity class.
-  Source-ordered links retain every same-graph entity in their open
-  row-to-successor identity intervals. Coverage
-  partitions resolved, terminal-null, and unresolved terminals, partitions
-  their ordered links from links whose order remains unresolved, and counts
-  source-ordered chains, intervening entities, and complete
-  schema-configuration `Configuration` records among those entities. These
-  records do not count as transferred neutral configurations.
-- A separator-form owner declaration with the exact class `Sketch` transfers
-  one sketch identity and one unresolved sketch history node. The transfer
-  does not assign placement, geometry, profiles, or constraints. A `PRTSketch`
-  or `Sketch` field class alone does not establish a sketch instance.
-- An exact ordered owner-record reference from a transferred `Sketch` can
-  retain one native sketch entity when its selected child owner group resolves
-  to one child design object containing exactly one complete `2DPoint` field
-  with its paired entity record. The entity keeps the source field identity and
-  class as native geometry. Coordinates, placement, construction state,
-  profiles, and constraints remain unresolved under DI-17, DI-18, DI-19, DI-20, and DI-22.
-- An exact source-closed relation from an admitted `2DPoint` field to a
-  complete `ConstraintDYS` field transfers one unresolved native sketch
-  constraint when both fields are selected by the same transferred `Sketch`
-  owner list and their graph, entity, design-object, class-entry, and owner
-  identities agree. The point entity, target field and entity, and every
-  source/reference offset remain available. Every outbound target-field
-  reference remains in source order with its identity, container, offset,
-  resolution state, and resolved target identity/class when available.
-  Constraint type, coordinates, parameters, driving or active state, and solver
-  semantics remain unresolved; this slice does not raise the CATIA score.
-- Typed scalar parameters remain document-scoped with contiguous source-order
+  A `String` parameter transfers with the text that its suffix selects. A
+  `Boolean` parameter transfers with its truth value.
+  The expression reader builds one neutral tree with the types of the declared
+  inputs, and the evaluation of that tree is the check against the stored
+  result. The neutral forms are number literals with length and angle units,
+  arithmetic, powers, comparisons, logical operators, conditionals, extrema,
+  interpolation, trigonometric, hyperbolic, logarithmic, and rounding functions
+  of `catia.md` §7.3. An expression with `round`, a measure of geometry, a text
+  function, or a method transfers as its source text with its resolved inputs.
+- A compact entity definition that selects `PRTSketch` and then `Sketch`
+  transfers one sketch. The sketch's native record is the entity's design
+  object, or the paired object record when the graph holds none. The
+  `_FtrList` list of the paired object record is the roster. The `DataBloc`
+  property of the record that `AbsoluteAxis` selects places the sketch. A
+  roster `2DPoint`, `2DCstPoint`, `2DLine`, `2DCircle`, `2DEllipse`, or
+  `2DPolyline` whose `DataBloc` holds the scalars of its class transfers one
+  sketch entity in sketch coordinates. A `2DSplineCurve` whose bounds span its
+  control points transfers one native form with those points as its ordered
+  fit points and no curve, and reports
+  `design.sketch-spline-conditions-unread`. Any other `2D` class except an
+  axis, or a member without these scalars, stays native, and the sketch
+  reports `design.sketch-entities-unread`. An early `Sketch` record that
+  selects its support transfers in the same way. An element of a set of
+  projected elements transfers as a derived entity with its operation, its
+  source, and its stored curve; the operation of an offset stays native. A
+  compact `ConstraintDYS` record
+  of the roster transfers one coincident, collinear, concentric, tangent,
+  parallel, perpendicular, symmetric, equal-distance, horizontal, vertical,
+  or midpoint constraint, or one distance, length, angle, or radius with its
+  stored value. `catia.md` §7.3 states the types and their operands. The
+  operands are transferred points, lines, circles, and arcs of the roster and
+  of its projected elements,
+  and the axes that the `SketchSupport` lists. Any other compact constraint
+  stays native, and the sketch reports `design.sketch-constraints-unstated`.
+  The first octet of the `MngFlgs` property states the construction and axis
+  marks of a curve.
+- A body, a set, and a feature transfer with the display name of their record
+  (`catia.md` §7.3.2). A body transfers with the visibility that the scene tree
+  or its `VPGlobal` value states (`catia.md` §3.6 and §7.4).
+- Other lead-2 named parameters are document-scoped with contiguous source-order
   ordinals and unique neutral names. Changed names retain the original spelling
-  in `properties["source_name"]`. Their native fields, paired entities,
-  definition selectors, and values retain source identities. Structural
-  ancestry does not assign a feature parameter owner or collection position.
+  in `properties["source_name"]`. A feature owns the `LENGTH`, `ANGLE`, `Real`,
+  and `Integer` values that its fields and its operand records select
+  (`catia.md` §7.3). The first feature on the owner chain of any other such
+  value owns it. `LENGTH` is millimetres. `ANGLE` is degrees and transfers in
+  radians.
+  A repeated role keeps the first spelling
+  and suffixes each later member with `#` and a decimal. Structural ancestry
+  assigns no feature parameter owner.
+- The operands of compact features transfer from their named fields (`catia.md`
+  §7.3.3): the profile, limits, direction, and thin wall of a pad or a pocket;
+  the profile, turn, axis, and thin wall of a revolve; the profile and path of a sweep; the profile and
+  thickness of a stiffener; the position, diameter, depth, bottom, recess, and taper of
+  a hole; the edge sets and sizes of fillets and chamfers; the faces and values
+  of shells, drafts, and offsets; the tool and the kept side of a split; the tool of a closed surface, a sewn
+  surface, and a thickened surface; and the seeds and layout of rectangular,
+  circular, mirror, and user patterns; the faces and radius of a face fillet; and
+  the size, pitch, and length of a thread and of the thread of a hole. A variable
+  fillet has its radii at their points, without the law between them.
+- A face, an edge, or a vertex that a feature, a sketch, a datum, a limit, or a
+  pattern selects transfers by its name (`catia.md` §7.7): a face by the feature
+  and the sketch element that make it and by the features that change it, an
+  edge by its two faces, and a vertex by the faces that meet in it. An edge or a
+  vertex of a wire or a border is the sketch element that makes it, or has the
+  number that its feature gives. A plane, an axis, or the origin of an axis
+  system transfers as that element. The color of a selected face transfers on
+  the current face. The faces of the current body transfer with their kernel tag
+  and their name. A name with several sources keeps the one that generates the
+  element, under an assumed reading. The limits of a selected edge stay native.
+  A selection reads the axes and the plane of a sketch, a surface or a wireframe
+  feature that no set lists, and an element of another set. An element of
+  another document stays native. The pick of an
+  assembly connector names an element of a component document. It stays native
+  and has the stored point on the element.
+- Sheet-metal features transfer from their named fields (`catia.md` §7.3.3): the
+  thickness, the bend radius, and the K factor of the part as a rule; walls,
+  flanges on edges, extruded sheets, joining bends, flat bends, unfolds, and
+  refolds; cut-outs, corners, chamfers, holes, patterns, and mirrors as the solid
+  operations; and stamps with an extruded hole, a flanged cut-out, a point, a
+  surface, a bead, a louver, a bridge, or a stiffening rib. A wall outside these
+  forms, a web, and a stamp of another punch keep their values as native options.
+- The operands of surface, wireframe, and transform features transfer from their
+  named fields (`catia.md` §7.3.3): extruded, revolved, swept, lofted, filled,
+  offset, extrapolated, joined, healed, extracted, split, trimmed, and filleted
+  surfaces; translations, rotations, symmetries, scalings, and axis-to-axis
+  motions; and circles, corners, splines, helices, parallel, connecting,
+  smoothed, combined, projected, fitted, and intersection curves; and the inputs
+  and the parameters of a user feature. The kept side of a
+  split, the side of an offset, and stored mode numbers transfer under an
+  assumed reading. An extract or a boundary states how its selection extends,
+  and an extension by contact or tangency has an assumed reading. A class with no CADIR operation keeps its elements as native
+  options.
+- A `Solid`, `GSMBiDim`, `GSMMonoDim`, or `GSMZeroDim` record transfers as stored
+  geometry. It names the transferred body that the naming report gives as its
+  result (`catia.md` §7.7). A stored curve or point names no body.
 - Native camera programs and their associated catalogs remain retained native
   records. Camera names and view/capture field-class labels do not create design
   configurations, annotation ownership, capture membership, active TPS-view
   state, or geometric targets. These relations require independent native
-  incidences. Range-only size dimensions retain their source values and remain
-  targetless until a target relation is established.
+  incidences.
 - Operation-like schema labels retain native design-object identity, fields,
-  definition-bound values, range intervals, and relations. Structural ownership
+  values, and relations. Structural ownership
   and class identity do not establish an operation instance or a neutral
-  operation family. Parameters receive no feature owner from these labels.
+  operation family. A schema label assigns no feature owner. The direct
+  parameter collection assigns the owner of its members.
 - A transferred feature receives a structural `parent` only when its exact
   `owner_design_object` incidence selects another design object that also
   transfers as a feature. Self-links and owner cycles do not create neutral
@@ -349,86 +487,183 @@ current levels require those matrices and representative fixtures.
   relation order and deduplicate by target. Storage selectors, unresolved
   targets, incomplete or cyclic owner chains, self-links, and forward targets
   do not establish dependencies. This link does not assign an operation role.
-- Design objects consisting entirely of one exact empty principal-plane
-  declaration class transfer the corresponding built-in reference-plane
-  history node with the design object's first-field byte offset as its source
-  history ordinal. Schema fields named `PRTSketch` or `Sketch` do not establish
-  sketch instances.
+- A compact definition that names a principal plane, after `GSMPlane` or as its
+  class, transfers that principal plane. The history ordinal is the first-field
+  offset of the record's design object, or the record's own offset when the
+  graph holds no design object for it.
 - Exact separator-form owner declarations for `GSMPlaneAngle` and
   `GSMPlaneOffset` transfer unresolved constructed-reference-plane family nodes
-  with source order, identity, and structural parent linkage. The transfer does
-  not assign support, angle, signed offset, normal, in-plane frame, or
-  construction dependencies; this slice does not raise the CATIA score.
+  with source order, identity, and structural parent linkage. A
+  declaration that a `GSMPlane` owns is the definition record of that plane and
+  adds no second node. The transfer does not assign support, angle, signed
+  offset, normal, in-plane frame, or construction dependencies; this slice does
+  not raise the CATIA score.
+- A point, a plane, an axis system, or a line that a definition record defines
+  transfers its reference elements, distances, angles, ratios, and coordinates
+  (`catia.md` §7.3.3). It transfers its position where the definition, a sketch
+  on the plane, the display symbol, or the stored geometry of its result gives
+  it. A sketch transfers the plane or
+  the face that it lies on.
 - Several non-primary envelopes transfer connected topology or exact analytic,
   NURBS, and procedural carrier subsets. These are extras until every
   cumulative gate in one closed envelope passes.
-- Every standard topology attempt reports attachment or exactly one failure
-  stage. It also reports curve-support and native-endpoint-pair populations and
-  partitions the final exact-pruned endpoint domains into empty, singleton, and
-  multiple-choice populations with their total choice count. A mesh-quotient
-  rejection reports exactly one of input structure, input cardinality,
-  face-boundary cardinality, port cardinality, quotient preparation, edge-class
-  constraint, or endpoint-incidence rejection. Endpoint-incidence rejection
-  distinguishes absence of a complete incidence assignment from failure to
-  reconstruct a boundary from complete assignments. Incidence-assignment
-  rejection distinguishes input-shape, choice-pruning, fixed-assignment,
-  component-domain, and component-composition failure. Coordinate-root closure
-  reports distinct complete assignments as topology ambiguity rather than
-  topology rejection. Topology ambiguity is partitioned into coordinate-root
-  closure, endpoint resolution, and distinct reconstructed topology. Bounded
-  search exhaustion is partitioned into quotient preparation, incidence
-  enumeration, and endpoint resolution.
-- Same-carrier standard cone line rows retain only endpoint pairs whose segment
-  is a straight generator through the analytically derived cone apex. The
-  existing endpoint surface-membership and trim-incidence checks remain
-  independent gates.
-- FBB-only groups with one exact native endpoint pair for every edge row can
-  close topology directly from their two counted edge tables and counted vertex
-  table. This path reuses the existing face-incidence and edge-class quotient,
-  does not infer endpoint identities from trim order, and falls through to the
-  bounded mesh solver when the direct closure is not complete.
+- Every standard topology attempt reports its curve-support population and
+  attachment or exactly one failure stage: no curve supports, a missing face
+  surface, no closure, an invalid closure, or an inadmissible model. A face run
+  whose edge rows bind no indexed visualization-point table has no closure.
 - The standard face spine admits both unflagged `30 04 04 ff` and flagged
-  `b0 04 04 ff` rows. Standard edge-table handle width is selected uniquely
-  from one, two, or three bytes by landing on the complete counted vertex
-  table. A two-handle row is a complete boundary segment; longer rows retain
-  flanking endpoint ports around their interior trim handles.
-- E5 plane carriers solve their in-plane frame from endpoint UV values and
-  referenced vertex positions. A full-rank endpoint set uses the unique
-  orthonormal least-squares frame within `2e-3` mm. A rank-one diameter set
-  uses the known normal supplied by the adjacent analytic carrier to complete
-  the perpendicular axis; the simultaneous sign gauge requires the first
-  nonzero component of the `u_axis` to be positive. A missing or ambiguous
-  normal, non-finite endpoint, non-orthonormal fit, or residual above the
-  tolerance leaves the plane carrier unresolved.
+  `b0 04 04 ff` rows. One edge table of either kind, or a kind-`0x01` table
+  and a kind-`0x02` table, selects one handle width of one, two, or three
+  bytes by landing on the complete counted vertex table. The color bytes of
+  the delimiter select no grammar.
+- A standard or FBB-only face run whose indexed visualization-point table
+  selects a stored vertex at both ends of every edge row closes its
+  boundaries from the stored runs of `catia.md` §5.4. A face that does not
+  close transfers without a loop and charges `topology.stored-boundary-open`;
+  the other faces keep their loops. A further use of a row covers an edge
+  where two parts of a body touch. An edge whose curve misses a stored vertex
+  states the miss as its tolerance or keeps the curve without a range, and
+  charges `topology.edge-curve-misses-vertex`.
+- A single kind-`0x01` table of `03 <n> 01` point runs, closed by the standard
+  delimiter and followed by the counted vertex table, is the straight-edge
+  table of a planar solid when the surface chain is one plane record per FBB
+  face and a width-1 trim chain lands on that run. The planes within one
+  binary32 ulp of every point of a row are exactly two. The face plane is the
+  trim frame at the plane record's bounding-sphere center when that reading
+  closes, and otherwise the plane of the trim record's vertex handles when
+  that reading closes. The face loop is the degree-2 cycle of the edges on
+  the plane. The count-header kind of a `03 <n> 01` table is `0x01` or `0x02`.
+  A two-point row stores the ends of one edge. A longer row stores interior
+  samples of one edge. One kind-`0x01` table, one kind-`0x02` table, or those two
+  tables in that order emit an analytic solid when the unique analytic
+  surface chain, the two-face bind, the line or circle rows, and the face
+  cycles close as `catia.md` §5.2 states.
+- The display triangles of a point-run store bind every row to its two faces,
+  and each face run is one closed body. The `52` rows state lines, circles, and
+  splines. A spline edge is the polyline through its samples and reports
+  `geometry.point-run-edge-sampled`. A cone record without a half-angle takes
+  the cone through the display vertices of its face and reports
+  `geometry.point-run-cone-fitted`. A freeform face takes the stored surface
+  that its tag names when that surface holds the display triangles of the face;
+  otherwise it keeps its loops and reports
+  `geometry.face-local-freeform-not-transferred`. A point-run table that no
+  reading closes stays unresolved (SN-4565B).
+- An E5 result face whose surface is a class-`0xd4` record uses the class-`0xe7` surface named by that record's counted reference and reports `geometry.e5-referenced-nurbs`.
+- A standard freeform face whose tag equals a class-`0x00` face id takes the analytic or class-`0xe7` surface that face names when that surface decodes.
+- E5 plane carriers store a unit orthogonal frame in the class-`0xc8` record.
+  The stored frame is the plane chart, and the plane normal is
+  `u_axis × v_axis`. A record without a unit orthogonal frame leaves the plane
+  carrier unresolved. A bound that names an occurrence pcurve
+  supplies the occurrence parameter at that edge end, including a value
+  outside the stored native range. An occurrence whose bound does not name
+  its pcurve takes a vertex already fixed by a named bound. A component
+  with no fixed vertex stays unresolved.
 - Rooted E5 loop traversal uses the complete loop relation and the face-aligned
   root sign at roster position plus one. Every member must yield the same
-  nonzero loop-local sign. The admitted root endpoints are `H=+1, S=−1`;
-  other endpoint signs abstain. Shared-edge parity checks the resulting
-  traversal; a missing body root or conflicting relation abstains.
-- Analytic E5 face orientation composes the face and root relations. Plane
-  faces use the signed area of their oriented line/circle boundaries in the
-  fitted chart. Outer and inner loops must give the same face sense; an
-  unsupported boundary carrier, zero area, or disagreement abstains.
-- E5 edges require five object references followed by exactly one allocation
-  terminal. The admitted terminal values are `01`, `02`, `21`, `22`, `25`,
-  `29`, and `2a`; value and addressing form remain separate from endpoint
-  direction. The five object references also admit the shifted-u16 `30`
-  form. Unsupported terminals or incomplete references reject the topology
-  graph. Original bytes remain in native records.
+  nonzero loop-local sign. A class-`0x01` body admits the root endpoints
+  `H=+1, S=−1`. When the stream stores no class-`0x01` record, the decoder
+  admits a class-`0x08` root with `H=+3, S=−1` whose roster names class-`0x00`
+  faces, and it transfers the unique such roster that names every class-`0x00`
+  record of the stream. Tied longest rosters transfer when the stored
+  coordinate rows name the union of the roster vertices, or when one roster's
+  exclusive plane and cylinder surfaces contain every stored row. Other
+  carrier classes on a tied roster are not scored. Without a selection, the last
+  longest roster transfers and reports `topology.e5-stage-tie`.
+  Other endpoint
+  signs abstain. Shared-edge parity checks the resulting traversal; a missing
+  body root or conflicting relation abstains.
+- An E5 face takes the sense of its root sign, reversed when the neutral chart
+  mirrors the native one.
+- Every E5 reference and count admits every byte-mask token (`catia.md` §9).
+- The counted `05 08 01` vertex tables of a file select its E5 result bodies
+  among the stored rosters, and compact face meshes select them when the file
+  stores no counted table. A file can transfer several result bodies. A stored
+  population without a roster reports `topology.e5-result-unread`. A longest
+  roster that no table stores, while shorter rosters account for every table,
+  transfers with `topology.e5-unstored-body`.
+- A class-`0xf1` wrapper of kind `4` puts a result face on its class-`0xd8`
+  rolling-ball carrier. The carrier transfers as a procedural surface.
+- A class-`0xd2` extrusion transfers as a linear sweep, and a class-`0xd3`
+  revolution transfers as an axis revolution. Each owns its profile curve. The
+  profile is a class-`0x78` or class-`0x82` model-space curve, or a circle,
+  ellipse, jet, or NURBS pcurve on a plane. For an extrusion, a class-`0x6e`
+  parallel offset curve transfers as an `Offset` over an owned linear sweep
+  (or as that linear sweep when the offset is zero), and a pcurve on a decoded
+  non-planar carrier (a class-`0xe7` surface or another extrusion) fits a
+  model-space NURBS curve keeping its native parameter. Another profile leaves
+  the face without its surface. A stream without a face record transfers
+  neither.
+- A class-`0xd7` offset surface over a decoded class-`0xe7` surface transfers
+  as an `Offset` over that surface. A class-`0xd7` over another carrier stays
+  unread.
+- A class-`0xf3` ruled surface transfers as a NURBS surface of degree five along
+  its limit curves and of degree one between them.
+- A class-`0xd6` offset result uses its evaluated result carrier (including
+  kind `0` naming class `0xd7` and kind `8` naming class `0xd2`). A
+  class-`0xf2` wrapper uses its plane. A class-`0xf1` wrapper reads five, six,
+  or seven references.
+- Class-`0x98` ellipse pcurves transfer as rational quadratics. Class-`0x9b`
+  function pcurves transfer as rational quadratics, polar rational quadratics
+  on a cylinder or cone, or spherical great circles. Another pair of functions
+  leaves the face unread.
+- A transferred E5 result that uses an extrusion (including a class-`0x6e`
+  offset profile or a fitted non-planar profile), a revolution, a class-`0xd7`
+  offset surface, a class-`0xf3` ruled surface, a class-`0xf2` wrapper, a
+  class-`0xf1` wrapper with more than five references, a class-`0xd6` result
+  that is not a plane, a class-`0xd8` record with maximal limits wider than its
+  section limits or with knots wider than its spine range, or a class-`0x98` or
+  class-`0x9b` pcurve reports `geometry.e5-form-assumed`. A standard freeform
+  face on such a class-`0xd8` record makes the same report.
+- A withheld E5 result body reports `geometry.brep-not-transferred` with the
+  number of its stored faces and the cause.
+- E5 edges require five object references followed by one packed or wide tail
+  (`catia.md` §9). An attribute, a nonzero edge word, or a nonzero face byte
+  reports `topology.e5-record-tail-unread`. Another tail or an incomplete
+  reference rejects the topology graph. Native records keep the tail bytes and
+  the sense.
+- An E5 `0xa0` jet stores its native range as the two trailing `f64le`
+  values. The range is strictly increasing and lies inside the knot domain.
+  The first knot can differ from zero.
+  A transferred result that reaches a range other than the full knot domain
+  reports `geometry.e5-jet-native-range`.
+- An E5 edge with no occurrence on the reference facet of its curve support
+  takes the curve of its first co-facet occurrence, or of another one with an
+  exact lift within the map accuracy of `2e-3` mm, and reports
+  `geometry.e5-cofacet-curve-assumed` with the count of those edges.
+- An E5 vertex that an edge end misses by more than `2e-3` mm takes its
+  tolerance from the map accuracy of the curve supports of its edges that
+  repeat it as the fit tolerance, and reports
+  `geometry.e5-vertex-tolerance-assumed` with the largest tolerance.
+- An E5 result transfers the faces that it reads. A face without a complete
+  boundary, or with a shared edge in the sense of its neighbour, leaves the
+  result and reports `topology.e5-face-unread`. A face
+  without a readable surface keeps its boundary and reports
+  `geometry.e5-face-carrier-unread`. A result without a readable surface is
+  withheld.
+- A result root that no body names is a sheet body, also when its faces close.
+  The faces of datum planes and axis systems are not result faces.
+- An E5 jet or NURBS occurrence whose named bounds descend lifts to an edge
+  curve over the ascending interval of the reversed pcurve.
 - E5 jet and NURBS bounds resolve their one-based distinct span code and
   local scalar to the native knot parameter before selecting occurrence
   direction. NURBS knot repetitions do not count as extra arcs; a nonzero
   first knot remains part of the conversion even for code one. Arc scans
   charge the work budget.
   Unknown arc numbers, missing representations, repeated entries, and
-  out-of-span values leave the binding unresolved. Paired analytic line/plane-jet supports use
+  out-of-span values leave the binding unresolved. A bound that does not
+  name the loop occurrence pcurve leaves that occurrence's parameter
+  direction unresolved and does not reject the face. A named bound
+  parameter is the occurrence coordinate on that pcurve. One pcurve record
+  can bound several loop occurrences, each with its own interval. An entry
+  that names a reached pcurve with an unknown arc, a repeated entry, or an
+  out-of-span value leaves the face unread. Paired analytic line/plane-jet supports use
   the line's full affine UV map and owning carrier chart for the physical
   circle branch; negative slopes and nonzero offsets remain intact.
 - E5 curve-support sides admit direct p-curves and finite acyclic chains of
-  intersection-support wrappers. Missing sides and wrapper cycles reject the
-  graph. When a wrapper side does not resolve directly, the two radial loop
-  occurrences supply the ordered support sides only after endpoint and
-  parameter-range agreement.
+  curve-support records, including a boundary support. Missing sides and
+  wrapper cycles reject the graph. When a wrapper side does not resolve
+  directly, the two radial loop occurrences supply the ordered support sides
+  only after endpoint and parameter-range agreement.
 - Zero-entity physical edges, oriented uses, and vertices bind through the
   complete source allocation graph. Endpoint coordinates validate the bound
   vertex owners: every contributing coordinate must agree pairwise within
@@ -465,7 +700,9 @@ current levels require those matrices and representative fixtures.
   curves, and `b2 03 0f` bounded spatial circles transfer as standalone wire
   edges when they are the complete geometric population and no surface graph
   is present. Their exact knot or angular domains supply evaluated endpoint
-  vertices and wire-body ownership.
+  vertices and wire-body ownership. When the visible-body list resolves, only
+  the carriers that a shown wire uses are edges. The axes of an axis system
+  and the edges with flag `83` stay curves.
 - Consolidated edge-run coverage partitions runs with zero, one, or two
   resolved support bindings and independently counts shared sampled loci and
   endpoint loci. A validated consolidated sphere binds one pcurve side when
@@ -499,6 +736,19 @@ current levels require those matrices and representative fixtures.
   Opposite edge or coedge traversal reverses the corresponding pcurve
   parameterization. A missing or multiply matching edge, support carrier, face
   carrier, or coedge remains unbound.
+- An edge without a curve record takes the section of its two carriers, which
+  the display points select (`catia.md` §5.6 "Section edges"). A carrier can be
+  an extrusion, revolution, rolling-ball, or offset construction without a
+  solved surface. The section is an exact line, circle, ellipse, conic, or
+  isoparametric curve, or a cubic spline with a measured tolerance and its
+  pcurves. The intersection construction stays. Beside an unresolved carrier the
+  edge is the lift of a stored support pcurve on the resolved carrier, or the
+  polyline of its display points, which reports
+  `geometry.point-run-edge-sampled`. An edge without a resolved form is counted
+  in `geometry.edge-curve-not-transferred`.
+- A standard circle or ellipse edge takes its interval from the stored display
+  samples of its edge-table row when the samples follow exactly one arc. The
+  other branch relations apply to the rows that the samples leave unresolved.
 - A standard circle edge without a face-side branch witness uses its exact
   two-support object-stream pcurves when both lifted endpoint and midpoint
   samples agree, match the physical endpoints, lie on the circle, and preserve
@@ -508,18 +758,13 @@ current levels require those matrices and representative fixtures.
   parameters and whose endpoint and midpoint witnesses agree with every
   resolved adjacent face carrier. The solved topology binds a 3D NURBS carrier
   only when its unordered endpoint pair selects one candidate; edge reversal
-  reverses the active parameter interval. These candidates seed empty endpoint
-  domains but do not narrow independently established domains.
-- Same-incidence standard line and spline rows retain a shared complete
-  bipartite endpoint relation until exact trim-cycle and endpoint-port
-  constraints bind the physical rows. Allocation-rank reduction applies only
-  to an otherwise equivalent edge-identity gauge; line and spline rows remain
-  separate curve families, and incomplete relations and cardinality mismatches
-  remain unresolved.
-- Repeated standard edge-row handles that match more than two face occurrences
-  retain a deferred face domain. Native edge ownership and complete endpoint-
-  closed trim assignment must select the repeated incidence before topology
-  transfer.
+  reverses the active parameter interval. A limit curve with another unordered
+  endpoint pair does not bind the edge.
+- A circular edge on a standard sphere transfers as a line, a great-circle
+  locus, or a degree-5 spline with a stated fit tolerance. A standard sphere
+  without a stored frame takes the polar axis that leaves the fewest circular
+  edges without a straight image. A great-circle arc that passes over a chart
+  pole has no pcurve and is reported.
 - A standard binary32 cylinder, cone, sphere, or torus face carrier is refined
   to its complete consolidated binary64 frame when quantization selects exactly
   one same-family record. One exact carrier may refine repeated face carriers;
@@ -568,8 +813,8 @@ current levels require those matrices and representative fixtures.
 - Zero-entity surface carriers retain their complete face-local `21xx` support
   tapes. Every occurrence keeps its framed local slot, record family, and
   complete clamped `2118`, `2145`, `2171`, `2172`, `2191`, `2199`, `219f`,
-  `21d6`, or `21e8` parameter-space NURBS curve, including rational `2199`
-  weights, together with its inline UV endpoint pair. Plane pcurves lift
+  `21d6`, or `21e8` parameter-space NURBS curve, including the weights of
+  `2199` and `21d6`, together with its inline UV endpoint pair. Plane pcurves lift
   affinely to exact model-space NURBS carriers. Constant-coordinate pcurves on
   cylinder, cone, torus, and NURBS surfaces retain their exact analytic or
   contracted NURBS carriers.
@@ -697,21 +942,20 @@ current levels require those matrices and representative fixtures.
   general parametric, constant-U, or constant-V. Object-stream class-`19`
   pcurves require the complete finite arc-length circle grammar. Both transfer
   over their stored parameter intervals.
-  Object-stream `b5 03 21` pcurves require the exact single-segment clamped
-  Bézier grammar, complete finite suffix, and positive scalar domain. The suffix
-  span equals the serialized knot difference exactly. Transfer subtracts the
-  native knot origin and checks incidence stations in the zero-based domain;
-  a nonzero origin does not change the locus or the occurrence interval.
-  Object-stream `a8 03 21` pcurves require the complete degree-5 UV
-  position/first-derivative/second-derivative jet, multiplicity grammar, and
-  finite tail. Each knot span transfers as an exact quintic Bézier segment.
-  The typed pcurve retains the positive suffix scalar. Decode coverage counts
-  structurally typed and reference-resolved suffix scalars independently,
-  including when no topology graph closes.
-  Object-stream class-`1a` pcurves require the exact circular diameter-period
-  grammar and transfer as rational quadratic arcs over their stored intervals.
-  Object-stream class-`1d` pcurves require the complete sphere great-circle
-  grammar, exact redundant chart relations, and a support resolving to the
+  Object-stream `b5 03 21` and `a8 03 21` pcurves require one complete clamped
+  polynomial B-spline of degree 1 through 5 with interior multiplicities from 1
+  through the degree, and a complete finite tail. They transfer with their
+  stored knots, multiplicities, and poles over the interval that the two arc
+  limits select. Class-`06` stations on class-`20` and class-`21` pcurves count
+  arcs from the stored first-arc index. The typed pcurve retains the positive
+  second local limit. Decode coverage counts structurally typed and
+  reference-resolved limits independently, including when no topology graph
+  closes.
+  Object-stream class-`1a` pcurves are ellipses. They require the exact
+  full-turn domain relation and transfer as rational quadratic arcs over their
+  stored intervals, with a span end at each vertex station.
+  Object-stream class-`1d` pcurves require the complete principal or
+  equator-reflected sphere great-circle grammar, exact redundant chart relations, and a support resolving to the
   exact class-`2a` sphere chart. They transfer as analytic spherical
   great-circle pcurves and exact model-space circles. Their edge class-`06`
   stations bind loop endpoints and vertex-incidence coordinates; chart-bound
@@ -719,16 +963,9 @@ current levels require those matrices and representative fixtures.
   Class-`24` support curves and class-`14` fixed-direction curve offsets feed
   class-`2c` extrusion carriers and class-`30` surface offsets. A transferred
   class-`2c` carrier retains its directrix construction and may trim it to a
-  contained active parameter interval. A class-`21` jet directrix may translate
-  its parameter origin when the wrapper interval, native tail span, and
-  extrusion V span agree. Class-`2c` controls `05 11` map four uniform
-  class-`21` knot spans onto one V interval by an exact affine
-  reparameterization. Controls `05 15` and `05 19` select and reorigin the
-  terminal span of a direct class-`20` pcurve having exactly five and six
-  spans respectively. Controls `01 09` and `01 15` use the class-`14` result
-  interval as V bounds only after bit-exact two-origin limit checks, strict
-  flanking-knot checks, and the inclusive two- or five-knot count. At least one
-  class-`30` kind-`21` construction must name the carrier, and every such
+  contained active parameter interval. The two
+  arc limits of the class-`2c` record select that interval by the arc rule of
+  the supporting class-`20` or class-`21` pcurve. A class-`30` kind-`21`
   construction must match the source directrix identity, source extrusion,
   signed distance, plane-normal direction, and both result-chart bound pairs.
   The class-`14` source and result intervals define an affine parameter map.
@@ -742,21 +979,15 @@ current levels require those matrices and representative fixtures.
   the generator translation matching the source/result V-shift difference.
   Its explicit result cone supplies the neutral geometry and translated chart;
   the complete native offset construction remains retained.
-  Exact circular-helix constructions retain degree-1 sampled caches whose first
-  and last knots are bit-identical to the analytic angular interval, so their
-  edge ranges remain inside the canonical cache domain.
-  Each transferred standard-nested loop retains an ordered vertex use for every
-  boundary edge occurrence. The vertex use points to the boundary traversal
-  endpoint and anchors after the corresponding coedge; the endpoint identity is
-  the same topology vertex identity used by the emitted edge.
-  Each transferred E5 loop retains an ordered vertex use for every oriented
-  edge occurrence. The loop solver selects the traversed endpoint from the
-  edge's stored vertex identity and member sense, and the use anchors after the
-  corresponding coedge.
-  Each transferred object-stream loop retains an ordered vertex use for every
-  oriented edge occurrence. The vertex use selects the traversed endpoint from
-  the solved edge sense and anchors it after the corresponding coedge; the
-  endpoint identity is the same topology vertex identity used by the edge.
+  Exact circular-helix constructions retain cubic caches whose first and last
+  knots are bit-identical to the analytic angular interval, so their edge
+  ranges remain inside the canonical cache domain.
+  A transferred standard-nested, E5, object-stream, or zero-entity loop is a
+  ring of oriented edge uses. The edges of the ring give the vertices of its
+  corners. A vertex use marks a pole on a loop, and these loops state none.
+  Each pcurve use states its parameter interval in the direction of the use.
+  An object-stream pcurve whose stored interval is not a span of its curve gives
+  no pcurve use and charges `geometry.pcurve-source-use-untransferred`.
   Loop-to-oriented-use and oriented-use-to-incidence source relations remain
   unresolved.
 
@@ -800,19 +1031,19 @@ face-to-surface orientation. Complete loop binding requires the matching outer
 class (`41` or `c1`); contradictory orientation retains the native face without
 binding its loop roster.
 
-E5 NURBS current-limit programs admit the identity parameterization with disabled extrapolation. AA pcurves use the two tail-defined arc-local limits, including an inset lower limit. E7 surfaces require a current rectangle equal to the complete knot domain. Nonidentity parameterizations, active extrapolation, malformed limits and unadmitted surface subdomains retain native bytes and abstain from this geometry route.
+E5 NURBS current-limit programs admit the identity parameterization with disabled extrapolation. AA pcurves use the two tail-defined arc-local limits, including an inset lower limit. E7 surfaces require a current rectangle inside the knot domain and transfer the complete domain. Arc numbers count from the stored first-arc index of each axis. An E7 surface with a nonidentity parameterization, active extrapolation, an axis word `1`, or no suffix, and a rational AA pcurve, transfer their stored knots, poles, and weights with `geometry.e5-nurbs-form-assumed`. A nonidentity AA program and malformed limits retain native bytes and abstain from this geometry route.
 
 Complete E5 `0x00aa` and `0x00e7` NURBS cores retain their complete current-limit programs in `e5_nurbs_limit_programs`. Each entry keeps its physical offset, frame length, persistent record ID, complete class word and payload-relative trailer offset. Binary64 fields use raw integer bits. Unsupported affine and extrapolation controls remain stored without geometric admission. Equal persistent IDs at distinct physical offsets remain separate records.
 
-E5 curve supports retain complete mode-0, affine mode-3 and sampled mode-5 programs in `e5_curve_supports`, indexed by physical source offset and persistent record identity. The graph and Native arena share one parser. Unknown modes and malformed tails remain in the original bounded source payload. Accuracy, fit tolerance, fixed limits, active limits and both sampled lanes remain distinct. The reference facet supplies an exact lifted curve or its parametric surface-curve construction. A two-surface neutral context requires normalized line pcurves with independently affine lifts to the same ordered locus; endpoint agreement and sampled correspondence sites do not establish that map. The source co-facet and complete correspondence remain in Native data.
+E5 curve supports retain complete mode-0, identity mode-1 and mode-2, affine mode-3 and sampled mode-5 programs in `e5_curve_supports`, indexed by physical source offset and persistent record identity. A class-`0xc0` record uses the header range as its useful reference interval. A two-reference class-`0xbf` record uses those class-`0xc0` productions. The header after the counted references is `80+n mode 00` or `n:u32le mode 00`, where `n` counts the programs. A mode-5 sample count is the byte `80+n` when the tail length is `53+16*n`, and `n` as `u32le` when the tail length is `56+16*n`. A transferred result that reaches the `u32le` count reports `geometry.e5-wide-sample-count`. The graph and Native arena share one program parser. A stored end parameter of one facet gives the occurrence parameter of the other facet through the program. The graph also keeps the facet references of a support whose programs match no production, and a transferred result that reaches one reports `geometry.e5-support-program-unread`. The Native arena does not hold that support. Unknown modes and malformed tails remain in the original bounded source payload. Accuracy, fit tolerance, fixed limits, active limits and both sampled lanes remain distinct. The reference facet supplies an exact lifted curve. Without one, a co-facet within the map accuracy `2e-3` mm supplies its exact lifted curve, and otherwise the reference facet supplies its parametric surface-curve construction. A chart line along one axis of a NURBS surface lifts to the exact isoparametric curve. A sole occurrence of another facet does not supply the edge curve. The greatest map accuracy of the supports that name a facet is the fit tolerance of its neutral pcurve. A sampled jet or NURBS inverse keeps a grid parameter that lifts within `2e-3` mm when refinement does not. A two-surface neutral context requires normalized line pcurves with independently affine lifts to the same ordered locus; endpoint agreement and sampled correspondence sites do not establish that map. The source co-facet and complete correspondence remain in Native data.
 
-Indexed visualization coordinates bind width-three trim endpoints to counted coordinate rows by exact binary32 coordinate equality. Multiple trim handles can bind one logical vertex. Complete admission requires every coordinate row to be selected; coordinate rank does not bind endpoints.
+Indexed visualization coordinates bind width-three trim endpoints to counted coordinate rows by exact binary32 coordinate equality. Header counts and the mode-0 scalar count use `count()`. A mode-0 table may follow an attribute prefix of one or two finite binary32 words per entry; those words are not coordinates. Several tokens may occur. A standard face run selects its table by `catia.md` §5.4. Multiple trim handles can bind one logical vertex. An entry within `1e-3` mm of one stored coordinate selects it, an entry within `1.5e-2` mm selects it and reports `topology.table-vertex-tolerance-relaxed`, and stored vertices with one coordinate take one vertex fan each and report `topology.coincident-vertex-fan-inferred`. Coordinate rank does not bind endpoints.
 
-FBB/E5 route precedence follows complete standard and two-table FBB-only walks before the positive-vertex partial-spine fallback. Vertexless spines remain unresolved even with coherent E5 elsewhere. Subordinate width-one/D(1) table pairs and width-two kind-2-only populations retain their nested source bytes; E5 topology comes from the independently bounded E5 graph. Geometry, topology and Native support inventories share the E5 frame-span reader. At an exact frame end, complete interstitial `13`/`83` payloads remain outside geometry inventory and route-witness searches.
+FBB/E5 route precedence follows complete standard and two-table FBB-only walks before the positive-vertex partial-spine fallback. An FBB run that no edge-table grammar admits, that closes no point-run solid, and that has no coherent E5 stream beside it takes the object-stream route. When the E5 result has no face or is incomplete, a complete nested standard or FBB-only walk or a closed point-run solid can take its place (`catia.md` §1). The decode reports `topology.e5-nested-spine-fallback`, or `topology.e5-nested-spine-withheld` when the nested population holds faces and fails a condition. Subordinate width-one/D(1) table pairs and width-two kind-2-only populations retain their nested source bytes; E5 topology comes from the independently bounded E5 graph. That graph is the closure of the selected result faces; a record outside the closure does not withhold the body. A result graph that parses and does not transfer emits no body for its vertex roster. Geometry, topology and Native support inventories share the E5 frame-span reader. Frames of kinds `0x03`, `0x13`, `0x43`, and `0x53` are part of that inventory and share one payload layout per class. The route witness still counts only kind-`0x03` frames. A template frame of kind `0x83` or `0xc3` at an exact frame end is skipped whole. A stream whose extents are not stored in logical order is read in logical order.
 
 Object-stream B5/A8 loops admit the complete 62-byte numeric terminal with six distinct canonical compact controls, four finite binary64 fields and six finite binary32 fields. Terminal admission exhausts the owning frame and keeps member identities, counts and signed occurrence controls independent. Compact construction-domain owners, A9 loops, E5 loops and FBB trim cycles use their own bounded productions.
 
-Object-loop member triples retain the edge occurrence sign, the composite pcurve-to-edge-curve parameter orientation and the pcurve occurrence sign separately. Class-`06` stations retain both the local parameter and compact arc number. Endpoint station selection accepts equal repetitions and rejects conflicting arc numbers even when the local scalars match.
+Object-loop member triples retain the edge occurrence sign, the composite pcurve-to-edge-curve parameter orientation and the pcurve occurrence sign separately. Class-`06` stations retain both the local parameter and compact arc number. Endpoint station selection accepts equal repetitions and rejects conflicting arc numbers even when the local scalars match. A standard body whose ranged edge curve evaluates off its vertices beyond the coincidence allowance is withheld, and the stored vertices remain as unbound points.
 
 Numeric object-loop terminals retain patch-aware U/V rectangle corners and paired Cartesian bounds. Admission requires nondecreasing patch identifiers, nondecreasing local scalars within one patch, a terminal compact zero, and finite ordered Cartesian low/high pairs. Local resets across patch boundaries remain admitted; stored boxes are retained without regeneration.
 
@@ -847,20 +1078,18 @@ B5 face transfer uses the second loop control to select the unique outer loop
 and each inner loop. Classification applies to analytic, freeform and opaque
 carriers and does not require planar pcurves or a containment calculation.
 Absent or multiple outer selections leave the loop roles unspecified.
-The first loop control is retained independently. Its relation to absolute
-face-to-carrier orientation is unresolved; shell orientation and neutral chart
-conversion are separate relations.
+The first loop control is retained independently. It gives the traversal of the
+loop in the native surface chart.
 
-The current B5 transfer maps the unique outer loop's primary `03` to reversed
-sense and `05` to forward sense for native planes, positive-scale cylinders,
-tori, direct NURBS carriers whose normal is not reversed, and revolutions with
-matching complete profile intervals. Its cone path also composes this control
-with chart handedness. This implementation rule does not establish outward
-face sense. Raw native faces can have the same primary control and opposite
-outward relations to their carriers. All owned loops must repeat the face
-carrier, and transfer must preserve native traversal order. The carrier
-geometry is unchanged. The unresolved ownership and orientation relation is
-tracked in OS-05.
+The signed class-`61` member of a face selects its sense relative to the native
+chart, and the first loop control then selects the traversal of each of its loops
+in the shell (`catia.md` §6.7). A face without one signed member takes the
+traversal that makes the two uses of each shared edge opposite. The neutral sense
+also composes the parity of the neutral carrier and the native chart, which can be
+odd for a cone and a torus. A cylinder with a nonpositive scale, a cone without a
+neutral carrier, and a direct NURBS carrier with a reversed normal have no
+established parity, and their faces are withheld. All owned loops must repeat the
+face carrier. The carrier geometry is unchanged.
 
 Four fixtures exercise positive and negative cylinder and direct NURBS
 faces. Each has one three-edge outer loop. The negative fixtures reverse UV
@@ -890,7 +1119,9 @@ body. The neutral body-kind gauge uses complete physical-edge incidence: closed
 components give solid, open components give sheet, and mixed or non-manifold
 incidence gives general. This gauge does not establish the source cell and
 domain dimensions. Ownership counts and terminal controls do not assign body
-kind. Complete closed-loop wire recovery remains a separate transfer.
+kind. Complete closed-loop wire recovery remains a separate transfer. The
+faces of datum planes (flag `83`) and of axis systems are outside the
+population.
 
 The completeness regression starts with two faces sharing all three edges.
 It removes one face's pcurve binding and marks the source graph incomplete.
@@ -903,25 +1134,11 @@ A counted face has one carrier and any number of owned loops. Transfer rejects
 an extra surface alias in a loop slot. Carrier construction dependencies remain
 separate from face ownership.
 
-The 79-file byte check resolves all 32,870 later reference slots of 30,056
-complete counted face records as loops repeating the face carrier. One part's
-unique 54-loop face matches the sibling STEP file's unique 54-bound face by
-plane origin and axes; both faces have one carrier.
-
 ## A5 rolling-ball header values
 
 The parser retains every canonical width-1 header value and applies one
 degree-5 jet grammar. The regression covers all 64 canonical values with
 unchanged site data and rejects all 192 noncanonical bytes.
-
-An independent byte check joins all 183 typed A5 jets in two parts,
-NIST CTC-02, and NIST CTC-05 to unique native frames. Every knot
-and all 30 value and derivative channels per site match exactly. The nine
-header bytes are `05`, `09`, `0d`, `19`, `1d`, `25`, `2d`, `35`, and `3d`.
-Source-extent reconstruction closes the second part's frame at offset 809,757.
-All sites satisfy equal ball radii and the opening-angle equation within
-`1e-9`; the largest relative radius residual is `1.40e-12`, and the largest
-angle residual is `7.72e-12` radians.
 
 ## A5 rolling-ball tail admission
 
@@ -931,11 +1148,10 @@ limit containment, both reference-scalar copies, controls, and map terminals
 before it retains site data. Arbitrary frame-bounded continuation bytes no
 longer qualify as a complete rolling-ball carrier.
 
-The typed scope resolves absent and explicit scalar jets. All 5,265 quintic samples stay inside their endpoint value range
-and retain the stored decreasing direction. Source parameter domains and six
-records with exact source knots support the parameter interpretation. All four
-NIST maps fit all four candidate source-curve domains, so no target is assigned
-from that relation. Raw tail controls retain their source polarity.
+The typed scope resolves absent and explicit scalar jets. The scalar samples
+stay inside their endpoint value range and retain the stored decreasing
+direction. A map does not state its target source curve. Raw tail controls
+retain their source polarity.
 
 Native retention covers single-extent frames with absent and explicit scalar
 jets. A continuation that crosses physical extents remains source-only. All
@@ -957,69 +1173,42 @@ five-reference edge payload. The header-value regression covers width
 transitions and the native values 2,232 and 62,701, with every other node field
 unchanged.
 
-Independent byte joins verify 32,712 typed edge frames in 33 of the 77
-CLI-checked CATParts. Their 53 logical sources use 105 header values from 1
-through 62,701, with widths 1/2/3 in 32,606/84/22 records. All five reference
-forms and the complete terminal match the typed native data. The first
-31,420-record population has repeated header values in every source and
-decreasing values in physical-offset order in 29 sources. The four-edge
-cycles of the 134-face and 84-face parts below both use `[2,1,1,1]`, with degree two at every endpoint.
-
-## Gap-search temporary storage
-
-Saved placement copies belong to one recursive gap-search step. The solver
-admits them against the live temporary-byte budget and releases that admission
-after restoring the placement sequence. The regression checks temporary-byte
-refusal, exact assignment equality, and 32 repeated searches under one limit.
-
-This correction lets nist_ftc_10_asme1_ct5315_rb decode under its unchanged
-2,207,176,216-byte retained ceiling. Its previous attempt exhausted that
-ceiling; 396,932,880 bytes of cumulative charges were saved-placement copies.
-The corrected model has 310 faces, 923 edges, and 3,599 native entity records.
-The CLI check reports zero errors and zero warnings. Its 1,292 consolidated
-edges complete the header census above. This is a structural validation result;
-the decode's fidelity report retains its declared losses.
 
 ## Four-reference consolidated edge frames
 
-An independent scan of all 79 CATParts finds 131 complete four-reference
-class-`5e` frames: 90 in one part and 41 in another. Every frame has one
-descriptor owner and closes inside its reconstructed logical source. Exactly
-130 frames are immediately followed by another complete width-coded frame.
-Terminals `01/02/21/25` occur `32/3/93/3` times. All four reference lanes use
-the one-byte backward-distance or owned-child forms. These are source-byte
-grammar checks; the four operand roles remain unassigned, and the existing
-five-reference parser abstains on this production. A separate native arena
-retains every four-reference record with their complete frames, source
-coordinates, header tokens, flags, reference values and forms, and terminal
-bytes. It adds no fifth operand or neutral edge.
+A class-`5e` frame can store four references. Such a frame has one descriptor
+owner and closes inside its reconstructed logical source. Its terminal is
+`01`, `02`, `21`, or `25`. All four reference lanes use the one-byte
+backward-distance or owned-child forms. The four operand roles remain
+unassigned, and the five-reference parser abstains on this production. A
+separate native arena retains every four-reference record with its complete
+frame, source coordinates, header tokens, flags, reference values and forms,
+and terminal bytes. It adds no fifth operand or neutral edge.
 
 ## Object-stream and carrier verification
 
-Cross-file verification covers 79 physical `.CATPart` inputs (78 decoded and checked models; one large part hits the existing 512-operation face-constraint limit and is verified via bounded constructed-container fixtures), plus sibling STEP geometry comparisons (`0.002` mm coordinate gate) and synthetic golden and regression suites.
-
 ### Object-stream framing and parameter maps
 
-| Family | Verification scope | Admitted coverage and invariants | Refusals and open items |
-| --- | --- | --- | --- |
-| B5 edge terminals | 130,884 frames across 79 parts | All eight terminal forms (`01`/`02`/`21`/`22`/`25`/`26`/`29`/`2a`) frame cleanly with payload exhaustion, unique descriptor ownership, and closed logical bounds; regressions preserve edge identity, curve reference, ordered vertices, and parameter incidences across terminal changes. | Structural byte census only; terminal selection rules remain open. |
-| Class-`0x18` parameter controls | 26,398 admitted records in 34 parts (`4,507` baseline; `21,891` extended sweep; `477` four-operand runs) | Finite compatible lanes with complete control closure across inline (`4n+1`), `u8`, `u16`, `u24`, and synthetic `u32` operands; nonpositive centered starts absent; explicit direction norm error `<= 4.44e-16`; 45 owner charts close with opposing-side `(1,2)/(3,4)` or consecutive-edge order. | 112 other-control candidates excluded; regressions reject contradictory controls, non-unit explicit directions, and invalid implicit-line scalars. |
-| Class-`0x23` affine maps | 454 eight-scalar definitions in 21 parts | Increasing intervals, matching positive tolerances, positive scale, endpoint residual/tolerance ratio `<= 0.7071`; 166 analytic-circle runs in 10 parts agree with target circle ranges (matching sibling FTC-08 STEP center pairs and radii within `1e-8` mm). | 108 reversed-slot definitions are identity maps; reversed non-identity direction remains open. |
-| Class-`0x24` scalar relations | 7,141 frames in 31 parts; 5,276 owned compact definitions in 33 parts | All 13 selector forms consume complete lanes (`3,751` explicit and `3,390` elided closures; affine residual `<= 1.86e-9`, identity endpoint diff `<= 1.53e-7`); `consolidated_domain_relations` preserves frames, signed zeros, sites, and closures; node selectors `(1,2)` and `(2,1)` match source proofs. | Unresolved operands emit no neutral geometry; golden covers negative scale, signed zero, and selector `0001`. |
-| Class-`0x25` B2/B3/B4 maps | 6,077 two-operand maps in 29 parts (`4,604` affine, `27` target-only, `1,446` sampled) | All nine selectors consume complete frames and retain pairing, allocation forms, sample order, signed accuracy, fit tolerance, and target sites in `consolidated_domain_relations`; 14 non-grammar candidates remain excluded. | Sample arrays remain distinct from interval bounds; operand binding and multi-operand forms remain open; 78 files pass whole-file checking (one large file requires elevated work/collection budgets). |
-| A8 class-`0x25` `82` sampled maps | 1,728 maps in 9 parts (12–232 pairs) | `sampled_parameter_maps` retains paired arrays, domains, zero/nonzero fit tolerances, and active subranges; 20 wrapper operands dereference in-source; 11 extrusion directrices lift over active ranges across 363 tensor evaluations within `6.11e-14` mm (`6.28e-16` mm vs `4.97e-14` mm roundoff bound on cylinder witness). | Four `84` records and one out-of-bounds signature remain excluded; interpolation between samples and non-plane/NURBS/cylinder charts remain unadmitted. |
+| Family | Admitted coverage and invariants | Refusals and open items |
+| --- | --- | --- |
+| B5 edge terminals | All eight terminal forms (`01`/`02`/`21`/`22`/`25`/`26`/`29`/`2a`) frame with payload exhaustion, unique descriptor ownership, and closed logical bounds; regressions preserve edge identity, curve reference, ordered vertices, and parameter incidences across terminal changes. | Terminal selection rules remain open. |
+| Class-`0x18` parameter controls | Finite compatible lanes with complete control closure across inline (`4n+1`), `u8`, `u16`, `u24`, and synthetic `u32` operands; explicit direction norm error `<= 4.44e-16`; owner charts close with opposing-side `(1,2)/(3,4)` or consecutive-edge order. | Records with other controls are excluded; regressions reject contradictory controls, non-unit explicit directions, and invalid implicit-line scalars. |
+| Class-`0x23` affine maps | Increasing intervals, matching positive tolerances, positive scale, and an endpoint residual inside the stored tolerance; an analytic-circle map agrees with the range of its target circle. | A reversed-slot definition is an identity map; the reversed non-identity direction remains open. |
+| Class-`0x24` scalar relations | All 13 selector forms consume complete lanes, with explicit and elided closures; `consolidated_domain_relations` preserves frames, signed zeros, sites, and closures. | Unresolved operands emit no neutral geometry; golden covers negative scale, signed zero, and selector `0001`. |
+| Class-`0x25` B2/B3/B4 maps | All nine selectors consume complete frames and retain pairing, allocation forms, sample order, signed accuracy, fit tolerance, and target sites in `consolidated_domain_relations`. | Sample arrays remain distinct from interval bounds; operand binding and multi-operand forms remain open. |
+| A8 class-`0x25` `82` sampled maps | `sampled_parameter_maps` retains paired arrays, domains, zero and nonzero fit tolerances, and active subranges; wrapper operands dereference in-source; extrusion directrices lift over their active ranges. | `84` records and signatures outside the frame bounds remain excluded; interpolation between samples and charts other than plane, NURBS, and cylinder remain unadmitted. |
 
 ### Standard, consolidated, and rolling-ball verification
 
-| Family | Verification scope | Admitted coverage and invariants | Refusals and open items |
-| --- | --- | --- | --- |
-| Standard population & sibling STEP twins | 79 parts; 5 STEP twin parts (A–E) + 84-face and 134-face twins | 75 source-closed surface/support populations pair with 75 FBB layouts without bounds-containment failures; parts A–E and the 84/134-face parts match sibling STEP vertex, edge-endpoint, and face-loop multisets within `0.002` mm (`max` residual `7.75e-6` mm). | Two unmatched FBB layouts (parts A and B) route via E5 (`1,137` and `1,217` frames); standard midpoint arithmetic avoids overflow up to `1e308`. |
-| CTC05 spline & cylinder checks | 403 standard curves; 5,906 class-20 operand fronts | Standard spline/cylinder frames close cleanly; tag-113 cylinder pcurve endpoints match edge 174 (`6.11e-6` mm residual vs sibling STEP); CAA factory API namespace establishes tag ownership context. | 623 pcurve/circle numeric collisions and 379 cross-file operand collisions prove header tokens do not assign persistent tags; serialized factory relation remains in SN-12. |
-| Analytic bounds & branch witnesses | 27,231 analytic parameter lengths; 40,085 support rows across 79 parts | Big-endian lengths at `+3` (analytic) and `+4` (support row) verify; first three trimmed-face bounds values give the AABB center used by admitted cylinder and torus branch rules. | Broader center-azimuth rule conflicts with 75 cone and 38 sphere witnesses (up to 11.5 mm STEP error); remaining branch relations stay in SN-15. |
-| Fixed-nine owners & A5 rectangles | 968 fixed-nine packets (`749` all-compact, `112` tagged, `107` width-coded); 765 owner/node joins; 31 torus charts | 45 owner charts (13 rolling-ball, 1 cylinder, 31 torus) close 7-frame adjacency and exact side relations; 31 torus rectangles pass 513×513 grids (`min` slack `0.100` mm); 577 uncharted packets resolve backward edge/vertex allocations without surface targets. | Corner containment alone is a filter rather than carrier identity (50,739 vs 52,715 grid test); 97 repeated targets and 18 unequal counts confirm fixed-nine owners do not index standard faces. |
-| Class-37 & A5 rolling-ball jets | 183 typed A5 jets (CTC02/CTC05); 14 eight-ref class-37 frames; 64 header values | All 64 canonical width-1 headers decode (192 noncanonical rejected); A5 jets match ball radii (`<= 1.40e-12`) and opening angles (`<= 7.72e-12` rad); complete tails (`79`-byte production) and 14 class-37 frames satisfy two-radius and rolling-angle checks (`5,265` quintic samples). | Multi-extent continuations remain native; wire locus labels for hand bridges remain open in SN-18. |
-| Consolidated edge headers & frames | 32,712 five-ref frames (`33` parts); 131 four-ref class-`5e` frames (`2` parts) | Width 1/2/3 header integers (`1..62,701`) and all five references match typed native data; 131 four-ref class-`5e` frames retain full payloads in a separate native arena without promoting neutral edges. | Recursive gap-search saved-placement copies respect the live temporary-byte ceiling (`396,932,880` bytes accounted in FTC10). |
-| Classes `0x60`, `0x61`, `0x62`/`0x5f`, `5b`/`5c` | 79 parts; 5,214 control frames and 19,277 owner frames | Complete frames, logical source coordinates, reference addressing forms, and wire checks validate without assigning unproved topology ownership or standard face senses. | Three counterexamples refute any universal face-node identity-offset rule; final topology awaits independent member/location evidence. |
-| Consolidated planes, revolutions, offsets, & fillets | 79 parts; 677 fillet constructions in 18 parts | Class-`27` planes (`ec/e4/c4/dc/d4`), revolution profiles, and 3 contextual offset charts verify; 783 fillet contact lanes pass support lifts at 2,349 points (`max` center residual `5.97e-12` mm). | 571 generic/unsupported fillet contact lanes abstain geometrically and retain native construction controls. |
+| Family | Admitted coverage and invariants | Refusals and open items |
+| --- | --- | --- |
+| Standard populations | A source-closed surface and support population pairs with one FBB layout without a bounds-containment failure. | An unmatched FBB layout routes via E5; standard midpoint arithmetic avoids overflow up to `1e308`. |
+| Spline and cylinder frames | Standard spline and cylinder frames close; the endpoints of a cylinder pcurve match its edge. | Equal header numbers occur on unrelated operands, so header tokens do not assign persistent tags; the serialized factory relation remains in SN-12. |
+| Analytic bounds and branch witnesses | Big-endian lengths at `+3` (analytic) and `+4` (support row) verify; the first three values of the trimmed-face bounds give the box center used by the admitted cylinder and torus branch rules. | A broader center-azimuth rule conflicts with cone and sphere faces; the remaining branch relations stay in SN-15. |
+| Fixed-nine owners and A5 rectangles | Owner charts of rolling-ball, cylinder, and torus faces close the seven-frame adjacency and exact side relations; torus rectangles contain their sampled boundary; uncharted packets resolve backward edge and vertex allocations without surface targets. | Corner containment alone is a filter rather than carrier identity; repeated targets and unequal counts show that fixed-nine owners do not index standard faces. |
+| Class-37 and A5 rolling-ball jets | All 64 canonical width-1 headers decode and the 192 noncanonical bytes are rejected; A5 jets satisfy equal ball radii and the opening-angle equation; complete tails and class-37 frames satisfy the two-radius and rolling-angle checks. | Multi-extent continuations remain native; wire locus labels for hand bridges remain open in SN-18. |
+| Consolidated edge headers and frames | Header integers of widths 1, 2, and 3 and all five references match typed native data; four-reference class-`5e` frames retain full payloads in a separate native arena without promoting neutral edges. | Recursive gap-search saved-placement copies respect the live temporary-byte ceiling. |
+| Classes `0x60`, `0x61`, `0x62`/`0x5f`, `5b`/`5c` | Complete frames, logical source coordinates, reference addressing forms, and wire checks validate without assigning unproved topology ownership or standard face senses. | No universal face-node identity offset holds; final topology awaits an independent member or location relation. |
+| Consolidated planes, revolutions, offsets, and fillets | Class-`27` planes (`ec/e4/c4/dc/d4`), revolution profiles, and contextual offset charts verify; fillet contact lanes pass support lifts. | Generic and unsupported fillet contact lanes abstain geometrically and retain native construction controls. |
 
 Note: The golden suite maintains 26 frozen inputs and 52 golden files (golden-file floor 78); `standard_a5_rolling_ball` remains the tail-less rejection witness and `standard_a5_rolling_ball_complete_tail` exercises the complete 79-byte production.

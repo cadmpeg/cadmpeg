@@ -50,7 +50,8 @@ fn group(
     group
 }
 
-fn operand() -> DesignBodyRecipeOperand {
+/// The operand at record 101 of the group at record 100 of the scope at 10.
+pub(super) fn operand() -> DesignBodyRecipeOperand {
     serde_json::from_str(&format!(
         r#"{{"id":"{STREAM}:design-body-recipe-operand#101","scope_record_index":10,"group_record_index":100,"group_member_ordinal":0,"record_index":101,"byte_offset":1100,"class_tag":"365","asset_id":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","asset_id_offset":1144,"context_id":"1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e","context_id_offset":1224,"references":[],"nested_record_index":104,"nested_record_index_offset":1126,"recipe_id":"{STREAM}:construction-recipe#0","next_record_index":105,"next_byte_offset":1400}}"#
     ))
@@ -142,10 +143,7 @@ fn nested_frame_findings(optional_references: usize) -> usize {
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     {
@@ -184,9 +182,7 @@ fn nested_frame_findings(optional_references: usize) -> usize {
         }];
         native.design_body_recipe_operands = vec![operand()];
     }
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = super::native_findings(&ir);
     findings
         .iter()
         .filter(|finding| {

@@ -220,6 +220,28 @@ pub(crate) fn assignment_appearance_binding_id(
     ))
 }
 
+/// Build the identity of the binding of an occurrence appearance to a body, in
+/// the instance at `path` or, where that is empty, in every instance.
+pub(crate) fn occurrence_appearance_binding_id(
+    stream: &str,
+    entity: u64,
+    body: &cadmpeg_ir::ids::BodyId,
+    path: &[&cadmpeg_ir::ids::OccurrenceId],
+) -> cadmpeg_ir::ids::AppearanceBindingId {
+    let mut key = cadmpeg_ir::ids::IdentityKey::from(entity);
+    let members = std::iter::once(stream)
+        .chain(std::iter::once(body.as_str()))
+        .chain(path.iter().map(|occurrence| occurrence.as_str()));
+    for member in members {
+        let member = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(member);
+        key = key.then(cadmpeg_ir::identity_key!(":")).with_tail(&member);
+    }
+    cadmpeg_ir::ids::AppearanceBindingId::compose(
+        &cadmpeg_ir::identity_namespace!("f3d", "appearance", "occurrence"),
+        key,
+    )
+}
+
 /// Build a face appearance binding identity.
 pub(crate) fn face_appearance_binding_id(
     face_guid: &str,
@@ -227,13 +249,10 @@ pub(crate) fn face_appearance_binding_id(
     face: &cadmpeg_ir::ids::FaceId,
 ) -> Result<cadmpeg_ir::ids::AppearanceBindingId, cadmpeg_ir::ids::IdentityError> {
     let face_guid = cadmpeg_ir::ids::IdentityKeyTail::try_new(face_guid)?;
-    let face_key = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(face.as_str());
     let key = cadmpeg_ir::identity_key!(":")
         .with_prefix(&face_guid)
         .then(visual_guid)
-        .colon(face_key.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&face_key);
+        .colon(length_prefixed(face.as_str()));
     Ok(cadmpeg_ir::ids::AppearanceBindingId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "appearance", "face"),
         key,
@@ -248,6 +267,19 @@ pub(crate) fn document_prefix(stream: &str) -> &str {
     scope
         .split_once('@')
         .map_or("", |(key, _)| &local[..=key.len()])
+}
+
+/// The folder of the flat-pattern asset, which stores a Design segment of its
+/// own beside the Design asset.
+pub(crate) const FLAT_PATTERN_FOLDER: &str = "FlatPatternAssetSubType/";
+
+/// Whether the native stream `stream` lies in the flat-pattern asset of its
+/// document.
+pub(crate) fn is_flat_pattern_stream(stream: &str) -> bool {
+    let local = stream.strip_prefix("f3d:").unwrap_or(stream);
+    local
+        .strip_prefix(document_prefix(stream))
+        .is_some_and(|scope| scope.starts_with(FLAT_PATTERN_FOLDER))
 }
 
 /// Build a T-spline identity from its source entry key.
@@ -300,13 +332,39 @@ pub(crate) fn brep_entity_id(index: impl std::fmt::Display) -> String {
     format!("f3d:brep:entity#{index}")
 }
 
+/// The neutral occurrence identity with key `key`.
+pub(crate) fn occurrence_id(key: cadmpeg_ir::ids::IdentityKey) -> cadmpeg_ir::ids::OccurrenceId {
+    cadmpeg_ir::ids::OccurrenceId::compose(
+        &cadmpeg_ir::identity_namespace!("f3d", "model", "occurrence"),
+        key,
+    )
+}
+
+/// `key` qualified by the Design stream that states it.
+pub(crate) fn stream_scoped_key(
+    stream: &str,
+    key: cadmpeg_ir::ids::IdentityKey,
+) -> cadmpeg_ir::ids::IdentityKey {
+    cadmpeg_ir::identity_key!("stream")
+        .with_hex_bytes(stream.as_bytes())
+        .colon(key)
+}
+
+/// A `{len}:{value}` segment: the percent-encoded value after its encoded byte
+/// length.
+pub(crate) fn length_prefixed(value: &str) -> cadmpeg_ir::ids::IdentityKey {
+    let value = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(value);
+    cadmpeg_ir::ids::IdentityKey::from(value.as_str().len())
+        .then(cadmpeg_ir::identity_key!(":"))
+        .with_tail(&value)
+}
+
 /// Neutral product occurrence projected from one external-reference placement.
 pub(crate) fn neutral_xref_occurrence_id(
     reference_ordinal: u32,
     occurrence_ordinal: u32,
 ) -> cadmpeg_ir::ids::OccurrenceId {
-    cadmpeg_ir::ids::OccurrenceId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "occurrence"),
+    occurrence_id(
         cadmpeg_ir::identity_key!("xref")
             .dash(reference_ordinal)
             .dash(occurrence_ordinal),
@@ -319,8 +377,7 @@ pub(crate) fn nested_xref_occurrence_id(
     reference_ordinal: u32,
     occurrence_ordinal: u32,
 ) -> cadmpeg_ir::ids::OccurrenceId {
-    cadmpeg_ir::ids::OccurrenceId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "occurrence"),
+    occurrence_id(
         cadmpeg_ir::ids::Identity::from(parent.clone()).key().colon(
             cadmpeg_ir::identity_key!("xref")
                 .dash(reference_ordinal)
@@ -336,10 +393,20 @@ pub(crate) fn neutral_component_record_id(
 ) -> cadmpeg_ir::ids::ProductDefinitionId {
     cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "model", "component"),
-        cadmpeg_ir::identity_key!("stream")
-            .with_hex_bytes(stream.as_bytes())
-            .colon(cadmpeg_ir::ids::IdentityKey::from(record_index)),
+        stream_scoped_key(stream, cadmpeg_ir::ids::IdentityKey::from(record_index)),
     )
+}
+
+/// Identity suffix of the definition that groups the fallback-owned bodies of a
+/// Design stream without a component definition.
+pub(crate) const STORED_FRAME_GROUP_SUFFIX: &str = ":product-definition#stored-frame";
+
+/// Whether `id` names a group of fallback-owned bodies in their stored frame:
+/// that of a Design stream or that of a component definition.
+pub(crate) fn is_stored_frame_group(id: &cadmpeg_ir::ids::ProductDefinitionId) -> bool {
+    [STORED_FRAME_GROUP_SUFFIX, "/stored-frame"]
+        .iter()
+        .any(|suffix| id.as_str().ends_with(suffix))
 }
 
 /// One instance of the nested occurrence `own`, identified by the instance
@@ -348,8 +415,7 @@ pub(crate) fn nested_occurrence_id(
     parent: &cadmpeg_ir::ids::OccurrenceId,
     own: &cadmpeg_ir::ids::OccurrenceId,
 ) -> cadmpeg_ir::ids::OccurrenceId {
-    cadmpeg_ir::ids::OccurrenceId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "occurrence"),
+    occurrence_id(
         cadmpeg_ir::ids::Identity::from(parent.clone())
             .key()
             .colon(cadmpeg_ir::ids::Identity::from(own.clone()).key()),
@@ -411,14 +477,7 @@ pub(crate) fn configuration_id(
     entry_name: &str,
     row_id: &str,
 ) -> cadmpeg_ir::design::ids::ConfigurationId {
-    let entry_name = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(entry_name);
-    let row_id = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(row_id);
-    let key = cadmpeg_ir::ids::IdentityKey::from(entry_name.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&entry_name)
-        .then(row_id.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&row_id);
+    let key = length_prefixed(entry_name).then(length_prefixed(row_id));
     cadmpeg_ir::design::ids::ConfigurationId::compose(namespace, key)
 }
 
@@ -428,14 +487,8 @@ pub(crate) fn neutral_sheet_metal_rule_id(
     stream: &str,
     record_index: u64,
 ) -> cadmpeg_ir::design::ids::SheetMetalRuleId {
-    let definition = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(definition.as_str());
-    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(stream);
-    let key = cadmpeg_ir::ids::IdentityKey::from(definition.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&definition)
-        .then(stream.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&stream)
+    let key = length_prefixed(definition.as_str())
+        .then(length_prefixed(stream))
         .colon(record_index);
     cadmpeg_ir::design::ids::SheetMetalRuleId::from(cadmpeg_ir::ids::Identity::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "model", "sheet-metal-rule"),
@@ -455,14 +508,8 @@ pub(crate) fn neutral_feature_id_parts(
         stream,
         cadmpeg_ir::identity_namespace!("f3d", "model", "feature"),
     );
-    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream);
-    let kind = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(kind);
-    let key = cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&stream)
-        .then(kind.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&kind)
+    let key = length_prefixed(&stream)
+        .then(length_prefixed(kind))
         .then(feature_ordinal)
         .colon(scope_record_index);
     cadmpeg_ir::design::ids::FeatureId::compose(&namespace, key)
@@ -471,13 +518,9 @@ pub(crate) fn neutral_feature_id_parts(
 /// The neutral embedded-asset key for one exact archive entry: the encoded
 /// entry name after its encoded byte length.
 pub(crate) fn neutral_asset_id(entry_name: &str) -> cadmpeg_ir::assets::AssetId {
-    let entry_name = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(entry_name);
-    let key = cadmpeg_ir::ids::IdentityKey::from(entry_name.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&entry_name);
     cadmpeg_ir::assets::AssetId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "model", "asset"),
-        key,
+        length_prefixed(entry_name),
     )
 }
 
@@ -503,12 +546,33 @@ pub(crate) fn neutral_parameter_id_parts(
         stream,
         cadmpeg_ir::identity_namespace!("f3d", "model", "parameter"),
     );
-    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream);
-    let key = cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&stream)
-        .then(record_index);
+    let key = length_prefixed(&stream).then(record_index);
     cadmpeg_ir::design::ids::ParameterId::compose(&namespace, key)
+}
+
+/// A planar-sketch entity identity in the document that states `sketch`. `key`
+/// builds the entity key from the sketch identity as that document states it.
+fn planar_entity_id(
+    sketch: &cadmpeg_ir::design::ids::SketchId,
+    key: impl FnOnce(&str) -> cadmpeg_ir::ids::IdentityKey,
+) -> cadmpeg_ir::design::ids::SketchEntityId {
+    let (namespace, sketch) = derived(
+        sketch.as_str(),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
+    );
+    cadmpeg_ir::design::ids::SketchEntityId::compose(&namespace, key(&sketch))
+}
+
+/// [`planar_entity_id`] for a spatial sketch.
+fn spatial_entity_id(
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
+    key: impl FnOnce(&str) -> cadmpeg_ir::ids::IdentityKey,
+) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
+    let (namespace, sketch) = derived(
+        sketch.as_str(),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
+    );
+    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(&namespace, key(&sketch))
 }
 
 /// The neutral planar-sketch point-entity key under `sketch`.
@@ -516,14 +580,9 @@ pub(crate) fn neutral_sketch_point_id(
     sketch: &cadmpeg_ir::design::ids::SketchId,
     persistent_id: u64,
 ) -> cadmpeg_ir::design::ids::SketchEntityId {
-    let (namespace, sketch) = derived(
-        sketch.as_str(),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
-    );
-    cadmpeg_ir::design::ids::SketchEntityId::compose(
-        &namespace,
-        sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("p"), persistent_id),
-    )
+    planar_entity_id(sketch, |sketch| {
+        sketch_entity_tagged(sketch, cadmpeg_ir::identity_key!("p"), persistent_id)
+    })
 }
 
 /// The neutral planar-sketch curve-entity key under `sketch`.
@@ -532,14 +591,9 @@ pub(crate) fn neutral_sketch_curve_id(
     primary_id: u64,
     secondary_id: u64,
 ) -> cadmpeg_ir::design::ids::SketchEntityId {
-    let (namespace, sketch) = derived(
-        sketch.as_str(),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
-    );
-    cadmpeg_ir::design::ids::SketchEntityId::compose(
-        &namespace,
-        sketch_entity_curve(&sketch, primary_id, secondary_id),
-    )
+    planar_entity_id(sketch, |sketch| {
+        sketch_entity_curve(sketch, primary_id, secondary_id)
+    })
 }
 
 /// The neutral planar-sketch text-entity key under `sketch`.
@@ -547,14 +601,9 @@ pub(crate) fn neutral_sketch_text_id(
     sketch: &cadmpeg_ir::design::ids::SketchId,
     persistent_id: u64,
 ) -> cadmpeg_ir::design::ids::SketchEntityId {
-    let (namespace, sketch) = derived(
-        sketch.as_str(),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
-    );
-    cadmpeg_ir::design::ids::SketchEntityId::compose(
-        &namespace,
-        sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("t"), persistent_id),
-    )
+    planar_entity_id(sketch, |sketch| {
+        sketch_entity_tagged(sketch, cadmpeg_ir::identity_key!("t"), persistent_id)
+    })
 }
 
 /// The source-local neutral key for a planar sketch record that has no
@@ -563,18 +612,13 @@ pub(crate) fn neutral_sketch_record_id(
     sketch: &cadmpeg_ir::design::ids::SketchId,
     record_index: u32,
 ) -> cadmpeg_ir::design::ids::SketchEntityId {
-    let (namespace, sketch) = derived(
-        sketch.as_str(),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
-    );
-    cadmpeg_ir::design::ids::SketchEntityId::compose(
-        &namespace,
+    planar_entity_id(sketch, |sketch| {
         sketch_entity_tagged(
-            &sketch,
+            sketch,
             cadmpeg_ir::identity_key!("x"),
             u64::from(record_index),
-        ),
-    )
+        )
+    })
 }
 
 /// The neutral spatial-sketch curve-entity key under `sketch`.
@@ -583,14 +627,9 @@ pub(crate) fn neutral_spatial_sketch_curve_id(
     primary_id: u64,
     secondary_id: u64,
 ) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
-    let (namespace, sketch) = derived(
-        sketch.as_str(),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
-    );
-    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
-        &namespace,
-        sketch_entity_curve(&sketch, primary_id, secondary_id),
-    )
+    spatial_entity_id(sketch, |sketch| {
+        sketch_entity_curve(sketch, primary_id, secondary_id)
+    })
 }
 
 /// The neutral spatial-sketch point-entity key under `sketch`.
@@ -598,14 +637,9 @@ pub(crate) fn neutral_spatial_sketch_point_id(
     sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     persistent_id: u64,
 ) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
-    let (namespace, sketch) = derived(
-        sketch.as_str(),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
-    );
-    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
-        &namespace,
-        sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("p"), persistent_id),
-    )
+    spatial_entity_id(sketch, |sketch| {
+        sketch_entity_tagged(sketch, cadmpeg_ir::identity_key!("p"), persistent_id)
+    })
 }
 
 /// The source-local neutral key for a spatial-sketch record that has no
@@ -614,18 +648,13 @@ pub(crate) fn neutral_spatial_sketch_record_id(
     sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     record_index: u32,
 ) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
-    let (namespace, sketch) = derived(
-        sketch.as_str(),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
-    );
-    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
-        &namespace,
+    spatial_entity_id(sketch, |sketch| {
         sketch_entity_tagged(
-            &sketch,
+            sketch,
             cadmpeg_ir::identity_key!("x"),
             u64::from(record_index),
-        ),
-    )
+        )
+    })
 }
 
 /// The neutral spatial-sketch surface-entity key under `sketch`.
@@ -633,14 +662,9 @@ pub(crate) fn neutral_spatial_sketch_surface_id(
     sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     persistent_id: u64,
 ) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
-    let (namespace, sketch) = derived(
-        sketch.as_str(),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
-    );
-    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(
-        &namespace,
-        sketch_entity_tagged(&sketch, cadmpeg_ir::identity_key!("s"), persistent_id),
-    )
+    spatial_entity_id(sketch, |sketch| {
+        sketch_entity_tagged(sketch, cadmpeg_ir::identity_key!("s"), persistent_id)
+    })
 }
 
 /// A single-tag sketch-entity key: the escaped owning-sketch key, length-
@@ -650,12 +674,7 @@ fn sketch_entity_tagged(
     tag: cadmpeg_ir::ids::IdentityKey,
     id: u64,
 ) -> cadmpeg_ir::ids::IdentityKey {
-    let sketch = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(sketch_key);
-    cadmpeg_ir::ids::IdentityKey::from(sketch.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&sketch)
-        .then(tag)
-        .then(id)
+    length_prefixed(sketch_key).then(tag).then(id)
 }
 
 /// A curve sketch-entity key: the escaped owning-sketch key, length-prefixed,
@@ -665,10 +684,7 @@ fn sketch_entity_curve(
     primary_id: u64,
     secondary_id: u64,
 ) -> cadmpeg_ir::ids::IdentityKey {
-    let sketch = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(sketch_key);
-    cadmpeg_ir::ids::IdentityKey::from(sketch.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&sketch)
+    length_prefixed(sketch_key)
         .then(cadmpeg_ir::identity_key!("c"))
         .then(primary_id)
         .colon(secondary_id)
@@ -703,15 +719,12 @@ pub(crate) fn neutral_dimension_constraint_id(
         cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-constraint"),
     );
     let parameter_key = parameter.key();
-    let form = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(form);
     cadmpeg_ir::design::ids::SketchConstraintId::compose(
         &namespace,
         cadmpeg_ir::identity_key!("dimension")
             .colon(parameter_key.as_str().len())
             .colon(parameter_key)
-            .then(form.as_str().len())
-            .then(cadmpeg_ir::identity_key!(":"))
-            .with_tail(&form),
+            .then(length_prefixed(form)),
     )
 }
 

@@ -5,6 +5,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::transform::Transform;
 
 use crate::records::xref::XrefReference;
+use crate::test_support::unplaced_xref_reference;
 
 #[test]
 fn repeated_local_owners_merge_each_external_child_tree_in_its_composed_frame() {
@@ -51,22 +52,7 @@ fn check_repeated_owners(placements: usize) {
     )
     .unwrap();
     let archive = &session.archive;
-    let reference = XrefReference {
-        current_pose: None,
-        operation_pose: None,
-        contained_poses: Vec::new(),
-        owned_poses: Vec::new(),
-        hidden_contained: Vec::new(),
-        id: "f3d:xref:reference#0".to_owned(),
-        ordinal: 0,
-        occurrence_ordinal: 0,
-        placement_source: None,
-        from: "root.f3d".to_owned().try_into().unwrap(),
-        relative_path: "member.f3d".to_owned().try_into().unwrap(),
-        neutron_role: "outer-role".to_owned().try_into().unwrap(),
-        neutron_data: String::new(),
-        transform: None,
-    };
+    let reference = unplaced_xref_reference(0, "member.f3d", "outer-role");
     let table = crate::xref::XrefTable {
         references: vec![reference],
         ..Default::default()
@@ -150,8 +136,10 @@ fn check_repeated_owners(placements: usize) {
         stack: vec!["root.f3d".to_owned()],
         members: std::collections::BTreeMap::new(),
         failed: std::collections::BTreeSet::new(),
+        unresolved: std::collections::BTreeSet::new(),
+        external: Vec::new(),
         scene_sources: &mut crate::scene::Sources::new(),
-        operation_poses: std::collections::BTreeMap::new(),
+        poses: crate::f3z::session::MemberPoses::default(),
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
         linked_assets: std::collections::BTreeMap::new(),

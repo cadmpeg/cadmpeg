@@ -12,6 +12,7 @@ use super::{
     TWO_HANDLE_RUN, ZLIB_HEADER,
 };
 use crate::carchive::reader::{bad, Reader, Res, V};
+use crate::carchive::rules::refs::{handle_only, handle_only_at};
 use crate::carchive::rules::{contact, sketch};
 use crate::layout::plane_geometry_handle_short as short_handle;
 /// The tail of a plane by references whose last reference is a `moCompReferenceCurve_c`: four zero bytes, u32 `1` and
@@ -204,25 +205,9 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             }
             let bare = r.zeros(r.p + 46, PLANE_REF_BARE_ZEROS)
                 && objat(r, r.p + 46 + PLANE_REF_BARE_ZEROS + 24);
-            if r.eq(r.p, &[0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
-                && r.eq(r.p + 26, &M12345)
-                && (r.ffs(r.p + 58, 4) || bare)
-            {
-                // A handle-only reference: a back-reference, the handle block
-                // and the point.
-                r.skip(10);
-                r.ptr(None)?;
-                r.expect_zeros(14, "plane reference handle zero bytes")?;
-                r.skip(M12345.len());
-                r.expect_zeros(4, "plane reference handle u32 0")?;
-                r.u32()?;
-                if bare {
-                    // Twelve zero bytes and no i32 `-1` before the point.
-                    r.expect_zeros(PLANE_REF_BARE_ZEROS, "plane reference handle tail")?;
-                } else {
-                    r.expect_zeros(12, "plane reference handle tail")?;
-                    r.skip(4);
-                }
+            if handle_only_at(r) && (r.ffs(r.p + 58, 4) || bare) {
+                // The handle block and the point.
+                handle_only(r)?;
                 if sketch::box_plane_at(r, r.p)? {
                     // The face's plane in the box form, then zero bytes and u32 `1` before the
                     // next object.
@@ -542,7 +527,7 @@ const BARE_FACE_CONTEXT_ZEROS: usize = 12;
 const BARE_FACE_PLANE_VALUES: usize = 10;
 
 /// Whether u16 `0`, u16 `1` and a context component stand at `at`.
-pub(super) fn bare_face_context_at(r: &Reader<'_>, at: usize) -> bool {
+pub(crate) fn bare_face_context_at(r: &Reader<'_>, at: usize) -> bool {
     r.zeros(at, 2)
         && r.eq(at + 2, &[1, 0])
         && r.tagged_class_at(at + 4)

@@ -14,6 +14,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use super::super::feature_history::dimensions::{
     feature_dimension_table_complete, feature_relation_table_complete,
 };
+#[cfg(test)]
 use super::coordinates::resolved_section_coordinates;
 use super::equations_coordinate::{
     section_equation_function_six_distance_values, section_equation_radius_dimensions,
@@ -29,7 +30,7 @@ use super::geometry::{
 use super::skamp::{
     section_line_entity_fixed_coordinate_with_unique_rows, unique_decoded_section_segment,
 };
-use crate::decode::sketch_transfer::constraints::section_solver_relation_is_disabled;
+use crate::decode::sketch_transfer::constraints::disabled_relation_ids;
 use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
 use crate::decode::sketch_transfer::loci::{
     active_complete_section_skamps, section_degenerate_axis_line, section_saved_entity,
@@ -51,6 +52,7 @@ fn link_radii(adjacency: &mut BTreeMap<u32, BTreeSet<u32>>, first: u32, second: 
     }
 }
 
+#[cfg(test)]
 pub(in crate::decode) fn resolved_section_radii(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -118,13 +120,14 @@ pub(in crate::decode) fn section_radii_with_coordinates(
     {
         append_radius_candidate(&mut candidates, constraint.radius, constraint.value.get());
     }
+    let disabled = disabled_relation_ids(definition);
     for relation in definition
         .relations
         .iter()
         .filter(|table| feature_relation_table_complete(table))
         .flat_map(|table| &table.rows)
     {
-        if section_solver_relation_is_disabled(definition, relation.relation_id) {
+        if disabled.contains(&relation.relation_id) {
             continue;
         }
         if matches!(relation.relation_type, 5 | 6) && relation.sign == 1 {
@@ -656,6 +659,9 @@ pub(in crate::decode) fn trim_segment_id(
 #[cfg(test)]
 mod tests {
     use crate::decode::section::SectionGeometry;
+    use crate::test_support::blank_definition;
+    use crate::test_support::diameter_relation_table;
+    use crate::test_support::subnormal_diameter_dimensions;
     #[test]
     fn numerical_followup_arc_radius_evidence_requires_matching_endpoints() {
         for radius in [1e-6, 1.0] {
@@ -700,16 +706,14 @@ mod tests {
 
     fn arc_carrier_segment() -> crate::feature::definitions::FeatureSegment {
         crate::feature::definitions::FeatureSegment {
-            kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
-            directions: [None; 3],
             center_id: Some(3),
             arc_orientation: Some(0),
-            vertical_horizontal: None,
             radius_ref: Some(4),
-            radius2_ref: None,
-            external_id: 5,
-            body: Vec::new(),
-            offset: 9,
+            ..crate::test_support::feature_segment(
+                crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
+                5,
+                9,
+            )
         }
     }
 
@@ -761,10 +765,6 @@ mod tests {
 
     #[test]
     fn diameter_dimension_keeps_small_positive_relation_radius() {
-        use crate::feature::definitions::{
-            DimensionValue, FeatureDimension, FeatureDimensionTable, FeatureRelation,
-            FeatureRelationTable,
-        };
         let mut definition = arc_radius_definition([0.0, 0.0]);
         let segment_table = definition.segments.as_mut().expect("arc segment table");
         segment_table.declared_count = 1;
@@ -777,45 +777,15 @@ mod tests {
         segment.radius_ref = Some(0);
         segment_table.rows =
             std::iter::once(crate::feature::segment_rows::SegmentRow::Ordinary(segment)).collect();
-        definition.dimensions = Some(FeatureDimensionTable {
-            declared_count: 1,
-            entity_ref: None,
-            rows: vec![FeatureDimension {
-                dimension_type: 4,
-                value: DimensionValue::Resolved(f64::from_bits(1)),
-                value_body: Vec::new(),
-                direction_byte: 0,
-                auxiliary_value: None,
-                auxiliary_body: Vec::new(),
-                external_id: 1,
-                references: None,
-                offset: 0,
-            }],
-            offset: 0,
-        });
-        definition.relations = Some(FeatureRelationTable {
-            rows_end: None,
-            declared_count: 3,
-            entity_ref: None,
-            rows: vec![FeatureRelation {
-                relation_id: 1,
-                used: 0,
-                operands: Vec::new(),
-                operand_vectors: Some([
-                    [Some(2), Some(0), Some(3), Some(0)],
-                    [Some(1), Some(10), Some(0), Some(1)],
-                    [Some(16), Some(15), Some(0), Some(0)],
-                ]),
-                sign: 1,
-                dimension_id: 0,
-                relation_type: 5,
-                body: Vec::new(),
-                offset: 0,
-            }],
-            skamps: None,
-            triples: None,
-            offset: 0,
-        });
+        definition.dimensions = Some(subnormal_diameter_dimensions());
+        definition.relations = Some(diameter_relation_table(
+            5,
+            [
+                [Some(2), Some(0), Some(3), Some(0)],
+                [Some(1), Some(10), Some(0), Some(1)],
+                [Some(16), Some(15), Some(0), Some(0)],
+            ],
+        ));
         assert_eq!(
             crate::decode::with_service_context(|ctx| resolved_section_radii(ctx, &definition))
                 .expect("test section solve"),
@@ -851,64 +821,26 @@ mod tests {
         assert!(section_arc_carrier(&radii, &points, &arc_carrier_segment()).is_none());
     }
 
+    fn first_trim_segment_id(
+        definition: &crate::feature::definitions::FeatureDefinition,
+    ) -> Option<u32> {
+        let trims = definition.trim_entities.as_ref().expect("trim entities");
+        trim_segment_id(definition, &trims.rows[0])
+    }
+
     #[test]
     fn unique_incomplete_axis_row_supplies_unbounded_carrier() {
         let line = crate::feature::definitions::FeatureSegment {
-            kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-            directions: [None; 3],
-            center_id: None,
-            arc_orientation: None,
             vertical_horizontal: Some(0),
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 10,
-            body: Vec::new(),
-            offset: 0,
+            ..crate::test_support::feature_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
+                10,
+                0,
+            )
         };
         let variable_points =
             std::collections::BTreeMap::from([(1, [Some(0.0), None]), (2, [Some(0.0), None])]);
-        let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(916),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: Some(crate::feature::definitions::FeatureSegmentTable {
-                declared_count: 2,
-                has_elided_prototype: false,
-                entity_ref: None,
-                rows: (vec![line.clone()])
-                    .into_iter()
-                    .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                    .collect(),
-                offset: 0,
-            }),
-            trim_entities: Some(crate::feature::definitions::FeatureTrimEntityTable {
-                declared_count: None,
-                entity_ref: None,
-                entry_ref: None,
-                buckets: Vec::new(),
-                rows: vec![crate::feature::definitions::FeatureTrimEntity {
-                    external_id: 10,
-                    mode: None,
-                    vertices: [1, 2],
-                    kind: crate::feature::definitions::TrimEntityKind::Line,
-                    offset: 1,
-                }],
-                solved_external_ids: vec![10],
-                offset: 1,
-            }),
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
-        };
+        let definition = crate::test_support::trimmed_line_definition(916, &line, [1, 2]);
 
         assert_eq!(
             section_proven_axis_line_carrier(&definition, &variable_points, &line,),
@@ -920,59 +852,23 @@ mod tests {
                 .expect("valid test fixture")
             )
         );
-        assert_eq!(
-            trim_segment_id(
-                &definition,
-                &definition
-                    .trim_entities
-                    .as_ref()
-                    .expect("trim entities")
-                    .rows[0],
-            ),
-            Some(10)
-        );
+        assert_eq!(first_trim_segment_id(&definition), Some(10));
 
-        let mut duplicate = definition;
-        duplicate.segments.as_mut().expect("segments").rows.insert(
-            crate::feature::segment_rows::SegmentRow::Ordinary(
-                crate::feature::definitions::FeatureSegment { offset: 2, ..line },
-            ),
-        );
-        assert!(section_proven_axis_line_carrier(
-            &duplicate,
-            &variable_points,
-            &duplicate
-                .segments
-                .as_ref()
-                .expect("segments")
-                .rows
-                .ordinary()
-                .cloned()
-                .collect::<Vec<_>>()[0],
-        )
-        .is_none());
-        assert_eq!(
-            trim_segment_id(
-                &duplicate,
-                &duplicate
-                    .trim_entities
-                    .as_ref()
-                    .expect("trim entities")
-                    .rows[0],
-            ),
-            None
-        );
+        let duplicate = crate::test_support::with_duplicate_segment(definition, line);
+        let first = duplicate
+            .segments
+            .as_ref()
+            .expect("segments")
+            .rows
+            .ordinary()
+            .next()
+            .expect("ordinary segment");
+        assert!(section_proven_axis_line_carrier(&duplicate, &variable_points, first).is_none());
+        assert_eq!(first_trim_segment_id(&duplicate), None);
     }
 
     fn arc_radius_definition(radii: [f64; 2]) -> crate::feature::definitions::FeatureDefinition {
         crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(crate::feature::definitions::test_support::with_points(
                 crate::feature::definitions::FeatureVariableTable {
                     rows_end: 0,
@@ -1020,14 +916,7 @@ mod tests {
                 .collect(),
                 offset: 0,
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(917, None)
         }
     }
 

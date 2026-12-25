@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: interpolation spline.
 
+use super::service_schema_operation;
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::feature_history::draft::{
     class_942_boundary_surface_entity_graph, feature_allows_linear_extrusion,
     feature_is_sheet_extrusion, numbered_feature_name_has_family,
-    preceding_features_establish_body, schema_operation, section_sweep_allows_linear_extrusion,
+    preceding_features_establish_body, section_sweep_allows_linear_extrusion,
     section_sweep_boolean_operation,
 };
 use crate::decode::feature_history::knit::{
@@ -34,15 +35,19 @@ use crate::decode::sweep::profiles::{
     resolved_sketch_profiles, ExtrusionProfile,
 };
 use crate::decode::uniqueness::unique_feature_profile_definition;
+use crate::feature::definitions::{
+    FeatureDefinition, FeatureParameterFrame, FeatureParameterFrameKind, FeatureParameterFrameOwner,
+};
 use crate::feature::schema::SchemaClass;
 use crate::lane_refusal::LaneRefusals;
+use crate::test_support::{blank_definition, table_entry};
+use crate::test_support::{feature_entity_table, prefixed_table_entry};
+use crate::test_support::{model_surface, plane_geometry, surface_row};
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{
-    pcurve::PcurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::{BodyId, SurfaceId};
+use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
@@ -53,6 +58,39 @@ const EPS_FULL_TURN: f64 = 1e-12;
 
 fn finite_local_system(values: [f64; 12]) -> cadmpeg_ir::units::FiniteVector<12> {
     cadmpeg_ir::units::FiniteVector::new(values).expect("finite local system fixture")
+}
+
+fn local_system_frame(values: [f64; 12]) -> FeatureParameterFrame {
+    FeatureParameterFrame {
+        kind: FeatureParameterFrameKind::LocalSystem,
+        owner: FeatureParameterFrameOwner::PlacementRecord,
+        body: Vec::new(),
+        decoded_values: Some(finite_local_system(values)),
+        offset: 1,
+    }
+}
+
+fn undecoded_local_system_frame() -> FeatureParameterFrame {
+    FeatureParameterFrame {
+        kind: FeatureParameterFrameKind::LocalSystem,
+        owner: FeatureParameterFrameOwner::PlacementRecord,
+        body: vec![0xff],
+        decoded_values: None,
+        offset: 2,
+    }
+}
+
+/// A scan whose one definition, owned by the feature of the same schema id, holds these frames.
+fn local_system_scan(
+    feature_id: u32,
+    parameter_frames: Vec<FeatureParameterFrame>,
+) -> crate::container::ContainerScan<'static> {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.definitions.push(FeatureDefinition {
+        parameter_frames,
+        ..blank_definition(feature_id, Some(feature_id))
+    });
+    scan
 }
 
 #[test]
@@ -162,7 +200,6 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
             &"spline extrusion cap fixture",
             &mut crate::lane_refusal::LaneRefusals::new(),
         )
-        .expect("compute the extrusion cap pcurve")
         .unwrap();
         let PcurveGeometry::Nurbs { nurbs } = &pcurve else {
             panic!("spline cap pcurve is not NURBS");
@@ -257,7 +294,7 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
 }
 
 #[test]
-fn extrusion_profiles_require_one_oppositely_oriented_hole() {
+fn extrusion_profiles_wind_their_holes_against_the_outer_profile() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
@@ -304,16 +341,25 @@ fn extrusion_profiles_require_one_oppositely_oriented_hole() {
     assert!(outer_area > 0.0);
     assert!(profiles[1].area() < 0.0);
 
-    assert!(ordered_extrusion_profiles(
+    let same_winding = rectangle([-1.0, -1.0], [1.0, 1.0], false);
+    let turned = ordered_extrusion_profiles(
         &ctx,
-        vec![
-            rectangle([-2.0, -2.0], [2.0, 2.0], false),
-            rectangle([-1.0, -1.0], [1.0, 1.0], false),
-        ],
+        vec![outer.clone(), same_winding.clone()],
         &mut LaneRefusals::new(),
     )
     .expect("order the extrusion profiles")
-    .is_none());
+    .expect("a hole stored with the winding of the outer profile");
+    assert_eq!(turned[0].entities(), &outer);
+    assert_eq!(turned[1].area().to_bits(), profiles[1].area().to_bits());
+    let ends = |entity: &ProfileEntity| [entity.start(), entity.end()];
+    assert_eq!(
+        turned[1].entities().iter().map(ends).collect::<Vec<_>>(),
+        same_winding
+            .iter()
+            .rev()
+            .map(|entity| [entity.end(), entity.start()])
+            .collect::<Vec<_>>()
+    );
     assert!(ordered_extrusion_profiles(
         &ctx,
         vec![
@@ -501,16 +547,13 @@ fn class_942_linear_sweep_requires_a_numbered_extrude_reference() {
         Some(BodyKind::Sheet)
     );
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
+        service_schema_operation(
             &scan,
             &CadIr::empty(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
             942,
             Some(SchemaClass::Surface),
             "Surface"
-        ))
-        .expect("valid test fixture"),
+        ),
         Operation::Extrude(Extrude {
             profile: Profile::Unread,
             effect: Effect::NewBody,
@@ -527,16 +570,13 @@ fn class_942_linear_sweep_requires_a_numbered_extrude_reference() {
         None
     );
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
+        service_schema_operation(
             &scan,
             &CadIr::empty(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
             942,
             Some(SchemaClass::Surface),
             "Surface"
-        ))
-        .expect("valid test fixture"),
+        ),
         Operation::BoundaryBlend
     ));
 }
@@ -563,17 +603,7 @@ fn class_942_schema_state_precedes_surface_body_tree_fallback() {
         });
 
     assert!(matches!(
-        crate::decode::with_service_context(
-            |ctx| schema_operation(
-                ctx,
-                &scan,
-                &CadIr::empty(),
-                &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                942,
-                Some(SchemaClass::Surface),
-                "Surface"
-            )
-        ).expect("valid test fixture"),
+        service_schema_operation(&scan, &CadIr::empty(), 942, Some(SchemaClass::Surface), "Surface"),
         Operation::Native { kind } if kind == "Surface"
     ));
 }
@@ -618,50 +648,32 @@ fn class_942_sheet_extrusion_uses_linear_cap_extent_evaluation() {
         )
         .expect("valid section frame"),
     );
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             942,
             29,
             vec![
-                entry(31, 204, None),
-                entry(32, 203, None),
-                entry(33, 200, Some(11)),
+                table_entry(31, 204, None),
+                table_entry(32, 203, None),
+                table_entry(33, 200, Some(11)),
             ],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([31, 32, 33]),
     );
-    let row = |id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 942,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id| {
+        surface_row(
+            id,
+            crate::surface::SurfaceKind::Plane,
+            942,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     scan.surfaces.rows.extend([row(31), row(32), row(33)]);
-    let plane = |id, z| Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
+    let plane = |id, z| {
+        model_surface(
+            id,
+            plane_geometry([0.0, 0.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        )
     };
     let mut ir = CadIr::empty();
     ir.geometry
@@ -669,17 +681,7 @@ fn class_942_sheet_extrusion_uses_linear_cap_extent_evaluation() {
         .extend([plane(31, 2.0), plane(32, 8.0)]);
 
     assert!(matches!(
-        crate::decode::with_service_context(
-            |ctx| schema_operation(
-                ctx,
-                &scan,
-                &ir,
-                &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                942,
-                Some(SchemaClass::Surface),
-                "Surface"
-            )
-        ).expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 942, Some(SchemaClass::Surface), "Surface"),
         Operation::Extrude(Extrude {
             travel: Travel::Vector(direction),
             extent: Some(ExtrudeExtent::OneSided(length)),
@@ -734,7 +736,7 @@ fn feature_surface_transitions_require_complete_unique_predecessor_chains() {
             offset: usize::try_from(entity_id).expect("fixture index fits usize"),
             end_offset: usize::try_from(entity_id).expect("fixture index fits usize"),
         };
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         17,
         80,
         vec![
@@ -743,18 +745,15 @@ fn feature_surface_transitions_require_complete_unique_predecessor_chains() {
             entry(102, 214, Some(12)),
             entry(202, 210, Some(102)),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([201, 202]);
-    let row = |id, feature_id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id, feature_id| {
+        surface_row(
+            id,
+            crate::surface::SurfaceKind::Plane,
+            feature_id,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     let rows = vec![row(11, 3), row(12, 4), row(201, 17), row(202, 17)];
 
@@ -810,23 +809,15 @@ fn draft_neutral_plane_requires_one_owned_class_209_plane() {
         end_offset: usize::try_from(entity_id).expect("fixture index fits usize"),
     };
     let table = |entries: Vec<crate::feature::entity::FeatureEntityTableEntry>, surface_ids| {
-        crate::feature::entity::FeatureEntityTable::new(
-            225,
-            29,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids(surface_ids)
+        feature_entity_table(225, 29, entries).with_surface_ids(surface_ids)
     };
-    let row = |id, kind: crate::surface::SurfaceKind, feature_id| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id, kind: crate::surface::SurfaceKind, feature_id| {
+        surface_row(
+            id,
+            kind,
+            feature_id,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features
@@ -854,35 +845,15 @@ fn draft_neutral_plane_requires_one_owned_class_209_plane() {
 
 #[test]
 fn draft_neutral_plane_rejects_foreign_or_non_plane_surface_rows() {
-    let table = crate::feature::entity::FeatureEntityTable::new(
-        225,
-        64,
-        vec![crate::feature::entity::FeatureEntityTableEntry {
-            entity_id: 226,
-            payload: crate::feature::entity::entry_payload(209, None, None, None),
-            prefixed: true,
-            offset: 0,
-            end_offset: 0,
-        }],
-        &std::collections::BTreeSet::new(),
-        0,
-    )
-    .with_surface_ids([226]);
+    let table = feature_entity_table(225, 64, vec![prefixed_table_entry(226, 209, None)])
+        .with_surface_ids([226]);
     for (kind, owner) in [
         (crate::surface::SurfaceKind::Cylinder, 225),
         (crate::surface::SurfaceKind::Plane, 224),
     ] {
         let mut scan = crate::test_support::empty_container_scan();
         scan.features.entity_tables.push(table.clone());
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
-            id: 226,
-            kind,
-            feature_id: owner,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        });
+        scan.surfaces.rows.push(surface_row(226, kind, owner, 0));
         assert_eq!(draft_neutral_plane_selection(&scan, 225), Operand::Unread);
     }
 }
@@ -959,13 +930,8 @@ fn feature_profile_definition_uses_unique_transform_or_unique_owner() {
         trim_vertices: None,
         order_table: None,
         section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            sketch_plane_entity_id: None,
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: 90,
+            ..crate::test_support::blank_section()
         }),
         dimensions: None,
         relations: None,
@@ -1107,40 +1073,16 @@ fn feature_profile_definition_uses_unique_transform_or_unique_owner() {
 
 #[test]
 fn named_linear_sweep_reuses_materialized_cap_extent() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let entries = vec![
-        entry(31, 204, None),
-        entry(32, 203, None),
-        entry(33, 200, Some(11)),
+        table_entry(31, 204, None),
+        table_entry(32, 203, None),
+        table_entry(33, 200, Some(11)),
     ];
     let mut scan = crate::test_support::empty_container_scan();
-    scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            7,
-            29,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([31, 32]),
-    );
-    let row = |id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 7,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    scan.features
+        .entity_tables
+        .push(feature_entity_table(7, 29, entries).with_surface_ids([31, 32]));
+    let row = |id| surface_row(id, crate::surface::SurfaceKind::Plane, 7, 0);
     scan.surfaces.rows.extend([row(31), row(32)]);
     // Cap equations establish the construction; an admitted recipe establishes
     // the authored linear family independently of the generic material label.
@@ -1157,17 +1099,11 @@ fn named_linear_sweep_reuses_materialized_cap_extent() {
             depdb: None,
             offset: 0,
         });
-    let plane = |id, z| Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
+    let plane = |id, z| {
+        model_surface(
+            id,
+            plane_geometry([0.0, 0.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        )
     };
     let mut ir = CadIr::empty();
     ir.geometry
@@ -1202,24 +1138,12 @@ fn named_linear_sweep_reuses_materialized_cap_extent() {
 
 #[test]
 fn boundary_surface_entity_graph_requires_the_complete_generated_chain() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: true,
-            offset: 0,
-            end_offset: 0,
-        };
+    let entry = |entity_id, class_id, source_entity_id| {
+        prefixed_table_entry(entity_id, class_id, source_entity_id)
+    };
     let table = |table_class_id, entries: Vec<crate::feature::entity::FeatureEntityTableEntry>| {
-        crate::feature::entity::FeatureEntityTable::new(
-            144,
-            table_class_id,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids((table_class_id == 29).then_some(145))
+        feature_entity_table(144, table_class_id, entries)
+            .with_surface_ids((table_class_id == 29).then_some(145))
     };
     let tables = vec![
         table(29, vec![entry(145, 200, Some(0))]),
@@ -1235,15 +1159,12 @@ fn boundary_surface_entity_graph_requires_the_complete_generated_chain() {
         table(67, vec![entry(150, 200, Some(144))]),
         table(100, vec![entry(150, 145, None)]),
     ];
-    let surface = crate::surface::SurfaceRow {
-        id: 145,
-        kind: crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
-        feature_id: 144,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let surface = surface_row(
+        145,
+        crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
+        144,
+        0,
+    );
 
     assert!(class_942_boundary_surface_entity_graph(
         144,
@@ -1262,39 +1183,24 @@ fn boundary_surface_entity_graph_requires_the_complete_generated_chain() {
 
 #[test]
 fn new_sheet_output_requires_an_owned_output_surface() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: true,
-            offset: 0,
-            end_offset: 0,
-        };
+    let entry = |entity_id, class_id, source_entity_id| {
+        prefixed_table_entry(entity_id, class_id, source_entity_id)
+    };
     let table = |table_class_id, entries: Vec<crate::feature::entity::FeatureEntityTableEntry>| {
-        crate::feature::entity::FeatureEntityTable::new(
-            144,
-            table_class_id,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids((table_class_id == 29).then_some(145))
+        feature_entity_table(144, table_class_id, entries)
+            .with_surface_ids((table_class_id == 29).then_some(145))
     };
     let tables = vec![
         table(29, vec![entry(145, 200, Some(12))]),
         table(67, vec![entry(150, 200, Some(144))]),
         table(100, vec![entry(150, 145, None)]),
     ];
-    let surface = crate::surface::SurfaceRow {
-        id: 145,
-        kind: crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
-        feature_id: 144,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let surface = surface_row(
+        145,
+        crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
+        144,
+        0,
+    );
 
     assert_eq!(
         new_sheet_output_surface_id(144, &tables, std::slice::from_ref(&surface)),
@@ -1368,30 +1274,13 @@ fn datum_feature_uses_its_unique_transferred_plane_carrier() {
         offset: 0,
     });
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#6".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(model_surface(
+        6,
+        plane_geometry([0.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+    ));
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5,
-            Some(SchemaClass::DatumPlane),
-            "Datum Plane"
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 5, Some(SchemaClass::DatumPlane), "Datum Plane"),
         Operation::DatumPlane(PlaneFrame::new(
             Point3::new(0.0, 1.0, 0.0),
             Vector3::new(0.0, 1.0, 0.0),
@@ -1399,16 +1288,7 @@ fn datum_feature_uses_its_unique_transferred_plane_carrier() {
         ))
     );
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5,
-            None,
-            "Native Feature"
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 5, None, "Native Feature"),
         Operation::DatumPlane(PlaneFrame::new(
             Point3::new(0.0, 1.0, 0.0),
             Vector3::new(0.0, 1.0, 0.0),
@@ -1426,29 +1306,11 @@ fn datum_feature_uses_its_unique_transferred_plane_carrier() {
         offset: 1,
     });
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5,
-            Some(SchemaClass::DatumPlane),
-            "Datum Plane"
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 5, Some(SchemaClass::DatumPlane), "Datum Plane"),
         Operation::DatumPlane(None)
     );
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5,
-            None,
-            "Native Feature"
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 5, None, "Native Feature"),
         Operation::Native { .. }
     ));
 }
@@ -1474,16 +1336,13 @@ fn datum_feature_preserves_its_unique_transferred_plane_chart() {
     });
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
+        service_schema_operation(
             &scan,
             &CadIr::empty(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
             5,
             Some(SchemaClass::DatumPlane),
-            "Datum Plane",
-        ))
-        .expect("valid test fixture"),
+            "Datum Plane"
+        ),
         Operation::DatumPlane(PlaneFrame::new(
             Point3::new(0.0, 1.0, 0.0),
             Vector3::new(0.0, 1.0, 0.0),
@@ -1494,57 +1353,22 @@ fn datum_feature_preserves_its_unique_transferred_plane_chart() {
 
 #[test]
 fn datum_feature_uses_its_unique_complete_local_system() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features
-        .definitions
-        .push(crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(5),
-                owner_feature_id: Some(5),
-            },
-            body: Vec::new(),
-            parameter_frames: vec![
-                crate::feature::definitions::FeatureParameterFrame {
-                    kind: crate::feature::definitions::FeatureParameterFrameKind::LocalSystem,
-                    owner: crate::feature::definitions::FeatureParameterFrameOwner::PlacementRecord,
-                    body: Vec::new(),
-                    decoded_values: Some(finite_local_system([
-                        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 3.0, 4.0, 5.0,
-                    ])),
-                    offset: 1,
-                },
-                crate::feature::definitions::FeatureParameterFrame {
-                    kind: crate::feature::definitions::FeatureParameterFrameKind::LocalSystem,
-                    owner: crate::feature::definitions::FeatureParameterFrameOwner::PlacementRecord,
-                    body: vec![0xff],
-                    decoded_values: None,
-                    offset: 2,
-                },
-            ],
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
-        });
+    let scan = local_system_scan(
+        5,
+        vec![
+            local_system_frame([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 3.0, 4.0, 5.0]),
+            undecoded_local_system_frame(),
+        ],
+    );
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
+        service_schema_operation(
             &scan,
             &CadIr::empty(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
             5,
             Some(SchemaClass::DatumPlane),
             "Datum Plane"
-        ))
-        .expect("valid test fixture"),
+        ),
         Operation::DatumPlane(PlaneFrame::new(
             Point3::new(3.0, 4.0, 5.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -1555,57 +1379,22 @@ fn datum_feature_uses_its_unique_complete_local_system() {
 
 #[test]
 fn coordinate_system_feature_uses_its_unique_complete_local_system() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features
-        .definitions
-        .push(crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(7),
-                owner_feature_id: Some(7),
-            },
-            body: Vec::new(),
-            parameter_frames: vec![
-                crate::feature::definitions::FeatureParameterFrame {
-                    kind: crate::feature::definitions::FeatureParameterFrameKind::LocalSystem,
-                    owner: crate::feature::definitions::FeatureParameterFrameOwner::PlacementRecord,
-                    body: Vec::new(),
-                    decoded_values: Some(finite_local_system([
-                        0.0, 2.0, 0.0, -3.0, 0.0, 0.0, 0.0, 0.0, 4.0, 5.0, 6.0, 7.0,
-                    ])),
-                    offset: 1,
-                },
-                crate::feature::definitions::FeatureParameterFrame {
-                    kind: crate::feature::definitions::FeatureParameterFrameKind::LocalSystem,
-                    owner: crate::feature::definitions::FeatureParameterFrameOwner::PlacementRecord,
-                    body: vec![0xff],
-                    decoded_values: None,
-                    offset: 2,
-                },
-            ],
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
-        });
+    let scan = local_system_scan(
+        7,
+        vec![
+            local_system_frame([0.0, 2.0, 0.0, -3.0, 0.0, 0.0, 0.0, 0.0, 4.0, 5.0, 6.0, 7.0]),
+            undecoded_local_system_frame(),
+        ],
+    );
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
+        service_schema_operation(
             &scan,
             &CadIr::empty(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
             7,
             Some(SchemaClass::CoordinateSystem),
             "PRT_CSYS_DEF"
-        ))
-        .expect("valid test fixture"),
+        ),
         Operation::CoordinateSystem(CoordinateFrame::new(
             Point3::new(5.0, 6.0, 7.0),
             Vector3::new(0.0, 1.0, 0.0),
@@ -1617,108 +1406,50 @@ fn coordinate_system_feature_uses_its_unique_complete_local_system() {
 
 #[test]
 fn coordinate_system_feature_rejects_a_reflected_local_system() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features
-        .definitions
-        .push(crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(7),
-                owner_feature_id: Some(7),
-            },
-            body: Vec::new(),
-            parameter_frames: vec![crate::feature::definitions::FeatureParameterFrame {
-                kind: crate::feature::definitions::FeatureParameterFrameKind::LocalSystem,
-                owner: crate::feature::definitions::FeatureParameterFrameOwner::PlacementRecord,
-                body: Vec::new(),
-                decoded_values: Some(finite_local_system([
-                    1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 5.0, 6.0, 7.0,
-                ])),
-                offset: 1,
-            }],
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
-        });
+    let scan = local_system_scan(
+        7,
+        vec![local_system_frame([
+            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 5.0, 6.0, 7.0,
+        ])],
+    );
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
+        service_schema_operation(
             &scan,
             &CadIr::empty(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
             7,
             Some(SchemaClass::CoordinateSystem),
             "PRT_CSYS_DEF"
-        ))
-        .expect("valid test fixture"),
+        ),
         Operation::CoordinateSystem(None)
     );
 }
 
 #[test]
-fn coordinate_system_feature_rejects_a_local_system_outside_the_record_tolerance() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features
-        .definitions
-        .push(crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(7),
-                owner_feature_id: Some(7),
-            },
-            body: Vec::new(),
-            parameter_frames: vec![crate::feature::definitions::FeatureParameterFrame {
-                kind: crate::feature::definitions::FeatureParameterFrameKind::LocalSystem,
-                owner: crate::feature::definitions::FeatureParameterFrameOwner::PlacementRecord,
-                body: Vec::new(),
-                decoded_values: Some(finite_local_system([
-                    1.0, 0.0, 0.0, 1.0e-10, 1.0, 0.0, 0.0, 0.0, 1.0, 5.0, 6.0, 7.0,
-                ])),
-                offset: 1,
-            }],
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
-        });
-
-    // The normalized columns reach the IR frame constructor as unit vectors whose largest
-    // pairwise dot is 1.0e-10, and that constructor admits them.
-    assert!(cadmpeg_ir::units::RightHandedUnitCoordinateFrame::new(
+fn coordinate_system_feature_takes_a_local_system_within_the_document_angle() {
+    let operation = |skew: f64| {
+        service_schema_operation(
+            &local_system_scan(
+                7,
+                vec![local_system_frame([
+                    1.0, 0.0, 0.0, skew, 1.0, 0.0, 0.0, 0.0, 1.0, 5.0, 6.0, 7.0,
+                ])],
+            ),
+            &CadIr::empty(),
+            7,
+            Some(SchemaClass::CoordinateSystem),
+            "PRT_CSYS_DEF",
+        )
+    };
+    let frame = CoordinateFrame::new(
         Point3::new(5.0, 6.0, 7.0),
         Vector3::new(1.0, 0.0, 0.0),
         Vector3::new(1.0e-10, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0)
-    )
-    .is_some());
-    // The record is written to a tighter bound, so the feature stays unresolved.
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &CadIr::empty(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            7,
-            Some(SchemaClass::CoordinateSystem),
-            "PRT_CSYS_DEF"
-        ))
-        .expect("valid test fixture"),
-        Operation::CoordinateSystem(None)
+        Vector3::new(0.0, 0.0, 1.0),
     );
+    assert!(frame.is_some());
+    assert_eq!(operation(1.0e-10), Operation::CoordinateSystem(frame));
+    assert_eq!(operation(1.0e-9), Operation::CoordinateSystem(None));
 }
 
 #[test]

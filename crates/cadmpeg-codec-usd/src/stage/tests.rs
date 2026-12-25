@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::fmt::Write;
+
 use super::{compose, resolve_relative, Resolved, Stage};
 use crate::layers::Layers;
 use crate::test_support::with_context;
@@ -32,6 +34,9 @@ fn relative_paths_resolve_against_their_prim() {
     assert_eq!(resolve_relative("/A/B", ".x"), "/A/B.x");
     assert_eq!(resolve_relative("/A", "../B.x"), "/B.x");
     assert_eq!(resolve_relative("/A", "/Z"), "/Z");
+    assert_eq!(resolve_relative("/A/B", "."), "/A/B");
+    assert_eq!(resolve_relative("/A/B", "./../C"), "/A/C");
+    assert_eq!(resolve_relative("/A/B", ""), "");
 }
 
 #[test]
@@ -104,6 +109,106 @@ fn local_opinions_are_stronger_than_arcs() {
         };
         assert_eq!(value("a"), 2.0);
         assert_eq!(value("b"), 1.0);
+    });
+}
+
+/// Each class of a ladder of diamonds inherits both classes of the next rung,
+/// so the paths to the last rung double at every rung.
+#[test]
+fn arcs_that_meet_again_add_their_sites_once() {
+    const RUNGS: usize = 40;
+    let mut text = String::from("#usda 1.0\n");
+    for rung in 0..RUNGS {
+        for side in ["L", "R"] {
+            let next = rung + 1;
+            write!(
+                text,
+                "class \"{side}{rung}\" (\n    inherits = [</L{next}>, </R{next}>]\n)\n{{\n    int v{rung} = 1\n}}\n"
+            )
+            .unwrap();
+        }
+    }
+    for side in ["L", "R"] {
+        write!(
+            text,
+            "class \"{side}{RUNGS}\"\n{{\n    append rel r = </{side}>\n}}\n"
+        )
+        .unwrap();
+    }
+    text.push_str("def \"A\" (\n    inherits = [</L0>, </R0>]\n)\n{\n}\n");
+    with_stage(&text, |stage| {
+        let prim = stage.find("/A").expect("A");
+        assert_eq!(prim.sites.len(), 1 + 2 * (RUNGS + 1));
+        assert_eq!(prim.relationship_targets("r"), ["/L", "/R"]);
+        assert!(prim.has_attribute(&format!("v{}", RUNGS - 1)));
+        assert!(stage.tally.cycles.is_empty());
+    });
+}
+
+#[test]
+fn a_variant_reached_by_two_arcs_counts_once_for_the_prim() {
+    let text = "#usda 1.0\nclass \"Base\"\n{\n    variantSet \"v\" = {\n        \"a\" {\n        }\n    }\n}\nclass \"L\" (\n    inherits = </Base>\n)\n{\n}\nclass \"R\" (\n    inherits = </Base>\n)\n{\n}\ndef \"A\" (\n    inherits = [</L>, </R>]\n)\n{\n}\n";
+    with_stage(text, |stage| {
+        // One each for `Base`, `L`, `R` and `A`.
+        assert_eq!(stage.tally.unselected_variants, 4);
+    });
+}
+
+#[test]
+fn cyclic_inheritance_adds_each_class_once() {
+    let mut text = String::from("#usda 1.0\n");
+    for (name, parent) in [("B", "T"), ("T", "B")] {
+        writeln!(text, "class \"{name}\" (\n    inherits = </{parent}>\n)\n{{\n    append rel r = </{name}>\n    variantSet \"v\" = {{\n        \"a\" {{\n        }}\n    }}\n}}").unwrap();
+    }
+    text.push_str("def \"A\" (\n    inherits = [</B>, </T>]\n)\n{\n}\n");
+    with_stage(&text, |stage| {
+        let prim = stage.find("/A").expect("A");
+        assert_eq!(prim.sites.len(), 3);
+        assert_eq!(prim.relationship_targets("r").len(), 2);
+        // `B`, `T` and `A` each have the variant of both classes.
+        assert_eq!(stage.tally.unselected_variants, 6);
+        assert!(stage.tally.cycles.contains("/A"));
+    });
+}
+
+/// A cycle at the end of a ladder of diamonds cuts every path through it.
+#[test]
+fn a_cycle_below_arcs_that_meet_again_adds_each_site_once() {
+    const RUNGS: usize = 40;
+    let mut text = String::from("#usda 1.0\n");
+    for rung in 0..RUNGS {
+        let next = rung + 1;
+        for side in ["L", "R"] {
+            write!(
+                text,
+                "class \"{side}{rung}\" (\n    inherits = [</L{next}>, </R{next}>]\n)\n{{\n    variantSet \"v\" = {{\n        \"a\" {{\n        }}\n    }}\n}}\n"
+            )
+            .unwrap();
+        }
+    }
+    for side in ["L", "R"] {
+        write!(
+            text,
+            "class \"{side}{RUNGS}\" (\n    inherits = </{side}0>\n)\n{{\n}}\n"
+        )
+        .unwrap();
+    }
+    text.push_str("def \"A\" (\n    inherits = [</L0>, </R0>]\n)\n{\n}\n");
+    with_stage(&text, |stage| {
+        let prim = stage.find("/A").expect("A");
+        assert_eq!(prim.sites.len(), 1 + 2 * (RUNGS + 1));
+        assert!(stage.tally.cycles.contains("/A"));
+    });
+}
+
+/// A missing target that an inherit arc reaches first is still missing for the
+/// reference arc that reaches it next.
+#[test]
+fn a_missing_reference_target_is_tallied_after_an_inherit_arc() {
+    let text =
+        "#usda 1.0\ndef \"A\" (\n    inherits = </Missing>\n    references = </Missing>\n)\n{\n}\n";
+    with_stage(text, |stage| {
+        assert!(stage.tally.missing_targets.contains("/Missing"));
     });
 }
 

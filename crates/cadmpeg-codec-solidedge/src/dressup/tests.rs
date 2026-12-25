@@ -2,24 +2,26 @@
 #![allow(clippy::unwrap_used)]
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4};
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::dressup::ShellFeature;
 use cadmpeg_ir::design::ops::dressup::{
-    CenterSource, Chamfer, ChamferSize, Fillet, FilletSet, FilletSize, Hole, HoleHead,
+    CenterSource, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSet, FilletSize, Hole, HoleHead,
     HolePositions, HoleShape, StationAt, ThreadLength,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
-use cadmpeg_ir::design::options::{Targets, Thickness, WallSide};
+use cadmpeg_ir::design::options::{NativeOption, Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Vector3;
 
-use crate::test_support::{dressup_document, Dress, HoleProps, Member2d, ProfileFrame, Slot};
-use crate::SolidEdgeCodec;
+use crate::test_support::{
+    decode, dressup_document, face_record, topology_proxy, Dress, HoleProps, Member2d,
+    ProfileFrame, Slot,
+};
 
 /// Agreement of a computed millimetre or radian value with the hand-computed
 /// one.
@@ -36,12 +38,6 @@ const XY: ProfileFrame = ProfileFrame {
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
-
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
 
 fn codes(result: &DecodeResult) -> Vec<String> {
     result
@@ -362,14 +358,12 @@ fn profile_without_hole_positions_stays_unresolved() {
 fn unknown_hole_type_stays_unresolved_and_names_the_feature() {
     let result = hole_with(props(9, 0.004), 16.0, 1.0, &[[0.0, 0.0]], &[]);
     assert!(names_profile(&result));
-    let notes: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "feature.dressup-unread")
-        .collect();
+    let notes = cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "feature.dressup-unread",
+    );
     assert_eq!(notes.len(), 1);
-    assert!(notes[0].message.contains("0xa"), "{}", notes[0].message);
+    assert!(notes[0].contains("0xa"), "{}", notes[0]);
 }
 
 #[test]
@@ -630,30 +624,29 @@ fn equal_distance_chamfer() {
     assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
 }
 
-#[test]
-fn two_distance_chamfer() {
-    let result = chamfer_with(43.0, Slot::Dim(0.003), Slot::Dim(0.005));
-    let set = &chamfer(&result).sets[0];
-    assert_eq!(set.reference.as_ref().unwrap().picks, Picks::Unread);
+#[track_caller]
+fn assert_two_distances(set: &ChamferSet, first_mm: f64, second_mm: f64) {
     match set.size.as_ref().unwrap() {
         ChamferSize::Distances { first, second } => {
-            assert!(near(mm(first.as_ref()), 3.0));
-            assert!(near(mm(second.as_ref()), 5.0));
+            assert!(near(mm(first.as_ref()), first_mm));
+            assert!(near(mm(second.as_ref()), second_mm));
         }
         other => panic!("expected two distances, found {other:?}"),
     }
 }
 
 #[test]
+fn two_distance_chamfer() {
+    let result = chamfer_with(43.0, Slot::Dim(0.003), Slot::Dim(0.005));
+    let set = &chamfer(&result).sets[0];
+    assert_eq!(set.reference.as_ref().unwrap().picks, Picks::Unread);
+    assert_two_distances(set, 3.0, 5.0);
+}
+
+#[test]
 fn two_distance_chamfer_keeps_slot_order_when_values_exchange() {
     let result = chamfer_with(43.0, Slot::Dim(0.005), Slot::Dim(0.003));
-    match chamfer(&result).sets[0].size.as_ref().unwrap() {
-        ChamferSize::Distances { first, second } => {
-            assert!(near(mm(first.as_ref()), 5.0));
-            assert!(near(mm(second.as_ref()), 3.0));
-        }
-        other => panic!("expected two distances, found {other:?}"),
-    }
+    assert_two_distances(&chamfer(&result).sets[0], 5.0, 3.0);
 }
 
 #[test]
@@ -784,15 +777,16 @@ fn a_designation_that_is_not_printable_ascii_leaves_the_thread_unread() {
     assert!(codes(&result).contains(&"feature.thread-unread".to_owned()));
 }
 
-/// A thin wall of `kind` and `thickness` (metres).
-fn thinwall_with(kind: f64, thickness: Slot) -> DecodeResult {
+/// A thin wall of `kind` and `thickness` (metres) with the open-face proxy
+/// `faces`.
+fn thinwall_with(kind: f64, thickness: Slot, faces: Dress) -> DecodeResult {
     decode(dressup_document(
         THINWALL,
         None,
         &[
             (68, Dress::Value(Slot::Double(kind))),
             (96, Dress::Value(thickness)),
-            (124, Dress::Proxy),
+            (124, faces),
         ],
     ))
 }
@@ -806,7 +800,7 @@ fn shell(result: &DecodeResult) -> &ShellFeature {
 
 #[test]
 fn thin_wall_of_two_millimetres_hollows_inward() {
-    let result = thinwall_with(4.0, Slot::Dim(0.002));
+    let result = thinwall_with(4.0, Slot::Dim(0.002), Dress::Proxy);
     let shell = shell(&result);
     match shell.thickness.as_ref().unwrap() {
         Thickness::OneSide {
@@ -821,7 +815,103 @@ fn thin_wall_of_two_millimetres_hollows_inward() {
 
 #[test]
 fn thin_wall_of_another_type_stays_unresolved() {
-    let result = thinwall_with(5.0, Slot::Dim(0.002));
+    let result = thinwall_with(5.0, Slot::Dim(0.002), Dress::Proxy);
+    assert!(unresolved(&result, OperationFamily::Shell));
+    assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
+}
+
+/// The surfaces of the open faces, each of a pick with a native name.
+fn open_surfaces(shell: &ShellFeature) -> Vec<Option<&InlineSurface>> {
+    let Picks::Named(members) = &shell.removed.picks else {
+        panic!("expected named faces, found {:?}", shell.removed.picks);
+    };
+    members
+        .as_slice()
+        .iter()
+        .map(|pick| {
+            assert!(matches!(pick.target, PickTarget::Native { within: None }));
+            assert!(pick.native.is_some());
+            pick.witness.as_ref().and_then(|w| w.surface.as_ref())
+        })
+        .collect()
+}
+
+fn one_open_face() -> Vec<u8> {
+    topology_proxy(1, 0, 1, &face_record(14, [0.0, 0.0, 0.02], 1.0))
+}
+
+fn two_open_faces() -> Vec<u8> {
+    let plane = face_record(14, [0.0, 0.0, 0.02], 1.0);
+    let cylinder = face_record(23, [0.01, 0.0, 0.0], 0.005);
+    topology_proxy(10, 0, 2, &[plane, cylinder].concat())
+}
+
+fn a_plane_and_an_unread_face() -> Vec<u8> {
+    let plane = face_record(14, [0.0, 0.0, 0.02], 1.0);
+    let unread = face_record(9, [0.01, 0.0, 0.0], 0.005);
+    topology_proxy(10, 0, 2, &[plane, unread].concat())
+}
+
+fn one_record_of_two() -> Vec<u8> {
+    topology_proxy(10, 0, 2, &face_record(14, [0.0, 0.0, 0.02], 1.0))
+}
+
+#[test]
+fn thin_wall_states_its_open_face_with_the_stored_plane() {
+    let result = thinwall_with(4.0, Slot::Dim(0.002), Dress::Proxied(one_open_face));
+    let surfaces = open_surfaces(shell(&result));
+    let [Some(InlineSurface::Plane(plane))] = surfaces.as_slice() else {
+        panic!("expected one plane, found {surfaces:?}");
+    };
+    assert!(near(plane.origin().get().z, 20.0));
+    assert!(!codes(&result).contains(&"feature.selection-unread".to_owned()));
+}
+
+#[test]
+fn thin_wall_states_each_of_several_open_faces() {
+    let result = thinwall_with(4.0, Slot::Dim(0.002), Dress::Proxied(two_open_faces));
+    let surfaces = open_surfaces(shell(&result));
+    let [Some(InlineSurface::Plane(_)), Some(InlineSurface::Cylinder(cylinder))] =
+        surfaces.as_slice()
+    else {
+        panic!("expected a plane and a cylinder, found {surfaces:?}");
+    };
+    assert!(near(cylinder.origin().get().x, 10.0));
+    assert!(near(cylinder.radius().get(), 5.0));
+    assert!(!codes(&result).contains(&"feature.selection-unread".to_owned()));
+}
+
+#[test]
+fn thin_wall_keeps_the_faces_that_read_beside_an_unread_record() {
+    let result = thinwall_with(4.0, Slot::Dim(0.002), Dress::Proxied(one_record_of_two));
+    assert_eq!(open_surfaces(shell(&result)).len(), 1);
+    assert!(result
+        .ir()
+        .design
+        .features
+        .iter()
+        .any(|feature| feature.unstated.is_some()));
+    assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
+}
+
+#[test]
+fn thin_wall_names_an_open_face_whose_record_does_not_read() {
+    let result = thinwall_with(
+        4.0,
+        Slot::Dim(0.002),
+        Dress::Proxied(a_plane_and_an_unread_face),
+    );
+    let surfaces = open_surfaces(shell(&result));
+    assert!(matches!(
+        surfaces.as_slice(),
+        [Some(InlineSurface::Plane(_)), None]
+    ));
+    assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
+}
+
+#[test]
+fn thin_wall_without_a_proxy_stays_unresolved() {
+    let result = thinwall_with(4.0, Slot::Dim(0.002), Dress::Value(Slot::Empty));
     assert!(unresolved(&result, OperationFamily::Shell));
     assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
@@ -947,19 +1037,55 @@ fn unlisted_hole_extent_stays_unresolved() {
 }
 
 #[test]
-fn side_three_hole_assumes_direction_against_the_profile_normal() {
-    let result = hole_with(props(0, 0.004), 14.0, 3.0, &[[0.0, 0.0]], &[]);
-    let direction = hole(&result).direction.as_ref().unwrap().resolved.unwrap();
-    assert!(near(Vector3::from(direction).z, -1.0));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .unwrap()
-        .is_ok());
-    assert!(codes(&result)
-        .iter()
-        .any(|code| code == "feature.hole-side-assumed"));
-    assert!(!codes(&result)
-        .iter()
-        .any(|code| code == "feature.dressup-unread"));
+fn side_three_hole_states_both_sides_of_the_profile_plane() {
+    for kind in [13.0, 14.0, 16.0] {
+        let stored = HoleProps {
+            depth: 0.005,
+            ..props(0, 0.004)
+        };
+        let result = hole_with(stored, kind, 3.0, &[[0.0, 0.0]], &[]);
+        let direction = hole(&result).direction.as_ref().unwrap().resolved.unwrap();
+        assert!(near(Vector3::from(direction).z, -1.0));
+        match &hole(&result).extent {
+            Some(Limit::Amount(Dimension::Literal(depth))) if kind == 13.0 => {
+                assert!(near(depth.get(), 5.0));
+            }
+            Some(Limit::Next) if kind == 14.0 => {}
+            Some(Limit::ThroughAll) if kind == 16.0 => {}
+            other => panic!("unexpected extent of kind {kind}: {other:?}"),
+        }
+        assert_eq!(hole_side(&result), Some("both"));
+        assert_eq!(
+            result.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
+        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+            .unwrap()
+            .is_ok());
+        let codes = codes(&result);
+        let charged = |code: &str| codes.iter().filter(|found| *found == code).count();
+        assert_eq!(charged("feature.hole-side-assumed"), 1);
+        assert_eq!(charged("feature.dressup-unread"), 0);
+    }
+}
+
+#[test]
+fn one_sided_hole_states_no_side_option() {
+    for side in [1.0, 2.0] {
+        let result = hole_with(props(0, 0.004), 16.0, side, &[[0.0, 0.0]], &[]);
+        assert_eq!(hole_side(&result), None);
+        assert_eq!(result.ir().design.features[0].unstated, None);
+        assert!(!codes(&result).contains(&"feature.hole-side-assumed".to_owned()));
+    }
+}
+
+/// The text of the native hole side option.
+fn hole_side(result: &DecodeResult) -> Option<&str> {
+    match hole(result).native_options.get("solidedge:hole-side") {
+        Some(NativeOption::Text(Dimension::Literal(text))) => Some(text.as_str()),
+        None => None,
+        other => panic!("expected side text, found {other:?}"),
+    }
 }
 
 #[test]
@@ -1001,4 +1127,336 @@ fn a_chamfer_of_four_edges_states_four_picks() {
             .iter()
             .all(|finding| finding.severity < cadmpeg_ir::report::Severity::Error));
     }
+}
+
+#[test]
+fn round_of_a_spline_edge_states_the_edge() {
+    let result = decode(dressup_document(
+        ROUND,
+        None,
+        &[
+            (
+                72,
+                Dress::Spline {
+                    poles: &[[0.0, 0.0, 0.0], [0.01, 0.01, 0.0], [0.02, 0.0, 0.0]],
+                    knots: &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                },
+            ),
+            (104, Dress::Value(Slot::Double(1.0))),
+            (136, Dress::Value(Slot::Dim(0.002))),
+        ],
+    ));
+    let FilletSet::Edges { edges, .. } = &fillet(&result).sets[0] else {
+        panic!("expected an edge set");
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("expected a named selection");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("expected one pick");
+    };
+    let [start, end] = pick.witness.as_ref().unwrap().endpoints.unwrap();
+    assert!(near(start.get().x, 0.0) && near(end.get().x, 20.0));
+    let found = codes(&result);
+    assert!(!found.contains(&"feature.selection-unread".to_owned()));
+    assert!(!found.contains(&"feature.round-radius-assumed".to_owned()));
+}
+
+#[test]
+fn round_with_a_double_object_in_a_radius_slot_states_the_radius_and_the_assumption() {
+    let result = round_with(&[Slot::Dim(0.002), Slot::Double(0.003)], &[1.0, 1.0]);
+    let fillet = fillet(&result);
+    assert!(near(radius(&fillet.sets[0]), 2.0));
+    assert!(near(radius(&fillet.sets[1]), 3.0));
+    let found = codes(&result);
+    let assumed = found
+        .iter()
+        .filter(|code| *code == "feature.round-radius-assumed");
+    assert_eq!(assumed.count(), 1);
+}
+
+#[test]
+fn round_with_a_double_object_that_is_no_length_stays_unresolved() {
+    for value in [0.0, -0.002, f64::NAN] {
+        let result = round_with(&[Slot::Double(value)], &[1.0]);
+        assert!(unresolved(&result, OperationFamily::Fillet));
+        let found = codes(&result);
+        assert!(found.contains(&"feature.dressup-unread".to_owned()));
+        assert!(!found.contains(&"feature.round-radius-assumed".to_owned()));
+    }
+}
+
+fn push_utf16_counted(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+    for unit in text.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+}
+
+fn threaded_hole_doc(
+    threaded: u32,
+    kind_code: u32,
+    prop_diam_m: f64,
+    bore_diam_m: f64,
+    triple: [f64; 3],
+    (designation, prefix, standard): (&str, &str, &str),
+) -> DecodeResult {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_2d_body, profile_body, slot_object,
+        Object, ProfileFrame, EXTENT_CLASSES, EXTENT_SET,
+    };
+    let mut classes = EXTENT_CLASSES.to_vec();
+    let prop_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JMHolePropData");
+    let hole2d_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JHole2d");
+
+    let mut body = part_body_with_profile("JMHoleFunction", 68, EXTENT_SET + 1);
+    let end = body.len() - 68 - 4;
+    body.resize(end + 268, 0);
+    body[end + 96..end + 100].copy_from_slice(&400_u32.to_le_bytes());
+    body[end + 208..end + 212].copy_from_slice(&401_u32.to_le_bytes());
+    body[end + 236..end + 240].copy_from_slice(&402_u32.to_le_bytes());
+
+    let mut prop = vec![0_u8; 100 - 8];
+    prop[0..4].copy_from_slice(&0_u32.to_le_bytes());
+    prop[12 - 8..20 - 8].copy_from_slice(&prop_diam_m.to_le_bytes());
+    prop[80 - 8..84 - 8].copy_from_slice(&threaded.to_le_bytes());
+    prop[92 - 8..100 - 8].copy_from_slice(&10.0_f64.to_le_bytes());
+    let name = b"JMHoleDataToHole2dUpdateFunc\0";
+    prop.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+    prop.extend_from_slice(name);
+    prop.extend_from_slice(&1_u32.to_le_bytes());
+    prop.extend_from_slice(&0x10_u32.to_le_bytes());
+    prop.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    prop.extend_from_slice(&400_u32.to_le_bytes());
+    prop.extend_from_slice(&[0_u8; 16]);
+    prop.extend_from_slice(&kind_code.to_le_bytes());
+    for value in triple {
+        prop.extend_from_slice(&value.to_le_bytes());
+    }
+    push_utf16_counted(&mut prop, designation);
+    for word in [1_u32, 2, 1] {
+        prop.extend_from_slice(&word.to_le_bytes());
+    }
+    prop.extend_from_slice(&[0_u8; 24]);
+    prop.extend_from_slice(&1_u32.to_le_bytes());
+    prop.extend_from_slice(&[0_u8; 28]);
+    push_utf16_counted(&mut prop, prefix);
+    for word in [0_u32, 3, 2] {
+        prop.extend_from_slice(&word.to_le_bytes());
+    }
+    prop.extend_from_slice(&[0_u8; 12]);
+    push_utf16_counted(&mut prop, standard);
+
+    let mut hole2d = vec![0_u8; 48 - 8];
+    hole2d[40 - 8..48 - 8].copy_from_slice(&bore_diam_m.to_le_bytes());
+    let frame = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let mut p2d = profile_2d_body(&[200]);
+    p2d.extend(crate::test_support::second_member_table(&[200], 1));
+    let extra = vec![
+        Object {
+            id: EXTENT_SET + 1,
+            form: 6,
+            flags: 0,
+            body: profile_body(&frame, EXTENT_SET + 2, 1),
+        },
+        Object {
+            id: EXTENT_SET + 2,
+            form: 7,
+            flags: 0,
+            body: p2d,
+        },
+        Object {
+            id: 200,
+            form: hole2d_form,
+            flags: 0,
+            body: hole2d,
+        },
+        Object {
+            id: 400,
+            form: prop_form,
+            flags: 0,
+            body: prop,
+        },
+        slot_object(401, Slot::Double(16.0)).unwrap(),
+        slot_object(402, Slot::Double(1.0)).unwrap(),
+    ];
+    decode(feature_with_groups(body, extra, &classes))
+}
+
+#[test]
+fn threaded_hole_flag_states_bore_diameter_and_inline_thread() {
+    #[allow(clippy::approx_constant)]
+    let metric_triple = [4.0, 3.242, 3.141];
+    let metric = threaded_hole_doc(
+        1,
+        0,
+        0.004,
+        0.003_242,
+        metric_triple,
+        ("M4", "M", "DIN Metric"),
+    );
+    let h = hole(&metric);
+    assert!(near(mm(bore(h).diameter.as_ref()), 3.242));
+    let thread = h.thread.as_ref().expect("metric thread");
+    assert!(near(mm(thread.major_diameter.as_ref()), 4.0));
+    assert!(near(mm(thread.minor_diameter.as_ref()), 3.242));
+    let std = thread.standard.as_ref().expect("standard");
+    assert_eq!(std.standard.as_str(), "DIN Metric");
+    assert_eq!(
+        std.size.as_ref().map(|d| match d {
+            Dimension::Literal(s) => s.as_str(),
+            _ => "",
+        }),
+        Some("M4")
+    );
+
+    let inch = threaded_hole_doc(
+        1,
+        0,
+        0.009_921_875,
+        0.009_921_2,
+        [0.4375, 0.3834, 0.3762],
+        ("7/16-20 UNF", "UNF", "ANSI Inch"),
+    );
+    let h_in = hole(&inch);
+    assert!(near(mm(bore(h_in).diameter.as_ref()), 9.9212));
+    let thread_in = h_in.thread.as_ref().expect("inch thread");
+    assert!(near(mm(thread_in.major_diameter.as_ref()), 11.1125));
+    assert!(near(mm(thread_in.minor_diameter.as_ref()), 9.73836));
+    assert!(matches!(
+        &thread_in.length,
+        Some(ThreadLength::Blind(len)) if near(mm(Some(len)), 254.0)
+    ));
+    assert_eq!(
+        thread_in.standard.as_ref().map(|s| s.standard.as_str()),
+        Some("ANSI Inch")
+    );
+
+    let stale = threaded_hole_doc(
+        0,
+        0,
+        0.0036,
+        0.0036,
+        [0.25, 0.169, 0.159],
+        ("M.25", "M", "DIN Metric"),
+    );
+    assert_eq!(hole(&stale).thread, None);
+    assert!(near(mm(bore(hole(&stale)).diameter.as_ref()), 3.6));
+
+    let external = threaded_hole_doc(
+        1,
+        1,
+        0.004,
+        0.003_242,
+        metric_triple,
+        ("M4", "M", "DIN Metric"),
+    );
+    assert_eq!(hole(&external).thread, None);
+    assert!(codes(&external).contains(&"feature.thread-unread".to_owned()));
+}
+
+#[test]
+fn counterbore_depth_and_hole_depth_accept_double_value_objects() {
+    let mut stored = props(2, 0.006);
+    stored.head_diameter = 0.018;
+    stored.head_depth = 0.001;
+    stored.depth = 0.002;
+    let extra = [
+        (124, Dress::Value(Slot::Double(0.016))),
+        (264, Dress::Value(Slot::Double(0.020))),
+    ];
+    let result = hole_with(stored, 13.0, 1.0, &[[0.0, 0.0]], &extra);
+    let h = hole(&result);
+    assert!(matches!(
+        &bore(h).head,
+        Some(HoleHead::Counterbore { diameter, depth })
+            if near(mm(diameter.as_ref()), 18.0) && near(mm(depth.as_ref()), 16.0)
+    ));
+    assert!(matches!(
+        &h.extent,
+        Some(Limit::Amount(Dimension::Literal(depth))) if near(depth.get(), 20.0)
+    ));
+    assert!(!codes(&result).contains(&"feature.dressup-unread".to_owned()));
+}
+
+#[test]
+fn disagreeing_hole_2d_bores_reject_hole_instead_of_falling_back() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_2d_body, profile_body, slot_object,
+        Object, ProfileFrame, EXTENT_CLASSES, EXTENT_SET,
+    };
+    let mut classes = EXTENT_CLASSES.to_vec();
+    let prop_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JMHolePropData");
+    let hole2d_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JHole2d");
+
+    let mut body = part_body_with_profile("JMHoleFunction", 68, EXTENT_SET + 1);
+    let end = body.len() - 68 - 4;
+    body.resize(end + 268, 0);
+    body[end + 96..end + 100].copy_from_slice(&400_u32.to_le_bytes());
+
+    let mut prop = vec![0_u8; 100 - 8];
+    prop[0..4].copy_from_slice(&0_u32.to_le_bytes());
+    prop[12 - 8..20 - 8].copy_from_slice(&0.005_f64.to_le_bytes());
+
+    let hole2d = |x: f64, bore_diam_m: f64| {
+        let mut h = vec![0_u8; 48 - 8];
+        h[16 - 8..24 - 8].copy_from_slice(&x.to_le_bytes());
+        h[40 - 8..48 - 8].copy_from_slice(&bore_diam_m.to_le_bytes());
+        h
+    };
+    let frame = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let mut p2d = profile_2d_body(&[200, 201]);
+    p2d.extend(crate::test_support::second_member_table(&[200, 201], 1));
+    let extra = vec![
+        Object {
+            id: EXTENT_SET + 1,
+            form: 6,
+            flags: 0,
+            body: profile_body(&frame, EXTENT_SET + 2, 1),
+        },
+        Object {
+            id: EXTENT_SET + 2,
+            form: 7,
+            flags: 0,
+            body: p2d,
+        },
+        Object {
+            id: 200,
+            form: hole2d_form,
+            flags: 0,
+            body: hole2d(0.0, 0.006),
+        },
+        Object {
+            id: 201,
+            form: hole2d_form,
+            flags: 0,
+            body: hole2d(0.01, 0.008),
+        },
+        Object {
+            id: 400,
+            form: prop_form,
+            flags: 0,
+            body: prop,
+        },
+        slot_object(401, Slot::Double(16.0)).unwrap(),
+        slot_object(402, Slot::Double(1.0)).unwrap(),
+    ];
+    let result = decode(feature_with_groups(body, extra, &classes));
+    assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
+    assert!(matches!(
+        result.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
 }

@@ -17,12 +17,14 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::HistoricalFaceId;
 
-use super::edge_selection::{generated_family, matched_qualified, source_names, values};
+use super::edge_selection::source_names;
+use super::naming_attribute::{owner, NamingAttribute};
 use super::node::Node;
 use super::operation::operands::{FaceRead, InputFace};
 use super::operation::{Operation, Operations};
 use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
-use crate::pmdc::{state_content_header, u32_list_with_context, Cursor, PmDcReference};
+use crate::pmdc::{state_content_header, u32_list, PmDcReference};
+use crate::reader::Cursor;
 
 /// Type of a face naming selector record.
 pub(super) const SELECTOR_TYPE: [u8; 16] = [
@@ -39,7 +41,7 @@ const DIRECT_GENERATOR_LIMIT: usize = 4;
 pub(super) const BODY_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d47);
 
 /// Type of the context record that a selector names.
-const CONTEXT_TYPE: [u8; 16] = [
+pub(super) const CONTEXT_TYPE: [u8; 16] = [
     0x42, 0x20, 0xe9, 0xcc, 0xd1, 0x11, 0xc5, 0x71, 0, 8, 0xa7, 0xba, 0x32, 0xa3, 0xdc, 9,
 ];
 
@@ -201,8 +203,8 @@ pub(crate) fn parse_with_states(
     {
         return Ok(None);
     }
-    let generators = u32_list_with_context(ctx, &mut cursor, 8, "face selector generators")?;
-    let secondary = u32_list_with_context(ctx, &mut cursor, 8, "face selector secondary names")?;
+    let generators = u32_list(&mut cursor, 8, "face selector generators")?;
+    let secondary = u32_list(&mut cursor, 8, "face selector secondary names")?;
     if generators.values().is_empty()
         || generators.values().contains(&0)
         || secondary.values().contains(&0)
@@ -230,12 +232,7 @@ pub(crate) fn parse_with_states(
     }
     let item = cursor.reference("face selector item")?;
     cursor.finish("face selector")?;
-    let mut names = ctx.alloc_filled(
-        generators.values().len(),
-        0,
-        "retain Inventor face selector generators",
-    )?;
-    names.copy_from_slice(generators.values());
+    let names = generators.retained_values(ctx, "retain Inventor face selector generators")?;
     Ok(Some(FaceSelector {
         source: header.source_index,
         state,
@@ -250,82 +247,63 @@ pub(crate) fn parse_with_states(
 }
 
 /// Parses a direct face selector, or `None` for another selector form. The
-/// direct form has the field order of the direct edge selector and ends with a
-/// face-item reference, a context reference, and the key.
+/// direct form has the fields of the direct edge selector, and its item is a
+/// face item.
 pub(super) fn parse_direct(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
     version: u8,
 ) -> Result<Option<FaceSelector>, CodecError> {
-    let mut cursor = Cursor::new(payload);
-    let header = state_content_header(&mut cursor, version)?;
-    if cursor.i32("direct face selector state")? != -1
-        || cursor.u8("direct face selector enabled")? != 1
-        || cursor.u8("direct face selector form")? != 5
-    {
-        return Ok(None);
-    }
-    let body = cursor.reference("direct face selector body")?;
-    let body_source = cursor.u32("direct face selector topology")?;
-    if (super::edge_selection::selector_has_qualifier(version)
-        && cursor.u32("direct face selector qualifier")? != 0)
-        || cursor.u32("direct face selector naming form")? != body_source
-    {
-        return Ok(None);
-    }
-    let generators = u32_list_with_context(ctx, &mut cursor, 8, "direct face selector generators")?;
-    let secondary = u32_list_with_context(ctx, &mut cursor, 8, "direct face selector secondary")?;
-    let mut distinct = HashSet::new();
-    if !(1..=DIRECT_GENERATOR_LIMIT).contains(&generators.values().len())
-        || generators.values().contains(&0)
-        || secondary.values().contains(&0)
-        || !generators
-            .values()
-            .iter()
-            .chain(secondary.values())
-            .all(|value| distinct.insert(*value))
-        || cursor.u8("direct face selector suffix form")? != 0
-    {
-        return Ok(None);
-    }
-    let item = cursor.reference("direct face selector item")?;
-    let context = cursor.reference("direct face selector context")?;
-    let key = cursor.u32("direct face selector key")?;
-    cursor.finish("direct face selector")?;
-    let mut names = ctx.alloc_filled(
-        generators.values().len(),
-        0,
-        "retain Inventor face selector generators",
+    let stored = super::edge_selection::historical::parse_direct(
+        ctx,
+        payload,
+        version,
+        DIRECT_GENERATOR_LIMIT,
     )?;
-    names.copy_from_slice(generators.values());
-    Ok(Some(FaceSelector {
-        source: header.source_index,
+    Ok(stored.map(|stored| FaceSelector {
+        source: stored.source,
         state: -1,
-        generators: names,
-        key,
-        body_source,
-        body,
-        item,
-        context,
+        generators: stored.generators,
+        key: stored.key,
+        body_source: stored.body_source,
+        body: stored.body,
+        item: stored.item,
+        context: stored.context,
         direct: true,
     }))
 }
 
-/// Whether the selector names a surface body, a face item, and a context
-/// through qualified references to records of those types, and its
-/// `topology` word equals the `source_index` of the body record.
-pub(super) fn links(
-    selector: &FaceSelector,
+/// Whether the `body`, `item`, and `context` of a selector are qualified
+/// references to a surface body, a record of `item_type`, and a context record,
+/// and its `topology` word equals the `source_index` of the body record.
+pub(super) fn selector_links(
+    [body, item, context]: [PmDcReference; 3],
+    body_source: u32,
+    item_type: [u8; 16],
     type_at: impl Fn(u32) -> Option<[u8; 16]>,
     body_source_at: impl Fn(u32) -> Option<u32>,
 ) -> bool {
     let target = |reference: PmDcReference, expected| {
         reference.qualified() && reference.record_ordinal().and_then(&type_at) == Some(expected)
     };
-    target(selector.body, BODY_TYPE)
-        && selector.body.record_ordinal().and_then(&body_source_at) == Some(selector.body_source)
-        && target(selector.item, super::FACE_ITEM_TYPE)
-        && target(selector.context, CONTEXT_TYPE)
+    target(body, BODY_TYPE)
+        && body.record_ordinal().and_then(&body_source_at) == Some(body_source)
+        && target(item, item_type)
+        && target(context, CONTEXT_TYPE)
+}
+
+pub(super) fn links(
+    selector: &FaceSelector,
+    type_at: impl Fn(u32) -> Option<[u8; 16]>,
+    body_source_at: impl Fn(u32) -> Option<u32>,
+) -> bool {
+    selector_links(
+        [selector.body, selector.item, selector.context],
+        selector.body_source,
+        super::FACE_ITEM_TYPE,
+        type_at,
+        body_source_at,
+    )
 }
 
 /// Whether the record is a surface of kind `kind`, directly or as a history
@@ -423,7 +401,10 @@ const SURFACE_KINDS: [&str; 5] = ["plane", "cone", "sphere", "torus", "spline"];
 /// The surface fields and the sense of a face revision, for the comparison of
 /// the owners of one selector pair. `None` when the face stores no surface
 /// record or no sense.
-fn surface_signature(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<String> {
+fn surface_signature<'a>(
+    face: &'a Record,
+    by_index: &HashMap<i64, Option<&'a Record>>,
+) -> Option<(&'a str, Vec<&'a Token>)> {
     let surface = surface_record(face, by_index)?;
     if !SURFACE_KINDS.iter().any(|kind| is_surface(surface, kind)) {
         return None;
@@ -435,9 +416,8 @@ fn surface_signature(face: &Record, by_index: &HashMap<i64, Option<&Record>>) ->
         .chunks()
         .skip(3)
         .chain(std::iter::once(sense))
-        .map(|token| format!("{token:?}"))
         .collect::<Vec<_>>();
-    (fields.len() > 3).then(|| format!("{}:{}", surface.head(), fields.join(",")))
+    (fields.len() > 3).then(|| (surface.head(), fields))
 }
 
 fn is_face(record: &Record) -> bool {
@@ -473,29 +453,15 @@ pub(super) fn selected(
             .iter()
             .filter_map(|record| Some((i64::try_from(record.index).ok()?, record))),
     );
-    let mut matches: HashMap<(u32, u32), HashMap<i64, (usize, bool)>> = HashMap::new();
+    let matches =
+        super::edge_selection::MatchedOwners::of(records, schema, FACE_QUALIFIER, |_| true);
     let mut generated = HashMap::<i64, HashMap<&str, HashSet<u32>>>::new();
     let mut tagged = HashMap::<i64, HashSet<u32>>::new();
     for record in records {
-        if let Some((source, key, owner, qualifier)) = matched_qualified(record, schema) {
-            matches
-                .entry((source, key))
-                .or_default()
-                .entry(owner)
-                .and_modify(|(count, assumed)| {
-                    *count += 1;
-                    *assumed |= qualifier != FACE_QUALIFIER;
-                })
-                .or_insert((1, qualifier != FACE_QUALIFIER));
-        }
-        let fields = values(record);
-        if let Some((owner, sources)) = feature_tag_sources(record, &fields, schema) {
+        if let Some((owner, sources)) = feature_tag_sources(record, schema) {
             tagged.entry(owner).or_default().extend(sources);
         }
-        if let (Some((owner, sources)), Some(family)) = (
-            source_names(record, &fields, schema),
-            generated_family(record, &fields),
-        ) {
+        if let Some((owner, family, sources)) = source_names(record, schema) {
             if !face_name_family(family) {
                 continue;
             }
@@ -510,16 +476,16 @@ pub(super) fn selected(
     let by_source = unique_index(selectors.iter().map(|selector| (selector.source, selector)));
     let mut faces = Vec::new();
     for selector in by_source.values().flatten() {
-        let Some(owners) = matches.get(&(selector.source, selector.key)) else {
+        let Some(owners) = matches.get(selector.source, selector.key) else {
             continue;
         };
         let mut ids = Vec::new();
         let mut repeated_attribute = false;
         let mut qualifier_assumed = false;
-        for (owner, (attributes, assumed)) in owners {
+        for (owner, matched) in owners {
             ids.push(*owner);
-            repeated_attribute |= *attributes > 1;
-            qualifier_assumed |= *assumed;
+            repeated_attribute |= matched.attributes > 1;
+            qualifier_assumed |= matched.qualifier_assumed;
         }
         ids.sort_unstable();
         let mut revisions = Vec::new();
@@ -624,35 +590,19 @@ fn face_name_family(family: &str) -> bool {
 
 /// The owner and the feature source indexes of an `NMx_Brep_Feature_tag` or
 /// `NMx_tweak_reblend_tag` attribute in a class-chain naming carrier.
-/// After the five common fields the attribute stores the schema, a
-/// positive pair count, and that many `(feature_source_index, name_value)`
-/// pairs of integers.
-fn feature_tag_sources(record: &Record, fields: &[&Token], schema: u32) -> Option<(i64, Vec<u32>)> {
+fn feature_tag_sources(record: &Record, schema: u32) -> Option<(i64, Vec<u32>)> {
     if !super::edge_selection::class_chain_matched_schema(schema) {
         return None;
     }
-    let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), Token::Long(stored_schema), Token::Long(count), values @ ..] =
-        fields
-    else {
-        return None;
-    };
+    let naming = NamingAttribute::of_record(record)?;
     if !matches!(
-        super::edge_selection::legacy_family(record)?,
+        naming.family,
         "NMx_Brep_Feature_tag" | "NMx_tweak_reblend_tag"
-    ) || *stored_schema != i64::from(schema)
+    ) || naming.schema != i64::from(schema)
     {
         return None;
     }
-    let count = usize::try_from(*count).ok().filter(|count| *count > 0)?;
-    let pairs = values.get(..count.checked_mul(2)?)?;
-    pairs
-        .chunks_exact(2)
-        .map(|pair| match pair {
-            [Token::Long(source), Token::Long(_)] => u32::try_from(*source).ok(),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()
-        .map(|sources| (*owner, sources))
+    Some((owner(record)?, naming.sources()?))
 }
 
 pub(in crate::feature) fn face_id(
@@ -734,8 +684,12 @@ pub(crate) fn selection_sources<'a>(
 enum Kind {
     /// Move Face; the face collection is the native selection.
     MoveFace,
+    /// Extrusion; the end face is a native face item.
+    Extrusion,
     /// Shell; the removed faces are the native selection.
     Shell,
+    /// Face Draft; the drafted faces are the native selection.
+    Draft,
     /// Thread annotation; the single threaded face is the native selection.
     Thread,
     /// Thicken without the face-offset form; the selection list is the native selection.
@@ -751,6 +705,7 @@ impl Kind {
         match operation {
             Operation::MoveFaces { .. } => Some(Self::MoveFace),
             Operation::Shell { .. } => Some(Self::Shell),
+            Operation::Draft { .. } => Some(Self::Draft),
             Operation::Thread { .. } => Some(Self::Thread),
             Operation::Thicken { .. } => Some(Self::Thicken),
             Operation::OffsetFaces { .. } => Some(Self::ThickenOffset),
@@ -846,6 +801,52 @@ pub(crate) fn project(
         ) else {
             continue;
         };
+        if let Operation::Extrude { extent, .. } = operation {
+            let sides = match extent.as_mut() {
+                super::operation::Extent::One(side) | super::operation::Extent::Symmetric(side) => {
+                    vec![side]
+                }
+                super::operation::Extent::Two { first, second } => vec![first, second],
+            };
+            for side in sides {
+                let super::operation::Termination::ToFace {
+                    native,
+                    source: super::operation::FaceSelection::Item,
+                } = &side.termination
+                else {
+                    continue;
+                };
+                let Some(Some(item)) = properties.get(native.as_str()) else {
+                    continue;
+                };
+                let PmDcFeaturePropertyKind::FaceItem { index_references } = &item.kind else {
+                    continue;
+                };
+                let [selector] = index_references.values() else {
+                    continue;
+                };
+                let token = source.identity.segment_token.as_str();
+                let Some(face) = inventory
+                    .edge_inputs
+                    .faces
+                    .get(&(token.to_owned(), *selector))
+                    .filter(|face| extrusion_face_admitted(face, item.identity.record_ordinal))
+                else {
+                    continue;
+                };
+                ctx.charge_entities(2, "project Inventor extrusion target face")?;
+                side.termination =
+                    super::operation::Termination::JoinedFace(FaceRead::Historical {
+                        faces: vec![InputFace {
+                            id: face_id(token, *selector)?,
+                            selector: *selector,
+                            sample: face.sample.clone(),
+                        }],
+                        unresolved: Vec::new(),
+                        native: native.clone(),
+                    });
+            }
+        }
         let Some(kind) = Kind::of(operation) else {
             continue;
         };
@@ -925,15 +926,24 @@ pub(crate) fn project(
     Ok(())
 }
 
+fn extrusion_face_admitted(face: &SelectedFace, item: u32) -> bool {
+    face.item == item
+        && face.form == SelectorForm::Naming
+        && face.sample.is_some()
+        && state_admitted(Kind::Extrusion, face, 0)
+}
+
 /// Whether the selector state of a joined face admits the feature kind. A
 /// state-0 selector joins every kind. A state-2 selector joins schema-42 Move
 /// Face or either Thicken form through one owner with a feature tag for the
-/// selecting source and one matching attribute. A state-2 selector joins Shell
+/// selecting source and one matching attribute. A state-2 selector joins Shell or an extrusion
 /// through one owner, which `assumption_losses` names.
 fn state_admitted(kind: Kind, face: &SelectedFace, own_source: u32) -> bool {
     match face.state {
         0 => true,
-        NAMING_STATE_MODIFIED if kind == Kind::Shell => face.owners.len() == 1,
+        NAMING_STATE_MODIFIED if matches!(kind, Kind::Shell | Kind::Extrusion) => {
+            face.owners.len() == 1
+        }
         NAMING_STATE_MODIFIED => {
             (matches!(kind, Kind::Thicken | Kind::ThickenOffset)
                 || (kind == Kind::MoveFace && face.schema == 42))
@@ -959,11 +969,25 @@ pub(crate) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::
             _ => false,
         })
         .count();
-    if count == 0 {
-        Vec::new()
-    } else {
-        vec![crate::loss::InventorLossCode::FeatureMoveFaceSelectionNative.note(format!("Retained {count} Move Face feature(s) with face operands that do not join exactly one stored face revision."))]
+    let mut notes = Vec::new();
+    if count > 0 {
+        notes.push(crate::loss::InventorLossCode::FeatureMoveFaceSelectionNative.note(format!("Retained {count} Move Face feature(s) with face operands that do not join exactly one stored face revision.")));
     }
+    for operation in operations.values() {
+        for end in super::extrusion::terminations(operation) {
+            if matches!(
+                end,
+                super::operation::Termination::ToFace {
+                    source: super::operation::FaceSelection::Item,
+                    ..
+                }
+            ) {
+                notes.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
+                    "Extrusion target retains its face item as a native face selection; the stored selector does not identify the body face."));
+            }
+        }
+    }
+    notes
 }
 
 /// Notes counting the face-selecting features whose selected faces rest on a
@@ -1012,8 +1036,10 @@ pub(crate) fn assumption_losses(
     let modified = joined
         .iter()
         .filter(|(operation, faces)| {
-            matches!(operation, Operation::Shell { .. })
-                && faces.iter().any(|face| modified_ids.contains(&face.id))
+            matches!(
+                operation,
+                Operation::Shell { .. } | Operation::Extrude { .. }
+            ) && faces.iter().any(|face| modified_ids.contains(&face.id))
         })
         .count();
     let thread_count = |flag: &dyn Fn(Surface, Option<f64>) -> bool| {
@@ -1043,7 +1069,7 @@ pub(crate) fn assumption_losses(
         notes.push(crate::loss::InventorLossCode::FeatureFaceJoinRepeatedAttribute.note(format!("{repeated} face-selecting feature(s) select a face through a matching attribute that repeats on its owner; the selection assumes that the copies state one selection.")));
     }
     if modified > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureShellFaceStateAssumed.note(format!("{modified} Shell feature(s) select a face through a selector with state 2; the selection assumes that the state does not change the matched face.")));
+        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinStateAssumed.note(format!("{modified} face-selecting feature(s) select a face through a selector with state 2; the selection assumes that the state does not change the matched face.")));
     }
     if unshared > 0 {
         notes.push(crate::loss::InventorLossCode::FeatureFaceJoinUnsharedFamily.note(format!("{unshared} face-selecting feature(s) select a face with a generated-name family that shares no feature with the selector; the selection assumes that another family of the face identifies it.")));

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Procedural projection and offset writer contracts.
 
-use crate::{StepCodec, StepSchema, StepWriteOptions};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use crate::test_support::exchange::decode_source;
+use crate::{StepSchema, StepWriteOptions};
 use cadmpeg_ir::eval::{
     admission::EvaluationAdmission, model_curve_parameter_near_point_in_index,
     model_curve_point_by_id,
@@ -22,7 +22,6 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Point, Shell};
 use cadmpeg_ir::units::FinitePoint3;
-use std::io::Cursor;
 
 fn document(kind: u8, offset: bool, singular: bool) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -105,6 +104,7 @@ fn document(kind: u8, offset: bool, singular: bool) -> cadmpeg_ir::CadIr {
                 false,
                 source.clone(),
                 ProjectionTail::EarlyClose { flag: false },
+                None,
             )
             .unwrap(),
         )
@@ -179,9 +179,7 @@ fn projection_offset_writer_round_trips() {
             &StepWriteOptions::default(),
         )
         .unwrap();
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode_source(bytes);
         let result = decoded.ir();
         assert_eq!(
             result.geometry.edges.len(),
@@ -260,8 +258,6 @@ fn projection_writer_refuses_axis_singularity() {
         &StepWriteOptions::default(),
     )
     .unwrap();
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(bytes);
     assert!(decoded.ir().geometry.edges.is_empty());
 }

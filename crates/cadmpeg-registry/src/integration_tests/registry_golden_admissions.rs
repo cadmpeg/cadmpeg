@@ -96,22 +96,37 @@ fn validate_snapshot(
     snapshot: &Path,
     registry: &RegistryRows,
 ) -> Result<usize, AdmissionViolation> {
-    let occurrences = collect_layer_sets(value, snapshot)?;
-    check_matching_view_identities(value, snapshot, "")?;
+    let (occurrences, objects) = collect_layer_sets(value, snapshot)?;
+    for (pointer, object) in &objects {
+        check_matching_view_identities(object, snapshot, pointer)?;
+    }
     for occurrence in &occurrences {
         check_layer_set(registry, occurrence)?;
     }
-    check_kernel_loss_counts(value, snapshot, "")?;
+    for (pointer, object) in &objects {
+        check_kernel_loss_counts(object, snapshot, pointer)?;
+    }
     Ok(occurrences.len())
 }
 
-fn collect_layer_sets(
-    value: &serde_json::Value,
+/// The objects of a snapshot, each with its pointer.
+type Objects<'a> = Vec<(String, &'a serde_json::Map<String, serde_json::Value>)>;
+
+fn collect_layer_sets<'a>(
+    value: &'a serde_json::Value,
     snapshot: &Path,
-) -> Result<Vec<LayerOccurrence>, AdmissionViolation> {
+) -> Result<(Vec<LayerOccurrence>, Objects<'a>), AdmissionViolation> {
     let mut occurrences = Vec::new();
+    let mut objects = Vec::new();
     let mut match_count = 0usize;
-    collect_layer_sets_at(value, snapshot, "", &mut occurrences, &mut match_count)?;
+    collect_layer_sets_at(
+        value,
+        snapshot,
+        "",
+        &mut occurrences,
+        &mut objects,
+        &mut match_count,
+    )?;
 
     let typed_layer_count = occurrences
         .iter()
@@ -126,18 +141,20 @@ fn collect_layer_sets(
             ),
         ));
     }
-    Ok(occurrences)
+    Ok((occurrences, objects))
 }
 
-fn collect_layer_sets_at(
-    value: &serde_json::Value,
+fn collect_layer_sets_at<'a>(
+    value: &'a serde_json::Value,
     snapshot: &Path,
     pointer: &str,
     occurrences: &mut Vec<LayerOccurrence>,
+    objects: &mut Objects<'a>,
     match_count: &mut usize,
 ) -> Result<(), AdmissionViolation> {
     match value {
         serde_json::Value::Object(object) => {
+            objects.push((pointer.to_owned(), object));
             if object.get("kind").and_then(serde_json::Value::as_str) == Some("classified")
                 && pointer.rsplit('/').next() == Some("identity")
                 && !object.contains_key("dialects")
@@ -184,6 +201,7 @@ fn collect_layer_sets_at(
                     snapshot,
                     &pointer_child(pointer, key),
                     occurrences,
+                    objects,
                     match_count,
                 )?;
             }
@@ -195,6 +213,7 @@ fn collect_layer_sets_at(
                     snapshot,
                     &format!("{pointer}/{index}"),
                     occurrences,
+                    objects,
                     match_count,
                 )?;
             }
@@ -208,108 +227,96 @@ fn collect_layer_sets_at(
 }
 
 fn check_matching_view_identities(
-    value: &serde_json::Value,
+    object: &serde_json::Map<String, serde_json::Value>,
     snapshot: &Path,
     pointer: &str,
 ) -> Result<(), AdmissionViolation> {
-    if let serde_json::Value::Object(object) = value {
-        let is_decode_report = (pointer.is_empty() || pointer.ends_with("/report"))
-            && object.contains_key("transfer")
-            && object.contains_key("losses")
-            && object.contains_key("notes");
-        let is_container_summary = (pointer.is_empty() || pointer.ends_with("/inspect"))
-            && object.contains_key("container_kind")
-            && object.contains_key("entries")
-            && object.contains_key("notes");
-        let is_source_meta = pointer.ends_with("/ir/source");
-        let identity_owner = if is_decode_report {
-            Some("decode report")
-        } else if is_container_summary {
-            Some("container summary")
-        } else if is_source_meta {
-            Some("source metadata")
-        } else {
-            None
-        };
-        if let Some(owner) = identity_owner {
-            let identity_pointer = pointer_child(pointer, "identity");
-            let identity = object.get("identity").ok_or_else(|| {
-                AdmissionViolation::new(
-                    snapshot,
-                    &identity_pointer,
-                    format!("successful {owner} is missing its typed identity"),
-                )
-            })?;
-            json::from_value::<FormatIdentity<DialectLayers>>(identity.clone()).map_err(
-                |error| {
-                    AdmissionViolation::new(
-                        snapshot,
-                        &identity_pointer,
-                        format!("invalid typed {owner} identity: {error}"),
-                    )
-                },
-            )?;
-        }
-
-        if let (Some(ir), Some(report)) = (object.get("ir"), object.get("report")) {
-            let source_identity = ir
-                .get("source")
-                .and_then(|source| source.get("identity"))
-                .and_then(|identity| identity.get("dialects"));
-            let report_identity = report
-                .get("identity")
-                .and_then(|identity| identity.get("dialects"));
-            check_identity_pair(
-                source_identity,
-                report_identity,
+    let is_decode_report = (pointer.is_empty() || pointer.ends_with("/report"))
+        && object.contains_key("transfer")
+        && object.contains_key("losses")
+        && object.contains_key("notes");
+    let is_container_summary = (pointer.is_empty() || pointer.ends_with("/inspect"))
+        && object.contains_key("container_kind")
+        && object.contains_key("entries")
+        && object.contains_key("notes");
+    let is_source_meta = pointer.ends_with("/ir/source");
+    let identity_owner = if is_decode_report {
+        Some("decode report")
+    } else if is_container_summary {
+        Some("container summary")
+    } else if is_source_meta {
+        Some("source metadata")
+    } else {
+        None
+    };
+    if let Some(owner) = identity_owner {
+        let identity_pointer = pointer_child(pointer, "identity");
+        let identity = object.get("identity").ok_or_else(|| {
+            AdmissionViolation::new(
                 snapshot,
-                &pointer_child(
-                    &pointer_child(
-                        &pointer_child(&pointer_child(pointer, "ir"), "source"),
-                        "identity",
-                    ),
-                    "dialects",
-                ),
-                &pointer_child(
-                    &pointer_child(&pointer_child(pointer, "report"), "identity"),
-                    "dialects",
-                ),
-            )?;
-        }
-
-        if let (Some(decode), Some(inspect)) = (object.get("decode"), object.get("inspect")) {
-            let report_identity = decode
-                .get("report")
-                .and_then(|report| report.get("identity"))
-                .and_then(|identity| identity.get("dialects"));
-            let inspect_identity = inspect
-                .get("identity")
-                .and_then(|identity| identity.get("dialects"));
-            check_identity_pair(
-                report_identity,
-                inspect_identity,
+                &identity_pointer,
+                format!("successful {owner} is missing its typed identity"),
+            )
+        })?;
+        json::from_value::<FormatIdentity<DialectLayers>>(identity.clone()).map_err(|error| {
+            AdmissionViolation::new(
                 snapshot,
-                &pointer_child(
-                    &pointer_child(
-                        &pointer_child(&pointer_child(pointer, "decode"), "report"),
-                        "identity",
-                    ),
-                    "dialects",
-                ),
-                &pointer_child(
-                    &pointer_child(&pointer_child(pointer, "inspect"), "identity"),
-                    "dialects",
-                ),
-            )?;
-        }
+                &identity_pointer,
+                format!("invalid typed {owner} identity: {error}"),
+            )
+        })?;
+    }
 
-        for (key, child) in object {
-            check_matching_view_identities(child, snapshot, &pointer_child(pointer, key))?;
-        }
-    } else if let serde_json::Value::Array(array) = value {
-        for (index, child) in array.iter().enumerate() {
-            check_matching_view_identities(child, snapshot, &format!("{pointer}/{index}"))?;
-        }
+    if let (Some(ir), Some(report)) = (object.get("ir"), object.get("report")) {
+        let source_identity = ir
+            .get("source")
+            .and_then(|source| source.get("identity"))
+            .and_then(|identity| identity.get("dialects"));
+        let report_identity = report
+            .get("identity")
+            .and_then(|identity| identity.get("dialects"));
+        check_identity_pair(
+            source_identity,
+            report_identity,
+            snapshot,
+            &pointer_child(
+                &pointer_child(
+                    &pointer_child(&pointer_child(pointer, "ir"), "source"),
+                    "identity",
+                ),
+                "dialects",
+            ),
+            &pointer_child(
+                &pointer_child(&pointer_child(pointer, "report"), "identity"),
+                "dialects",
+            ),
+        )?;
+    }
+
+    if let (Some(decode), Some(inspect)) = (object.get("decode"), object.get("inspect")) {
+        let report_identity = decode
+            .get("report")
+            .and_then(|report| report.get("identity"))
+            .and_then(|identity| identity.get("dialects"));
+        let inspect_identity = inspect
+            .get("identity")
+            .and_then(|identity| identity.get("dialects"));
+        check_identity_pair(
+            report_identity,
+            inspect_identity,
+            snapshot,
+            &pointer_child(
+                &pointer_child(
+                    &pointer_child(&pointer_child(pointer, "decode"), "report"),
+                    "identity",
+                ),
+                "dialects",
+            ),
+            &pointer_child(
+                &pointer_child(&pointer_child(pointer, "inspect"), "identity"),
+                "dialects",
+            ),
+        )?;
     }
     Ok(())
 }
@@ -492,13 +499,12 @@ fn classify_parasolid_layer(
             ),
         )
     })?;
-    let classified = cadmpeg_parasolid::classify_layer(
+    Ok(cadmpeg_parasolid::classify_layer(
         schema,
-        Carrier::new(carrier.clone()),
+        &Carrier::new(carrier.clone()),
         LayerInstance::Sole,
         verified,
-    );
-    Ok(classified.into_matched())
+    ))
 }
 
 fn native_admission_compatible(read: ReadDisposition, admission: &Admission) -> bool {
@@ -566,111 +572,93 @@ fn check_parasolid_capabilities(registry: &RegistryRows) -> Result<(), Admission
 }
 
 fn check_kernel_loss_counts(
-    value: &serde_json::Value,
+    object: &serde_json::Map<String, serde_json::Value>,
     snapshot: &Path,
     pointer: &str,
 ) -> Result<(), AdmissionViolation> {
-    match value {
-        serde_json::Value::Object(object) => {
-            let identity = object
-                .get("identity")
-                .and_then(serde_json::Value::as_object);
-            let is_view = object.contains_key("losses")
-                || pointer.is_empty()
-                || pointer.ends_with("/report")
-                || pointer.ends_with("/inspect");
-            if is_view {
-                if let Some(dialects) = identity.and_then(|identity| identity.get("dialects")) {
-                    let layers: DialectLayers =
-                        json::from_value(dialects.clone()).map_err(|error| {
-                            AdmissionViolation::new(
-                                snapshot,
-                                pointer_child(&pointer_child(pointer, "identity"), "dialects"),
-                                format!("invalid dialect layer set: {error}"),
-                            )
-                        })?;
-                    let host = layers.primary().format();
-                    let expected = layers
-                        .iter()
-                        .skip(1)
-                        .filter(|layer| matches!(layer.format(), "parasolid" | "acis"))
-                        .filter(|layer| {
-                            matches!(
-                                layer.admission(),
-                                Admission::Unverified { .. } | Admission::Residual
-                            )
-                        })
-                        .count();
-                    let losses = match object.get("losses") {
-                        Some(serde_json::Value::Array(losses)) => losses.as_slice(),
-                        Some(_) => {
-                            return Err(AdmissionViolation::new(
-                                snapshot,
-                                pointer_child(pointer, "losses"),
-                                "view losses must be an array",
-                            ));
-                        }
-                        None => &[],
-                    };
-                    let mut observed = 0usize;
-                    for (index, loss) in losses.iter().enumerate() {
-                        let loss_pointer =
-                            pointer_child(&pointer_child(pointer, "losses"), &index.to_string());
-                        let loss: LossNote = json::from_value(loss.clone()).map_err(|error| {
-                            AdmissionViolation::new(
-                                snapshot,
-                                &loss_pointer,
-                                format!("invalid typed loss note: {error}"),
-                            )
-                        })?;
-                        if loss.code.local_code() != "source.kernel-dialect-unverified" {
-                            continue;
-                        }
-                        if loss.code.namespace() != host
-                            || loss.code.taxonomy() != LossTaxonomy::SourceDialectUnverified
-                        {
-                            return Err(AdmissionViolation::new(
-                                snapshot,
-                                loss_pointer,
-                                format!(
-                                    "kernel loss must use the {host} namespaced source_dialect_unverified code"
-                                ),
-                            ));
-                        }
-                        observed = observed.checked_add(1).ok_or_else(|| {
-                            AdmissionViolation::new(
-                                snapshot,
-                                pointer_child(pointer, "losses"),
-                                "kernel loss count overflow",
-                            )
-                        })?;
-                    }
-                    if observed != expected {
-                        return Err(AdmissionViolation::new(
+    let identity = object
+        .get("identity")
+        .and_then(serde_json::Value::as_object);
+    let is_view = object.contains_key("losses")
+        || pointer.is_empty()
+        || pointer.ends_with("/report")
+        || pointer.ends_with("/inspect");
+    if is_view {
+        if let Some(dialects) = identity.and_then(|identity| identity.get("dialects")) {
+            let layers: DialectLayers = json::from_value(dialects.clone()).map_err(|error| {
+                AdmissionViolation::new(
+                    snapshot,
+                    pointer_child(&pointer_child(pointer, "identity"), "dialects"),
+                    format!("invalid dialect layer set: {error}"),
+                )
+            })?;
+            let host = layers.primary().format();
+            let expected = layers
+                .iter()
+                .skip(1)
+                .filter(|layer| matches!(layer.format(), "parasolid" | "acis"))
+                .filter(|layer| {
+                    matches!(
+                        layer.admission(),
+                        Admission::Unverified { .. } | Admission::Residual
+                    )
+                })
+                .count();
+            let losses = match object.get("losses") {
+                Some(serde_json::Value::Array(losses)) => losses.as_slice(),
+                Some(_) => {
+                    return Err(AdmissionViolation::new(
+                        snapshot,
+                        pointer_child(pointer, "losses"),
+                        "view losses must be an array",
+                    ));
+                }
+                None => &[],
+            };
+            let mut observed = 0usize;
+            for (index, loss) in losses.iter().enumerate() {
+                let loss_pointer =
+                    pointer_child(&pointer_child(pointer, "losses"), &index.to_string());
+                let loss: LossNote = json::from_value(loss.clone()).map_err(|error| {
+                    AdmissionViolation::new(
+                        snapshot,
+                        &loss_pointer,
+                        format!("invalid typed loss note: {error}"),
+                    )
+                })?;
+                if loss.code.local_code() != "source.kernel-dialect-unverified" {
+                    continue;
+                }
+                if loss.code.namespace() != host
+                    || loss.code.taxonomy() != LossTaxonomy::SourceDialectUnverified
+                {
+                    return Err(AdmissionViolation::new(
                             snapshot,
-                            pointer_child(pointer, "losses"),
+                            loss_pointer,
                             format!(
-                                "{} has {expected} residual kernel layers but {observed} typed kernel losses",
-                                layers.primary().dialect()
+                                "kernel loss must use the {host} namespaced source_dialect_unverified code"
                             ),
                         ));
-                    }
                 }
+                observed = observed.checked_add(1).ok_or_else(|| {
+                    AdmissionViolation::new(
+                        snapshot,
+                        pointer_child(pointer, "losses"),
+                        "kernel loss count overflow",
+                    )
+                })?;
             }
-
-            for (key, child) in object {
-                check_kernel_loss_counts(child, snapshot, &pointer_child(pointer, key))?;
+            if observed != expected {
+                return Err(AdmissionViolation::new(
+                        snapshot,
+                        pointer_child(pointer, "losses"),
+                        format!(
+                            "{} has {expected} residual kernel layers but {observed} typed kernel losses",
+                            layers.primary().dialect()
+                        ),
+                    ));
             }
         }
-        serde_json::Value::Array(array) => {
-            for (index, child) in array.iter().enumerate() {
-                check_kernel_loss_counts(child, snapshot, &format!("{pointer}/{index}"))?;
-            }
-        }
-        serde_json::Value::Null
-        | serde_json::Value::Bool(_)
-        | serde_json::Value::Number(_)
-        | serde_json::Value::String(_) => {}
     }
     Ok(())
 }

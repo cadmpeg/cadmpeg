@@ -32,7 +32,7 @@ use super::skamp::{
     SectionPointSource, SectionSymmetryAxis,
 };
 use crate::decode::sketch_transfer::constraints::{
-    section_linear_distance_vectors, section_solver_relation_is_disabled,
+    disabled_relation_ids, section_linear_distance_vectors,
 };
 use crate::decode::sketch_transfer::loci::{
     active_complete_section_skamps, section_skamp_arc_midpoint_source,
@@ -432,6 +432,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
     let mut auxiliary_scalar_values = section_equation_scalar_seed_values(definition);
     propagate_section_equation_scalar_equality_values(definition, &mut auxiliary_scalar_values);
     let mut linear_dimension_candidates = Vec::new();
+    let disabled = disabled_relation_ids(definition);
     for relation in definition
         .relations
         .iter()
@@ -439,7 +440,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         .flat_map(|table| &table.rows)
     {
         let Some((first, second)) = (|| {
-            if section_solver_relation_is_disabled(definition, relation.relation_id) {
+            if disabled.contains(&relation.relation_id) {
                 return None;
             }
             if relation.relation_type != 0 {
@@ -917,6 +918,8 @@ pub(in crate::decode) fn resolved_section_points(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::blank_definition;
+    use crate::test_support::variable_row;
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::super::equations_scalar::resolved_section_scalar_values;
@@ -931,7 +934,6 @@ mod tests {
         FeatureCircleSegment, FeatureDefinition, FeatureDimension, FeatureDimensionTable,
         FeaturePointSegment, FeatureRelation, FeatureRelationTable, FeatureSectionPoint,
         FeatureSegment, FeatureSegmentKind, FeatureSegmentTable, FeatureSkamp, FeatureSkampItem,
-        FeatureVariableRow,
     };
 
     #[test]
@@ -973,13 +975,6 @@ mod tests {
 
     fn incomplete_segment_definition() -> FeatureDefinition {
         FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(crate::feature::definitions::test_support::with_points(
                 FeatureVariableTable {
                     rows_end: 0,
@@ -1031,11 +1026,6 @@ mod tests {
                 .collect(),
                 offset: 0,
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
             relations: Some(FeatureRelationTable {
                 rows_end: None,
                 declared_count: 1,
@@ -1088,8 +1078,7 @@ mod tests {
                 triples: None,
                 offset: 0,
             }),
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(1, None)
         }
     }
 
@@ -1303,24 +1292,6 @@ mod tests {
 
     #[test]
     fn point_on_line_retries_after_auxiliary_reference_coordinates_resolve() {
-        let row = |variable_type, key, value: Option<f64>| FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            value_body: Vec::new(),
-            guess: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
         let mut body = b"eqtn_arr\0\xf2\xf8\x04\xf7\x80\x9f\xfb\xe2\
             \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2"
             .to_vec();
@@ -1328,43 +1299,29 @@ mod tests {
         body.extend_from_slice(b"\x02\x1f\xf8\x04\x02\x03\x09\x0a\xf6\xe2");
         body.extend_from_slice(b"\x03\x1f\xf8\x04\x04\x05\x0b\x0c\xf6\xe2");
         let definition = FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(2),
-                owner_feature_id: None,
-            },
             body,
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(FeatureVariableTable {
                 rows_end: 0,
                 declared_count: 13,
                 entity_ref: None,
                 rows: vec![
-                    row(1, 30, None),
-                    row(2, 30, Some(5.0)),
-                    row(1, 10, None),
-                    row(2, 10, None),
-                    row(1, 11, None),
-                    row(2, 11, None),
-                    row(4, 2, None),
-                    row(5, 3, Some(0.0)),
-                    row(5, 4, Some(0.0)),
-                    row(6, 100, Some(0.0)),
-                    row(6, 101, Some(0.0)),
-                    row(6, 102, Some(10.0)),
-                    row(6, 103, Some(10.0)),
+                    variable_row(1, 30, None),
+                    variable_row(2, 30, Some(5.0)),
+                    variable_row(1, 10, None),
+                    variable_row(2, 10, None),
+                    variable_row(1, 11, None),
+                    variable_row(2, 11, None),
+                    variable_row(4, 2, None),
+                    variable_row(5, 3, Some(0.0)),
+                    variable_row(5, 4, Some(0.0)),
+                    variable_row(6, 100, Some(0.0)),
+                    variable_row(6, 101, Some(0.0)),
+                    variable_row(6, 102, Some(10.0)),
+                    variable_row(6, 103, Some(10.0)),
                 ],
                 offset: 0,
             }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(2, None)
         };
 
         assert_eq!(
@@ -1377,24 +1334,6 @@ mod tests {
 
     #[test]
     fn equal_length_retries_after_derived_auxiliary_reference_coordinates_resolve() {
-        let row = |variable_type, key, value: Option<f64>| FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            value_body: Vec::new(),
-            guess: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
         let mut body = b"eqtn_arr\0\xf2\xf8\x08\xf7\x80\x9f\xfb\xe2\
             \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2"
             .to_vec();
@@ -1416,51 +1355,37 @@ mod tests {
         equation(6, 0x1f, &[4, 5, 11, 14]);
         equation(7, 0x1f, &[6, 7, 17, 20]);
         let definition = FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(3),
-                owner_feature_id: None,
-            },
             body,
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(FeatureVariableTable {
                 rows_end: 0,
                 declared_count: 21,
                 entity_ref: None,
                 rows: vec![
-                    row(1, 30, None),
-                    row(2, 30, Some(4.0)),
-                    row(1, 31, Some(0.0)),
-                    row(2, 31, Some(0.0)),
-                    row(1, 10, None),
-                    row(2, 10, None),
-                    row(1, 11, None),
-                    row(2, 11, None),
-                    row(7, 5, Some(0.0)),
-                    row(1, 20, Some(0.0)),
-                    row(1, 21, Some(2.0)),
-                    row(6, 100, None),
-                    row(2, 20, Some(0.0)),
-                    row(2, 21, Some(2.0)),
-                    row(6, 101, None),
-                    row(1, 22, Some(0.0)),
-                    row(1, 23, Some(2.0)),
-                    row(6, 102, None),
-                    row(2, 22, Some(4.0)),
-                    row(2, 23, Some(6.0)),
-                    row(6, 103, None),
+                    variable_row(1, 30, None),
+                    variable_row(2, 30, Some(4.0)),
+                    variable_row(1, 31, Some(0.0)),
+                    variable_row(2, 31, Some(0.0)),
+                    variable_row(1, 10, None),
+                    variable_row(2, 10, None),
+                    variable_row(1, 11, None),
+                    variable_row(2, 11, None),
+                    variable_row(7, 5, Some(0.0)),
+                    variable_row(1, 20, Some(0.0)),
+                    variable_row(1, 21, Some(2.0)),
+                    variable_row(6, 100, None),
+                    variable_row(2, 20, Some(0.0)),
+                    variable_row(2, 21, Some(2.0)),
+                    variable_row(6, 101, None),
+                    variable_row(1, 22, Some(0.0)),
+                    variable_row(1, 23, Some(2.0)),
+                    variable_row(6, 102, None),
+                    variable_row(2, 22, Some(4.0)),
+                    variable_row(2, 23, Some(6.0)),
+                    variable_row(6, 103, None),
                 ],
                 offset: 0,
             }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(3, None)
         };
 
         assert_eq!(
@@ -1473,24 +1398,6 @@ mod tests {
 
     #[test]
     fn derived_auxiliary_values_retry_after_point_on_line_resolution() {
-        let row = |variable_type, key, value: Option<f64>| FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            value_body: Vec::new(),
-            guess: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
         let mut body = b"eqtn_arr\0\xf2\xf8\x07\xf7\x80\x9f\xfb\xe2\
             \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2"
             .to_vec();
@@ -1511,53 +1418,39 @@ mod tests {
         equation(5, 0x2a, &[0, 17, 21]);
         equation(6, 0x1f, &[19, 20, 21, 22]);
         let definition = FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(4),
-                owner_feature_id: None,
-            },
             body,
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(FeatureVariableTable {
                 rows_end: 0,
                 declared_count: 23,
                 entity_ref: None,
                 rows: vec![
-                    row(1, 30, None),
-                    row(2, 30, Some(4.0)),
-                    row(1, 10, None),
-                    row(2, 10, None),
-                    row(1, 11, None),
-                    row(2, 11, None),
-                    row(4, 0, None),
-                    row(5, 0, Some(0.0)),
-                    row(5, 1, Some(0.0)),
-                    row(1, 20, Some(0.0)),
-                    row(2, 20, Some(0.0)),
-                    row(1, 21, Some(2.0)),
-                    row(2, 21, Some(2.0)),
-                    row(6, 100, None),
-                    row(6, 101, Some(0.0)),
-                    row(6, 102, Some(2.0)),
-                    row(6, 103, Some(2.0)),
-                    row(1, 31, Some(5.0)),
-                    row(2, 31, Some(0.0)),
-                    row(1, 40, None),
-                    row(2, 40, Some(0.0)),
-                    row(6, 104, None),
-                    row(6, 105, Some(0.0)),
+                    variable_row(1, 30, None),
+                    variable_row(2, 30, Some(4.0)),
+                    variable_row(1, 10, None),
+                    variable_row(2, 10, None),
+                    variable_row(1, 11, None),
+                    variable_row(2, 11, None),
+                    variable_row(4, 0, None),
+                    variable_row(5, 0, Some(0.0)),
+                    variable_row(5, 1, Some(0.0)),
+                    variable_row(1, 20, Some(0.0)),
+                    variable_row(2, 20, Some(0.0)),
+                    variable_row(1, 21, Some(2.0)),
+                    variable_row(2, 21, Some(2.0)),
+                    variable_row(6, 100, None),
+                    variable_row(6, 101, Some(0.0)),
+                    variable_row(6, 102, Some(2.0)),
+                    variable_row(6, 103, Some(2.0)),
+                    variable_row(1, 31, Some(5.0)),
+                    variable_row(2, 31, Some(0.0)),
+                    variable_row(1, 40, None),
+                    variable_row(2, 40, Some(0.0)),
+                    variable_row(6, 104, None),
+                    variable_row(6, 105, Some(0.0)),
                 ],
                 offset: 0,
             }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(4, None)
         };
 
         assert_eq!(
@@ -1570,24 +1463,6 @@ mod tests {
 
     #[test]
     fn derived_auxiliary_values_cross_scalar_equalities() {
-        let row = |variable_type, key, value: Option<f64>| FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            value_body: Vec::new(),
-            guess: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
         let mut body = b"eqtn_arr\0\xf2\xf8\x04\xf7\x80\x9f\xfb\xe2\
             \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2"
             .to_vec();
@@ -1605,37 +1480,23 @@ mod tests {
         equation(2, 0x02, &[2, 3]);
         equation(3, 0x1f, &[5, 6, 3, 4]);
         let definition = FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(5),
-                owner_feature_id: None,
-            },
             body,
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(FeatureVariableTable {
                 rows_end: 0,
                 declared_count: 7,
                 entity_ref: None,
                 rows: vec![
-                    row(1, 10, Some(0.0)),
-                    row(1, 11, Some(4.0)),
-                    row(6, 100, None),
-                    row(6, 101, None),
-                    row(6, 102, Some(3.0)),
-                    row(1, 30, None),
-                    row(2, 30, None),
+                    variable_row(1, 10, Some(0.0)),
+                    variable_row(1, 11, Some(4.0)),
+                    variable_row(6, 100, None),
+                    variable_row(6, 101, None),
+                    variable_row(6, 102, Some(3.0)),
+                    variable_row(1, 30, None),
+                    variable_row(2, 30, None),
                 ],
                 offset: 0,
             }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(5, None)
         };
 
         assert_eq!(
@@ -1648,24 +1509,6 @@ mod tests {
 
     #[test]
     fn derived_axis_distance_feeds_equal_radius_polar_constraint() {
-        let row = |variable_type, key, value: Option<f64>| FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            value_body: Vec::new(),
-            guess: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
         let mut body = b"eqtn_arr\0\xf2\xf8\x04\xf7\x80\x9f\xfb\xe2\
             \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2"
             .to_vec();
@@ -1683,44 +1526,30 @@ mod tests {
         equation(2, 0x02, &[6, 8]);
         equation(3, 0x00, &[9, 10, 11, 12, 8, 13]);
         let definition = FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(6),
-                owner_feature_id: None,
-            },
             body,
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(FeatureVariableTable {
                 rows_end: 0,
                 declared_count: 14,
                 entity_ref: None,
                 rows: vec![
-                    row(1, 10, Some(0.0)),
-                    row(2, 10, Some(0.0)),
-                    row(1, 11, Some(4.0)),
-                    row(2, 11, Some(0.0)),
-                    row(4, 2, Some(0.0)),
-                    row(5, 0, Some(0.0)),
-                    row(0, 20, None),
-                    row(5, 1, Some(0.0)),
-                    row(0, 21, None),
-                    row(1, 30, Some(1.0)),
-                    row(2, 30, Some(1.0)),
-                    row(1, 40, None),
-                    row(2, 40, None),
-                    row(4, 3, Some(0.0)),
+                    variable_row(1, 10, Some(0.0)),
+                    variable_row(2, 10, Some(0.0)),
+                    variable_row(1, 11, Some(4.0)),
+                    variable_row(2, 11, Some(0.0)),
+                    variable_row(4, 2, Some(0.0)),
+                    variable_row(5, 0, Some(0.0)),
+                    variable_row(0, 20, None),
+                    variable_row(5, 1, Some(0.0)),
+                    variable_row(0, 21, None),
+                    variable_row(1, 30, Some(1.0)),
+                    variable_row(2, 30, Some(1.0)),
+                    variable_row(1, 40, None),
+                    variable_row(2, 40, None),
+                    variable_row(4, 3, Some(0.0)),
                 ],
                 offset: 0,
             }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(6, None)
         };
 
         assert_eq!(
@@ -1733,55 +1562,26 @@ mod tests {
 
     #[test]
     fn relation_dimension_radius_feeds_polar_constraint() {
-        let row = |variable_type, key, value: Option<f64>| FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            value_body: Vec::new(),
-            guess: value.map_or(
-                crate::feature::definitions::ScalarLane::Undefined,
-                crate::feature::definitions::ScalarLane::Value,
-            ),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
         let mut body = b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
             \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2"
             .to_vec();
         body.extend_from_slice(b"\x01\x00\xf8\x06\x01\x02\x03\x04\x00\x05\xf6\xe2");
         let definition = FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(8),
-                owner_feature_id: None,
-            },
             body,
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(FeatureVariableTable {
                 rows_end: 0,
                 declared_count: 6,
                 entity_ref: None,
                 rows: vec![
-                    row(3, 42, None),
-                    row(1, 30, Some(1.0)),
-                    row(2, 30, Some(1.0)),
-                    row(1, 40, None),
-                    row(2, 40, None),
-                    row(4, 3, Some(0.0)),
+                    variable_row(3, 42, None),
+                    variable_row(1, 30, Some(1.0)),
+                    variable_row(2, 30, Some(1.0)),
+                    variable_row(1, 40, None),
+                    variable_row(2, 40, None),
+                    variable_row(4, 3, Some(0.0)),
                 ],
                 offset: 0,
             }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
             dimensions: Some(FeatureDimensionTable {
                 declared_count: 1,
                 entity_ref: None,
@@ -1821,8 +1621,7 @@ mod tests {
                 triples: None,
                 offset: 0,
             }),
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(8, None)
         };
 
         assert_eq!(

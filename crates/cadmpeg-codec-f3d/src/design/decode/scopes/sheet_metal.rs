@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Exact sheet-metal base-flange, edge-flange and hem operation frames.
+//! Exact sheet-metal base-flange and edge-flange operation frames.
 
 pub(crate) mod corner_flange;
+pub(super) mod hem;
 
 use super::shared_frames::marked_record_reference;
-use crate::ids::native_stream;
 use crate::layout::base_flange_scope as base_flange;
 use crate::layout::edge_flange_class286_two_sided_per_edge_fixed_operation as edge_flange_286_per_edge;
 use crate::layout::edge_flange_class325_334_two_sided_per_edge_fixed_operation as edge_flange_325_per_edge;
@@ -13,26 +13,42 @@ use crate::layout::edge_flange_fixed_operation_section as edge_flange;
 use crate::layout::edge_flange_legacy_single_edge_fixed_operation as edge_flange_legacy;
 use crate::layout::edge_flange_multi_edge_fixed_operation as edge_flange_multi;
 use crate::layout::edge_flange_to_object_fixed_operation_section as flange_to_object;
-use crate::layout::hem_common_controls as hem_controls;
-use crate::layout::hem_gap_length_fixed_operation_section as hem_gap;
-use crate::layout::hem_rolled_fixed_operation_section as hem_rolled;
-use crate::layout::hem_teardrop_fixed_operation_section as hem_teardrop;
 use crate::layout::sheet_metal_scope_flange_side as flange_side_layout;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::sheet_metal::DesignBaseFlangeOperation;
 use crate::records::feature::sheet_metal::DesignBendPosition;
+use crate::records::feature::sheet_metal::DesignEdgeFlangeEdge;
 use crate::records::feature::sheet_metal::DesignEdgeFlangeHeightExtent;
 use crate::records::feature::sheet_metal::DesignEdgeFlangeOperation;
+use crate::records::feature::sheet_metal::DesignEdgeFlangeSelection;
+use crate::records::feature::sheet_metal::DesignEdgeFlangeShape;
 use crate::records::feature::sheet_metal::DesignEdgeFlangeWidthParameterSource;
 use crate::records::feature::sheet_metal::DesignEdgeWidthMode;
 use crate::records::feature::sheet_metal::DesignFlangeSide;
-use crate::records::feature::sheet_metal::DesignHemOperation;
-use crate::records::feature::sheet_metal::DesignHemParameterOwners;
 use crate::records::feature::sheet_metal::DesignSheetMetalHeightDatum;
-use crate::records::parameters::DesignParameter;
-use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
+
+/// The references of a scope that no role has taken. Its table lists the
+/// records in record-index order, so each role comes from the slot that names
+/// it, and every table entry has one role.
+struct Unclaimed(Vec<u32>);
+
+impl Unclaimed {
+    fn claim(&mut self, index: u32) -> Option<u32> {
+        let at = self.0.iter().position(|entry| *entry == index)?;
+        self.0.remove(at);
+        Some(index)
+    }
+
+    /// The record that the marked reference at `at` in `bytes` names.
+    fn marked(&mut self, bytes: &[u8], at: usize) -> Option<u32> {
+        self.claim(marked_record_reference(bytes, at)?)
+    }
+
+    /// The recipe-backed operand of `group`: the record three after it.
+    fn operand(&mut self, group: u32) -> Option<u32> {
+        self.claim(group.checked_add(3)?)
+    }
+}
 
 /// Material side stored in the two Boolean bytes of a `Face` or `BaseFlange`
 /// scope frame, or `None` when the frame stores no admitted pair.
@@ -121,7 +137,7 @@ pub(super) fn exact_edge_flange_operation(
     class_tag: &str,
     paired_class_tag: &str,
     references: &[u32],
-) -> Result<Option<DesignEdgeFlangeOperation>, CodecError> {
+) -> Option<DesignEdgeFlangeOperation> {
     // The legacy form is keyed by both class tags. The current form recovers
     // its optional header shift by agreement, so a frame that reads under more
     // than one candidate is refused as ambiguous.
@@ -197,25 +213,25 @@ pub(super) fn exact_edge_flange_operation(
     };
     for candidate in classed_candidates.into_iter().flatten() {
         if resolved.is_some() {
-            return Ok(None);
+            return None;
         }
         resolved = Some(candidate);
     }
     for header_shift in SHEET_METAL_HEADER_SHIFTS {
         for candidate in [
-            edge_flange_operation_at(bytes, start, paired_at, references, header_shift)?,
+            edge_flange_operation_at(bytes, start, paired_at, references, header_shift),
             edge_flange_to_object_operation_at(bytes, start, paired_at, references, header_shift),
         ]
         .into_iter()
         .flatten()
         {
             if resolved.is_some() {
-                return Ok(None);
+                return None;
             }
             resolved = Some(candidate);
         }
     }
-    Ok(resolved)
+    resolved
 }
 
 #[derive(Clone, Copy)]
@@ -437,38 +453,22 @@ fn legacy_edge_flange_operation_at(
     {
         return None;
     }
-    let mut unclaimed = references.to_vec();
-    let claim = |index: u32, pool: &mut Vec<u32>| -> Option<u32> {
-        let at = pool.iter().position(|entry| *entry == index)?;
-        pool.remove(at);
-        Some(index)
-    };
+    let mut unclaimed = Unclaimed(references.to_vec());
     let edge_wrapper_record_indices = layout
         .edge_columns
         .iter()
-        .map(|(offset, _)| {
-            claim(
-                marked_record_reference(bytes, start.checked_add(*offset)?)?,
-                &mut unclaimed,
-            )
-        })
+        .map(|(offset, _)| unclaimed.marked(bytes, start.checked_add(*offset)?))
         .collect::<Option<Vec<_>>>()?;
-    let settings_record_index = claim(
-        marked_record_reference(bytes, start.checked_add(layout.settings_offset)?)?,
-        &mut unclaimed,
-    )?;
+    let settings_record_index =
+        unclaimed.marked(bytes, start.checked_add(layout.settings_offset)?)?;
     let height_datum = DesignSheetMetalHeightDatum::from_code(View::u32_le_at(
         bytes,
         start.checked_add(layout.height_datum_offset)?,
     )?);
-    let angle_owner_record_index = claim(
-        marked_record_reference(bytes, start.checked_add(layout.angle_owner_offset)?)?,
-        &mut unclaimed,
-    )?;
-    let height_owner_record_index = claim(
-        marked_record_reference(bytes, start.checked_add(layout.height_owner_offset)?)?,
-        &mut unclaimed,
-    )?;
+    let angle_owner_record_index =
+        unclaimed.marked(bytes, start.checked_add(layout.angle_owner_offset)?)?;
+    let height_owner_record_index =
+        unclaimed.marked(bytes, start.checked_add(layout.height_owner_offset)?)?;
     let thickness_copy_offset = start.checked_add(layout.thickness_copy_offset)?;
     let thickness_copy =
         cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
@@ -500,24 +500,18 @@ fn legacy_edge_flange_operation_at(
         }
         *result_record_indices.get_mut(ordinal)? = Some(result_record_index);
     }
-    let aggregate_group_record_index = claim(
-        marked_record_reference(bytes, start.checked_add(layout.aggregate_group_offset)?)?,
-        &mut unclaimed,
-    )?;
+    let aggregate_group_record_index =
+        unclaimed.marked(bytes, start.checked_add(layout.aggregate_group_offset)?)?;
     let edge_group_record_indices = layout
         .edge_columns
         .iter()
-        .map(|(_, offset)| {
-            claim(
-                marked_record_reference(bytes, start.checked_add(*offset)?)?,
-                &mut unclaimed,
-            )
-        })
+        .map(|(_, offset)| unclaimed.marked(bytes, start.checked_add(*offset)?))
         .collect::<Option<Vec<_>>>()?;
     let edge_operand_record_indices = edge_group_record_indices
         .iter()
-        .map(|record_index| claim(record_index.checked_add(3)?, &mut unclaimed))
+        .map(|group| unclaimed.operand(*group))
         .collect::<Option<Vec<_>>>()?;
+    let Unclaimed(mut unclaimed) = unclaimed;
     let aggregate_operand_start = layout.width_owner_count() + layout.auxiliary_reference_count;
     let aggregate_operand_record_indices = unclaimed.split_off(aggregate_operand_start);
     let width_distance_owner_record_indices = unclaimed
@@ -533,7 +527,7 @@ fn legacy_edge_flange_operation_at(
         } else {
             Vec::new()
         };
-    let edges = crate::records::feature::sheet_metal::DesignEdgeFlangeEdge::from_columns(
+    let edges = DesignEdgeFlangeEdge::from_columns(
         edge_wrapper_record_indices,
         edge_group_record_indices,
         &edge_operand_record_indices,
@@ -553,8 +547,8 @@ fn legacy_edge_flange_operation_at(
             bytes,
             start.checked_add(layout.bend_position_offset)?,
         )?),
-        selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
-            crate::records::feature::sheet_metal::DesignEdgeFlangeShape::from_wire(
+        selection: DesignEdgeFlangeSelection::try_new(
+            DesignEdgeFlangeShape::from_wire(
                 edges,
                 Some(layout.width_mode),
                 width_distance_owner_record_indices,
@@ -569,6 +563,90 @@ fn legacy_edge_flange_operation_at(
     })
 }
 
+/// The slots of one edge that the fixed operation sections of the distance form
+/// and the to-object form store at the same places.
+struct SingleEdgeSlots {
+    bend_position: DesignBendPosition,
+    edge_wrapper: u32,
+    settings: u32,
+    height_datum: DesignSheetMetalHeightDatum,
+    angle_owner: u32,
+    height_owner: u32,
+    thickness_copy: cadmpeg_ir::scalar::PositiveReal,
+    thickness_copy_offset: usize,
+    result_count: u32,
+}
+
+impl SingleEdgeSlots {
+    /// Read the slots of the section at `common`, where it selects one edge.
+    fn read(bytes: &[u8], common: usize, unclaimed: &mut Unclaimed) -> Option<Self> {
+        let bend_position = DesignBendPosition::from_code(View::u32_le_at(bytes, common)?);
+        if View::u32_le_at(bytes, common.checked_add(edge_flange::EDGE_COUNT)?)? != 1 {
+            return None;
+        }
+        let thickness_copy_offset = common.checked_add(edge_flange::THICKNESS_COPY)?;
+        Some(Self {
+            bend_position,
+            edge_wrapper: unclaimed.marked(
+                bytes,
+                common.checked_add(edge_flange::EDGE_WRAPPER_REFERENCE)?,
+            )?,
+            settings: unclaimed
+                .marked(bytes, common.checked_add(edge_flange::SETTINGS_REFERENCE)?)?,
+            height_datum: DesignSheetMetalHeightDatum::from_code(View::u32_le_at(
+                bytes,
+                common.checked_add(edge_flange::HEIGHT_DATUM)?,
+            )?),
+            angle_owner: unclaimed.marked(
+                bytes,
+                common.checked_add(edge_flange::ANGLE_OWNER_REFERENCE)?,
+            )?,
+            height_owner: unclaimed.marked(
+                bytes,
+                common.checked_add(edge_flange::HEIGHT_OWNER_REFERENCE)?,
+            )?,
+            thickness_copy: cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(
+                bytes,
+                thickness_copy_offset,
+            )?)?,
+            thickness_copy_offset,
+            result_count: View::u32_le_at(bytes, thickness_copy_offset.checked_add(14)?)?,
+        })
+    }
+
+    /// The edge whose groups are `aggregate_group` and `edge_group`. Gives the
+    /// operands of both groups their roles.
+    fn edge(
+        &self,
+        aggregate_group: u32,
+        edge_group: u32,
+        unclaimed: &mut Unclaimed,
+    ) -> Option<DesignEdgeFlangeEdge> {
+        let aggregate_operand_record_index = unclaimed.operand(aggregate_group)?;
+        unclaimed.operand(edge_group)?;
+        Some(DesignEdgeFlangeEdge {
+            wrapper: self.edge_wrapper,
+            group_record_index: edge_group.try_into().ok()?,
+            aggregate_operand_record_index,
+        })
+    }
+
+    fn operation(self, selection: DesignEdgeFlangeSelection) -> Option<DesignEdgeFlangeOperation> {
+        Some(DesignEdgeFlangeOperation {
+            height_owner_record_index: self.height_owner,
+            angle_owner_record_index: self.angle_owner,
+            auxiliary_reference_record_indices: Vec::new(),
+            settings_record_index: self.settings,
+            thickness_copy: self.thickness_copy,
+            thickness_copy_offset: u64::try_from(self.thickness_copy_offset).ok()?,
+            resolved_bend_radius: None,
+            height_datum: self.height_datum,
+            bend_position: self.bend_position,
+            selection,
+        })
+    }
+}
+
 /// Read the `EdgeFlange` fixed operation section for one candidate header shift
 /// and refuse the candidate unless every slot agrees.
 fn edge_flange_operation_at(
@@ -577,118 +655,59 @@ fn edge_flange_operation_at(
     paired_at: usize,
     references: &[u32],
     header_shift: usize,
-) -> Result<Option<DesignEdgeFlangeOperation>, CodecError> {
-    let parsed = (|| {
-        // The ordered reference table is in record-index order, so no role has a
-        // fixed table position. Every role is instead named by a marked slot in the
-        // fixed operation section, and the operand of a group is the record three
-        // after it. The table entries no role claims are the width-distance
-        // parameter owners the edge-width mode adds.
-        //
-        // Only the single-edge form is accounted for. A frame selecting more edges
-        // names one edge group and one aggregate group in the same two slots, so
-        // neither the further groups nor the order of their operands against the
-        // aggregate operands is established, and such a frame is refused.
-        if !(8..=8 + MAX_EDGE_WIDTH_DISTANCE_OWNERS).contains(&references.len()) {
-            return None;
-        }
-        let common = start.checked_add(85)?.checked_add(header_shift)?;
-        let bend_position = DesignBendPosition::from_code(View::u32_le_at(bytes, common)?);
-        if View::u32_le_at(bytes, common.checked_add(edge_flange::EDGE_COUNT)?)? != 1 {
-            return None;
-        }
-        // Every reference the fixed section names is removed from this pool, so the
-        // entries that remain at the end are exactly the unclaimed ones.
-        // The three width modes share one fixed ten-slot allocation.
-        let mut unclaimed = Vec::new();
-        unclaimed.extend_from_slice(references);
-        let claim = |index: u32, pool: &mut Vec<u32>| -> Option<u32> {
-            let at = pool.iter().position(|entry| *entry == index)?;
-            pool.remove(at);
-            Some(index)
-        };
+) -> Option<DesignEdgeFlangeOperation> {
+    // The ordered reference table is in record-index order, so no role has a
+    // fixed table position. Every role is instead named by a marked slot in the
+    // fixed operation section, and the operand of a group is the record three
+    // after it. The table entries no role claims are the width-distance
+    // parameter owners the edge-width mode adds.
+    //
+    // Only the single-edge form is accounted for. A frame selecting more edges
+    // names one edge group and one aggregate group in the same two slots, so
+    // neither the further groups nor the order of their operands against the
+    // aggregate operands is established, and such a frame is refused.
+    if !(8..=8 + MAX_EDGE_WIDTH_DISTANCE_OWNERS).contains(&references.len()) {
+        return None;
+    }
+    let common = start.checked_add(85)?.checked_add(header_shift)?;
+    // Every reference the fixed section names is removed from this pool, so the
+    // entries that remain at the end are exactly the unclaimed ones.
+    let mut unclaimed = Unclaimed(references.to_vec());
+    let slots = SingleEdgeSlots::read(bytes, common, &mut unclaimed)?;
+    let result_count = usize::try_from(slots.result_count).ok()?;
+    // The aggregate-group and role-`0x08` group slots close the section after the
+    // result-record run, so they also confirm the recovered result count.
+    let aggregate_slot = slots
+        .thickness_copy_offset
+        .checked_add(22)?
+        .checked_add(result_count.checked_mul(15)?)?;
+    let aggregate_group = unclaimed.marked(bytes, aggregate_slot)?;
+    let edge_group = unclaimed.marked(bytes, aggregate_slot.checked_add(27)?)?;
+    let edge = slots.edge(aggregate_group, edge_group, &mut unclaimed)?;
 
-        let mut cursor = common.checked_add(edge_flange::EDGE_WRAPPER_REFERENCE)?;
-        let edge_wrapper_record_index =
-            claim(marked_record_reference(bytes, cursor)?, &mut unclaimed)?;
-        cursor = common.checked_add(edge_flange::SETTINGS_REFERENCE)?;
-        let settings_record_index = claim(marked_record_reference(bytes, cursor)?, &mut unclaimed)?;
-        cursor = common.checked_add(edge_flange::HEIGHT_DATUM)?;
-        let height_datum = DesignSheetMetalHeightDatum::from_code(View::u32_le_at(bytes, cursor)?);
-        cursor = common.checked_add(edge_flange::ANGLE_OWNER_REFERENCE)?;
-        let angle_owner_record_index =
-            claim(marked_record_reference(bytes, cursor)?, &mut unclaimed)?;
-        cursor = common.checked_add(edge_flange::HEIGHT_OWNER_REFERENCE)?;
-        let height_owner_record_index =
-            claim(marked_record_reference(bytes, cursor)?, &mut unclaimed)?;
-        let thickness_copy_offset = common.checked_add(edge_flange::THICKNESS_COPY)?;
-        let thickness_copy =
-            cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
-        let result_count = usize::try_from(View::u32_le_at(
-            bytes,
-            thickness_copy_offset.checked_add(14)?,
-        )?)
-        .ok()?;
-        // The aggregate-group and role-`0x08` group slots close the section after the
-        // result-record run, so they also confirm the recovered result count.
-        let aggregate_slot = thickness_copy_offset
-            .checked_add(22)?
-            .checked_add(result_count.checked_mul(15)?)?;
-        let aggregate_group_record_index = claim(
-            marked_record_reference(bytes, aggregate_slot)?,
-            &mut unclaimed,
-        )?;
-        let first_edge_group = marked_record_reference(bytes, aggregate_slot.checked_add(27)?)?;
+    let Unclaimed(width_distance_owner_record_indices) = unclaimed;
+    let width_count = width_distance_owner_record_indices.len();
+    if width_count > MAX_EDGE_WIDTH_DISTANCE_OWNERS {
+        return None;
+    }
 
-        // A group's recipe-backed operand is the record three after the group.
-        let aggregate_operand_record_index =
-            claim(aggregate_group_record_index.checked_add(3)?, &mut unclaimed)?;
-        let edge_group_record_index = claim(first_edge_group, &mut unclaimed)?;
-        claim(first_edge_group.checked_add(3)?, &mut unclaimed)?;
-
-        if unclaimed.len() > MAX_EDGE_WIDTH_DISTANCE_OWNERS {
-            return None;
-        }
-        let width_count = unclaimed.len();
-        let width_distance_owner_record_indices = unclaimed;
-
-        let expected_length = 493usize
-            .checked_add(result_count.checked_mul(15)?)?
-            .checked_add(width_count.checked_mul(11)?)?
-            .checked_add(header_shift)?;
-        if paired_at.checked_sub(start)? != expected_length {
-            return None;
-        }
-        Some(Ok(DesignEdgeFlangeOperation {
-            height_owner_record_index,
-            angle_owner_record_index,
-            auxiliary_reference_record_indices: Vec::new(),
-            settings_record_index,
-            thickness_copy,
-            thickness_copy_offset: u64::try_from(thickness_copy_offset).ok()?,
-            resolved_bend_radius: None,
-            height_datum,
-            bend_position,
-            selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
-                crate::records::feature::sheet_metal::DesignEdgeFlangeShape::from_wire(
-                    vec![crate::records::feature::sheet_metal::DesignEdgeFlangeEdge {
-                        wrapper: edge_wrapper_record_index,
-                        group_record_index: edge_group_record_index.try_into().ok()?,
-                        aggregate_operand_record_index,
-                    }],
-                    None,
-                    width_distance_owner_record_indices,
-                    Vec::new(),
-                    DesignEdgeFlangeWidthParameterSource::EdgeWidth,
-                    DesignEdgeFlangeHeightExtent::Distance,
-                )
-                .ok()?,
-                aggregate_group_record_index,
-            )
-            .ok()?,
-        }))
-    })();
-    parsed.transpose()
+    let expected_length = 493usize
+        .checked_add(result_count.checked_mul(15)?)?
+        .checked_add(width_count.checked_mul(11)?)?
+        .checked_add(header_shift)?;
+    if paired_at.checked_sub(start)? != expected_length {
+        return None;
+    }
+    let shape = DesignEdgeFlangeShape::from_wire(
+        vec![edge],
+        None,
+        width_distance_owner_record_indices,
+        Vec::new(),
+        DesignEdgeFlangeWidthParameterSource::EdgeWidth,
+        DesignEdgeFlangeHeightExtent::Distance,
+    )
+    .ok()?;
+    slots.operation(DesignEdgeFlangeSelection::try_new(shape, aggregate_group).ok()?)
 }
 
 /// Read the single-edge `EdgeFlange` form whose height is measured from a
@@ -709,46 +728,18 @@ fn edge_flange_to_object_operation_at(
         return None;
     }
     let common = start.checked_add(85)?.checked_add(header_shift)?;
-    let bend_position = DesignBendPosition::from_code(View::u32_le_at(bytes, common)?);
-    if View::u32_le_at(bytes, common.checked_add(edge_flange::EDGE_COUNT)?)? != 1 {
-        return None;
-    }
-    let mut unclaimed = references.to_vec();
-    let claim = |index: u32, pool: &mut Vec<u32>| -> Option<u32> {
-        let at = pool.iter().position(|entry| *entry == index)?;
-        pool.remove(at);
-        Some(index)
-    };
-    let mut cursor = common.checked_add(edge_flange::EDGE_WRAPPER_REFERENCE)?;
-    let edge_wrapper_record_index = claim(marked_record_reference(bytes, cursor)?, &mut unclaimed)?;
-    cursor = common.checked_add(edge_flange::SETTINGS_REFERENCE)?;
-    let settings_record_index = claim(marked_record_reference(bytes, cursor)?, &mut unclaimed)?;
-    cursor = common.checked_add(edge_flange::HEIGHT_DATUM)?;
-    let height_datum = DesignSheetMetalHeightDatum::from_code(View::u32_le_at(bytes, cursor)?);
-    cursor = common.checked_add(edge_flange::ANGLE_OWNER_REFERENCE)?;
-    let angle_owner_record_index = claim(marked_record_reference(bytes, cursor)?, &mut unclaimed)?;
-    cursor = common.checked_add(edge_flange::HEIGHT_OWNER_REFERENCE)?;
-    let height_owner_record_index = claim(marked_record_reference(bytes, cursor)?, &mut unclaimed)?;
-    let thickness_copy_offset = common.checked_add(edge_flange::THICKNESS_COPY)?;
-    let thickness_copy =
-        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
-    let result_count = View::u32_le_at(bytes, thickness_copy_offset.checked_add(14)?)?;
-    if result_count != 1
-        || bytes
-            .get(thickness_copy_offset.checked_add(18)?..thickness_copy_offset.checked_add(22)?)?
-            != [0; 4]
-    {
+    let mut unclaimed = Unclaimed(references.to_vec());
+    let slots = SingleEdgeSlots::read(bytes, common, &mut unclaimed)?;
+    let results = slots.thickness_copy_offset.checked_add(18)?;
+    if slots.result_count != 1 || bytes.get(results..results.checked_add(4)?)? != [0; 4] {
         return None;
     }
     if bytes.get(common.checked_add(89)?..common.checked_add(94)?)? != [0; 5] {
         return None;
     }
-    let target_group_record_index = claim(
-        marked_record_reference(
-            bytes,
-            common.checked_add(flange_to_object::TARGET_GROUP_REFERENCE)?,
-        )?,
-        &mut unclaimed,
+    let target_group_record_index = unclaimed.marked(
+        bytes,
+        common.checked_add(flange_to_object::TARGET_GROUP_REFERENCE)?,
     )?;
     if View::u32_le_at(
         bytes,
@@ -793,419 +784,31 @@ fn edge_flange_to_object_operation_at(
     {
         return None;
     }
-    let aggregate_group_record_index = claim(
-        marked_record_reference(
-            bytes,
-            common.checked_add(flange_to_object::AGGREGATE_GROUP_REFERENCE)?,
-        )?,
-        &mut unclaimed,
+    let aggregate_group = unclaimed.marked(
+        bytes,
+        common.checked_add(flange_to_object::AGGREGATE_GROUP_REFERENCE)?,
     )?;
-    let edge_group_record_index = claim(
-        marked_record_reference(
-            bytes,
-            common.checked_add(flange_to_object::EDGE_GROUP_REFERENCE)?,
-        )?,
-        &mut unclaimed,
+    let edge_group = unclaimed.marked(
+        bytes,
+        common.checked_add(flange_to_object::EDGE_GROUP_REFERENCE)?,
     )?;
-    let target_operand_record_index =
-        claim(target_group_record_index.checked_add(3)?, &mut unclaimed)?;
-    let aggregate_operand_record_index =
-        claim(aggregate_group_record_index.checked_add(3)?, &mut unclaimed)?;
-    claim(edge_group_record_index.checked_add(3)?, &mut unclaimed)?;
-    let [offset_owner_record_index] = unclaimed.as_slice() else {
+    let target_operand_record_index = unclaimed.operand(target_group_record_index)?;
+    let edge = slots.edge(aggregate_group, edge_group, &mut unclaimed)?;
+    let [offset_owner_record_index] = unclaimed.0.as_slice() else {
         return None;
     };
     let expected_length = 576usize.checked_add(header_shift)?;
     if paired_at.checked_sub(start)? != expected_length {
         return None;
     }
-    Some(DesignEdgeFlangeOperation {
-        height_owner_record_index,
-        angle_owner_record_index,
-        auxiliary_reference_record_indices: Vec::new(),
-        settings_record_index,
-        thickness_copy,
-        thickness_copy_offset: u64::try_from(thickness_copy_offset).ok()?,
-        resolved_bend_radius: None,
-        height_datum,
-        bend_position,
-        selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
-            crate::records::feature::sheet_metal::DesignEdgeFlangeShape::FullEdge {
-                edges: vec![crate::records::feature::sheet_metal::DesignEdgeFlangeEdge {
-                    wrapper: edge_wrapper_record_index,
-                    group_record_index: edge_group_record_index.try_into().ok()?,
-                    aggregate_operand_record_index,
-                }],
-                height: DesignEdgeFlangeHeightExtent::ToObject {
-                    target_group_record_index,
-                    target_operand_record_index,
-                    offset_owner_record_index: *offset_owner_record_index,
-                    reference_record_indices,
-                },
-            },
-            aggregate_group_record_index,
-        )
-        .ok()?,
-    })
-}
-
-fn exact_hem_operation(
-    bytes: &[u8],
-    start: usize,
-    paired_at: usize,
-    references: &(impl ExactSizeIterator<Item = u32> + Clone),
-    has_kind: &impl Fn(u32, &str) -> bool,
-) -> Option<DesignHemOperation> {
-    // The header shift and form are recovered by agreement, so all candidates
-    // are evaluated and a frame that admits more than one is refused.
-    let mut resolved = None;
-    for header_shift in SHEET_METAL_HEADER_SHIFTS {
-        for candidate in [
-            hem_gap_length_operation_at(bytes, start, paired_at, references.clone(), header_shift),
-            hem_radius_angle_operation_at(
-                bytes,
-                start,
-                paired_at,
-                references.clone(),
-                header_shift,
-            ),
-            hem_gap_length_radius_operation_at(
-                bytes,
-                start,
-                paired_at,
-                references.clone(),
-                header_shift,
-            ),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|candidate| hem_parameter_kinds_match(candidate, has_kind))
-        {
-            if resolved.is_some() {
-                return None;
-            }
-            resolved = Some(candidate);
-        }
-    }
-    resolved
-}
-
-fn hem_parameter_kinds_match(
-    operation: &DesignHemOperation,
-    has_kind: &impl Fn(u32, &str) -> bool,
-) -> bool {
-    match operation.parameter_owners {
-        DesignHemParameterOwners::GapLength {
-            gap_owner_record_index,
-            length_owner_record_index,
-        } => {
-            has_kind(gap_owner_record_index, "HemGap")
-                && has_kind(length_owner_record_index, "HemLength")
-        }
-        DesignHemParameterOwners::RadiusAngle {
-            radius_owner_record_index,
-            angle_owner_record_index,
-        } => {
-            has_kind(radius_owner_record_index, "HemRadius")
-                && has_kind(angle_owner_record_index, "HemAngle")
-        }
-        DesignHemParameterOwners::GapLengthRadius {
-            gap_owner_record_index,
-            length_owner_record_index,
-            radius_owner_record_index,
-        } => {
-            has_kind(gap_owner_record_index, "HemGap")
-                && has_kind(length_owner_record_index, "HemLength")
-                && has_kind(radius_owner_record_index, "HemRadius")
-        }
-    }
-}
-
-pub(super) fn bind_hem_operation_from_parameters(
-    bytes: &[u8],
-    scope: &mut DesignParameterScope,
-    parameters: &[DesignParameter],
-    parameter_owners: &[DesignParameterOwner],
-) {
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Hem {
-        return;
-    }
-    let Some(stream) = native_stream(&scope.id) else {
-        return;
-    };
-    let has_kind = |record_index: u32, expected: &str| {
-        let mut matches = parameter_owners
-            .iter()
-            .filter(|owner| {
-                native_stream(owner.id()) == Some(stream)
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == record_index
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|value| value == &owner.record_index())
-            })
-            .flat_map(|owner| {
-                parameters
-                    .iter()
-                    .filter(move |parameter| {
-                        native_stream(&parameter.id) == Some(stream)
-                            && parameter.record_index == owner.parameter_record_index()
-                    })
-                    .map(DesignParameter::source_kind)
-            });
-        matches.next().is_some_and(|kind| kind == expected) && matches.next().is_none()
-    };
-    let Some(start) = usize::try_from(scope.byte_offset()).ok() else {
-        return;
-    };
-    let Some(paired_at) = usize::try_from(scope.paired_byte_offset()).ok() else {
-        return;
-    };
-    {
-        let construction = exact_hem_operation(
-            bytes,
-            start,
-            paired_at,
-            &scope.reference_members().values().copied(),
-            &has_kind,
-        );
-        if let crate::records::feature::scope::DesignScopePayloadMut::Hem(slot) =
-            scope.payload_mut()
-        {
-            *slot = construction;
-        }
-    }
-}
-
-/// Read the gap-and-length `Hem` fixed operation section for one candidate header
-/// shift and refuse the candidate unless every slot agrees.
-///
-/// The ordered reference table is in record-index order, so every role is taken
-/// from the marked slot that names it and each group's operand is the record
-/// three after that group. The rolled and teardrop forms place their owner
-/// references at other offsets and are handled by their corresponding readers.
-fn hem_gap_length_operation_at(
-    bytes: &[u8],
-    start: usize,
-    paired_at: usize,
-    references: impl ExactSizeIterator<Item = u32>,
-    header_shift: usize,
-) -> Option<DesignHemOperation> {
-    if references.len() != 8
-        || paired_at.checked_sub(start)? != 494usize.checked_add(header_shift)?
-    {
-        return None;
-    }
-    let common = start.checked_add(85)?.checked_add(header_shift)?;
-    let flipped = hem_common_controls(bytes, common)?;
-    if View::u32_le_at(bytes, common.checked_add(edge_flange::EDGE_COUNT)?)? != 1 {
-        return None;
-    }
-
-    let mut unclaimed: Vec<u32> = references.collect::<Vec<_>>();
-    let claim = |index: u32, pool: &mut Vec<u32>| -> Option<u32> {
-        let at = pool.iter().position(|entry| *entry == index)?;
-        pool.remove(at);
-        Some(index)
-    };
-    let slot = |offset: usize, pool: &mut Vec<u32>| -> Option<u32> {
-        claim(
-            marked_record_reference(bytes, common.checked_add(offset)?)?,
-            pool,
-        )
-    };
-
-    let edge_wrapper_record_index = slot(hem_gap::EDGE_WRAPPER_REFERENCE, &mut unclaimed)?;
-    let settings_record_index = slot(hem_gap::SETTINGS_REFERENCE, &mut unclaimed)?;
-    // The two owners are the form's inputs in local-ordinal order.
-    let gap_owner_record_index = slot(hem_gap::GAP_OWNER_REFERENCE, &mut unclaimed)?;
-    let length_owner_record_index = slot(hem_gap::LENGTH_OWNER_REFERENCE, &mut unclaimed)?;
-
-    let thickness_copy_offset = common.checked_add(hem_gap::THICKNESS_COPY)?;
-    let thickness_copy =
-        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
-
-    let aggregate_group_record_index = slot(108, &mut unclaimed)?;
-    let edge_group_record_index = slot(135, &mut unclaimed)?;
-    claim(aggregate_group_record_index.checked_add(3)?, &mut unclaimed)?;
-    claim(edge_group_record_index.checked_add(3)?, &mut unclaimed)?;
-    if !unclaimed.is_empty() {
-        return None;
-    }
-
-    Some(DesignHemOperation {
-        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
-        flipped,
-        edge_wrapper_record_index,
-        edge_group_record_index: edge_group_record_index.try_into().ok()?,
-        aggregate_group_record_index: aggregate_group_record_index.try_into().ok()?,
-        parameter_owners: DesignHemParameterOwners::GapLength {
-            gap_owner_record_index,
-            length_owner_record_index,
+    let shape = DesignEdgeFlangeShape::FullEdge {
+        edges: vec![edge],
+        height: DesignEdgeFlangeHeightExtent::ToObject {
+            target_group_record_index,
+            target_operand_record_index,
+            offset_owner_record_index: *offset_owner_record_index,
+            reference_record_indices,
         },
-        settings_record_index,
-        thickness_copy,
-        thickness_copy_offset: u64::try_from(thickness_copy_offset).ok()?,
-        gap_form: None,
-    })
-}
-
-/// Read the rolled `Hem` fixed operation section for one candidate header
-/// shift and refuse the candidate unless every slot agrees.
-///
-/// Rolled forms keep the two-owner frame length, but their owner slots are at
-/// offsets `41` and `54` instead of `42` and `53`. The source parameter kinds
-/// assign those slots to radius and angle; the fixed frame only proves their
-/// record identities.
-fn hem_radius_angle_operation_at(
-    bytes: &[u8],
-    start: usize,
-    paired_at: usize,
-    references: impl ExactSizeIterator<Item = u32>,
-    header_shift: usize,
-) -> Option<DesignHemOperation> {
-    if references.len() != 8
-        || paired_at.checked_sub(start)? != 494usize.checked_add(header_shift)?
-    {
-        return None;
-    }
-    let common = start.checked_add(85)?.checked_add(header_shift)?;
-    let flipped = hem_common_controls(bytes, common)?;
-    if View::u32_le_at(bytes, common.checked_add(edge_flange::EDGE_COUNT)?)? != 1 {
-        return None;
-    }
-
-    let mut unclaimed = references.collect::<Vec<_>>();
-    let claim = |index: u32, pool: &mut Vec<u32>| -> Option<u32> {
-        let at = pool.iter().position(|entry| *entry == index)?;
-        pool.remove(at);
-        Some(index)
     };
-    let slot = |offset: usize, pool: &mut Vec<u32>| -> Option<u32> {
-        claim(
-            marked_record_reference(bytes, common.checked_add(offset)?)?,
-            pool,
-        )
-    };
-
-    let edge_wrapper_record_index = slot(hem_gap::EDGE_WRAPPER_REFERENCE, &mut unclaimed)?;
-    let settings_record_index = slot(hem_gap::SETTINGS_REFERENCE, &mut unclaimed)?;
-    let angle_owner_record_index = slot(hem_rolled::ANGLE_OWNER_REFERENCE, &mut unclaimed)?;
-    let radius_owner_record_index = slot(hem_rolled::RADIUS_OWNER_REFERENCE, &mut unclaimed)?;
-    let thickness_copy_offset = common.checked_add(hem_rolled::THICKNESS_COPY)?;
-    let thickness_copy =
-        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
-    let aggregate_group_record_index = slot(108, &mut unclaimed)?;
-    let edge_group_record_index = slot(135, &mut unclaimed)?;
-    claim(aggregate_group_record_index.checked_add(3)?, &mut unclaimed)?;
-    claim(edge_group_record_index.checked_add(3)?, &mut unclaimed)?;
-    if !unclaimed.is_empty() {
-        return None;
-    }
-
-    Some(DesignHemOperation {
-        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
-        flipped,
-        edge_wrapper_record_index,
-        edge_group_record_index: edge_group_record_index.try_into().ok()?,
-        aggregate_group_record_index: aggregate_group_record_index.try_into().ok()?,
-        parameter_owners: DesignHemParameterOwners::RadiusAngle {
-            radius_owner_record_index,
-            angle_owner_record_index,
-        },
-        settings_record_index,
-        thickness_copy,
-        thickness_copy_offset: u64::try_from(thickness_copy_offset).ok()?,
-        gap_form: None,
-    })
+    slots.operation(DesignEdgeFlangeSelection::try_new(shape, aggregate_group).ok()?)
 }
-
-/// Read the teardrop `Hem` fixed operation section for one candidate header
-/// shift and refuse the candidate unless every slot agrees.
-fn hem_gap_length_radius_operation_at(
-    bytes: &[u8],
-    start: usize,
-    paired_at: usize,
-    references: impl ExactSizeIterator<Item = u32>,
-    header_shift: usize,
-) -> Option<DesignHemOperation> {
-    if references.len() != 9
-        || paired_at.checked_sub(start)? != 515usize.checked_add(header_shift)?
-    {
-        return None;
-    }
-    let common = start.checked_add(85)?.checked_add(header_shift)?;
-    let flipped = hem_common_controls(bytes, common)?;
-    if View::u32_le_at(bytes, common.checked_add(edge_flange::EDGE_COUNT)?)? != 1 {
-        return None;
-    }
-
-    let mut unclaimed = references.collect::<Vec<_>>();
-    let claim = |index: u32, pool: &mut Vec<u32>| -> Option<u32> {
-        let at = pool.iter().position(|entry| *entry == index)?;
-        pool.remove(at);
-        Some(index)
-    };
-    let slot = |offset: usize, pool: &mut Vec<u32>| -> Option<u32> {
-        claim(
-            marked_record_reference(bytes, common.checked_add(offset)?)?,
-            pool,
-        )
-    };
-
-    let edge_wrapper_record_index = slot(hem_gap::EDGE_WRAPPER_REFERENCE, &mut unclaimed)?;
-    let settings_record_index = slot(hem_gap::SETTINGS_REFERENCE, &mut unclaimed)?;
-    let gap_owner_record_index = slot(hem_teardrop::GAP_OWNER_REFERENCE, &mut unclaimed)?;
-    let length_owner_record_index = slot(hem_teardrop::LENGTH_OWNER_REFERENCE, &mut unclaimed)?;
-    let radius_owner_record_index = slot(hem_teardrop::RADIUS_OWNER_REFERENCE, &mut unclaimed)?;
-    let thickness_copy_offset = common.checked_add(hem_teardrop::THICKNESS_COPY)?;
-    let thickness_copy =
-        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
-    let aggregate_group_record_index = slot(118, &mut unclaimed)?;
-    let edge_group_record_index = slot(145, &mut unclaimed)?;
-    claim(aggregate_group_record_index.checked_add(3)?, &mut unclaimed)?;
-    claim(edge_group_record_index.checked_add(3)?, &mut unclaimed)?;
-    if !unclaimed.is_empty() {
-        return None;
-    }
-
-    Some(DesignHemOperation {
-        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
-        flipped,
-        edge_wrapper_record_index,
-        edge_group_record_index: edge_group_record_index.try_into().ok()?,
-        aggregate_group_record_index: aggregate_group_record_index.try_into().ok()?,
-        parameter_owners: DesignHemParameterOwners::GapLengthRadius {
-            gap_owner_record_index,
-            length_owner_record_index,
-            radius_owner_record_index,
-        },
-        settings_record_index,
-        thickness_copy,
-        thickness_copy_offset: u64::try_from(thickness_copy_offset).ok()?,
-        gap_form: None,
-    })
-}
-
-/// Admit the shared Hem controls without interpreting compatibility lanes.
-fn hem_common_controls(bytes: &[u8], common: usize) -> Option<bool> {
-    if View::u32_le_at(bytes, common.checked_add(hem_controls::BEND_POSITION)?)? != 3
-        || View::u32_le_at(bytes, common.checked_add(hem_controls::COMPATIBILITY_ONE)?)? != 1
-        || bytes.get(
-            common.checked_add(hem_controls::LEGACY_REFERENCES)?
-                ..common.checked_add(hem_controls::COMPATIBILITY_FOUR)?,
-        )? != [0, 0]
-        || View::u32_le_at(bytes, common.checked_add(hem_controls::COMPATIBILITY_FOUR)?)? != 4
-    {
-        return None;
-    }
-    match bytes.get(common.checked_add(hem_controls::FLIP)?)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests;

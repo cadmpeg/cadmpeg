@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::super::graph::{
-    loop_chain_closes, B5Face, B5Graph, B5IncidenceLane, B5LogicalVertex, B5Loop, B5OpaquePcurve,
-    B5ParameterIncidence, B5Pcurve, B5PcurveParameterization, B5Profile, B5SphereGreatCirclePcurve,
-    B5Surface,
+    loop_chain_closes, B5Face, B5Graph, B5Loop, B5OpaquePcurve, B5Pcurve, B5PcurveParameterization,
+    B5SphereGreatCirclePcurve, B5Surface,
 };
 use crate::families::b5::tests::test_loop_members;
 use crate::families::b5::tests::test_loop_metadata;
-use crate::families::b5::transfer::{
-    build_plan, resolved_surface_carrier_in_graph, transfer, CurvePlan, ResolvedPcurveSurface,
-};
+use crate::families::b5::transfer::{build_plan, transfer, CurvePlan};
 const EPS_PCURVE_CONE_GEOMETRY: f64 = 1.0e-12;
 
 use super::super::edges::merge_curve_plan;
@@ -18,16 +15,14 @@ use super::super::pcurves::{
     cylinder_point, neutral_pcurve_point, oriented_line_plan, sphere_great_circle_geometry,
     sphere_great_circle_pcurve,
 };
-use super::super::surfaces::revolution_surface;
 use crate::families::b5::graph::vertex_refs::B5VertexRef;
 use cadmpeg_ir::document::CadIr;
 
+use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::AnnotationBuilder;
@@ -40,7 +35,9 @@ fn oriented_nurbs_range(
     edge_end: [f64; 3],
 ) -> Option<CurvePlan> {
     crate::test_support::with_service_context(|ctx| {
-        super::super::pcurves::oriented_nurbs_range(ctx, geometry, parameters, edge_start, edge_end)
+        super::super::pcurves::oriented_nurbs_range(
+            ctx, geometry, parameters, edge_start, edge_end, 1e-3,
+        )
     })
     .expect("compute the oriented NURBS range")
 }
@@ -54,7 +51,12 @@ fn lifted_curve_geometry(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<Curve
 
 fn isocurve_endpoint_parameters(pcurve: &B5Pcurve, parameters: [f64; 2]) -> Option<[f64; 2]> {
     crate::test_support::with_service_context(|ctx| {
-        super::super::pcurves::isocurve_endpoint_parameters(ctx, pcurve, parameters)
+        super::super::pcurves::isocurve_endpoint_parameters(
+            ctx,
+            pcurve,
+            parameters,
+            &ArcChart::default(),
+        )
     })
     .expect("compute the isocurve endpoint parameters")
 }
@@ -69,7 +71,13 @@ fn oriented_circle_plan(
 ) -> Option<CurvePlan> {
     crate::test_support::with_service_context(|ctx| {
         super::super::pcurves::oriented_circle_plan(
-            ctx, pcurve, surface, geometry, parameters, edge_start, edge_end,
+            ctx,
+            pcurve,
+            surface,
+            geometry,
+            parameters,
+            [edge_start, edge_end],
+            1e-3,
         )
     })
     .expect("compute the oriented circle plan")
@@ -81,11 +89,10 @@ fn cylinder_helix(
     parameters: [f64; 2],
     edge_start: [f64; 3],
     edge_end: [f64; 3],
-    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<super::super::HelixPlan> {
     crate::test_support::with_service_context(|ctx| {
         super::super::pcurves::cylinder_helix(
-            ctx, pcurve, surface, parameters, edge_start, edge_end, refusal,
+            ctx, pcurve, surface, parameters, edge_start, edge_end,
         )
     })
     .expect("compute the cylinder helix")
@@ -102,7 +109,7 @@ fn cylinder_pcurve_uses_independent_angular_scale_without_origin_rotation() {
         angular_scale: crate::test_support::test_b5::finite(3.0),
         chart_origin: crate::test_support::test_b5::finite(1.0),
     };
-    let point = neutral_pcurve_point([3.0 * std::f64::consts::PI, 3.0], &surface);
+    let point = neutral_pcurve_point([3.0 * std::f64::consts::PI, 3.0], &surface, None);
     assert_eq!(point.u, std::f64::consts::PI);
     assert_eq!(point.v, 3.0);
     let lifted = cylinder_point(
@@ -116,199 +123,6 @@ fn cylinder_pcurve_uses_independent_angular_scale_without_origin_rotation() {
     assert!((lifted[0] + 6.0).abs() < 1.0e-12);
     assert!(lifted[1].abs() < 1.0e-12);
     assert_eq!(lifted[2], 3.0);
-}
-
-#[test]
-fn revolution_cache_preserves_native_profile_and_arc_length_chart() {
-    let profile = B5Profile::Line {
-        point: crate::test_support::test_b5::point([2.0, 0.0, 0.0]),
-        direction: crate::test_support::test_b5::exact_unit([0.0, 0.0, 1.0]),
-        parameter_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-    };
-    let (surface, plan) = crate::test_support::with_service_context(|ctx| {
-        revolution_surface(
-            ctx,
-            Some(&profile),
-            (
-                crate::test_support::test_b5::point([0.0, 0.0, 0.0]),
-                crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
-            ),
-            crate::test_support::test_b5::positive(2.0),
-            [[-1.0, 1.0], [0.0, 2.0 * std::f64::consts::PI]],
-            &"test record",
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("compute the revolution surface")
-    .expect("exact revolution cache");
-    assert_eq!(plan.parameter_interval, [-1.0, 1.0]);
-    assert_eq!(plan.angular_interval, [0.0, std::f64::consts::PI]);
-    assert_eq!(
-        plan.angular_parameter_interval,
-        [0.0, 2.0 * std::f64::consts::PI]
-    );
-    let evaluated = cadmpeg_ir::eval::decode::surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-        0.5,
-        std::f64::consts::PI,
-    )
-    .expect("surface point");
-    assert!(evaluated.x.abs() < 1.0e-12);
-    assert!((evaluated.y - 2.0).abs() < 1.0e-12);
-    assert!((evaluated.z - 0.5).abs() < 1.0e-12);
-    assert!(
-        crate::test_support::with_service_context(|ctx| revolution_surface(
-            ctx,
-            Some(&profile),
-            (
-                crate::test_support::test_b5::point([0.0, 0.0, 0.0]),
-                crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
-            ),
-            crate::test_support::test_b5::positive(2.0),
-            [[-0.5, 1.0], [0.0, 2.0 * std::f64::consts::PI]],
-            &"test record",
-            &mut crate::nurbs::LaneRefusals::new(),
-        ))
-        .expect("compute the revolution surface")
-        .is_none()
-    );
-}
-
-#[test]
-fn revolution_isocurve_keeps_its_native_trim_range() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("build the decode context");
-    let angular_range = [0.0, std::f64::consts::TAU];
-    let graph = B5Graph {
-        complete: true,
-        faces: vec![B5Face {
-            object_id: 1,
-            surface: 10,
-            loops: vec![2],
-            terminal_control: None,
-        }],
-        face_records: BTreeMap::new(),
-        loops: BTreeMap::from([(
-            2,
-            B5Loop {
-                object_id: 2,
-                members: test_loop_members(&[20], &[30]),
-                metadata: test_loop_metadata(),
-                surface: 10,
-            },
-        )]),
-        pcurves: BTreeMap::from([(
-            20,
-            B5Pcurve {
-                object_id: 20,
-                surface: 10,
-                degree: 1,
-                distinct_knots: crate::test_support::test_b5::finite_lane(&angular_range),
-                multiplicities: vec![2, 2],
-                control_points: vec![
-                    crate::test_support::test_b5::finite_vector([0.5, angular_range[0]]),
-                    crate::test_support::test_b5::finite_vector([0.5, angular_range[1]]),
-                ],
-                weights: None,
-                parameter_range: None,
-                parameterization: B5PcurveParameterization::Native,
-                class_21_suffix_scalar: None,
-                lifted_endpoints: None,
-            },
-        )]),
-        opaque_pcurves: BTreeMap::new(),
-        implicit_pcurves: BTreeMap::new(),
-        surfaces: BTreeMap::from([(
-            10,
-            B5Surface::Revolution {
-                profile_curve: 110,
-                axis_origin: crate::test_support::test_b5::point([0.0, 0.0, 0.0]),
-                axis_direction: crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
-                profile_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-                angular_range: crate::test_support::test_b5::increasing(angular_range),
-                angular_scale: crate::test_support::test_b5::positive(1.0),
-            },
-        )]),
-        surface_aliases: BTreeMap::new(),
-        offset_surfaces: BTreeMap::new(),
-        extrusion_surfaces: BTreeMap::new(),
-        supported_surfaces: BTreeMap::new(),
-        parameter_incidences: BTreeMap::from([
-            (
-                40,
-                B5ParameterIncidence {
-                    object_id: 40,
-                    lanes: vec![B5IncidenceLane {
-                        curve: 20,
-                        parameter: crate::test_support::test_b5::finite(angular_range[0]),
-                        control: 0,
-                    }],
-                },
-            ),
-            (
-                41,
-                B5ParameterIncidence {
-                    object_id: 41,
-                    lanes: vec![B5IncidenceLane {
-                        curve: 20,
-                        parameter: crate::test_support::test_b5::finite(angular_range[1]),
-                        control: 0,
-                    }],
-                },
-            ),
-        ]),
-        edges: BTreeMap::new(),
-        vertex_incidence_links: BTreeMap::new(),
-        vertices: crate::families::b5::graph::vertex_refs::B5Vertices::try_new(
-            Vec::new(),
-            vec![B5LogicalVertex {
-                object_id: 50,
-                point: crate::test_support::test_b5::point([2.0, 0.0, 0.5]),
-            }],
-            BTreeMap::from([(30, [B5VertexRef::Logical(0), B5VertexRef::Logical(0)])]),
-        )
-        .expect("valid vertex bindings"),
-        edge_parameter_incidences: BTreeMap::from([(30, [40, 41])]),
-        vertex_residuals: BTreeMap::new(),
-        profiles: BTreeMap::from([(
-            110,
-            B5Profile::Line {
-                point: crate::test_support::test_b5::point([2.0, 0.0, 0.0]),
-                direction: crate::test_support::test_b5::exact_unit([0.0, 0.0, 1.0]),
-                parameter_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-            },
-        )]),
-    };
-    assert!(matches!(
-        crate::test_support::with_service_context(|ctx| resolved_surface_carrier_in_graph(
-            ctx,
-            &graph,
-            10,
-            &mut crate::nurbs::LaneRefusals::new()
-        ))
-        .expect("compute the resolved surface carrier in graph"),
-        Some(ResolvedPcurveSurface::Geometry(SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Nurbs(_)
-        )))
-    ));
-    let plan = build_plan(
-        &ctx,
-        &graph,
-        &UnknownId::mint("catia:test:unknown#catia:test-payload".to_string())
-            .expect("identity grammar"),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("build the topology transfer plan")
-    .expect("closed revolution graph");
-    let curve = plan.edge_curve_plan.get(&30).expect("revolution isocurve");
-    assert_eq!(curve.parameter_range, Some(angular_range));
-    assert!(matches!(
-        curve.geometry,
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
-    ));
 }
 
 #[test]
@@ -563,9 +377,14 @@ fn affine_lift_range_orients_and_trims_the_nurbs_carrier() {
         reversed.control_points(),
         [Point3::new(10.0, 0.0, 2.0), Point3::new(0.0, 0.0, 2.0)]
     );
-    assert!(
-        oriented_nurbs_range(&geometry, [2.0, 8.0], [3.0, 0.0, 2.0], [8.0, 0.0, 2.0]).is_none()
-    );
+    let off_the_curve =
+        oriented_nurbs_range(&geometry, [8.0, 2.0], [8.0, 0.0, 3.0], [2.0, 0.0, 2.0])
+            .expect("curve in the edge sense");
+    assert_eq!(off_the_curve.parameter_range, None);
+    let Some(SolvedCurveGeometry::Nurbs(off_the_curve)) = off_the_curve.geometry.solved() else {
+        panic!();
+    };
+    assert_eq!(off_the_curve.control_points(), reversed.control_points());
 
     // An end 1e-4 off its edge end is within the point tolerance: the plan
     // keeps the range and states no tolerance of its own.
@@ -586,6 +405,29 @@ fn affine_lift_range_orients_and_trims_the_nurbs_carrier() {
     )
     .expect("tolerant trimmed range");
     assert_eq!(tolerant.parameter_range, Some([2.0, 8.0]));
+}
+
+#[test]
+fn a_descending_edge_over_a_complete_curve_keeps_the_complete_range() {
+    let domain = [-4.459_383_012_345_678, 74.080_422_123_456_78];
+    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![domain[0], domain[0], domain[1], domain[1]],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("line over an uneven domain"),
+    ));
+    let plan = oriented_nurbs_range(
+        &geometry,
+        [domain[1], domain[0]],
+        [10.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+    )
+    .expect("complete reversed range");
+    assert_eq!(plan.parameter_range, Some(domain));
 }
 
 #[test]
@@ -647,8 +489,8 @@ fn analytic_line_range_uses_oriented_signed_distance() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    let forward =
-        oriented_line_plan(&line, [1.0, 2.0, 5.0], [1.0, 2.0, 9.0]).expect("forward line range");
+    let forward = oriented_line_plan(&line, [1.0, 2.0, 5.0], [1.0, 2.0, 9.0], 1e-3)
+        .expect("forward line range");
     assert_eq!(forward.parameter_range, Some([2.0, 6.0]));
     assert!(
         matches!(forward.geometry, CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve))
@@ -658,8 +500,8 @@ fn analytic_line_range_uses_oriented_signed_distance() {
         })
     );
 
-    let reversed =
-        oriented_line_plan(&line, [1.0, 2.0, 9.0], [1.0, 2.0, 5.0]).expect("reversed line range");
+    let reversed = oriented_line_plan(&line, [1.0, 2.0, 9.0], [1.0, 2.0, 5.0], 1e-3)
+        .expect("reversed line range");
     assert_eq!(reversed.parameter_range, Some([-6.0, -2.0]));
     assert!(
         matches!(reversed.geometry, CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve))
@@ -668,11 +510,11 @@ fn analytic_line_range_uses_oriented_signed_distance() {
             direction == Vector3::new(0.0, 0.0, -1.0)
         })
     );
-    let tolerant = oriented_line_plan(&line, [1.001, 2.0, 5.0], [1.0, 2.0, 9.0])
+    let tolerant = oriented_line_plan(&line, [1.001, 2.0, 5.0], [1.0, 2.0, 9.0], 1e-3)
         .expect("tolerant line endpoints");
     assert_eq!(tolerant.cache_fit_tolerance, None);
-    assert!(oriented_line_plan(&line, [1.01, 2.0, 5.0], [1.0, 2.0, 9.0]).is_none());
-    assert!(oriented_line_plan(&line, [1.0, 2.0, 5.0], [1.0, 2.0, 5.0]).is_none());
+    assert!(oriented_line_plan(&line, [1.01, 2.0, 5.0], [1.0, 2.0, 9.0], 1e-3).is_none());
+    assert!(oriented_line_plan(&line, [1.0, 2.0, 5.0], [1.0, 2.0, 5.0], 1e-3).is_none());
 
     let tiny_direction = CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -681,7 +523,7 @@ fn analytic_line_range_uses_oriented_signed_distance() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    let tiny = oriented_line_plan(&tiny_direction, [2.0, 0.0, 0.0], [3.0, 0.0, 0.0])
+    let tiny = oriented_line_plan(&tiny_direction, [2.0, 0.0, 0.0], [3.0, 0.0, 0.0], 1e-3)
         .expect("finite nonzero line direction");
     assert!(
         matches!(tiny.geometry, CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve))
@@ -967,7 +809,7 @@ fn cone_chart_normalizes_arc_length_and_slant_coordinates() {
         pcurve
             .control_points
             .iter()
-            .map(|point| neutral_pcurve_point(point.get(), &cone))
+            .map(|point| neutral_pcurve_point(point.get(), &cone, None))
             .collect::<Vec<_>>(),
         [
             Point2::new(0.0, 2.0 * radial_angle.sin()),
@@ -980,7 +822,7 @@ fn cone_chart_normalizes_arc_length_and_slant_coordinates() {
     };
     *frame = crate::test_support::test_b5::frame([0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
     assert_eq!(
-        neutral_pcurve_point([3.0 * std::f64::consts::PI, 4.0], &opposite_handed),
+        neutral_pcurve_point([3.0 * std::f64::consts::PI, 4.0], &opposite_handed, None),
         Point2::new(-std::f64::consts::PI, 2.0 * radial_angle.sin())
     );
     let Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))) =
@@ -1018,8 +860,8 @@ fn cone_chart_normalizes_arc_length_and_slant_coordinates() {
         ..pcurve.clone()
     };
     assert_eq!(
-        neutral_pcurve_point([0.0, 5.25], &shifted_cone),
-        neutral_pcurve_point([0.0, 4.0], &cone)
+        neutral_pcurve_point([0.0, 5.25], &shifted_cone, None),
+        neutral_pcurve_point([0.0, 4.0], &cone, None)
     );
     let Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(shifted_circle))) =
         lifted_curve_geometry(&shifted_pcurve, &shifted_cone)
@@ -1068,6 +910,7 @@ fn sphere_class_1d_fields_lift_to_the_exact_great_circle_plane() {
         chart_scale: crate::test_support::test_b5::positive(8.0),
         slope: crate::test_support::test_b5::finite(-1.0),
         phase: crate::test_support::test_b5::finite(-std::f64::consts::FRAC_PI_2),
+        reflected: None,
     };
     let Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))) =
         sphere_great_circle_geometry(&pcurve, &sphere)
@@ -1119,6 +962,7 @@ fn sphere_class_1d_fields_lift_to_the_exact_great_circle_plane() {
         chart_scale: crate::test_support::test_b5::positive(tiny),
         slope: crate::test_support::test_b5::finite(-1.0),
         phase: crate::test_support::test_b5::finite(0.0),
+        reflected: None,
     };
     assert!(sphere_great_circle_geometry(&tiny_pcurve, &tiny_sphere).is_some());
     let (geometry, range) =
@@ -1127,6 +971,33 @@ fn sphere_class_1d_fields_lift_to_the_exact_great_circle_plane() {
         range,
         crate::test_support::test_b5::finite_pair([0.0, tiny])
     );
+
+    let reflected_pcurve = B5SphereGreatCirclePcurve {
+        u_bounds: crate::test_support::test_b5::increasing([0.0, 8.0]),
+        v_bounds: crate::test_support::test_b5::finite_pair([0.0, std::f64::consts::TAU * 8.0]),
+        chart_shift: crate::test_support::test_b5::finite(2.0),
+        chart_scale: crate::test_support::test_b5::positive(8.0),
+        slope: crate::test_support::test_b5::finite(1.0),
+        phase: crate::test_support::test_b5::finite(0.5 - 2.0 / 8.0),
+        reflected: Some((
+            crate::test_support::test_b5::finite(-1.0),
+            crate::test_support::test_b5::increasing([-6.0, 2.0]),
+        )),
+    };
+    let (reflected_geo, reflected_range) =
+        sphere_great_circle_pcurve(&reflected_pcurve).expect("reflected parameter-space curve");
+    assert_eq!(
+        reflected_range,
+        crate::test_support::test_b5::finite_pair([-6.0, 2.0])
+    );
+    let uv = cadmpeg_ir::eval::decode::pcurve_uv(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &reflected_geo,
+        2.0,
+    )
+    .expect("reflected chart endpoint at t = shift");
+    assert!((uv.u - 0.0).abs() < 1.0e-12);
+    assert!((uv.v - (0.5_f64.cos()).atan()).abs() < 1.0e-12);
     let uv = cadmpeg_ir::eval::decode::pcurve_uv(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
         &geometry,
@@ -1180,6 +1051,7 @@ fn owned_sphere_class_1d_pcurve_enters_the_transfer_plan() {
                     chart_scale: crate::test_support::test_b5::positive(chart_scale),
                     slope: crate::test_support::test_b5::finite(0.0),
                     phase: crate::test_support::test_b5::finite(0.0),
+                    reflected: None,
                 }),
             },
         )]),
@@ -1204,8 +1076,11 @@ fn owned_sphere_class_1d_pcurve_enters_the_transfer_plan() {
             },
         )]),
         surface_aliases: BTreeMap::new(),
+        placed_surfaces: std::collections::BTreeSet::new(),
+        chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
+        revolution_profiles: BTreeMap::new(),
         supported_surfaces: BTreeMap::new(),
         parameter_incidences: BTreeMap::new(),
         edges: BTreeMap::new(),
@@ -1225,6 +1100,7 @@ fn owned_sphere_class_1d_pcurve_enters_the_transfer_plan() {
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::new(),
         vertex_residuals: BTreeMap::new(),
+        vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
     let payload = UnknownId::mint("catia:test:unknown#catia:test-payload".to_string())
@@ -1326,8 +1202,11 @@ fn synthetic_spherical_graph(components: &[SyntheticSphericalComponent]) -> B5Gr
         implicit_pcurves: BTreeMap::new(),
         surfaces: BTreeMap::new(),
         surface_aliases: BTreeMap::new(),
+        placed_surfaces: std::collections::BTreeSet::new(),
+        chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
+        revolution_profiles: BTreeMap::new(),
         supported_surfaces: BTreeMap::new(),
         parameter_incidences: BTreeMap::new(),
         edges: BTreeMap::new(),
@@ -1340,6 +1219,7 @@ fn synthetic_spherical_graph(components: &[SyntheticSphericalComponent]) -> B5Gr
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::new(),
         vertex_residuals: BTreeMap::new(),
+        vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
     for component in components {
@@ -1375,6 +1255,7 @@ fn synthetic_spherical_graph(components: &[SyntheticSphericalComponent]) -> B5Gr
                     chart_scale: crate::test_support::test_b5::positive(chart_scale),
                     slope: crate::test_support::test_b5::finite(0.0),
                     phase: crate::test_support::test_b5::finite(0.0),
+                    reflected: None,
                 }),
             },
         );
@@ -1561,8 +1442,17 @@ fn torus_chart_lifts_meridians_and_latitudes_exactly() {
         lifted_endpoints: None,
     };
     assert_eq!(
-        neutral_pcurve_point([5.0 * std::f64::consts::PI, 2.0], &torus),
+        neutral_pcurve_point([5.0 * std::f64::consts::PI, 2.0], &torus, None),
         Point2::new(std::f64::consts::PI, 1.0)
+    );
+    let mut opposite_handed = torus.clone();
+    let B5Surface::Torus { frame, .. } = &mut opposite_handed else {
+        panic!();
+    };
+    *frame = crate::test_support::test_b5::frame([0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+    assert_eq!(
+        neutral_pcurve_point([5.0 * std::f64::consts::PI, 2.0], &opposite_handed, None),
+        Point2::new(-std::f64::consts::PI, 1.0)
     );
     let Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))) =
         lifted_curve_geometry(&base, &torus)
@@ -1653,14 +1543,7 @@ fn affine_cylinder_pcurve_preserves_exact_helix_construction() {
         chart_origin: crate::test_support::test_b5::finite(0.0),
     };
     let end = [2.0 * 2.0_f64.cos(), 2.0 * 2.0_f64.sin(), 7.0];
-    let Some(plan) = cylinder_helix(
-        &pcurve,
-        &cylinder,
-        [0.0, 1.0],
-        [2.0, 0.0, 3.0],
-        end,
-        &mut crate::nurbs::LaneRefusals::new(),
-    ) else {
+    let Some(plan) = cylinder_helix(&pcurve, &cylinder, [0.0, 1.0], [2.0, 0.0, 3.0], end) else {
         panic!("degree-one cylinder helix");
     };
     let ProceduralCurveDefinition::Helix(helix_payload) = &plan.definition else {
@@ -1676,6 +1559,7 @@ fn affine_cylinder_pcurve_preserves_exact_helix_construction() {
     assert!((pitch.z - 4.0 * std::f64::consts::PI).abs() < 1.0e-12);
     assert_eq!(apex_factor.get(), 0.0);
     assert_eq!(plan.parameter_range, [0.0, 2.0]);
+    assert_eq!(plan.cache.degree(), 3);
     assert!(plan.fit_tolerance.get() <= 1e-4);
     assert_eq!(
         plan.cache.pole_rows().raw_points().first(),
@@ -1683,29 +1567,14 @@ fn affine_cylinder_pcurve_preserves_exact_helix_construction() {
     );
 
     assert!(
-        cylinder_helix(
-            &pcurve,
-            &cylinder,
-            [0.0, 1.0],
-            end,
-            [2.0, 0.0, 3.0],
-            &mut crate::nurbs::LaneRefusals::new()
-        )
-        .is_none(),
+        cylinder_helix(&pcurve, &cylinder, [0.0, 1.0], end, [2.0, 0.0, 3.0]).is_none(),
         "the native edge endpoint order is authoritative"
     );
 
     let trimmed_start = [2.0 * 0.5_f64.cos(), 2.0 * 0.5_f64.sin(), 4.0];
     let trimmed_end = [2.0 * 1.5_f64.cos(), 2.0 * 1.5_f64.sin(), 6.0];
-    let trimmed = cylinder_helix(
-        &pcurve,
-        &cylinder,
-        [0.25, 0.75],
-        trimmed_start,
-        trimmed_end,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("trimmed physical edge helix");
+    let trimmed = cylinder_helix(&pcurve, &cylinder, [0.25, 0.75], trimmed_start, trimmed_end)
+        .expect("trimmed physical edge helix");
     let ProceduralCurveDefinition::Helix(helix_payload) = trimmed.definition else {
         panic!("unexpected branch");
     };
@@ -1732,7 +1601,6 @@ fn affine_cylinder_pcurve_preserves_exact_helix_construction() {
         [0.0, 1.0],
         [2.0, 0.0, 0.0],
         tiny_end,
-        &mut crate::nurbs::LaneRefusals::new(),
     )
     .expect("tiny helix sweep");
     let ProceduralCurveDefinition::Helix(helix_payload) = tiny_plan.definition else {
@@ -1778,7 +1646,7 @@ fn bilinear_surface_lifts_a_constant_u_pcurve_to_its_isocurve() {
     )
     .expect("valid bilinear surface");
     let curve = crate::test_support::with_service_context(|ctx| {
-        super::super::pcurves::nurbs_isocurve(ctx, &pcurve, &surface)
+        super::super::pcurves::nurbs_isocurve(ctx, &pcurve, &surface, &ArcChart::default())
     })
     .expect("compute the NURBS isocurve")
     .expect("bilinear isocurve");

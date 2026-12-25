@@ -12,8 +12,11 @@ use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationRefusal;
+use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
+use cadmpeg_ir::eval::nurbs_domain_knots;
 use cadmpeg_ir::eval::{
     analytic_surface_parameters, finite_or_refusal, nurbs_surface_closest_parameter_with_budget,
     nurbs_surface_partials,
@@ -22,10 +25,12 @@ use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportSide,
     nurbs::{NurbsPoleGrid, NurbsSurface},
     pcurve::PcurveGeometry,
+    periods::unwrap_lane,
     procedural_surfaces::ProceduralSurfaceDefinition,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
@@ -39,14 +44,11 @@ pub mod test_support;
 
 use sample_count::CoarseSampleCount;
 
-const EPS_OFFSET_OFFSET_SURFACE_PARAMETERS_WITH_TOLERANCE_WITH_INDEX_E12: f64 = 1.0e-12;
-const EPS_OFFSET_REFINE_OFFSET_SURFACE_PARAMETERS_WITH_INDEX_E12: f64 = 1.0e-12;
 const EPS_OFFSET_PARAMETER_DERIVATIVE_STEP_E6: f64 = 1.0e-6;
 const EPS_OFFSET_CORRECT_INTERSECTION_PARAMETERS_E6: f64 = 1.0e-6;
 const EPS_OFFSET_CORRECT_INTERSECTION_PARAMETERS_E11: f64 = 1.0e-11;
 const EPS_OFFSET_INTERSECTION_PARAMETER_TANGENT_E8: f64 = 1.0e-8;
 const EPS_OFFSET_SOLVE_DAMPED_LEAST_SQUARES_4X4_E12: f64 = 1.0e-12;
-const OFFSET_NEWTON_ITERATIONS: usize = 32;
 // resource-cap: MAX_OFFSET_FIT_CACHE_ENTRIES = N
 const MAX_OFFSET_FIT_CACHE_ENTRIES: usize = 4096;
 
@@ -60,7 +62,7 @@ pub(crate) fn saved_offset_carriers(
     geometry_budget: &GeometryWorkBudget<'_>,
     solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<BTreeMap<u32, (SurfaceId, f64)>, CodecError> {
-    use crate::xt::emitted::replay_solves::{CompactInputKey, SurfaceDigestScope};
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink, SurfaceDigestScope};
     let _digest_scope = SurfaceDigestScope::for_surfaces(&ir.geometry.surfaces);
     let mut face_surfaces = BTreeSet::new();
     for xmt in graph
@@ -77,18 +79,18 @@ pub(crate) fn saved_offset_carriers(
             .and_then(|&position| ir.geometry.surfaces.get(position))
             .map(|surface| &surface.geometry)
     };
-    let mut candidates = Vec::new();
+    let mut candidates =
+        BTreeMap::<OffsetParameterization, Vec<(&SurfaceId, &SurfaceGeometry)>>::new();
     for xmt in &face_surfaces {
         let candidate = surfaces_by_xmt.get(xmt).and_then(|id| {
             let geometry = geometry_of(id)?;
-            matches!(
-                geometry,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
-            )
-            .then_some((id, geometry))
+            Some((offset_parameterization(geometry)?, (id, geometry)))
         });
-        if let Some(candidate) = candidate {
-            candidates.push(candidate);
+        if let Some((parameterization, candidate)) = candidate {
+            candidates
+                .entry(parameterization)
+                .or_default()
+                .push(candidate);
         }
     }
 
@@ -113,7 +115,12 @@ pub(crate) fn saved_offset_carriers(
         let Some(support) = geometry_of(support_id) else {
             continue;
         };
-        for (candidate_id, candidate) in &candidates {
+        let Some(candidates) = offset_parameterization(support)
+            .and_then(|parameterization| candidates.get(&parameterization))
+        else {
+            continue;
+        };
+        for (candidate_id, candidate) in candidates {
             if *candidate_id == support_id {
                 continue;
             }
@@ -183,6 +190,22 @@ pub(crate) fn saved_offset_carriers(
     Ok(result)
 }
 
+/// The parameterization that a support shares with its offset cache: the
+/// periodic directions and the active domain bounds as bits.
+type OffsetParameterization = ([bool; 2], [[u64; 2]; 2]);
+
+/// The parameterization of a carrier that an offset fit can compare, or `None`
+/// where the form, the active domain, or the weights admit no fit.
+fn offset_parameterization(surface: &SurfaceGeometry) -> Option<OffsetParameterization> {
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = surface else {
+        return None;
+    };
+    let domain = nurbs_active_domain(surface)?;
+    positive_weights(surface).then_some(([surface.u_periodic(), surface.v_periodic()], domain))
+}
+
+/// Certify the fit of a candidate that shares the support's
+/// [`offset_parameterization`].
 fn certified_offset_cache_fit_with_budget<'a>(
     (support_id, support): (&'a SurfaceId, &SurfaceGeometry),
     (candidate_id, candidate): (&'a SurfaceId, &SurfaceGeometry),
@@ -200,14 +223,7 @@ fn certified_offset_cache_fit_with_budget<'a>(
         else {
             return None;
         };
-        let compatible_parameterization = support.u_periodic() == candidate.u_periodic()
-            && support.v_periodic() == candidate.v_periodic()
-            && nurbs_active_domain(support)
-                .zip(nurbs_active_domain(candidate))
-                .is_some_and(|(support, candidate)| support == candidate)
-            && positive_weights(support)
-            && positive_weights(candidate);
-        if !compatible_parameterization || !distance.is_finite() {
+        if !distance.is_finite() {
             return None;
         }
         let same_basis = candidate.u_degree() == support.u_degree()
@@ -284,21 +300,12 @@ struct SupportSample {
 }
 
 /// The samples that [`offset_candidate_sample_error`] reads, kept for one
-/// offset roster. A support sample charges no work. A candidate point keeps
-/// the work its evaluation charged; reusing it charges that work again, so
-/// the budget is that of evaluating every pair.
+/// offset roster. A support sample charges no work.
 #[derive(Default)]
 pub(super) struct OffsetSamples<'a> {
     supports: BTreeMap<&'a SurfaceId, Option<SupportSample>>,
-    candidates: BTreeMap<(&'a SurfaceId, [u64; 2]), CandidatePoint>,
-}
-
-/// A candidate's point at a support's midpoint parameters, with the work its
-/// evaluation charged.
-#[derive(Clone, Copy)]
-struct CandidatePoint {
-    point: Option<cadmpeg_ir::units::FinitePoint3>,
-    work: usize,
+    /// Each candidate's point at a support's midpoint parameters.
+    candidates: BTreeMap<(&'a SurfaceId, [u64; 2]), Option<cadmpeg_ir::units::FinitePoint3>>,
 }
 
 impl<'a> OffsetSamples<'a> {
@@ -322,15 +329,9 @@ impl<'a> OffsetSamples<'a> {
         geometry_budget: &GeometryWorkBudget<'_>,
     ) -> Result<Option<cadmpeg_ir::units::FinitePoint3>, cadmpeg_core::decode::ResourceLimit> {
         let key = (id, [u.to_bits(), v.to_bits()]);
-        if let Some(&CandidatePoint { point, work }) = self.candidates.get(&key) {
-            if !geometry_budget.exhausted()
-                && geometry_budget.remaining() >= work
-                && geometry_budget.charge_by(work)
-            {
-                return Ok(point);
-            }
+        if let Some(point) = self.candidates.get(&key) {
+            return Ok(*point);
         }
-        let before = geometry_budget.consumed();
         let point = finite_or_refusal(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
                 .within_work_slice(geometry_budget, |admission| {
@@ -338,13 +339,7 @@ impl<'a> OffsetSamples<'a> {
                 }),
         )?;
         if !geometry_budget.exhausted() {
-            self.candidates.insert(
-                key,
-                CandidatePoint {
-                    point,
-                    work: geometry_budget.consumed() - before,
-                },
-            );
+            self.candidates.insert(key, point);
         }
         Ok(point)
     }
@@ -431,20 +426,9 @@ fn offset_candidate_sample_error<'a>(
 }
 
 fn nurbs_active_domain(surface: &NurbsSurface) -> Option<[[u64; 2]; 2]> {
-    let u_degree = usize::try_from(surface.u_degree()).ok()?;
-    let v_degree = usize::try_from(surface.v_degree()).ok()?;
-    let u_count = surface.u_count();
-    let v_count = surface.v_count();
-    Some([
-        [
-            surface.u_knots().get(u_degree)?.to_bits(),
-            surface.u_knots().get(u_count)?.to_bits(),
-        ],
-        [
-            surface.v_knots().get(v_degree)?.to_bits(),
-            surface.v_knots().get(v_count)?.to_bits(),
-        ],
-    ])
+    let u = nurbs_domain_knots(surface.u_degree(), surface.u_knots(), surface.u_count())?;
+    let v = nurbs_domain_knots(surface.v_degree(), surface.v_knots(), surface.v_count())?;
+    Some([u.map(f64::to_bits), v.map(f64::to_bits)])
 }
 
 struct HomogeneousSurfaceNet {
@@ -1126,7 +1110,6 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
     let distance = definition_payload.distance().get();
     let linear_extension = definition_payload.linear_support_extension() == Some(true);
     let domain = surface_parameter_domain_with_index(index, support, geometry_budget.ctx)?;
-    let derivative_domain = (!linear_extension).then_some(domain).flatten();
     // The target lies on the offset carrier, so its distance from the base
     // carrier may be the full offset distance even for an exact fit. Enlarge
     // only the base-surface seed search; the iterations and final caller-side
@@ -1168,77 +1151,26 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
     };
     add_start(&mut starts, seed);
 
+    let foot_domain = (!linear_extension).then_some(domain).flatten();
     let mut best = None;
     let mut process_start =
-        |mut parameters: Point2| -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-            for _ in 0..OFFSET_NEWTON_ITERATIONS {
-                if !geometry_budget.charge() {
-                    return Ok(None);
-                }
-                let Some((position, du, dv)) = model_surface_point_and_derivatives(
-                    index,
-                    surface,
-                    parameters,
-                    derivative_domain,
-                    geometry_budget,
-                )?
-                else {
-                    break;
-                };
-                let residual = Vector3::new(
-                    position.x - point.x,
-                    position.y - point.y,
-                    position.z - point.z,
-                );
-                if fit_tolerance.is_some_and(|tolerance| residual.norm() <= tolerance) {
-                    return Ok(Some(parameters));
-                }
-                let Some((step_u, step_v)) = FiniteVector3::new(du)
-                    .zip(FiniteVector3::new(dv))
-                    .and_then(|(du, dv)| least_squares_step(du, dv, residual))
-                else {
-                    break;
-                };
-                let (step_u, step_v) = (step_u.get(), step_v.get());
-                parameters.u -= step_u;
-                parameters.v -= step_v;
-                if !linear_extension {
-                    clamp_surface_parameters(&mut parameters, domain);
-                }
-                if step_u.abs()
-                    <= EPS_OFFSET_REFINE_OFFSET_SURFACE_PARAMETERS_WITH_INDEX_E12
-                        * (1.0 + parameters.u.abs())
-                    && step_v.abs()
-                        <= EPS_OFFSET_REFINE_OFFSET_SURFACE_PARAMETERS_WITH_INDEX_E12
-                            * (1.0 + parameters.v.abs())
-                {
-                    break;
-                }
-            }
-            let Some(position) = finite_or_refusal(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                    .within_work_slice(geometry_budget, |admission| {
-                        model_surface_point_by_id(
-                            admission,
-                            index,
-                            surface,
-                            parameters.u,
-                            parameters.v,
-                        )
-                    }),
+        |start: Point2| -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+            let Some((parameters, residual)) = model_surface_foot(
+                index,
+                surface,
+                point,
+                start,
+                foot_domain,
+                fit_tolerance.unwrap_or(0.0),
+                geometry_budget,
             )?
             else {
                 return Ok(None);
             };
-            let residual = Point3::distance(position.get(), point);
-            if !residual.is_finite() {
-                return Ok(None);
-            }
             if fit_tolerance.is_some_and(|tolerance| residual <= tolerance) {
                 return Ok(Some(parameters));
             }
-            let replace = best.is_none_or(|(_, best_residual)| residual < best_residual);
-            if replace {
+            if best.is_none_or(|(_, best_residual)| residual < best_residual) {
                 best = Some((parameters, residual));
             }
             Ok(None)
@@ -1329,104 +1261,62 @@ pub fn refine_offset_surface_parameters_with_index_and_budget(
     };
     let linear_extension = definition_payload.linear_support_extension() == Some(true);
     let domain = surface_parameter_domain_with_index(index, surface, geometry_budget.ctx)?;
-    let derivative_domain = (!linear_extension).then_some(domain).flatten();
-    let mut parameters = seed;
-    if !parameters.is_finite() {
-        return Ok(None);
-    }
-    if !linear_extension {
-        clamp_surface_parameters(&mut parameters, domain);
-    }
+    let foot = model_surface_foot(
+        index,
+        surface,
+        point,
+        seed,
+        (!linear_extension).then_some(domain).flatten(),
+        0.0,
+        geometry_budget,
+    )?;
+    Ok(foot
+        .filter(|(_, distance)| *distance <= fit_tolerance)
+        .map(|(parameters, _)| parameters))
+}
 
-    let distance = |position: Point3| Point3::distance(position, point);
-    for _ in 0..OFFSET_NEWTON_ITERATIONS {
-        let Some((position, du, dv)) = model_surface_point_and_derivatives(
-            index,
-            surface,
-            parameters,
-            derivative_domain,
-            geometry_budget,
-        )?
-        else {
-            return Ok(None);
-        };
-        let current_distance = distance(position);
-        let residual = Vector3::new(
-            position.x - point.x,
-            position.y - point.y,
-            position.z - point.z,
-        );
-        let Some((step_u, step_v)) = FiniteVector3::new(du)
-            .zip(FiniteVector3::new(dv))
-            .and_then(|(du, dv)| least_squares_step(du, dv, residual))
-        else {
-            return Ok(None);
-        };
-        let (step_u, step_v) = (step_u.get(), step_v.get());
-        let mut accepted = None;
-        let mut scale = 1.0;
-        for _ in 0..8 {
-            if !geometry_budget.charge() {
-                return Ok(None);
-            }
-            let mut candidate =
-                Point2::new(parameters.u - scale * step_u, parameters.v - scale * step_v);
-            if !linear_extension {
-                clamp_surface_parameters(&mut candidate, domain);
-            }
-            // A non-finite candidate position is measured as a finite one is,
-            // and its non-finite distance halves the step.
-            let Some(candidate_position) =
-                (match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                    .within_work_slice(geometry_budget, |admission| {
-                        model_surface_point_by_id(
-                            admission,
-                            index,
-                            surface,
-                            candidate.u,
-                            candidate.v,
-                        )
-                    }) {
-                    Ok(point) => Some(point.get()),
-                    Err(failure) => failure.non_finite()?,
-                })
-            else {
-                return Ok(None);
-            };
-            let candidate_distance = distance(candidate_position);
-            if candidate_distance.is_finite() && candidate_distance <= current_distance {
-                accepted = Some((candidate, candidate_distance));
-                break;
-            }
-            scale *= 0.5;
-        }
-        let Some((candidate, _)) = accepted else {
-            if current_distance <= fit_tolerance {
-                break;
-            }
-            return Ok(None);
-        };
-        parameters = candidate;
-        if scale * step_u.abs()
-            <= EPS_OFFSET_OFFSET_SURFACE_PARAMETERS_WITH_TOLERANCE_WITH_INDEX_E12
-                * (1.0 + parameters.u.abs())
-            && scale * step_v.abs()
-                <= EPS_OFFSET_OFFSET_SURFACE_PARAMETERS_WITH_TOLERANCE_WITH_INDEX_E12
-                    * (1.0 + parameters.v.abs())
-        {
-            break;
-        }
-    }
-    let Some(position) = finite_or_refusal(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-            .within_work_slice(geometry_budget, |admission| {
-                model_surface_point_by_id(admission, index, surface, parameters.u, parameters.v)
-            }),
-    )?
-    else {
+/// The parameters of `surface` nearest `target` from `seed`, within `domain`
+/// when one bounds the surface, and the distance there. The search is done
+/// within `reach` of the target. A search that exhausts the budget has no
+/// foot.
+pub(super) fn model_surface_foot(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    target: Point3,
+    seed: Point2,
+    domain: Option<[[f64; 2]; 2]>,
+    reach: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<(Point2, f64)>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(seed) = FinitePoint2::new(seed) else {
         return Ok(None);
     };
-    Ok((distance(position.get()) <= fit_tolerance).then_some(parameters))
+    let search = FootSearch {
+        axes: domain.map_or([FootAxis::Free; 2], |domain| domain.map(FootAxis::between)),
+        steps: 32,
+        trials: 8,
+        reach,
+    };
+    surface_foot(&search, target, seed.coordinates(), |[u, v]| {
+        if !geometry_budget.charge() {
+            return Err(EvaluationRefusal::WorkExhausted);
+        }
+        let at = Point2::new(u.get(), v.get());
+        Ok(model_surface_jet(
+            index,
+            surface,
+            at,
+            domain,
+            geometry_budget,
+        )?)
+    })
+    .map(|foot| {
+        foot.map(|foot| {
+            let [u, v] = foot.parameters;
+            (Point2::new(u.get(), v.get()), foot.distance)
+        })
+    })
+    .or_else(EvaluationRefusal::absent)
 }
 
 pub(super) fn coarse_model_surface_parameters(
@@ -1569,15 +1459,8 @@ fn initial_surface_parameters_with_index_and_budget(
                 .map(|parameter| parameter.map(FinitePoint2::get))
             },
             |tolerance| {
-                fit_nurbs_surface_parameter(
-                    geometry_budget.ctx,
-                    nurbs,
-                    point,
-                    seed,
-                    tolerance,
-                    geometry_budget,
-                )
-                .map(|parameter| parameter.map(FinitePoint2::get))
+                fit_nurbs_surface_parameter(surface, nurbs, point, seed, tolerance, geometry_budget)
+                    .map(|parameter| parameter.map(FinitePoint2::get))
             },
         ),
         SurfaceGeometry::Procedural { construction, .. } => {
@@ -1685,7 +1568,27 @@ struct SurfaceDerivative {
     periods: [Option<f64>; 2],
 }
 
-fn model_surface_derivative(
+/// The point and first partials of a surface that evaluates them, or `None`
+/// where a caller differences points instead.
+fn model_surface_partials(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    parameters: Point2,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<(Point3, Vector3, Vector3)>, cadmpeg_core::decode::ResourceLimit> {
+    Ok(finite_or_refusal(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+            .within_work_slice(geometry_budget, |admission| {
+                model_surface_partials_by_id(admission, index, surface, parameters.u, parameters.v)
+            }),
+    )?
+    .map(|partials| {
+        let partials = partials.into_raw();
+        (partials.point, partials.du, partials.dv)
+    }))
+}
+
+fn model_surface_difference(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     surface_derivative: &SurfaceDerivative,
@@ -1698,15 +1601,6 @@ fn model_surface_derivative(
         domain,
         periods,
     } = surface_derivative;
-
-    if let Some(partials) = finite_or_refusal(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-            .within_work_slice(geometry_budget, |admission| {
-                model_surface_partials_by_id(admission, index, surface, parameters.u, parameters.v)
-            }),
-    )? {
-        return Ok(Some(if along_u { partials.du } else { partials.dv }.get()));
-    }
 
     let mut before = parameters;
     let mut after = parameters;
@@ -1752,64 +1646,56 @@ fn model_surface_derivative(
     )))
 }
 
-fn model_surface_point_and_derivatives(
+/// The point and first partials of `surface`, the partials by differences
+/// within `domain` where the carrier states none.
+fn model_surface_jet(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     parameters: Point2,
     domain: Option<[[f64; 2]; 2]>,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<(Point3, Vector3, Vector3)>, cadmpeg_core::decode::ResourceLimit> {
-    if let Some(partials) = finite_or_refusal(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-            .within_work_slice(geometry_budget, |admission| {
-                model_surface_partials_by_id(admission, index, surface, parameters.u, parameters.v)
-            }),
-    )? {
-        let partials = partials.into_raw();
-        return Ok(Some((partials.point, partials.du, partials.dv)));
+) -> Result<Option<FootJet<2>>, cadmpeg_core::decode::ResourceLimit> {
+    let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx);
+    let exact = finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
+        model_surface_partials_by_id(admission, index, surface, parameters.u, parameters.v)
+    }))?;
+    if let Some(partials) = exact {
+        return Ok(Some(partials.into()));
     }
-    let Some(position) = finite_or_refusal(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-            .within_work_slice(geometry_budget, |admission| {
-                model_surface_point_by_id(admission, index, surface, parameters.u, parameters.v)
-            }),
-    )?
+    let Some(point) =
+        finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
+            model_surface_point_by_id(admission, index, surface, parameters.u, parameters.v)
+        }))?
     else {
         return Ok(None);
     };
-    let u_step = parameter_derivative_step(parameters.u, domain.map(|domain| domain[0]));
-    let v_step = parameter_derivative_step(parameters.v, domain.map(|domain| domain[1]));
-    let Some(du) = model_surface_derivative(
-        index,
-        surface,
-        &SurfaceDerivative {
-            parameters,
-            step: u_step,
-            along_u: true,
-            domain,
-            periods: [None, None],
-        },
-        geometry_budget,
-    )?
-    else {
-        return Ok(None);
+    let difference = |along_u: bool| {
+        let (parameter, axis) = if along_u {
+            (parameters.u, 0)
+        } else {
+            (parameters.v, 1)
+        };
+        model_surface_difference(
+            index,
+            surface,
+            &SurfaceDerivative {
+                parameters,
+                step: parameter_derivative_step(parameter, domain.map(|domain| domain[axis])),
+                along_u,
+                domain,
+                periods: [None, None],
+            },
+            geometry_budget,
+        )
     };
-    let Some(dv) = model_surface_derivative(
-        index,
-        surface,
-        &SurfaceDerivative {
-            parameters,
-            step: v_step,
-            along_u: false,
-            domain,
-            periods: [None, None],
-        },
-        geometry_budget,
-    )?
-    else {
-        return Ok(None);
-    };
-    Ok(Some((position.get(), du, dv)))
+    let (du, dv) = (difference(true)?, difference(false)?);
+    Ok(Some(FootJet {
+        point,
+        partials: du
+            .and_then(FiniteVector3::new)
+            .zip(dv.and_then(FiniteVector3::new))
+            .map(|(du, dv)| [du, dv]),
+    }))
 }
 
 /// Continue one chart-selected surface-intersection branch in both support
@@ -1844,7 +1730,7 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
         match geometry {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                 fit_nurbs_surface_parameter(
-                    geometry_budget.ctx,
+                    surface,
                     nurbs,
                     point,
                     seed,
@@ -1940,7 +1826,8 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
         chart[1].z - chart[0].z,
     );
     let Some(seed_tangent) =
-        intersection_parameter_tangent(index, surfaces, seed, space, first_chord, geometry_budget)?
+        intersection_parameter_jacobian(index, surfaces, seed, space, geometry_budget)?
+            .and_then(|jacobian| intersection_parameter_tangent(jacobian, first_chord))
     else {
         return Ok(None);
     };
@@ -1986,15 +1873,7 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
             chart_pair[1].y - chart_pair[0].y,
             chart_pair[1].z - chart_pair[0].z,
         );
-        let Some(tangent) = intersection_parameter_tangent(
-            index,
-            surfaces,
-            current,
-            space,
-            chord,
-            geometry_budget,
-        )?
-        else {
+        let Some(tangent) = intersection_parameter_tangent(jacobian, chord) else {
             return Ok(None);
         };
         let spatial_tangent = Vector3::new(
@@ -2014,8 +1893,7 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
             for (coordinate, period) in surface_periods.into_iter().enumerate() {
                 let index = side * 2 + coordinate;
                 if let Some(period) = period {
-                    predictor[index] =
-                        lift_periodic_parameter(predictor[index], current[index], period);
+                    predictor[index] = nearest_turn(predictor[index], current[index], period);
                 }
             }
         }
@@ -2065,45 +1943,6 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
     Ok(Some(lanes))
 }
 
-pub(crate) fn lift_periodic_parameter(value: f64, reference: f64, period: f64) -> f64 {
-    let direct = value + ((reference - value) / period).round() * period;
-    if direct.is_finite()
-        || !value.is_finite()
-        || !reference.is_finite()
-        || !period.is_finite()
-        || period <= 0.0
-    {
-        return direct;
-    }
-    let mut delta = value.rem_euclid(period) - reference.rem_euclid(period);
-    let half = period * 0.5;
-    if delta > half || (delta == half && reference < value) {
-        delta -= period;
-    } else if delta < -half || (delta == -half && reference > value) {
-        delta += period;
-    }
-    let lifted = reference + delta;
-    if lifted.is_finite() {
-        lifted
-    } else {
-        (reference - period.copysign(delta)) + delta
-    }
-}
-
-/// Lift each periodic parameter of a support lane by integral periods to the
-/// representative nearest the preceding lane sample.
-pub(super) fn unwrap_periodic_lane(periods: [Option<f64>; 2], uv: &mut [Point2]) {
-    for index in 1..uv.len() {
-        let previous = uv[index - 1];
-        if let Some(period) = periods[0] {
-            uv[index].u = lift_periodic_parameter(uv[index].u, previous.u, period);
-        }
-        if let Some(period) = periods[1] {
-            uv[index].v = lift_periodic_parameter(uv[index].v, previous.v, period);
-        }
-    }
-}
-
 /// Return the parameter periods of one surface carrier.
 pub(crate) fn surface_parameter_periods_with_index(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
@@ -2142,7 +1981,7 @@ fn period_step<'a>(
     ) -> Option<&'a ProceduralSurfaceDefinition>,
 ) -> PeriodStep<'a> {
     match geometry {
-        SurfaceGeometry::Solved(solved) => PeriodStep::Periods(solved_surface_periods(solved)),
+        SurfaceGeometry::Solved(solved) => PeriodStep::Periods(solved.parameter_periods()),
         SurfaceGeometry::Procedural {
             construction,
             cache,
@@ -2153,48 +1992,13 @@ fn period_step<'a>(
             Some(ProceduralSurfaceDefinition::AxisRevolution(_)) => {
                 PeriodStep::Periods([Some(std::f64::consts::TAU), None])
             }
-            _ => PeriodStep::Periods(cache.as_ref().map_or([None, None], solved_surface_periods)),
+            _ => PeriodStep::Periods(
+                cache
+                    .as_ref()
+                    .map_or([None, None], SolvedSurfaceGeometry::parameter_periods),
+            ),
         },
     }
-}
-
-pub(crate) fn solved_surface_periods(geometry: &SolvedSurfaceGeometry) -> [Option<f64>; 2] {
-    let turn = Some(std::f64::consts::TAU);
-    match geometry {
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_) => [turn, None],
-        SolvedSurfaceGeometry::Torus(_) => [turn, turn],
-        SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs_surface_periods(nurbs),
-        SolvedSurfaceGeometry::Transformed(placed) => solved_surface_periods(placed.basis()),
-        _ => [None, None],
-    }
-}
-
-pub(crate) fn nurbs_surface_periods(
-    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
-) -> [Option<f64>; 2] {
-    let period = |periodic: bool, knots: &[f64], degree: u32, count: usize| {
-        periodic.then(|| {
-            let degree = usize::try_from(degree).ok()?;
-            let period = knots.get(count)? - knots.get(degree)?;
-            (period.is_finite() && period > 0.0).then_some(period)
-        })?
-    };
-    [
-        period(
-            nurbs.u_periodic(),
-            nurbs.u_knots(),
-            nurbs.u_degree(),
-            nurbs.u_count(),
-        ),
-        period(
-            nurbs.v_periodic(),
-            nurbs.v_knots(),
-            nurbs.v_degree(),
-            nurbs.v_count(),
-        ),
-    ]
 }
 
 // Newton correction carries its chart, scale, and shared work slice together
@@ -2297,66 +2101,52 @@ struct IntersectionParameterSpace {
     periods: [[Option<f64>; 2]; 2],
 }
 
-fn intersection_parameter_tangent(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surfaces: [&SurfaceId; 2],
-    parameters: [f64; 4],
-    space: IntersectionParameterSpace,
-    chord: Vector3,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<[f64; 4]>, cadmpeg_core::decode::ResourceLimit> {
-    let Some(jacobian) =
-        intersection_parameter_jacobian(index, surfaces, parameters, space, geometry_budget)?
-    else {
-        return Ok(None);
-    };
-    Ok((|| -> Option<[f64; 4]> {
-        if let Some(tangent) = null_vector_3x4(jacobian) {
-            return Some(tangent);
-        }
-        let chord = FiniteVector3::new(chord).and_then(FiniteVector3::unit_nonzero)?;
-        let derivatives = [
-            [
-                Vector3::new(jacobian[0][0], jacobian[1][0], jacobian[2][0]),
-                Vector3::new(jacobian[0][1], jacobian[1][1], jacobian[2][1]),
-            ],
-            [
-                Vector3::new(-jacobian[0][2], -jacobian[1][2], -jacobian[2][2]),
-                Vector3::new(-jacobian[0][3], -jacobian[1][3], -jacobian[2][3]),
-            ],
-        ];
-        let mut tangent = [0.0; 4];
-        for side in 0..2 {
-            let (u, v) = least_squares_step(
-                FiniteVector3::new(derivatives[side][0])?,
-                FiniteVector3::new(derivatives[side][1])?,
-                chord,
-            )?;
-            let (u, v) = (u.get(), v.get());
-            let mapped = FiniteVector3::new(Vector3::new(
-                derivatives[side][0].x * u + derivatives[side][1].x * v,
-                derivatives[side][0].y * u + derivatives[side][1].y * v,
-                derivatives[side][0].z * u + derivatives[side][1].z * v,
-            ))
-            .and_then(FiniteVector3::unit_nonzero)?;
-            if mapped.dot(chord) < 1.0 - EPS_OFFSET_INTERSECTION_PARAMETER_TANGENT_E8 {
-                return None;
-            }
-            tangent[side * 2] = u;
-            tangent[side * 2 + 1] = v;
-        }
-        let scale = tangent
-            .iter()
-            .fold(0.0_f64, |scale, value| scale.max(value.abs()));
-        if !scale.is_finite() || scale == 0.0 {
+fn intersection_parameter_tangent(jacobian: [[f64; 4]; 3], chord: Vector3) -> Option<[f64; 4]> {
+    if let Some(tangent) = null_vector_3x4(jacobian) {
+        return Some(tangent);
+    }
+    let chord = FiniteVector3::new(chord).and_then(FiniteVector3::unit_nonzero)?;
+    let derivatives = [
+        [
+            Vector3::new(jacobian[0][0], jacobian[1][0], jacobian[2][0]),
+            Vector3::new(jacobian[0][1], jacobian[1][1], jacobian[2][1]),
+        ],
+        [
+            Vector3::new(-jacobian[0][2], -jacobian[1][2], -jacobian[2][2]),
+            Vector3::new(-jacobian[0][3], -jacobian[1][3], -jacobian[2][3]),
+        ],
+    ];
+    let mut tangent = [0.0; 4];
+    for side in 0..2 {
+        let (u, v) = least_squares_step(
+            FiniteVector3::new(derivatives[side][0])?,
+            FiniteVector3::new(derivatives[side][1])?,
+            chord,
+        )?;
+        let (u, v) = (u.get(), v.get());
+        let mapped = FiniteVector3::new(Vector3::new(
+            derivatives[side][0].x * u + derivatives[side][1].x * v,
+            derivatives[side][0].y * u + derivatives[side][1].y * v,
+            derivatives[side][0].z * u + derivatives[side][1].z * v,
+        ))
+        .and_then(FiniteVector3::unit_nonzero)?;
+        if mapped.dot(chord) < 1.0 - EPS_OFFSET_INTERSECTION_PARAMETER_TANGENT_E8 {
             return None;
         }
-        let tangent = tangent.map(|value| value / scale);
-        let norm = tangent
-            .iter()
-            .fold(0.0_f64, |norm, value| norm.hypot(*value));
-        Some(tangent.map(|value| value / norm))
-    })())
+        tangent[side * 2] = u;
+        tangent[side * 2 + 1] = v;
+    }
+    let scale = tangent
+        .iter()
+        .fold(0.0_f64, |scale, value| scale.max(value.abs()));
+    if !scale.is_finite() || scale == 0.0 {
+        return None;
+    }
+    let tangent = tangent.map(|value| value / scale);
+    let norm = tangent
+        .iter()
+        .fold(0.0_f64, |norm, value| norm.hypot(*value));
+    Some(tangent.map(|value| value / norm))
 }
 
 fn intersection_parameter_jacobian(
@@ -2372,11 +2162,17 @@ fn intersection_parameter_jacobian(
     ];
     let mut derivatives = [[Vector3::new(0.0, 0.0, 0.0); 2]; 2];
     for side in 0..2 {
+        if let Some((_, du, dv)) =
+            model_surface_partials(index, surfaces[side], pairs[side], geometry_budget)?
+        {
+            derivatives[side] = [du, dv];
+            continue;
+        }
         let u_step =
             parameter_derivative_step(pairs[side].u, space.domains[side].map(|value| value[0]));
         let v_step =
             parameter_derivative_step(pairs[side].v, space.domains[side].map(|value| value[1]));
-        let Some(du) = model_surface_derivative(
+        let Some(du) = model_surface_difference(
             index,
             surfaces[side],
             &SurfaceDerivative {
@@ -2391,7 +2187,7 @@ fn intersection_parameter_jacobian(
         else {
             return Ok(None);
         };
-        let Some(dv) = model_surface_derivative(
+        let Some(dv) = model_surface_difference(
             index,
             surfaces[side],
             &SurfaceDerivative {
@@ -2652,7 +2448,7 @@ pub(crate) fn intersection_side(
                     Point2::new(u, v)
                 })
                 .collect::<Vec<_>>();
-            unwrap_periodic_lane(periods, &mut model);
+            unwrap_lane(periods, &mut model);
             model
                 .into_iter()
                 .map(|point| FinitePoint2::new(point).map(FinitePoint2::get))
@@ -3112,11 +2908,11 @@ pub(crate) struct SupportParameterMaps(
 );
 
 /// The parameter map and the model parameter periods of one procedural
-/// surface.
+/// surface. A surface without periods here has those of its cache.
 #[derive(Clone, Copy)]
 struct ProceduralParameterization {
     map: Option<SupportParameterMap>,
-    periods: [Option<f64>; 2],
+    periods: Option<[Option<f64>; 2]>,
 }
 
 impl SupportParameterMaps {
@@ -3171,12 +2967,12 @@ impl SupportParameterMaps {
                     },
                     periods: match procedural.definition() {
                         ProceduralSurfaceDefinition::Offset(offset) => {
-                            surface_of(offset.support()).map_or([None, None], periods_of)
+                            Some(surface_of(offset.support()).map_or([None, None], periods_of))
                         }
                         ProceduralSurfaceDefinition::AxisRevolution(_) => {
-                            [Some(std::f64::consts::TAU), None]
+                            Some([Some(std::f64::consts::TAU), None])
                         }
-                        _ => [None, None],
+                        _ => None,
                     },
                 });
         }
@@ -3201,15 +2997,17 @@ impl SupportParameterMaps {
     /// table as [`Self::get`].
     pub(crate) fn periods(&self, ir: &CadIr, surface: &SurfaceGeometry) -> [Option<f64>; 2] {
         match surface {
-            SurfaceGeometry::Solved(_) => match period_step(surface, |_| None) {
-                PeriodStep::Periods(periods) => periods,
-                PeriodStep::Support(_) => [None, None],
-            },
-            SurfaceGeometry::Procedural { construction, .. } => self
+            SurfaceGeometry::Solved(solved) => solved.parameter_periods(),
+            SurfaceGeometry::Procedural {
+                construction,
+                cache,
+            } => self
                 .0
                 .get_or_init(|| Self::read(ir))
                 .get(construction.as_str())
-                .map_or([None, None], |parameterization| parameterization.periods),
+                .and_then(|parameterization| parameterization.periods)
+                .or_else(|| cache.as_ref().map(SolvedSurfaceGeometry::parameter_periods))
+                .unwrap_or([None, None]),
         }
     }
 }

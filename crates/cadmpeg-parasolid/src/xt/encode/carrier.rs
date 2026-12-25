@@ -10,6 +10,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::units::FinitePoint3;
 
+use super::construction::NoConeRecord;
 use super::length::{metres, weighted_metres};
 use super::record::{be16, be32, bef64, tag, take_attr};
 
@@ -64,17 +65,18 @@ pub fn surface_values(
             let origin = cone_surface.origin().get();
             let axis = cone_surface.frame().axis().as_raw();
             let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
             let half_angle = cone_surface.half_angle().get();
-            if ratio != 1.0 {
-                return Err(CodecError::NotImplemented(format!(
-                    "{label} compact cone carriers encode circular cones only"
-                )));
-            }
-            if !(half_angle > 0.0 && half_angle < std::f64::consts::FRAC_PI_2) {
-                return Err(CodecError::NotImplemented(format!(
-                    "{label} compact cone carriers require an acute positive half-angle"
-                )));
+            if let Some(reason) = NoConeRecord::of(cone_surface) {
+                return Err(CodecError::NotImplemented(match reason {
+                    NoConeRecord::Elliptical => {
+                        format!("{label} compact cone carriers encode circular cones only")
+                    }
+                    NoConeRecord::HalfAngle => {
+                        format!(
+                            "{label} compact cone carriers require an acute positive half-angle"
+                        )
+                    }
+                }));
             }
             let [sine, cosine] = super::angle::cone_half_angle_fields(half_angle);
             (
@@ -361,15 +363,16 @@ pub(super) fn unique_knots(
     Ok(out)
 }
 
-fn f64_array(
+/// The header of a counted value array of `kind` that holds `len` values.
+fn array_header(
     out: &mut Vec<u8>,
     kind: u8,
     attr: u16,
-    values: impl ExactSizeIterator<Item = f64>,
+    len: usize,
     entity: &str,
     label: &str,
 ) -> Result<(), CodecError> {
-    let count = u32::try_from(values.len()).map_err(|_| {
+    let count = u32::try_from(len).map_err(|_| {
         CodecError::NotImplemented(format!(
             "{label} NURBS carrier {entity} array length exceeds the native u32 field"
         ))
@@ -378,6 +381,18 @@ fn f64_array(
     out.push(0x2b);
     be32(out, count);
     be16(out, attr);
+    Ok(())
+}
+
+fn f64_array(
+    out: &mut Vec<u8>,
+    kind: u8,
+    attr: u16,
+    values: impl ExactSizeIterator<Item = f64>,
+    entity: &str,
+    label: &str,
+) -> Result<(), CodecError> {
+    array_header(out, kind, attr, values.len(), entity, label)?;
     for value in values {
         bef64(out, value);
     }
@@ -391,15 +406,7 @@ fn u16_array(
     entity: &str,
     label: &str,
 ) -> Result<(), CodecError> {
-    let count = u32::try_from(values.len()).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "{label} NURBS carrier {entity} array length exceeds the native u32 field"
-        ))
-    })?;
-    tag(out, 0x7f);
-    out.push(0x2b);
-    be32(out, count);
-    be16(out, attr);
+    array_header(out, 0x7f, attr, values.len(), entity, label)?;
     for value in values {
         be16(out, value);
     }

@@ -3,7 +3,7 @@
 use super::marker;
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::relations::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus, SketchNativeOperand,
+    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchNativeOperand,
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{
@@ -15,8 +15,10 @@ use crate::resolved_features::relation_loci::typed_relation_definition;
 use crate::resolved_features::relation_loci::unique_linked_endpoint_locus;
 use crate::resolved_features::transforms::{marker_entities, MarkerEntityFilter};
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
+use crate::test_support::design::point_entity;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashMap};
@@ -229,7 +231,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
     let mut coordinate_loci = joins.clone();
     coordinate_loci.insert(
         coordinate_horizontal.id().to_string(),
-        vec![crate::design_read::relations::SketchLocus::Start(
+        vec![cadmpeg_ir::design::stated_relation::SketchLocus::Start(
             first.clone(),
         )],
     );
@@ -391,8 +393,8 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         .unwrap(),
         Some(SketchConstraintDefinitionInput::CoincidentLoci {
             loci: vec![
-                crate::design_read::relations::SketchLocus::Start(first.clone()),
-                crate::design_read::relations::SketchLocus::End(
+                cadmpeg_ir::design::stated_relation::SketchLocus::Start(first.clone()),
+                cadmpeg_ir::design::stated_relation::SketchLocus::End(
                     SketchEntityId::mint("synthetic:test:id#second").unwrap()
                 ),
             ],
@@ -414,8 +416,8 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         .unwrap(),
         Some(SketchConstraintDefinitionInput::SameCoordinate {
             relation: crate::design_read::relations::SketchSameCoordinate::try_new(
-                crate::design_read::relations::SketchLocus::Start(first.clone()),
-                crate::design_read::relations::SketchLocus::End(
+                cadmpeg_ir::design::stated_relation::SketchLocus::Start(first.clone()),
+                cadmpeg_ir::design::stated_relation::SketchLocus::End(
                     SketchEntityId::mint("synthetic:test:id#second").unwrap()
                 ),
                 SketchCoordinateAxis::V
@@ -437,8 +439,8 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         .unwrap(),
         Some(SketchConstraintDefinitionInput::SameCoordinate {
             relation: crate::design_read::relations::SketchSameCoordinate::try_new(
-                crate::design_read::relations::SketchLocus::Start(first.clone()),
-                crate::design_read::relations::SketchLocus::End(
+                cadmpeg_ir::design::stated_relation::SketchLocus::Start(first.clone()),
+                cadmpeg_ir::design::stated_relation::SketchLocus::End(
                     SketchEntityId::mint("synthetic:test:id#second").unwrap()
                 ),
                 SketchCoordinateAxis::V
@@ -466,7 +468,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
     let mut midpoint_loci = joins.clone();
     midpoint_loci.insert(
         entity_marker.id().to_string(),
-        vec![crate::design_read::relations::SketchLocus::End(
+        vec![cadmpeg_ir::design::stated_relation::SketchLocus::End(
             SketchEntityId::mint("synthetic:test:id#second").unwrap(),
         )],
     );
@@ -481,7 +483,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         )
         .unwrap(),
         Some(SketchConstraintDefinitionInput::Midpoint {
-            point: crate::design_read::relations::SketchLocus::Start(first.clone()),
+            point: cadmpeg_ir::design::stated_relation::SketchLocus::Start(first.clone()),
             entity: SketchEntityId::mint("synthetic:test:id#second").unwrap(),
         })
     );
@@ -490,7 +492,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
     let mut arc_loci = midpoint_loci.clone();
     arc_loci.insert(
         arc_marker.id().to_string(),
-        vec![crate::design_read::relations::SketchLocus::Entity(
+        vec![cadmpeg_ir::design::stated_relation::SketchLocus::Entity(
             SketchEntityId::mint("synthetic:test:id#second").unwrap(),
         )],
     );
@@ -827,7 +829,7 @@ fn line_handle_interior_points_identify_profile_entities() {
     ] {
         assert_eq!(
             joins[marker],
-            vec![crate::design_read::relations::SketchLocus::Entity(
+            vec![cadmpeg_ir::design::stated_relation::SketchLocus::Entity(
                 entity.clone()
             )]
         );
@@ -982,13 +984,10 @@ fn symmetry_invariant_marker_identifies_profile_entity() {
         .unwrap(),
     );
     let points = [-10.0, 10.0].map(|u| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:id#point-{u}")).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, 0.0),
-            })
-            .unwrap(),
+        point_entity(
+            format!("synthetic:test:id#point-{u}"),
+            &sketch,
+            Point2::new(u, 0.0),
         )
         .with_construction(true)
     });
@@ -1025,6 +1024,8 @@ fn symmetry_invariant_marker_identifies_profile_entity() {
         .expect("find the profile loci for each marker");
     assert_eq!(
         joins["circle-marker"],
-        vec![crate::design_read::relations::SketchLocus::Entity(circle)]
+        vec![cadmpeg_ir::design::stated_relation::SketchLocus::Entity(
+            circle
+        )]
     );
 }

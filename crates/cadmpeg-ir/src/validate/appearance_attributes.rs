@@ -5,7 +5,7 @@
 //! PMI, drawing, or presentation record, or a neutral record by its arena;
 //! and the `native_ref` of each record.
 
-use crate::report::check::Ruled;
+use super::design::error;
 use std::collections::BTreeSet;
 
 use crate::appearance::AppearanceTarget;
@@ -36,8 +36,9 @@ pub(super) fn check_appearance_attributes_with<'ir>(
         .filter(|definition| !definition.occurrences.is_empty())
         .map(|definition| definition.id.as_str())
         .collect();
-    let mut arenas = ArenaIds::new();
-    let mut stated = std::collections::HashMap::new();
+    let mut arenas = ArenaIds::default();
+    let mut stated =
+        std::collections::HashMap::with_hasher(crate::index::FastBuildHasher::default());
     for binding in &ir.model.appearance_bindings {
         let owner = binding.id.as_str();
         match &binding.target.entity {
@@ -282,7 +283,11 @@ fn unresolved_target<'t>(
     (!found).then_some((kind, id))
 }
 
-type ArenaIds<'a> = std::collections::HashMap<&'static str, std::collections::HashSet<&'a str>>;
+type ArenaIds<'a> = std::collections::HashMap<
+    &'static str,
+    std::collections::HashSet<&'a str, crate::index::FastBuildHasher>,
+    crate::index::FastBuildHasher,
+>;
 
 macro_rules! record_arena_holds {
     (@arena $ir:ident, $arena:ident, $id:ident, $named:ident, $found:ident, $field:ident, process) => {};
@@ -359,16 +364,6 @@ fn missing(findings: &mut Vec<Finding>, owner: &str, kind: &str, id: &str) {
             "appearance_attributes.references-missing",
             "references missing {kind} `{id}`"
         ),
-    );
-}
-
-fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    super::record_finding(
-        findings,
-        Check::Design,
-        Severity::Error,
-        Some(entity),
-        message,
     );
 }
 

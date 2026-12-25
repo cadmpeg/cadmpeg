@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! World-coordinate application mesh contracts.
 
+use crate::test_support::link_list_property;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::fmt::Write;
@@ -15,17 +16,6 @@ fn placement(name: &str, position: [f64; 3], quarter_turn: bool) -> String {
     let qz = usize::from(quarter_turn);
     format!(
         r#"<Property name="{name}" type="App::PropertyPlacement"><PropertyPlacement Px="{x}" Py="{y}" Pz="{z}" Q0="0" Q1="0" Q2="{qz}" Q3="1"/></Property>"#
-    )
-}
-
-fn members(names: &[&str]) -> String {
-    let mut links = String::new();
-    for name in names {
-        write!(links, r#"<Link value="{name}"/>"#).unwrap();
-    }
-    format!(
-        r#"<Property name="Group" type="App::PropertyLinkList"><LinkList count="{}">{links}</LinkList></Property>"#,
-        names.len()
     )
 }
 
@@ -105,6 +95,8 @@ fn decode(
         .expect("mesh archive")
 }
 
+/// Asserts the corners of the one triangle of a placed mesh, in the order that
+/// states its outside.
 fn assert_vertices(result: &cadmpeg_ir::DecodeResult, index: usize, expected: [[f64; 3]; 3]) {
     let meshes = &result.ir().model.tessellations;
     let is_source = |mesh: &&cadmpeg_ir::tessellation::Tessellation| {
@@ -118,10 +110,10 @@ fn assert_vertices(result: &cadmpeg_ir::DecodeResult, index: usize, expected: [[
         meshes.iter().filter(|mesh| !is_source(mesh)).nth(index - 1)
     }
     .expect("placed mesh use");
-    assert_eq!(mesh.triangles(), [[0, 1, 2]]);
+    assert_eq!(mesh.triangles().len(), 1);
     assert_eq!(mesh.vertex_count(), 3);
-    for (point, expected) in mesh.vertices().iter().zip(expected) {
-        let point = point.get();
+    for (corner, expected) in mesh.triangles()[0].into_iter().zip(expected) {
+        let point = mesh.vertices()[usize::try_from(corner).unwrap()].get();
         for (actual, expected) in [point.x, point.y, point.z].into_iter().zip(expected) {
             assert!(
                 (actual - expected).abs() < EPS_COORDINATE,
@@ -195,7 +187,7 @@ fn application_mesh_composes_nested_container_placements() {
                 "Outer",
                 "App::Part",
                 vec![
-                    members(&["Inner"]),
+                    link_list_property("Group", &["Inner"]),
                     placement("Placement", [10.0, 0.0, 0.0], true),
                 ],
             ),
@@ -203,7 +195,7 @@ fn application_mesh_composes_nested_container_placements() {
                 "Inner",
                 "App::Part",
                 vec![
-                    members(&["Mesh"]),
+                    link_list_property("Group", &["Mesh"]),
                     placement("Placement", [2.0, 0.0, 0.0], false),
                 ],
             ),
@@ -231,7 +223,7 @@ fn application_mesh_in_an_unplaced_container_keeps_its_own_placement() {
                 "Holder",
                 "App::Part",
                 vec![
-                    members(&["Mesh"]),
+                    link_list_property("Group", &["Mesh"]),
                     r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="NaN"/></Property>"#.to_owned(),
                 ],
             ),
@@ -339,7 +331,7 @@ fn hidden_part_hides_its_mesh_but_linked_part_keeps_child_visibility() {
                 "Part",
                 "App::Part",
                 vec![
-                    members(&["Mesh"]),
+                    link_list_property("Group", &["Mesh"]),
                     placement("Placement", [0.0, 0.0, 0.0], false),
                 ],
             ),
@@ -437,7 +429,7 @@ fn application_mesh_linked_container_uses_relative_child_placement() {
                     "Part",
                     "App::Part",
                     vec![
-                        members(&["Mesh"]),
+                        link_list_property("Group", &["Mesh"]),
                         placement("Placement", [4.0, 0.0, 0.0], false),
                     ],
                 ),
@@ -502,7 +494,7 @@ fn application_mesh_link_scale_transforms_prototype_translation_and_vertices() {
     assert_vertices(
         &result,
         1,
-        [[6.0, 0.0, 0.0], [2.0, 0.0, 0.0], [6.0, 9.0, 0.0]],
+        [[6.0, 0.0, 0.0], [6.0, 9.0, 0.0], [2.0, 0.0, 0.0]],
     );
     assert_eq!(loss_codes(&result), Vec::<String>::new());
 }
@@ -546,7 +538,7 @@ fn application_mesh_nested_link_fanout_has_a_shared_work_bound() {
         (
             "Part".to_owned(),
             "App::Part",
-            vec![members(&group_members)],
+            vec![link_list_property("Group", &group_members)],
         ),
     ];
     for name in &child_names {

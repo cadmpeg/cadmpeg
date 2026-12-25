@@ -9,6 +9,8 @@ use flate2::read::DeflateDecoder;
 use flate2::{Decompress, FlushDecompress, Status};
 
 const INFLATE_CHUNK: usize = 8192;
+/// Expanded bytes that one read of a decoder gives to the writer.
+const OUTPUT_CHUNK: usize = 16 * 1024;
 
 /// Inflates one zlib member that starts at `source`.
 ///
@@ -286,18 +288,37 @@ impl<'ctx, 'a> DclOutput<'ctx, 'a> {
     }
 }
 
-/// Inflates exactly one zlib member and rejects truncation or trailing input.
+/// Inflates the one zlib member that fills `source`. Truncation and bytes after
+/// the member's end are errors. `spec` is the stated expanded size, if any.
 pub fn inflate_zlib_exact<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'_>,
+    spec: ExpandSpec,
 ) -> Result<View<'a>, CodecError> {
-    let (view, consumed) = inflate_zlib_member(ctx, source, ExpandSpec::Unknown)?;
+    filling_zlib_writer(ctx, source, spec)?.finalize()
+}
+
+/// [`inflate_zlib_exact`] into an owned buffer.
+pub fn inflate_zlib_exact_owned(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+    spec: ExpandSpec,
+) -> Result<Vec<u8>, CodecError> {
+    filling_zlib_writer(ctx, source, spec)?.finalize_owned()
+}
+
+fn filling_zlib_writer<'ctx, 'a>(
+    ctx: &'ctx DecodeContext<'a>,
+    source: View<'_>,
+    spec: ExpandSpec,
+) -> Result<ExpandWriter<'ctx, 'a>, CodecError> {
+    let (writer, consumed) = inflate_zlib_writer(ctx, source, spec)?;
     if consumed != source.window().len() {
         return Err(CodecError::Malformed(
             "zlib member does not exhaust its declared input".into(),
         ));
     }
-    Ok(view)
+    Ok(writer)
 }
 
 /// Inflates exactly one Zstandard data frame through the shared bounded decoder.
@@ -306,74 +327,47 @@ pub fn inflate_zstd_exact<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'a>,
 ) -> Result<View<'a>, CodecError> {
-    require_single_zstd_frame(source)?;
-    let mut decoder = ctx.open_zstd(source)?;
-    let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
-    let mut chunk = [0_u8; INFLATE_CHUNK];
-    loop {
-        let count = decoder.read_chunk(&mut chunk)?;
-        if count == 0 {
-            break;
+    match cadmpeg_core::decode::zstd::data_frame_len(source)? {
+        Some(length) if length == source.window().len() => {}
+        Some(_) => {
+            return Err(CodecError::Malformed(
+                "Zstandard frame does not exhaust its declared input".into(),
+            ))
         }
-        writer.write(&chunk[..count])?;
+        None => {
+            return Err(CodecError::Malformed(
+                "expected one Zstandard data frame".into(),
+            ))
+        }
     }
-    writer.finalize()
+    zstd_writer(ctx, source, ExpandSpec::Unknown)?.finalize()
 }
 
-// RFC 8878 sections 3.1.1.1 and 3.1.1.2 delimit one frame without decoding it.
-// open_zstd owns content, checksum, dictionary and window validation.
-fn require_single_zstd_frame(mut source: View<'_>) -> Result<(), CodecError> {
-    if source.req_u32_le()? != 0xfd2f_b528 {
-        return Err(CodecError::Malformed(
-            "expected one Zstandard data frame".into(),
-        ));
-    }
-    let flags = source.req_u8()?;
-    let single_segment = flags & 0x20 != 0;
-    if !single_segment {
-        source.req_u8()?;
-    }
-    let dictionary_size = match flags & 3 {
-        0 => 0,
-        1 => 1,
-        2 => 2,
-        _ => 4,
-    };
-    source.req_take(dictionary_size)?;
-    let content_size_width = match flags >> 6 {
-        0 => usize::from(single_segment),
-        1 => 2,
-        2 => 4,
-        _ => 8,
-    };
-    source.req_take(content_size_width)?;
+/// The expansion of the Zstandard frames that `source` holds.
+pub(crate) fn zstd_writer<'ctx, 'a>(
+    ctx: &'ctx DecodeContext<'a>,
+    source: View<'a>,
+    spec: ExpandSpec,
+) -> Result<ExpandWriter<'ctx, 'a>, CodecError> {
+    let mut decoder = ctx.open_zstd(source)?;
+    let mut writer = ctx.begin_expand(spec)?;
+    write_chunks(&mut writer, |chunk| decoder.read_chunk(chunk))?;
+    Ok(writer)
+}
+
+/// Writes what `read_chunk` gives into `writer`, until a read gives no byte.
+pub(crate) fn write_chunks(
+    writer: &mut ExpandWriter<'_, '_>,
+    mut read_chunk: impl FnMut(&mut [u8]) -> Result<usize, CodecError>,
+) -> Result<(), CodecError> {
+    let mut chunk = [0_u8; OUTPUT_CHUNK];
     loop {
-        let low = u32::from(source.req_u8()?);
-        let header = low | (u32::from(source.req_u16_le()?) << 8);
-        let block_size = match (header >> 1) & 3 {
-            0 | 2 => usize::try_from(header >> 3)
-                .map_err(|_| CodecError::Malformed("Zstandard block size overflow".into()))?,
-            1 => 1,
-            _ => {
-                return Err(CodecError::Malformed(
-                    "reserved Zstandard block type".into(),
-                ))
-            }
-        };
-        source.req_take(block_size)?;
-        if header & 1 != 0 {
-            break;
+        let read = read_chunk(&mut chunk)?;
+        if read == 0 {
+            return Ok(());
         }
+        writer.write(&chunk[..read])?;
     }
-    if flags & 4 != 0 {
-        source.req_u32_le()?;
-    }
-    if !source.is_empty() {
-        return Err(CodecError::Malformed(
-            "Zstandard frame does not exhaust its declared input".into(),
-        ));
-    }
-    Ok(())
 }
 
 /// Inflates a raw-DEFLATE member that occupies all of `source`.
@@ -384,7 +378,7 @@ pub fn inflate_deflate<'a>(
     source: View<'_>,
     spec: ExpandSpec,
 ) -> Result<View<'a>, CodecError> {
-    inflate_deflate_writer(ctx, source, spec)?.finalize()
+    whole_deflate_writer(ctx, source, spec)?.finalize()
 }
 
 /// Inflates a raw-DEFLATE member into an owned buffer without copying arena output.
@@ -393,32 +387,38 @@ pub fn inflate_deflate_owned(
     source: View<'_>,
     spec: ExpandSpec,
 ) -> Result<Vec<u8>, CodecError> {
-    inflate_deflate_writer(ctx, source, spec)?.finalize_owned()
+    whole_deflate_writer(ctx, source, spec)?.finalize_owned()
 }
 
-fn inflate_deflate_writer<'ctx, 'a>(
+fn whole_deflate_writer<'ctx, 'a>(
     ctx: &'ctx DecodeContext<'a>,
     source: View<'_>,
     spec: ExpandSpec,
 ) -> Result<ExpandWriter<'ctx, 'a>, CodecError> {
-    let mut decoder = DeflateDecoder::new(source.window());
-    let mut writer = ctx.begin_expand(spec)?;
-    let mut chunk = [0_u8; INFLATE_CHUNK];
-    loop {
-        let read = decoder.read(&mut chunk).map_err(|error| {
-            CodecError::malformed(format_args!("invalid raw-DEFLATE member: {error}"))
-        })?;
-        if read == 0 {
-            break;
-        }
-        writer.write(&chunk[..read])?;
-    }
-    if decoder.total_in() != cadmpeg_core::decode::u64_from_index(source.window().len()) {
+    let (writer, exhausted) = deflate_writer(ctx, source, spec, |error| {
+        CodecError::malformed(format_args!("invalid raw-DEFLATE member: {error}"))
+    })?;
+    if !exhausted {
         return Err(CodecError::Malformed(
             "raw-DEFLATE member does not exhaust its declared input".into(),
         ));
     }
     Ok(writer)
+}
+
+/// The expansion of the raw-DEFLATE member that starts at `source`, and
+/// whether it ends at the end of `source`. `invalid` states a stream error.
+pub(crate) fn deflate_writer<'ctx, 'a>(
+    ctx: &'ctx DecodeContext<'a>,
+    source: View<'_>,
+    spec: ExpandSpec,
+    invalid: impl Fn(std::io::Error) -> CodecError,
+) -> Result<(ExpandWriter<'ctx, 'a>, bool), CodecError> {
+    let mut decoder = DeflateDecoder::new(source.window());
+    let mut writer = ctx.begin_expand(spec)?;
+    write_chunks(&mut writer, |chunk| decoder.read(chunk).map_err(&invalid))?;
+    let whole = cadmpeg_core::decode::u64_from_index(source.window().len());
+    Ok((writer, decoder.total_in() == whole))
 }
 
 /// Expands one ZIP member stored as Zstandard (method 93) into an owned buffer.
@@ -442,17 +442,7 @@ pub fn expand_zstd_member_owned(
         stored.len(),
     )))?;
     source.write(stored)?;
-    let mut decoder = ctx.open_zstd(source.finalize()?)?;
-    let mut writer = ctx.begin_expand(spec)?;
-    let mut chunk = [0_u8; INFLATE_CHUNK];
-    loop {
-        let read = decoder.read_chunk(&mut chunk)?;
-        if read == 0 {
-            break;
-        }
-        writer.write(&chunk[..read])?;
-    }
-    let bytes = writer.finalize_owned()?;
+    let bytes = zstd_writer(ctx, source.finalize()?, spec)?.finalize_owned()?;
     if crc32fast::hash(&bytes) != crc32 {
         return Err(CodecError::Malformed(
             "Zstandard ZIP member fails its CRC-32".into(),
@@ -466,150 +456,152 @@ mod tests {
     use std::io::Write as _;
 
     use cadmpeg_core::decode::{
-        DecodeArena, DecodeContext, DecodePolicy, ExpandSpec, ResourceDimension,
+        DecodeArena, DecodeContext, DecodePolicy, ExpandSpec, ResourceDimension, View,
     };
     use cadmpeg_core::CodecError;
     use flate2::{write::DeflateEncoder, write::ZlibEncoder, Compression};
 
     use super::{
         expand_zstd_member_owned, inflate_deflate, inflate_deflate_owned, inflate_zlib_exact,
-        inflate_zlib_member, inflate_zlib_member_owned,
+        inflate_zlib_exact_owned, inflate_zlib_member, inflate_zlib_member_owned,
     };
 
+    mod chunks;
     mod explode;
     mod zstd;
 
-    #[test]
-    fn owned_deflate_expansion_refuses_per_expand_limit() {
+    fn zlib_of(payload: &[u8]) -> Vec<u8> {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(payload).expect("write test member");
+        encoder.finish().expect("finish test member")
+    }
+
+    fn deflate_of(payload: &[u8]) -> Vec<u8> {
         let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-        encoder
-            .write_all(b"owned output")
-            .expect("write test member");
-        let compressed = encoder.finish().expect("finish test member");
+        encoder.write_all(payload).expect("write test member");
+        encoder.finish().expect("finish test member")
+    }
+
+    /// Runs `test` on a decode context whose root holds `input`, under `policy`.
+    fn with_root(
+        input: &[u8],
+        policy: &DecodePolicy,
+        test: impl FnOnce(&DecodeContext<'_>, View<'_>),
+    ) {
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(input, &arena, policy).expect("root");
+        test(&ctx, root);
+    }
+
+    /// `expand` refuses its output when one expansion may hold 11 bytes.
+    #[track_caller]
+    fn assert_refused_past_11_bytes<T: std::fmt::Debug>(
+        compressed: &[u8],
+        expand: impl FnOnce(&DecodeContext<'_>, View<'_>) -> Result<T, CodecError>,
+    ) {
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
         policy.limits.max_decompressed_bytes_per_expand = 11;
         let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &policy).expect("root");
-        let error = inflate_deflate_owned(&ctx, root, ExpandSpec::Exact(12))
-            .expect_err("the per-expansion limit refuses the owned output");
+            DecodeContext::from_root_bytes(compressed, &arena, &policy).expect("root");
+        let error = expand(&ctx, root).expect_err("the per-expansion limit refuses the output");
         assert!(matches!(error, CodecError::ResourceLimit(limit)
             if limit.dimension == ResourceDimension::DecompressedBytes && limit.limit == 11));
+    }
 
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &DecodePolicy::service())
-                .expect("root");
-        assert_eq!(
-            inflate_deflate_owned(&ctx, root, ExpandSpec::Exact(12)).expect("owned expansion"),
-            b"owned output"
-        );
+    #[test]
+    fn owned_deflate_expansion_refuses_per_expand_limit() {
+        let compressed = deflate_of(b"owned output");
+        assert_refused_past_11_bytes(&compressed, |ctx, root| {
+            inflate_deflate_owned(ctx, root, ExpandSpec::Exact(12))
+        });
+        with_root(&compressed, &DecodePolicy::service(), |ctx, root| {
+            assert_eq!(
+                inflate_deflate_owned(ctx, root, ExpandSpec::Exact(12)).expect("owned expansion"),
+                b"owned output"
+            );
+        });
     }
 
     #[test]
     fn owned_zlib_expansion_refuses_per_expand_limit() {
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder
-            .write_all(b"owned member")
-            .expect("write test member");
-        let compressed = encoder.finish().expect("finish test member");
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_decompressed_bytes_per_expand = 11;
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &policy).expect("root");
-        let error = inflate_zlib_member_owned(&ctx, root, ExpandSpec::Exact(12))
-            .expect_err("the per-expansion limit refuses the owned output");
-        assert!(matches!(error, CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::DecompressedBytes && limit.limit == 11));
-
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &DecodePolicy::service())
-                .expect("root");
-        let (output, consumed) =
-            inflate_zlib_member_owned(&ctx, root, ExpandSpec::Exact(12)).expect("owned expansion");
-        assert_eq!(output, b"owned member");
-        assert_eq!(consumed, compressed.len());
+        let compressed = zlib_of(b"owned member");
+        assert_refused_past_11_bytes(&compressed, |ctx, root| {
+            inflate_zlib_member_owned(ctx, root, ExpandSpec::Exact(12))
+        });
+        with_root(&compressed, &DecodePolicy::service(), |ctx, root| {
+            let (output, consumed) = inflate_zlib_member_owned(ctx, root, ExpandSpec::Exact(12))
+                .expect("owned expansion");
+            assert_eq!(output, b"owned member");
+            assert_eq!(consumed, compressed.len());
+        });
     }
 
     #[test]
     fn exact_inflate_rejects_trailing_bytes() {
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(b"one member").expect("write test member");
-        let mut compressed = encoder.finish().expect("finish test member");
+        let mut compressed = zlib_of(b"one member");
         compressed.extend_from_slice(b"suffix");
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &DecodePolicy::default())
-                .expect("test input fits the root allowance");
-        assert!(inflate_zlib_exact(&ctx, root).is_err());
+        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
+            assert!(inflate_zlib_exact(ctx, root, ExpandSpec::Unknown).is_err());
+            assert!(inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(10)).is_err());
+        });
     }
 
     #[test]
     fn exact_inflate_accepts_one_complete_member() {
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(b"one member").expect("write test member");
-        let compressed = encoder.finish().expect("finish test member");
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &DecodePolicy::default())
-                .expect("test input fits the root allowance");
-        assert_eq!(
-            inflate_zlib_exact(&ctx, root)
-                .expect("complete member inflates")
-                .window(),
-            b"one member"
-        );
+        let compressed = zlib_of(b"one member");
+        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
+            assert_eq!(
+                inflate_zlib_exact(ctx, root, ExpandSpec::Unknown)
+                    .expect("complete member inflates")
+                    .window(),
+                b"one member"
+            );
+            assert_eq!(
+                inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(10))
+                    .expect("complete member inflates to its stated size"),
+                b"one member"
+            );
+            assert!(inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(9)).is_err());
+        });
     }
 
     #[test]
     fn zlib_member_reports_consumed_and_ignores_trailing_input() {
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(b"one member").expect("write test member");
-        let member = encoder.finish().expect("finish test member");
-        let member_len = member.len();
-        let mut compressed = member;
+        let mut compressed = zlib_of(b"one member");
+        let member_len = compressed.len();
         compressed.extend_from_slice(b"suffix");
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &DecodePolicy::default())
-                .expect("test input fits the root allowance");
-        let (view, consumed) = inflate_zlib_member(&ctx, root, ExpandSpec::Unknown)
-            .expect("member inflates from a longer view");
-        assert_eq!(view.window(), b"one member");
-        assert_eq!(consumed, member_len);
+        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
+            let (view, consumed) = inflate_zlib_member(ctx, root, ExpandSpec::Unknown)
+                .expect("member inflates from a longer view");
+            assert_eq!(view.window(), b"one member");
+            assert_eq!(consumed, member_len);
+        });
     }
 
     #[test]
     fn zlib_member_reports_extent_before_a_large_unconsumed_suffix() {
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(b"one member").expect("write member");
-        let mut compressed = encoder.finish().expect("finish member");
+        let mut compressed = zlib_of(b"one member");
         let member_len = compressed.len();
         compressed.resize(member_len + 1024 * 1024, 0x55);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &policy).expect("root");
-        let (expanded, consumed) = inflate_zlib_member(&ctx, root, ExpandSpec::Unknown)
-            .expect("a complete member inflates despite the unrelated suffix");
-        assert_eq!(expanded.window(), b"one member");
-        assert_eq!(consumed, member_len);
+        with_root(&compressed, &DecodePolicy::service(), |ctx, root| {
+            let (expanded, consumed) = inflate_zlib_member(ctx, root, ExpandSpec::Unknown)
+                .expect("a complete member inflates despite the unrelated suffix");
+            assert_eq!(expanded.window(), b"one member");
+            assert_eq!(consumed, member_len);
+        });
     }
 
     #[test]
     fn invalid_zlib_candidate_reports_malformed_with_a_large_suffix() {
         let mut compressed = vec![0x78, 0x9c, 0x07];
         compressed.resize(1024 * 1024, 0x55);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &policy).expect("root");
-        assert!(matches!(
-            inflate_zlib_member(&ctx, root, ExpandSpec::Unknown),
-            Err(CodecError::Malformed(_))
-        ));
+        with_root(&compressed, &DecodePolicy::service(), |ctx, root| {
+            assert!(matches!(
+                inflate_zlib_member(ctx, root, ExpandSpec::Unknown),
+                Err(CodecError::Malformed(_))
+            ));
+        });
     }
 
     #[test]
@@ -641,82 +633,62 @@ mod tests {
 
     #[test]
     fn deflate_inflate_accepts_declared_output() {
-        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-        encoder
-            .write_all(b"Document.xml")
-            .expect("writing to an in-memory deflate encoder succeeds");
-        let compressed = encoder
-            .finish()
-            .expect("finishing an in-memory deflate encoder succeeds");
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &DecodePolicy::default())
-                .expect("test input fits the root allowance");
-        assert_eq!(
-            inflate_deflate(&ctx, root, ExpandSpec::Exact(12))
-                .expect("declared raw-DEFLATE member inflates")
-                .window(),
-            b"Document.xml"
-        );
+        let compressed = deflate_of(b"Document.xml");
+        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
+            assert_eq!(
+                inflate_deflate(ctx, root, ExpandSpec::Exact(12))
+                    .expect("declared raw-DEFLATE member inflates")
+                    .window(),
+                b"Document.xml"
+            );
+        });
     }
 
     #[test]
     fn raw_deflate_helper_rejects_trailing_declared_bytes() {
-        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(b"one member").expect("write test member");
-        let mut compressed = encoder.finish().expect("finish test member");
+        let mut compressed = deflate_of(b"one member");
         compressed.extend_from_slice(b"suffix");
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &DecodePolicy::service())
-                .expect("build the decode context");
-        assert!(matches!(
-            inflate_deflate(&ctx, root, ExpandSpec::Exact(10)),
-            Err(CodecError::Malformed(message))
-                if message == "raw-DEFLATE member does not exhaust its declared input"
-        ));
+        with_root(&compressed, &DecodePolicy::service(), |ctx, root| {
+            assert!(matches!(
+                inflate_deflate(ctx, root, ExpandSpec::Exact(10)),
+                Err(CodecError::Malformed(message))
+                    if message == "raw-DEFLATE member does not exhaust its declared input"
+            ));
+        });
     }
 
     #[test]
-    fn bounded_probe_refuses_output_past_cap() {
-        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-        encoder
-            .write_all(b"Document.xml")
-            .expect("writing to an in-memory deflate encoder succeeds");
-        let compressed = encoder
-            .finish()
-            .expect("finishing an in-memory deflate encoder succeeds");
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &DecodePolicy::default())
-                .expect("root");
-        assert_eq!(
-            ctx.inflate_probe(root, 12, false)
-                .expect("probe")
-                .as_deref(),
-            Some(b"Document.xml".as_slice())
-        );
-        assert!(ctx.inflate_probe(root, 11, false).expect("probe").is_none());
+    fn bounded_probe_stops_at_its_cap() {
+        let compressed = deflate_of(b"Document.xml");
+        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
+            assert_eq!(
+                ctx.inflate_probe(root, 12, false)
+                    .expect("probe")
+                    .as_deref(),
+                Some(b"Document.xml".as_slice())
+            );
+            assert_eq!(
+                ctx.inflate_probe(root, 11, false)
+                    .expect("probe")
+                    .as_deref(),
+                Some(b"Document.xm".as_slice())
+            );
+        });
     }
 
     #[test]
-    fn zlib_probe_refuses_output_past_cap() {
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder
-            .write_all(b"Document.xml")
-            .expect("writing to an in-memory zlib encoder succeeds");
-        let compressed = encoder
-            .finish()
-            .expect("finishing an in-memory zlib encoder succeeds");
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&compressed, &arena, &DecodePolicy::default())
-                .expect("root");
-        assert_eq!(
-            ctx.inflate_probe(root, 12, true).expect("probe").as_deref(),
-            Some(b"Document.xml".as_slice())
-        );
-        assert!(ctx.inflate_probe(root, 11, true).expect("probe").is_none());
+    fn zlib_probe_stops_at_its_cap() {
+        let compressed = zlib_of(b"Document.xml");
+        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
+            assert_eq!(
+                ctx.inflate_probe(root, 12, true).expect("probe").as_deref(),
+                Some(b"Document.xml".as_slice())
+            );
+            assert_eq!(
+                ctx.inflate_probe(root, 11, true).expect("probe").as_deref(),
+                Some(b"Document.xm".as_slice())
+            );
+        });
     }
 
     /// A Zstandard member is held to its record: the reference frame expands, and a declared

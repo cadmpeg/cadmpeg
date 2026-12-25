@@ -1,35 +1,8 @@
-use std::collections::HashMap;
+use super::handle_prefix;
+use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::read_with;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-use crate::carchive::reader::{Reader, Stop, V};
-
-/// A new-class declaration of `name`, whose object follows.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 1, 0];
-    bytes.extend_from_slice(
-        &u16::try_from(name.len())
-            .expect("name fits u16")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
-}
-
-/// The prefix of a dimension handle in a file from 13000: 42 bytes, sixteen `ff` bytes, 20 bytes, the optional version
-/// word, 14 bytes, a zero byte, i32 `-1` and six zero bytes.
-fn handle_prefix(with_version: Option<u32>) -> Vec<u8> {
-    let mut bytes = vec![0x05; 42];
-    bytes.extend([0xff; 16]);
-    bytes.extend([0; 20]);
-    if let Some(version) = with_version {
-        bytes.extend(version.to_le_bytes());
-    }
-    bytes.extend([0; 14]);
-    bytes.extend([0x00, 0xff, 0xff, 0xff, 0xff]);
-    bytes.extend([0; 6]);
-    bytes
-}
+use crate::carchive::reader::{Stop, V};
 
 /// The body of a unit component: u16 `2`, a flag word, 39 bytes, sixteen `ff` bytes, 20 bytes and the optional version
 /// word.
@@ -108,12 +81,10 @@ fn spatial_handle(version: Option<u32>, extra: bool, gap: usize) -> Vec<u8> {
 
 /// Reads the object at the start of `bytes` in a file of `version`; returns the result and the end of the read.
 fn read_handle(bytes: &[u8], version: u32) -> (Result<V, Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    let result = reader.ptr(None).map(V::from);
-    (result, reader.p)
+    read_with(bytes, Some(version), |reader| {
+        let result = reader.ptr(None).map(V::from);
+        (result, reader.p)
+    })
 }
 
 #[test]
@@ -138,6 +109,28 @@ fn a_spatial_handle_reads_the_extra_word_in_a_file_of_19000() {
     let (result, end) = read_handle(&bytes, 19000);
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(end, bytes.len());
+}
+
+/// The end block holds the value of the dimension: u32 `8`, u32 `16`, u32 `1`,
+/// u32 `1`, the f64 and an empty `CString`. Other bytes there give no value.
+#[test]
+fn a_handle_gives_the_value_that_its_end_block_holds() {
+    let mut bytes = spatial_handle(None, false, 18);
+    let block = bytes.len() - 28;
+    for (at, word) in [8_u32, 16, 1, 1].into_iter().enumerate() {
+        bytes[block + 4 * at..block + 4 * at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    bytes[block + 16..block + 24].copy_from_slice(&0.002_f64.to_le_bytes());
+    bytes[block + 24..].copy_from_slice(&[0xff, 0xfe, 0xff, 0]);
+    let value = |bytes: &[u8]| {
+        read_with(bytes, Some(16000), |reader| {
+            reader.ptr(None).unwrap();
+            reader.handle_value
+        })
+    };
+    assert_eq!(value(&bytes), Some(0.002));
+    bytes[block] = 7;
+    assert_eq!(value(&bytes), None);
 }
 
 #[test]
@@ -275,15 +268,13 @@ fn a_flagged_spatial_handle_reuses_the_declared_classes() {
     }
     bytes.extend([0; 18]);
     bytes.extend(strings_and_tail());
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(16000));
-    let first = reader.ptr(None).expect("first handle");
-    assert_eq!(reader.p, first_end);
-    let second = reader.ptr(None).expect("flagged handle");
-    assert_eq!(first.value(), second.value());
-    assert_eq!(reader.p, bytes.len());
+    read_with(&bytes, Some(16000), |reader| {
+        let first = reader.ptr(None).expect("first handle");
+        assert_eq!(reader.p, first_end);
+        let second = reader.ptr(None).expect("flagged handle");
+        assert_eq!(first.value(), second.value());
+        assert_eq!(reader.p, bytes.len());
+    });
 }
 
 #[test]

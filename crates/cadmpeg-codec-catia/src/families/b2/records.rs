@@ -11,10 +11,10 @@ use crate::wire::records::ConsolidatedPcurve;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::ConeSurface;
-use cadmpeg_ir::geometry::{nurbs::NurbsCurve, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
-    Angle, FiniteReal, NonNegativeLength, NonZeroLength, NonZeroReal, PositiveLength, PositiveReal,
+    Angle, FiniteReal, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
@@ -23,25 +23,31 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::mem::size_of;
 
-use crate::analytic::{periodic_angular_range_is_valid, sphere_angular_ranges_are_valid};
+use crate::analytic::{
+    angular_range_is_in_turn, azimuth_sense, cone_radius_at, periodic_angular_range_is_valid,
+    sphere_angular_ranges_are_valid,
+};
 use crate::checked::{
     ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3, ExactUnitVector3, HypotLength,
     RelaxedDeviation, RelaxedUnitVector2, RelaxedUnitVector3, SquaredLength, UnitFrame3,
 };
 use crate::families::a5a8::records::FreeformSurface;
+use crate::families::chart_curve::LineRecord;
+use crate::families::offset_record::OffsetRecord;
 use crate::native::owner_chart::{CatiaOwnerChartMiddleControl, CatiaOwnerChartTerminalControl};
 use crate::native::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::wire::bytes::persistent_ref;
 use crate::wire::bytes::{
     allocation_reference, compact_int, f64_le, f64_point, finite_f64_lane, read_f64_array,
-    u32_le_24, AllocationReferenceEncoding,
+    AllocationReference, AllocationReferenceEncoding,
 };
 use crate::wire::compact_unsigned::CompactUnsigned;
 #[cfg(test)]
 use crate::wire::records::{b_family_frames, consolidated_records};
 use crate::wire::records::{
-    family_frames_from_records, records_are_contiguous, ConsolidatedFamily, ConsolidatedFrame,
-    ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRawFrame, ConsolidatedRecord,
+    consolidated_frame, family_frames_from_records, records_are_contiguous, ConsolidatedFamily,
+    ConsolidatedFrame, ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRawFrame,
+    ConsolidatedRecord,
 };
 
 const EPS_B2_RECORD_COARSE_GEOMETRY: f64 = 1.0e-6;
@@ -81,29 +87,15 @@ pub(crate) struct B2ParameterPoint {
 }
 
 impl B2ParameterPoint {
+    pub(in crate::families) fn line(&self) -> Option<LineRecord> {
+        self.payload.line(self.control)
+    }
+
+    /// The ends of a line at a constant coordinate.
     pub(in crate::families) fn axis_line(&self) -> Option<[[f64; 2]; 2]> {
-        let axis = self.control & 3;
-        if self.control >= 0x20 || !matches!(axis, 1 | 2) {
-            return None;
-        }
-        let (scalars, count) = self.payload.scalars();
-        let mut values = scalars.get(..count)?.iter().copied();
-        let [fixed, first, last] = [0x10, 0x04, 0x08].map(|mask| {
-            if self.control & mask == 0 {
-                values.next()
-            } else {
-                Some(0.0)
-            }
-        });
-        let (fixed, first, last) = (fixed?, first?, last?);
-        if first == last {
-            return None;
-        }
-        Some(if axis == 1 {
-            [[fixed, first], [fixed, last]]
-        } else {
-            [[first, fixed], [last, fixed]]
-        })
+        let line = self.line()?;
+        let ends = line.ends();
+        (matches!(line, LineRecord::Constant { .. }) && ends[0] != ends[1]).then_some(ends)
     }
 }
 
@@ -144,33 +136,24 @@ impl B2ParameterPointPayload {
         operand.byte_len() + 1 + 8 * count
     }
 
-    pub(in crate::families::b2) fn scalars(&self) -> ([f64; 5], usize) {
-        match self {
+    fn line(&self, control: u8) -> Option<LineRecord> {
+        let (scalars, count) = match self {
             Self::Scalar { value } => ([value.get(), 0.0, 0.0, 0.0, 0.0], 1),
             Self::TwoScalars { values } => ([values[0], values[1], 0.0, 0.0, 0.0], 2),
             Self::ThreeScalars { values } => ([values[0], values[1], values[2], 0.0, 0.0], 3),
-            Self::FiveScalars { values } => {
-                ([values[0], values[1], values[2], values[3], values[4]], 5)
-            }
-        }
+            Self::FiveScalars { values } => (values.get(), 5),
+        };
+        LineRecord::compact(control, &scalars[..count])
     }
 
     /// Whether the scalar count and direction satisfy the stored control.
     pub(crate) fn matches_control(&self, control: u8) -> bool {
-        let (values, len) = self.scalars();
-        match control {
-            0x08 => {
-                len == 5
-                    && values[0] < 0.0
-                    && (values[3].hypot(values[4]) - 1.0).abs() <= EPS_PARAMETER_LINE
+        self.line(control).is_some_and(|line| match line {
+            LineRecord::Directed { direction, .. } => {
+                (direction[0].hypot(direction[1]) - 1.0).abs() <= EPS_PARAMETER_LINE
             }
-            0x48 | 0x88 => len == 3 && values[0] < 0.0,
-            control if control < 0x20 && matches!(control & 3, 1 | 2) => {
-                usize::try_from((control & 0x1c).count_ones())
-                    .is_ok_and(|omitted| len + omitted == 3)
-            }
-            _ => false,
-        }
+            LineRecord::Constant { .. } | LineRecord::Axial { .. } => true,
+        })
     }
 }
 
@@ -1441,66 +1424,57 @@ fn owner_chart_bounds_match(
     tail: &CatiaOwnerNumericTail,
 ) -> bool {
     let (axis, lower, upper) = if carrier == B2OwnerChartCarrier::B28 {
-        (1, tail.lower(), tail.upper())
+        (0, tail.lower(), tail.upper())
     } else {
         (
-            2,
+            1,
             [tail.lower()[1], tail.lower()[0]],
             [tail.upper()[1], tail.upper()[0]],
         )
     };
     let side_lower = [lower[0], lower[1], upper[1]];
     let side_upper = [upper[0], lower[1], upper[1]];
-    let sides_match = (parameter_point_matches_tuple(points[0], axis, side_lower)
-        && parameter_point_matches_tuple(points[1], axis, side_upper))
-        || (parameter_point_matches_tuple(points[0], axis, side_upper)
-            && parameter_point_matches_tuple(points[1], axis, side_lower));
+    let sides_match = (is_constant_line(points[0], axis, side_lower)
+        && is_constant_line(points[1], axis, side_upper))
+        || (is_constant_line(points[0], axis, side_upper)
+            && is_constant_line(points[1], axis, side_lower));
     sides_match
-        && parameter_point_matches_boundary(points[2], axis, lower[1], [lower[0], upper[0]])
-        && parameter_point_matches_boundary(points[3], axis, upper[1], [lower[0], upper[0]])
+        && is_chart_boundary(points[2], axis, lower[1], [lower[0], upper[0]])
+        && is_chart_boundary(points[3], axis, upper[1], [lower[0], upper[0]])
 }
 
-fn parameter_point_matches_tuple(point: &B2ParameterPoint, axis: u8, expected: [f64; 3]) -> bool {
-    let control = expected
-        .iter()
-        .zip([0x10, 0x04, 0x08])
-        .fold(axis, |control, (value, bit)| {
-            if *value == 0.0 {
-                control | bit
-            } else {
-                control
-            }
-        });
-    let (values, len) = point.payload.scalars();
-    point.control == control
-        && expected
-            .into_iter()
-            .filter(|value| *value != 0.0)
-            .eq(values[..len].iter().copied())
+fn is_constant_line(point: &B2ParameterPoint, axis: usize, expected: [f64; 3]) -> bool {
+    point.line()
+        == Some(LineRecord::Constant {
+            axis,
+            fields: expected.map(|value| (value != 0.0).then_some(value)),
+        })
 }
 
-fn parameter_point_matches_boundary(
+/// Whether `point` is the line at `boundary` across the sides at a constant
+/// coordinate `side_axis`, over `range`.
+fn is_chart_boundary(
     point: &B2ParameterPoint,
-    side_axis: u8,
+    side_axis: usize,
     boundary: f64,
     range: [f64; 2],
 ) -> bool {
-    if parameter_point_matches_tuple(point, 3 - side_axis, [boundary, range[0], range[1]]) {
+    if is_constant_line(point, 1 - side_axis, [boundary, range[0], range[1]]) {
         return true;
     }
     let half_span = range[1] * 0.5 - range[0] * 0.5;
     let midpoint = range[0] * 0.5 + range[1] * 0.5;
-    let (control, expected) = if side_axis == 1 {
-        (0x88, [-half_span, midpoint, boundary])
-    } else {
-        (0x48, [-half_span, boundary, midpoint])
+    let near = |actual: f64, expected: f64| {
+        (actual - expected).abs() <= EPS_PARAMETER_LINE * expected.abs().max(1.0)
     };
-    let (values, len) = point.payload.scalars();
-    point.control == control
-        && len == 3
-        && values[..3].iter().zip(expected).all(|(actual, expected)| {
-            (*actual - expected).abs() <= EPS_PARAMETER_LINE * expected.abs().max(1.0)
-        })
+    matches!(
+        point.line(),
+        Some(LineRecord::Axial { origin, axis, range: [first, _] })
+            if axis == side_axis
+                && near(first, -half_span)
+                && near(origin[axis], midpoint)
+                && near(origin[1 - axis], boundary)
+    )
 }
 
 fn b2_fixed_owner_packet(
@@ -1555,17 +1529,7 @@ fn b2_owner_frames(
     records
         .iter()
         .filter(|record| record.family() == ConsolidatedFamily::B && record.class() == 0x62)
-        .filter_map(|record| {
-            Some((
-                ConsolidatedFrame {
-                    pos: record.byte_offset(),
-                    payload: record.payload()?.start,
-                    end: record.range()?.end,
-                    header_token: record.header_token(),
-                },
-                record.source_index(),
-            ))
-        })
+        .filter_map(|record| Some((consolidated_frame(record)?, record.source_index())))
 }
 
 fn compact_owner_identity(data: &[u8], at: &mut usize) -> Option<(u32, B2OwnerIdentityEncoding)> {
@@ -1757,8 +1721,13 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<B2AdjacentFaceCountedOwner> {
+    let of_class = |class: u8| {
+        records.iter().enumerate().filter(move |(_, record)| {
+            record.family() == ConsolidatedFamily::B && record.class() == class
+        })
+    };
     let mut nodes = BTreeMap::new();
-    for (record_index, record) in records.iter().enumerate() {
+    for (record_index, record) in of_class(0x5f) {
         for value in b2_face_nodes_5f_from_records(data, std::slice::from_ref(record)) {
             nodes.insert(
                 (record.source_index(), record.byte_offset()),
@@ -1767,7 +1736,7 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
         }
     }
     let mut owners = BTreeMap::new();
-    for (record_index, record) in records.iter().enumerate() {
+    for (record_index, record) in of_class(0x62) {
         for value in b2_counted_owners_from_records(data, std::slice::from_ref(record)) {
             owners.insert((value.source_index, value.pos), (record_index, value));
         }
@@ -1860,23 +1829,8 @@ pub(crate) fn b2_parameter_points_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2ParameterPoint> + 'a {
-    parameter_points(data, records, false)
-}
-
-pub(in crate::families) fn owned_parameter_points<'a>(
-    data: &'a [u8],
-    records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = B2ParameterPoint> + 'a {
-    parameter_points(data, records, true)
-}
-
-fn parameter_points<'a>(
-    data: &'a [u8],
-    records: &'a [ConsolidatedRecord],
-    owned: bool,
-) -> impl Iterator<Item = B2ParameterPoint> + 'a {
     family_frames_from_records(records, ConsolidatedFamily::B, 0x18).filter_map(move |frame| {
-        if frame.header_token != 5 && !owned {
+        if frame.header_token != 5 {
             return None;
         }
         let bytes = data.get(frame.payload..frame.end)?;
@@ -2033,7 +1987,7 @@ pub(crate) fn b2_plane_carriers_from_records(
             pos: record.byte_offset(),
             end: record_range.end,
             width: record.width(),
-            flag: record.flag(),
+            flag: record.frame_flag(),
             header_token: record.header_token(),
             payload,
         });
@@ -2145,13 +2099,13 @@ pub(in crate::families) fn b2_cone_point(cone: &B2Cone, uv: [f64; 2]) -> Option<
         phi.cos() * t1[1] + phi.sin() * t2[1],
         phi.cos() * t1[2] + phi.sin() * t2[2],
     ];
-    let axial = cone.half_angle.get().cos();
-    let transverse = cone.half_angle.get().sin();
-    let apex = cone.apex.get();
+    let height = uv[1] * cone.radial_angle.get().sin();
+    let radius = uv[1].mul_add(cone.radial_angle.get().cos(), cone.reference_radius.get());
+    let origin = cone.origin.get();
     Some(Point3::new(
-        apex.x + uv[1] * (axial * axis[0] + transverse * radial[0]),
-        apex.y + uv[1] * (axial * axis[1] + transverse * radial[1]),
-        apex.z + uv[1] * (axial * axis[2] + transverse * radial[2]),
+        origin.x + height * axis[0] + radius * radial[0],
+        origin.y + height * axis[1] + radius * radial[1],
+        origin.z + height * axis[2] + radius * radial[2],
     ))
 }
 
@@ -2210,17 +2164,6 @@ impl B2Circle {
     fn full_circle(&self) -> bool {
         circle_range_is_full_turn(self.radius.get(), self.range.endpoints())
     }
-}
-
-/// One clamped rational NURBS curve stored in a `b2 03 16` record.
-#[derive(Debug, Clone, PartialEq)]
-pub(in crate::families) struct B2NurbsCurve {
-    /// Record byte offset.
-    pub(in crate::families) pos: usize,
-    /// Width-coded record token.
-    pub(in crate::families) header_token: u32,
-    /// Exact neutral rational curve.
-    pub(in crate::families) geometry: NurbsCurve,
 }
 
 /// One spatial circle carrier stored in a `b2 03 0f` record.
@@ -2287,126 +2230,6 @@ fn parse_b2_spatial_circle(data: &[u8], frame: ConsolidatedFrame) -> Option<B2Sp
     })
 }
 
-/// Decode length-closed `b2 03 16` rational NURBS curves.
-///
-/// The record stores one clamped span. The first compact integer is the degree,
-/// so the control-point and weight cardinalities are both `degree + 1`. The two
-/// knot limits occur twice and the second pair must reproduce the first pair.
-#[cfg(test)]
-fn b2_nurbs_curves(data: &[u8]) -> Vec<B2NurbsCurve> {
-    let records = consolidated_records(data);
-    b2_nurbs_curves_from_records(data, &records, &mut crate::nurbs::LaneRefusals::new())
-}
-
-pub(in crate::families) fn b2_nurbs_curves_from_records(
-    data: &[u8],
-    records: &[ConsolidatedRecord],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Vec<B2NurbsCurve> {
-    let mut curves = Vec::new();
-    for frame in family_frames_from_records(records, ConsolidatedFamily::B, 0x16) {
-        if let Some(curve) = parse_b2_nurbs_curve(data, frame, refusal) {
-            curves.push(curve);
-        }
-    }
-    curves
-}
-
-fn parse_b2_nurbs_curve(
-    data: &[u8],
-    frame: ConsolidatedFrame,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<B2NurbsCurve> {
-    let (degree, control_count, knot_start, knot_end, point_start, weight_start) = (|| {
-        let mut at = frame.payload;
-        let degree = compact_int(data, &mut at)?;
-        let control_count = usize::try_from(degree.checked_add(1)?).ok()?;
-        if !(1..=64).contains(&degree) || compact_int(data, &mut at)? != 2 {
-            return None;
-        }
-        if data.get(at) != Some(&0x0c) {
-            return None;
-        }
-        at += 1;
-        let knot_start = f64_le(data, at)?.get();
-        let knot_end = f64_le(data, at + 8)?.get();
-        at += 16;
-        if knot_start >= knot_end || compact_int(data, &mut at)? != 1 {
-            return None;
-        }
-        let point_start = at;
-        for _ in 0..control_count {
-            f64_point(data, at)?;
-            at += 24;
-        }
-        let weight_start = at;
-        for _ in 0..control_count {
-            PositiveReal::new(f64_le(data, at)?.get())?;
-            at += 8;
-        }
-        if compact_int(data, &mut at)? != 1 || compact_int(data, &mut at)? != 1 {
-            return None;
-        }
-        let repeated_start = f64_le(data, at)?.get();
-        let repeated_end = f64_le(data, at + 8)?.get();
-        let scale = f64_le(data, at + 16)?.get();
-        let offset = f64_le(data, at + 24)?.get();
-        at += 32;
-        if repeated_start.to_bits() != knot_start.to_bits()
-            || repeated_end.to_bits() != knot_end.to_bits()
-            || scale.to_bits() != 1.0f64.to_bits()
-            || offset.to_bits() != 0.0f64.to_bits()
-            || data.get(at..frame.end) != Some(&[0x00, 0x07])
-        {
-            return None;
-        }
-        Some((
-            degree,
-            control_count,
-            knot_start,
-            knot_end,
-            point_start,
-            weight_start,
-        ))
-    })()?;
-    let mut control_points = Vec::new();
-
-    for index in 0..control_count {
-        let point = f64_point(data, point_start + index * 24)?;
-        control_points.push(point);
-    }
-    let mut weights = Vec::new();
-
-    for index in 0..control_count {
-        let weight = f64_le(data, weight_start + index * 8)
-            .and_then(|weight| PositiveReal::new(weight.get()))?;
-        weights.push(NonZeroReal::from(weight));
-    }
-    let mut knots = Vec::new();
-
-    knots.extend(std::iter::repeat_with(|| knot_start).take(control_count));
-    knots.extend(std::iter::repeat_with(|| knot_end).take(control_count));
-    crate::nurbs::give_up_refused(
-        NurbsCurve::from_checked_lanes(degree, knots, control_points, Some(weights), false),
-        refusal,
-        format_args!("b2 NURBS curve record at byte {}", frame.pos),
-        crate::nurbs::SourceFrame {
-            kind: B2_NURBS_CURVE_PART,
-            offset: frame.pos,
-            bytes: data.get(frame.pos..frame.end)?,
-        },
-    )
-    .map(|geometry| B2NurbsCurve {
-        pos: frame.pos,
-        header_token: frame.header_token,
-        geometry,
-    })
-}
-
-/// The part a refused `b2 03 16` record is given up as (`catia.md`, Partial
-/// decode).
-const B2_NURBS_CURVE_PART: &str = "b2-nurbs-curve";
-
 /// Analytic cylinder support stored in a `b2 03 28` record.
 #[derive(Debug, Clone)]
 pub(crate) struct B2Cylinder {
@@ -2470,15 +2293,15 @@ impl B2Cylinder {
 pub(crate) struct B2Cone {
     /// Record byte offset.
     pub(crate) pos: usize,
-    /// Cone apex.
-    pub(crate) apex: FinitePoint3,
+    /// The axis point at the reference radius, where the slant coordinate is zero.
+    pub(crate) origin: FinitePoint3,
     /// Cone-axis unit direction and the first transverse unit direction.
     pub(crate) frame: UnitFrame3<RelaxedDeviation, SquaredLength>,
     /// Second transverse unit direction.
     pub(crate) t2: RelaxedUnitVector3,
-    /// Cone half-angle in radians.
-    pub(crate) half_angle: Angle,
-    /// Reference radius of the conical surface, independent of the active chart ranges.
+    /// The angle of a ruling from the radial plane in radians.
+    pub(crate) radial_angle: Angle,
+    /// The radius of the cross-section at the origin.
     pub(crate) reference_radius: FiniteReal,
     /// Active azimuth interval.
     pub(crate) angular_range: IncreasingParameterInterval,
@@ -2491,6 +2314,34 @@ pub(crate) struct B2Cone {
     /// Neutral carrier: its origin is the axis point at the slant-interval
     /// start and its radius is the cross-section radius there.
     pub(crate) surface: ConeSurface,
+}
+
+impl B2Cone {
+    /// The sign of the stored azimuth about the axis of the surface.
+    pub(in crate::families) fn azimuth_sense(&self) -> f64 {
+        azimuth_sense(self.surface.frame(), Vector3::from(self.t2.get()))
+    }
+
+    /// The height along the axis for each unit of the slant coordinate.
+    pub(in crate::families) fn axial_per_slant(&self) -> f64 {
+        self.radial_angle.get().sin()
+    }
+
+    /// The surface with its origin at the apex.
+    pub(in crate::families) fn surface_from_apex(&self) -> Option<ConeSurface> {
+        let height = self.reference_radius.get() * self.radial_angle.get().tan();
+        let apex = self
+            .origin
+            .get()
+            .translated(Vector3::from(self.frame.axis().get()), -height);
+        Some(ConeSurface::new(
+            FinitePoint3::new(apex)?,
+            self.frame.into(),
+            NonNegativeLength::ZERO,
+            PositiveReal::ONE,
+            self.surface.half_angle(),
+        ))
+    }
 }
 
 /// Axis-and-profile surface of revolution stored in a `b2 03 2d` record.
@@ -2559,6 +2410,8 @@ pub(crate) struct B2Sphere {
     pub(crate) direction_y: ExactHypotUnitVector3,
     /// Sphere radius.
     pub(crate) radius: PositiveLength,
+    /// Parameterization radius scaling the native azimuth/latitude chart.
+    pub(crate) construction_radius: PositiveLength,
     /// Active azimuth interval.
     pub(crate) azimuth_range: IncreasingParameterInterval,
     /// Active latitude interval.
@@ -2594,60 +2447,11 @@ pub(crate) struct B2Torus {
     pub(crate) minor_scale: PositiveReal,
 }
 
-fn b2_construction_offset_supports_from_records(
-    data: &[u8],
-    records: &[ConsolidatedRecord],
-) -> Vec<B2OffsetSupport> {
-    let mut out = Vec::new();
-    for frame in family_frames_from_records(records, ConsolidatedFamily::B, 0x30) {
-        let pos = frame.pos;
-        let payload = frame.payload;
-        if frame.header_token != 5 || data.get(payload) != Some(&0x05) {
-            continue;
-        }
-        let (support_id, at) = match data.get(payload + 1) {
-            Some(0x08) => {
-                let Some(value) = View::u16_le_at(data, payload + 2) else {
-                    continue;
-                };
-                (u32::from(value), payload + 4)
-            }
-            Some(0x0c) => {
-                let Some(value) = u32_le_24(data, payload + 2) else {
-                    continue;
-                };
-                (value, payload + 5)
-            }
-            _ => continue,
-        };
-        let Some(distance) = f64_le(data, at) else {
-            continue;
-        };
-        let Some(&kind) = data.get(at + 8) else {
-            continue;
-        };
-        let Some(fields) = read_f64_array::<4>(data, at + 9) else {
-            continue;
-        };
-        if kind != 0x01 || at + 41 != frame.end {
-            continue;
-        }
-        let fields = fields.map(FiniteReal::get);
-        let (Some(u_range), Some(v_range)) = (
-            IncreasingParameterInterval::new([fields[0], fields[1]]),
-            IncreasingParameterInterval::new([fields[2], fields[3]]),
-        ) else {
-            continue;
-        };
-        out.push(B2OffsetSupport {
-            pos,
-            support_id,
-            distance,
-            u_range,
-            v_range,
-        });
+impl B2Torus {
+    /// The sign of the stored major angle about the axis of the surface.
+    pub(in crate::families) fn azimuth_sense(&self) -> f64 {
+        azimuth_sense(&self.frame.into(), Vector3::from(self.direction_y.get()))
     }
-    out
 }
 
 /// Decode `b2 03 29` analytic cone charts.
@@ -2662,20 +2466,13 @@ pub(crate) fn b2_cones_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2Cone> + 'a {
-    cone_charts(data, records, false).map(|(cone, _)| cone)
+    b2_cone_charts(data, records).map(|(cone, _)| cone)
 }
 
-pub(in crate::families) fn owned_cone_charts<'a>(
+/// The cone charts, each with whether its azimuth runs clockwise about the axis.
+pub(in crate::families) fn b2_cone_charts<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = (B2Cone, bool)> + 'a {
-    cone_charts(data, records, true)
-}
-
-fn cone_charts<'a>(
-    data: &'a [u8],
-    records: &'a [ConsolidatedRecord],
-    owned: bool,
 ) -> impl Iterator<Item = (B2Cone, bool)> + 'a {
     let mut frames = family_frames_from_records(records, ConsolidatedFamily::B, 0x29);
     std::iter::from_fn(move || loop {
@@ -2688,8 +2485,8 @@ fn cone_charts<'a>(
         let Some(stored) = read_f64_array::<23>(data, p) else {
             continue;
         };
-        let apex = FinitePoint3::from_coordinates(stored[0], stored[1], stored[2]);
-        let half_angle = Angle::from_assigned_real(stored[12]);
+        let origin = FinitePoint3::from_coordinates(stored[0], stored[1], stored[2]);
+        let radial_angle = Angle::from_assigned_real(stored[12]);
         let reference_radius = stored[13];
         let values = stored.map(FiniteReal::get);
         let t1: [f64; 3] = [values[3], values[4], values[5]];
@@ -2712,26 +2509,12 @@ fn cone_charts<'a>(
         ) else {
             continue;
         };
-        let frame = UnitFrame3::right_handed(axis, t1, t2)
-            .map(|f| (f, false))
-            .or_else(|| {
-                if !owned {
-                    return None;
-                }
-                let flipped = unit(t2.get().map(|value| -value))?;
-                Some((UnitFrame3::right_handed(axis, t1, flipped)?, true))
-            });
-        let Some((frame, reversed)) = frame else {
+        let Some((frame, reversed)) = UnitFrame3::either_handed(axis, t1, t2) else {
             continue;
         };
-        if !(0.0 < half_angle.get()
-            && half_angle.get() < std::f64::consts::FRAC_PI_2
-            && (periodic_angular_range_is_valid(angular_range, angular_domain)
-                || owned
-                    && periodic_angular_range_is_valid(angular_domain, angular_domain)
-                    && angular_domain[0] <= angular_range[0]
-                    && angular_range[0] < angular_range[1]
-                    && angular_range[1] <= angular_domain[1])
+        if !(0.0 < radial_angle.get()
+            && radial_angle.get() < std::f64::consts::FRAC_PI_2
+            && angular_range_is_in_turn(angular_range, angular_domain)
             && values[19] == 1.0
             && values[20] == 0.0)
         {
@@ -2745,50 +2528,37 @@ fn cone_charts<'a>(
         ) else {
             continue;
         };
-        let (axial, radius, axis_angle) = if owned {
-            let angle = Angle::new(std::f64::consts::FRAC_PI_2 - half_angle.get())?;
-            let slant_start = slant_range.lower();
-            let axial = slant_start * half_angle.get().sin();
-            let radius = NonNegativeLength::new(
-                slant_start.mul_add(half_angle.get().cos(), reference_radius.get()),
-            )?;
-            (axial, radius, angle)
-        } else {
-            let Some(slant_start) = NonNegativeLength::new(slant_range.lower()) else {
-                continue;
-            };
-            (
-                slant_start.get() * half_angle.get().cos(),
-                slant_start.scaled_by_sine(half_angle),
-                half_angle,
-            )
+        let (Some(half_angle), Some(radius)) = (
+            Angle::new(std::f64::consts::FRAC_PI_2 - radial_angle.get()),
+            cone_radius_at(reference_radius.get(), radial_angle, slant_range.lower()),
+        ) else {
+            continue;
         };
-        let (apex_point, axis) = (apex.get(), axis.get());
-        let Some(origin) = FinitePoint3::new(Point3::new(
-            apex_point.x + axial * axis[0],
-            apex_point.y + axial * axis[1],
-            apex_point.z + axial * axis[2],
-        )) else {
+        let start = origin.get().translated(
+            Vector3::from(axis.get()),
+            slant_range.lower() * radial_angle.get().sin(),
+        );
+        let Some(start) = FinitePoint3::new(start) else {
             continue;
         };
         return Some((
             B2Cone {
                 pos,
-                apex,
+                origin,
                 frame,
                 t2,
-                half_angle,
+                radial_angle,
                 reference_radius,
                 angular_range,
                 slant_range,
                 angular_scale,
                 angular_domain,
                 surface: ConeSurface::new(
-                    origin,
+                    start,
                     frame.into(),
                     radius,
                     PositiveReal::ONE,
-                    axis_angle,
+                    half_angle,
                 ),
             },
             reversed,
@@ -3013,15 +2783,8 @@ fn torus_charts<'a>(
         let direction_x = ExactUnitVector3::new(direction_x)?;
         let direction_y = ExactUnitVector3::new(direction_y)?;
         let axis = ExactUnitVector3::new(axis)?;
-        let (axis_frame, reversed) = UnitFrame3::right_handed(axis, direction_x, direction_y)
-            .map(|frame| (frame, false))
-            .or_else(|| {
-                if !allow_reversed {
-                    return None;
-                }
-                let flipped = ExactUnitVector3::new(direction_y.get().map(|value| -value))?;
-                Some((UnitFrame3::right_handed(axis, direction_x, flipped)?, true))
-            })?;
+        let (axis_frame, reversed) = UnitFrame3::either_handed(axis, direction_x, direction_y)
+            .filter(|(_, reversed)| allow_reversed || !reversed)?;
         let major_radius = PositiveLength::new(major_radius)?;
         let minor_radius = PositiveLength::new(minor_radius)?;
         let major_scale = PositiveReal::new(major_scale)?;
@@ -3078,13 +2841,18 @@ pub(crate) fn b2_spheres_from_records<'a>(
         let latitude_range = [values[15], values[16]];
         let construction_radius = values[17];
         let chart_origin = values[18];
+        let expected_chart_origin = construction_radius
+            * ((azimuth_range[0] + azimuth_range[1]) * 0.5 - std::f64::consts::PI);
+        let chart_origin_tolerance = (construction_radius.abs()
+            * (azimuth_range[0].abs() + azimuth_range[1].abs() + std::f64::consts::PI)
+            + expected_chart_origin.abs())
+            * f64::EPSILON;
         (sphere_angular_ranges_are_valid(azimuth_range, latitude_range)
-            && construction_radius.to_bits() == radius.to_bits()
-            && chart_origin.to_bits()
-                == (radius * ((azimuth_range[0] + azimuth_range[1]) * 0.5 - std::f64::consts::PI))
-                    .to_bits())
-        .then_some(())?;
+            && expected_chart_origin.is_finite()
+            && (chart_origin - expected_chart_origin).abs() <= chart_origin_tolerance)
+            .then_some(())?;
         let radius = PositiveLength::new(radius)?;
+        let construction_radius = PositiveLength::new(construction_radius)?;
         let unit_direction =
             |stored: [f64; 3]| ExactHypotUnitVector3::from_scaled(stored, radius.get());
         let direction_x = unit_direction(stored_x)?;
@@ -3096,6 +2864,7 @@ pub(crate) fn b2_spheres_from_records<'a>(
             frame: UnitFrame3::right_handed(axis, direction_x, direction_y)?,
             direction_y,
             radius,
+            construction_radius,
             // The sphere chart check admits strictly increasing azimuth
             // and latitude ranges.
             azimuth_range: IncreasingParameterInterval::new(azimuth_range)?,
@@ -3375,7 +3144,8 @@ pub(in crate::families) fn b2_edge_parameters_from_records<'a>(
     })
 }
 
-/// Decode `b2 03 31` offset-surface constructors.
+/// Decode the offset-surface constructors of `b2 03 31` records and of
+/// `b2 03 30` records that name the preceding class-`31` record as their result.
 #[must_use]
 #[cfg(test)]
 fn b2_offset_supports(data: &[u8]) -> Vec<B2OffsetSupport> {
@@ -3387,36 +3157,37 @@ pub(in crate::families) fn b2_offset_supports_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<B2OffsetSupport> {
-    let mut offsets = family_frames_from_records(records, ConsolidatedFamily::B, 0x31)
-        .filter_map(|frame| {
-            if frame.header_token != 5 {
+    const PRECEDING_RECORD: AllocationReference = AllocationReference {
+        value: 1,
+        encoding: AllocationReferenceEncoding::BackwardDistance,
+    };
+    let mut offsets = records
+        .iter()
+        .filter(|record| record.family() == ConsolidatedFamily::B && record.header_token() == 5)
+        .filter_map(|record| {
+            let offset = OffsetRecord::read(record.class(), data.get(record.payload()?)?)?;
+            let scalars = offset.scalars?;
+            if offset.support.encoding != AllocationReferenceEncoding::WidthCoded
+                || offset
+                    .result
+                    .is_some_and(|result| result != PRECEDING_RECORD)
+                || scalars
+                    .result_class
+                    .is_some_and(|class| class != (ConsolidatedFamily::B, 0x31))
+            {
                 return None;
             }
-            let length = frame.end - frame.payload;
-            let (support_id, at) = match data.get(frame.payload) {
-                Some(0x08) if length == 0x2b => (
-                    u32::from(View::u16_le_at(data, frame.payload + 1)?),
-                    frame.payload + 3,
-                ),
-                Some(0x0c) if length == 0x2c => {
-                    (u32_le_24(data, frame.payload + 1)?, frame.payload + 4)
-                }
-                _ => return None,
-            };
-            let [distance, u0, v0, u1, v1] = read_f64_array::<5>(data, at)?;
+            let [u_range, v_range] = scalars.limits;
             Some(B2OffsetSupport {
-                pos: frame.pos,
-                support_id,
-                distance,
-                u_range: IncreasingParameterInterval::new([u0.get(), u1.get()])?,
-                v_range: IncreasingParameterInterval::new([v0.get(), v1.get()])?,
+                pos: record.byte_offset(),
+                support_id: offset.support.value,
+                distance: scalars.distance,
+                u_range,
+                v_range,
             })
         })
         .collect::<Vec<_>>();
-    let extra = b2_construction_offset_supports_from_records(data, records);
-
-    offsets.extend(extra);
-    offsets.sort_unstable_by_key(|left| left.pos);
+    offsets.sort_unstable_by_key(|offset| offset.pos);
     offsets
 }
 

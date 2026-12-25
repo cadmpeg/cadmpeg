@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::construction::{kinds, Construction};
 use super::ids::ContainerId;
-use super::refs::Member;
+use super::refs::{Member, Position};
 
 /// A container of features: an ordered history that builds one cumulative
 /// state, or an unordered set whose members each have their own result.
@@ -104,6 +104,39 @@ impl Container {
             Self::Ordered { id, .. } | Self::Unordered { id, .. } | Self::Unstated { id, .. } => id,
         }
     }
+
+    /// The container's members: in order for an ordered container.
+    #[must_use]
+    pub fn members(&self) -> Vec<&Member> {
+        match self {
+            Self::Ordered { members, .. } => members.iter().collect(),
+            Self::Unordered { members, .. } | Self::Unstated { members, .. } => {
+                members.iter().collect()
+            }
+        }
+    }
+
+    /// The members that the stated rollback of an ordered container builds.
+    /// `None` for a container with no order, for an unstated rollback, and for
+    /// a rollback that names no member.
+    #[must_use]
+    pub fn built(&self) -> Option<&[Member]> {
+        match self {
+            Self::Ordered {
+                members,
+                rollback: Some(rollback),
+                ..
+            } => rollback.built(members),
+            _ => None,
+        }
+    }
+
+    /// The position at the rollback of an ordered container (§5.3), where
+    /// [`Self::built`] states its members.
+    #[must_use]
+    pub fn rollback_position(&self) -> Option<Position> {
+        Some(Position::after_members(self.id(), self.built()?))
+    }
 }
 
 /// What an ordered container is.
@@ -155,6 +188,51 @@ pub struct Folder {
     pub last: u32,
 }
 
+impl Folder {
+    /// Whether the two runs share a member and neither holds the other.
+    #[must_use]
+    pub fn crosses(&self, other: &Self) -> bool {
+        let overlap = self.first <= other.last && other.first <= self.last;
+        let self_holds = self.first <= other.first && other.last <= self.last;
+        let other_holds = other.first <= self.first && self.last <= other.last;
+        overlap && !self_holds && !other_holds
+    }
+
+    /// The folder after its container's members move or leave. `new_index`
+    /// gives the new index of a member, or `None` for a member that leaves.
+    #[must_use]
+    pub fn remap(&self, new_index: impl Fn(u32) -> Option<u32>) -> Remapped {
+        let mut held = 0_u64;
+        let mut run = None;
+        for index in (self.first..=self.last).filter_map(new_index) {
+            held += 1;
+            run = Some(run.map_or((index, index), |(first, last): (u32, u32)| {
+                (first.min(index), last.max(index))
+            }));
+        }
+        match run {
+            None => Remapped::Empty,
+            Some((first, last)) if u64::from(last - first) + 1 == held => Remapped::Run(Self {
+                name: self.name.clone(),
+                first,
+                last,
+            }),
+            Some(_) => Remapped::Split,
+        }
+    }
+}
+
+/// What a folder holds after its container's members move or leave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Remapped {
+    /// The members that stay form this run.
+    Run(Folder),
+    /// The members that stay form no run.
+    Split,
+    /// No member stays.
+    Empty,
+}
+
 /// An ordered container's rollback position.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -173,6 +251,44 @@ pub enum Rollback {
     Before(Member),
 }
 
+impl Rollback {
+    /// The rollback of the ordered container `id` whose first `built` members
+    /// the source builds, and the position of the state there (§5.3). `None`
+    /// for `built` is a source rollback that is not read: the container states
+    /// none, and its state is after the container.
+    #[must_use]
+    pub fn built_through(
+        id: &ContainerId,
+        members: &[Member],
+        built: Option<usize>,
+    ) -> (Option<Self>, Position) {
+        let Some(built) = built else {
+            return (None, Position::After(Member::Container(id.clone())));
+        };
+        let (before, after) = members.split_at(built.min(members.len()));
+        let rollback = after
+            .first()
+            .map_or(Self::End, |next| Self::Before(next.clone()));
+        (Some(rollback), Position::after_members(id, before))
+    }
+
+    /// The members that the source builds, of the `members` of the rollback's
+    /// container. `None` where the rollback names none of them.
+    #[must_use]
+    pub fn built<'a>(&self, members: &'a [Member]) -> Option<&'a [Member]> {
+        match self {
+            Self::End => Some(members),
+            Self::Before(next) => {
+                let end = members.iter().position(|member| member == next)?;
+                Some(&members[..end])
+            }
+        }
+    }
+}
+
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
 cadmpeg_core::named_optional_field!(deserialize_rollback<T>, T, "rollback");
+
+#[cfg(test)]
+mod tests;

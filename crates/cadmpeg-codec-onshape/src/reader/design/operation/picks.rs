@@ -8,9 +8,8 @@
 //! it, named by its local id.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
-};
+use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, InputReference};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
@@ -24,31 +23,14 @@ use crate::reader::derived::BooleanBody;
 use crate::reader::design::Source;
 use crate::reader::refusal::{Cause, Reading, Refusal};
 use crate::reader::selection::{Entities, Profile};
+use crate::reader::sketch::ModelVertex;
 use crate::reader::topology::{EdgeSample, FaceSample, InputState};
 use crate::reader::{features, query, rows};
 
 pub(in crate::reader::design) type Mapping<T> = Result<T, &'static str>;
 
-pub(super) fn pick(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Mapping<Selection<O>> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(picks).map_err(|_| "the selection is empty or repeats a pick")?,
-        ),
-        native: None,
-    })
+    Selection::named(Anchor::Input, picks).map_err(|_| "the selection is empty or repeats a pick")
 }
 
 pub(in crate::reader::design) fn support(
@@ -68,7 +50,7 @@ pub(in crate::reader::design) fn support(
             if feature_only.insert(feature.clone()) {
                 inputs.push(ConstructionInput {
                     role: None,
-                    reference: Some(InputReference::Picks(selection(vec![pick(
+                    reference: Some(InputReference::Picks(selection(vec![Picked::new(
                         PickTarget::Feature(feature),
                     )])?)),
                     value: None,
@@ -92,7 +74,7 @@ pub(in crate::reader::design) fn support(
 
 /// A `Native` pick named by the Onshape id `id`.
 pub(super) fn native(id: &str, within: Option<NativeOwner>) -> Mapping<Picked> {
-    let mut picked = pick(PickTarget::Native { within });
+    let mut picked = Picked::new(PickTarget::Native { within });
     picked.native = Some(NativeName {
         codec: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
         value: NativeNameValue::Text(NonBlankString::new(id).ok_or("a selected id is blank")?),
@@ -129,18 +111,50 @@ pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a
     Ok(ids)
 }
 
+/// The native references the query list states: its explicit ids, and for a
+/// suppressed feature also the text of each query that stores no id.
+pub(super) fn references<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
+    let mut references = ids(source, key)?;
+    if source.suppressed == Some(true) {
+        for query in rows(features::parameter(source.record, key)?, "queries").unwrap_or_default() {
+            let text = query
+                .get("queryString")
+                .and_then(serde_json::Value::as_str)
+                .filter(|text| query::needs_deterministic_ids(query) && !references.contains(text));
+            references.extend(text);
+        }
+    }
+    Ok(references)
+}
+
 pub(super) fn edge_picks(
     source: &Source<'_>,
     key: &str,
     ids: &[&str],
     state: Option<&InputState>,
 ) -> Mapping<Vec<Picked>> {
+    witnessed_picks(source, key, ids, |id| {
+        state
+            .and_then(|state| state.samples.iter().find(|sample| sample.edge == id))
+            .map(witness)
+    })
+}
+
+/// A native pick of `id` under the feature that produces it, if one is known.
+fn produced(source: &Source<'_>, key: &str, id: &str) -> Mapping<Picked> {
+    native(id, source.producer(key, id).map(NativeOwner::Feature))
+}
+
+fn witnessed_picks(
+    source: &Source<'_>,
+    key: &str,
+    ids: &[&str],
+    witness_of: impl Fn(&str) -> Option<Witness>,
+) -> Mapping<Vec<Picked>> {
     ids.iter()
         .map(|id| {
-            let mut picked = native(id, source.producer(key, id).map(NativeOwner::Feature))?;
-            picked.witness = state
-                .and_then(|state| state.samples.iter().find(|sample| sample.edge == *id))
-                .map(witness);
+            let mut picked = produced(source, key, id)?;
+            picked.witness = witness_of(id);
             Ok(picked)
         })
         .collect()
@@ -186,22 +200,8 @@ fn plane_target(source: &Source<'_>, key: &str) -> Reading<Option<PickTarget>> {
 
 /// The plane coincident with `target`.
 fn coincident_plane(target: PickTarget) -> Reading<Construction<kinds::Plane>> {
-    Ok(Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(selection(vec![pick(target)])?)),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: std::collections::BTreeMap::new(),
-    })
+    let input = ConstructionInput::coincident(selection(vec![Picked::new(target)])?);
+    Ok(Construction::new(vec![input], None))
 }
 
 /// The plane of the construction-plane feature that the one query under `key` names.
@@ -258,9 +258,9 @@ pub(super) fn selected_in<O: MemberOrder>(
 ) -> Reading<Selection<O>> {
     if let Some(target) = plane_target(source, key)? {
         source.usage.account(&[key]);
-        return Ok(selection(vec![pick(target)])?);
+        return Ok(selection(vec![Picked::new(target)])?);
     }
-    let ids = ids(source, key)?;
+    let ids = references(source, key)?;
     if ids.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter(key.to_owned()),
@@ -276,15 +276,11 @@ pub(super) fn face_picks(
     ids: &[&str],
     state: Option<&InputState>,
 ) -> Mapping<Vec<Picked>> {
-    ids.iter()
-        .map(|id| {
-            let mut picked = native(id, source.producer(key, id).map(NativeOwner::Feature))?;
-            picked.witness = state
-                .and_then(|state| state.faces.iter().find(|sample| sample.face == *id))
-                .and_then(face_witness);
-            Ok(picked)
-        })
-        .collect()
+    witnessed_picks(source, key, ids, |id| {
+        state
+            .and_then(|state| state.faces.iter().find(|sample| sample.face == id))
+            .and_then(face_witness)
+    })
 }
 
 fn face_witness(sample: &FaceSample) -> Option<Witness> {
@@ -293,6 +289,29 @@ fn face_witness(sample: &FaceSample) -> Option<Witness> {
         direction: Some(UnitVector3::new(sample.direction.into())?),
         ..Witness::default()
     })
+}
+
+/// The straight edge `sample` as a sketch relation's operand, within the feature that made its body.
+pub(in crate::reader::design) fn model_edge(
+    sample: &EdgeSample,
+    maker: Option<&FeatureId>,
+) -> Mapping<OrderedSelection> {
+    let mut picked = native(&sample.edge, maker.cloned().map(NativeOwner::Feature))?;
+    picked.witness = Some(witness(sample));
+    selection(vec![picked])
+}
+
+/// The model vertex `vertex` as a sketch relation's operand, within the feature that made its body.
+pub(in crate::reader::design) fn model_vertex(
+    vertex: &ModelVertex,
+    maker: Option<&FeatureId>,
+) -> Mapping<OrderedSelection> {
+    let mut picked = native(&vertex.id, maker.cloned().map(NativeOwner::Feature))?;
+    picked.witness = Some(Witness {
+        point: FinitePoint3::new(vertex.at.into()),
+        ..Witness::default()
+    });
+    selection(vec![picked])
 }
 
 fn witness(sample: &EdgeSample) -> Witness {
@@ -371,7 +390,7 @@ pub(super) fn selected<O: MemberOrder>(
     source: &Source<'_>,
     key: &'static str,
 ) -> Reading<Selection<O>> {
-    let ids = ids(source, key)?;
+    let ids = references(source, key)?;
     if ids.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter(key.to_owned()),
@@ -388,7 +407,7 @@ pub(super) fn owned_ids<O: MemberOrder>(
 ) -> Mapping<Selection<O>> {
     selection(
         ids.into_iter()
-            .map(|id| native(id, source.producer(key, id).map(NativeOwner::Feature)))
+            .map(|id| produced(source, key, id))
             .collect::<Mapping<_>>()?,
     )
 }
@@ -421,7 +440,10 @@ pub(super) fn bodies<O: MemberOrder>(values: &[BooleanBody<'_>]) -> Mapping<Sele
 /// entities, of a sketch the design states earlier in the timeline.
 pub(super) fn profile(profile: &Profile, context: &Context<'_, '_>) -> Mapping<OrderedSelection> {
     let (sketch, picks) = match profile {
-        Profile::Sketch(sketch) => (sketch, vec![pick(PickTarget::Sketch(sketch.clone()))]),
+        Profile::Sketch(sketch) => (
+            sketch,
+            vec![Picked::new(PickTarget::Sketch(sketch.clone()))],
+        ),
         Profile::Entities(Entities { sketch, entities }) => (
             sketch,
             entities
@@ -430,7 +452,7 @@ pub(super) fn profile(profile: &Profile, context: &Context<'_, '_>) -> Mapping<O
                     context
                         .entities
                         .contains_key(entity.as_str())
-                        .then(|| pick(PickTarget::SketchEntity(entity.clone())))
+                        .then(|| Picked::new(PickTarget::SketchEntity(entity.clone())))
                         .ok_or("a profile entity is not stated in the design")
                 })
                 .collect::<Mapping<_>>()?,
@@ -449,7 +471,7 @@ pub(super) fn profile(profile: &Profile, context: &Context<'_, '_>) -> Mapping<O
                     {
                         return Err("a region boundary entity is not stated in the design");
                     }
-                    Ok(pick(PickTarget::SketchRegion {
+                    Ok(Picked::new(PickTarget::SketchRegion {
                         sketch: sketch.clone(),
                         region,
                     }))
@@ -474,7 +496,7 @@ pub(super) fn path(path: &Entities, context: &Context<'_, '_>) -> Mapping<Ordere
                     .get(curve.as_str())
                     .ok_or("a path curve is not stated in the design")?;
                 stated_before(owner, context)?;
-                Ok(pick(PickTarget::SketchEntity(curve.clone())))
+                Ok(Picked::new(PickTarget::SketchEntity(curve.clone())))
             })
             .collect::<Mapping<_>>()?,
     )

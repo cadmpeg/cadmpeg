@@ -3,14 +3,12 @@
 
 #![allow(clippy::default_trait_access)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, RegionId, SurfaceId};
+use cadmpeg_ir::ids::{AppearanceId, CurveId, ProceduralCurveId, RegionId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::Region;
@@ -19,9 +17,12 @@ use cadmpeg_ir::CadIr;
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::has_loss;
+use crate::{StepSchema, StepWriteOptions};
 
 use super::round_trips::cylinder_surface_doc;
+use crate::test_support::exchange::{decode_source, written_step};
+use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, in_one_instance};
 
 /// A one-face document whose single edge has no attributed curve, so the writer
 /// must omit that edge and record a loss.
@@ -130,6 +131,33 @@ pub(super) fn edgeless_doc() -> CadIr {
     ir
 }
 
+/// Fail unless a warning reports that the writer left out the carrier `id`.
+#[track_caller]
+fn assert_carrier_not_written(report: &cadmpeg_ir::report::export::ExportReport, id: &str) {
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
+                && loss.severity == cadmpeg_ir::report::Severity::Warning
+                && loss.message.contains(id)
+        }),
+        "{id}: {:#?}",
+        report.losses
+    );
+}
+
+/// Fail unless the writer of `ir` writes no pcurve and warns that pcurve #56
+/// has no STEP form.
+#[track_caller]
+fn assert_pcurve_56_unwritable(ir: &CadIr) {
+    let (output, report) = written_step(ir, StepSchema::Ap214);
+    assert!(!output.contains("PCURVE"));
+    assert!(report.losses.iter().any(|loss| {
+        loss.code == StepLossCode::PcurveCarrierUnwritable.kind()
+            && loss.severity == cadmpeg_ir::report::Severity::Warning
+            && loss.message.contains("step:data:pcurve#56")
+    }));
+}
+
 #[test]
 fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -176,35 +204,27 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
             generated_from: None,
         });
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes representable geometry");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::DocumentAssetOmitted.kind()
-            && loss.message.contains("1 document asset")
-    }));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::ProductNonPartKind.kind()
-            && loss.message.contains("non-part kind")
-    }));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::ProductBomPropertyOmitted.kind()
-            && loss.message.contains("1 product BOM property")
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::DocumentAssetOmitted.kind(),
+        &["1 document asset"]
+    ));
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::ProductNonPartKind.kind(),
+        &["non-part kind"]
+    ));
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::ProductBomPropertyOmitted.kind(),
+        &["1 product BOM property"]
+    ));
 }
 
 #[test]
 fn writer_reports_unrepresented_topology_metadata() {
-    let mut ir = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("../../../tests/fixtures/ap214_sheet.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode topology metadata fixture")
+    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .into_parts()
         .0;
     ir.geometry.faces[0].tolerance =
@@ -229,30 +249,27 @@ fn writer_reports_unrepresented_topology_metadata() {
         parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
     });
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes topology metadata fixture");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveUseNativeMetadata.kind()
-            && loss.message.contains("1 pcurve use")
-    }));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::CoedgeUseCurveNotRepresented.kind()
-            && loss.message.contains("1 coedge-local 3D curve use")
-    }));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::TopologyMetadataNotRepresented.kind()
-            && loss.message.contains("topology metadata")
-            && loss.message.contains("face tolerance=1 (largest 0.01 mm)")
-            && loss.message.contains("edge tolerance=1 (largest 0.02 mm)")
-            && loss
-                .message
-                .contains("vertex tolerance=1 (largest 0.03 mm)")
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::PcurveUseNativeMetadata.kind(),
+        &["1 pcurve use"]
+    ));
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::CoedgeUseCurveNotRepresented.kind(),
+        &["1 coedge-local 3D curve use"]
+    ));
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::TopologyMetadataNotRepresented.kind(),
+        &[
+            "topology metadata",
+            "face tolerance=1 (largest 0.01 mm)",
+            "edge tolerance=1 (largest 0.02 mm)",
+            "vertex tolerance=1 (largest 0.03 mm)"
+        ]
+    ));
 }
 
 #[test]
@@ -293,17 +310,12 @@ fn writer_reports_occurrence_scale() {
     scaled.name = Some("Scaled occurrence".into());
     ir.model.occurrences.push(scaled);
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes unscaled geometry");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::OccurrencePlacementNotRigid.kind()
-            && loss.message.contains("placement is not rigid")
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::OccurrencePlacementNotRigid.kind(),
+        &["placement is not rigid"]
+    ));
 }
 
 #[test]
@@ -336,13 +348,7 @@ fn writer_reports_edge_loop_without_a_continuous_ordering() {
         .start = cadmpeg_ir::ids::VertexId::mint("test:model:vertex#missing-loop-vertex")
         .expect("identity grammar");
 
-    let report = write_step(
-        &source,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode should record the topology loss");
+    let report = written_step(&source, StepSchema::Ap214).1;
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::LoopNoContinuousOrdering.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Error
@@ -353,7 +359,10 @@ fn writer_reports_edge_loop_without_a_continuous_ordering() {
 #[test]
 fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
     use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
-    use cadmpeg_ir::tessellation::{TessellationTextureAssignment, TessellationTriangleGroup};
+    use cadmpeg_ir::tessellation::{
+        ColorAddressing, MeshColors, TessellationTextureAssignment, TessellationTriangleGroup,
+        TextureCoordinateAddressing, TextureCoordinates,
+    };
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let texture = AssetId::mint("synthetic:test:asset#0").expect("identity grammar");
@@ -396,16 +405,27 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
             texture,
             triangles: vec![0],
         }])
-        .expect("valid texture assignments"),
+        .expect("valid texture assignments")
+        .with_texture_coordinates(vec![TextureCoordinates {
+            name: cadmpeg_core::text::NonBlankString::new("st").expect("a name"),
+            addressing: TextureCoordinateAddressing::Vertex,
+            values: vec![
+                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                    0.0, 0.5
+                ))
+                .expect("finite coordinates");
+                3
+            ],
+        }])
+        .expect("one coordinate pair per vertex")
+        .with_colors(Some(MeshColors {
+            addressing: ColorAddressing::Triangle,
+            values: vec![cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("a colour")],
+        }))
+        .expect("one colour per triangle"),
     );
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write tessellation geometry");
+    let report = written_step(&ir, StepSchema::Ap242Edition3).1;
     assert_eq!(
         report
             .losses
@@ -417,6 +437,14 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
             })
             .count(),
         2
+    );
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == StepLossCode::TessellationMetadataReduced.kind()
+                && loss.message.ends_with("texture coordinates, colors")
+        }),
+        "{:#?}",
+        report.losses
     );
 }
 
@@ -448,20 +476,12 @@ fn writer_reports_occurrence_whose_owner_has_no_local_product() {
         .occurrences
         .push(Occurrence::new(child, product, Some(Transform::identity())));
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the product graph");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::AssemblyOccurrenceOmittedNoParentProduct.kind()
-            && loss.message.contains("local-child")
-            && loss
-                .message
-                .contains("parent has no local product definition")
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::AssemblyOccurrenceOmittedNoParentProduct.kind(),
+        &["local-child", "parent has no local product definition"]
+    ));
 }
 
 #[test]
@@ -469,17 +489,12 @@ fn writer_reports_region_without_shells() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.regions[0].set_shells(Vec::new());
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the remaining geometry");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::RegionNoShellList.kind()
-            && loss.message.contains("region(s) have no shell list")
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::RegionNoShellList.kind(),
+        &["region(s) have no shell list"]
+    ));
 }
 
 #[test]
@@ -493,13 +508,7 @@ fn writer_names_only_the_region_without_shells_beside_a_bounded_region() {
         .regions
         .push(Region::new(lost.clone(), body, shells));
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("the bounded region writes");
+    let report = written_step(&ir, StepSchema::Ap214).1;
 
     let loss = report
         .losses
@@ -515,21 +524,44 @@ fn writer_reports_topology_without_an_emitted_region() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.regions.clear();
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the empty shape representation");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::TopologyUnreachableFromRegion.kind()
-            && loss
-                .message
-                .contains("topology not reachable from any emitted region shape item")
-            && loss.message.contains("face(s)")
-            && loss.message.contains("vertex(s)")
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::TopologyUnreachableFromRegion.kind(),
+        &[
+            "topology not reachable from any emitted region shape item",
+            "face(s)",
+            "vertex(s)"
+        ]
+    ));
+}
+
+#[test]
+fn an_edge_before_a_pole_is_reachable() {
+    use cadmpeg_ir::topology::AnchoredVertexUse;
+
+    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .into_parts()
+        .0;
+    let coedges = ir.geometry.loops[0].coedges().to_vec();
+    let pole = AnchoredVertexUse {
+        vertex: ir.geometry.vertices[0].id.clone(),
+        after: coedges[0].clone(),
+        pcurves: Vec::new(),
+    };
+    ir.geometry.loops[0]
+        .replace_ring(coedges, vec![pole])
+        .expect("ring with a pole");
+
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| loss.code != StepLossCode::TopologyUnreachableFromRegion.kind()),
+        "{:?}",
+        report.losses
+    );
 }
 
 #[test]
@@ -542,19 +574,12 @@ fn writer_reports_wire_region_without_connected_edges() {
             .expect("identity grammar"),
     }];
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the remaining geometry");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::WireRegionNoConnectedEdgeSet.kind()
-            && loss
-                .message
-                .contains("wire region(s) had no writable connected edge set")
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::WireRegionNoConnectedEdgeSet.kind(),
+        &["wire region(s) had no writable connected edge set"]
+    ));
 }
 
 #[test]
@@ -566,18 +591,12 @@ fn writer_reports_wire_region_with_missing_shell_record() {
     )
     .expect("identity grammar")]);
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the remaining geometry");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::WireRegionMissingShell.kind()
-            && loss.message.contains("missing shell records")
-            && loss.message.contains("missing-shell")
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::WireRegionMissingShell.kind(),
+        &["missing shell records", "missing-shell"]
+    ));
 }
 
 #[test]
@@ -587,102 +606,57 @@ fn writer_reports_hidden_body_without_step_item() {
     ir.geometry.bodies[0].visible = Some(false);
     ir.geometry.regions.clear();
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the remaining geometry");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::HiddenBodyOmitted.kind() && loss.message.contains(body.as_str())
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::HiddenBodyOmitted.kind(),
+        &[body.as_str()]
+    ));
 }
 
 #[test]
 fn writer_reports_dangling_appearance_binding() {
-    use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
-    use cadmpeg_ir::ids::AppearanceId;
-
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let binding = "test:model:appearance-binding#dangling";
     let appearance = AppearanceId::mint("test:model:appearance#missing").expect("identity grammar");
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id: binding.try_into().expect("valid identity"),
-        target: AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()).into(),
-        appearance: appearance.clone(),
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: std::collections::BTreeMap::default(),
-        native_ref: None,
-    });
+    ir.model.appearance_bindings.push(bare_binding(
+        binding,
+        AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
+        appearance.clone(),
+    ));
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the representable geometry");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::AppearanceBindingMissingAsset.kind()
-            && loss.message.contains(binding)
-            && loss.message.contains(appearance.as_str())
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::AppearanceBindingMissingAsset.kind(),
+        &[binding, appearance.as_str()]
+    ));
 }
 
 #[test]
 fn writer_reports_appearance_without_base_color() {
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-    use cadmpeg_ir::ids::AppearanceId;
-
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let appearance =
         AppearanceId::mint("test:model:appearance#colorless").expect("identity grammar");
     let binding = "test:model:appearance-binding#colorless";
-    ir.model.appearances.push(Appearance {
-        id: appearance.clone(),
-        name: None,
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: None,
-        properties: std::collections::BTreeMap::default(),
-        textures: Vec::new(),
-    });
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id: binding.try_into().expect("valid identity"),
-        target: AppearanceTarget::Face(ir.geometry.faces[0].id.clone()).into(),
-        appearance: appearance.clone(),
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: std::collections::BTreeMap::default(),
-        native_ref: None,
-    });
+    ir.model
+        .appearances
+        .push(bare_appearance(appearance.clone(), None, None));
+    ir.model.appearance_bindings.push(bare_binding(
+        binding,
+        AppearanceTarget::Face(ir.geometry.faces[0].id.clone()),
+        appearance.clone(),
+    ));
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the representable geometry");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::AppearanceBindingNoBaseColor.kind()
-            && loss.message.contains(binding)
-            && loss.message.contains(appearance.as_str())
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::AppearanceBindingNoBaseColor.kind(),
+        &[binding, appearance.as_str()]
+    ));
 }
 
 fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool) -> CadIr {
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-    use cadmpeg_ir::ids::AppearanceId;
-
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let target = if body_target {
         AppearanceTarget::Body(ir.geometry.bodies[0].id.clone())
@@ -707,43 +681,13 @@ fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool)
             .expect("valid color"),
         ),
     ] {
-        ir.model.appearances.push(Appearance {
-            id,
-            name: None,
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: None,
-            category: None,
-            base_color: Some(color),
-            properties: std::collections::BTreeMap::new(),
-            textures: Vec::new(),
-        });
+        ir.model
+            .appearances
+            .push(bare_appearance(id, None, Some(color)));
     }
     let mut bindings = vec![
-        AppearanceBinding {
-            id: "test:model:binding#red".try_into().expect("valid identity"),
-            target: target.clone().into(),
-            appearance: red,
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: std::collections::BTreeMap::new(),
-            native_ref: None,
-        },
-        AppearanceBinding {
-            id: "test:model:binding#blue"
-                .try_into()
-                .expect("valid identity"),
-            target: target.into(),
-            appearance: blue,
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: std::collections::BTreeMap::new(),
-            native_ref: None,
-        },
+        bare_binding("test:model:binding#red", target.clone(), red),
+        bare_binding("test:model:binding#blue", target, blue),
     ];
     if reverse {
         bindings.reverse();
@@ -753,54 +697,96 @@ fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool)
 }
 
 #[test]
-fn writer_rejects_order_dependent_duplicate_target_styles() {
+fn the_first_of_two_bindings_colours_its_target() {
     for (body_target, target_kind) in [(true, "body"), (false, "face")] {
-        let mut forward_output = Vec::new();
-        let forward_report = write_step(
-            &duplicate_target_style_ir(body_target, false, false),
-            &mut forward_output,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .expect("report mode writes geometry while omitting the conflict");
-        let mut reverse_output = Vec::new();
-        let reverse_report = write_step(
-            &duplicate_target_style_ir(body_target, true, false),
-            &mut reverse_output,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .expect("reordered report mode writes geometry while omitting the conflict");
-        assert_eq!(forward_output, reverse_output);
-        for report in [forward_report, reverse_report] {
-            assert_eq!(report.losses.len(), 1, "unexpected losses: {report:?}");
-            let loss = &report.losses[0];
-            assert_eq!(
-                loss.code,
-                StepLossCode::AppearanceBindingTargetConflict.kind()
+        for reverse in [false, true] {
+            let (output, report) = written_step(
+                &duplicate_target_style_ir(body_target, reverse, false),
+                StepSchema::Ap214,
             );
-            assert!(loss.message.contains(target_kind));
-            assert!(loss.message.contains("test:model:binding#red"));
-            assert!(loss.message.contains("test:model:binding#blue"));
+            let (written, other, reported) = if reverse {
+                ("('',0.,0.,1.)", "('',1.,0.,0.)", "test:model:binding#red")
+            } else {
+                ("('',1.,0.,0.)", "('',0.,0.,1.)", "test:model:binding#blue")
+            };
+            assert!(output.contains(&format!("COLOUR_RGB{written}")), "{output}");
+            assert!(!output.contains(&format!("COLOUR_RGB{other}")));
+            assert_eq!(report.losses.len(), 1, "unexpected losses: {report:?}");
+            assert!(has_loss(
+                &report.losses,
+                StepLossCode::AppearanceBindingTargetConflict.kind(),
+                &[target_kind, reported]
+            ));
         }
-        assert!(!String::from_utf8_lossy(&forward_output).contains("STYLED_ITEM"));
     }
 
-    let mut equivalent_output = Vec::new();
-    let equivalent_report = write_step(
+    let (equivalent_output, equivalent_report) = written_step(
         &duplicate_target_style_ir(false, false, true),
-        &mut equivalent_output,
         StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("equal target styles are coalesced");
-    assert!(equivalent_report.losses.is_empty(), "{equivalent_report:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&equivalent_output)
-            .matches("STYLED_ITEM")
-            .count(),
-        1
     );
+    assert!(equivalent_report.losses.is_empty(), "{equivalent_report:?}");
+    assert_eq!(equivalent_output.matches("STYLED_ITEM").count(), 1);
+}
+
+/// The display colour of a body stands before the appearance bound to it, and
+/// keeps the name of that appearance.
+#[test]
+fn a_display_colour_stands_before_a_bound_appearance() {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let appearance = AppearanceId::mint("test:model:appearance#glass").expect("identity grammar");
+    ir.model.appearances.push(bare_appearance(
+        appearance.clone(),
+        Some("glass"),
+        cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0),
+    ));
+    ir.model.appearance_bindings.push(bare_binding(
+        "test:model:binding#glass",
+        AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
+        appearance,
+    ));
+    ir.geometry.bodies[0].color = cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 0.5);
+
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(report.losses.is_empty(), "{report:?}");
+    assert!(output.contains("COLOUR_RGB('glass',0.2,0.4,0.6)"));
+    assert!(output.contains("SURFACE_STYLE_TRANSPARENT(0.5)"));
+}
+
+/// A binding on one placed instance of a body does not colour the body.
+#[test]
+fn a_binding_on_one_instance_does_not_colour_the_body() {
+    let mut ir = duplicate_target_style_ir(true, false, false);
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model.appearance_bindings[0].target = in_one_instance(AppearanceTarget::Body(body));
+
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(output.contains("COLOUR_RGB('',0.,0.,1.)"));
+    assert!(!output.contains("COLOUR_RGB('',1.,0.,0.)"));
+    assert_eq!(report.losses.len(), 1, "unexpected losses: {report:?}");
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::AppearanceBindingInstanceOmitted.kind(),
+        &["test:model:binding#red"]
+    ));
+}
+
+/// A definition colours the bodies it owns where nothing nearer does.
+#[test]
+fn an_appearance_of_a_definition_colours_its_bodies() {
+    let mut ir = duplicate_target_style_ir(true, false, false);
+    cadmpeg_ir::examples::add_document_root(&mut ir);
+    ir.geometry.faces[0].color = cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0);
+    let definition = ir.model.product_definitions[0].id.clone();
+    ir.model.appearance_bindings.truncate(1);
+    ir.model.appearance_bindings[0].target = AppearanceTarget::Definition(definition).into();
+
+    let (output, _) = written_step(&ir, StepSchema::Ap214);
+    assert_eq!(
+        output.matches("STYLED_ITEM").count(),
+        ir.geometry.faces.len()
+    );
+    assert!(output.contains("COLOUR_RGB('',1.,0.,0.)"));
+    assert!(output.contains("COLOUR_RGB('',0.,1.,0.)"));
 }
 
 #[test]
@@ -837,32 +823,19 @@ fn writer_reports_tessellations_without_body_links() {
         .unwrap(),
     );
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes reduced tessellation");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::TessellationBodyLinkUnwritable.kind()
-            && loss
-                .message
-                .contains("has no writable AP242 tessellation link")
-    }));
+    let report = written_step(&ir, StepSchema::Ap242Edition3).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::TessellationBodyLinkUnwritable.kind(),
+        &["has no writable AP242 tessellation link"]
+    ));
 }
 
 #[test]
 fn writer_reports_each_enclosing_topology_reduction() {
     let mut outer_face = unit_cube().expect("unit cube fixture is admitted");
     outer_face.geometry.faces[0].loops = cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new());
-    let report = write_step(
-        &outer_face,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the surviving faces");
+    let report = written_step(&outer_face, StepSchema::Ap214).1;
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::FaceNoWritableBounds.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Error
@@ -880,13 +853,7 @@ fn writer_reports_each_enclosing_topology_reduction() {
         cadmpeg_ir::ids::LoopId::mint("step:data:loop#missing-inner").expect("identity grammar");
     inner_loop.geometry.faces[0].loops =
         cadmpeg_ir::topology::FaceLoops::unspecified(vec![outer.clone(), missing.clone()]);
-    let report = write_step(
-        &inner_loop,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the surviving unclassified loop");
+    let report = written_step(&inner_loop, StepSchema::Ap214).1;
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::FaceOmittedUnclassifiedLoop.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Error
@@ -894,13 +861,7 @@ fn writer_reports_each_enclosing_topology_reduction() {
     }));
     inner_loop.geometry.faces[0].loops =
         cadmpeg_ir::topology::FaceLoops::classified(outer, vec![missing]);
-    let report = write_step(
-        &inner_loop,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the surviving outer loop");
+    let report = written_step(&inner_loop, StepSchema::Ap214).1;
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::FaceOmittedInnerLoop.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Warning
@@ -910,30 +871,18 @@ fn writer_reports_each_enclosing_topology_reduction() {
     let mut missing_edge = unit_cube().expect("unit cube fixture is admitted");
     missing_edge.geometry.coedges[0].edge =
         cadmpeg_ir::ids::EdgeId::mint("step:data:edge#missing").expect("identity grammar");
-    let report = write_step(
-        &missing_edge,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the surviving coedges");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::LoopEdgeMissingForOrder.kind()
-            && loss.message.contains("loop")
-            && loss.message.contains("edge")
-    }));
+    let report = written_step(&missing_edge, StepSchema::Ap214).1;
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::LoopEdgeMissingForOrder.kind(),
+        &["loop", "edge"]
+    ));
 
     let mut missing_void = unit_cube().expect("unit cube fixture is admitted");
     missing_void.geometry.regions[0].push_shell(
         cadmpeg_ir::ids::ShellId::mint("step:data:shell#missing-void").expect("identity grammar"),
     );
-    let report = write_step(
-        &missing_void,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the outer shell");
+    let report = written_step(&missing_void, StepSchema::Ap214).1;
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::RegionOmittedVoidShell.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Error
@@ -943,51 +892,31 @@ fn writer_reports_each_enclosing_topology_reduction() {
 
 #[test]
 fn unsupported_pcurve_family_is_reported_and_strict_export_rejects() {
-    let mut ir = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("../../../tests/fixtures/ap214_sheet.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode sheet pcurve")
+    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .into_parts()
         .0;
-    ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Harmonic(
-        cadmpeg_ir::geometry::pcurve::HarmonicPcurve::try_new(
+    ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::PolarHarmonic(
+        cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
             cadmpeg_ir::math::Point2::new(0.0, 0.0),
             cadmpeg_ir::math::Point2::new(1.0, 0.0),
             cadmpeg_ir::math::Point2::new(0.0, 1.0),
+            0.0,
+            0.0,
+            0.0,
         )
         .unwrap(),
     );
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the representable sheet");
-    assert!(!String::from_utf8(output).unwrap().contains("PCURVE"));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveCarrierUnwritable.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains("step:data:pcurve#56")
-    }));
+    assert_pcurve_56_unwritable(&ir);
 }
 
 #[test]
-fn non_similarity_pcurve_replica_is_reported_and_strict_export_rejects() {
-    let mut ir = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("../../../tests/fixtures/ap214_sheet.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode sheet pcurve")
+fn a_parabola_pcurve_under_an_unequal_scale_is_written_as_a_spline() {
+    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .into_parts()
         .0;
-    // A parabola under an unequal scale is not a similarity replica of one,
-    // and unlike a conic it has no exact spline export.
+    // No similarity replica of a parabola is this curve, but a quadratic
+    // spline is.
     ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Transformed(
         cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(
             Box::new(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Parabola(
@@ -1005,20 +934,12 @@ fn non_similarity_pcurve_replica_is_reported_and_strict_export_rejects() {
         .expect("placed pcurve"),
     );
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the representable sheet");
-    assert!(!String::from_utf8(output).unwrap().contains("PCURVE"));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveCarrierUnwritable.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains("step:data:pcurve#56")
-    }));
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(output.contains("PCURVE") && output.contains("B_SPLINE_CURVE"));
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::PcurveCarrierUnwritable.kind()));
 }
 
 #[test]
@@ -1037,18 +958,8 @@ fn unsupported_standalone_curve_is_reported_and_strict_export_rejects() {
         source_object: None,
     });
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the representable subset");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains(curve_id.as_str())
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert_carrier_not_written(&report, curve_id.as_str());
 }
 
 #[test]
@@ -1062,9 +973,7 @@ fn consumed_unit_and_pmi_wrapper_records_are_strictly_writable() {
         include_bytes!("../../../tests/fixtures/ap242_degree_cone.p21").as_slice(),
         semantic.as_bytes(),
     ] {
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .expect("decode typed STEP wrappers");
+        let decoded = decode_source(source);
         assert!(decoded
             .ir()
             .native_unknowns("step")
@@ -1088,15 +997,8 @@ fn consumed_unit_and_pmi_wrapper_records_are_strictly_writable() {
 fn ap203e1_does_not_emit_invisibility_entities() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].visible = Some(false);
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap203Edition1,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    assert!(!String::from_utf8(output).unwrap().contains("INVISIBILITY"));
+    let (output, report) = written_step(&ir, StepSchema::Ap203Edition1);
+    assert!(!output.contains("INVISIBILITY"));
     assert!(report
         .losses
         .iter()
@@ -1105,48 +1007,26 @@ fn ap203e1_does_not_emit_invisibility_entities() {
 
 #[test]
 fn ap203e1_reports_hidden_appearance_visibility_loss() {
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-    use cadmpeg_ir::ids::AppearanceId;
+    use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let appearance = AppearanceId::mint("test:model:appearance#hidden").expect("identity grammar");
-    ir.model.appearances.push(Appearance {
-        id: appearance.clone(),
-        name: None,
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: Some(
-            cadmpeg_ir::topology::Color::new(0.4, 0.5, 0.6, 1.0).expect("valid color"),
-        ),
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    });
+    ir.model.appearances.push(bare_appearance(
+        appearance.clone(),
+        None,
+        Some(cadmpeg_ir::topology::Color::new(0.4, 0.5, 0.6, 1.0).expect("valid color")),
+    ));
     ir.model.appearance_bindings.push(AppearanceBinding {
-        id: "test:model:appearance-binding#hidden-face"
-            .try_into()
-            .expect("valid identity"),
-        target: AppearanceTarget::Face(ir.geometry.faces[0].id.clone()).into(),
-        appearance,
-        precedence: None,
-        source_entity_id: None,
         visible: Some(false),
-        channels: std::collections::BTreeMap::new(),
-        native_ref: None,
+        ..bare_binding(
+            "test:model:appearance-binding#hidden-face",
+            AppearanceTarget::Face(ir.geometry.faces[0].id.clone()),
+            appearance,
+        )
     });
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap203Edition1,
-        &StepWriteOptions::default(),
-    )
-    .expect("report-mode AP203e1 write");
-    assert!(!String::from_utf8(output).unwrap().contains("INVISIBILITY"));
+    let (output, report) = written_step(&ir, StepSchema::Ap203Edition1);
+    assert!(!output.contains("INVISIBILITY"));
     assert!(report
         .losses
         .iter()
@@ -1169,15 +1049,8 @@ fn ap203e1_reports_hidden_presentation_layer_visibility_loss() {
         items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap203Edition1,
-        &StepWriteOptions::default(),
-    )
-    .expect("report-mode AP203e1 layer write");
-    assert!(!String::from_utf8(output).unwrap().contains("INVISIBILITY"));
+    let (output, report) = written_step(&ir, StepSchema::Ap203Edition1);
+    assert!(!output.contains("INVISIBILITY"));
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::HiddenPresentationLayerVisibilityUnsupported.kind()
     }));
@@ -1188,16 +1061,11 @@ fn step_writer_rejects_unknown_datum_reference_modifiers() {
     use cadmpeg_ir::pmi::modifiers::DatumModifier;
     use cadmpeg_ir::pmi::PmiDefinition;
 
-    let mut ir = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../tests/fixtures/ap242_semantic_pmi.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode semantic PMI")
-        .into_parts()
-        .0;
+    let mut ir = decode_source(include_bytes!(
+        "../../../tests/fixtures/ap242_semantic_pmi.p21"
+    ))
+    .into_parts()
+    .0;
     let system = ir
         .model
         .pmi
@@ -1211,20 +1079,13 @@ fn step_writer_rejects_unknown_datum_reference_modifiers() {
         crate::pmi_words::native("unknown_modifier").expect("a name"),
     ));
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("report-mode STEP write");
+    let (output, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(report
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
-    assert!(!String::from_utf8_lossy(&output).contains(".UNKNOWN_MODIFIER."));
-    assert!(!String::from_utf8_lossy(&output).contains("DATUM_REFERENCE_MODIFIER_WITH_VALUE"));
+    assert!(!output.contains(".UNKNOWN_MODIFIER."));
+    assert!(!output.contains("DATUM_REFERENCE_MODIFIER_WITH_VALUE"));
 }
 
 /// PMI is dropped whole when the target schema has no semantic PMI. The drop is
@@ -1233,16 +1094,11 @@ fn step_writer_rejects_unknown_datum_reference_modifiers() {
 /// covers every non-AP242 target rather than one sampled schema.
 #[test]
 fn pmi_dropped_by_schema_without_semantic_pmi_is_charged() {
-    let ir = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../tests/fixtures/ap242_semantic_pmi.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode semantic PMI")
-        .into_parts()
-        .0;
+    let ir = decode_source(include_bytes!(
+        "../../../tests/fixtures/ap242_semantic_pmi.p21"
+    ))
+    .into_parts()
+    .0;
     let annotations = ir.model.pmi.len();
     assert!(annotations > 0);
 
@@ -1257,9 +1113,7 @@ fn pmi_dropped_by_schema_without_semantic_pmi_is_charged() {
         if schema.supports_semantic_pmi() {
             continue;
         }
-        let mut output = Vec::new();
-        let report = write_step(&ir, &mut output, schema, &StepWriteOptions::default())
-            .expect("report-mode STEP write");
+        let (_, report) = written_step(&ir, schema);
         let charged = report
             .losses
             .iter()
@@ -1277,14 +1131,7 @@ fn pmi_dropped_by_schema_without_semantic_pmi_is_charged() {
 fn edge_without_curve_is_reported_and_omitted() {
     let _ = cylinder_surface_doc(); // keep helper exercised
     let ir = edgeless_doc();
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (_, report) = written_step(&ir, StepSchema::Ap214);
     let curve = Curve {
         parameter_range: None,
         id: CurveId::mint("test:model:curve#unused").expect("identity grammar"),
@@ -1302,12 +1149,11 @@ fn edge_without_curve_is_reported_and_omitted() {
         .losses
         .iter()
         .any(|l| l.message.contains("edge(s) have no typed 3D curve")));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::EdgeNo3dCurve.kind()
-            && loss
-                .message
-                .contains("was omitted because it has no 3D curve")
-    }));
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::EdgeNo3dCurve.kind(),
+        &["was omitted because it has no 3D curve"]
+    ));
 }
 
 #[test]
@@ -1315,14 +1161,7 @@ fn edge_without_vertices_is_reported_and_omitted() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let edge = ir.geometry.edges[0].id.clone();
     ir.geometry.edges[0].ends = None;
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (_, report) = written_step(&ir, StepSchema::Ap214);
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::EdgeNoVertex.kind()
             && loss.message == format!("edge {edge} was omitted because it has no vertex")
@@ -1364,16 +1203,9 @@ fn subds_tessellations_and_source_associations_are_reported_as_losses() {
         .with_source_object(Some(source_object)),
     );
 
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (bytes, report) = written_step(&ir, StepSchema::Ap214);
     // The cage's body is not written as an empty sheet beside the cube.
-    let text = String::from_utf8_lossy(&bytes);
+    let text = &bytes;
     assert!(!text.contains("OPEN_SHELL") && !text.contains("SHELL_BASED_SURFACE_MODEL"));
     assert!(report.losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
@@ -1406,15 +1238,7 @@ fn face_on_unknown_surface_is_skipped_and_reported() {
             s.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
         }
     }
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let s = String::from_utf8(buf).unwrap();
+    let (s, report) = written_step(&ir, StepSchema::Ap214);
 
     assert_eq!(
         s.matches("ADVANCED_FACE").count(),
@@ -1462,13 +1286,7 @@ fn unsupported_nested_and_polygonal_carriers_are_skipped_without_panicking() {
         )
         .expect("valid polygonal surface"),
     ));
-    let report = write_step(
-        &polygonal,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("polygonal face is reported as an export loss");
+    let report = written_step(&polygonal, StepSchema::Ap214).1;
     assert!(report.losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
             && loss.message.contains("unknown or STEP-unsupported surface")
@@ -1489,13 +1307,7 @@ fn unsupported_nested_and_polygonal_carriers_are_skipped_without_panicking() {
         )
         .expect("placed curve"),
     ));
-    let report = write_step(
-        &nested_unknown,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("transformed unknown curve is reported as an export loss");
+    let report = written_step(&nested_unknown, StepSchema::Ap214).1;
     assert!(report.losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
             && loss.message.contains("STEP-unsupported transform")
@@ -1531,18 +1343,8 @@ fn procedural_surface_outside_the_writable_set_is_reported_not_panicked() {
             None,
         ));
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode must not panic on an unwritable procedural surface");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains(surface_id.as_str())
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert_carrier_not_written(&report, surface_id.as_str());
 }
 
 #[test]
@@ -1569,18 +1371,8 @@ fn procedural_curve_outside_the_writable_set_is_reported_not_panicked() {
             },
         ));
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode must not panic on an unwritable procedural curve");
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains(curve_id.as_str())
-    }));
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert_carrier_not_written(&report, curve_id.as_str());
 }
 
 #[test]
@@ -1596,14 +1388,7 @@ fn signed_analytic_radius_normalization_is_reported() {
         .unwrap(),
     ));
 
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (_, report) = written_step(&ir, StepSchema::Ap214);
 
     assert!(report.losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
@@ -1633,14 +1418,7 @@ fn a_reversed_torus_parameter_frame_is_reported_as_normalized() {
         ),
     ));
 
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (_, report) = written_step(&ir, StepSchema::Ap214);
 
     assert!(report.losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
@@ -1695,15 +1473,7 @@ fn transformed_surface_report(
     basis: SolvedSurfaceGeometry,
 ) -> (cadmpeg_ir::report::export::ExportReport, String) {
     let ir = transformed_surface_ir(basis);
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = String::from_utf8(buf).expect("STEP output is UTF-8");
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
     (report, text)
 }
 
@@ -1792,15 +1562,7 @@ fn degenerate_torus_report(
         )
         .expect("a torus carrier admits a degenerate torus construction");
 
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = String::from_utf8(buf).expect("STEP output is UTF-8");
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
     (report, text)
 }
 
@@ -1896,14 +1658,7 @@ fn procedural_construction_reduction_is_reported() {
         .add_procedural_curve(&owner, procedural)
         .unwrap();
 
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (_, report) = written_step(&ir, StepSchema::Ap214);
     assert!(report.losses.iter().any(|loss| {
         loss.message
             .contains("reduced to their solved STEP carriers")
@@ -1928,14 +1683,7 @@ fn source_native_record_reduction_is_reported() {
     }
     ir.finalize();
 
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (_, report) = written_step(&ir, StepSchema::Ap214);
     let omitted = report
         .losses
         .iter()

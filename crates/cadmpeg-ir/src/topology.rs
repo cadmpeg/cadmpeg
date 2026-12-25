@@ -10,12 +10,11 @@
 
 use crate::geometry::SurfaceGeometry;
 use crate::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, IdentityNamespace, LoopId, PcurveId,
-    PointId, RegionId, ShellId, SubdId, SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
+    SubdId, SurfaceId, VertexId,
 };
 use crate::index::identities::FastBuildHasher;
 use crate::math::Point3;
-use crate::members::NonEmptyMembers;
 use crate::scalar::{Fraction, UnitBinary32};
 use crate::transform::Transform;
 use crate::units::FinitePoint3;
@@ -68,6 +67,21 @@ impl Color {
             b: Fraction::from_byte(b),
             a: Fraction::from_byte(a),
         }
+    }
+
+    /// The eight-bit RGBA components nearest to this color.
+    #[must_use]
+    pub fn to_rgba8(self) -> [u8; 4] {
+        [self.r, self.g, self.b, self.a].map(Fraction::to_byte)
+    }
+
+    /// Whether eight-bit components hold the red, green and blue of this color
+    /// without rounding.
+    #[must_use]
+    pub fn is_rgb8(self) -> bool {
+        [self.r, self.g, self.b]
+            .into_iter()
+            .all(|channel| Fraction::from_byte(channel.to_byte()) == channel)
     }
 
     /// Red component.
@@ -141,7 +155,8 @@ pub enum BodyKind {
     Solid,
     /// An open, zero-thickness sheet body.
     Sheet,
-    /// A one-dimensional body composed of wires.
+    /// A body of loose edges and vertices, which no face uses. A body that
+    /// holds points alone is of this kind.
     Wire,
     /// A body containing mixed-dimensional topology.
     General,
@@ -258,17 +273,6 @@ impl Region {
     /// empty, a void otherwise.
     pub fn push_shell(&mut self, shell: ShellId) {
         self.shells.push(shell);
-    }
-
-    /// Inserts `shell` in the positional list after `after`, or appends it
-    /// where `after` is not in that list.
-    pub fn insert_shell_after(&mut self, after: &ShellId, shell: ShellId) {
-        let at = self
-            .shells
-            .iter()
-            .position(|listed| listed == after)
-            .map_or(self.shells.len(), |position| position + 1);
-        self.shells.insert(at, shell);
     }
 
     /// Replaces the positional list.
@@ -1043,6 +1047,30 @@ pub struct PcurveUse {
     pub parameter_range: Option<crate::geometry::procedural_curves::DirectedParameterRange>,
 }
 
+impl PcurveUse {
+    /// The use of `pcurve` over `interval` of its own parameter. The use runs
+    /// from the second end to the first when it runs `against` the pcurve.
+    pub fn over(
+        pcurve: PcurveId,
+        interval: [f64; 2],
+        against: bool,
+    ) -> Result<Self, crate::geometry::procedural_curves::ParameterRangeError> {
+        let [first, second] = interval;
+        let directed = if against {
+            [second, first]
+        } else {
+            [first, second]
+        };
+        Ok(Self {
+            pcurve,
+            isoparametric: None,
+            parameter_range: Some(
+                crate::geometry::procedural_curves::DirectedParameterRange::new(directed)?,
+            ),
+        })
+    }
+}
+
 /// The mutually exclusive forms of a loop boundary.
 #[derive(
     Debug,
@@ -1136,35 +1164,6 @@ impl LoopRing {
         }
     }
 
-    /// Construct a generated ring from a nonempty vertex cycle.
-    ///
-    /// Each coedge identity is composed from `namespace`, `key_prefix`, and
-    /// its source ordinal. The corresponding vertex use is anchored to that
-    /// generated coedge, so the returned ring carries the member and anchor
-    /// relationship without reopening checked construction.
-    pub fn from_vertices(
-        namespace: &IdentityNamespace,
-        key_prefix: &IdentityKey,
-        vertices: NonEmptyMembers<VertexId>,
-    ) -> Self {
-        let mut coedges = Vec::new();
-        let mut vertex_uses = Vec::new();
-        for (ordinal, vertex) in vertices.into_iter().enumerate() {
-            let coedge = CoedgeId::compose(namespace, key_prefix.clone().colon(ordinal));
-            let vertex_use = AnchoredVertexUse {
-                vertex,
-                after: coedge.clone(),
-                pcurves: Vec::new(),
-            };
-            coedges.push(coedge);
-            vertex_uses.push(vertex_use);
-        }
-        Self {
-            coedges,
-            vertex_uses,
-        }
-    }
-
     /// Append a distinct coedge in traversal order.
     pub fn try_push(&mut self, coedge: CoedgeId) -> Result<(), LoopRingError> {
         if self.coedges.contains(&coedge) {
@@ -1195,6 +1194,19 @@ impl LoopRing {
     #[must_use]
     pub fn vertex_uses(&self) -> &[AnchoredVertexUse] {
         &self.vertex_uses
+    }
+}
+
+impl LoopBoundary {
+    /// Iterates over every parameter-space image attached to a boundary vertex.
+    pub fn vertex_pcurves_mut(&mut self) -> impl Iterator<Item = &mut PcurveUse> {
+        let (singular, anchored) = match self {
+            Self::Vertex { pcurves, .. } => (pcurves.as_mut_slice(), &mut [][..]),
+            Self::Ring(ring) => (&mut [][..], ring.vertex_uses.as_mut_slice()),
+        };
+        singular
+            .iter_mut()
+            .chain(anchored.iter_mut().flat_map(|use_| &mut use_.pcurves))
     }
 }
 
@@ -1292,6 +1304,19 @@ impl Loop {
             .chain(anchored.iter().flat_map(|use_| use_.pcurves.iter()))
     }
 
+    /// Removes each parameter-space image of a boundary vertex that `keep`
+    /// refuses.
+    pub fn retain_vertex_pcurves(&mut self, mut keep: impl FnMut(&PcurveUse) -> bool) {
+        match &mut self.boundary {
+            LoopBoundary::Vertex { pcurves, .. } => pcurves.retain(keep),
+            LoopBoundary::Ring(ring) => {
+                for use_ in &mut ring.vertex_uses {
+                    use_.pcurves.retain(&mut keep);
+                }
+            }
+        }
+    }
+
     /// Iterates over boundary vertices with their optional ring anchor and pcurves.
     pub fn vertex_occurrences(
         &self,
@@ -1353,40 +1378,6 @@ pub struct Coedge {
         deserialize_with = "deserialize_use_curve"
     )]
     pub use_curve: Option<CoedgeUseCurve>,
-}
-
-/// Closes radial rings past the removed coedges whose successors were read.
-pub(crate) fn close_radial_rings(
-    coedges: &mut [Coedge],
-    removed: &std::collections::BTreeMap<String, CoedgeId>,
-) {
-    if removed.is_empty() || coedges.is_empty() {
-        return;
-    }
-    // Double the jump distance, keeping terminal ids fixed. Applying exactly
-    // removed.len() steps also preserves the old result for malformed cycles.
-    let mut jumps: std::collections::HashMap<_, _> = removed
-        .iter()
-        .map(|(id, next)| (id.as_str(), next))
-        .collect();
-    let mut steps = removed.len();
-    loop {
-        if steps & 1 != 0 {
-            for coedge in &mut *coedges {
-                if let Some(&next) = jumps.get(coedge.radial_next.as_str()) {
-                    coedge.radial_next = next.clone();
-                }
-            }
-        }
-        steps >>= 1;
-        if steps == 0 {
-            break;
-        }
-        jumps = jumps
-            .iter()
-            .map(|(&id, &next)| (id, jumps.get(next.as_str()).copied().unwrap_or(next)))
-            .collect();
-    }
 }
 
 /// Next and previous coedge ids from the owning loop ring.
@@ -1535,6 +1526,9 @@ impl From<IncreasingParameterInterval> for ParameterInterval {
 pub struct IncreasingParameterInterval([f64; 2]);
 
 impl IncreasingParameterInterval {
+    /// One turn, `[0, 2π]`.
+    pub const TURN: Self = Self([0.0, std::f64::consts::TAU]);
+
     /// Order finite endpoints without testing their already admitted finiteness.
     pub fn from_finite_endpoints(endpoints: crate::units::FiniteVector<2>) -> Option<Self> {
         (endpoints[0] < endpoints[1]).then_some(Self(endpoints.get()))
@@ -1757,6 +1751,15 @@ impl EdgeEnds {
     #[must_use]
     pub const fn new(start: VertexId, end: VertexId) -> Self {
         Self { start, end }
+    }
+
+    /// The first and the last vertex of a use of the edge in `sense`.
+    #[must_use]
+    pub const fn along(&self, sense: Sense) -> (&VertexId, &VertexId) {
+        match sense {
+            Sense::Forward => (&self.start, &self.end),
+            Sense::Reversed => (&self.end, &self.start),
+        }
     }
 }
 
@@ -2274,7 +2277,7 @@ mod tests {
         Loop, LoopBoundary, LoopBoundaryRole, LoopId, LoopRing, Region, RegionId, RegionUnstated,
         ShellId, Unstated,
     };
-    use crate::members::NonEmptyMembers;
+    use crate::geometry::procedural_curves::DirectedParameterRange;
 
     #[test]
     fn incremental_loop_ring_keeps_order_and_rejects_duplicates() {
@@ -2333,30 +2336,18 @@ mod tests {
     }
 
     #[test]
-    fn generated_loop_ring_anchors_each_vertex_to_its_generated_coedge() {
-        let coedge_namespace = crate::identity_namespace!("test", "model", "coedge");
-        let vertex_namespace = crate::identity_namespace!("test", "model", "vertex");
-        let mut vertices =
-            NonEmptyMembers::one(super::VertexId::compose(&vertex_namespace, 3_usize));
-        vertices.push(super::VertexId::compose(&vertex_namespace, 8_usize));
-
-        let ring = LoopRing::from_vertices(
-            &coedge_namespace,
-            &crate::ids::IdentityKey::from(4_usize).colon(2_usize),
-            vertices,
-        );
-        assert_eq!(
-            ring.coedges()
-                .iter()
-                .map(super::CoedgeId::as_str)
-                .collect::<Vec<_>>(),
-            ["test:model:coedge#4:2:0", "test:model:coedge#4:2:1"]
-        );
-        assert!(ring
-            .vertex_uses()
-            .iter()
-            .zip(ring.coedges())
-            .all(|(vertex_use, coedge)| vertex_use.after == *coedge));
+    fn a_pcurve_use_states_its_interval_in_the_direction_of_the_use() {
+        let range = |against| {
+            let pcurve: super::PcurveId = "test:model:pcurve#0".try_into().unwrap();
+            super::PcurveUse::over(pcurve, [0.25, 0.75], against)
+                .unwrap()
+                .parameter_range
+                .map(DirectedParameterRange::endpoints)
+        };
+        assert_eq!(range(false), Some([0.25, 0.75]));
+        assert_eq!(range(true), Some([0.75, 0.25]));
+        let empty: super::PcurveId = "test:model:pcurve#0".try_into().unwrap();
+        assert!(super::PcurveUse::over(empty, [0.5, 0.5], false).is_err());
     }
 
     #[test]
@@ -2973,6 +2964,16 @@ cadmpeg_core::named_optional_field!(
     "source_object"
 );
 
+pub mod band_seam;
+pub mod body_placement;
+pub mod body_reach;
+pub mod edge_balance;
 mod identity_rewrite;
+pub mod loop_order;
+pub mod radial_rings;
+pub mod reversal;
+pub mod shell_components;
+pub mod shell_volume;
+pub mod wire_body;
 
 mod serialization;

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::configuration::Arrangement;
 use crate::design::container::Container;
+use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use crate::design::ids::SheetMetalRuleId;
 use crate::design::ops::body::{DeleteBodies, Retention};
@@ -22,7 +23,6 @@ use crate::report::check::Finding;
 
 use super::index::{DesignIndex, StateAt};
 use super::ops::picks::share_pick;
-use super::picked::literal;
 use super::records::MemberKey;
 
 /// The rule a sheet-metal kind names.
@@ -57,7 +57,7 @@ pub(super) struct Entering {
 
 /// What an operation does to the sheet-metal bodies of a state.
 enum Effect<'a> {
-    /// It changes no body.
+    /// It makes, removes, and reshapes no sheet-metal body.
     Keeps,
     /// It can reshape, copy, or split a body and makes no sheet-metal body.
     Reshapes,
@@ -96,7 +96,10 @@ impl<'a> Reading<'a> {
             .find_map(|stated| stated.suppressed)
         {
             Some(suppressed) => Some(suppressed),
-            None => feature.suppressed.as_ref().map_or(Some(false), literal),
+            None => feature
+                .suppressed
+                .as_ref()
+                .map_or(Some(false), Dimension::literal),
         }
     }
 }
@@ -249,7 +252,8 @@ fn effect<'a>(index: &DesignIndex<'_>, operation: &'a FeatureOperation) -> Effec
         | FeatureOperation::SpatialSketch(_)
         | FeatureOperation::Spreadsheet(_)
         | FeatureOperation::Datum(_)
-        | FeatureOperation::Curve(_) => Effect::Keeps,
+        | FeatureOperation::Curve(_)
+        | FeatureOperation::ReverseBodies(_) => Effect::Keeps,
         FeatureOperation::DeleteBodies(delete) => Effect::Deletes(delete),
         FeatureOperation::Extrude(_)
         | FeatureOperation::Revolve(_)
@@ -290,11 +294,11 @@ fn thicknesses(index: &DesignIndex<'_>, kind: &SheetMetalKind) -> Option<Vec<f64
             .sheet_metal_rules
             .iter()
             .find(|record| record.id == *rule)?;
-        found.push(literal(record.thickness.as_ref()?)?.get());
+        found.push(record.thickness.as_ref()?.literal()?.get());
     }
     match kind {
         SheetMetalKind::Wall { thickness, .. } => match thickness {
-            Some(thickness) => found.push(literal(thickness)?.get()),
+            Some(thickness) => found.push(thickness.literal()?.get()),
             None => {
                 rule?;
             }
@@ -305,7 +309,9 @@ fn thicknesses(index: &DesignIndex<'_>, kind: &SheetMetalKind) -> Option<Vec<f64
                 rule?;
             }
         },
-        SheetMetalKind::Convert(convert) => found.push(literal(convert.thickness.as_ref()?)?.get()),
+        SheetMetalKind::Convert(convert) => {
+            found.push(convert.thickness.as_ref()?.literal()?.get());
+        }
         SheetMetalKind::Stamp { .. }
         | SheetMetalKind::ToolForm { .. }
         | SheetMetalKind::Connect { .. }
@@ -318,10 +324,10 @@ fn thicknesses(index: &DesignIndex<'_>, kind: &SheetMetalKind) -> Option<Vec<f64
 /// The whole thickness a literal `Thickness` states.
 fn whole(thickness: &Thickness) -> Option<f64> {
     match thickness {
-        Thickness::OneSide { value, .. } => Some(literal(value.as_ref()?)?.get()),
-        Thickness::Symmetric(value) => Some(literal(value)?.get()),
+        Thickness::OneSide { value, .. } => Some(value.as_ref()?.literal()?.get()),
+        Thickness::Symmetric(value) => Some(value.literal()?.get()),
         Thickness::Offsets { outside, inside } => {
-            let total = literal(outside.as_ref()?)?.get() + literal(inside.as_ref()?)?.get();
+            let total = outside.as_ref()?.literal()?.get() + inside.as_ref()?.literal()?.get();
             (total > 0.0).then_some(total)
         }
         Thickness::Native(_) => None,

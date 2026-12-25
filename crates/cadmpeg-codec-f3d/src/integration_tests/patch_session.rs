@@ -99,7 +99,7 @@ fn a_patch_reuses_the_deflated_members_read_by_its_baseline() {
 fn repacked(archive: &[u8], method: CompressionMethod) -> zip::ZipWriter<Cursor<Vec<u8>>> {
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(method);
+    let options = cadmpeg_container::member_options(method);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let mut payload = Vec::new();
@@ -126,7 +126,7 @@ fn deflated_source() -> Vec<u8> {
 /// stored CRC-32 its data does not match.
 fn with_corrupt_unread_member(archive: &[u8]) -> Vec<u8> {
     let mut out = repacked(archive, CompressionMethod::Stored);
-    let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
+    let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
     out.start_file(UNREAD_MEMBER, deflated).unwrap();
     out.write_all(&[0x5a; 4096]).unwrap();
     let mut bytes = out.finish().unwrap().into_inner();
@@ -163,7 +163,7 @@ fn a_member_that_does_not_inflate_declines_the_patch() {
 /// read.
 fn with_unread_member(archive: &[u8], name: &str, size: usize) -> Vec<u8> {
     let mut out = repacked(archive, CompressionMethod::Stored);
-    let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
+    let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
     out.start_file(name, deflated).unwrap();
     out.write_all(&vec![0x5a; size]).unwrap();
     out.finish().unwrap().into_inner()
@@ -177,6 +177,20 @@ fn largest_member(archive: &[u8]) -> u64 {
         .map(|index| archive.by_index(index).unwrap().size())
         .max()
         .unwrap()
+}
+
+/// Why planning a write of `ir` under `limits` declines the patch.
+#[track_caller]
+fn planned_decline(ir: &CadIr, fidelity: &SourceFidelity, limits: ResourceLimits) -> String {
+    let plan = F3dCodec
+        .plan(EncodeInput::new(ir, Some(fidelity)).with_limits(limits))
+        .unwrap();
+    let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason }) =
+        plan.report().synthesis_cause()
+    else {
+        panic!("the patch declines: {:?}", plan.report().write_path());
+    };
+    reason.clone()
 }
 
 /// A member that declares more bytes than one expansion of the session
@@ -197,15 +211,7 @@ fn a_member_past_the_per_expansion_allowance_declines_the_patch() {
     };
     let (ir, fidelity) = renamed_link(decode_within(&source, limits).unwrap());
 
-    let plan = F3dCodec
-        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_limits(limits))
-        .unwrap();
-
-    let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason }) =
-        plan.report().synthesis_cause()
-    else {
-        panic!("the patch declines: {:?}", plan.report().write_path());
-    };
+    let reason = planned_decline(&ir, &fidelity, limits);
     assert!(
         reason.contains(&format!("ZIP entry {UNREAD_MEMBER} declares"))
             && reason.contains("-byte per-expansion allowance"),
@@ -224,13 +230,6 @@ fn an_unreadable_zip_directory_payload_declines_the_patch() {
         ..ResourceLimits::default()
     };
     let (ir, fidelity) = renamed_link(decode_within(&source, limits).unwrap());
-    let plan = F3dCodec
-        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_limits(limits))
-        .unwrap();
-    let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason }) =
-        plan.report().synthesis_cause()
-    else {
-        panic!("the directory payload must be named in the fallback")
-    };
+    let reason = planned_decline(&ir, &fidelity, limits);
     assert!(reason.contains(DIRECTORY), "{reason}");
 }

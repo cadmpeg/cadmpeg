@@ -2,8 +2,8 @@
 //! Decode-module projection and completeness unit tests.
 
 use super::super::{
-    apply_appearance_base_colors, container_only_dimension_parameters,
-    unresolved_dimension_companion_count, DesignProjectionGaps, DimensionCompanionSources,
+    container_only_dimension_parameters, unresolved_dimension_companion_count,
+    DesignProjectionGaps, DimensionCompanionSources,
 };
 use crate::design::sketches::Sketches;
 use crate::native::F3dNative;
@@ -112,6 +112,56 @@ use crate::records::{
 
 fn design_projection_gaps(native: &F3dNative) -> DesignProjectionGaps {
     super::super::design_projection_gaps(native, &Sketches::default()).unwrap()
+}
+
+/// The projected sketch that the dimension frame of an owner without a scope
+/// names resolves the owner.
+#[test]
+fn the_sketch_of_a_dimension_frame_resolves_an_owner_without_a_scope() {
+    use crate::design::sketches::{Sketch, SketchFrame};
+    use crate::design::test_support::typed_dimension_frame::{
+        annotation_of, parameter, unscoped_owner, Kind, COMPANION, OWNER, SKETCH, STREAM,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let placement = DesignSketchPlacement {
+        id: format!("{}:placement#20", crate::ids::native_scope(STREAM)),
+        scope_record_index: None,
+        entity_id: crate::records::identity::DesignEntityId::from_parts("0", u64::from(SKETCH)),
+        ..crate::test_support::region_selection::sketch_placement()
+    };
+    let sketch = Sketch {
+        id: crate::record_ids::neutral_sketch_id(&placement),
+        name: None,
+        visible: None,
+        frame: SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        origin: None,
+        profiles: Vec::new(),
+        native_ref: Some(placement.id.clone()),
+    };
+    let native = F3dNative {
+        design_parameters: vec![parameter(500, Kind::Diameter)],
+        design_parameter_owners: vec![unscoped_owner(OWNER, 500, OWNER + 1, COMPANION)],
+        design_dimension_annotation_frames: vec![annotation_of(400, OWNER, SKETCH)],
+        design_sketch_placements: vec![placement],
+        ..F3dNative::default()
+    };
+    let unresolved = |planar| {
+        let sketches = Sketches {
+            planar,
+            ..Sketches::default()
+        };
+        super::super::design_projection_gaps(&native, &sketches)
+            .unwrap()
+            .unresolved_parameter_owners
+    };
+    assert_eq!(unresolved(Vec::new()), 1);
+    assert_eq!(unresolved(vec![sketch]), 0);
 }
 
 #[test]
@@ -792,7 +842,6 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             unprojected_dimensions: 0,
             unrepaired_lost_edge_references: 1,
             unplaced_linked_scopes: Vec::new(),
-            record_ordered_linked_scopes: Vec::new(),
         }
     );
 
@@ -1224,57 +1273,6 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
         ),
         0
     );
-}
-
-#[test]
-fn appearance_base_colors_fill_only_uncolored_unambiguous_targets() {
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-    use cadmpeg_ir::ids::AppearanceId;
-    use cadmpeg_ir::topology::Color;
-
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let body = ir.geometry.bodies[0].id.clone();
-    let first_face = ir.geometry.faces[0].id.clone();
-    let second_face = ir.geometry.faces[1].id.clone();
-    let direct = Color::new(0.9, 0.8, 0.7, 1.0).expect("valid color");
-    let material = Color::new(0.1, 0.2, 0.3, 1.0).expect("valid color");
-    ir.geometry.bodies[0].color = Some(direct);
-    ir.model.appearances.push(Appearance {
-        id: AppearanceId::mint("f3d:test:appearance#material").expect("identity grammar"),
-        name: None,
-        asset_guid: None,
-        library_id: None,
-        textures: Vec::new(),
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: Some(material),
-        properties: Default::default(),
-    });
-    let binding = |id: &str, target: AppearanceTarget| AppearanceBinding {
-        id: format!("test:model:appearance-binding#{id}")
-            .try_into()
-            .expect("valid identity"),
-        target: target.into(),
-        appearance: AppearanceId::mint("f3d:test:appearance#material").expect("identity grammar"),
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: Default::default(),
-        native_ref: None,
-    };
-    ir.model.appearance_bindings = vec![
-        binding("body", AppearanceTarget::Body(body)),
-        binding("face", AppearanceTarget::Face(first_face)),
-        binding("ambiguous-a", AppearanceTarget::Face(second_face.clone())),
-        binding("ambiguous-b", AppearanceTarget::Face(second_face)),
-    ];
-
-    apply_appearance_base_colors(&mut ir);
-    assert_eq!(ir.geometry.bodies[0].color, Some(direct));
-    assert_eq!(ir.geometry.faces[0].color, Some(material));
-    assert_eq!(ir.geometry.faces[1].color, None);
 }
 
 #[test]

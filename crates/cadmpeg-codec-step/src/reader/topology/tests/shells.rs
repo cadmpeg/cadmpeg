@@ -9,16 +9,19 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind, record_unreadable_kind};
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::appearance::shown_color;
 
 use crate::export::Builder;
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::export;
+use crate::test_support::exchange::decode_source;
+use crate::test_support::exchange::{export, written_record};
+use crate::test_support::has_loss;
+use crate::test_support::{assert_valid, reports_loss, retains_record};
 use crate::{StepCodec, StepSchema};
 
 #[test]
 fn disconnected_source_shell_is_partitioned_into_connected_ir_shells() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#30=OPEN_SHELL('',(#29));",
             "#30=OPEN_SHELL('',(#29,#92));",
@@ -27,9 +30,7 @@ fn disconnected_source_shell_is_partitioned_into_connected_ir_shells() {
             "ENDSEC;\nEND-ISO-10303-21;",
             "#70=CARTESIAN_POINT('',(20.,0.,0.));\n#71=CARTESIAN_POINT('',(30.,0.,0.));\n#72=CARTESIAN_POINT('',(20.,10.,0.));\n#73=VERTEX_POINT('',#70);\n#74=VERTEX_POINT('',#71);\n#75=VERTEX_POINT('',#72);\n#76=DIRECTION('',(0.,0.,1.));\n#77=DIRECTION('',(1.,0.,0.));\n#78=DIRECTION('',(-1.,1.,0.));\n#79=DIRECTION('',(0.,-1.,0.));\n#80=VECTOR('',#77,10.);\n#81=VECTOR('',#78,14.142135623730951);\n#82=VECTOR('',#79,10.);\n#83=LINE('',#70,#80);\n#84=LINE('',#71,#81);\n#85=LINE('',#72,#82);\n#86=EDGE_CURVE('',#73,#74,#83,.T.);\n#87=EDGE_CURVE('',#74,#75,#84,.T.);\n#88=EDGE_CURVE('',#75,#73,#85,.T.);\n#89=ORIENTED_EDGE('',*,*,#86,.T.);\n#90=ORIENTED_EDGE('',*,*,#87,.T.);\n#91=ORIENTED_EDGE('',*,*,#88,.T.);\n#93=EDGE_LOOP('',(#89,#90,#91));\n#94=FACE_OUTER_BOUND('',#93,.T.);\n#95=AXIS2_PLACEMENT_3D('',#70,#76,#77);\n#96=PLANE('',#95);\n#92=ADVANCED_FACE('',(#94),#96,.T.);\nENDSEC;\nEND-ISO-10303-21;",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode disconnected source shell");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.regions.len(), 1);
@@ -46,15 +47,12 @@ fn disconnected_source_shell_is_partitioned_into_connected_ir_shells() {
         .message
         .contains("2 disconnected face components"));
     assert!(source_loss.provenance.is_some());
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn disconnected_brep_outer_shell_is_rejected_without_role_corruption() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#30=OPEN_SHELL('',(#29));",
             "#30=CLOSED_SHELL('',(#29,#92));",
@@ -67,23 +65,19 @@ fn disconnected_brep_outer_shell_is_rejected_without_role_corruption() {
             "ENDSEC;\nEND-ISO-10303-21;",
             "#70=CARTESIAN_POINT('',(20.,0.,0.));\n#71=CARTESIAN_POINT('',(30.,0.,0.));\n#72=CARTESIAN_POINT('',(20.,10.,0.));\n#73=VERTEX_POINT('',#70);\n#74=VERTEX_POINT('',#71);\n#75=VERTEX_POINT('',#72);\n#76=DIRECTION('',(0.,0.,1.));\n#77=DIRECTION('',(1.,0.,0.));\n#78=DIRECTION('',(-1.,1.,0.));\n#79=DIRECTION('',(0.,-1.,0.));\n#80=VECTOR('',#77,10.);\n#81=VECTOR('',#78,14.142135623730951);\n#82=VECTOR('',#79,10.);\n#83=LINE('',#70,#80);\n#84=LINE('',#71,#81);\n#85=LINE('',#72,#82);\n#86=EDGE_CURVE('',#73,#74,#83,.T.);\n#87=EDGE_CURVE('',#74,#75,#84,.T.);\n#88=EDGE_CURVE('',#75,#73,#85,.T.);\n#89=ORIENTED_EDGE('',*,*,#86,.T.);\n#90=ORIENTED_EDGE('',*,*,#87,.T.);\n#91=ORIENTED_EDGE('',*,*,#88,.T.);\n#93=EDGE_LOOP('',(#89,#90,#91));\n#94=FACE_OUTER_BOUND('',#93,.T.);\n#95=AXIS2_PLACEMENT_3D('',#70,#76,#77);\n#96=PLANE('',#95);\n#92=ADVANCED_FACE('',(#94),#96,.T.);\nENDSEC;\nEND-ISO-10303-21;",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode disconnected BREP outer shell");
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("STEP topology root #31 rejected: connected outer shell #30")
-    }));
+    assert!(reports_loss(
+        decoded.report(),
+        "STEP topology root #31 rejected: connected outer shell #30"
+    ));
 }
 
 #[test]
 fn brep_with_voids_keeps_outer_first_and_void_order_independent_of_the_set() {
     let source = include_bytes!("data/br02_outer_void_roles.p21");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode outer and void shell witness");
+    let decoded = decode_source(source);
 
     let region = &decoded.ir().geometry.regions[0];
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
@@ -133,12 +127,7 @@ fn brep_with_voids_keeps_outer_first_and_void_order_independent_of_the_set() {
             "#50=BREP_WITH_VOIDS('outer and voids',#30,(#34,#33));",
             "#50=BREP_WITH_VOIDS('outer and voids',#30,(#33,#34));",
         );
-    let reordered = StepCodec::default()
-        .decode(
-            &mut Cursor::new(reordered_source),
-            &DecodeOptions::default(),
-        )
-        .expect("decode reordered outer and void shell witness");
+    let reordered = decode_source(reordered_source);
     assert_eq!(
         reordered.ir().geometry.regions[0]
             .stated_shells()
@@ -148,28 +137,22 @@ fn brep_with_voids_keeps_outer_first_and_void_order_independent_of_the_set() {
     );
 
     for document in [decoded.ir(), reordered.ir()] {
-        let validation =
-            cadmpeg_ir::validate_neutral(document).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_valid(document);
     }
 }
 
 #[test]
 fn shared_source_face_gets_one_owner_scoped_face_per_shell() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33,#34));",
-            )
-            .replace(
-                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);\n#34=OPEN_SHELL('',(#29));",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode shared face shells");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33,#34));",
+        )
+        .replace(
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);\n#34=OPEN_SHELL('',(#29));",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(
         decoded.ir().geometry.bodies.len(),
@@ -194,53 +177,38 @@ fn shared_source_face_gets_one_owner_scoped_face_per_shell() {
         .geometry
         .faces
         .iter()
-        .all(|face| face.color.is_some()));
+        .all(|face| shown_color(decoded.ir(), &face.id).is_some()));
     assert_eq!(decoded.ir().model.presentation_layers[0].items.len(), 2);
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn brep_with_voids_scopes_edges_and_vertices_per_shell_after_shared_shell_use() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
         .replace(
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);\n#34=CLOSED_SHELL('',(#29));\n#70=BREP_WITH_VOIDS('',#30,(#34));",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode scoped BREP with voids");
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.bodies.iter().any(|body| {
         body.id.as_str() == "step:data:body#70"
             && body.kind == cadmpeg_ir::topology::BodyKind::Solid
     }));
-    assert!(!decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("root #70 rejected")));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(!reports_loss(decoded.report(), "root #70 rejected"));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn first_brep_with_voids_scopes_all_shell_carriers() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=BREP_WITH_VOIDS('',#30,(#34));\n#34=CLOSED_SHELL('',(#29));",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode first BREP with voids");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=BREP_WITH_VOIDS('',#30,(#34));\n#34=CLOSED_SHELL('',(#29));",
+        );
+    let decoded = decode_source(source);
 
     assert!(decoded
         .ir()
@@ -253,9 +221,7 @@ fn first_brep_with_voids_scopes_all_shell_carriers() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("root #31 rejected")));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 fn oriented_closed_shell_source(derived_slot: bool) -> String {
@@ -264,8 +230,7 @@ fn oriented_closed_shell_source(derived_slot: bool) -> String {
     } else {
         "#33=ORIENTED_CLOSED_SHELL('',#30,.F.);"
     };
-    String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
         .replace("#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);", oriented_shell)
         .replace(
@@ -276,12 +241,7 @@ fn oriented_closed_shell_source(derived_slot: bool) -> String {
 
 #[test]
 fn oriented_shell_reads_the_derived_cfs_faces_slot() {
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(oriented_closed_shell_source(true)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode specification-form oriented closed shell");
+    let decoded = decode_source(oriented_closed_shell_source(true));
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
@@ -304,9 +264,7 @@ fn oriented_shell_without_the_derived_slot_is_read_and_reported() {
     let record_offset = source
         .find("#33=ORIENTED_CLOSED_SHELL")
         .expect("oriented shell record");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode noncanonical oriented closed shell");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
@@ -347,32 +305,23 @@ fn a_pinned_decode_refuses_an_oriented_shell_missing_its_derived_slot() {
 
 #[test]
 fn failed_void_shell_does_not_commit_the_outer_brep() {
-    let source = String::from_utf8(
-        include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
-    .replace(
-        "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-        "#31=BREP_WITH_VOIDS('',#30,(#34));",
-    )
-    .replace(
-        "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-        "#33=OPEN_SHELL('',(#29));\n#34=OPEN_SHELL('',(#99));\n#99=UNSUPPORTED_FACE('',());",
-    );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode BREP with invalid void shell");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=BREP_WITH_VOIDS('',#30,(#34));",
+        )
+        .replace(
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#33=OPEN_SHELL('',(#29));\n#34=OPEN_SHELL('',(#99));\n#99=UNSUPPORTED_FACE('',());",
+        );
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
-    assert!(decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:brep_with_voids#31"));
-    assert!(decoded.report().losses.iter().any(|loss| loss
-        .message
-        .contains("STEP topology root #31 rejected: face carrier #99")));
+    assert!(retains_record(decoded.ir(), "step:data:brep_with_voids#31"));
+    assert!(reports_loss(
+        decoded.report(),
+        "STEP topology root #31 rejected: face carrier #99"
+    ));
 }
 
 /// A root that fails drops no shell or face that another root built: the
@@ -380,10 +329,7 @@ fn failed_void_shell_does_not_commit_the_outer_brep() {
 /// built them.
 #[test]
 fn a_failed_root_keeps_the_shell_a_second_root_built() {
-    let source = String::from_utf8(
-        include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
     .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
     .replace(
         "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
@@ -394,15 +340,12 @@ fn a_failed_root_keeps_the_shell_a_second_root_built() {
         "#33=OPEN_SHELL('',(#29));\n#34=CLOSED_SHELL('',(#99));\n#99=UNSUPPORTED_FACE('',());\n\
          #70=MANIFOLD_SOLID_BREP('',#30);\n#69=STYLED_ITEM('',(#66),#30);",
     );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-        .expect("decode a failed root beside a root that shares its shell");
+    let decoded = decode_source(source.clone());
     let ir = decoded.ir();
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("STEP topology root #31 rejected")));
+    assert!(reports_loss(
+        decoded.report(),
+        "STEP topology root #31 rejected"
+    ));
     assert!(ir
         .geometry
         .bodies
@@ -439,38 +382,28 @@ fn a_failed_root_keeps_the_shell_a_second_root_built() {
 
 #[test]
 fn complex_oriented_open_shell_preserves_shell_sense() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-                "#33=(OPEN_SHELL('',(#29)) ORIENTED_OPEN_SHELL('',*,#30,.F.));",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex oriented shell");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+        "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+        "#33=(OPEN_SHELL('',(#29)) ORIENTED_OPEN_SHELL('',*,#30,.F.));",
+    );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(
         decoded.ir().geometry.faces[0].sense,
         cadmpeg_ir::topology::Sense::Reversed
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn aliased_topology_root_reuses_the_committed_body_identity() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "ENDSEC;\nEND-ISO-10303-21;",
             "#70=SHELL_BASED_SURFACE_MODEL('',(#33));\n#71=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#70),#2);\n#72=PRODUCT('P','alias part','',());\n#73=PRODUCT_DEFINITION_FORMATION('','',#72);\n#74=APPLICATION_CONTEXT('mechanical design');\n#75=PRODUCT_DEFINITION_CONTEXT('part definition',#74,'design');\n#76=PRODUCT_DEFINITION('part','',#73,#75);\n#77=PRODUCT_DEFINITION_SHAPE('','',#76);\n#78=SHAPE_DEFINITION_REPRESENTATION(#77,#71);\nENDSEC;\nEND-ISO-10303-21;",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode aliased topology root");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().model.product_definitions[0].bodies.len(), 1);
@@ -478,12 +411,10 @@ fn aliased_topology_root_reuses_the_committed_body_identity() {
         decoded.ir().model.product_definitions[0].bodies[0].as_str(),
         "step:data:body#31"
     );
-    assert!(!decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:shell_based_surface_model#70"));
+    assert!(!retains_record(
+        decoded.ir(),
+        "step:data:shell_based_surface_model#70"
+    ));
 }
 
 #[test]
@@ -491,9 +422,7 @@ fn topology_root_identity_uses_kind_shell_and_orientation_not_record_order() {
     use cadmpeg_ir::topology::BodyKind;
 
     let source = include_bytes!("data/br01_topology_root_identity.p21");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode topology root identity witness");
+    let decoded = decode_source(source);
 
     let bodies = &decoded.ir().geometry.bodies;
     assert_eq!(bodies.len(), 3, "{:#?}", decoded.report().losses);
@@ -513,9 +442,7 @@ fn topology_root_identity_uses_kind_shell_and_orientation_not_record_order() {
             "#35=SHELL_BASED_SURFACE_MODEL('reversed physical order',(#31));\n#33=SHELL_BASED_SURFACE_MODEL('alias',(#30));\n#34=MANIFOLD_SOLID_BREP('different root kind',#30);\n#32=SHELL_BASED_SURFACE_MODEL('first root',(#30));",
             "#32=SHELL_BASED_SURFACE_MODEL('first root',(#30));\n#34=MANIFOLD_SOLID_BREP('different root kind',#30);\n#33=SHELL_BASED_SURFACE_MODEL('alias',(#30));\n#35=SHELL_BASED_SURFACE_MODEL('reversed physical order',(#31));",
         );
-    let reordered = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode physically reordered topology roots");
+    let reordered = decode_source(source);
 
     let reordered_bodies = &reordered.ir().geometry.bodies;
     assert_eq!(
@@ -538,9 +465,7 @@ fn topology_root_identity_uses_kind_shell_and_orientation_not_record_order() {
 #[test]
 fn shared_edge_references_are_scoped_by_independent_roots_not_record_order() {
     let source = include_bytes!("data/tp01_shared_edge_ownership.p21");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode shared edge ownership witness");
+    let decoded = decode_source(source);
 
     let body_ids = decoded
         .ir()
@@ -591,12 +516,7 @@ fn shared_edge_references_are_scoped_by_independent_roots_not_record_order() {
             "#32=SHELL_BASED_SURFACE_MODEL('second physical root',(#31));\n#33=SHELL_BASED_SURFACE_MODEL('first physical root',(#30));",
             "#33=SHELL_BASED_SURFACE_MODEL('first physical root',(#30));\n#32=SHELL_BASED_SURFACE_MODEL('second physical root',(#31));",
         );
-    let reordered = StepCodec::default()
-        .decode(
-            &mut Cursor::new(reordered_source),
-            &DecodeOptions::default(),
-        )
-        .expect("decode physically reordered shared edge witness");
+    let reordered = decode_source(reordered_source);
     assert_eq!(reordered.ir().geometry.bodies.len(), 2);
     let reordered_edge_ids = reordered
         .ir()
@@ -612,25 +532,21 @@ fn shared_edge_references_are_scoped_by_independent_roots_not_record_order() {
 fn topology_root_kind_preserves_distinct_body_kinds_for_shared_shells() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
-            .replace(
-                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-                "#33=ORIENTED_CLOSED_SHELL('',*,#30,.F.);",
-            )
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#30));",
-            )
-            .replace(
-                "ENDSEC;\nEND-ISO-10303-21;",
-                "#70=MANIFOLD_SOLID_BREP('',#30);\nENDSEC;\nEND-ISO-10303-21;",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode shared shell roots");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
+        .replace(
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#33=ORIENTED_CLOSED_SHELL('',*,#30,.F.);",
+        )
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#30));",
+        )
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#70=MANIFOLD_SOLID_BREP('',#30);\nENDSEC;\nEND-ISO-10303-21;",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 2);
     assert!(decoded
@@ -649,15 +565,12 @@ fn topology_root_kind_preserves_distinct_body_kinds_for_shared_shells() {
 
 #[test]
 fn reused_shell_in_a_distinct_root_gets_a_new_owner_scope() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "ENDSEC;\nEND-ISO-10303-21;",
             "#70=SHELL_BASED_SURFACE_MODEL('',(#33,#71));\n#71=OPEN_SHELL('',(#29));\nENDSEC;\nEND-ISO-10303-21;",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode reused shell root");
+    let decoded = decode_source(source);
 
     assert_eq!(
         decoded.ir().geometry.bodies.len(),
@@ -675,22 +588,17 @@ fn reused_shell_in_a_distinct_root_gets_a_new_owner_scope() {
             .count(),
         2
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn distinct_roots_with_shared_topology_get_owner_scopes() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "ENDSEC;\nEND-ISO-10303-21;",
             "#70=SHELL_BASED_SURFACE_MODEL('',(#71));\n#71=OPEN_SHELL('',(#29));\nENDSEC;\nEND-ISO-10303-21;",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode independent roots sharing topology");
+    let decoded = decode_source(source);
 
     assert_eq!(
         decoded.ir().geometry.bodies.len(),
@@ -721,17 +629,13 @@ fn distinct_roots_with_shared_topology_get_owner_scopes() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("conflicts with decoded topology")));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn missing_vertex_carrier_salvages_complete_sheet_member_but_rejects_solid() {
     let source = include_bytes!("data/tp05_missing_vertex_carrier.p21");
-    let sheet = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode partial sheet witness");
+    let sheet = decode_source(source);
     assert_eq!(sheet.ir().geometry.bodies.len(), 1);
     assert_eq!(sheet.ir().geometry.faces.len(), 1);
     assert_eq!(sheet.ir().geometry.vertices.len(), 3);
@@ -741,9 +645,10 @@ fn missing_vertex_carrier_salvages_complete_sheet_member_but_rejects_solid() {
         .vertices
         .iter()
         .all(|vertex| !vertex.id.as_str().contains("#6")));
-    assert!(sheet.report().losses.iter().any(|loss| loss
-        .message
-        .contains("VERTEX_POINT #6 has unresolved point carrier #3")));
+    assert!(reports_loss(
+        sheet.report(),
+        "VERTEX_POINT #6 has unresolved point carrier #3"
+    ));
     assert!(cadmpeg_ir::validate_neutral(sheet.ir())
         .expect("validate the neutral model")
         .is_ok());
@@ -754,14 +659,13 @@ fn missing_vertex_carrier_salvages_complete_sheet_member_but_rejects_solid() {
             "#100=SHELL_BASED_SURFACE_MODEL('partial sheet salvage',(#30,#97));",
             "#100=MANIFOLD_SOLID_BREP('partial solid refusal',#30);",
         );
-    let solid = StepCodec::default()
-        .decode(&mut Cursor::new(solid_source), &DecodeOptions::default())
-        .expect("decode partial solid witness");
+    let solid = decode_source(solid_source);
     assert!(solid.ir().geometry.bodies.is_empty());
-    assert!(solid.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-            && loss.message.contains(" rejected: ")
-    }));
+    assert!(has_loss(
+        &solid.report().losses,
+        cadmpeg_ir::unknown::part::record_undecoded_kind(),
+        &[" rejected: "]
+    ));
     assert!(cadmpeg_ir::validate_neutral(solid.ir())
         .expect("validate the neutral model")
         .is_ok());
@@ -772,11 +676,8 @@ fn missing_vertex_carrier_salvages_complete_sheet_member_but_rejects_solid() {
 /// drops with it, and the vertex's charge names the root's face and shell.
 #[test]
 fn a_vertex_on_a_direction_is_unreadable_and_the_root_drops_with_it() {
-    let source = String::from_utf8(
-        include_bytes!("../../../../tests/fixtures/ap242_vertex_loop.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
-    .replace("#10=VERTEX_POINT('',#8);", "#10=VERTEX_POINT('',#4);");
+    let source = include_str!("../../../../tests/fixtures/ap242_vertex_loop.p21")
+        .replace("#10=VERTEX_POINT('',#8);", "#10=VERTEX_POINT('',#4);");
     let part = |name: &str, statement: &str| {
         format!(
             "part data_record stream=\"\" offset={} length={} record=",
@@ -787,9 +688,7 @@ fn a_vertex_on_a_direction_is_unreadable_and_the_root_drops_with_it() {
     let vertex = part("#10=", "#10=VERTEX_POINT('',#4);");
     let root = part("#18=", "#18=MANIFOLD_SOLID_BREP('',#17);");
 
-    let admitted = StepCodec::default()
-        .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-        .expect("the default decode admits a document without the destroyed solid");
+    let admitted = decode_source(source.clone());
     assert!(admitted.ir().geometry.bodies.is_empty());
     let losses = &admitted.report().losses;
     let charges = losses
@@ -825,18 +724,15 @@ fn a_vertex_on_a_direction_is_unreadable_and_the_root_drops_with_it() {
 
 #[test]
 fn a_rejected_root_drops_its_shells_and_faces_and_keeps_their_supports() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .lines()
-            .filter(|line| !(50..=57).any(|id| line.starts_with(&format!("#{id}="))))
-            .collect::<Vec<_>>()
-            .join("\n")
-            .replace("#7,#57,", "#7,#16,")
-            .replace("ADVANCED_FACE('',(#26)", "ADVANCED_FACE('',()");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("salvage mode admits the document without the rejected root");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .to_owned()
+        .lines()
+        .filter(|line| !(50..=57).any(|id| line.starts_with(&format!("#{id}="))))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("#7,#57,", "#7,#16,")
+        .replace("ADVANCED_FACE('',(#26)", "ADVANCED_FACE('',()");
+    let decoded = decode_source(source);
     let ir = decoded.ir();
     assert!(ir.geometry.faces.is_empty());
     assert!(ir.geometry.shells.is_empty());
@@ -894,9 +790,7 @@ fn advanced_brep_representation_reuses_its_committed_solid_body() {
         "ADVANCED_BREP_SHAPE_REPRESENTATION",
         "ADVANCED_BREP_REPRESENTATION",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode advanced B-rep representation");
+    let result = decode_source(source);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert!(!result
@@ -905,8 +799,7 @@ fn advanced_brep_representation_reuses_its_committed_solid_body() {
         .unwrap()
         .iter()
         .any(|record| record.id.as_str().contains("advanced_brep_representation")));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -915,15 +808,8 @@ fn advanced_brep_mapped_representation_reuses_its_committed_solid_body() {
         "ADVANCED_BREP_SHAPE_REPRESENTATION",
         "ADVANCED_BREP_REPRESENTATION",
     );
-    let representation_line = source
-        .lines()
-        .find(|line| line.contains("ADVANCED_BREP_REPRESENTATION("))
-        .expect("written advanced B-rep representation");
-    let representation = representation_line
-        .split_once('=')
-        .and_then(|(id, _)| id.trim().strip_prefix('#'))
-        .and_then(|id| id.parse::<u64>().ok())
-        .expect("advanced B-rep representation id");
+    let (representation_line, representation, next_id) =
+        written_record(&source, "ADVANCED_BREP_REPRESENTATION");
     let context = representation_line
         .split_once('=')
         .and_then(|(_, record)| record.strip_suffix(';'))
@@ -931,16 +817,6 @@ fn advanced_brep_mapped_representation_reuses_its_committed_solid_body() {
         .and_then(|record| record.rsplit_once(','))
         .map(|(_, context)| context.trim())
         .expect("advanced B-rep representation context");
-    let next_id = source
-        .lines()
-        .filter_map(|line| {
-            line.strip_prefix('#')
-                .and_then(|line| line.split_once('='))
-                .and_then(|(id, _)| id.trim().parse::<u64>().ok())
-        })
-        .max()
-        .expect("written STEP entity")
-        + 1;
     let map = next_id;
     let mapped_item = next_id + 1;
     let mapped_representation = next_id + 2;
@@ -952,17 +828,14 @@ fn advanced_brep_mapped_representation_reuses_its_committed_solid_body() {
     let end = source.rfind("ENDSEC;").expect("STEP data section end");
     source.insert_str(end, &records);
 
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode mapped advanced B-rep representation");
+    let result = decode_source(source);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("ADVANCED_BREP_REPRESENTATION instance(s) as named opaque STEP records")
-    }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(!reports_loss(
+        result.report(),
+        "ADVANCED_BREP_REPRESENTATION instance(s) as named opaque STEP records"
+    ));
+    assert_valid(result.ir());
 }
 
 /// The start vertex position of each coedge of an edge loop, in ring order

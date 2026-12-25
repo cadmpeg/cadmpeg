@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::kernel_header::RefWidth;
+use crate::nurbs::core::curve_cache;
+use crate::nurbs::core::curve_cache_resolving_refs;
+use crate::nurbs::core::solved_curve_patch_layout;
+use crate::nurbs::pcurve::tests::assert_no_procedural_curve;
+use crate::nurbs::pcurve::tests::assert_no_procedural_surface;
 use crate::nurbs::pcurve::tests::curve_block;
 use crate::nurbs::pcurve::tests::curve_block_with_endpoint;
+use crate::nurbs::pcurve::tests::decode_surface_record;
+use crate::nurbs::pcurve::tests::f64_at;
 use crate::nurbs::pcurve::tests::pcurve_block;
 use crate::nurbs::pcurve::tests::push_f64;
 use crate::nurbs::pcurve::tests::push_ident;
-use crate::nurbs::pcurve::tests::push_int;
 use crate::nurbs::pcurve::tests::push_position;
 use crate::nurbs::pcurve::tests::push_string;
 use crate::nurbs::pcurve::tests::push_vector;
+use crate::nurbs::pcurve::tests::selects_pcurve;
 use crate::nurbs::pcurve::tests::surface_block;
 use crate::nurbs::pcurve::tests::surface_block_with_x_offset;
 use crate::nurbs::proc_curve::intersection_patch_layout;
@@ -22,8 +29,10 @@ use crate::nurbs::proc_curve::three_surface_patch_layout;
 use crate::nurbs::proc_curve::EmbeddedSurfaceCurve;
 use crate::nurbs::proc_curve::ProjectionTailPatchLayout;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
+use crate::nurbs::proc_surface::TaperReference;
 use crate::nurbs::toks::lex_test_span;
 use crate::nurbs::toks::test_table;
+use crate::test_support::carrier::put_int;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -50,8 +59,8 @@ fn offset_surface_uses_direct_support_fields_then_cache() {
             push_vector(&mut bytes, [1.0, 0.0, 0.0]);
             bytes.push(0x0b);
             push_f64(&mut bytes, -0.25);
-            push_int(&mut bytes, 0x15, 2, int_width);
-            push_int(&mut bytes, 0x15, 3, int_width);
+            put_int(&mut bytes, int_width, 0x15, 2);
+            put_int(&mut bytes, int_width, 0x15, 3);
             if name == "off_spl_sur" {
                 bytes.push(0x0b);
             }
@@ -59,16 +68,8 @@ fn offset_surface_uses_direct_support_fields_then_cache() {
             push_f64(&mut bytes, 0.001);
             bytes.push(0x10);
 
-            let tokens =
-                lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-            let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                &asm_decode_ctx,
-                &tokens,
-                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-            )
-            .transpose()
-            .expect("decode the procedural surface")
-            .unwrap_or_else(|| panic!("offset surface {name} at width {int_width}"));
+            let decoded = decode_surface_record(&asm_decode_ctx, &bytes, int_width)
+                .unwrap_or_else(|| panic!("offset surface {name} at width {int_width}"));
             let fit_tolerance = decoded.legacy_cache_fit_tolerance().expect("fit tolerance");
             let (definition, _) = decoded.into_parts();
             let DecodedProceduralSurfaceDefinition::Offset {
@@ -112,13 +113,6 @@ fn offset_surface_uses_direct_support_fields_then_cache() {
 
 #[test]
 fn offset_surface_rejects_nested_cache_substitution() {
-    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &asm_decode_arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "offsur");
@@ -128,8 +122,8 @@ fn offset_surface_rejects_nested_cache_substitution() {
         push_vector(&mut bytes, [1.0, 0.0, 0.0]);
         bytes.push(0x0b);
         push_f64(&mut bytes, 0.25);
-        push_int(&mut bytes, 0x15, 0, int_width);
-        push_int(&mut bytes, 0x15, 0, int_width);
+        put_int(&mut bytes, int_width, 0x15, 0);
+        put_int(&mut bytes, int_width, 0x15, 0);
         bytes.push(0x0f);
         push_ident(&mut bytes, "support");
         bytes.extend_from_slice(&surface_block(int_width));
@@ -137,18 +131,7 @@ fn offset_surface_rejects_nested_cache_substitution() {
         push_f64(&mut bytes, 0.001);
         bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-
-        assert!(
-            crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                &asm_decode_ctx,
-                &tokens,
-                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-            )
-            .transpose()
-            .expect("decode the procedural surface")
-            .is_none()
-        );
+        assert_no_procedural_surface(&bytes, int_width);
     }
 }
 
@@ -165,7 +148,7 @@ fn revision_deformable_surface_mode3_preserves_its_distinct_frame() {
         for int_width in [RefWidth::Four, RefWidth::Eight] {
             let mut bytes = vec![0x0f];
             push_ident(&mut bytes, "defm_spl_sur");
-            push_int(&mut bytes, 0x04, revision, int_width);
+            put_int(&mut bytes, int_width, 0x04, revision);
             push_ident(&mut bytes, "cone");
             push_position(&mut bytes, [0.0, 0.0, 0.0]);
             push_vector(&mut bytes, [0.0, 0.0, 1.0]);
@@ -181,7 +164,7 @@ fn revision_deformable_surface_mode3_preserves_its_distinct_frame() {
                 bytes.push(0x0a);
                 push_f64(&mut bytes, bound);
             }
-            push_int(&mut bytes, 0x04, 3, int_width);
+            put_int(&mut bytes, int_width, 0x04, 3);
             for vector in [
                 [1.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0],
@@ -202,26 +185,18 @@ fn revision_deformable_surface_mode3_preserves_its_distinct_frame() {
             }
             bytes.extend_from_slice(&[0x0a, 0x0b, 0x0a, 0x0b, 0x0a]);
             push_f64(&mut bytes, 7.5);
-            push_int(&mut bytes, 0x04, 19, int_width);
-            push_int(&mut bytes, 0x15, 0, int_width);
+            put_int(&mut bytes, int_width, 0x04, 19);
+            put_int(&mut bytes, int_width, 0x15, 0);
             bytes.extend_from_slice(&surface_block(int_width));
             push_f64(&mut bytes, 0.001);
             for _ in 0..6 {
-                push_int(&mut bytes, 0x04, 0, int_width);
+                put_int(&mut bytes, int_width, 0x04, 0);
             }
             bytes.push(0x0b);
             bytes.push(0x10);
 
-            let tokens =
-                lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-            let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                &asm_decode_ctx,
-                &tokens,
-                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-            )
-            .transpose()
-            .expect("decode the procedural surface")
-            .unwrap_or_else(|| panic!("revision deformable surface at width {int_width}"));
+            let decoded = decode_surface_record(&asm_decode_ctx, &bytes, int_width)
+                .unwrap_or_else(|| panic!("revision deformable surface at width {int_width}"));
             assert_eq!(decoded.legacy_cache_fit_tolerance(), None);
             let (definition, _) = decoded.into_parts();
             let DecodedProceduralSurfaceDefinition::Deformable(construction) = definition else {
@@ -325,16 +300,8 @@ fn taper_surface_uses_direct_construction_cache_then_variant_tail() {
             }
             bytes.push(0x10);
 
-            let tokens =
-                lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-            let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                &asm_decode_ctx,
-                &tokens,
-                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-            )
-            .transpose()
-            .expect("decode the procedural surface")
-            .unwrap_or_else(|| panic!("taper surface {name} at width {int_width}"));
+            let decoded = decode_surface_record(&asm_decode_ctx, &bytes, int_width)
+                .unwrap_or_else(|| panic!("taper surface {name} at width {int_width}"));
             let fit_tolerance = decoded.legacy_cache_fit_tolerance().expect("fit tolerance");
             let (definition, _) = decoded.into_parts();
             let DecodedProceduralSurfaceDefinition::Taper {
@@ -349,6 +316,9 @@ fn taper_surface_uses_direct_construction_cache_then_variant_tail() {
                 panic!("expected legacy taper surface");
             };
 
+            let TaperReference::Nurbs(reference) = reference else {
+                panic!("expected a solved reference curve");
+            };
             assert!((reference.control_points()[1].x - 40.0).abs() < f64::EPSILON);
             assert!(pcurve.is_none());
             assert!((parameter - 0.25).abs() < f64::EPSILON);
@@ -383,13 +353,6 @@ fn taper_surface_uses_direct_construction_cache_then_variant_tail() {
 
 #[test]
 fn taper_surface_rejects_nested_cache_substitution() {
-    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &asm_decode_arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "taper_spl_sur");
@@ -408,18 +371,7 @@ fn taper_surface_rejects_nested_cache_substitution() {
         push_f64(&mut bytes, 0.001);
         bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-
-        assert!(
-            crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                &asm_decode_ctx,
-                &tokens,
-                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-            )
-            .transpose()
-            .expect("decode the procedural surface")
-            .is_none()
-        );
+        assert_no_procedural_surface(&bytes, int_width);
     }
 }
 
@@ -437,7 +389,7 @@ fn compound_surface_uses_leading_cache_then_parameterized_components() {
         push_ident(&mut bytes, "comp_spl_sur");
         bytes.extend_from_slice(&surface_block_with_x_offset(int_width, 5.0));
         push_f64(&mut bytes, 0.001);
-        push_int(&mut bytes, 0x04, 2, int_width);
+        put_int(&mut bytes, int_width, 0x04, 2);
         push_f64(&mut bytes, 0.25);
         push_f64(&mut bytes, 0.75);
         for origin in [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] {
@@ -449,15 +401,8 @@ fn compound_surface_uses_leading_cache_then_parameterized_components() {
         }
         bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-        let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-            &asm_decode_ctx,
-            &tokens,
-            &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the procedural surface")
-        .unwrap_or_else(|| panic!("compound surface at width {int_width}"));
+        let decoded = decode_surface_record(&asm_decode_ctx, &bytes, int_width)
+            .unwrap_or_else(|| panic!("compound surface at width {int_width}"));
         let fit_tolerance = decoded.legacy_cache_fit_tolerance().expect("fit tolerance");
         let (definition, _) = decoded.into_parts();
         let DecodedProceduralSurfaceDefinition::Compound { components } = definition else {
@@ -491,13 +436,6 @@ fn compound_surface_uses_leading_cache_then_parameterized_components() {
 
 #[test]
 fn compound_surface_rejects_nonleading_cache_and_trailing_fields() {
-    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &asm_decode_arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         for malformed in [0u8, 1] {
             let mut bytes = vec![0x0f];
@@ -511,25 +449,13 @@ fn compound_surface_rejects_nonleading_cache_and_trailing_fields() {
                 bytes.push(0x10);
             }
             push_f64(&mut bytes, 0.001);
-            push_int(&mut bytes, 0x04, 0, int_width);
+            put_int(&mut bytes, int_width, 0x04, 0);
             if malformed == 1 {
                 bytes.push(0x0b);
             }
             bytes.push(0x10);
 
-            let tokens =
-                lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-
-            assert!(
-                crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                    &asm_decode_ctx,
-                    &tokens,
-                    &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-                )
-                .transpose()
-                .expect("decode the procedural surface")
-                .is_none()
-            );
+            assert_no_procedural_surface(&bytes, int_width);
         }
     }
 }
@@ -547,34 +473,26 @@ fn loft_surface_walks_bridge_to_direct_cache() {
         for name in ["loft_spl_sur", "loftsur"] {
             let mut bytes = vec![0x0f];
             push_ident(&mut bytes, name);
-            push_int(&mut bytes, 0x04, 0, int_width);
-            push_int(&mut bytes, 0x04, 0, int_width);
+            put_int(&mut bytes, int_width, 0x04, 0);
+            put_int(&mut bytes, int_width, 0x04, 0);
             for value in [-1.0, 2.0, -3.0, 4.0] {
                 push_f64(&mut bytes, value);
             }
             for value in [1, 2, 3, 4] {
-                push_int(&mut bytes, 0x15, value, int_width);
+                put_int(&mut bytes, int_width, 0x15, value);
             }
-            push_int(&mut bytes, 0x04, 7, int_width);
+            put_int(&mut bytes, int_width, 0x04, 7);
             bytes.push(0x0a);
-            push_int(&mut bytes, 0x04, 11, int_width);
+            put_int(&mut bytes, int_width, 0x04, 11);
             push_f64(&mut bytes, 0.25);
-            push_int(&mut bytes, 0x15, 12, int_width);
+            put_int(&mut bytes, int_width, 0x15, 12);
             push_string(&mut bytes, "bridge");
             bytes.extend_from_slice(&surface_block(int_width));
             push_f64(&mut bytes, 0.001);
             bytes.push(0x10);
 
-            let tokens =
-                lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-            let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                &asm_decode_ctx,
-                &tokens,
-                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-            )
-            .transpose()
-            .expect("decode the procedural surface")
-            .unwrap_or_else(|| panic!("loft surface {name} at width {int_width}"));
+            let decoded = decode_surface_record(&asm_decode_ctx, &bytes, int_width)
+                .unwrap_or_else(|| panic!("loft surface {name} at width {int_width}"));
             let fit_tolerance = decoded.legacy_cache_fit_tolerance().expect("fit tolerance");
             let (definition, _) = decoded.into_parts();
             let DecodedProceduralSurfaceDefinition::Loft(loft) = definition else {
@@ -619,25 +537,18 @@ fn loft_surface_walks_bridge_to_direct_cache() {
 
 #[test]
 fn loft_surface_rejects_nested_cache_substitution() {
-    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &asm_decode_arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "loftsur");
-        push_int(&mut bytes, 0x04, 0, int_width);
-        push_int(&mut bytes, 0x04, 0, int_width);
+        put_int(&mut bytes, int_width, 0x04, 0);
+        put_int(&mut bytes, int_width, 0x04, 0);
         for value in [-1.0, 2.0, -3.0, 4.0] {
             push_f64(&mut bytes, value);
         }
         for value in [0, 0, 0, 0] {
-            push_int(&mut bytes, 0x15, value, int_width);
+            put_int(&mut bytes, int_width, 0x15, value);
         }
-        push_int(&mut bytes, 0x04, 0, int_width);
+        put_int(&mut bytes, int_width, 0x04, 0);
         bytes.push(0x0f);
         push_ident(&mut bytes, "support");
         bytes.extend_from_slice(&surface_block(int_width));
@@ -645,18 +556,7 @@ fn loft_surface_rejects_nested_cache_substitution() {
         push_f64(&mut bytes, 0.001);
         bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-
-        assert!(
-            crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                &asm_decode_ctx,
-                &tokens,
-                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-            )
-            .transpose()
-            .expect("decode the procedural surface")
-            .is_none()
-        );
+        assert_no_procedural_surface(&bytes, int_width);
     }
 }
 
@@ -678,19 +578,11 @@ fn exact_surface_uses_leading_cache_ranges_then_extension() {
             for value in [-1.0, 2.0, -3.0, 4.0] {
                 push_f64(&mut bytes, value);
             }
-            push_int(&mut bytes, 0x04, 9, int_width);
+            put_int(&mut bytes, int_width, 0x04, 9);
             bytes.push(0x10);
 
-            let tokens =
-                lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-            let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                &asm_decode_ctx,
-                &tokens,
-                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-            )
-            .transpose()
-            .expect("decode the procedural surface")
-            .unwrap_or_else(|| panic!("exact surface {name} at width {int_width}"));
+            let decoded = decode_surface_record(&asm_decode_ctx, &bytes, int_width)
+                .unwrap_or_else(|| panic!("exact surface {name} at width {int_width}"));
             let fit_tolerance = decoded.legacy_cache_fit_tolerance().expect("fit tolerance");
             let (definition, _) = decoded.into_parts();
             let DecodedProceduralSurfaceDefinition::Exact {
@@ -714,13 +606,6 @@ fn exact_surface_uses_leading_cache_ranges_then_extension() {
 
 #[test]
 fn exact_surface_rejects_nonleading_cache_and_trailing_fields() {
-    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &asm_decode_arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         for malformed in [0u8, 1] {
             let mut bytes = vec![0x0f];
@@ -737,25 +622,13 @@ fn exact_surface_rejects_nonleading_cache_and_trailing_fields() {
             for value in [-1.0, 2.0, -3.0, 4.0] {
                 push_f64(&mut bytes, value);
             }
-            push_int(&mut bytes, 0x04, 9, int_width);
+            put_int(&mut bytes, int_width, 0x04, 9);
             if malformed == 1 {
                 bytes.push(0x0b);
             }
             bytes.push(0x10);
 
-            let tokens =
-                lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-
-            assert!(
-                crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                    &asm_decode_ctx,
-                    &tokens,
-                    &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-                )
-                .transpose()
-                .expect("decode the procedural surface")
-                .is_none()
-            );
+            assert_no_procedural_surface(&bytes, int_width);
         }
     }
 }
@@ -778,15 +651,8 @@ fn ruled_surface_uses_two_direct_profiles_then_cache() {
         push_f64(&mut bytes, 0.001);
         bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-        let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-            &asm_decode_ctx,
-            &tokens,
-            &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the procedural surface")
-        .unwrap_or_else(|| panic!("ruled surface at width {int_width}"));
+        let decoded = decode_surface_record(&asm_decode_ctx, &bytes, int_width)
+            .unwrap_or_else(|| panic!("ruled surface at width {int_width}"));
         let cache_fit_tolerance = decoded.legacy_cache_fit_tolerance();
         let (definition, _) = decoded.into_parts();
         let DecodedProceduralSurfaceDefinition::Ruled { first, second } = definition else {
@@ -801,13 +667,6 @@ fn ruled_surface_uses_two_direct_profiles_then_cache() {
 
 #[test]
 fn ruled_surface_rejects_nested_profile_substitution() {
-    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &asm_decode_arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "rule_sur");
@@ -821,18 +680,7 @@ fn ruled_surface_rejects_nested_profile_substitution() {
         push_f64(&mut bytes, 0.001);
         bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-
-        assert!(
-            crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                &asm_decode_ctx,
-                &tokens,
-                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-            )
-            .transpose()
-            .expect("decode the procedural surface")
-            .is_none()
-        );
+        assert_no_procedural_surface(&bytes, int_width);
     }
 }
 
@@ -855,15 +703,8 @@ fn sum_surface_uses_two_direct_curves_origin_then_cache() {
         push_f64(&mut bytes, 0.001);
         bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-        let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-            &asm_decode_ctx,
-            &tokens,
-            &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the procedural surface")
-        .unwrap_or_else(|| panic!("sum surface at width {int_width}"));
+        let decoded = decode_surface_record(&asm_decode_ctx, &bytes, int_width)
+            .unwrap_or_else(|| panic!("sum surface at width {int_width}"));
         let fit_tolerance = decoded.legacy_cache_fit_tolerance().expect("fit tolerance");
         let (definition, _) = decoded.into_parts();
         let DecodedProceduralSurfaceDefinition::Sum {
@@ -893,13 +734,6 @@ fn sum_surface_uses_two_direct_curves_origin_then_cache() {
 
 #[test]
 fn sum_surface_rejects_nested_curve_substitution() {
-    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &asm_decode_arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "sum_spl_sur");
@@ -914,18 +748,7 @@ fn sum_surface_rejects_nested_curve_substitution() {
         push_f64(&mut bytes, 0.001);
         bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-
-        assert!(
-            crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                &asm_decode_ctx,
-                &tokens,
-                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-            )
-            .transpose()
-            .expect("decode the procedural surface")
-            .is_none()
-        );
+        assert_no_procedural_surface(&bytes, int_width);
     }
 }
 
@@ -948,15 +771,8 @@ fn revolution_surface_uses_direct_profile_axis_then_cache() {
         push_f64(&mut bytes, 0.001);
         bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-        let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-            &asm_decode_ctx,
-            &tokens,
-            &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the procedural surface")
-        .unwrap_or_else(|| panic!("revolution surface at width {int_width}"));
+        let decoded = decode_surface_record(&asm_decode_ctx, &bytes, int_width)
+            .unwrap_or_else(|| panic!("revolution surface at width {int_width}"));
         let fit_tolerance = decoded.legacy_cache_fit_tolerance().expect("fit tolerance");
         let (definition, _) = decoded.into_parts();
         let DecodedProceduralSurfaceDefinition::Revolution {
@@ -991,13 +807,6 @@ fn revolution_surface_uses_direct_profile_axis_then_cache() {
 
 #[test]
 fn revolution_surface_rejects_nested_profile_substitution() {
-    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &asm_decode_arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "rot_spl_sur");
@@ -1012,18 +821,7 @@ fn revolution_surface_rejects_nested_profile_substitution() {
         push_f64(&mut bytes, 0.001);
         bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-
-        assert!(
-            crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                &asm_decode_ctx,
-                &tokens,
-                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-            )
-            .transpose()
-            .expect("decode the procedural surface")
-            .is_none()
-        );
+        assert_no_procedural_surface(&bytes, int_width);
     }
 }
 
@@ -1039,29 +837,22 @@ fn revision_revolution_uses_the_shared_tails_solved_cache_domain() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "rot_spl_sur");
-        push_int(&mut bytes, 0x04, 23_100, int_width);
+        put_int(&mut bytes, int_width, 0x04, 23_100);
         bytes.extend_from_slice(&curve_block_with_endpoint(int_width, [4.0, 0.0, 0.0]));
         bytes.extend_from_slice(&[0x0b, 0x0b]);
         push_position(&mut bytes, [0.5, 1.0, 1.5]);
         push_vector(&mut bytes, [0.0, 0.0, 2.0]);
-        push_int(&mut bytes, 0x15, 0, int_width);
+        put_int(&mut bytes, int_width, 0x15, 0);
         bytes.extend_from_slice(&surface_block(int_width));
         push_f64(&mut bytes, 0.001);
         for _ in 0..6 {
-            push_int(&mut bytes, 0x04, 0, int_width);
+            put_int(&mut bytes, int_width, 0x04, 0);
         }
         bytes.push(0x0b);
         bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-        let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-            &asm_decode_ctx,
-            &tokens,
-            &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the procedural surface")
-        .unwrap_or_else(|| panic!("revision revolution surface at width {int_width}"));
+        let decoded = decode_surface_record(&asm_decode_ctx, &bytes, int_width)
+            .unwrap_or_else(|| panic!("revision revolution surface at width {int_width}"));
         let (definition, _) = decoded.into_parts();
         let DecodedProceduralSurfaceDefinition::Revolution {
             angular_interval,
@@ -1078,6 +869,25 @@ fn revision_revolution_uses_the_shared_tails_solved_cache_domain() {
         assert!((parameter_interval[0] - 0.0).abs() < f64::EPSILON);
         assert!((parameter_interval[1] - 1.0).abs() < f64::EPSILON);
     }
+}
+
+/// The surface cache that `record` resolves through the subtype table of
+/// `active`.
+fn resolve_surface_cache(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    record: &[u8],
+    active: &[u8],
+    int_width: RefWidth,
+) -> Option<cadmpeg_ir::geometry::nurbs::NurbsSurface> {
+    crate::nurbs::core::surface_cache_resolving_refs(
+        ctx,
+        &crate::nurbs::toks::lex_test_span(record, int_width)
+            .expect("valid single-record byte fixture"),
+        &crate::nurbs::toks::test_table(active, int_width)
+            .expect("valid single-record byte fixture"),
+    )
+    .transpose()
+    .expect("resolve the surface cache reference")
 }
 
 #[test]
@@ -1097,18 +907,10 @@ fn surface_cache_resolves_width4_subtype_ref() {
     // Record: `ref 0` into the subtype table, 4-byte index payload.
     let mut record = vec![0x0f, 0x0d, 0x03];
     record.extend_from_slice(b"ref");
-    push_int(&mut record, 0x04, 0, RefWidth::Four);
+    put_int(&mut record, RefWidth::Four, 0x04, 0);
     record.push(0x10);
-    let surface = crate::nurbs::core::surface_cache_resolving_refs(
-        &resource_ctx,
-        &crate::nurbs::toks::lex_test_span(&record, RefWidth::Four)
-            .expect("valid single-record byte fixture"),
-        &crate::nurbs::toks::test_table(&active, RefWidth::Four)
-            .expect("valid single-record byte fixture"),
-    )
-    .transpose()
-    .expect("resolve the surface cache reference")
-    .expect("resolved width-4 ref");
+    let surface = resolve_surface_cache(&resource_ctx, &record, &active, RefWidth::Four)
+        .expect("resolved width-4 ref");
     assert_eq!((surface.u_count(), surface.v_count()), (2, 2));
 }
 
@@ -1127,18 +929,10 @@ fn surface_cache_resolves_compact_subtype_refs_at_both_widths() {
         active.extend_from_slice(&surface_block(int_width));
         active.push(0x10);
         let mut record = vec![0x0f];
-        push_int(&mut record, 0x04, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 0);
         record.push(0x10);
-        let surface = crate::nurbs::core::surface_cache_resolving_refs(
-            &resource_ctx,
-            &crate::nurbs::toks::lex_test_span(&record, int_width)
-                .expect("valid single-record byte fixture"),
-            &crate::nurbs::toks::test_table(&active, int_width)
-                .expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("resolve the surface cache reference")
-        .unwrap_or_else(|| panic!("compact subtype ref at width {int_width}"));
+        let surface = resolve_surface_cache(&resource_ctx, &record, &active, int_width)
+            .unwrap_or_else(|| panic!("compact subtype ref at width {int_width}"));
         assert_eq!((surface.u_count(), surface.v_count()), (2, 2));
     }
 }
@@ -1164,11 +958,11 @@ fn spring_layout_walks_both_integer_widths() {
         push_f64(&mut bytes, -2.0);
         push_f64(&mut bytes, 2.0);
         for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-            push_int(
+            put_int(
                 &mut bytes,
+                int_width,
                 0x04,
                 i64::try_from(values.len()).expect("test value fits"),
-                int_width,
             );
             for value in values {
                 push_f64(&mut bytes, *value);
@@ -1176,7 +970,7 @@ fn spring_layout_walks_both_integer_widths() {
         }
         bytes.push(0x0a);
         let direction = bytes.len();
-        push_int(&mut bytes, 0x15, -3, int_width);
+        put_int(&mut bytes, int_width, 0x15, -3);
 
         let layout = spring_patch_layout(&bytes, int_width)
             .unwrap_or_else(|| panic!("spring layout at width {int_width}"));
@@ -1189,33 +983,39 @@ fn spring_layout_walks_both_integer_widths() {
     }
 }
 
+/// An open subtype scope `name` with two surface supports, their pcurves, the
+/// range `[-2, 3]`, and discontinuity lists of one, no, and two values.
+fn curve_context_record(name: &str, int_width: RefWidth) -> Vec<u8> {
+    let mut bytes = vec![0x0f];
+    push_ident(&mut bytes, name);
+    for _ in 0..2 {
+        push_ident(&mut bytes, "spline");
+        bytes.extend_from_slice(&surface_block(int_width));
+    }
+    bytes.extend_from_slice(&pcurve_block(int_width));
+    bytes.extend_from_slice(&pcurve_block(int_width));
+    push_f64(&mut bytes, -2.0);
+    push_f64(&mut bytes, 3.0);
+    for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
+        put_int(
+            &mut bytes,
+            int_width,
+            0x04,
+            i64::try_from(values.len()).expect("test value fits"),
+        );
+        for value in values {
+            push_f64(&mut bytes, *value);
+        }
+    }
+    bytes
+}
+
 #[test]
 fn three_surface_layout_walks_both_integer_widths() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut bytes = vec![0x0f, 0x0d, 0x0b];
-        bytes.extend_from_slice(b"sss_int_cur");
-        for _ in 0..2 {
-            bytes.extend_from_slice(&[0x0d, 0x06]);
-            bytes.extend_from_slice(b"spline");
-            bytes.extend_from_slice(&surface_block(int_width));
-        }
-        bytes.extend_from_slice(&pcurve_block(int_width));
-        bytes.extend_from_slice(&pcurve_block(int_width));
-        push_f64(&mut bytes, -2.0);
-        push_f64(&mut bytes, 3.0);
-        for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-            push_int(
-                &mut bytes,
-                0x04,
-                i64::try_from(values.len()).expect("test value fits"),
-                int_width,
-            );
-            for value in values {
-                push_f64(&mut bytes, *value);
-            }
-        }
+        let mut bytes = curve_context_record("sss_int_cur", int_width);
         let selector = bytes.len();
-        push_int(&mut bytes, 0x04, 7, int_width);
+        put_int(&mut bytes, int_width, 0x04, 7);
         bytes.extend_from_slice(&[0x0d, 0x06]);
         bytes.extend_from_slice(b"spline");
         bytes.extend_from_slice(&surface_block(int_width));
@@ -1241,32 +1041,7 @@ fn surface_curve_layout_walks_each_family_at_both_widths() {
             ("par_int_cur", SurfaceCurveFamilyKind::Parametric),
             ("skin_int_cur", SurfaceCurveFamilyKind::Skin),
         ] {
-            let mut bytes = vec![
-                0x0f,
-                0x0d,
-                u8::try_from(name.len()).expect("test value fits"),
-            ];
-            bytes.extend_from_slice(name.as_bytes());
-            for _ in 0..2 {
-                bytes.extend_from_slice(&[0x0d, 0x06]);
-                bytes.extend_from_slice(b"spline");
-                bytes.extend_from_slice(&surface_block(int_width));
-            }
-            bytes.extend_from_slice(&pcurve_block(int_width));
-            bytes.extend_from_slice(&pcurve_block(int_width));
-            push_f64(&mut bytes, -2.0);
-            push_f64(&mut bytes, 3.0);
-            for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-                push_int(
-                    &mut bytes,
-                    0x04,
-                    i64::try_from(values.len()).expect("test value fits"),
-                    int_width,
-                );
-                for value in values {
-                    push_f64(&mut bytes, *value);
-                }
-            }
+            let bytes = curve_context_record(name, int_width);
 
             let layout = surface_curve_patch_layout(&bytes, int_width, family)
                 .unwrap_or_else(|| panic!("{name} layout at width {int_width}"));
@@ -1282,32 +1057,7 @@ fn surface_curve_layout_walks_each_family_at_both_widths() {
 fn intersection_layout_walks_modern_and_legacy_names_at_both_widths() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         for name in ["int_int_cur", "surf_surf_int_cur", "surfintcur"] {
-            let mut bytes = vec![
-                0x0f,
-                0x0d,
-                u8::try_from(name.len()).expect("test value fits"),
-            ];
-            bytes.extend_from_slice(name.as_bytes());
-            for _ in 0..2 {
-                bytes.extend_from_slice(&[0x0d, 0x06]);
-                bytes.extend_from_slice(b"spline");
-                bytes.extend_from_slice(&surface_block(int_width));
-            }
-            bytes.extend_from_slice(&pcurve_block(int_width));
-            bytes.extend_from_slice(&pcurve_block(int_width));
-            push_f64(&mut bytes, -2.0);
-            push_f64(&mut bytes, 3.0);
-            for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-                push_int(
-                    &mut bytes,
-                    0x04,
-                    i64::try_from(values.len()).expect("test value fits"),
-                    int_width,
-                );
-                for value in values {
-                    push_f64(&mut bytes, *value);
-                }
-            }
+            let mut bytes = curve_context_record(name, int_width);
             let flag = bytes.len();
             bytes.push(0x0a);
 
@@ -1322,6 +1072,28 @@ fn intersection_layout_walks_modern_and_legacy_names_at_both_widths() {
     }
 }
 
+/// Decodes the curve `record` with a subtype table that holds the surface scope
+/// `support` as entry 0 and then `record`.
+fn decode_over_support(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    support: &str,
+    record: &[u8],
+    int_width: RefWidth,
+) -> Option<crate::nurbs::proc_curve::DecodedProceduralCurve> {
+    let mut active = vec![0x0f];
+    push_ident(&mut active, support);
+    active.extend_from_slice(&surface_block(int_width));
+    active.push(0x10);
+    active.extend_from_slice(record);
+    crate::nurbs::proc_curve::procedural_curve_resolving_refs(
+        ctx,
+        &lex_test_span(record, int_width).expect("valid single-record byte fixture"),
+        &test_table(&active, int_width).expect("valid single-record byte fixture"),
+    )
+    .transpose()
+    .expect("decode the procedural curve")
+}
+
 #[test]
 fn cache_first_intersection_resolves_support_ref_and_nullable_pcurve() {
     let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
@@ -1332,15 +1104,10 @@ fn cache_first_intersection_resolves_support_ref_and_nullable_pcurve() {
     )
     .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut support = vec![0x0f];
-        push_ident(&mut support, "intersection_support");
-        support.extend_from_slice(&surface_block(int_width));
-        support.push(0x10);
-
         let mut record = vec![0x0f];
         push_ident(&mut record, "int_int_cur");
-        push_int(&mut record, 0x04, 22_507, int_width);
-        push_int(&mut record, 0x15, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 22_507);
+        put_int(&mut record, int_width, 0x15, 0);
         record.extend_from_slice(&curve_block(int_width));
         push_f64(&mut record, 1.0e-6);
         push_ident(&mut record, "plane");
@@ -1353,7 +1120,7 @@ fn cache_first_intersection_resolves_support_ref_and_nullable_pcurve() {
         record.push(0x0b);
         record.push(0x0f);
         push_ident(&mut record, "ref");
-        push_int(&mut record, 0x04, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 0);
         record.push(0x10);
         for value in [-2.0, 2.0, -3.0, 3.0] {
             record.push(0x0a);
@@ -1363,20 +1130,13 @@ fn cache_first_intersection_resolves_support_ref_and_nullable_pcurve() {
         record.extend_from_slice(&pcurve_block(int_width));
         record.extend_from_slice(&[0x0b, 0x0b]);
         for _ in 0..4 {
-            push_int(&mut record, 0x04, 0, int_width);
+            put_int(&mut record, int_width, 0x04, 0);
         }
         record.push(0x10);
 
-        let mut active = support;
-        active.extend_from_slice(&record);
-        let decoded = crate::nurbs::proc_curve::procedural_curve_resolving_refs(
-            &asm_decode_ctx,
-            &lex_test_span(&record, int_width).expect("valid single-record byte fixture"),
-            &test_table(&active, int_width).expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the procedural curve")
-        .unwrap_or_else(|| panic!("cache-first intersection at width {int_width}"));
+        let decoded =
+            decode_over_support(&asm_decode_ctx, "intersection_support", &record, int_width)
+                .unwrap_or_else(|| panic!("cache-first intersection at width {int_width}"));
         let crate::nurbs::proc_curve::ProceduralCurveConstruction::Intersection(context, flag) =
             decoded.construction
         else {
@@ -1414,7 +1174,7 @@ fn intersection_selector_keeps_pcurve_for_cacheless_surface_support_in_both_form
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut support = vec![0x0f];
         push_ident(&mut support, "helix_spl_line");
-        push_int(&mut support, 0x04, 23_100, int_width);
+        put_int(&mut support, int_width, 0x04, 23_100);
         for value in [-0.5, 0.5, -2.0, 3.0, 0.0, std::f64::consts::TAU] {
             push_f64(&mut support, value);
         }
@@ -1434,8 +1194,8 @@ fn intersection_selector_keeps_pcurve_for_cacheless_surface_support_in_both_form
             let form = if inline { "inline" } else { "reference" };
             let mut record = vec![0x0f];
             push_ident(&mut record, "int_int_cur");
-            push_int(&mut record, 0x04, 22_507, int_width);
-            push_int(&mut record, 0x15, 0, int_width);
+            put_int(&mut record, int_width, 0x04, 22_507);
+            put_int(&mut record, int_width, 0x15, 0);
             record.extend_from_slice(&curve_block(int_width));
             push_f64(&mut record, 1.0e-6);
             push_ident(&mut record, "spline");
@@ -1445,7 +1205,7 @@ fn intersection_selector_keeps_pcurve_for_cacheless_surface_support_in_both_form
             } else {
                 record.extend_from_slice(&[0x0f]);
                 push_ident(&mut record, "ref");
-                push_int(&mut record, 0x04, 0, int_width);
+                put_int(&mut record, int_width, 0x04, 0);
                 record.push(0x10);
             }
             record.extend_from_slice(&[0x0b; 4]);
@@ -1454,7 +1214,7 @@ fn intersection_selector_keeps_pcurve_for_cacheless_surface_support_in_both_form
             push_ident(&mut record, "nullbs");
             record.extend_from_slice(&[0x0b, 0x0b]);
             for _ in 0..4 {
-                push_int(&mut record, 0x04, 0, int_width);
+                put_int(&mut record, int_width, 0x04, 0);
             }
             record.push(0x10);
 
@@ -1478,29 +1238,13 @@ fn intersection_selector_keeps_pcurve_for_cacheless_surface_support_in_both_form
             assert!(matches!(
                 context.surfaces,
                 [
-                    crate::nurbs::proc_curve::SupportSlot::DeclaredOnly,
+                    crate::nurbs::proc_curve::SupportSlot::HelixLine(_),
                     crate::nurbs::proc_curve::SupportSlot::Absent
                 ]
             ));
             assert!(context.pcurves[0].is_some());
-            assert!(crate::nurbs::proc_curve::pcurve_for_selector_with_chart(
-                &asm_decode_ctx,
-                &toks,
-                1,
-                &table
-            )
-            .transpose()
-            .expect("decode the selected pcurve with its chart")
-            .is_some());
-            assert!(crate::nurbs::proc_curve::pcurve_for_selector_with_chart(
-                &asm_decode_ctx,
-                &toks,
-                2,
-                &table
-            )
-            .transpose()
-            .expect("decode the selected pcurve with its chart")
-            .is_none());
+            assert!(selects_pcurve(&asm_decode_ctx, &toks, 1, &table));
+            assert!(!selects_pcurve(&asm_decode_ctx, &toks, 2, &table));
         }
     }
 }
@@ -1515,22 +1259,17 @@ fn cache_first_blend_curve_retains_nullable_supports_and_tail() {
     )
     .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut support = vec![0x0f];
-        push_ident(&mut support, "blend_support");
-        support.extend_from_slice(&surface_block(int_width));
-        support.push(0x10);
-
         let mut record = vec![0x0f];
         push_ident(&mut record, "blend_int_cur");
-        push_int(&mut record, 0x04, 22_507, int_width);
-        push_int(&mut record, 0x15, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 22_507);
+        put_int(&mut record, int_width, 0x15, 0);
         record.extend_from_slice(&curve_block(int_width));
         push_f64(&mut record, 1.0e-6);
         push_ident(&mut record, "spline");
         record.push(0x0b);
         record.push(0x0f);
         push_ident(&mut record, "ref");
-        push_int(&mut record, 0x04, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 0);
         record.push(0x10);
         record.extend_from_slice(&[0x0b; 4]);
         push_ident(&mut record, "null_surface");
@@ -1538,22 +1277,14 @@ fn cache_first_blend_curve_retains_nullable_supports_and_tail() {
         push_ident(&mut record, "nullbs");
         record.extend_from_slice(&[0x0b, 0x0b]);
         for _ in 0..3 {
-            push_int(&mut record, 0x04, 0, int_width);
+            put_int(&mut record, int_width, 0x04, 0);
         }
-        push_int(&mut record, 0x04, 7, int_width);
+        put_int(&mut record, int_width, 0x04, 7);
         record.push(0x0a);
         record.push(0x10);
 
-        let mut active = support;
-        active.extend_from_slice(&record);
-        let decoded = crate::nurbs::proc_curve::procedural_curve_resolving_refs(
-            &asm_decode_ctx,
-            &lex_test_span(&record, int_width).expect("valid single-record byte fixture"),
-            &test_table(&active, int_width).expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the procedural curve")
-        .unwrap_or_else(|| panic!("cache-first blend curve at width {int_width}"));
+        let decoded = decode_over_support(&asm_decode_ctx, "blend_support", &record, int_width)
+            .unwrap_or_else(|| panic!("cache-first blend curve at width {int_width}"));
         let crate::nurbs::proc_curve::ProceduralCurveConstruction::SurfaceCurve(
             EmbeddedSurfaceCurve::Blend(
                 crate::nurbs::proc_curve::EmbeddedSurfaceCurveLayout::CacheFirst { context, flags },
@@ -1598,15 +1329,10 @@ fn cache_first_par_curve_selects_mirrored_support_slot() {
     // parametric support surface and its bs2 pcurve. `par_int_cur`
     // terminates on two booleans, so `flag2` is read after `flag1`.
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut support = vec![0x0f];
-        push_ident(&mut support, "par_support");
-        support.extend_from_slice(&surface_block(int_width));
-        support.push(0x10);
-
         let mut record = vec![0x0f];
         push_ident(&mut record, "par_int_cur");
-        push_int(&mut record, 0x04, 22_507, int_width);
-        push_int(&mut record, 0x15, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 22_507);
+        put_int(&mut record, int_width, 0x15, 0);
         record.extend_from_slice(&curve_block(int_width));
         push_f64(&mut record, 1.0e-6);
         // Surface slot 1: null; slot 2: reference into the support table.
@@ -1615,7 +1341,7 @@ fn cache_first_par_curve_selects_mirrored_support_slot() {
         record.push(0x0b);
         record.push(0x0f);
         push_ident(&mut record, "ref");
-        push_int(&mut record, 0x04, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 0);
         record.push(0x10);
         record.extend_from_slice(&[0x0b; 4]);
         // Pcurve slot 1: null; slot 2: populated bs2 pcurve.
@@ -1623,23 +1349,15 @@ fn cache_first_par_curve_selects_mirrored_support_slot() {
         record.extend_from_slice(&pcurve_block(int_width));
         record.extend_from_slice(&[0x0b, 0x0b]);
         for _ in 0..3 {
-            push_int(&mut record, 0x04, 0, int_width);
+            put_int(&mut record, int_width, 0x04, 0);
         }
-        push_int(&mut record, 0x04, 7, int_width);
+        put_int(&mut record, int_width, 0x04, 7);
         record.push(0x0b);
         record.push(0x0b);
         record.push(0x10);
 
-        let mut active = support;
-        active.extend_from_slice(&record);
-        let decoded = crate::nurbs::proc_curve::procedural_curve_resolving_refs(
-            &asm_decode_ctx,
-            &lex_test_span(&record, int_width).expect("valid single-record byte fixture"),
-            &test_table(&active, int_width).expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the procedural curve")
-        .unwrap_or_else(|| panic!("cache-first par curve at width {int_width}"));
+        let decoded = decode_over_support(&asm_decode_ctx, "par_support", &record, int_width)
+            .unwrap_or_else(|| panic!("cache-first par curve at width {int_width}"));
         let crate::nurbs::proc_curve::ProceduralCurveConstruction::SurfaceCurve(
             EmbeddedSurfaceCurve::Parametric(
                 crate::nurbs::proc_curve::EmbeddedSurfaceCurveLayout::CacheFirst { context, flags },
@@ -1668,31 +1386,93 @@ fn cache_first_par_curve_selects_mirrored_support_slot() {
 }
 
 #[test]
+fn an_early_close_projection_takes_the_curve_after_its_subtype() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let mut record = curve_context_record("proj_int_cur", int_width);
+        record.push(0x0a);
+        record.extend_from_slice(&curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]));
+        record.extend_from_slice(&[0x0b, 0x10]);
+        assert_no_procedural_curve(&record, int_width);
+
+        record.extend_from_slice(&curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]));
+        push_f64(&mut record, 1.0e-6);
+        let tokens = lex_test_span(&record, int_width).expect("a record");
+        let curve = curve_cache(&tokens).expect("the solved curve");
+        assert!((curve.control_points()[1].x - 70.0).abs() < f64::EPSILON);
+        let layout = solved_curve_patch_layout(&record, int_width).expect("the solved curve");
+        assert_eq!(layout.curve, curve);
+        assert_eq!(layout.end(), record.len() - 9);
+    }
+}
+
+/// The source curve of a projection is a reference, and its supports are blocks or
+/// references. The source curve is not the solved curve.
+#[test]
+fn an_early_close_projection_does_not_take_a_curve_that_it_refers_to() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let reference = |index| {
+            let mut bytes = vec![0x0f];
+            push_ident(&mut bytes, "ref");
+            put_int(&mut bytes, int_width, 0x04, index);
+            bytes.push(0x10);
+            bytes
+        };
+        let mut source = vec![0x0f];
+        push_ident(&mut source, "exact_int_cur");
+        source.extend_from_slice(&curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]));
+        source.push(0x10);
+        let mut referred = vec![0x0f];
+        push_ident(&mut referred, "proj_int_cur");
+        for _ in 0..2 {
+            push_ident(&mut referred, "spline");
+            referred.extend_from_slice(&reference(0));
+        }
+        for start in [curve_context_record("proj_int_cur", int_width), referred] {
+            let mut projection = start;
+            projection.push(0x0a);
+            push_ident(&mut projection, "intcurve");
+            projection.push(0x0b);
+            projection.extend_from_slice(&reference(0));
+            projection.extend_from_slice(&[0x0b, 0x10]);
+            let table = test_table(&[&source[..], &projection].concat(), int_width)
+                .expect("the subtype table");
+            let curve_of = |record: &[u8]| {
+                let tokens = lex_test_span(record, int_width).expect("a record");
+                let curve = curve_cache_resolving_refs(&tokens, &table);
+                let arena = cadmpeg_core::decode::DecodeArena::new();
+                let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+                    &[],
+                    &arena,
+                    &cadmpeg_core::decode::DecodePolicy::default(),
+                )
+                .expect("test decode context");
+                let decoded = crate::nurbs::proc_curve::procedural_curve_resolving_refs(
+                    &ctx, &tokens, &table,
+                )
+                .transpose()
+                .expect("no resource limit");
+                assert_eq!(decoded.map(|decoded| decoded.curve), curve);
+                curve
+            };
+            assert_eq!(curve_of(&projection), None);
+            assert_eq!(curve_of(&reference(1)), None);
+
+            projection.extend_from_slice(&curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]));
+            push_f64(&mut projection, 1.0e-6);
+            let curve = curve_of(&projection).expect("the solved curve");
+            assert!((curve.control_points()[1].x - 70.0).abs() < f64::EPSILON);
+            let layout =
+                solved_curve_patch_layout(&projection, int_width).expect("the solved curve");
+            assert_eq!(layout.curve, curve);
+        }
+    }
+}
+
+#[test]
 fn projection_layout_walks_both_tail_forms_at_both_widths() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         for early_close in [false, true] {
-            let mut bytes = vec![0x0f, 0x0d, 0x0c];
-            bytes.extend_from_slice(b"proj_int_cur");
-            for _ in 0..2 {
-                bytes.extend_from_slice(&[0x0d, 0x06]);
-                bytes.extend_from_slice(b"spline");
-                bytes.extend_from_slice(&surface_block(int_width));
-            }
-            bytes.extend_from_slice(&pcurve_block(int_width));
-            bytes.extend_from_slice(&pcurve_block(int_width));
-            push_f64(&mut bytes, -2.0);
-            push_f64(&mut bytes, 3.0);
-            for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-                push_int(
-                    &mut bytes,
-                    0x04,
-                    i64::try_from(values.len()).expect("test value fits"),
-                    int_width,
-                );
-                for value in values {
-                    push_f64(&mut bytes, *value);
-                }
-            }
+            let mut bytes = curve_context_record("proj_int_cur", int_width);
             let context_flag = bytes.len();
             bytes.push(0x0a);
             bytes.extend_from_slice(&curve_block(int_width));
@@ -1750,7 +1530,7 @@ fn projection_layout_walks_both_tail_forms_at_both_widths() {
                                     flag: false,
                                     parameter_range: [-1.0, 1.0],
                                     role: cadmpeg_ir::geometry::surface_curves::ProjectionRole::Surf1,
-                                }).unwrap());
+                                }, None).unwrap());
                         let before = malformed.clone();
                         assert!(matches!(
                             edits.patch_procedural_curve_definition(
@@ -1782,32 +1562,7 @@ fn silhouette_layout_walks_each_family_at_both_widths() {
                 },
             ),
         ] {
-            let mut bytes = vec![
-                0x0f,
-                0x0d,
-                u8::try_from(name.len()).expect("test value fits"),
-            ];
-            bytes.extend_from_slice(name.as_bytes());
-            for _ in 0..2 {
-                bytes.extend_from_slice(&[0x0d, 0x06]);
-                bytes.extend_from_slice(b"spline");
-                bytes.extend_from_slice(&surface_block(int_width));
-            }
-            bytes.extend_from_slice(&pcurve_block(int_width));
-            bytes.extend_from_slice(&pcurve_block(int_width));
-            push_f64(&mut bytes, -2.0);
-            push_f64(&mut bytes, 3.0);
-            for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-                push_int(
-                    &mut bytes,
-                    0x04,
-                    i64::try_from(values.len()).expect("test value fits"),
-                    int_width,
-                );
-                for value in values {
-                    push_f64(&mut bytes, *value);
-                }
-            }
+            let mut bytes = curve_context_record(name, int_width);
             bytes.extend_from_slice(&[0x0d, 0x06]);
             bytes.extend_from_slice(b"spline");
             bytes.extend_from_slice(&surface_block(int_width));
@@ -1832,32 +1587,7 @@ fn silhouette_layout_walks_each_family_at_both_widths() {
 fn surface_offset_layout_walks_both_integer_widths() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let name = "off_surf_int_cur";
-        let mut bytes = vec![
-            0x0f,
-            0x0d,
-            u8::try_from(name.len()).expect("test value fits"),
-        ];
-        bytes.extend_from_slice(name.as_bytes());
-        for _ in 0..2 {
-            bytes.extend_from_slice(&[0x0d, 0x06]);
-            bytes.extend_from_slice(b"spline");
-            bytes.extend_from_slice(&surface_block(int_width));
-        }
-        bytes.extend_from_slice(&pcurve_block(int_width));
-        bytes.extend_from_slice(&pcurve_block(int_width));
-        push_f64(&mut bytes, -2.0);
-        push_f64(&mut bytes, 3.0);
-        for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-            push_int(
-                &mut bytes,
-                0x04,
-                i64::try_from(values.len()).expect("test value fits"),
-                int_width,
-            );
-            for value in values {
-                push_f64(&mut bytes, *value);
-            }
-        }
+        let mut bytes = curve_context_record(name, int_width);
         let flag = bytes.len();
         bytes.push(0x0a);
         for value in [-1.0, 1.0, -2.0, 2.0] {
@@ -1891,28 +1621,8 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
 
     let int_width = RefWidth::Four;
     for (record_reversed, edge_reversed) in [(true, false), (false, true), (true, true)] {
-        let mut bytes = vec![if record_reversed { 0x0a } else { 0x0b }, 0x0f, 0x0d, 11];
-        bytes.extend_from_slice(b"int_int_cur");
-        for _ in 0..2 {
-            bytes.extend_from_slice(&[0x0d, 0x06]);
-            bytes.extend_from_slice(b"spline");
-            bytes.extend_from_slice(&surface_block(int_width));
-        }
-        bytes.extend_from_slice(&pcurve_block(int_width));
-        bytes.extend_from_slice(&pcurve_block(int_width));
-        push_f64(&mut bytes, -2.0);
-        push_f64(&mut bytes, 3.0);
-        for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-            push_int(
-                &mut bytes,
-                0x04,
-                i64::try_from(values.len()).expect("test value fits"),
-                int_width,
-            );
-            for value in values {
-                push_f64(&mut bytes, *value);
-            }
-        }
+        let mut bytes = vec![if record_reversed { 0x0a } else { 0x0b }];
+        bytes.extend(curve_context_record("int_int_cur", int_width));
         bytes.push(0x0b);
         bytes.push(0x10);
         let curve = Record {
@@ -1970,9 +1680,7 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
             .expect("patch the intersection context");
 
         let layout = intersection_patch_layout(&bytes, int_width).expect("layout");
-        let read = |offset: usize| {
-            f64::from_le_bytes(bytes[offset..offset + 8].try_into().expect("f64 payload"))
-        };
+        let read = |offset: usize| f64_at(&bytes, offset);
         assert_eq!(
             layout.parameter_range.map(read),
             [-2.0, 3.0],

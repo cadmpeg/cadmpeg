@@ -8,12 +8,11 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::json;
 
-use super::shared::{angle_sides, angle_spacings, length_sides, length_spacings};
-use super::{
-    angle, bound, construction, id, length, lit, native_options, point2, point3, positive,
-    positive_real, real, refuses, round_trip, selection, text, to_value, unread, Report,
+use super::shared::length_spacings;
+use super::{native_options, point2};
+use crate::design::construction::{
+    kinds, Construction, ConstructionKind, FrameValue, ScalarDimension,
 };
-use crate::design::construction::{kinds, Construction, FrameValue, ScalarDimension};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::feature::LinkState;
 use crate::design::ids::SpatialSketchConstraintId;
@@ -21,6 +20,10 @@ use crate::design::ids::{
     SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
 };
 use crate::design::names::{InstanceIndex, NativeName, NativeNameValue};
+use crate::design::ops::shared::tests::fixtures::{
+    angle, angle_sides, angle_spacings, bound, construction, id, length, length_sides, lit,
+    point as point3, positive, positive_real, real, selection, text, unread,
+};
 use crate::design::ops::shared::Spacing;
 use crate::design::ops::sketch::{
     AngleOperands, AngleSector, BlockInstance, BoundedCurve, Contact, DefiningRole, Derivation,
@@ -38,6 +41,7 @@ use crate::document::{CadIr, Design};
 use crate::geometry::analytic::LineCurve;
 use crate::geometry::InlineCurve;
 use crate::test_support::nurbs;
+use crate::test_support::round_trip::{refuses, round_trip, to_value, Report};
 use crate::topology::IncreasingParameterInterval;
 use crate::transform::Transform2;
 use crate::units::FinitePoint3;
@@ -109,6 +113,14 @@ fn frame() -> Construction<kinds::Frame> {
     }))
 }
 
+/// A construction with no input, no step, and no resolved value.
+fn unbuilt<K: ConstructionKind>() -> Construction<K> {
+    Construction {
+        after: Vec::new(),
+        ..construction(None)
+    }
+}
+
 fn native_name() -> NativeName {
     NativeName {
         codec: crate::codec_id!("sldprt"),
@@ -119,7 +131,7 @@ fn native_name() -> NativeName {
 fn sketch_planes() -> Vec<SketchPlane> {
     vec![
         SketchPlane::Placed(Box::new(frame())),
-        SketchPlane::Placed(Box::new(construction(None))),
+        SketchPlane::Placed(Box::new(unbuilt())),
         SketchPlane::Block,
     ]
 }
@@ -991,7 +1003,7 @@ fn each_enum_has_its_tag_form() {
     assert_eq!(to_value(&TextVerticalBox::CapHeight), json!("cap_height"));
     assert_eq!(to_value(&SketchPlane::Block), json!({"kind": "block"}));
     refuses::<SketchPlane>(r#"{"kind": "block", "extra": 1}"#);
-    let placed = to_value(&SketchPlane::Placed(Box::new(construction(None))));
+    let placed = to_value(&SketchPlane::Placed(Box::new(unbuilt())));
     assert_eq!(
         placed,
         json!({"kind": "placed", "inputs": [], "after": [], "resolved_in": {}})
@@ -1240,6 +1252,16 @@ fn an_ellipse_ordered_by_its_radii_keeps_its_points_and_direction() {
         }
     }
     assert_eq!(ordered.major_first(), ordered);
+
+    let direction = |angle: f64| UnitVector2::new([angle.cos(), angle.sin()]).unwrap();
+    let major = stored.major_direction(direction(stored.angle)).get();
+    for (expected, actual) in direction(ordered.angle).get().into_iter().zip(major) {
+        assert!((expected - actual).abs() < 1e-15);
+    }
+    assert_eq!(
+        ordered.major_direction(direction(ordered.angle)),
+        direction(ordered.angle)
+    );
 }
 
 #[test]

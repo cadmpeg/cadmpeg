@@ -3,6 +3,7 @@
 
 use super::body_write::BodyWriteIndex;
 use super::reference_index::{FeatureReferenceToken, PayloadIndexToken};
+use super::scalar::ShiftedBinary64;
 use std::num::NonZeroU8;
 
 pub(super) struct Reader<'a> {
@@ -21,6 +22,15 @@ impl<'a> Reader<'a> {
     }
     pub(super) fn fixed(&mut self, expected: &[u8]) -> Option<()> {
         (self.take(expected.len())? == expected).then_some(())
+    }
+    /// Skip one atom: a single zero byte or an eight-byte shifted binary64.
+    pub(super) fn zero_or_binary64(&mut self) -> Option<()> {
+        if self.bytes.get(self.at) == Some(&0) {
+            self.byte()?;
+        } else {
+            ShiftedBinary64::read(self.take(8)?)?;
+        }
+        Some(())
     }
     pub(super) fn feature(&mut self) -> Option<FeatureReferenceToken> {
         let token = FeatureReferenceToken::read(self.bytes.get(self.at..)?)?;
@@ -45,5 +55,31 @@ impl<'a> Reader<'a> {
         self.feature()?;
         self.fixed(b"\x01")?;
         Some((class, image, offset))
+    }
+    /// The block that an operation inherits, with the two control bytes that
+    /// end it.
+    pub(super) fn inherited_prefix(&mut self, control: [u8; 2]) -> Option<()> {
+        self.fixed(b"\x0d\x01\x02\x01\0\0\0")?;
+        self.feature()?;
+        self.fixed(b"\x01\x01\x01\x01\x02")?;
+        let triplet = self.take(3)?;
+        self.fixed(triplet)?;
+        self.fixed(b"\x01\0\0\xff\0\xff")?;
+        self.byte()?;
+        self.fixed(b"\xc0\x1f\xff\xff\x01")?;
+        self.fixed(&control)
+    }
+    /// An ordinal that is stored twice.
+    pub(super) fn repeated_ordinal(&mut self) -> Option<()> {
+        let ordinal = self.feature()?;
+        (self.feature()?.raw() == ordinal.raw()).then_some(())
+    }
+    /// The end of a complete record: the ordinal pair, the last reference and
+    /// a zero byte, with no bytes after them.
+    pub(super) fn record_end(&mut self) -> Option<()> {
+        self.repeated_ordinal()?;
+        self.feature()?;
+        self.fixed(b"\0")?;
+        (self.at == self.bytes.len()).then_some(())
     }
 }

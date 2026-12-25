@@ -2,10 +2,12 @@
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
-use super::compact_feature_reference;
 use super::exact_legacy_mirror_scope_count;
+use super::{compact_feature_reference, mirror_combine};
 use crate::records::decal::DesignRecordHeader;
+use crate::records::feature::mirror::MIRROR_SETTINGS_TYPE;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::identity::Located;
 use crate::test_support::lp_utf16;
 
 fn indexed_header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) -> usize {
@@ -99,10 +101,7 @@ fn class_441_mirror_scope_decodes_the_inline_count_owner() {
                 3,
                 count_record_index,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
@@ -173,4 +172,82 @@ fn a_mirror_without_a_body_or_face_group_takes_its_ordinal_one_role_0x10_group_a
         Some(30)
     );
     assert_eq!(seed(&[group(20, 0, selection_run, &[21])]), None);
+}
+
+const SETTINGS_RECORD: u32 = 45;
+const STITCH_OWNER: u32 = 46;
+const PLANE_GROUP: u32 = 30;
+
+fn marked(bytes: &mut Vec<u8>, record: u32) {
+    bytes.push(1);
+    bytes.extend_from_slice(&record.to_le_bytes());
+    bytes.extend_from_slice(&[0; 6]);
+}
+
+/// A Mirror scope prefix in its expanded or compact form and its settings
+/// record.
+fn mirror_with_settings(expanded: bool, combine: u8, plane_group: u32) -> (Vec<u8>, usize) {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"300", 10);
+    bytes.extend_from_slice(&[0; 9]);
+    if expanded {
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+    }
+    bytes.push(0);
+    marked(&mut bytes, SETTINGS_RECORD);
+    bytes.extend_from_slice(&[0; 8]);
+    let settings = indexed_header(&mut bytes, *b"301", SETTINGS_RECORD);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.push(combine);
+    marked(&mut bytes, STITCH_OWNER);
+    marked(&mut bytes, plane_group);
+    bytes.extend_from_slice(&[0; 8]);
+    (bytes, settings)
+}
+
+fn combine(bytes: &[u8], settings_type: (&str, u32)) -> Option<Located<bool>> {
+    let construction = json::from_value(cadmpeg_core::json!({
+        "count": 2, "count_record_index": 47, "count_offset": 0,
+        "stitch_tolerance": 0.001, "stitch_tolerance_record_index": STITCH_OWNER,
+        "stitch_tolerance_offset": 0,
+        "seed_group_record_index": 20, "plane_group_record_index": PLANE_GROUP
+    }))
+    .unwrap();
+    let scope = DesignParameterScope::empty(
+        "scope",
+        crate::records::feature::scope::DesignScopePayload::Mirror(Some(construction)),
+        10,
+    );
+    let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([(
+        u64::from(SETTINGS_RECORD),
+        settings_type,
+    )]);
+    mirror_combine(bytes, &records, &scope, &types)
+}
+
+#[test]
+fn the_settings_record_of_a_mirror_states_its_combine_setting() {
+    for expanded in [false, true] {
+        for flag in [0, 1] {
+            let (bytes, settings) = mirror_with_settings(expanded, flag, PLANE_GROUP);
+            assert_eq!(
+                combine(&bytes, MIRROR_SETTINGS_TYPE),
+                Some(Located {
+                    value: flag == 1,
+                    offset: u64_from_index(settings + 21),
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn a_settings_record_that_disagrees_with_its_mirror_states_no_combine_setting() {
+    let (bytes, _) = mirror_with_settings(false, 1, PLANE_GROUP);
+    assert_eq!(combine(&bytes, (MIRROR_SETTINGS_TYPE.0, 0)), None);
+    let (bytes, _) = mirror_with_settings(false, 1, PLANE_GROUP + 1);
+    assert_eq!(combine(&bytes, MIRROR_SETTINGS_TYPE), None);
+    let (bytes, _) = mirror_with_settings(false, 2, PLANE_GROUP);
+    assert_eq!(combine(&bytes, MIRROR_SETTINGS_TYPE), None);
 }

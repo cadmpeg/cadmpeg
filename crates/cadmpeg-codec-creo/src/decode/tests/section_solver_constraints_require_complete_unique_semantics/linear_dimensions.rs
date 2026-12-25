@@ -2,7 +2,7 @@
 
 use super::super::{declared_solver_rows, synchronize_segment_count};
 use super::fixtures::base_definition;
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::decode::sketch_transfer::constraints::section_dimension_constraints;
 use crate::decode::with_service_context;
@@ -10,6 +10,7 @@ use crate::feature::definitions::test_support::append_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 #[test]
 fn section_solver_linear_dimensions_require_complete_unique_semantics() {
@@ -105,11 +106,11 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
             .0
             .kind,
         SectionRelationKind::VerticalDistance {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::End(
+            second: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
@@ -143,16 +144,13 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
     let mut conflicting_saved_spanning_distance = distance_definition.clone();
     conflicting_saved_spanning_distance.order_table =
         Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+            offset: 94,
+            ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
                 external_id: 12,
                 internal_id: 20,
                 bitmask: 1,
                 offset: 95,
-            }],
-            offset: 94,
+            }])
         });
     conflicting_saved_spanning_distance.saved_section =
         Some(crate::feature::definitions::FeatureSavedSection {
@@ -385,11 +383,11 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
             .0
             .kind,
         SectionRelationKind::HorizontalDistance {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::End(
+            second: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
@@ -602,11 +600,11 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
             .0
             .kind,
         SectionRelationKind::VerticalDistance {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::End(
+            second: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),

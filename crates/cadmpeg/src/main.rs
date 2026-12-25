@@ -9,6 +9,7 @@ mod application;
 mod commands;
 mod design_diff;
 mod design_projection;
+mod digits;
 mod edit;
 mod input_format;
 mod inspect;
@@ -24,6 +25,8 @@ mod repro;
 mod scrub;
 mod selection;
 mod standard_input;
+#[cfg(test)]
+mod test_support;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

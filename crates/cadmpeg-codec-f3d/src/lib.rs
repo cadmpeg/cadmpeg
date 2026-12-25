@@ -120,7 +120,6 @@ mod xref;
 mod xref_compose;
 mod zip_write;
 
-use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -135,12 +134,50 @@ use cadmpeg_ir::ContainerSummary;
 #[cfg(test)]
 use crate::loss::F3dLossCode;
 
-/// The ZIP local-file-header magic.
-const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
-
 /// The Autodesk Fusion `.f3d` container codec.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct F3dCodec;
+
+impl F3dCodec {
+    /// Decodes like [`cadmpeg_ir::Codec::decode`], but keeps every
+    /// source-backed native arena in `native.f3d`. A decode that retains the
+    /// source image otherwise omits the arenas no neutral record links to
+    /// (operand records, feature timelines of archive members, ...); a
+    /// consumer that reads those records directly asks for them here.
+    pub fn decode_full_native(
+        self,
+        reader: &mut dyn cadmpeg_core::ReadSeek,
+        options: &cadmpeg_ir::DecodeOptions,
+    ) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::read_root(reader, &arena, &options.policy, options.demand)?;
+        let result = self.decode_full_native_in(&ctx, root, &options.strictness);
+        ctx.finish_session()?;
+        result
+    }
+
+    fn decode_full_native_in(
+        self,
+        ctx: &DecodeContext<'_>,
+        root: View<'_>,
+        strictness: &cadmpeg_ir::report::strictness::Strictness,
+    ) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
+        let token = cadmpeg_ir::Codec::native_token(&self);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut decoded =
+            ctx.with_arena(&arena, |ctx| f3z::decode_input_with(ctx, token, root, true))?;
+        drop(arena);
+        CodecBackend::record_codec_digests(&self, ctx, token, &mut decoded)?;
+        cadmpeg_ir::codec::DecodeResult::from_decoded_with(
+            ctx,
+            decoded,
+            <Self as CodecBackend>::FORMAT,
+            strictness,
+            cadmpeg_ir::codec::ContentDigest::Record,
+        )
+    }
+}
 
 impl CodecBackend for F3dCodec {
     fn repro_redactions(
@@ -166,35 +203,11 @@ impl CodecBackend for F3dCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         prefix: cadmpeg_core::decode::View<'_>,
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
-        let prefix = prefix.window();
-        if !prefix.starts_with(ZIP_MAGIC) {
-            if cadmpeg_container::ArchiveSnapshot::has_footer(prefix) {
-                match cadmpeg_container::ArchiveSnapshot::contains_matching_name(
-                    ctx,
-                    cadmpeg_core::decode::View::over_retained(prefix),
-                    |name| {
-                        container::DETECT_MARKERS
-                            .iter()
-                            .chain(container::F3Z_DETECT_MARKERS)
-                            .any(|marker| contains(name.as_bytes(), marker))
-                    },
-                ) {
-                    Ok(true) => return Ok(Confidence::Medium),
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Ok(false) | Err(_) => {}
-                }
-            }
-            return Ok(Confidence::No);
-        }
-        for marker in container::DETECT_MARKERS
-            .iter()
-            .chain(container::F3Z_DETECT_MARKERS)
-        {
-            if contains(prefix, marker) {
-                return Ok(Confidence::High);
-            }
-        }
-        Ok(Confidence::Low)
+        container::confidence(ctx, prefix.window())
+    }
+
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| container::is_marker_name(name))
     }
 
     fn inspect_impl(

@@ -75,6 +75,34 @@ impl<R> Node<R> {
         deepest
     }
 
+    /// The references of the tree, in reading order.
+    #[must_use]
+    pub fn references(&self) -> Vec<&R> {
+        self.picked(|node| match node {
+            Self::Reference(reference) => Some(reference),
+            _ => None,
+        })
+    }
+
+    /// The value `pick` takes from each node of this tree that has one, in
+    /// reading order, walked without recursion. A node with a value is not
+    /// entered.
+    pub(crate) fn picked<'a, T>(&'a self, pick: impl Fn(&'a Self) -> Option<&'a T>) -> Vec<&'a T> {
+        let mut found = Vec::new();
+        let mut pending = vec![self];
+        while let Some(node) = pending.pop() {
+            match pick(node) {
+                Some(value) => found.push(value),
+                None => {
+                    let first = pending.len();
+                    pending.extend(node.operands());
+                    pending[first..].reverse();
+                }
+            }
+        }
+        found
+    }
+
     /// The node's operands, left to right, to change in place.
     pub(crate) fn operands_mut(&mut self) -> impl Iterator<Item = &mut Self> {
         let mut lead: [Option<&mut Self>; 2] = [None, None];

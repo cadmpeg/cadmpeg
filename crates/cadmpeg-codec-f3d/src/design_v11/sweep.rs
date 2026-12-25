@@ -8,14 +8,16 @@ use cadmpeg_ir::design::ops::swept::{
     SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, NativeOption, NativeOptions, Thickness, ThinWall, WallSide,
+    BodyForm, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
-use super::body::{output, Source, MM_PER_CM};
+use super::body::{names_bodies, output, Source, MM_PER_CM, TARGET_BODIES};
+use crate::design::extrude_travel::profile_and_bodies_read;
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
     DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape, DesignSweepOrientation,
     DesignSweepOrientationKind, DesignSweepProfileScaling,
@@ -45,6 +47,22 @@ fn paths(source: &mut Source<'_>) -> [Option<OrderedSelection>; 2] {
         operand(0, "the path", source),
         operand(1, "the guide rail", source),
     ]
+}
+
+/// Whether the one path group of a sweep is its guide rail: a group that does
+/// not close comes before it, and the profile and the target bodies are read.
+fn rail_alone(operation: DesignExtrudeOperation, source: &Source<'_>) -> bool {
+    let groups = source.read.groups(source.scope);
+    let mut paths = groups
+        .iter()
+        .filter(|group| group.role() == DesignOperandRole::ROLE_0X5);
+    let (Some(path), None) = (paths.next(), paths.next()) else {
+        return false;
+    };
+    source
+        .scope
+        .unclosed_group_precedes(path.scope_reference_ordinal)
+        && profile_and_bodies_read(operation, groups.iter().copied())
 }
 
 /// The pair of fractions that the lanes `along` and `against` hold.
@@ -83,7 +101,10 @@ pub(super) fn sweep(
         _ => return None,
     };
     let body = source.stored_form(construction.operation, construction.solid_flag);
-    let [path, rail] = paths(source);
+    let [path, rail] = match paths(source) {
+        [Some(rail), None] if rail_alone(construction.operation, source) => [None, Some(rail)],
+        read => read,
+    };
     let guide = source.group(DesignOperandRole::FACES);
     // A guide surface form holds the profile selection beside the sketch
     // record that carries it.
@@ -157,7 +178,7 @@ pub(super) fn sweep(
             NativeOption::Bool(Dimension::Literal(true)),
         );
     }
-    let targets = source.unread_targets(construction.operation);
+    let targets = targets(construction.operation, source);
     Some(FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(match profile {
             Some(profile) => profile,
@@ -192,6 +213,20 @@ pub(super) fn sweep(
         native_options,
         source_settings: NativeOptions::new(),
     })))
+}
+
+/// The bodies that the sweep acts on: the members of its one body group.
+fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>) -> Targets {
+    source.targets(operation, source.holds_bodies(), |source| {
+        let mut groups = source
+            .read
+            .groups(source.scope)
+            .iter()
+            .copied()
+            .filter(|group| names_bodies(group.role()));
+        let group = groups.next().filter(|_| groups.next().is_none());
+        source.members(group, TARGET_BODIES)
+    })
 }
 
 /// The scaling law that a guide rail gives the section. Without scaling there
@@ -256,11 +291,18 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
     if along.is_none() || against.is_none() {
         source.unstated("a fraction of the path");
     }
-    let unit = stored.record_indexes[..2].iter().all(|record| {
-        let owner = source.read.scalar_owner(source.scope, *record);
-        owner.is_some_and(|owner| owner.evaluated_value().get() == 1.0)
+    let fractions = [0, 1].map(|slot| {
+        source
+            .read
+            .scalar_owner(source.scope, stored.record_indexes[slot])
+            .map(|owner| owner.evaluated_value().get())
     });
-    if (along.is_some() || against.is_some()) && !(unit && stored.point_selection.is_none()) {
+    let whole_path = stored.point_selection.is_none()
+        && fractions.contains(&Some(1.0))
+        && fractions
+            .iter()
+            .all(|fraction| matches!(fraction, Some(value) if *value == 0.0 || *value == 1.0));
+    if (along.is_some() || against.is_some()) && !whole_path {
         source.assume(
             F3dLossCode::FeaturePipePathParameterizationAssumed,
             "its forward and reverse fractions are assumed to be the fractions along and against the path",
@@ -270,7 +312,7 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
         source.unread.push("the point that places the section");
     }
     let [path, _] = paths(source);
-    let targets = source.unread_targets(stored.operation);
+    let targets = super::extrude::targets(stored.operation, source);
     FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Generated { shape, turn: None },
         path: match path {

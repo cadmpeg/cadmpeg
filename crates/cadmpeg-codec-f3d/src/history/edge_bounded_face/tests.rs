@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::unique_edge_bounded_face;
 use crate::history::topology_cache::TopologyQueryCache;
-use crate::history_records::{
-    AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
-};
+use crate::history_records::AsmHistoricalTopology;
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::topology::face::DesignFaceOperand;
 
@@ -13,63 +11,8 @@ const NEAR_CAP: i64 = 42;
 const NEAR_EDGE: i64 = 10;
 const FAR_EDGE: i64 = 20;
 
-fn cylinder() -> AsmHistoricalTopology {
-    let mut topology = AsmHistoricalTopology {
-        faces: vec![WALL, FAR_CAP, NEAR_CAP],
-        edges: vec![NEAR_EDGE, FAR_EDGE],
-        vertices: vec![1, 2],
-        edge_vertices: [(NEAR_EDGE, 1), (FAR_EDGE, 2)]
-            .into_iter()
-            .map(|(edge, vertex)| AsmHistoricalEdge {
-                edge,
-                start_vertex: vertex,
-                end_vertex: vertex,
-            })
-            .collect(),
-        ..Default::default()
-    };
-    for (face, loops) in [
-        (WALL, vec![100, 200]),
-        (FAR_CAP, vec![300]),
-        (NEAR_CAP, vec![400]),
-    ] {
-        topology.face_loops.push(AsmHistoricalRelation {
-            owner_ref: face,
-            member_refs: loops,
-        });
-    }
-    for (loop_, edge, radial_next) in [
-        (100, NEAR_EDGE, 400),
-        (200, FAR_EDGE, 300),
-        (300, FAR_EDGE, 200),
-        (400, NEAR_EDGE, 100),
-    ] {
-        topology.loop_coedges.push(AsmHistoricalRelation {
-            owner_ref: loop_,
-            member_refs: vec![loop_],
-        });
-        topology.coedge_topology.push(AsmHistoricalCoedge {
-            coedge: loop_,
-            owner_loop: loop_,
-            edge,
-            next: loop_,
-            previous: loop_,
-            radial_next,
-        });
-    }
-    topology
-}
-
 fn reference(face: Option<i64>, edge: Option<i64>) -> DesignRecipeReference {
     DesignRecipeReference {
-        selector: 1,
-        selector_offset: 0,
-        token: format!("t{}", face.or(edge).unwrap_or_default()),
-        token_integer: 0,
-        token_offset: 0,
-        design_reference: 303,
-        design_reference_offset: 0,
-        candidate_faces: face.map(crate::ids::brep_face_id).into_iter().collect(),
         candidate_edges: edge
             .map(|edge| {
                 cadmpeg_ir::ids::EdgeId::compose(
@@ -79,24 +22,17 @@ fn reference(face: Option<i64>, edge: Option<i64>) -> DesignRecipeReference {
             })
             .into_iter()
             .collect(),
-        alternate_selector_faces: Vec::new(),
-        alternate_selector_edges: Vec::new(),
-        operand_offset: None,
+        ..crate::test_support::history::unlocated_recipe_reference(
+            1,
+            &format!("t{}", face.or(edge).unwrap_or_default()),
+            303,
+            face.as_slice(),
+        )
     }
 }
 
 fn operand(cap: i64, edge: i64, wall: i64, fallback: i64) -> DesignFaceOperand {
-    let mut operand: DesignFaceOperand = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:face-operand#21", "scope_record_index": 10, "scope_reference_ordinal": 2,
-        "group_record_index": 20, "group_member_ordinal": 0, "record_index": 21, "byte_offset": 0,
-        "class_tag": "282", "paired_byte_offset": 12, "paired_class_tag": "259",
-        "recipe_record_index": 24, "recipe_record_byte_offset": 24, "recipe_id": "f3d:test:recipe#22",
-        "recipe_prefix_offset": 35, "recipe_prefix_bytes": "", "recipe_references": [],
-        "recipe_kind": "bounded_face", "recipe_program_offset": 0,
-        "recipe_program": [0, -1, 1, 1, -1, 2],
-        "recipe_node_offsets": [], "recipe_nodes": [], "next_record_index": 23, "next_byte_offset": 36
-    }))
-    .unwrap();
+    let mut operand = crate::test_support::history::face_operand_21(2, &[0, -1, 1, 1, -1, 2]);
     operand.recipe_references = vec![
         reference(Some(cap), None),
         reference(None, Some(edge)),
@@ -121,7 +57,7 @@ fn fallback_of(operand: &DesignFaceOperand) -> Vec<i64> {
 
 #[test]
 fn the_named_face_bounded_by_the_named_edge_replaces_a_fallback_that_shares_no_edge() {
-    let topology = cylinder();
+    let topology = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
     let mut queries = TopologyQueryCache::default();
     let operand = operand(NEAR_CAP, NEAR_EDGE, WALL, FAR_CAP);
     assert_eq!(
@@ -137,7 +73,7 @@ fn the_named_face_bounded_by_the_named_edge_replaces_a_fallback_that_shares_no_e
 
 #[test]
 fn a_fallback_face_on_a_named_edge_is_kept() {
-    let topology = cylinder();
+    let topology = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
     let mut queries = TopologyQueryCache::default();
     let operand = operand(NEAR_CAP, NEAR_EDGE, WALL, NEAR_CAP);
     assert_eq!(
@@ -153,7 +89,7 @@ fn a_fallback_face_on_a_named_edge_is_kept() {
 
 #[test]
 fn no_face_bounded_by_exactly_the_named_edges_selects_nothing() {
-    let topology = cylinder();
+    let topology = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
     let mut queries = TopologyQueryCache::default();
     let mut operand = operand(WALL, NEAR_EDGE, WALL, FAR_CAP);
     assert_eq!(
@@ -169,7 +105,7 @@ fn no_face_bounded_by_exactly_the_named_edges_selects_nothing() {
 
 #[test]
 fn a_recipe_with_parsed_nodes_is_left_to_the_node_binding() {
-    let topology = cylinder();
+    let topology = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
     let mut queries = TopologyQueryCache::default();
     let mut operand = operand(NEAR_CAP, NEAR_EDGE, WALL, FAR_CAP);
     operand
@@ -276,7 +212,7 @@ fn bound_start(
             })
             .collect::<Vec<_>>()
     };
-    let mut preceding = cylinder();
+    let mut preceding = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
     if touching {
         preceding.edge_vertices[1].start_vertex = 1;
         preceding.edge_vertices[1].end_vertex = 1;
@@ -293,13 +229,14 @@ fn bound_start(
                 entity_kind: kind,
                 entity_ref: slot,
                 selector: reference.selector,
-                token: reference.token.clone(),
+                token: reference.token.as_str().into(),
                 token_integer: 0,
-                design_references: vec![reference.design_reference],
+                discriminator: 0,
+                design_references: vec![reference.design_reference].into(),
                 ordinal: 0,
             });
     }
-    let mut after = cylinder();
+    let mut after = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
     after.faces.push(77);
     let history = crate::test_support::history::history(
         "f3d:test:history".into(),

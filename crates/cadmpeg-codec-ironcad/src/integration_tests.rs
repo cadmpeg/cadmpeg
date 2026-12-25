@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::detection::confidence;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions, DecodeResult};
 
 use cadmpeg_ir::unknown::part::{gives_up, record_unreadable_kind};
@@ -25,15 +27,6 @@ const EPS_POINT_MM: f64 = 1.0e-9;
 const EPS_ROTATION: f64 = 1.0e-12;
 /// Agreement of a converted density with the stored steel density.
 const EPS_DENSITY_KG_PER_MM3: f64 = 1.0e-15;
-
-fn detect(bytes: &[u8]) -> Confidence {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
-    let confidence = IronCadCodec.detect(&ctx, root).unwrap();
-    ctx.finish_session().unwrap();
-    confidence
-}
 
 fn decode(name: &str) -> DecodeResult {
     IronCadCodec
@@ -73,14 +66,18 @@ fn layer_formats(result: &DecodeResult) -> Vec<String> {
 #[test]
 fn scenes_are_detected() {
     for name in [BOX, CYLINDER, SCENE] {
-        assert_eq!(detect(&corpus(name)), Confidence::High, "{name}");
+        assert_eq!(
+            confidence(&IronCadCodec, &corpus(name)),
+            Confidence::High,
+            "{name}"
+        );
     }
 }
 
 #[test]
 fn compound_file_without_scene_identity_is_refused() {
     let bytes = cadmpeg_test_support::compound::compound_fixture();
-    assert_eq!(detect(&bytes), Confidence::No);
+    assert_eq!(confidence(&IronCadCodec, &bytes), Confidence::No);
     assert!(IronCadCodec
         .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
         .is_err());
@@ -116,6 +113,11 @@ fn single_part_scenes_hold_two_parasolid_records() {
         assert_eq!(given_up(&result), 0, "{name}");
         assert_eq!(
             count(&result, IronCadLossCode::ParasolidBodyPartial),
+            0,
+            "{name}"
+        );
+        assert_eq!(
+            count(&result, IronCadLossCode::ParasolidAttributeUnresolved),
             0,
             "{name}"
         );
@@ -256,6 +258,35 @@ fn the_preview_bitmaps_are_document_preview_assets() {
     }
 }
 
+/// The least limit up to `high` under which `holds` is true. `holds` must be
+/// false at zero and stay true above that limit.
+#[track_caller]
+fn least_limit(mut high: u64, holds: impl Fn(u64) -> bool) -> u64 {
+    assert!(holds(high));
+    let mut low = 0;
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if holds(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    high
+}
+
+#[track_caller]
+fn assert_same_bodies_and_faces(left: &DecodeResult, right: &DecodeResult) {
+    assert_eq!(
+        left.ir().geometry.bodies.len(),
+        right.ir().geometry.bodies.len()
+    );
+    assert_eq!(
+        left.ir().geometry.faces.len(),
+        right.ir().geometry.faces.len()
+    );
+}
+
 #[test]
 fn a_scene_whose_entity_budget_has_no_room_for_the_preview_decodes_without_it() {
     let decode_with = |max_entities| {
@@ -266,30 +297,14 @@ fn a_scene_whose_entity_budget_has_no_room_for_the_preview_decodes_without_it() 
     let has_preview = |max_entities| {
         decode_with(max_entities).is_ok_and(|result| result.ir().model.assets.len() == 1)
     };
-    let (mut low, mut high) = (
-        0,
+    let high = least_limit(
         u64::try_from(decode(BOX).ir().entity_count()).unwrap() * 4,
+        has_preview,
     );
-    assert!(has_preview(high));
-    while high - low > 1 {
-        let middle = low + (high - low) / 2;
-        if has_preview(middle) {
-            high = middle;
-        } else {
-            low = middle;
-        }
-    }
     let fits = decode_with(high).expect("the scene and its preview fit");
     let short = decode_with(high - 1).expect("the scene decodes without its preview");
     assert!(short.ir().model.assets.is_empty());
-    assert_eq!(
-        short.ir().geometry.bodies.len(),
-        fits.ir().geometry.bodies.len()
-    );
-    assert_eq!(
-        short.ir().geometry.faces.len(),
-        fits.ir().geometry.faces.len()
-    );
+    assert_same_bodies_and_faces(&short, &fits);
     let pending = IronCadLossCode::SceneStreamsPending.note("").code;
     assert!(short.report().losses.iter().any(|loss| loss.code == pending
         && loss.message.contains("`Preview`")
@@ -314,27 +329,14 @@ fn a_scene_whose_retained_byte_budget_has_no_room_for_its_properties_decodes_wit
     };
     let full = attributes(&decode(BOX));
     let has_properties = |limit| decode_with(limit).is_ok_and(|result| attributes(&result) == full);
-    let (mut low, mut high) = (0, DecodeOptions::default().policy.limits.max_retained_bytes);
-    assert!(has_properties(high));
-    while high - low > 1 {
-        let middle = low + (high - low) / 2;
-        if has_properties(middle) {
-            high = middle;
-        } else {
-            low = middle;
-        }
-    }
+    let high = least_limit(
+        DecodeOptions::default().policy.limits.max_retained_bytes,
+        has_properties,
+    );
     let fits = decode_with(high).expect("the scene and its properties fit");
     let short = decode_with(high - 1).expect("the scene decodes without its properties");
     assert!(attributes(&short) < full);
-    assert_eq!(
-        short.ir().geometry.bodies.len(),
-        fits.ir().geometry.bodies.len()
-    );
-    assert_eq!(
-        short.ir().geometry.faces.len(),
-        fits.ir().geometry.faces.len()
-    );
+    assert_same_bodies_and_faces(&short, &fits);
     let pending = IronCadLossCode::SceneStreamsPending.note("").code;
     assert!(short.report().losses.iter().any(|loss| loss.code == pending
         && loss
@@ -968,23 +970,31 @@ fn part_properties_mass_and_scene_units_are_transferred() {
         .find(|definition| definition.source_name.as_deref() == Some("Compound_part"))
         .unwrap();
     assert_eq!(part.native_ref, None);
-    let guid = part
-        .bom_properties
-        .iter()
-        .find(|(key, _)| key.as_str() == "ModelGUID")
-        .map(|(_, value)| value.as_str());
-    assert_eq!(guid, Some("{D511A408-89F1-4138-8BAE-FC2721E6DBAE}"));
-    let height = part
-        .bom_properties
-        .iter()
-        .find(|(key, _)| key.as_str() == "SizeboxHeight")
-        .map(|(_, value)| value.parse::<f64>().unwrap())
-        .unwrap();
-    assert!((height - 0.075).abs() <= EPS_POINT_MM);
-    assert!(!part
-        .bom_properties
-        .keys()
-        .any(|key| key.as_str() == "PartMass" || key.as_str() == "MassDensity"));
+    assert!(part.bom_properties.is_empty());
+    let value = |name: &str| {
+        model
+            .attributes
+            .iter()
+            .find(|attribute| {
+                attribute.name == name
+                    && attribute.target.entity
+                        == AttributeTarget::ProductDefinition(part.id.clone())
+            })
+            .map(|attribute| attribute.values.clone())
+    };
+    assert_eq!(
+        value("ModelGUID"),
+        Some(vec![Some(AttributeValue::String(
+            "{D511A408-89F1-4138-8BAE-FC2721E6DBAE}".to_owned()
+        ))])
+    );
+    let height = value("SizeboxHeight");
+    let Some([Some(AttributeValue::Float(height))]) = height.as_deref() else {
+        panic!("the box height is a number");
+    };
+    assert!((height.get() - 0.075).abs() <= EPS_POINT_MM);
+    assert_eq!(value("PartMass"), None);
+    assert_eq!(value("MassDensity"), None);
     assert_eq!(model.mass_properties.len(), 6);
     let density = model.mass_properties[0].density.unwrap().get();
     assert!((density - 7.8e-6).abs() <= EPS_DENSITY_KG_PER_MM3);

@@ -54,19 +54,6 @@ pub(super) const FILLET_END: &str =
 pub(super) const HOLE_DEFAULTS: &str =
     "the hole record omits a thread hand, a thread mode flag, a drill point or a tapped depth; the reader takes a right-hand thread, unmodeled and non-cosmetic threads, a 118 degree drill point with the depth measured to the shoulder and a thread over the whole hole depth for each omitted one";
 
-fn controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
-}
-
 /// Refuse an edge selection that repeats an id.
 fn stored_edges(ids: &[&str]) -> Reading<()> {
     let mut distinct = BTreeSet::new();
@@ -80,7 +67,7 @@ fn stored_edges(ids: &[&str]) -> Reading<()> {
 }
 
 fn fillet_controls(source: &Source<'_>) -> Reading<BlendControls> {
-    let mut result = controls();
+    let mut result = BlendControls::default();
     let allow = if features::parameter(source.record, "allowEdgeOverflow").is_ok() {
         let allow = source.flag("allowEdgeOverflow")?;
         source.usage.account(&["allowEdgeOverflow"]);
@@ -156,7 +143,7 @@ pub(super) fn fillet(
     }
     let controls = fillet_controls(source)?;
     let input = context.state(source);
-    let ids = picks::ids(source, "entities")?;
+    let ids = picks::references(source, "entities")?;
     stored_edges(&ids)?;
     let seeds = picks::edge_picks(source, "entities", &ids, input.as_deref())?;
     if seeds.is_empty() {
@@ -539,7 +526,7 @@ pub(super) fn chamfer(
         }
     };
     let input = context.state(source);
-    let ids = picks::ids(source, "entities")?;
+    let ids = picks::references(source, "entities")?;
     if ids.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter("entities".into()),
@@ -604,7 +591,7 @@ pub(super) fn chamfer(
     Ok((
         FeatureOperation::Chamfer(Box::new(Chamfer {
             sets,
-            controls: controls(),
+            controls: BlendControls::default(),
             native_options,
             source_settings: NativeOptions::new(),
         })),
@@ -669,8 +656,8 @@ pub(super) fn hole(
     if source.flag("isTapped")? && !tapped {
         return Err("isTapped selects a thread with no readable standard".into());
     }
-    let versioned = source.flag("isV2")? || source.peek_tag("holeVersion") == Some("V3");
-    if versioned {
+    source.flag("isV2")?;
+    if features::versioned_hole(source.record) {
         source.usage.account(&["holeVersion"]);
         for key in [
             "isMultiple",
@@ -692,25 +679,7 @@ pub(super) fn hole(
         {
             if let Some(key) = row["parameterId"].as_str() {
                 if key.ends_with("V3")
-                    || (key.ends_with("V2")
-                        && !matches!(
-                            key,
-                            "isV2"
-                                | "styleV2"
-                                | "endStyleV2"
-                                | "holeDiameterV2"
-                                | "tapDrillDiameterV2"
-                                | "majorDiameterV2"
-                                | "cBoreDiameterV2"
-                                | "cBoreDepthV2"
-                                | "cSinkDiameterV2"
-                                | "cSinkAngleV2"
-                                | "holeDepthV2"
-                                | "tipAngleV2"
-                                | "depthToTipV2"
-                                | "tappedDepthV2"
-                                | "isTappedThroughV2"
-                        ))
+                    || (key.ends_with("V2") && key != "isV2" && !features::versioned_hole_row(key))
                 {
                     return Err(Refusal::form(format!(
                         "versioned hole row {key} changes the V2 definition"
@@ -876,7 +845,7 @@ pub(super) fn hole(
         _ => return Err("endStyle is outside the blind and through hole forms".into()),
     };
     let targets = if let Ok(scope) = features::parameter(source.record, "scope") {
-        let ids = picks::ids(source, "scope")?;
+        let ids = picks::references(source, "scope")?;
         if ids.is_empty() {
             if crate::reader::query::has_unresolved_ids(scope) {
                 source.usage.remark("scope", picks::UNREADABLE);

@@ -5,6 +5,8 @@ use crate::history_records::{
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::test_support::history::history_scope;
+use crate::test_support::history::operand_group_wire;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -106,51 +108,17 @@ fn state(
 }
 
 fn scope(record_index: u32) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(SCOPE_ID, DesignFeatureKind::Shell, record_index);
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(2);
-            draft.previous_history_state_id = Some(1);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
+    history_scope(
+        SCOPE_ID,
+        DesignFeatureKind::Shell,
+        record_index,
+        Some(2),
+        Some(1),
+    )
 }
 
 fn group(scope_record_index: u32, members: &[u32]) -> DesignConstructionOperandGroup {
-    group_in(GROUP_ID, scope_record_index, members)
-}
-
-fn group_in(id: &str, scope_record_index: u32, members: &[u32]) -> DesignConstructionOperandGroup {
-    let member_offsets: Vec<u64> = (0..u64::try_from(members.len()).unwrap())
-        .map(|ordinal| ordinal * 11)
-        .collect();
-    json::from_value(cadmpeg_core::json!({
-        "id": id,
-        "byte_offset": 0,
-        "class_tag": "261",
-        "record_index": 43,
-        "scope_record_index": scope_record_index,
-        "scope_reference_ordinal": 0,
-        "members": members,
-        "member_offsets": member_offsets,
-        "role": 68_719_476_736_u64,
-        "role_offset": 0,
-        "paired_byte_offset": 200,
-        "paired_class_tag": "266",
-        "frame": {
-            "member_count_offset": 0,
-            "opaque_index": 1,
-            "opaque_index_offset": 18,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22,
-            "trailing_flags": [],
-            "trailing_record_indices": [],
-            "trailing_record_offsets": [],
-            "variant": false
-        }
-    }))
-    .unwrap()
+    json::from_value(operand_group_wire(GROUP_ID, scope_record_index, members)).unwrap()
 }
 
 const TOP: &[i64] = &[2];
@@ -170,7 +138,8 @@ fn shell_recipe_reads_tags_before_later_face_deletion() {
             selector: 1,
             token: "7".into(),
             token_integer: 0,
-            design_references: vec![113],
+            discriminator: 0,
+            design_references: vec![113].into(),
             ordinal: 0,
         });
     let history = crate::test_support::history::history(
@@ -227,7 +196,7 @@ fn bounded_shell_input() -> (
     use crate::test_support::history::recipe_operand_reference;
 
     let mut input = AsmHistoricalTopology {
-        faces: vec![100, 101, 102, 103],
+        faces: vec![100, 101, 102, 103].into(),
         edges: (10..16).collect(),
         vertices: (1..5).collect(),
         edge_vertices: [
@@ -257,7 +226,7 @@ fn bounded_shell_input() -> (
         let loop_ = face + 100;
         let coedges: Vec<_> = (face * 10..face * 10 + 3).collect();
         input.loops.push(loop_);
-        input.coedges.extend(&coedges);
+        input.coedges.extend(coedges.iter().copied());
         input.face_loops.push(AsmHistoricalRelation {
             owner_ref: face,
             member_refs: vec![loop_],
@@ -289,9 +258,10 @@ fn bounded_shell_input() -> (
                 entity_kind: AsmHistoricalEntityKind::Face,
                 entity_ref: face,
                 selector: 1,
-                token,
+                token: token.into(),
                 token_integer: 0,
-                design_references: vec![10 + ordinal],
+                discriminator: 0,
+                design_references: vec![10 + ordinal].into(),
                 ordinal: 0,
             });
     }
@@ -536,8 +506,10 @@ fn a_partial_shell_recipe_does_not_claim_a_wall_dispute() {
         thickness_offset: 0,
         outward: false,
         outward_offset: 0,
-        wall_slots: None,
-        prefix_flag: None,
+        tangent_chain: false,
+        rounded_corners: None,
+        outside: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let group = group(42, &[110, 111]);
@@ -597,8 +569,10 @@ fn shell_wall_selection_binds_only_unresolved_groups() {
         thickness_offset: 0,
         outward: false,
         outward_offset: 0,
-        wall_slots: None,
-        prefix_flag: None,
+        tangent_chain: false,
+        rounded_corners: None,
+        outside: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let mut output = topology(true);

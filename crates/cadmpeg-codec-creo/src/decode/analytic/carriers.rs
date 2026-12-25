@@ -11,7 +11,11 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId, UnknownId};
+use cadmpeg_ir::math::period::nearest_turn;
+use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
 use crate::container::ContainerScan;
@@ -376,16 +380,6 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
     Ok(transferred)
 }
 
-fn rotate_about_axis(vector: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
-    let cosine = angle.cos();
-    let sine = angle.sin();
-    let cross = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(vector)));
-    let axial = dot(axis, vector);
-    std::array::from_fn(|index| {
-        vector[index] * cosine + cross[index] * sine + axis[index] * axial * (1.0 - cosine)
-    })
-}
-
 #[derive(Clone, Copy)]
 struct TopologyBoundCylinderFrame {
     origin: [f64; 3],
@@ -517,8 +511,8 @@ fn topology_bound_cylinder_frame(
             let radial_vector: [f64; 3] =
                 std::array::from_fn(|index| offset[index] - axial * axis[index]);
             let radial = normalize(radial_vector)?;
-            let reference = rotate_about_axis(radial, axis, -first[0]);
-            let reference = normalize(reference)?;
+            let turn = Turn::new(UnitVector3::normalized(Vector3::from(axis))?, -first[0]);
+            let reference = normalize(turn.vector(Vector3::from(radial)).into())?;
             let origin: [f64; 3] =
                 std::array::from_fn(|index| center0[index] + axis[index] * (axial - first[1]));
             let candidate = TopologyBoundCylinderFrame {
@@ -567,8 +561,7 @@ fn uv_agrees(first: [f64; 2], second: [f64; 2]) -> bool {
         .max(first[1].abs())
         .max(second[1].abs())
         .max(1.0);
-    let mut delta = first[0] - second[0];
-    delta -= (delta / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+    let delta = nearest_turn(first[0] - second[0], 0.0, std::f64::consts::TAU);
     delta.abs() <= 1.0e-5 * scale && (first[1] - second[1]).abs() <= 1.0e-5 * scale
 }
 
@@ -627,9 +620,7 @@ fn topology_bound_cylinder_reversed(
             };
             for mut point in points {
                 if let Some(previous) = polygon.last() {
-                    let mut delta = point[0] - previous[0];
-                    delta -= (delta / std::f64::consts::TAU).round() * std::f64::consts::TAU;
-                    point[0] = previous[0] + delta;
+                    point[0] = nearest_turn(point[0], previous[0], std::f64::consts::TAU);
                 }
                 polygon.push(point);
             }
@@ -767,18 +758,23 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
     }
     let mut curve_ids =
         ExactIdPositions::new(ir.geometry.curves.iter().map(|curve| curve.id.as_str()));
-    for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
-        let id =
-            crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, row.id)?;
+    let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
+    for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
+        let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
+        let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
         if curve_ids.contains(id.as_str()) {
             continue;
         }
         annotate(
             annotations,
             &id,
-            "VisibGeom",
+            section_name,
             cadmpeg_core::decode::u64_from_index(row.offset),
-            "unresolved_visible_curve_carrier",
+            if section_name == "NovisGeom" {
+                "unresolved_nonvisible_curve_carrier"
+            } else {
+                "unresolved_visible_curve_carrier"
+            },
             Exactness::Unknown,
         )?;
         ctx.charge_entities(1, "admit Creo model curves")?;
@@ -796,7 +792,7 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
                     geometry_role: None,
                     format: cadmpeg_ir::codec_id!("creo"),
                     object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{}",
+                        "{section_name}:{}",
                         row.id
                     ))?,
                     instance_path: Vec::new(),
@@ -1105,11 +1101,10 @@ fn projected_loop_polygon(
 
 pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: [f64; 2]) -> bool {
     use cadmpeg_ir::math::{
-        planar::{orientation, point_segment_distance},
+        planar::{point_segment_distance, ray_crosses},
         Point2,
     };
     use cadmpeg_ir::units::FinitePoint2;
-    use std::cmp::Ordering;
     if polygon.len() < 3 {
         return false;
     }
@@ -1136,16 +1131,7 @@ pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: 
         if on_edge {
             return false;
         }
-        if (first.v > point.v) != (second.v > point.v) {
-            let side = if second.v > first.v {
-                Ordering::Greater
-            } else {
-                Ordering::Less
-            };
-            if orientation(first, second, point) == Some(side) {
-                inside = !inside;
-            }
-        }
+        inside ^= ray_crosses(point, first, second);
     }
     inside
 }
@@ -1168,10 +1154,14 @@ pub(in crate::decode) fn polygon_strictly_contains_polygon(
     outer: &[[f64; 2]],
     inner: &[[f64; 2]],
 ) -> bool {
+    // The parity of one corner settles most pairs without a distance.
     inner
-        .iter()
-        .copied()
-        .all(|point| polygon_strictly_contains(outer, point))
+        .first()
+        .is_none_or(|corner| encloses(outer.iter().copied(), *corner))
+        && inner
+            .iter()
+            .copied()
+            .all(|point| polygon_strictly_contains(outer, point))
         && (0..inner.len()).all(|index| {
             let inner_edge = [inner[index], inner[(index + 1) % inner.len()]];
             (0..outer.len()).all(|outer_index| {
@@ -1206,6 +1196,18 @@ pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
         .is_some_and(|area| area.get().abs() > EPS_NEAR_ZERO)
 }
 
+/// The one of `count` loops that holds every other. A loop inside a hole bounds
+/// an island of the face.
+pub(in crate::decode) fn enclosing_loop(
+    count: usize,
+    contains: impl Fn(usize, usize) -> bool,
+) -> Option<usize> {
+    exactly_one(
+        (0..count)
+            .filter(|outer| (0..count).all(|inner| inner == *outer || contains(*outer, inner))),
+    )
+}
+
 fn ordered_contained_face_loops<'a>(
     mut loops: Vec<&'a crate::topology::Loop>,
     polygons: &[Vec<[f64; 2]>],
@@ -1218,22 +1220,9 @@ fn ordered_contained_face_loops<'a>(
             return None;
         }
     }
-    let mut outer = None;
-    for index in polygons
-        .iter()
-        .enumerate()
-        .filter(|(candidate, polygon)| {
-            polygons.iter().enumerate().all(|(index, inner)| {
-                index == *candidate || polygon_strictly_contains_polygon(polygon, inner)
-            })
-        })
-        .map(|(index, _)| index)
-    {
-        if outer.replace(index).is_some() {
-            return None;
-        }
-    }
-    let outer = outer?;
+    let outer = enclosing_loop(polygons.len(), |outer, inner| {
+        polygon_strictly_contains_polygon(&polygons[outer], &polygons[inner])
+    })?;
     let selected = loops.remove(outer);
     loops.insert(0, selected);
     Some(loops)
@@ -1461,19 +1450,14 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
 #[cfg(test)]
 mod namespace_tests {
     use super::native_face_orientations;
+    use crate::test_support::surface_row;
 
     #[test]
     fn periodic_twin_partner_follows_a_constant_u_seam() {
         let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
-            id: 2,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 1,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        });
+        scan.surfaces
+            .rows
+            .push(surface_row(2, crate::surface::SurfaceKind::Cylinder, 1, 0));
         scan.curves
             .topology_rows
             .push(crate::curve::CurveTopologyRow {

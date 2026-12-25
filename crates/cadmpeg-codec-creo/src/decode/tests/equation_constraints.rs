@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for section-equation constraint transfer.
 
-use crate::decode::section::relation::{LocusPair, SectionLocus, SectionRelationKind};
+use super::{disabling_relations, equation_definition, indexed_segment};
+use crate::decode::section::relation::{LocusPair, SectionRelationKind};
 use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch_transfer::constraints::{
     section_equation_axis_distance_constraints, section_equation_equal_distance_constraints,
@@ -13,7 +14,10 @@ use crate::decode::sketch_transfer::constraints::{
     section_equation_same_coordinate_constraints, section_equation_unsigned_distance_constraints,
 };
 use crate::feature::definitions::ScalarLane;
+use crate::test_support::segment_table;
+use crate::test_support::{blank_definition, variable_row};
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::{
     design::ids::ParameterId,
     scalar::{Angle, Length},
@@ -23,26 +27,11 @@ use std::collections::BTreeSet;
 #[test]
 fn equation_native_fallback_retains_untyped_row_slots_and_activity() {
     let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
         body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
                 \x01\x04\xf8\x03\xf6\x02\x03\xf6\xe2"
             .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        ..blank_definition(40, None)
     };
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
         .expect("valid test fixture");
@@ -73,43 +62,7 @@ fn equation_native_fallback_retains_untyped_row_slots_and_activity() {
     );
 
     let mut disabled = definition;
-    disabled.relations = Some(crate::feature::definitions::FeatureRelationTable {
-        rows_end: None,
-        declared_count: 1,
-        entity_ref: None,
-        rows: Vec::new(),
-        skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 901,
-                offset: 900,
-            },
-            rows: vec![crate::feature::definitions::FeatureSkamp {
-                id: 900,
-                kind: 0,
-                flags: 0,
-                status: 0,
-                items: Vec::new(),
-                offset: 900,
-            }],
-        }),
-        triples: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 903,
-                offset: 902,
-            },
-            rows: vec![crate::feature::definitions::FeatureRelationTriple {
-                relation_id: None,
-                equation_id: Some(1),
-                skamp_id: Some(900),
-                offset: 902,
-            }],
-        }),
-        offset: 899,
-    });
+    disabled.relations = Some(disabling_relations(1));
     let disabled_constraints =
         section_equation_native_constraints(&disabled, &sketch, &BTreeSet::new())
             .expect("section_equation_native_constraints admitted");
@@ -118,77 +71,35 @@ fn equation_native_fallback_retains_untyped_row_slots_and_activity() {
 
 #[test]
 fn equation_function_ten_transfers_axis_alignment_and_solves_missing_ordinate() {
-    let row =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-
-            offset: 0,
-        };
-    let point = |external_id, point_id| crate::feature::definitions::FeatureSegment {
-        kind: crate::feature::definitions::FeatureSegmentKind::Point(point_id),
-        directions: [None; 3],
-        center_id: None,
-        arc_orientation: None,
-        vertical_horizontal: None,
-        radius_ref: None,
-        radius2_ref: None,
-        external_id,
-        body: Vec::new(),
-        offset: usize::try_from(external_id).expect("fixture index fits usize"),
-    };
     let mut definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+        segments: Some(segment_table(vec![
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Point(1),
+                10,
+            ),
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Point(2),
+                11,
+            ),
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Point(3),
+                12,
+            ),
+        ])),
+        ..equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x0a\xf8\x07\x00\x01\x02\x03\x04\x05\x06\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 7,
-            entity_ref: None,
-            rows: vec![
-                row(1, 1, Some(0.0)),
-                row(1, 2, Some(5.0)),
-                row(1, 3, Some(1.0)),
-                row(7, 0, Some(0.0)),
-                row(2, 1, Some(2.0)),
-                row(2, 2, Some(2.0)),
-                row(7, 1, Some(0.0)),
+                \x01\x0a\xf8\x07\x00\x01\x02\x03\x04\x05\x06\xf6\xe2",
+            vec![
+                variable_row(1, 1, Some(0.0)),
+                variable_row(1, 2, Some(5.0)),
+                variable_row(1, 3, Some(1.0)),
+                variable_row(7, 0, Some(0.0)),
+                variable_row(2, 1, Some(2.0)),
+                variable_row(2, 2, Some(2.0)),
+                variable_row(7, 1, Some(0.0)),
             ],
-            offset: 0,
-        }),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 3,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![point(10, 1), point(11, 2), point(12, 3)])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        )
     };
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
         .expect("valid test fixture");
@@ -200,11 +111,11 @@ fn equation_function_ten_transfers_axis_alignment_and_solves_missing_ordinate() 
         constraints[0].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::Entity(
+                SketchLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:12",)
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Entity(
+                SketchLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
@@ -270,11 +181,11 @@ fn equation_function_ten_transfers_axis_alignment_and_solves_missing_ordinate() 
         constraints[0].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::Entity(
+                SketchLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:12",)
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Entity(
+                SketchLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
@@ -296,39 +207,7 @@ fn equation_function_ten_transfers_axis_alignment_and_solves_missing_ordinate() 
 
 #[test]
 fn equation_function_two_emits_radius_dimension_constraint_with_incomplete_segment_table() {
-    let variable = |variable_type, key, value| crate::feature::definitions::FeatureVariableRow {
-        variable_type: crate::feature::definitions::VariableType::from(variable_type),
-        key,
-        value,
-        value_body: Vec::new(),
-        guess: value,
-        guess_body: Vec::new(),
-        known: Some(0),
-        homogeneity: Some(1),
-        uvar_id: None,
-        offset: 0,
-    };
     let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
-                \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x02\xf8\x02\x00\x01\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 2,
-            entity_ref: None,
-            rows: vec![
-                variable(3, 42, ScalarLane::Undefined),
-                variable(0, 0, ScalarLane::Value(5.0)),
-            ],
-            offset: 0,
-        }),
         segments: Some(crate::feature::definitions::FeatureSegmentTable {
             declared_count: 2,
             has_elided_prototype: false,
@@ -344,10 +223,6 @@ fn equation_function_two_emits_radius_dimension_constraint_with_incomplete_segme
             .collect(),
             offset: 0,
         }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
         dimensions: Some(crate::feature::definitions::FeatureDimensionTable {
             declared_count: 1,
             entity_ref: None,
@@ -364,9 +239,12 @@ fn equation_function_two_emits_radius_dimension_constraint_with_incomplete_segme
             }],
             offset: 0,
         }),
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        ..equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+                \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
+                \x01\x02\xf8\x02\x00\x01\xf6\xe2",
+            vec![variable_row(3, 42, None), variable_row(0, 0, Some(5.0))],
+        )
     };
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
         .expect("valid test fixture");
@@ -390,43 +268,7 @@ fn equation_function_two_emits_radius_dimension_constraint_with_incomplete_segme
     );
 
     let mut disabled = definition;
-    disabled.relations = Some(crate::feature::definitions::FeatureRelationTable {
-        rows_end: None,
-        declared_count: 1,
-        entity_ref: None,
-        rows: Vec::new(),
-        skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 901,
-                offset: 900,
-            },
-            rows: vec![crate::feature::definitions::FeatureSkamp {
-                id: 900,
-                kind: 0,
-                flags: 0,
-                status: 0,
-                items: Vec::new(),
-                offset: 900,
-            }],
-        }),
-        triples: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 903,
-                offset: 902,
-            },
-            rows: vec![crate::feature::definitions::FeatureRelationTriple {
-                relation_id: None,
-                equation_id: Some(1),
-                skamp_id: Some(900),
-                offset: 902,
-            }],
-        }),
-        offset: 899,
-    });
+    disabled.relations = Some(disabling_relations(1));
     let disabled_constraints = section_equation_radius_dimension_constraints(&disabled, &sketch)
         .expect("section_equation_radius_dimension_constraints admitted");
     assert_eq!(disabled_constraints.len(), 1);
@@ -435,76 +277,30 @@ fn equation_function_two_emits_radius_dimension_constraint_with_incomplete_segme
 
 #[test]
 fn equation_function_zero_emits_polar_distance_constraint() {
-    let variable =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-
-            offset: 0,
-        };
-    let line = |external_id, point_ids| crate::feature::definitions::FeatureSegment {
-        kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
-        directions: [None; 3],
-        center_id: None,
-        arc_orientation: None,
-        vertical_horizontal: None,
-        radius_ref: None,
-        radius2_ref: None,
-        external_id,
-        body: Vec::new(),
-        offset: usize::try_from(external_id).expect("fixture index fits usize"),
-    };
     let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+        segments: Some(segment_table(vec![
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([1, 3]),
+                10,
+            ),
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([2, 4]),
+                11,
+            ),
+        ])),
+        ..equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x00\xf8\x06\x00\x01\x02\x03\x04\x05\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 6,
-            entity_ref: None,
-            rows: vec![
-                variable(1, 1, Some(0.0)),
-                variable(2, 1, Some(0.0)),
-                variable(1, 2, Some(0.0)),
-                variable(2, 2, Some(2.0)),
-                variable(3, 9, Some(2.0)),
-                variable(6, 10, Some(std::f64::consts::FRAC_PI_2)),
+                \x01\x00\xf8\x06\x00\x01\x02\x03\x04\x05\xf6\xe2",
+            vec![
+                variable_row(1, 1, Some(0.0)),
+                variable_row(2, 1, Some(0.0)),
+                variable_row(1, 2, Some(0.0)),
+                variable_row(2, 2, Some(2.0)),
+                variable_row(3, 9, Some(2.0)),
+                variable_row(6, 10, Some(std::f64::consts::FRAC_PI_2)),
             ],
-            offset: 0,
-        }),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![line(10, [1, 3]), line(11, [2, 4])])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        )
     };
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
         .expect("valid test fixture");
@@ -518,11 +314,11 @@ fn equation_function_zero_emits_polar_distance_constraint() {
     assert_eq!(
         constraints[0].0.kind,
         SectionRelationKind::PolarDistance {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Start(
+            second: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
                     .expect("valid test fixture")
             ),
@@ -545,8 +341,8 @@ fn equation_function_zero_emits_polar_distance_constraint() {
     variables.rows[5].value = crate::feature::definitions::ScalarLane::Undefined;
     variables
         .rows
-        .push(variable(6, 11, Some(std::f64::consts::FRAC_PI_2)));
-    variables.rows.push(variable(5, 0, Some(0.0)));
+        .push(variable_row(6, 11, Some(std::f64::consts::FRAC_PI_2)));
+    variables.rows.push(variable_row(5, 0, Some(0.0)));
     let propagated_constraints = crate::decode::with_service_context(|ctx| {
         section_equation_polar_distance_constraints(ctx, &propagated_polar, &sketch)
     })
@@ -555,11 +351,11 @@ fn equation_function_zero_emits_polar_distance_constraint() {
     assert_eq!(
         propagated_constraints[0].0.kind,
         SectionRelationKind::PolarDistance {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Start(
+            second: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
                     .expect("valid test fixture")
             ),
@@ -586,43 +382,7 @@ fn equation_function_zero_emits_polar_distance_constraint() {
     .is_empty());
 
     let mut disabled = definition;
-    disabled.relations = Some(crate::feature::definitions::FeatureRelationTable {
-        rows_end: None,
-        declared_count: 1,
-        entity_ref: None,
-        rows: Vec::new(),
-        skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 901,
-                offset: 900,
-            },
-            rows: vec![crate::feature::definitions::FeatureSkamp {
-                id: 900,
-                kind: 0,
-                flags: 0,
-                status: 0,
-                items: Vec::new(),
-                offset: 900,
-            }],
-        }),
-        triples: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 903,
-                offset: 902,
-            },
-            rows: vec![crate::feature::definitions::FeatureRelationTriple {
-                relation_id: None,
-                equation_id: Some(1),
-                skamp_id: Some(900),
-                offset: 902,
-            }],
-        }),
-        offset: 899,
-    });
+    disabled.relations = Some(disabling_relations(1));
     let disabled_constraints = crate::decode::with_service_context(|ctx| {
         section_equation_polar_distance_constraints(ctx, &disabled, &sketch)
     })
@@ -633,75 +393,29 @@ fn equation_function_zero_emits_polar_distance_constraint() {
 
 #[test]
 fn equation_function_six_emits_fixed_distance_constraint() {
-    let variable =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-
-            offset: 0,
-        };
-    let line = |external_id, point_ids| crate::feature::definitions::FeatureSegment {
-        kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
-        directions: [None; 3],
-        center_id: None,
-        arc_orientation: None,
-        vertical_horizontal: None,
-        radius_ref: None,
-        radius2_ref: None,
-        external_id,
-        body: Vec::new(),
-        offset: usize::try_from(external_id).expect("fixture index fits usize"),
-    };
     let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+        segments: Some(segment_table(vec![
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([10, 12]),
+                10,
+            ),
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([11, 13]),
+                11,
+            ),
+        ])),
+        ..equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x06\xf8\x05\x00\x01\x02\x03\x04\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 5,
-            entity_ref: None,
-            rows: vec![
-                variable(1, 10, Some(0.0)),
-                variable(2, 10, Some(0.0)),
-                variable(1, 11, Some(3.0)),
-                variable(2, 11, Some(4.0)),
-                variable(3, 20, Some(5.0)),
+                \x01\x06\xf8\x05\x00\x01\x02\x03\x04\xf6\xe2",
+            vec![
+                variable_row(1, 10, Some(0.0)),
+                variable_row(2, 10, Some(0.0)),
+                variable_row(1, 11, Some(3.0)),
+                variable_row(2, 11, Some(4.0)),
+                variable_row(3, 20, Some(5.0)),
             ],
-            offset: 0,
-        }),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![line(10, [10, 12]), line(11, [11, 13])])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        )
     };
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
         .expect("valid test fixture");
@@ -715,11 +429,11 @@ fn equation_function_six_emits_fixed_distance_constraint() {
     assert_eq!(
         constraints[0].0.kind,
         SectionRelationKind::DistanceLociValue {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10")
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Start(
+            second: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:11")
                     .expect("valid test fixture")
             ),
@@ -741,7 +455,7 @@ fn equation_function_six_emits_fixed_distance_constraint() {
         row.guess = crate::feature::definitions::ScalarLane::Undefined;
     }
     variables.rows[4].value = crate::feature::definitions::ScalarLane::Undefined;
-    variables.rows.push(variable(3, 21, Some(5.0)));
+    variables.rows.push(variable_row(3, 21, Some(5.0)));
     let propagated_constraints = crate::decode::with_service_context(|ctx| {
         section_equation_function_six_distance_constraints(ctx, &propagated_distance, &sketch)
     })
@@ -765,43 +479,7 @@ fn equation_function_six_emits_fixed_distance_constraint() {
     .is_empty());
 
     let mut disabled = definition;
-    disabled.relations = Some(crate::feature::definitions::FeatureRelationTable {
-        rows_end: None,
-        declared_count: 1,
-        entity_ref: None,
-        rows: Vec::new(),
-        skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 901,
-                offset: 900,
-            },
-            rows: vec![crate::feature::definitions::FeatureSkamp {
-                id: 900,
-                kind: 0,
-                flags: 0,
-                status: 0,
-                items: Vec::new(),
-                offset: 900,
-            }],
-        }),
-        triples: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 903,
-                offset: 902,
-            },
-            rows: vec![crate::feature::definitions::FeatureRelationTriple {
-                relation_id: None,
-                equation_id: Some(1),
-                skamp_id: Some(900),
-                offset: 902,
-            }],
-        }),
-        offset: 899,
-    });
+    disabled.relations = Some(disabling_relations(1));
     let disabled_constraints = crate::decode::with_service_context(|ctx| {
         section_equation_function_six_distance_constraints(ctx, &disabled, &sketch)
     })
@@ -812,75 +490,29 @@ fn equation_function_six_emits_fixed_distance_constraint() {
 
 #[test]
 fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
-    let variable =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-
-            offset: 0,
-        };
-    let line = |external_id, point_ids| crate::feature::definitions::FeatureSegment {
-        kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
-        directions: [None; 3],
-        center_id: None,
-        arc_orientation: None,
-        vertical_horizontal: None,
-        radius_ref: None,
-        radius2_ref: None,
-        external_id,
-        body: Vec::new(),
-        offset: usize::try_from(external_id).expect("fixture index fits usize"),
-    };
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
         .expect("valid test fixture");
     let function_forty_two = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+        segments: Some(segment_table(vec![
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([10, 12]),
+                30,
+            ),
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([11, 13]),
+                31,
+            ),
+        ])),
+        ..equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x2a\xf8\x03\x00\x01\x02\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 3,
-            entity_ref: None,
-            rows: vec![
-                variable(1, 10, Some(0.0)),
-                variable(1, 11, Some(4.0)),
-                variable(6, 20, Some(2.0)),
+                \x01\x2a\xf8\x03\x00\x01\x02\xf6\xe2",
+            vec![
+                variable_row(1, 10, Some(0.0)),
+                variable_row(1, 11, Some(4.0)),
+                variable_row(6, 20, Some(2.0)),
             ],
-            offset: 0,
-        }),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![line(30, [10, 12]), line(31, [11, 13])])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        )
     };
     let midpoint_constraints = crate::decode::with_service_context(|ctx| {
         section_equation_function_forty_two_midpoint_coordinate_constraints(
@@ -896,11 +528,11 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     assert_eq!(
         midpoint_constraints[0].0.kind,
         SectionRelationKind::MidpointCoordinate {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Start(
+            second: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:31")
                     .expect("valid test fixture")
             ),
@@ -918,8 +550,8 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     let variables = propagated_midpoint.variables.as_mut().expect("variables");
     variables.declared_count = 5;
     variables.rows[2].value = crate::feature::definitions::ScalarLane::Undefined;
-    variables.rows.push(variable(6, 21, Some(2.0)));
-    variables.rows.push(variable(5, 0, Some(0.0)));
+    variables.rows.push(variable_row(6, 21, Some(2.0)));
+    variables.rows.push(variable_row(5, 0, Some(0.0)));
     let propagated_constraints = crate::decode::with_service_context(|ctx| {
         section_equation_function_forty_two_midpoint_coordinate_constraints(
             ctx,
@@ -932,11 +564,11 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     assert_eq!(
         propagated_constraints[0].0.kind,
         SectionRelationKind::MidpointCoordinate {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Start(
+            second: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:31")
                     .expect("valid test fixture")
             ),
@@ -978,46 +610,21 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     .is_empty());
 
     let function_thirty_one = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+        segments: Some(segment_table(vec![indexed_segment(
+            crate::feature::definitions::FeatureSegmentKind::Line([10, 12]),
+            30,
+        )])),
+        ..equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x1f\xf8\x04\x00\x01\x02\x03\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 4,
-            entity_ref: None,
-            rows: vec![
-                variable(1, 10, Some(2.0)),
-                variable(2, 10, Some(1.0)),
-                variable(6, 20, Some(2.0)),
-                variable(6, 21, Some(1.0)),
+                \x01\x1f\xf8\x04\x00\x01\x02\x03\xf6\xe2",
+            vec![
+                variable_row(1, 10, Some(2.0)),
+                variable_row(2, 10, Some(1.0)),
+                variable_row(6, 20, Some(2.0)),
+                variable_row(6, 21, Some(1.0)),
             ],
-            offset: 0,
-        }),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![line(30, [10, 12])])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        )
     };
     let point_constraints = crate::decode::with_service_context(|ctx| {
         section_equation_function_thirty_one_point_coordinate_constraints(
@@ -1033,7 +640,7 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     assert_eq!(
         point_constraints[0].0.kind,
         SectionRelationKind::PointCoordinateValues {
-            point: SectionLocus::Start(
+            point: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
                     .expect("valid test fixture")
             ),
@@ -1053,8 +660,8 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     let variables = propagated_point.variables.as_mut().expect("variables");
     variables.declared_count = 6;
     variables.rows[2].value = crate::feature::definitions::ScalarLane::Undefined;
-    variables.rows.push(variable(6, 22, Some(2.0)));
-    variables.rows.push(variable(5, 0, Some(0.0)));
+    variables.rows.push(variable_row(6, 22, Some(2.0)));
+    variables.rows.push(variable_row(5, 0, Some(0.0)));
     let propagated_constraints = crate::decode::with_service_context(|ctx| {
         section_equation_function_thirty_one_point_coordinate_constraints(
             ctx,
@@ -1067,7 +674,7 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     assert_eq!(
         propagated_constraints[0].0.kind,
         SectionRelationKind::PointCoordinateValues {
-            point: SectionLocus::Start(
+            point: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
                     .expect("valid test fixture")
             ),
@@ -1113,48 +720,23 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
 
 #[test]
 fn equation_function_thirty_three_emits_equal_distance_pairs() {
-    let row = |variable_type, key| crate::feature::definitions::FeatureVariableRow {
-        variable_type: crate::feature::definitions::VariableType::from(variable_type),
-        key,
-        value: ScalarLane::Value(0.0),
-        value_body: Vec::new(),
-        guess: ScalarLane::Value(0.0),
-        guess_body: Vec::new(),
-
-        known: Some(0),
-        homogeneity: Some(1),
-        uvar_id: None,
-
-        offset: 0,
-    };
-    let line = |external_id, point_ids| crate::feature::definitions::FeatureSegment {
-        kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
-        directions: [None; 3],
-        center_id: None,
-        arc_orientation: None,
-        vertical_horizontal: None,
-        radius_ref: None,
-        radius2_ref: None,
-        external_id,
-        body: Vec::new(),
-        offset: usize::try_from(external_id).expect("fixture index fits usize"),
-    };
+    let row = |variable_type, key| variable_row(variable_type, key, Some(0.0));
     let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+        segments: Some(segment_table(vec![
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
+                10,
+            ),
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([3, 4]),
+                11,
+            ),
+        ])),
+        ..equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x21\xf8\x09\x00\x01\x02\x03\x04\x05\x06\x07\x08\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 9,
-            entity_ref: None,
-            rows: vec![
+                \x01\x21\xf8\x09\x00\x01\x02\x03\x04\x05\x06\x07\x08\xf6\xe2",
+            vec![
                 row(1, 1),
                 row(2, 1),
                 row(1, 2),
@@ -1165,26 +747,7 @@ fn equation_function_thirty_three_emits_equal_distance_pairs() {
                 row(2, 4),
                 row(7, 0),
             ],
-            offset: 0,
-        }),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![line(10, [1, 2]), line(11, [3, 4])])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        )
     };
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
         .expect("valid test fixture");
@@ -1200,21 +763,21 @@ fn equation_function_thirty_three_emits_equal_distance_pairs() {
         constraints[0].0.kind,
         SectionRelationKind::EqualDistance {
             first: LocusPair {
-                first: SectionLocus::Start(
+                first: SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                second: SectionLocus::End(
+                second: SketchLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
             },
             second: LocusPair {
-                first: SectionLocus::Start(
+                first: SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
                         .expect("valid test fixture")
                 ),
-                second: SectionLocus::End(
+                second: SketchLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
                         .expect("valid test fixture")
                 ),
@@ -1223,43 +786,7 @@ fn equation_function_thirty_three_emits_equal_distance_pairs() {
     );
 
     let mut disabled = definition;
-    disabled.relations = Some(crate::feature::definitions::FeatureRelationTable {
-        rows_end: None,
-        declared_count: 1,
-        entity_ref: None,
-        rows: Vec::new(),
-        skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 901,
-                offset: 900,
-            },
-            rows: vec![crate::feature::definitions::FeatureSkamp {
-                id: 900,
-                kind: 0,
-                flags: 0,
-                status: 0,
-                items: Vec::new(),
-                offset: 900,
-            }],
-        }),
-        triples: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 903,
-                offset: 902,
-            },
-            rows: vec![crate::feature::definitions::FeatureRelationTriple {
-                relation_id: None,
-                equation_id: Some(1),
-                skamp_id: Some(900),
-                offset: 902,
-            }],
-        }),
-        offset: 899,
-    });
+    disabled.relations = Some(disabling_relations(1));
     let disabled_constraints = section_equation_equal_distance_constraints(&disabled, &sketch)
         .expect("section_equation_equal_distance_constraints admitted");
     assert_eq!(disabled_constraints.len(), 1);
@@ -1268,88 +795,33 @@ fn equation_function_thirty_three_emits_equal_distance_pairs() {
 
 #[test]
 fn equation_function_thirty_five_emits_point_on_line() {
-    let row =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-
-            offset: 0,
-        };
-    let segment = |kind, external_id| crate::feature::definitions::FeatureSegment {
-        kind,
-        directions: [None; 3],
-        center_id: None,
-        arc_orientation: None,
-        vertical_horizontal: None,
-        radius_ref: None,
-        radius2_ref: None,
-        external_id,
-        body: Vec::new(),
-        offset: usize::try_from(external_id).expect("fixture index fits usize"),
-    };
     let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+        segments: Some(segment_table(vec![
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
+                10,
+            ),
+            indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Point(3),
+                12,
+            ),
+        ])),
+        ..equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x23\xf8\x09\x00\x01\x02\x03\x04\x05\x06\x07\x08\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 9,
-            entity_ref: None,
-            rows: vec![
-                row(1, 3, None),
-                row(2, 3, None),
-                row(1, 1, Some(0.0)),
-                row(2, 1, Some(0.0)),
-                row(1, 2, Some(10.0)),
-                row(2, 2, Some(0.0)),
-                row(4, 0, Some(0.0)),
-                row(5, 0, Some(0.0)),
-                row(5, 1, Some(0.0)),
+                \x01\x23\xf8\x09\x00\x01\x02\x03\x04\x05\x06\x07\x08\xf6\xe2",
+            vec![
+                variable_row(1, 3, None),
+                variable_row(2, 3, None),
+                variable_row(1, 1, Some(0.0)),
+                variable_row(2, 1, Some(0.0)),
+                variable_row(1, 2, Some(10.0)),
+                variable_row(2, 2, Some(0.0)),
+                variable_row(4, 0, Some(0.0)),
+                variable_row(5, 0, Some(0.0)),
+                variable_row(5, 1, Some(0.0)),
             ],
-            offset: 0,
-        }),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![
-                segment(
-                    crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-                    10,
-                ),
-                segment(
-                    crate::feature::definitions::FeatureSegmentKind::Point(3),
-                    12,
-                ),
-            ])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
-            offset: 0,
-        }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        )
     };
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
         .expect("valid test fixture");
@@ -1364,7 +836,7 @@ fn equation_function_thirty_five_emits_point_on_line() {
     assert_eq!(
         constraints[0].0.kind,
         SectionRelationKind::PointOnObject {
-            point: SectionLocus::Entity(
+            point: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:12",)
                     .expect("valid test fixture")
             ),
@@ -1402,43 +874,7 @@ fn equation_function_thirty_five_emits_point_on_line() {
     assert_eq!(reference_line_constraints[0].0.kind, constraints[0].0.kind);
 
     let mut disabled = definition;
-    disabled.relations = Some(crate::feature::definitions::FeatureRelationTable {
-        rows_end: None,
-        declared_count: 1,
-        entity_ref: None,
-        rows: Vec::new(),
-        skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 901,
-                offset: 900,
-            },
-            rows: vec![crate::feature::definitions::FeatureSkamp {
-                id: 900,
-                kind: 0,
-                flags: 0,
-                status: 0,
-                items: Vec::new(),
-                offset: 900,
-            }],
-        }),
-        triples: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 903,
-                offset: 902,
-            },
-            rows: vec![crate::feature::definitions::FeatureRelationTriple {
-                relation_id: None,
-                equation_id: Some(1),
-                skamp_id: Some(900),
-                offset: 902,
-            }],
-        }),
-        offset: 899,
-    });
+    disabled.relations = Some(disabling_relations(1));
     let disabled_constraints = section_equation_point_on_line_constraints(&disabled, &sketch)
         .expect("section_equation_point_on_line_constraints admitted");
     assert_eq!(disabled_constraints.len(), 1);
@@ -1447,21 +883,6 @@ fn equation_function_thirty_five_emits_point_on_line() {
 
 #[test]
 fn equation_function_three_emits_parameterized_coordinate_distance() {
-    let variable =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-
-            offset: 0,
-        };
     let dimension = crate::feature::definitions::FeatureDimension {
         dimension_type: 1,
         value: crate::feature::definitions::DimensionValue::Resolved(10.0),
@@ -1474,61 +895,26 @@ fn equation_function_three_emits_parameterized_coordinate_distance() {
         offset: 0,
     };
     let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
-                \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x03\xf8\x03\x00\x01\x02\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 3,
-            entity_ref: None,
-            rows: vec![
-                variable(1, 1, Some(0.0)),
-                variable(1, 2, Some(10.0)),
-                variable(0, 0, Some(10.0)),
-            ],
-            offset: 0,
-        }),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![crate::feature::definitions::FeatureSegment {
-                kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-                directions: [None; 3],
-                center_id: None,
-                arc_orientation: None,
-                vertical_horizontal: None,
-                radius_ref: None,
-                radius2_ref: None,
-                external_id: 10,
-                body: Vec::new(),
-                offset: 10,
-            }])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
-            offset: 0,
-        }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
+        segments: Some(segment_table(vec![indexed_segment(
+            crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
+            10,
+        )])),
         dimensions: Some(crate::feature::definitions::FeatureDimensionTable {
             declared_count: 1,
             entity_ref: None,
             rows: vec![dimension],
             offset: 0,
         }),
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        ..equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+                \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
+                \x01\x03\xf8\x03\x00\x01\x02\xf6\xe2",
+            vec![
+                variable_row(1, 1, Some(0.0)),
+                variable_row(1, 2, Some(10.0)),
+                variable_row(0, 0, Some(10.0)),
+            ],
+        )
     };
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
         .expect("valid test fixture");
@@ -1543,11 +929,11 @@ fn equation_function_three_emits_parameterized_coordinate_distance() {
     assert_eq!(
         constraints[0].0.kind,
         SectionRelationKind::HorizontalDistance {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::End(
+            second: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                     .expect("valid test fixture")
             ),
@@ -1569,43 +955,7 @@ fn equation_function_three_emits_parameterized_coordinate_distance() {
     ));
 
     let mut disabled = definition;
-    disabled.relations = Some(crate::feature::definitions::FeatureRelationTable {
-        rows_end: None,
-        declared_count: 1,
-        entity_ref: None,
-        rows: Vec::new(),
-        skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 901,
-                offset: 900,
-            },
-            rows: vec![crate::feature::definitions::FeatureSkamp {
-                id: 900,
-                kind: 0,
-                flags: 0,
-                status: 0,
-                items: Vec::new(),
-                offset: 900,
-            }],
-        }),
-        triples: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 903,
-                offset: 902,
-            },
-            rows: vec![crate::feature::definitions::FeatureRelationTriple {
-                relation_id: None,
-                equation_id: Some(1),
-                skamp_id: Some(900),
-                offset: 902,
-            }],
-        }),
-        offset: 899,
-    });
+    disabled.relations = Some(disabling_relations(1));
     let disabled_constraints = section_equation_unsigned_distance_constraints(&disabled, &sketch)
         .expect("section_equation_unsigned_distance_constraints admitted");
     assert_eq!(disabled_constraints.len(), 1);
@@ -1614,74 +964,12 @@ fn equation_function_three_emits_parameterized_coordinate_distance() {
 
 #[test]
 fn equation_function_forty_three_emits_parameterized_axis_distance() {
-    let variable =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-
-            offset: 0,
-        };
     let definition =
         |second: [f64; 2], dimension_value| crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(40),
-                owner_feature_id: None,
-            },
-            body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
-                \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x2b\xf8\x08\x00\x01\x02\x03\x04\x05\x06\x07\xf6\xe2"
-                .to_vec(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: Some(crate::feature::definitions::FeatureVariableTable {
-                rows_end: 0,
-                declared_count: 8,
-                entity_ref: None,
-                rows: vec![
-                    variable(1, 1, Some(0.0)),
-                    variable(2, 1, Some(0.0)),
-                    variable(1, 2, Some(second[0])),
-                    variable(2, 2, Some(second[1])),
-                    variable(4, 0, Some(0.0)),
-                    variable(5, 0, Some(0.0)),
-                    variable(0, 0, Some(10.0)),
-                    variable(5, 1, Some(0.0)),
-                ],
-                offset: 0,
-            }),
-            segments: Some(crate::feature::definitions::FeatureSegmentTable {
-                declared_count: 1,
-                has_elided_prototype: false,
-                entity_ref: None,
-                rows: (vec![crate::feature::definitions::FeatureSegment {
-                    kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-                    directions: [None; 3],
-                    center_id: None,
-                    arc_orientation: None,
-                    vertical_horizontal: None,
-                    radius_ref: None,
-                    radius2_ref: None,
-                    external_id: 10,
-                    body: Vec::new(),
-                    offset: 10,
-                }])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-                offset: 0,
-            }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
+            segments: Some(segment_table(vec![indexed_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
+                10,
+            )])),
             dimensions: Some(crate::feature::definitions::FeatureDimensionTable {
                 declared_count: 1,
                 entity_ref: None,
@@ -1698,9 +986,21 @@ fn equation_function_forty_three_emits_parameterized_axis_distance() {
                 }],
                 offset: 0,
             }),
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..equation_definition(
+                b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+                \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
+                \x01\x2b\xf8\x08\x00\x01\x02\x03\x04\x05\x06\x07\xf6\xe2",
+                vec![
+                    variable_row(1, 1, Some(0.0)),
+                    variable_row(2, 1, Some(0.0)),
+                    variable_row(1, 2, Some(second[0])),
+                    variable_row(2, 2, Some(second[1])),
+                    variable_row(4, 0, Some(0.0)),
+                    variable_row(5, 0, Some(0.0)),
+                    variable_row(0, 0, Some(10.0)),
+                    variable_row(5, 1, Some(0.0)),
+                ],
+            )
         };
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
         .expect("valid test fixture");
@@ -1713,11 +1013,11 @@ fn equation_function_forty_three_emits_parameterized_axis_distance() {
     assert_eq!(
         horizontal[0].0.kind,
         SectionRelationKind::HorizontalDistance {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10")
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::End(
+            second: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#40:10")
                     .expect("valid test fixture")
             ),
@@ -1759,43 +1059,7 @@ fn equation_function_forty_three_emits_parameterized_axis_distance() {
     );
 
     let mut disabled = definition([10.0, 0.0], 10.0);
-    disabled.relations = Some(crate::feature::definitions::FeatureRelationTable {
-        rows_end: None,
-        declared_count: 1,
-        entity_ref: None,
-        rows: Vec::new(),
-        skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 901,
-                offset: 900,
-            },
-            rows: vec![crate::feature::definitions::FeatureSkamp {
-                id: 900,
-                kind: 0,
-                flags: 0,
-                status: 0,
-                items: Vec::new(),
-                offset: 900,
-            }],
-        }),
-        triples: Some(crate::feature::definitions::SolverSubtable::Declared {
-            rows_end: None,
-            header: crate::feature::definitions::FeatureSolverTableHeader {
-                declared_count: 1,
-                entity_ref: 903,
-                offset: 902,
-            },
-            rows: vec![crate::feature::definitions::FeatureRelationTriple {
-                relation_id: None,
-                equation_id: Some(1),
-                skamp_id: Some(900),
-                offset: 902,
-            }],
-        }),
-        offset: 899,
-    });
+    disabled.relations = Some(disabling_relations(1));
     let disabled_constraints = crate::decode::with_service_context(|ctx| {
         section_equation_axis_distance_constraints(ctx, &disabled, &sketch)
     })

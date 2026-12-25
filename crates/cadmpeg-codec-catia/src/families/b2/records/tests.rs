@@ -46,10 +46,6 @@ use crate::test_support::test_b2::{
 };
 use crate::test_support::test_b5::{finite, finite_vector, increasing};
 
-fn parsed_b2_nurbs_curves(data: &[u8]) -> Vec<crate::families::b2::records::B2NurbsCurve> {
-    crate::families::b2::records::b2_nurbs_curves(data)
-}
-
 #[test]
 fn b_family_pcurve_parser_reads_six_channel_uv_jet() {
     let pcurves = crate::families::b2::records::b2_pcurves(&b2_pcurve_stream());
@@ -1257,7 +1253,10 @@ fn b2_centres_and_the_cone_half_angle_are_admitted_when_the_record_is_read() {
     }
     match crate::families::b2::records::b2_cone_geometry(&cone) {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(surface)) => {
-            assert_eq!(surface.half_angle(), cone.half_angle);
+            assert_eq!(
+                surface.half_angle().get(),
+                std::f64::consts::FRAC_PI_2 - cone.radial_angle.get()
+            );
         }
         other => panic!("expected a cone, got {other:?}"),
     }
@@ -1332,6 +1331,29 @@ fn b2_sphere_parser_rejects_invalid_scaled_frames_and_bounds() {
 }
 
 #[test]
+fn b2_sphere_parser_accepts_radius_scaled_chart_origin_roundoff() {
+    let radius = 30.0_f64;
+    let az = [std::f64::consts::PI - 0.1, std::f64::consts::PI + 0.1];
+    let expected = radius * ((az[0] + az[1]) * 0.5 - std::f64::consts::PI);
+    let mut stream = b2_sphere_stream();
+    for (index, value) in [radius, 0.0, 0.0, 0.0, radius, 0.0, 0.0, 0.0, radius]
+        .into_iter()
+        .enumerate()
+    {
+        stream[5 + (3 + index) * 8..5 + (4 + index) * 8].copy_from_slice(&value.to_le_bytes());
+    }
+    stream[5 + 12 * 8..5 + 13 * 8].copy_from_slice(&radius.to_le_bytes());
+    stream[5 + 13 * 8..5 + 14 * 8].copy_from_slice(&az[0].to_le_bytes());
+    stream[5 + 14 * 8..5 + 15 * 8].copy_from_slice(&az[1].to_le_bytes());
+    stream[5 + 17 * 8..5 + 18 * 8].copy_from_slice(&radius.to_le_bytes());
+    stream[5 + 18 * 8..5 + 19 * 8].copy_from_slice(&(expected + 1.0e-14).to_le_bytes());
+    assert_eq!(crate::families::b2::records::b2_spheres(&stream).len(), 1);
+
+    stream[5 + 18 * 8..5 + 19 * 8].copy_from_slice(&(expected + 1.0e-12).to_le_bytes());
+    assert!(crate::families::b2::records::b2_spheres(&stream).is_empty());
+}
+
+#[test]
 fn b2_offset_support_parser_reads_carrier_distance_and_domain() {
     let offsets = crate::families::b2::records::b2_offset_supports(&b2_offset_support_stream());
     assert_eq!(offsets.len(), 1);
@@ -1344,36 +1366,6 @@ fn b2_offset_support_parser_reads_carrier_distance_and_domain() {
         ],
         [[0.0, 4.0], [-1.0, 3.0]]
     );
-}
-
-fn b2_nurbs_curve_stream(weights: [f64; 4]) -> Vec<u8> {
-    let knot_end = 41.693_759_535_8_f64;
-    let mut payload = vec![0x0d, 0x09, 0x0c];
-    payload.extend_from_slice(&0.0f64.to_le_bytes());
-    payload.extend_from_slice(&knot_end.to_le_bytes());
-    payload.push(0x05);
-    for point in [
-        [11.0, 23.0, 37.0],
-        [15.0, 31.0, 41.0],
-        [24.0, 17.0, 43.0],
-        [31.0, 29.0, 37.0],
-    ] {
-        for coordinate in point {
-            payload.extend_from_slice(&f64::to_le_bytes(coordinate));
-        }
-    }
-    for weight in weights {
-        payload.extend_from_slice(&weight.to_le_bytes());
-    }
-    payload.extend_from_slice(&[0x05, 0x05]);
-    for value in [0.0, knot_end, 1.0, 0.0] {
-        payload.extend_from_slice(&f64::to_le_bytes(value));
-    }
-    payload.extend_from_slice(&[0x00, 0x07]);
-    assert_eq!(payload.len(), 184);
-    let mut record = vec![0xb2, 0x03, 0x16, 184, 0x19];
-    record.extend(payload);
-    record
 }
 
 fn b2_spatial_circle_stream() -> Vec<u8> {

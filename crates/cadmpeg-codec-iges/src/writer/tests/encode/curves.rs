@@ -1,43 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::super::write_at;
+use crate::test_support::decode;
 use crate::test_support::test_curves_and_surfaces::conic_arc_file;
-use crate::IgesCodec;
 use crate::IgesVersion;
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::EncodeInput;
-use cadmpeg_ir::codec::write::Encoder;
-use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::Codec;
-use std::io::Cursor;
 
 #[test]
 fn encode_emits_the_typed_ellipse_form_for_v5_0() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(conic_arc_file(0, b"104,0.25,0,1,0,0,-1,0,2,0,0,1;")),
-            &DecodeOptions::default(),
-        )
-        .expect("the ellipse fixture decodes");
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_0.descriptor().id.as_str(),
-            )),
-        )
-        .expect("V5.0 admits a typed ellipse");
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).expect("V5.0 ellipse writes");
+    let decoded = decode(conic_arc_file(0, b"104,0.25,0,1,0,0,-1,0,2,0,0,1;"));
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_0);
     assert!(!report.losses.iter().any(|loss| {
         loss.code.taxonomy() == cadmpeg_ir::report::loss::LossTaxonomy::GeometryNotTransferred
     }));
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .expect("the V5.0 ellipse output decodes");
+    let round_trip = decode(written);
     let conic = round_trip
         .ir()
         .native
@@ -91,21 +71,59 @@ fn transformed_nurbs_overflow_is_refused_without_changing_the_source() {
     assert_eq!(geometry, before);
 }
 
+#[test]
+fn a_spline_under_a_scale_is_its_scaled_poles() {
+    let nurbs = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 5.0, 6.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    let scale = cadmpeg_ir::transform::Transform::affine([
+        [2.0, 0.0, 0.0, 1.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 0.0],
+    ])
+    .unwrap();
+    let placed = SolvedCurveGeometry::Transformed(
+        cadmpeg_ir::geometry::PlacedCurve::try_new(
+            Box::new(SolvedCurveGeometry::Nurbs(nurbs)),
+            scale,
+        )
+        .expect("placed curve"),
+    );
+    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(written)) =
+        crate::writer::flatten_curve(&placed).expect("a spline without a placement")
+    else {
+        panic!("a spline stays a spline");
+    };
+    assert_eq!(
+        written
+            .control_points()
+            .iter()
+            .map(|pole| pole.get())
+            .collect::<Vec<_>>(),
+        [Point3::new(3.0, 4.0, 6.0), Point3::new(9.0, 10.0, 12.0)]
+    );
+}
+
 /// The Type 126 closed flag (PROP2) states whether the curve starts and ends
 /// at one point over the parameter range that the entity states, within the
 /// Global minimum resolution.
 #[test]
 fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
-    let radius = cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("a radius");
-    let circle = crate::entities::curve_conversion::elliptical_arc_nurbs(
-        Point3::new(0.0, 0.0, 0.0),
-        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-        radius,
-        radius,
-        [0.0, std::f64::consts::TAU],
+    let circle = SolvedCurveGeometry::Circle(
+        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("a circle"),
     )
-    .expect("a rational circle")
+    .to_nurbs([0.0, std::f64::consts::TAU], 4)
     .expect("a rational circle over one turn");
     let degree = usize::try_from(circle.degree()).expect("a degree");
     let knots = circle

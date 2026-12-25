@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_test_support::bytes::uleb;
 
 use super::{
     declared, read, ChildOccurrence, Declared, DefinitionRole, Form, Generation, Placement,
@@ -12,9 +13,9 @@ use super::{
 use crate::loss::PvzLossCode;
 use crate::test_support::pvs::{
     definition, geometry, inline_atom, member, occurrence, pool_atom, property_set,
-    string_pool_payload, uleb, Node, Place,
+    string_pool_payload, Node, Place,
 };
-use crate::test_support::{assembly_structure, SCALED_TURN};
+use crate::test_support::{assembly_structure, with_expansion_limit, EXPANSION_LIMIT, SCALED_TURN};
 
 fn decode(bytes: &[u8]) -> Result<Structure, CodecError> {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -357,6 +358,28 @@ fn the_property_cursor_steps_over_definitions() {
     assert_eq!(
         loss_codes(&structure),
         [PvzLossCode::StructurePropertyAttributes.kind()]
+    );
+}
+
+#[test]
+fn a_property_stream_past_the_expansion_limit_costs_only_itself() {
+    let long = "x".repeat(EXPANSION_LIMIT);
+    let properties = Node::list(0x03, vec![property_set(1, &[("k", &long)])]).encode();
+    let bytes = member(
+        "PV-PVS0304",
+        &[
+            (2, "", structure_stream(vec![definition("A.PRT", vec![])])),
+            (3, "", properties),
+        ],
+    );
+    let structure =
+        with_expansion_limit(|ctx| read(ctx, "structure.pvs", View::over_retained(&bytes)))
+            .unwrap();
+    assert_eq!(structure.definitions.len(), 1);
+    assert_eq!(structure.given_up.len(), 1);
+    assert_eq!(
+        structure.given_up[0].loss().code,
+        cadmpeg_ir::unknown::part::record_undecoded_kind()
     );
 }
 

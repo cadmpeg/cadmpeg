@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part and assembly records of the `Public Access` stream (`ironcad.md` §5).
 
+use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 
 use crate::layout::{scene_object_header, scene_record_matrix, scene_record_matrix_short};
@@ -70,8 +72,8 @@ pub(crate) const EMPTY_PROPERTY: u16 = 0;
 /// Bytes in a stored matrix.
 const MATRIX_BYTES: usize = 128;
 
-/// Largest deviation of a dot product of two rows of a searched rotation
-/// from that of an orthonormal basis.
+/// Largest deviation of a searched matrix from a rotation or a reflection
+/// ([`Transform::rigid_deviation`]).
 const ORTHONORMAL_TOLERANCE: f64 = 1.0e-9;
 
 /// The value of a real property that the source leaves unset.
@@ -153,7 +155,7 @@ pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
     let mut features = false;
     let mut at = 0;
     let mut previous = 0;
-    while let Some(found) = find(payload, &NAME_MARKER, at) {
+    while let Some(found) = find_from(payload, &NAME_MARKER, at) {
         at = found + NAME_MARKER.len();
         let Some(name) = record_name(payload, found) else {
             continue;
@@ -213,7 +215,7 @@ fn record_name(payload: &[u8], at: usize) -> Option<String> {
 fn object_markers(payload: &[u8]) -> Vec<(usize, u32)> {
     let mut out = Vec::new();
     let mut at = 0;
-    while let Some(found) = find(payload, &OBJECT_MARKER, at) {
+    while let Some(found) = find_from(payload, &OBJECT_MARKER, at) {
         at = found + 1;
         if let Some(id) = View::u32_le_at(payload, found + OBJECT_MARKER.len()) {
             out.push((found, id));
@@ -310,7 +312,7 @@ fn scene_record(name: String, role: Role, class: u32, record: &[u8]) -> SceneRec
 /// The class of the first property set that `bytes` holds and the bytes
 /// after its class GUID.
 fn embedded_set(bytes: &[u8]) -> Option<(u32, &[u8])> {
-    let tail = find(bytes, &CLASS_TAIL, scene_object_header::CLASS_TAIL)?;
+    let tail = find_from(bytes, &CLASS_TAIL, scene_object_header::CLASS_TAIL)?;
     let class = View::u32_le_at(
         bytes,
         tail - scene_object_header::CLASS_TAIL + scene_object_header::CLASS,
@@ -352,47 +354,22 @@ fn locate_matrix(record: &[u8], guid_end: usize) -> Option<(usize, Transform, bo
     }
     let last = record.len().checked_sub(MATRIX_BYTES)?;
     (guid_end + 1..=last)
-        .filter(|&at| record[at - 1] == scene_record_matrix::FLAG_VALUE && rigid(record, at))
-        .find_map(|at| matrix(record, at).map(|transform| (at, transform, true)))
-}
-
-/// The 4 × 4 matrix at `at` holds an orthonormal 3 × 3 block and an affine
-/// column.
-fn rigid(bytes: &[u8], at: usize) -> bool {
-    let value = |index: usize| View::f64_le_at(bytes, at + 8 * index);
-    if value(15) != Some(1.0) {
-        return false;
-    }
-    let Some(m) = (0..16).map(value).collect::<Option<Vec<f64>>>() else {
-        return false;
-    };
-    let row = |index: usize| [m[4 * index], m[4 * index + 1], m[4 * index + 2]];
-    (0..3).all(|a| {
-        (0..3).all(|b| {
-            let dot: f64 = (0..3).map(|k| row(a)[k] * row(b)[k]).sum();
-            let expected = if a == b { 1.0 } else { 0.0 };
-            (dot - expected).abs() <= ORTHONORMAL_TOLERANCE
+        .filter(|&at| record[at - 1] == scene_record_matrix::FLAG_VALUE)
+        .find_map(|at| {
+            let transform = matrix(record, at)?;
+            (transform.rigid_deviation() <= ORTHONORMAL_TOLERANCE).then_some((at, transform, true))
         })
-    })
 }
 
 /// The offset of the next marker at or after `from` that opens a record.
 fn next_name(payload: &[u8], mut from: usize) -> Option<usize> {
     loop {
-        let found = find(payload, &NAME_MARKER, from)?;
+        let found = find_from(payload, &NAME_MARKER, from)?;
         if record_name(payload, found).is_some() {
             return Some(found);
         }
         from = found + NAME_MARKER.len();
     }
-}
-
-pub(crate) fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    haystack
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|offset| from + offset)
 }
 
 /// The printable UTF-16LE name after the marker at `at`.
@@ -426,7 +403,7 @@ fn properties(record: &[u8]) -> (Vec<Property>, Option<String>) {
     let mut out = Vec::new();
     let mut unread = None;
     let mut at = 0;
-    while let Some(found) = find(record, &PROPERTY_MARKER, at) {
+    while let Some(found) = find_from(record, &PROPERTY_MARKER, at) {
         at = found + PROPERTY_MARKER.len();
         let Some(length) = View::u32_le_at(record, at)
             .filter(|length| *length >= 2 && *length <= MAX_PROPERTY_NAME && length % 2 == 0)
@@ -506,14 +483,11 @@ fn utf16(bytes: &[u8], at: usize, length: u32) -> Option<String> {
 /// A point maps as `p · R + t`, where rows 1 to 3 hold `R` and row 4 holds
 /// `t` in metres.
 fn matrix(payload: &[u8], at: usize) -> Option<Transform> {
-    let value = |index: usize| View::f64_le_at(payload, at + 8 * index);
-    let m: Vec<f64> = (0..16).map(value).collect::<Option<_>>()?;
-    let affine = m[3] == 0.0 && m[7] == 0.0 && m[11] == 0.0 && m[15] == 1.0;
-    if !affine {
-        return None;
-    }
-    let rows = std::array::from_fn(|row| [m[row], m[4 + row], m[8 + row], m[12 + row] * M_TO_MM]);
-    Transform::affine(rows)
+    let m = View::finite_f64s_le_at::<16>(payload, at)?;
+    Transform::from_matrix(std::array::from_fn(|row| {
+        [m[row], m[4 + row], m[8 + row], m[12 + row]]
+    }))?
+    .scaled_translation(PositiveReal::new(M_TO_MM)?)
 }
 
 #[cfg(test)]

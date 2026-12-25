@@ -2,16 +2,13 @@
 
 use super::{exact_axis_owner_scale, exact_scale_operation};
 use crate::design::decode::parameters::parse_design_parameter_record;
-use crate::design::decode::scopes::parameter_scope::{
-    parse_parameter_scope, parse_parameter_scope_with_type_guid,
-};
+use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
 use crate::design::test_support::{indexed_record_offsets_for_test, parameter_record};
 use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::test_support::lp_utf16;
 use cadmpeg_core::decode::u64_from_index;
-use std::collections::HashMap;
 
 const EPS_SCALE_VALUE: f64 = 1.0e-12;
 const SCALE_TYPE_GUID: &str = "D45FD6C4-161B-4240-BFAC-83A7C2C97A0C";
@@ -30,8 +27,12 @@ fn legacy_scale_with_short_or_extended_tail_resolves_center_and_history_states()
         assert_eq!(scope.history_state_id(), Some(19));
         assert_eq!(scope.previous_history_state_id(), Some(17));
 
-        let operation =
-            decode_scale(&bytes, start, &HashMap::new()).expect("uniform Scale with fixed tail");
+        let operation = decode_scale(
+            &bytes,
+            start,
+            &crate::design::decode::meta::StreamTypes::default(),
+        )
+        .expect("uniform Scale with fixed tail");
         assert_eq!(operation.body_group_record_index, 102);
         assert_eq!(operation.center_record_index, 105);
         assert_eq!(operation.uniform().unwrap().1, offset + 21);
@@ -47,7 +48,12 @@ fn legacy_scale_with_short_or_extended_tail_resolves_center_and_history_states()
 #[test]
 fn legacy_scale_with_extended_tail_refuses_invalid_factors() {
     let (bytes, _) = scale_fixture(5, 78, 0);
-    assert!(decode_scale(&bytes, 0, &HashMap::new()).is_some());
+    assert!(decode_scale(
+        &bytes,
+        0,
+        &crate::design::decode::meta::StreamTypes::default()
+    )
+    .is_some());
     for factor in [
         0.0f64,
         -0.0,
@@ -58,43 +64,76 @@ fn legacy_scale_with_extended_tail_refuses_invalid_factors() {
     ] {
         let mut invalid = bytes.clone();
         invalid[21..29].copy_from_slice(&factor.to_le_bytes());
-        assert!(decode_scale(&invalid, 0, &HashMap::new()).is_none());
+        assert!(decode_scale(
+            &invalid,
+            0,
+            &crate::design::decode::meta::StreamTypes::default()
+        )
+        .is_none());
     }
 }
 
 #[test]
 fn legacy_scale_with_extended_tail_requires_complete_matching_references() {
     let (bytes, _) = scale_fixture(5, 78, 0);
-    assert!(decode_scale(&bytes, 0, &HashMap::new()).is_some());
+    assert!(decode_scale(
+        &bytes,
+        0,
+        &crate::design::decode::meta::StreamTypes::default()
+    )
+    .is_some());
     for marker in [29, 40, 64] {
         for delta in 0..11 {
             let mut invalid = bytes.clone();
             invalid[marker + delta] ^= 1;
-            assert!(decode_scale(&invalid, 0, &HashMap::new()).is_none());
+            assert!(decode_scale(
+                &invalid,
+                0,
+                &crate::design::decode::meta::StreamTypes::default()
+            )
+            .is_none());
         }
     }
     for offset in (16..21).chain(51..64) {
         let mut invalid = bytes.clone();
         invalid[offset] ^= 1;
-        assert!(decode_scale(&invalid, 0, &HashMap::new()).is_none());
+        assert!(decode_scale(
+            &invalid,
+            0,
+            &crate::design::decode::meta::StreamTypes::default()
+        )
+        .is_none());
     }
 }
 
 #[test]
 fn legacy_scale_with_extended_tail_requires_null_guid_and_zero_separator() {
     let (bytes, _) = scale_fixture(5, 78, 0);
-    assert!(decode_scale(&bytes, 0, &HashMap::new()).is_some());
+    assert!(decode_scale(
+        &bytes,
+        0,
+        &crate::design::decode::meta::StreamTypes::default()
+    )
+    .is_some());
     for offset in 75..154 {
         let mut invalid = bytes.clone();
         invalid[offset] ^= 1;
-        assert!(decode_scale(&invalid, 0, &HashMap::new()).is_none());
+        assert!(decode_scale(
+            &invalid,
+            0,
+            &crate::design::decode::meta::StreamTypes::default()
+        )
+        .is_none());
     }
 }
 
 #[test]
 fn legacy_scale_with_extended_tail_requires_finite_point_data_of_the_correct_type() {
     let (bytes, position_at) = scale_fixture(5, 78, 0);
-    let point_type = HashMap::from([(105, ("69EE2FA7-BCC7-449E-9CA9-976CEFDFED44", 3))]);
+    let point_type = crate::design::decode::meta::StreamTypes::from_iter([(
+        105,
+        ("69EE2FA7-BCC7-449E-9CA9-976CEFDFED44", 3),
+    )]);
     assert!(decode_scale(&bytes, 0, &point_type).is_some());
     for axis in 0..3 {
         for coordinate in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -104,7 +143,10 @@ fn legacy_scale_with_extended_tail_requires_finite_point_data_of_the_correct_typ
             assert!(decode_scale(&invalid, 0, &point_type).is_none());
         }
     }
-    let other_type = HashMap::from([(105, ("00000000-0000-0000-0000-000000000001", 3))]);
+    let other_type = crate::design::decode::meta::StreamTypes::from_iter([(
+        105,
+        ("00000000-0000-0000-0000-000000000001", 3),
+    )]);
     assert!(decode_scale(&bytes, 0, &other_type).is_none());
 }
 
@@ -112,7 +154,12 @@ fn legacy_scale_with_extended_tail_requires_finite_point_data_of_the_correct_typ
 fn legacy_scale_requires_an_admitted_frame_length_and_reference_count_pair() {
     for (count, tail_length) in [(5, 76), (5, 77), (5, 78), (6, 76)] {
         let (bytes, _) = scale_fixture(count, tail_length, 0);
-        assert!(decode_scale(&bytes, 0, &HashMap::new()).is_some());
+        assert!(decode_scale(
+            &bytes,
+            0,
+            &crate::design::decode::meta::StreamTypes::default()
+        )
+        .is_some());
     }
     for (count, tail_length, frame_length) in
         [(5, 87, 318), (6, 72, 314), (6, 77, 319), (6, 78, 320)]
@@ -121,7 +168,12 @@ fn legacy_scale_requires_an_admitted_frame_length_and_reference_count_pair() {
         let scope = parse_scope(&bytes, 0).expect("synthetic scope envelope");
         assert_eq!(scope.frame_length(), frame_length);
         assert_eq!(scope.reference_members().len(), count);
-        assert!(decode_scale(&bytes, 0, &HashMap::new()).is_none());
+        assert!(decode_scale(
+            &bytes,
+            0,
+            &crate::design::decode::meta::StreamTypes::default()
+        )
+        .is_none());
     }
 }
 
@@ -150,14 +202,24 @@ fn modern_scale_projects_the_short_fixed_tail() {
     let prefix = legacy_uniform_prefix();
     let modern = [&[1, 0, 0, 0][..], &prefix[20..]].concat();
     bytes.splice(20..prefix.len(), modern);
-    let operation = decode_scale(&bytes, 0, &HashMap::new()).expect("short modern Scale");
+    let operation = decode_scale(
+        &bytes,
+        0,
+        &crate::design::decode::meta::StreamTypes::default(),
+    )
+    .expect("short modern Scale");
     assert_eq!(operation.body_group_record_index, 102);
     assert_eq!(operation.center_record_index, 105);
     let (factor, offset) = operation.uniform().unwrap();
     assert_eq!(offset, 25);
     assert!((factor.get() - 2.5).abs() < EPS_SCALE_VALUE);
     bytes[crate::layout::scale_modern_operation_prefix::LEN] = 0;
-    assert!(decode_scale(&bytes, 0, &HashMap::new()).is_none());
+    assert!(decode_scale(
+        &bytes,
+        0,
+        &crate::design::decode::meta::StreamTypes::default()
+    )
+    .is_none());
 }
 
 #[test]
@@ -167,7 +229,12 @@ fn named_legacy_scale_projects_one_body_group_member() {
     let scope = parse_scope(&bytes, 0).unwrap();
     assert_eq!(scope.label.as_ref().unwrap().value, "Example");
     assert_eq!(scope.previous_history_state_id(), Some(17));
-    let operation = decode_scale(&bytes, 0, &HashMap::new()).expect("named uniform Scale");
+    let operation = decode_scale(
+        &bytes,
+        0,
+        &crate::design::decode::meta::StreamTypes::default(),
+    )
+    .expect("named uniform Scale");
     assert_eq!(operation.body_group_record_index, 102);
     assert_eq!(operation.center_record_index, 105);
     assert!((operation.uniform().unwrap().0.get() - 2.5).abs() < EPS_SCALE_VALUE);
@@ -185,7 +252,11 @@ fn named_legacy_scale_matches_both_members_to_the_body_group() {
             append_marked_reference(&mut bytes, member);
         }
         append_scale_fixture_header(&mut bytes, *b"263", 102);
-        let result = decode_scale(&bytes, 0, &HashMap::new());
+        let result = decode_scale(
+            &bytes,
+            0,
+            &crate::design::decode::meta::StreamTypes::default(),
+        );
         assert_eq!(
             result.as_ref().map(|op| op.body_group_record_index),
             matches.then_some(102)
@@ -207,7 +278,12 @@ fn counted_group_scale_projects_the_ordered_groups() {
         prefix.extend_from_slice(&0_u32.to_le_bytes());
         let refs = [&[101][..], groups, &[104, 105][..]].concat();
         let bytes = labeled_scale_fixture(prefix.clone(), &refs);
-        let operation = decode_scale(&bytes, 0, &HashMap::new()).expect("counted-group Scale");
+        let operation = decode_scale(
+            &bytes,
+            0,
+            &crate::design::decode::meta::StreamTypes::default(),
+        )
+        .expect("counted-group Scale");
         assert_eq!(operation.body_group_record_index, groups[0]);
         assert_eq!(operation.further_body_group_record_indices, groups[1..]);
         assert_eq!(operation.center_record_index, 105);
@@ -216,7 +292,12 @@ fn counted_group_scale_projects_the_ordered_groups() {
         let mut wrong_order = refs;
         wrong_order[1] = 200;
         let bytes = labeled_scale_fixture(prefix, &wrong_order);
-        assert!(decode_scale(&bytes, 0, &HashMap::new()).is_none());
+        assert!(decode_scale(
+            &bytes,
+            0,
+            &crate::design::decode::meta::StreamTypes::default()
+        )
+        .is_none());
     }
 }
 
@@ -290,7 +371,7 @@ fn axis_owner_scale_form(modern: bool) {
             &bytes,
             &records,
             &scope,
-            &HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
             parameters,
             owners,
         )
@@ -315,7 +396,7 @@ fn axis_owner_scale_form(modern: bool) {
                     &invalid,
                     &records,
                     &scope,
-                    &HashMap::new(),
+                    &crate::design::decode::meta::StreamTypes::default(),
                     &parameters,
                     &owners
                 )
@@ -359,36 +440,64 @@ fn an_english_scale_frame_length_is_read_with_a_loss_under_another_spelling() {
 #[test]
 fn legacy_scale_with_extended_tail_requires_a_complete_scope_envelope() {
     let (bytes, _) = scale_fixture(5, 78, 0);
-    assert!(decode_scale(&bytes, 0, &HashMap::new()).is_some());
+    assert!(decode_scale(
+        &bytes,
+        0,
+        &crate::design::decode::meta::StreamTypes::default()
+    )
+    .is_some());
     for offset in [154, 155, 156, 157, 217, 218, 219, 220, 221, 316] {
         let mut invalid = bytes.clone();
         invalid[offset] ^= 1;
-        assert!(decode_scale(&invalid, 0, &HashMap::new()).is_none());
+        assert!(decode_scale(
+            &invalid,
+            0,
+            &crate::design::decode::meta::StreamTypes::default()
+        )
+        .is_none());
     }
     for ordinal in 0..5 {
         for delta in [0, 5, 6, 7, 8, 9, 10] {
             let mut invalid = bytes.clone();
             invalid[158 + ordinal * 11 + delta] ^= 1;
-            assert!(decode_scale(&invalid, 0, &HashMap::new()).is_none());
+            assert!(decode_scale(
+                &invalid,
+                0,
+                &crate::design::decode::meta::StreamTypes::default()
+            )
+            .is_none());
         }
     }
     let mut invalid_ordinal = bytes.clone();
     invalid_ordinal[231..235].fill(0);
-    assert!(decode_scale(&invalid_ordinal, 0, &HashMap::new()).is_none());
+    assert!(decode_scale(
+        &invalid_ordinal,
+        0,
+        &crate::design::decode::meta::StreamTypes::default()
+    )
+    .is_none());
 
     let mut invalid_previous_state = bytes.clone();
     invalid_previous_state[262..266].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert!(decode_scale(&invalid_previous_state, 0, &HashMap::new()).is_none());
+    assert!(decode_scale(
+        &invalid_previous_state,
+        0,
+        &crate::design::decode::meta::StreamTypes::default()
+    )
+    .is_none());
 
     for end in 0..bytes.len() {
-        assert!(decode_scale(&bytes[..end], 0, &HashMap::new()).is_none());
+        assert!(decode_scale(
+            &bytes[..end],
+            0,
+            &crate::design::decode::meta::StreamTypes::default()
+        )
+        .is_none());
     }
 }
 
 fn parse_scope(bytes: &[u8], start: usize) -> Option<DesignParameterScope> {
-    let records = indexed_record_offsets_for_test(bytes);
-    let class_tag = "350".to_owned().try_into().unwrap();
-    parse_parameter_scope(bytes, &records, 100, &class_tag, u64_from_index(start)).unwrap()
+    crate::design::test_support::parse_scope_record(bytes, 100, "350", start)
 }
 
 fn decode_typed_scale(bytes: &[u8]) -> Option<DesignScaleOperation> {
@@ -416,7 +525,13 @@ fn decode_typed_scale_and_losses(
         return (None, Vec::new());
     };
     let mut losses = Vec::new();
-    let operation = exact_scale_operation(bytes, &records, &scope, &HashMap::new(), &mut losses);
+    let operation = exact_scale_operation(
+        bytes,
+        &records,
+        &scope,
+        &crate::design::decode::meta::StreamTypes::default(),
+        &mut losses,
+    );
     (
         operation,
         losses.into_iter().map(|loss| loss.code).collect(),
@@ -426,7 +541,7 @@ fn decode_typed_scale_and_losses(
 fn decode_scale(
     bytes: &[u8],
     start: usize,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignScaleOperation> {
     let scope = parse_scope(bytes, start)?;
     let records = indexed_record_offsets_for_test(bytes);

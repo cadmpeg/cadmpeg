@@ -234,13 +234,11 @@ struct ChannelValues<'a>(&'a BTreeMap<String, Located<DesignGuidText>>);
 
 impl Serialize for ChannelValues<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-
-        let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for (name, guid) in self.0 {
-            map.serialize_entry(name, guid.value.as_str())?;
-        }
-        map.end()
+        serializer.collect_map(
+            self.0
+                .iter()
+                .map(|(name, guid)| (name, guid.value.as_str())),
+        )
     }
 }
 
@@ -248,13 +246,7 @@ struct ChannelOffsets<'a>(&'a BTreeMap<String, Located<DesignGuidText>>);
 
 impl Serialize for ChannelOffsets<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-
-        let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for (name, guid) in self.0 {
-            map.serialize_entry(name, &guid.offset)?;
-        }
-        map.end()
+        serializer.collect_map(self.0.iter().map(|(name, guid)| (name, &guid.offset)))
     }
 }
 
@@ -307,6 +299,7 @@ impl Serialize for ActEntity {
     }
 }
 
+/// Whether `key` has the ACT entity-key form `<segment id>_<entity id>`.
 pub(crate) fn is_entity_key(key: &str) -> bool {
     let Some((segment, entity)) = key.split_once('_') else {
         return false;
@@ -354,6 +347,10 @@ impl ActEntity {
     }
     pub(crate) fn entity_id(&self) -> &str {
         &self.entity_id
+    }
+    /// The number behind the segment of the entity key.
+    pub(crate) fn entity_suffix(&self) -> Option<u64> {
+        self.entity_id.split_once('_')?.1.parse().ok()
     }
     pub(crate) fn try_set_entity_id(&mut self, entity_id: String) -> Result<(), String> {
         if !is_entity_key(&entity_id) {

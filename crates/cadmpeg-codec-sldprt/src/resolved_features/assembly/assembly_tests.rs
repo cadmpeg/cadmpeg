@@ -1,6 +1,5 @@
 //! Tests for the `assembly` module.
 
-use super::super::CLASS_MARKER;
 use super::{
     chamfer_identity_tail_losses, configuration_name, edge_mark_spans, empty_unfinished_marks,
     fillet_zero_block_losses, keep_settled_marks, legacy_feature_input_section,
@@ -15,6 +14,7 @@ use crate::test_support::carchive::{
     sldprt_with_stopped_archive_walk, sldprt_with_version, Written,
 };
 use crate::test_support::container::{make_block, outer_header, scan};
+use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
@@ -31,12 +31,6 @@ fn legacy_feature_input_section_is_an_exact_numeric_config_stream() {
 
 #[test]
 fn legacy_sketch_object_stream_requires_a_sketch_and_entity_declaration() {
-    let declaration = |name: &str| {
-        let mut bytes = CLASS_MARKER.to_vec();
-        bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
-        bytes.extend_from_slice(name.as_bytes());
-        bytes
-    };
     let mut payload = declaration("sgSketch");
     assert!(!super::legacy_sketch_object_stream(&payload).unwrap());
 
@@ -81,7 +75,25 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         sweeps: Vec::new(),
         face_refs: Vec::new(),
         end_specs: Vec::new(),
+        edge_refs: Vec::new(),
+        entities: Vec::new(),
+        fillet_lists: Vec::new(),
+        contexts: Vec::new(),
         threads: Vec::new(),
+        flat_faces: Vec::new(),
+        lines: Vec::new(),
+        thread_values: Vec::new(),
+        thin_walls: Vec::new(),
+        reference_lists: Vec::new(),
+        chamfers: Vec::new(),
+        combine_words: Vec::new(),
+        mesh_sources: Vec::new(),
+        displayed: Vec::new(),
+        feature_children: Vec::new(),
+        extensions: Vec::new(),
+        mirrors: Vec::new(),
+        starts: Vec::new(),
+        start_types: Vec::new(),
         plane_face_refs: std::collections::HashMap::new(),
         known_tags: std::collections::HashMap::new(),
         long_tags: std::collections::HashMap::new(),
@@ -89,6 +101,8 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         jumped: false,
         native_body_lists: Vec::new(),
         hole_scopes: Vec::new(),
+        made_bodies: Vec::new(),
+        hole_targets: Vec::new(),
         cabinet_tails: Vec::new(),
         block_flags: Vec::new(),
         scale_tails: Vec::new(),
@@ -507,7 +521,7 @@ fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
         config_object_stream_declaring, macro_feature_depth_stream,
     };
     use crate::test_support::container::{make_block, outer_header};
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 
     let mut bytes = outer_header();
     bytes.extend(make_block(
@@ -521,12 +535,7 @@ fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
         &macro_feature_depth_stream(),
     ));
     let scan = scan(&bytes);
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 2,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(2);
     let arena = DecodeArena::new();
     let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let mut annotations = Annotations::default();
@@ -541,14 +550,9 @@ fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
 
 #[test]
 fn an_unconfirmed_map_keeps_a_walk_that_stopped_at_the_nesting_limit() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext};
     let bytes = crate::test_support::carchive::macro_feature_depth_stream();
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 1,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(1);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let known = std::collections::BTreeMap::from([

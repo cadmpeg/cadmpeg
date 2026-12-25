@@ -32,6 +32,115 @@ pub(super) fn value<'a>(feature: &'a Value, key: &str) -> Option<&'a str> {
     parameter(feature, key).ok()?.get("value")?.as_str()
 }
 
+pub(super) fn check_symmetric_bound(feature: &Value) -> Reading<()> {
+    if value(feature, "endBound") == Some("SYMMETRIC") {
+        for key in ["hasSecondDirection", "hasOffset"] {
+            if enabled(feature, key)? {
+                return Err(Refusal::new(
+                    Cause::Parameter(key.to_owned()),
+                    format!("SYMMETRIC endBound with {key} is not proved"),
+                ));
+            }
+        }
+        enabled(feature, "oppositeDirection")?;
+        enabled(feature, "oppositeExtrudeDirection")?;
+    }
+    Ok(())
+}
+
+fn symmetric_depth_assumed(feature: &Value, report: &mut Report) -> Reading<()> {
+    report.push_coded(
+        text(feature, "name").or_else(|_| text(feature, "featureId"))?,
+        crate::loss::OnshapeLossCode::SymmetricDepthAssumed,
+        "legacy SYMMETRIC depth is assumed to be the total distance between caps, half on each side of the sketch plane",
+    );
+    Ok(())
+}
+
+/// The profile of a solid or thin extrude, or none where it is a body face.
+fn extrude_profile(
+    feature: &Value,
+    thin: bool,
+    ordinal: usize,
+    inputs: &topology::Inputs<'_>,
+) -> Reading<Option<Profile>> {
+    if !thin && value(feature, "bodyType") != Some("SOLID") {
+        return Err("non-solid extrudes are not supported yet".into());
+    }
+    if !thin && body_face_profile(feature, "entities")? {
+        face_profile(feature, ordinal, inputs)?;
+        return Ok(None);
+    }
+    if !thin {
+        return profile(feature, "entities", inputs).map(Some);
+    }
+    let wall = profile(feature, "wallShape", inputs)?;
+    Ok(Some(Profile::Entities(super::thin::profile(
+        wall,
+        &inputs.sketches.borrow(),
+    )?)))
+}
+
+/// The row that states whether an extrude runs against its profile normal.
+pub(super) fn extrude_reversal_key(feature: &Value) -> &'static str {
+    const CURRENT: &str = "oppositeExtrudeDirection";
+    if parameter(feature, CURRENT).is_ok() {
+        CURRENT
+    } else {
+        "oppositeDirection"
+    }
+}
+
+/// The second row that a versioned hole can store for each of these parameters.
+const VERSIONED_HOLE_ROWS: [(&str, &str); 14] = [
+    ("style", "styleV2"),
+    ("endStyle", "endStyleV2"),
+    ("holeDiameter", "holeDiameterV2"),
+    ("tapDrillDiameter", "tapDrillDiameterV2"),
+    ("majorDiameter", "majorDiameterV2"),
+    ("cBoreDiameter", "cBoreDiameterV2"),
+    ("cBoreDepth", "cBoreDepthV2"),
+    ("cSinkDiameter", "cSinkDiameterV2"),
+    ("cSinkAngle", "cSinkAngleV2"),
+    ("holeDepth", "holeDepthV2"),
+    ("tipAngle", "tipAngleV2"),
+    ("depthToTip", "depthToTipV2"),
+    ("tappedDepth", "tappedDepthV2"),
+    ("isTappedThrough", "isTappedThroughV2"),
+];
+
+/// Whether `key` names a second row that `hole_key` reads.
+pub(super) fn versioned_hole_row(key: &str) -> bool {
+    VERSIONED_HOLE_ROWS
+        .iter()
+        .any(|(_, versioned)| *versioned == key)
+}
+
+/// Whether a hole's V2 rows take precedence over its legacy rows.
+pub(super) fn versioned_hole(feature: &Value) -> bool {
+    feature.get("featureType").and_then(Value::as_str) == Some("hole")
+        && (enabled(feature, "isV2") == Ok(true) || value(feature, "holeVersion") == Some("V3"))
+}
+
+/// The id of the row that states the parameter `key` of `feature`: in a versioned hole the
+/// V2 row, where the record has one.
+pub(super) fn hole_key<'k>(feature: &Value, key: &'k str) -> &'k str {
+    if !versioned_hole(feature) {
+        return key;
+    }
+    VERSIONED_HOLE_ROWS
+        .iter()
+        .find(|(legacy, _)| *legacy == key)
+        .map(|(_, versioned)| *versioned)
+        .filter(|versioned| parameter(feature, versioned).is_ok())
+        .unwrap_or(key)
+}
+
+pub(super) fn symmetric_extrude(feature: &Value) -> Reading<bool> {
+    let flag = enabled(feature, "symmetric")?;
+    Ok(value(feature, "endBound") == Some("SYMMETRIC") || flag)
+}
+
 pub(super) fn enabled(feature: &Value, key: &str) -> Reading<bool> {
     if !rows(feature, "parameters")?
         .iter()
@@ -642,12 +751,17 @@ pub(super) fn report_evaluated_variables(
             continue;
         };
         let unused = match (key, text(feature, "featureType")) {
-            ("depth", Ok("extrude")) => value(feature, "endBound") != Some("BLIND"),
+            ("depth", Ok("extrude")) => {
+                !matches!(value(feature, "endBound"), Some("BLIND" | "SYMMETRIC"))
+            }
             ("angle", Ok("revolve")) => {
                 value(feature, "revolveType") == Some("FULL") || enabled(feature, "fullRevolve")?
             }
-            ("tappedDepth", Ok("hole")) => !tapped_standard(feature) || tap_through(feature)?,
-            ("tipAngle", Ok("hole")) => tip_angle_preset(feature).is_some(),
+            (_, Ok("hole")) if hole_key(feature, key) != key => true,
+            ("tappedDepth" | "tappedDepthV2", Ok("hole")) => {
+                !tapped_standard(feature) || tap_through(feature)?
+            }
+            ("tipAngle" | "tipAngleV2", Ok("hole")) => tip_angle_preset(feature).is_some(),
             ("turns" | "angle" | "pitch", Ok("sweep")) => !enabled(feature, "hasTwist")?,
             ("scaleFactor", Ok("sweep")) => !enabled(feature, "hasScale")?,
             _ => false,
@@ -1236,9 +1350,9 @@ pub(super) fn map(
                 .get("expression")
                 .and_then(Value::as_str)
                 .is_some_and(|expression| {
-                    super::expression::referenced(expression).iter().any(|var| {
-                        history.unresolved.contains(var)
-                            || !history.variables().any(|p| p.name == *var)
+                    super::expression::variables(expression).any(|(_, name)| {
+                        history.unresolved.contains(name)
+                            || !history.variables().any(|p| p.name == name)
                     })
                 });
             let tabled = history.tabled(name, dimension).filter(|_| !suppressed);
@@ -1316,33 +1430,39 @@ pub(super) fn map(
         }
         "extrude" => {
             let thin = value(feature, "bodyType") == Some("THIN");
-            if !matches!(value(feature, "bodyType"), Some("SOLID" | "THIN")) {
-                return Err("non-solid extrudes are not supported yet".into());
+            let profile = extrude_profile(feature, thin, ordinal, inputs);
+            check_symmetric_bound(feature)?;
+            if profile.is_err() && value(feature, "endBound") == Some("SYMMETRIC") {
+                // The design layer can still state this extrude.
+                symmetric_depth_assumed(feature, report)?;
             }
-            let face_profile = !thin && body_face_profile(feature, "entities")?;
-            let profile = if face_profile {
-                self::face_profile(feature, ordinal, inputs)?;
-                None
-            } else {
-                Some(profile(
-                    feature,
-                    if thin { "wallShape" } else { "entities" },
-                    inputs,
-                )?)
-            };
-            let profile = if thin {
-                Some(Profile::Entities(super::thin::profile(
-                    profile.ok_or("thin profile is missing")?,
-                    &inputs.sketches.borrow(),
-                )?))
-            } else {
-                profile
-            };
-            if enabled(feature, "symmetric")? && value(feature, "endBound") != Some("BLIND") {
+            let profile = profile?;
+            if value(feature, "endBound") == Some("SYMMETRIC") {
+                let normal = profile.as_ref().and_then(|profile| {
+                    let id = match profile {
+                        Profile::Sketch(id) | Profile::Regions { sketch: id, .. } => id,
+                        Profile::Entities(entities) => &entities.sketch,
+                    };
+                    let sketches = inputs.sketches.borrow();
+                    sketch::find(&sketches, id.as_str()).map(|sketch| sketch.frame.normal)
+                });
+                let confirmed = value(feature, "operationType") == Some("NEW")
+                    && inputs.symmetric_caps(
+                        ordinal,
+                        normal,
+                        length(feature, "depth", history)?,
+                    )?;
+                if !confirmed {
+                    symmetric_depth_assumed(feature, report)?;
+                }
+            }
+            if enabled(feature, "symmetric")?
+                && !matches!(value(feature, "endBound"), Some("BLIND" | "SYMMETRIC"))
+            {
                 return Err("symmetric extrudes with this bound are not supported yet".into());
             }
             let end = match value(feature, "endBound") {
-                Some("BLIND") => {
+                Some("BLIND" | "SYMMETRIC") => {
                     length(feature, "depth", history)?;
                     End::Blind
                 }
@@ -1382,12 +1502,12 @@ pub(super) fn map(
                 }
                 _ => return Err("this extrude bound is not supported yet".into()),
             };
-            if value(feature, "endBound") == Some("BLIND") {
+            if matches!(value(feature, "endBound"), Some("BLIND" | "SYMMETRIC")) {
                 owned_formula(
                     feature,
                     ordinal,
                     "depth",
-                    if enabled(feature, "symmetric")? {
+                    if symmetric_extrude(feature)? {
                         "TotalDistance"
                     } else {
                         "AlongDistance"
@@ -1650,28 +1770,30 @@ fn hole(
     if present_scope(feature, "scope")? {
         load(inputs, ordinal, feature)?.body_scope_key(feature, "scope")?;
     }
-    match value(feature, "style") {
+    let row = |key: &'static str| hole_key(feature, key);
+    match value(feature, row("style")) {
         Some("SIMPLE") => {}
         Some("C_BORE") => {
-            length(feature, "cBoreDiameter", history)?;
-            length(feature, "cBoreDepth", history)?;
+            length(feature, row("cBoreDiameter"), history)?;
+            length(feature, row("cBoreDepth"), history)?;
         }
         Some("C_SINK") => {
-            length(feature, "cSinkDiameter", history)?;
-            quantity(parameter(feature, "cSinkAngle")?, true, history)?;
+            length(feature, row("cSinkDiameter"), history)?;
+            quantity(parameter(feature, row("cSinkAngle"))?, true, history)?;
         }
         _ => return Err("this hole style is not supported yet".into()),
     }
-    let through = match value(feature, "endStyle") {
+    let through = match value(feature, row("endStyle")) {
         Some("THROUGH" | "THROUGH_ALL") => true,
         Some("BLIND") => false,
         _ => return Err("this hole end is not supported yet".into()),
     };
-    if tapped && parameter(feature, "tapDrillDiameter").is_ok() {
-        length(feature, "tapDrillDiameter", history)?;
+    let diameter = if tapped && parameter(feature, row("tapDrillDiameter")).is_ok() {
+        "tapDrillDiameter"
     } else {
-        length(feature, "holeDiameter", history)?;
-    }
+        "holeDiameter"
+    };
+    length(feature, row(diameter), history)?;
     if let Some(standard) = standard {
         specification(feature, standard, tapped, history, report)?;
     }
@@ -1679,28 +1801,20 @@ fn hole(
         let tip = if let Some(preset) = tip_angle_preset(feature) {
             preset
         } else {
-            quantity(parameter(feature, "tipAngle")?, true, history)?
+            quantity(parameter(feature, row("tipAngle"))?, true, history)?
         };
         if (tip - std::f64::consts::PI).abs() < DRILL_TIP_ANGLE_TOLERANCE {
         } else if tip > 0.0 && tip < std::f64::consts::PI {
             if !tip_angle_omitted(feature) {
-                required_boolean(feature, "depthToTip")?;
+                required_boolean(feature, row("depthToTip"))?;
             }
         } else {
             return Err("this drill point angle is not supported yet".into());
         }
-        length(feature, "holeDepth", history)?;
+        length(feature, row("holeDepth"), history)?;
     }
-    let mut owned = vec![(
-        if tapped && parameter(feature, "tapDrillDiameter").is_ok() {
-            "tapDrillDiameter"
-        } else {
-            "holeDiameter"
-        },
-        "Diameter",
-        false,
-    )];
-    match value(feature, "style") {
+    let mut owned = vec![(diameter, "Diameter", false)];
+    match value(feature, row("style")) {
         Some("C_BORE") => owned.extend([
             ("cBoreDiameter", "CounterboreDiameter", false),
             ("cBoreDepth", "CounterboreDepth", false),
@@ -1721,7 +1835,7 @@ fn hole(
         owned_formula(
             feature,
             ordinal,
-            key,
+            row(key),
             role,
             if angle {
                 Dimension::Angle
@@ -1809,8 +1923,10 @@ fn thread(
     history: &History,
     report: &mut Report,
 ) -> Reading<()> {
-    if !enabled(feature, "isTappedThrough")? && parameter(feature, "tappedDepth").is_ok() {
-        length(feature, "tappedDepth", history)?;
+    let row = |key: &'static str| hole_key(feature, key);
+    if !enabled(feature, row("isTappedThrough"))? && parameter(feature, row("tappedDepth")).is_ok()
+    {
+        length(feature, row("tappedDepth"), history)?;
     }
     if let Some(source_pitch) = standard.get("pitch") {
         let pitch = source_pitch
@@ -1825,8 +1941,8 @@ fn thread(
             );
         }
     }
-    if parameter(feature, "majorDiameter").is_ok() {
-        length(feature, "majorDiameter", history)?;
+    if parameter(feature, row("majorDiameter")).is_ok() {
+        length(feature, row("majorDiameter"), history)?;
     }
     Ok(())
 }
@@ -1864,11 +1980,14 @@ pub(super) fn tapped_standard(feature: &Value) -> bool {
 }
 
 pub(super) fn through_hole(feature: &Value) -> bool {
-    matches!(value(feature, "endStyle"), Some("THROUGH" | "THROUGH_ALL"))
+    matches!(
+        value(feature, hole_key(feature, "endStyle")),
+        Some("THROUGH" | "THROUGH_ALL")
+    )
 }
 
 pub(super) fn tap_through(feature: &Value) -> Reading<bool> {
-    Ok(through_hole(feature) && enabled(feature, "isTappedThrough")?)
+    Ok(through_hole(feature) && enabled(feature, hole_key(feature, "isTappedThrough"))?)
 }
 
 pub(super) fn pitch_mm(source: &str) -> Option<f64> {

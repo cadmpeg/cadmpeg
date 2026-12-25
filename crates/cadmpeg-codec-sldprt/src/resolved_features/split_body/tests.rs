@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::records::{Feature, FeatureInputName, ObjectId};
+use crate::test_support::history::bare_feature;
+use crate::test_support::history::bare_lane;
+use crate::test_support::records::input_class;
+use crate::test_support::records::input_name;
+use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 const PATH: &str = "corpus/sldprt/extrude_up_to_vertex_low.SLDPRT";
@@ -60,7 +65,7 @@ fn the_first_matching_head_is_read_in_source_order() {
 
 fn cstring(text: &str) -> Vec<u8> {
     let units = text.encode_utf16().collect::<Vec<_>>();
-    let mut bytes = CSTRING_MARKER.to_vec();
+    let mut bytes = STRING_MARKER.to_vec();
     if units.len() < 255 {
         bytes.push(u8::try_from(units.len()).unwrap());
     } else {
@@ -78,11 +83,13 @@ fn cstring(text: &str) -> Vec<u8> {
 fn declared_document(bytes: &mut Vec<u8>, classes: &mut Vec<FeatureInputClass>, path: &str) {
     for name in [DOCUMENT_CLASS, STRING_HANDLE_CLASS] {
         classes.push(FeatureInputClass {
-            id: format!("class-{}", classes.len()),
-            parent: "lane".into(),
             ordinal: u32::try_from(classes.len()).unwrap(),
-            offset: u64::try_from(bytes.len()).unwrap(),
-            name: name.into(),
+            ..input_class(
+                &format!("class-{}", classes.len()),
+                "lane",
+                u64::try_from(bytes.len()).unwrap(),
+                name,
+            )
         });
         bytes.extend_from_slice(&[0xff, 0xff, 1, 0]);
         bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
@@ -173,7 +180,7 @@ fn a_path_longer_than_its_bytes_is_unread() {
     let length = adjacent_handle(0).unwrap()
         + class_head::LEN
         + STRING_HANDLE_CLASS.len()
-        + CSTRING_MARKER.len();
+        + STRING_MARKER.len();
     bytes[length] = 10;
     assert_eq!(paths(&bytes, &classes, 0, bytes.len()), (vec![], 1));
 }
@@ -283,43 +290,30 @@ fn a_complete_document_under_another_tag_is_counted_unread() {
 
 fn feature(id: &str) -> Feature {
     Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: None,
-        ordinal: 0,
         name: "Split1".into(),
         kind: "Localized".into(),
         input_class: Some("moSplitBody_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(id)
     }
 }
 
 fn history(id: &str, features: Vec<Feature>) -> FeatureHistory {
     FeatureHistory {
         id: id.into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features,
+        ..crate::test_support::history::history(features)
     }
 }
 
 fn name(ordinal: u32, offset: usize, value: &str) -> FeatureInputName {
     FeatureInputName {
-        id: format!("name-{ordinal}"),
-        parent: "lane".into(),
         ordinal,
-        offset: u64::try_from(offset).unwrap(),
         object_id: ObjectId::from_value(100 + ordinal),
-        value: value.into(),
+        ..input_name(
+            &format!("name-{ordinal}"),
+            "lane",
+            u64::try_from(offset).unwrap(),
+            value,
+        )
     }
 }
 
@@ -329,20 +323,10 @@ fn lane(
     names: Vec<FeatureInputName>,
 ) -> FeatureInputLane {
     FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
         classes,
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     }
 }
 
@@ -407,7 +391,7 @@ fn the_head_and_paths_are_written_onto_the_feature() {
     state[0] = 4;
     assert_eq!(
         property(feature, "SplitBodyHeadState"),
-        Some(crate::carchive::reader::hex(&state).as_str())
+        Some(cadmpeg_core::text::lower_hex(&state).as_str())
     );
     assert_eq!(
         property(feature, "SplitBodyReferencedDocumentPath0"),
@@ -587,14 +571,9 @@ fn an_unchanged_enriched_history_writes_its_source_member() {
 
 #[test]
 fn document_confirmation_propagates_a_depth_stop() {
-    use cadmpeg_core::decode::{ResourceDimension, ResourceLimits};
+    use cadmpeg_core::decode::ResourceDimension;
     let bytes = tagged_document(PATH);
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 1,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(1);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let Err(CodecError::ResourceLimit(limit)) =

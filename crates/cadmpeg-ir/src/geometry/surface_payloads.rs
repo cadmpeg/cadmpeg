@@ -157,11 +157,9 @@ impl TaperSurfaceConstruction {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|form| &mut form.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.cache.as_mut(),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -307,11 +305,9 @@ impl ExtrusionSurfaceConstruction {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|form| &mut form.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.cache.as_mut(),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -481,7 +477,9 @@ pub struct RevolutionSurfaceConstruction {
     /// interval is in `ProceduralSurface::record_bounds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parameter_interval: Option<IncreasingParameterInterval>,
-    /// Whether the source parameter directions are transposed.
+    /// Whether the first surface parameter turns about the axis and the second
+    /// runs along the directrix. When false, the first runs along the
+    /// directrix.
     transposed: bool,
     /// Cache contract: the revision-gated form, or the legacy
     /// solved-cache tolerance this construction states instead. Absent: it
@@ -525,7 +523,9 @@ struct RevolutionSurfaceConstructionWire {
         deserialize_with = "deserialize_parameter_interval"
     )]
     parameter_interval: Option<[f64; 2]>,
-    /// Whether the source parameter directions are transposed.
+    /// Whether the first surface parameter turns about the axis and the second
+    /// runs along the directrix. When false, the first runs along the
+    /// directrix.
     transposed: bool,
     /// Cache contract: the revision-gated form, or the legacy
     /// solved-cache tolerance this construction states instead. Absent: it
@@ -544,11 +544,9 @@ impl RevolutionSurfaceConstruction {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|form| &mut form.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.cache.as_mut(),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -666,7 +664,7 @@ impl RevolutionSurfaceConstruction {
     pub const fn parameter_interval(&self) -> Option<IncreasingParameterInterval> {
         self.parameter_interval
     }
-    /// Return the transposed.
+    /// Whether the first surface parameter turns about the axis.
     pub fn transposed(&self) -> &bool {
         &self.transposed
     }
@@ -871,6 +869,9 @@ impl TryFrom<OffsetSurfaceConstructionWire> for OffsetSurfaceConstruction {
 }
 
 /// Admitted subset surface parameters.
+///
+/// Each parameter of the subset runs from zero. The solved form of the subset
+/// is the solved form of its whole support, in the parameters of the support.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SubsetSurfaceConstructionWire"))]
@@ -1279,11 +1280,9 @@ impl SumSurfaceConstruction {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|form| &mut form.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.cache.as_mut(),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -2454,16 +2453,11 @@ impl SweepSurfacePayload {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
+        super::legacy_cache::write_contract_tolerance(
             self.native
                 .as_mut()
-                .and_then(|construction| {
-                    construction
-                        .cache
-                        .as_mut()
-                        .and_then(CacheContract::form_mut)
-                })
-                .map(|form| &mut form.cache),
+                .and_then(|construction| construction.cache.as_mut()),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -2487,12 +2481,9 @@ impl DeformableSurfacePayload {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.construction
-                .cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|form| &mut form.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.construction.cache.as_mut(),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -2515,11 +2506,9 @@ impl BlendSurfacePayload {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|construction| &mut construction.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.cache.as_mut(),
+            |construction| &mut construction.cache,
             write,
         )
     }

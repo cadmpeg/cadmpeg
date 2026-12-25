@@ -112,8 +112,7 @@ pub(crate) mod surf_desc {
 
 #[derive(Debug, Default)]
 struct Arrays {
-    f64s: HashMap<u32, Vec<f64>>,
-    u16s: HashMap<u32, Vec<u16>>,
+    spans: HashMap<(u8, u32), Vec<ArraySpan>>,
     compact: HashMap<u32, Vec<CompactArray>>,
 }
 
@@ -138,7 +137,10 @@ struct CurveDescriptor {
     /// two-dimensional curve (`dimension` 3: `u·w v·w w`) from a polynomial
     /// model-space one with the same `dimension`.
     rational: bool,
+    /// The declared count of distinct knots.
+    knot_count: usize,
     control_attr: u32,
+    multiplicity_attr: u32,
     knot_attr: u32,
 }
 
@@ -214,7 +216,7 @@ fn parse_surface_descriptor_at(bytes: &[u8], payload: usize) -> Option<SurfaceDe
     let _surface_form = *bytes.get(p + surf_desc::SURFACE_FORM)?;
     let dimension = View::u16_be_at(bytes, p + surf_desc::VERTEX_DIM).map(usize::from)?;
     let mut refs_end = p + surf_desc::ARRAY_REFS;
-    let refs = crate::xt::emitted::topology::native_refs::<5>(bytes, &mut refs_end)?;
+    let refs = crate::xt::framing::read_sequence_at::<5>(bytes, &mut refs_end)?;
 
     if attr <= 1
         || u_degree == 0
@@ -278,18 +280,14 @@ fn wrapper_fields(bytes: &[u8], p: usize) -> Option<(u32, u32, usize)> {
     let attr = crate::pointer::read_at(bytes, &mut at)?;
     View::u32_be_at(bytes, at)?;
     at += 4;
-    crate::xt::emitted::topology::native_refs::<5>(bytes, &mut at)?;
+    crate::xt::framing::read_sequence_at::<5>(bytes, &mut at)?;
     matches!(bytes.get(at), Some(0x2b | 0x2d)).then_some(())?;
     at += b_curve::NURBS - b_curve::SENSE;
     let descriptor = crate::pointer::read_at(bytes, &mut at)?;
     Some((attr, descriptor, at))
 }
 
-fn scan_arrays(
-    bytes: &[u8],
-    referenced_attrs: Option<&HashSet<u32>>,
-    compact_attrs: Option<&HashSet<u32>>,
-) -> Arrays {
+fn scan_arrays(bytes: &[u8], attrs: &HashSet<u32>) -> Arrays {
     let mut arrays = Arrays::default();
     for off in 0..bytes.len().checked_sub(9).map_or(0, |end| end) {
         if bytes.get(off) == Some(&0) {
@@ -297,7 +295,7 @@ fn scan_arrays(
             if count > 0 {
                 let mut values_at = off + compact_arr::ATTR;
                 if let Some(attr) = crate::pointer::read_at(bytes, &mut values_at)
-                    .filter(|attr| compact_attrs.is_some_and(|attrs| attrs.contains(attr)))
+                    .filter(|attr| attrs.contains(attr))
                 {
                     arrays
                         .compact
@@ -317,52 +315,15 @@ fn scan_arrays(
         let Some((count, attr, values_at)) = array_header(bytes, p) else {
             continue;
         };
-        if attr <= 1
-            || count > MAX_ARRAY_VALUES
-            || referenced_attrs.is_some_and(|attrs| !attrs.contains(&attr))
-        {
-            continue;
-        }
-        if tag == 0x7f {
-            if count
-                .checked_mul(2)
-                .and_then(|size| values_at.checked_add(size))
-                .is_none_or(|end| end > bytes.len())
-            {
-                continue;
-            }
-            if arrays.u16s.contains_key(&attr) {
-                continue;
-            }
-            let Some(values) = (0..count)
-                .map(|i| View::u16_be_at(bytes, values_at + i * 2))
-                .collect::<Option<Vec<_>>>()
-            else {
-                continue;
-            };
-            arrays.u16s.entry(attr).or_insert(values);
-        } else {
-            if count
-                .checked_mul(8)
-                .and_then(|size| values_at.checked_add(size))
-                .is_none_or(|end| end > bytes.len())
-            {
-                continue;
-            }
-            if arrays.f64s.contains_key(&attr) {
-                continue;
-            }
-            let Some(values) = (0..count)
-                .map(|i| View::f64_be_at(bytes, values_at + i * 8))
-                .collect::<Option<Vec<_>>>()
-            else {
-                continue;
-            };
-            // The native surface format can reserve physical knot slots beyond
-            // the descriptor's distinct-knot count. Their bits are not
-            // semantic data when the matching multiplicities are zero, so
-            // defer finite-value checks until descriptor binding.
-            arrays.f64s.entry(attr).or_insert(values);
+        if count <= MAX_ARRAY_VALUES && attrs.contains(&attr) {
+            arrays
+                .spans
+                .entry((tag, attr))
+                .or_default()
+                .push(ArraySpan {
+                    start: values_at,
+                    count,
+                });
         }
     }
     arrays
@@ -393,8 +354,8 @@ fn parse_curve_descriptor(bytes: &[u8], p: usize) -> Option<(u32, CurveDescripto
     let control_count =
         View::u32_be_at(bytes, p + curve_desc::CONTROL_COUNT).map(index_from_u32)?;
     let dimension = View::u16_be_at(bytes, p + curve_desc::DIMENSION).map(usize::from)?;
-    let _knot_count = View::u32_be_at(bytes, p + curve_desc::KNOT_COUNT).map(index_from_u32)?;
-    let ([control_attr, _multiplicity_attr, knot_attr], at) = descriptor_refs(
+    let knot_count = View::u32_be_at(bytes, p + curve_desc::KNOT_COUNT).map(index_from_u32)?;
+    let ([control_attr, multiplicity_attr, knot_attr], at) = descriptor_refs(
         bytes,
         p,
         [
@@ -412,7 +373,9 @@ fn parse_curve_descriptor(bytes: &[u8], p: usize) -> Option<(u32, CurveDescripto
             control_count,
             dimension,
             rational: logical_byte(bytes, p + curve_desc::RATIONAL)?,
+            knot_count,
             control_attr,
+            multiplicity_attr,
             knot_attr,
         },
         at,
@@ -496,41 +459,8 @@ fn unique_knots(knots: &[f64]) -> (Vec<f64>, Vec<usize>) {
     (values, multiplicities)
 }
 
-fn array_span(bytes: &[u8], tag: u8, attr: u32) -> Option<(usize, usize)> {
-    for off in 0..bytes.len().checked_sub(9).map_or(0, |end| end) {
-        let Some(p) = array_body(bytes, off, tag) else {
-            continue;
-        };
-        let Some(count) = View::u32_be_at(bytes, p + arr_hdr::COUNT).map(index_from_u32) else {
-            continue;
-        };
-        if array_header(bytes, p).map(|(_, attr, _)| attr) == Some(attr) {
-            return Some((array_header(bytes, p)?.2, count));
-        }
-    }
-    None
-}
-
-fn array_spans(bytes: &[u8], arrays: &Arrays, tag: u8, attr: u32) -> Vec<ArraySpan> {
-    let mut spans = Vec::new();
-    for off in 0..bytes.len().checked_sub(9).map_or(0, |end| end) {
-        let Some(p) = array_body(bytes, off, tag) else {
-            continue;
-        };
-        let Some(count) = View::u32_be_at(bytes, p + arr_hdr::COUNT)
-            .and_then(|value| usize::try_from(value).ok())
-        else {
-            continue;
-        };
-        if count <= MAX_ARRAY_VALUES
-            && array_header(bytes, p).map(|(_, attr, _)| attr) == Some(attr)
-        {
-            spans.push(ArraySpan {
-                start: array_header(bytes, p).map_or(p + arr_hdr::LEN, |(_, _, at)| at),
-                count,
-            });
-        }
-    }
+fn array_spans(arrays: &Arrays, tag: u8, attr: u32) -> Vec<ArraySpan> {
+    let mut spans = arrays.spans.get(&(tag, attr)).cloned().unwrap_or_default();
     for array in arrays.compact.get(&attr).into_iter().flatten() {
         spans.push(ArraySpan {
             start: array.values_at,
@@ -562,13 +492,15 @@ fn u16_values(bytes: &[u8], span: ArraySpan) -> Option<Vec<u16>> {
         .collect()
 }
 
+/// The value array that holds the homogeneous poles `old_values`: the only one
+/// of their count, or the only one of that count with these values.
 fn unique_control_span(
     bytes: &[u8],
     arrays: &Arrays,
     attr: u32,
     old_values: &[f64],
 ) -> Option<ArraySpan> {
-    let mut spans = array_spans(bytes, arrays, 0x2d, attr);
+    let mut spans = array_spans(arrays, 0x2d, attr);
     spans.retain(|span| span.count == old_values.len());
     if let [span] = spans.as_slice() {
         return Some(*span);
@@ -589,7 +521,9 @@ fn unique_control_span(
     selected
 }
 
-fn unique_surface_knot_span(
+/// The knot array that holds `old_values` beside a multiplicity array that
+/// holds `old_multiplicities`, when it is the only one.
+fn unique_knot_span(
     bytes: &[u8],
     arrays: &Arrays,
     (knot_attr, multiplicity_attr): (u32, u32),
@@ -600,8 +534,8 @@ fn unique_surface_knot_span(
     if old_values.len() != declared_count || old_multiplicities.len() != declared_count {
         return None;
     }
-    let knot_spans = array_spans(bytes, arrays, 0x80, knot_attr);
-    let multiplicity_spans = array_spans(bytes, arrays, 0x7f, multiplicity_attr);
+    let knot_spans = array_spans(arrays, 0x80, knot_attr);
+    let multiplicity_spans = array_spans(arrays, 0x7f, multiplicity_attr);
     let mut pairs = Vec::new();
     for knot_span in knot_spans {
         let Some(knots) = f64_values(bytes, knot_span) else {
@@ -616,7 +550,7 @@ fn unique_surface_knot_span(
                 continue;
             };
             let Some((knots, multiplicities)) =
-                surface_knot_arrays(&knots, &multiplicities, declared_count)
+                declared_knots(&knots, &multiplicities, declared_count)
             else {
                 continue;
             };
@@ -636,6 +570,47 @@ fn unique_surface_knot_span(
     match pairs.as_slice() {
         [(knots, _)] => Some(*knots),
         _ => None,
+    }
+}
+
+/// The distinct knots of one parameter direction before and after an edit that
+/// keeps the multiplicities.
+struct KnotEdit {
+    old: Vec<f64>,
+    multiplicities: Vec<usize>,
+    new: Vec<f64>,
+}
+
+impl KnotEdit {
+    fn new(old: &[f64], new: &[f64]) -> Option<Self> {
+        let (old, multiplicities) = unique_knots(old);
+        let (new, new_multiplicities) = unique_knots(new);
+        (multiplicities == new_multiplicities).then_some(Self {
+            old,
+            multiplicities,
+            new,
+        })
+    }
+
+    fn write(
+        self,
+        bytes: &[u8],
+        arrays: &Arrays,
+        attrs: (u32, u32),
+        declared_count: usize,
+    ) -> Option<ArrayWrite> {
+        let span = unique_knot_span(
+            bytes,
+            arrays,
+            attrs,
+            declared_count,
+            &self.old,
+            &self.multiplicities,
+        )?;
+        Some(ArrayWrite {
+            start: span.start,
+            values: self.new,
+        })
     }
 }
 
@@ -712,7 +687,7 @@ fn scan_surface_descriptors(bytes: &[u8]) -> HashMap<u32, SurfaceDescriptor> {
     out
 }
 
-fn surface_knot_arrays<'a>(
+fn declared_knots<'a>(
     unique: &'a [f64],
     multiplicities: &'a [u16],
     declared_count: usize,
@@ -786,11 +761,7 @@ pub fn curve_patch_plan(
     {
         return None;
     }
-    let (old_unique, old_mult) = unique_knots(old.knots());
-    let (new_unique, new_mult) = unique_knots(new.knots());
-    if old_mult != new_mult || old_unique.len() != new_unique.len() {
-        return None;
-    }
+    let knots = KnotEdit::new(old.knots(), new.knots())?;
     let mut p = wrapper_offset.checked_add(2)?;
     if bytes.get(p) == Some(&0xff) {
         p += 1;
@@ -803,21 +774,28 @@ pub fn curve_patch_plan(
     {
         return None;
     }
+    let arrays = scan_arrays(
+        bytes,
+        &HashSet::from([
+            descriptor.control_attr,
+            descriptor.multiplicity_attr,
+            descriptor.knot_attr,
+        ]),
+    );
+    let old_poles = homogeneous_poles(old.pole_rows(), scale)?;
     let poles = homogeneous_poles(new.pole_rows(), scale)?;
-    let (control_start, control_count) = array_span(bytes, 0x2d, descriptor.control_attr)?;
-    let (knot_start, knot_count) = array_span(bytes, 0x80, descriptor.knot_attr)?;
-    if control_count != poles.len() || knot_count != new_unique.len() {
-        return None;
-    }
+    let control_span = unique_control_span(bytes, &arrays, descriptor.control_attr, &old_poles)?;
     Some(vec![
         ArrayWrite {
-            start: control_start,
+            start: control_span.start,
             values: poles,
         },
-        ArrayWrite {
-            start: knot_start,
-            values: new_unique,
-        },
+        knots.write(
+            bytes,
+            &arrays,
+            (descriptor.knot_attr, descriptor.multiplicity_attr),
+            descriptor.knot_count,
+        )?,
     ])
 }
 
@@ -841,23 +819,9 @@ pub fn surface_patch_plan(
     {
         return None;
     }
-    let (old_u, old_u_mult) = unique_knots(old.u_knots());
-    let (new_u, new_u_mult) = unique_knots(new.u_knots());
-    let (old_v, old_v_mult) = unique_knots(old.v_knots());
-    let (new_v, new_v_mult) = unique_knots(new.v_knots());
-    if old_u_mult != new_u_mult
-        || old_v_mult != new_v_mult
-        || old_u.len() != new_u.len()
-        || old_v.len() != new_v.len()
-    {
-        return None;
-    }
+    let u_knots = KnotEdit::new(old.u_knots(), new.u_knots())?;
+    let v_knots = KnotEdit::new(old.v_knots(), new.v_knots())?;
     let descriptors = scan_surface_descriptors(bytes);
-    let compact_attrs = descriptors
-        .values()
-        .flat_map(|descriptor| descriptor.refs)
-        .collect::<HashSet<_>>();
-    let arrays = scan_arrays(bytes, Some(&compact_attrs), Some(&compact_attrs));
     let mut p = wrapper_offset.checked_add(2)?;
     if bytes.get(p) == Some(&0xff) {
         p += 1;
@@ -867,7 +831,8 @@ pub fn surface_patch_plan(
         .map(|(_, descriptor, _)| descriptor)
         .or_else(|| word_at(bytes, descriptor_at))?;
     let descriptor = descriptors.get(&descriptor_attr)?;
-    let [control_attr, _, _, u_knot_attr, v_knot_attr] = descriptor.refs;
+    let [control_attr, u_multiplicity_attr, v_multiplicity_attr, u_knot_attr, v_knot_attr] =
+        descriptor.refs;
     let dimension = if old.weights().is_some() { 4 } else { 3 };
     if descriptor.u_degree != old.u_degree()
         || descriptor.v_degree != old.v_degree()
@@ -879,44 +844,27 @@ pub fn surface_patch_plan(
     {
         return None;
     }
+    let arrays = scan_arrays(bytes, &HashSet::from(descriptor.refs));
     let old_poles = homogeneous_grid_poles(old.pole_grid(), scale)?;
     let poles = homogeneous_grid_poles(new.pole_grid(), scale)?;
     let control_span = unique_control_span(bytes, &arrays, control_attr, &old_poles)?;
-    let u_knot_span = unique_surface_knot_span(
-        bytes,
-        &arrays,
-        (u_knot_attr, descriptor.refs[1]),
-        descriptor.u_knot_count,
-        &old_u,
-        &old_u_mult,
-    )?;
-    let v_knot_span = unique_surface_knot_span(
-        bytes,
-        &arrays,
-        (v_knot_attr, descriptor.refs[2]),
-        descriptor.v_knot_count,
-        &old_v,
-        &old_v_mult,
-    )?;
-    if control_span.count < poles.len()
-        || u_knot_span.count < new_u.len()
-        || v_knot_span.count < new_v.len()
-    {
-        return None;
-    }
     Some(vec![
         ArrayWrite {
             start: control_span.start,
             values: poles,
         },
-        ArrayWrite {
-            start: u_knot_span.start,
-            values: new_u,
-        },
-        ArrayWrite {
-            start: v_knot_span.start,
-            values: new_v,
-        },
+        u_knots.write(
+            bytes,
+            &arrays,
+            (u_knot_attr, u_multiplicity_attr),
+            descriptor.u_knot_count,
+        )?,
+        v_knots.write(
+            bytes,
+            &arrays,
+            (v_knot_attr, v_multiplicity_attr),
+            descriptor.v_knot_count,
+        )?,
     ])
 }
 

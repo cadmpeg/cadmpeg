@@ -2,6 +2,8 @@
 //! Procedural carriers: bounded supports, directly evaluated extrusions,
 //! and solved caches with an admitted fit tolerance.
 
+use cadmpeg_ir::codec::write::approximation::linear_sweep_directrix;
+use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
@@ -10,6 +12,7 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::units::FiniteVector;
 
 use super::curve::CurveChart;
 use super::placement::Placement;
@@ -26,7 +29,7 @@ impl<'ir> Carrier<'ir> {
     /// The carrier of `surface` placed by `body`, with procedural
     /// constructions resolved through `owners`.
     pub(crate) fn resolve_in(
-        owners: &Owners<'ir>,
+        owners: &Owners<'_, 'ir>,
         surface: &'ir Surface,
         body: Placement,
     ) -> Measure<Self> {
@@ -53,7 +56,7 @@ impl<'ir> Carrier<'ir> {
     /// only when `follow_support` is set, so a support chain stops after one
     /// step.
     fn resolve_procedural(
-        owners: &Owners<'ir>,
+        owners: &Owners<'_, 'ir>,
         surface: &'ir Surface,
         body: Placement,
         follow_support: bool,
@@ -104,7 +107,7 @@ impl<'ir> Carrier<'ir> {
                 }
             }
         }
-        if matches!(definition, Some(ProceduralSurfaceDefinition::Offset(_))) {
+        if definition.is_some_and(|definition| definition.uniform_offset().is_some()) {
             if let Some(carrier) = Self::resolve_offset(owners, surface, body)? {
                 return Ok(carrier);
             }
@@ -147,7 +150,7 @@ impl<'ir> Carrier<'ir> {
         Ok(carrier)
     }
     fn resolve_offset(
-        owners: &Owners<'ir>,
+        owners: &Owners<'_, 'ir>,
         surface: &'ir Surface,
         body: Placement,
     ) -> Measure<Option<Self>> {
@@ -162,18 +165,18 @@ impl<'ir> Carrier<'ir> {
             let SurfaceGeometry::Procedural { construction, .. } = &support.geometry else {
                 break;
             };
-            let Some(ProceduralSurfaceDefinition::Offset(offset)) = owners
+            let Some((offset_support, offset_distance)) = owners
                 .procedural_surface(construction.as_str())
-                .map(ProceduralSurface::definition)
+                .and_then(|procedural| procedural.definition().uniform_offset())
             else {
                 break;
             };
-            reach += offset.distance().get().abs() * body.scale;
-            distance = offset.distance().get();
+            distance = offset_distance.get();
+            reach += distance.abs() * body.scale;
             if !reach.is_finite() {
                 return Ok(None);
             }
-            let Some(next) = owners.surface(offset.support().as_str()) else {
+            let Some(next) = owners.surface(offset_support.as_str()) else {
                 return Ok(None);
             };
             support = next;
@@ -186,13 +189,17 @@ impl<'ir> Carrier<'ir> {
             Chart::Nurbs(nurbs) => {
                 nurbs.evaluation = Some(&surface.id);
                 nurbs.offset_reach = reach;
-                if seen.len() == 2
-                    && matches!(
-                        support.geometry,
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
-                    )
+                if let (2, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(net))) =
+                    (seen.len(), &support.geometry)
                 {
-                    nurbs.column_offset = Some(distance);
+                    // The column offsets along the cross product of the
+                    // support's partials, the construction along its oriented
+                    // normal.
+                    nurbs.column_offset = Some(if net.normal_reversed() {
+                        -distance
+                    } else {
+                        distance
+                    });
                 }
             }
             Chart::Procedural(procedural) => procedural.surface = &surface.id,
@@ -210,7 +217,7 @@ impl<'ir> Carrier<'ir> {
     /// supports, or why it has none. A support that is a zero-radius blend
     /// is its spine curve.
     fn canal_chart(
-        owners: &Owners<'ir>,
+        owners: &Owners<'_, 'ir>,
         blend: &'ir BlendSurfacePayload,
         body: Placement,
     ) -> Result<CanalChart<'ir>, &'static str> {
@@ -276,7 +283,7 @@ impl<'ir> Carrier<'ir> {
     /// leaf: an extrusion or a linear sweep of a directrix, and a revolution
     /// of a directrix about an axis.
     fn evaluated_chart(
-        owners: &Owners<'ir>,
+        owners: &Owners<'_, 'ir>,
         surface: &'ir Surface,
         definition: Option<&'ir ProceduralSurfaceDefinition>,
         procedural: Option<&'ir ProceduralSurface>,
@@ -327,6 +334,46 @@ impl<'ir> Carrier<'ir> {
                     ),
                 ))
             }
+            ProceduralSurfaceDefinition::Extrusion(extrusion) => {
+                // The interval, record bounds or reversal of the construction
+                // map `u` onto the directrix. The moved directrix states its
+                // spline in `u`, and the evaluator has no point outside the
+                // stated `u` interval. A solved cache with its fit tolerance
+                // stays the carrier: it states its own period and tolerance.
+                let procedural = procedural?;
+                let cached = matches!(
+                    &surface.geometry,
+                    SurfaceGeometry::Procedural { cache: Some(cache), .. }
+                        if !matches!(cache, SolvedSurfaceGeometry::Unknown { .. })
+                );
+                if cached && procedural.cache_fit_tolerance().is_some() {
+                    return None;
+                }
+                let moved = linear_sweep_directrix(&owners.index, procedural)?;
+                let [mut low, mut high] = nurbs_curve_parameter_domain(&moved)?.endpoints();
+                let stated = procedural.directrix_carrier_interval().or_else(|| {
+                    extrusion
+                        .parameter_interval()
+                        .map(FiniteVector::finite_components)
+                });
+                if let Some([start, end]) = stated {
+                    low = low.max(start.get());
+                    high = high.min(end.get());
+                }
+                if low >= high {
+                    return None;
+                }
+                Some((
+                    "extrusion",
+                    chart(
+                        [None, None],
+                        [[low, high], [0.0, 0.0]],
+                        [DIRECTRIX_SEED_COUNT, 0],
+                        [Some([low, high]), None],
+                        true,
+                    ),
+                ))
+            }
             ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
                 let (period, seeds, clamp) =
                     directrix_parameters(owners, revolution.directrix(), body)?;
@@ -359,7 +406,7 @@ type DirectrixParameters = (Option<f64>, [f64; 2], Option<[f64; 2]>);
 /// and the interval a non-periodic parameter stays in. `None` when the
 /// directrix does not resolve or has no parameterization.
 fn directrix_parameters(
-    owners: &Owners<'_>,
+    owners: &Owners<'_, '_>,
     directrix: &CurveId,
     body: Placement,
 ) -> Option<DirectrixParameters> {
@@ -387,7 +434,7 @@ fn constant_radius(blend: &BlendSurfacePayload) -> Option<f64> {
 
 /// Whether `surface` is an offset whose chain of offset supports reaches a
 /// blend or does not end.
-fn offsets_a_blend(owners: &Owners<'_>, surface: &Surface) -> bool {
+fn offsets_a_blend(owners: &Owners<'_, '_>, surface: &Surface) -> bool {
     let mut current = surface;
     let mut seen = std::collections::HashSet::new();
     loop {
@@ -397,19 +444,22 @@ fn offsets_a_blend(owners: &Owners<'_>, surface: &Surface) -> bool {
         let SurfaceGeometry::Procedural { construction, .. } = &current.geometry else {
             return false;
         };
-        match owners
+        let Some(definition) = owners
             .procedural_surface(construction.as_str())
             .map(ProceduralSurface::definition)
-        {
-            Some(ProceduralSurfaceDefinition::Offset(offset)) => {
-                match owners.surface(offset.support().as_str()) {
-                    Some(next) => current = next,
-                    None => return false,
-                }
-            }
-            Some(ProceduralSurfaceDefinition::Blend(_)) => return seen.len() > 1,
-            _ => return false,
+        else {
+            return false;
+        };
+        if matches!(definition, ProceduralSurfaceDefinition::Blend(_)) {
+            return seen.len() > 1;
         }
+        let Some(next) = definition
+            .uniform_offset()
+            .and_then(|(support, _)| owners.surface(support.as_str()))
+        else {
+            return false;
+        };
+        current = next;
     }
 }
 
@@ -420,7 +470,7 @@ fn offsets_a_blend(owners: &Owners<'_>, surface: &Surface) -> bool {
 /// lies away from the centre beyond the chord between its ends.
 pub(crate) fn sampled_blend_facing_away(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    owners: &Owners<'_>,
+    owners: &Owners<'_, '_>,
     surface: &Surface,
     geometry: SolvedSurfaceGeometry,
 ) -> Result<SolvedSurfaceGeometry, cadmpeg_core::decode::ResourceLimit> {

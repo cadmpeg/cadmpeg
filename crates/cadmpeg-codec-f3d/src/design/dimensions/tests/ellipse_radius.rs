@@ -1,33 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::{ellipse, sketch_entity};
 use crate::design::sketches::{SketchConstraintDefinition, SketchEntity, SketchGeometry};
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
-
-fn entity(id: &str, geometry: SketchGeometry) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(id).unwrap(),
-        SketchId::mint("generated:test:sketch#0").unwrap(),
-        geometry,
-    )
-}
-
-fn ellipse(id: &str, center: Point2) -> SketchEntity {
-    entity(
-        id,
-        SketchGeometry::Curve(PlanarCurve::Ellipse {
-            center: FinitePoint2::new(center).unwrap(),
-            major: UnitVector2::new([1.0, 0.0]).unwrap(),
-            radii: [
-                PositiveLength::new(4.0).unwrap(),
-                PositiveLength::new(2.0).unwrap(),
-            ],
-            range: None,
-        }),
-    )
-}
+use cadmpeg_ir::scalar::Length;
 
 #[test]
 fn a_linear_annotation_with_an_ellipse_radius_mask_states_that_radius() {
@@ -38,7 +13,7 @@ fn a_linear_annotation_with_an_ellipse_radius_mask_states_that_radius() {
         DesignDimensionAnnotationOperand,
     };
     let ellipse = ellipse("generated:test:ellipse#first", Point2::new(1.0, 2.0));
-    let circle = entity(
+    let circle = sketch_entity(
         "generated:test:circle#second",
         SketchGeometry::circle(Point2::new(1.0, 2.0), Length::new(4.0).unwrap()).unwrap(),
     );
@@ -113,7 +88,7 @@ fn a_linear_annotation_with_an_ellipse_radius_mask_states_that_radius() {
         crate::design::dimensions::annotation_ellipse_radius_definition(
             frame,
             entity,
-            (&parameter(kind, unit, centimetres), &parameter_id),
+            super::driving(&parameter(kind, unit, centimetres), &parameter_id),
             tolerance,
         )
     };
@@ -132,6 +107,19 @@ fn a_linear_annotation_with_an_ellipse_radius_mask_states_that_radius() {
     assert!(matches!(
         state(&minor, &ellipse, "Linear Dimension-2", 0.2),
         Some(SketchConstraintDefinition::MinorRadius { entity, .. }) if entity == *ellipse.id()
+    ));
+    // The literal of a driven dimension can differ from the solved radius.
+    assert!(matches!(
+        crate::design::dimensions::annotation_ellipse_radius_definition(
+            &major,
+            &ellipse,
+            crate::design::dimensions::MeasuredParameter {
+                value: 0.4,
+                ..super::driving(&parameter("Linear Dimension-2", "mm", 0.2), &parameter_id)
+            },
+            0.0,
+        ),
+        Some(SketchConstraintDefinition::MajorRadius { .. })
     ));
     assert!(state(&major, &ellipse, "Linear Dimension-2", 0.2).is_none());
     assert!(state(&minor, &ellipse, "Linear Dimension-2", 0.4).is_none());

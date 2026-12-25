@@ -5,18 +5,8 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::records::references::DesignClassTag;
+use crate::test_support::lp_utf16;
 use cadmpeg_core::serde_erase::json;
-
-pub(super) fn push_lp_utf16(bytes: &mut Vec<u8>, value: &str) {
-    bytes.extend_from_slice(
-        &u32::try_from(value.encode_utf16().count())
-            .unwrap()
-            .to_le_bytes(),
-    );
-    for unit in value.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-}
 
 pub(super) fn push_marked(bytes: &mut Vec<u8>, target: u32) {
     bytes.push(1);
@@ -55,12 +45,12 @@ pub(super) fn push_wide_operand_path(
     bytes.truncate(bytes.len() - 4);
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
-    push_lp_utf16(bytes, guid);
-    push_lp_utf16(bytes, "22222222-2222-2222-2222-222222222222");
-    push_lp_utf16(bytes, "33333333-3333-3333-3333-333333333333");
+    lp_utf16(bytes, guid);
+    lp_utf16(bytes, "22222222-2222-2222-2222-222222222222");
+    lp_utf16(bytes, "33333333-3333-3333-3333-333333333333");
     bytes.extend_from_slice(&2_u64.to_le_bytes());
-    push_lp_utf16(bytes, "44444444-4444-4444-4444-444444444444");
-    push_lp_utf16(bytes, "55555555-5555-5555-5555-555555555555");
+    lp_utf16(bytes, "44444444-4444-4444-4444-444444444444");
+    lp_utf16(bytes, "55555555-5555-5555-5555-555555555555");
     bytes.extend_from_slice(&2_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 8]);
     let wrapper = bytes.len();
@@ -172,7 +162,7 @@ fn compact_wide_assemble_scope_reads_owners_frames_and_wide_operand_paths() {
     use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
     let locator = "2E3AC990-483D-4A55-8662-C064B976A957";
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (64, (locator, 5)),
         (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
         (67, (locator, 5)),
@@ -224,7 +214,7 @@ fn compact_wide_assemble_scope_reads_owners_frames_and_wide_operand_paths() {
 fn compact_wide_operand_flag_is_the_frame_sense() {
     use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
     use crate::records::feature::assembly::DesignJointFrameSense;
-    let types = std::collections::HashMap::new();
+    let types = crate::design::decode::meta::StreamTypes::default();
     let alignment = |flag: u8| {
         let (mut bytes, scope, owners) = compact_wide_scope_fixture(true);
         bytes[21] = flag;

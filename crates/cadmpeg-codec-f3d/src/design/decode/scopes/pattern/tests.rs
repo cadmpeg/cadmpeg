@@ -39,7 +39,7 @@ fn tested_rectangular_pattern_construction(
         records,
         scope,
         parameter_owners,
-        &std::collections::HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
     )
     .unwrap()
 }
@@ -124,6 +124,8 @@ fn circular_pattern_axis_prefers_one_inline_carrier() {
         origin_offset: 29,
         direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
         direction_offset: 53,
+        entity_kind: None,
+        record_length: None,
     };
 
     let historical_only = [CircularPatternAxisCandidate {
@@ -375,13 +377,14 @@ fn run_pattern_constructions_fixture() {
             &[]
         ),
         Some(DesignCircularPatternConstruction {
+            axis_entity: None,
             axis_separator_flag_offset: None,
             symmetric: None,
             suppressed: None,
             count: std::num::NonZeroU32::new(25).unwrap(),
             count_record_index,
             count_offset: u64_from_index(count_start + 40),
-            angle: cadmpeg_ir::scalar::PositiveAngle::new(std::f64::consts::TAU)
+            angle: cadmpeg_ir::scalar::NonZeroAngle::new(std::f64::consts::TAU)
                 .expect("checked fixture value"),
             angle_record_index,
             angle_offset: u64_from_index(angle_start + 40),
@@ -393,6 +396,8 @@ fn run_pattern_constructions_fixture() {
                 )
                 .expect("unit axis"),
                 direction_offset: u64_from_index(axis_start + 49),
+                entity_kind: Some(9),
+                record_length: Some(195),
             },
             axis_record_index,
             selection_record_index,
@@ -468,6 +473,19 @@ fn run_pattern_constructions_fixture() {
     assert_eq!(owner_backed.count_offset, 101);
     assert_eq!(owner_backed.angle.get(), std::f64::consts::TAU);
     assert_eq!(owner_backed.angle_offset, 202);
+    for (angle, read) in [(-1.5, Some(-1.5)), (0.0, None)] {
+        let owners = [
+            owner(count_record_index, 0, 25.0, 101),
+            owner(angle_record_index, 1, angle, 202),
+        ];
+        let construction = tested_circular_pattern_construction_with_owners(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            &scope,
+            &owners,
+        );
+        assert_eq!(construction.map(|stored| stored.angle.get()), read);
+    }
     bytes[count_start + 4] = b'3';
     bytes[angle_start + 4] = b'3';
 
@@ -509,10 +527,7 @@ fn run_pattern_constructions_fixture() {
                 values.extend([axis_record_index, selection_record_index]);
                 crate::records::identity::ReferenceRun::unlocated(values)
             };
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -566,10 +581,7 @@ fn run_pattern_constructions_fixture() {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 100, 50, 51, 52, 53, 110, 120, 130, 140,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let rectangular = tested_rectangular_pattern_construction(
@@ -650,9 +662,7 @@ fn run_pattern_constructions_fixture() {
             draft.frame_length = 627;
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![50, 51, 52, 53]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     let alignment = exact_assembly_alignment(
@@ -695,10 +705,7 @@ fn run_pattern_constructions_fixture() {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 50, 51, 52, 53, 60, 61, 62, 63,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert!(exact_assembly_alignment(
@@ -767,10 +774,7 @@ fn run_pattern_constructions_fixture() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![50, 51, 52, 53, 64, 65]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert!(exact_assembly_alignment(
@@ -806,10 +810,7 @@ fn run_pattern_constructions_fixture() {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 50, 51, 52, 53, 60, 61, 62, 63, 64, 65,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert!(exact_assembly_alignment(
@@ -857,10 +858,7 @@ fn run_pattern_constructions_fixture() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![50, 51, 52, 53]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
 
@@ -1087,10 +1085,7 @@ fn run_pattern_constructions_fixture() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![draft.record_index]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let mut second_joint_origin = first_joint_origin.clone();
@@ -1172,10 +1167,7 @@ fn run_pattern_constructions_fixture() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![draft.record_index]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let mut single_frame_scopes = [single_frame_assembly, single_frame_joint_origin];
@@ -1560,6 +1552,8 @@ mod compact_spacing;
 mod direction_records;
 mod entity_kinds;
 mod inactive_direction_one;
+mod instance_references;
+mod legacy_axis_seed_members;
 mod older_payload;
 mod rectangular_instance_caps;
 mod suppressed_instances;
@@ -1767,7 +1761,7 @@ fn rectangular_pattern_payload_distribution_reads_symmetric_and_distance_type() 
             &scope,
             &construction,
             &[direction],
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         )
     };
 
@@ -1814,7 +1808,7 @@ fn rectangular_pattern_payload_distribution_reads_symmetric_and_distance_type() 
         &scope,
         &construction,
         &[],
-        &std::collections::HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
     )
     .is_some());
 }

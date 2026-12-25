@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::decode_prt;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -65,9 +66,14 @@ pub(super) fn history(operations: Vec<Operation>) -> History {
     }
 }
 
+fn stated_root(ir: &mut CadIr) -> (ProductDefinitionId, bool) {
+    crate::test_support::with_decode_context(|ctx| root_definition(ctx, ir))
+        .expect("root definition")
+}
+
 /// States `history` in `ir`, and returns the losses it charges.
 pub(super) fn project_history(ir: &mut CadIr, history: &History) -> Vec<LossNote> {
-    let (definition, _) = root_definition(ir).expect("root definition");
+    let (definition, _) = stated_root(ir);
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
         let entities = history
@@ -138,10 +144,10 @@ fn body(key: &str) -> Body {
     }
 }
 
-#[test]
-fn segment_backed_input_without_operations_uses_expression_scope() {
+/// A model of `bodies` whose native namespace binds segment stream 1 to a body.
+fn ir_with_bound_segment(bodies: Vec<Body>) -> CadIr {
     let mut ir = CadIr::empty();
-    ir.geometry.bodies = vec![body("1")];
+    ir.geometry.bodies = bodies;
     crate::test_support::with_decode_context(|ctx| {
         ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
             "id": "nx:segment-body-bindings:binding#1", "stream_link": "nx:segment-stream-links:link#1", "stream_ordinal": 0,
@@ -149,6 +155,12 @@ fn segment_backed_input_without_operations_uses_expression_scope() {
             "stream_role": 19, "source_offset": 0
         })]).unwrap();
     });
+    ir
+}
+
+#[test]
+fn segment_backed_input_without_operations_uses_expression_scope() {
+    let mut ir = ir_with_bound_segment(vec![body("1")]);
     install_expressions(&mut ir, &[("1", "p1", "2", None)]);
     project_history(&mut ir, &History::default());
     assert_eq!(ir.design.scopes.len(), 1);
@@ -162,15 +174,7 @@ fn segment_backed_input_without_operations_uses_expression_scope() {
 
 #[test]
 fn a_body_named_by_an_operation_is_not_unproduced() {
-    let mut ir = CadIr::empty();
-    ir.geometry.bodies = vec![body("1"), body("2")];
-    crate::test_support::with_decode_context(|ctx| {
-        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
-            "id": "nx:segment-body-bindings:binding#1", "stream_link": "nx:segment-stream-links:link#1", "stream_ordinal": 0,
-            "stream_kind": "partition", "body_object_index": 1, "body_alias_object_index": 2,
-            "stream_role": 19, "source_offset": 0
-        })]).unwrap();
-    });
+    let mut ir = ir_with_bound_segment(vec![body("1"), body("2")]);
     let mut operation = native("one", "BODY");
     operation.outputs.push(body("1").id);
     project_history(&mut ir, &history(vec![operation]));
@@ -418,9 +422,9 @@ fn history_is_one_timeline_in_construction_order() {
 #[test]
 fn the_root_definition_of_a_part_is_stated_here() {
     let mut ir = CadIr::empty();
-    let (first, minted) = root_definition(&mut ir).unwrap();
+    let (first, minted) = stated_root(&mut ir);
     assert!(minted);
-    assert_eq!(root_definition(&mut ir).unwrap(), (first, false));
+    assert_eq!(stated_root(&mut ir), (first, false));
 }
 
 #[test]
@@ -763,7 +767,7 @@ fn an_occurrence_under_the_arrangement_in_force_has_its_stored_placement() {
     use cadmpeg_ir::transform::Transform;
 
     let mut ir = CadIr::empty();
-    root_definition(&mut ir).expect("root definition");
+    stated_root(&mut ir);
     let child = ProductDefinitionId::mint("nx:test:product-definition#child").expect("id");
     let placed = OccurrenceId::mint("nx:test:occurrence#0").expect("id");
     let placement = Transform::affine([
@@ -1200,7 +1204,6 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     use cadmpeg_ir::design::expr::{Expression, Neutral};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
 
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_test_support::EditableDecodeResult;
 
     let mut payload =
@@ -1216,12 +1219,7 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
         "/Root/UG_PART/UG_PART",
         payload,
     )]);
-    let decoded = crate::NxCodec
-        .decode(
-            &mut std::io::Cursor::new(fixture),
-            &DecodeOptions::default(),
-        )
-        .expect("synthetic NX part");
+    let decoded = decode_prt(fixture);
     let decoded = EditableDecodeResult::from(decoded);
     let ir = decoded.ir();
     let sum = ir

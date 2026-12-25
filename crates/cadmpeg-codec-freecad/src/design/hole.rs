@@ -9,8 +9,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{allow_multi, Links, ReadMultiFace, ReadProfile};
 use super::{
-    axis_reference, bool_selector, enumeration_label, enumeration_selector, integer_selector,
-    property, scalar_named, DesignReferenceGraph, PropertyRecord,
+    bool_selector, enumeration_label, enumeration_selector, frame_axis_reference, property,
+    scalar_named, unsigned_selector, DesignReferenceGraph, PropertyRecord,
 };
 
 /// The profile geometry that states hole centers.
@@ -126,7 +126,13 @@ pub(super) fn read(
     if matches!(profile, ReadProfile::Unresolved(_)) {
         return Ok(None);
     }
-    let filter_bits = required!(integer_selector(ctx, properties, "BaseProfileType", 6)?);
+    let filter_bits = required!(unsigned_selector(
+        ctx,
+        properties,
+        "BaseProfileType",
+        &["App::PropertyInteger"],
+        6
+    )?);
     let centers = ReadCenters {
         points: filter_bits & 1 != 0,
         circles: filter_bits & 2 != 0,
@@ -175,14 +181,8 @@ pub(super) fn read(
         kind => Some(required!(read_thread(ctx, properties, kind)?)),
     };
     let reversed = required!(bool_selector(ctx, properties, "Reversed", false)?);
-    let direction = axis_reference(
-        ctx,
-        properties,
-        "Profile",
-        references.objects,
-        references.properties_by_owner,
-    )?
-    .map(|(_, normal)| if reversed { normal } else { normal.reversed() });
+    let direction = frame_axis_reference(ctx, properties, "Profile", references)?
+        .map(|(_, normal)| if reversed { normal } else { normal.reversed() });
     let allow_multi = required!(allow_multi(ctx, "PartDesign::Hole", properties)?);
     if !cut.exceeds(diameter) {
         return Ok(None);

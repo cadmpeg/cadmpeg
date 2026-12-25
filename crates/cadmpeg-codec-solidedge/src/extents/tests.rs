@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::f64::consts::{FRAC_PI_2, TAU};
-use std::io::Cursor;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOption, SymmetricMeasure, Targets};
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::options::{
+    Boolean, BooleanOp, NativeOption, NativeOptions, SymmetricMeasure, Targets,
+};
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{Picked, Picks};
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Vector3;
 
-use crate::test_support::{extent_document, EndLimits, Member2d, ProfileFrame, Slot, Slots};
-use crate::SolidEdgeCodec;
+use crate::test_support::decode;
+use crate::test_support::design_errors;
+use crate::test_support::square;
+use crate::test_support::{
+    extent_document, face_record, topology_proxy, EndLimits, Member2d, ProfileFrame, Slot, Slots,
+};
 
 /// Agreement of a computed millimetre or radian value with the hand-computed
 /// one.
@@ -38,12 +47,6 @@ const XZ: ProfileFrame = ProfileFrame {
     x_axis: [1.0, 0.0, 0.0],
 };
 
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
-
 fn codes(result: &DecodeResult) -> Vec<String> {
     result
         .report()
@@ -51,16 +54,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .iter()
         .map(|loss| loss.code.local_code().to_owned())
         .collect()
-}
-
-/// A square of side 10 mm on the profile plane.
-fn square() -> Vec<Member2d> {
-    vec![
-        Member2d::Line([0.0, 0.0, 0.01, 0.0]),
-        Member2d::Line([0.01, 0.0, 0.01, 0.01]),
-        Member2d::Line([0.01, 0.01, 0.0, 0.01]),
-        Member2d::Line([0.0, 0.01, 0.0, 0.0]),
-    ]
 }
 
 /// A vertical segment 10 mm right of the local origin, 20 mm tall.
@@ -123,18 +116,6 @@ fn is_cut(extrude: &Extrude) -> bool {
             targets: Some(Targets::Selected(selection)),
         }) if selection.picks == Picks::Unread
     )
-}
-
-fn design_errors(result: &DecodeResult) -> Vec<String> {
-    let mut ir = result.ir().clone();
-    ir.source = None;
-    cadmpeg_ir::validate::validate_neutral(&ir)
-        .expect("validation runs")
-        .findings
-        .into_iter()
-        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-        .map(|finding| finding.message)
-        .collect()
 }
 
 #[test]
@@ -270,14 +251,12 @@ fn through_next_protrusion_ends_at_the_next_face() {
 #[test]
 fn from_to_extent_stays_unresolved_with_its_kind() {
     let result = extrusion(EXTRUDE, 15.0, 2.0, Slot::Empty);
-    let notes: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "feature.extent-unread")
-        .collect();
+    let notes = cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "feature.extent-unread",
+    );
     assert_eq!(notes.len(), 1);
-    assert!(notes[0].message.contains("kind 15"), "{}", notes[0].message);
+    assert!(notes[0].contains("kind 15"), "{}", notes[0]);
 }
 
 fn between(planes: [([f64; 3], [f64; 3]); 2]) -> DecodeResult {
@@ -347,12 +326,22 @@ fn revolution_of(
     angle: Slot,
     axis_point: [f64; 3],
 ) -> DecodeResult {
+    revolution_of_kind(13.0, members, side, angle, axis_point)
+}
+
+fn revolution_of_kind(
+    kind: f64,
+    members: &[Member2d],
+    side: f64,
+    angle: Slot,
+    axis_point: [f64; 3],
+) -> DecodeResult {
     decode(extent_document(
         REVOLVE,
         &XZ,
         members,
         Slots {
-            kind: Slot::Double(13.0),
+            kind: Slot::Double(kind),
             side: Slot::Double(side),
             third: Slot::Axis {
                 point: axis_point,
@@ -428,6 +417,36 @@ fn symmetric_revolve_states_the_total_angle() {
             assert_eq!(*measure, Some(SymmetricMeasure::Total));
         }
         other => panic!("expected a symmetric span, found {other:?}"),
+    }
+}
+
+#[test]
+fn extent_kind_17_states_a_full_turn_to_both_sides() {
+    let result = revolution_of_kind(17.0, &bar(), 3.0, Slot::Double(TAU), [0.0; 3]);
+    match revolve_of(&result).span.as_ref().unwrap() {
+        Span::Symmetric {
+            amount: Some(Dimension::Literal(amount)),
+            measure,
+            limit: None,
+        } => {
+            assert!((amount.get() - TAU).abs() <= EPS_VALUE);
+            assert_eq!(*measure, Some(SymmetricMeasure::Total));
+        }
+        other => panic!("expected a symmetric span, found {other:?}"),
+    }
+    let codes = codes(&result);
+    assert!(!codes.contains(&"feature.extent-unread".to_owned()));
+    assert!(!codes.contains(&"feature.revolve-angle-assumed".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}
+
+#[test]
+fn extent_kind_17_keeps_a_partial_angle_and_its_side() {
+    for (side, wanted) in [(2.0, -FRAC_PI_2), (1.0, FRAC_PI_2)] {
+        let result = revolution_of_kind(17.0, &bar(), side, Slot::Double(FRAC_PI_2), [0.0; 3]);
+        assert!((sweep(revolve_of(&result)) - wanted).abs() <= EPS_VALUE);
+        assert!(codes(&result).contains(&"feature.revolve-angle-assumed".to_owned()));
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
     }
 }
 
@@ -516,20 +535,29 @@ fn circle_crossing_the_axis_stays_unresolved() {
 }
 
 #[test]
-fn only_the_first_listed_feature_creates_a_body() {
+fn the_features_up_to_the_first_active_one_create_a_body() {
     use crate::features::{Kind, Listed};
-    let entry = |object, kind| Listed {
+    let protrusion = |object, suppressed| Listed {
         object,
-        kind,
+        kind: Kind::Function(Some(EXTRUDE.to_owned())),
+        suppressed,
+    };
+    let plane = Listed {
+        object: 1,
+        kind: Kind::Other("CLSID_JMRefPlane".to_owned()),
         suppressed: None,
     };
+    let first = |listed: &[Listed]| super::first_features(listed).collect::<Vec<_>>();
+    let listed = [plane, protrusion(2, None), protrusion(3, Some(false))];
+    assert_eq!(first(&listed), [2]);
+    assert!(first(&listed[..1]).is_empty());
+    // A suppressed protrusion makes no body, so the next one creates it.
     let listed = [
-        entry(1, Kind::Other("CLSID_JMRefPlane".to_owned())),
-        entry(2, Kind::Function(Some(EXTRUDE.to_owned()))),
-        entry(3, Kind::Function(Some(EXTRUDE.to_owned()))),
+        protrusion(2, Some(true)),
+        protrusion(3, Some(false)),
+        protrusion(4, Some(false)),
     ];
-    assert_eq!(super::first_feature(&listed), Some(2));
-    assert_eq!(super::first_feature(&listed[..1]), None);
+    assert_eq!(first(&listed), [2, 3]);
 }
 
 #[test]
@@ -584,6 +612,28 @@ fn consecutive_profiles_share_the_shifted_extent() {
     }
 }
 
+/// The extrusion keeps `profiles` profiles and its depth of 7 mm, and states
+/// that members are missing.
+#[track_caller]
+fn assert_incomplete_extrusion(result: &DecodeResult, profiles: usize) {
+    let extrude = extrude_of(result);
+    let Picks::Named(named) = &extrude.profile.picks else {
+        panic!("expected profiles");
+    };
+    assert_eq!(named.as_slice().len(), profiles);
+    let Some(Span::Between { end, .. }) = &extrude.span else {
+        panic!("expected finite span");
+    };
+    assert!((mm(end) - 7.0).abs() < EPS_VALUE);
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(codes(result)
+        .iter()
+        .any(|code| code == "feature.extent-unread"));
+}
+
 #[test]
 fn an_unread_profile_keeps_the_others_and_the_extent() {
     for broken in [0, 1] {
@@ -595,22 +645,7 @@ fn an_unread_profile_keeps_the_others_and_the_extent() {
             Slot::Empty,
             Slot::Dim(0.007),
         ));
-        let extrude = extrude_of(&result);
-        let Picks::Named(profiles) = &extrude.profile.picks else {
-            panic!("expected profiles");
-        };
-        assert_eq!(profiles.as_slice().len(), 1);
-        let Some(Span::Between { end, .. }) = &extrude.span else {
-            panic!("expected finite span");
-        };
-        assert!((mm(end) - 7.0).abs() < EPS_VALUE);
-        assert_eq!(
-            result.ir().design.features[0].unstated,
-            Some(cadmpeg_ir::topology::Unstated::Members)
-        );
-        assert!(codes(&result)
-            .iter()
-            .any(|code| code == "feature.extent-unread"));
+        assert_incomplete_extrusion(&result, 1);
     }
 }
 
@@ -679,8 +714,70 @@ fn empty_combined_profile_side_keeps_the_stored_depth() {
         panic!("expected finite extent");
     };
     assert!((mm(end) - 7.0).abs() < EPS_VALUE);
-    assert!(codes(&result).contains(&"feature.profile-side-assumed".to_owned()));
+    assert!(!codes(&result).contains(&"feature.profile-side-assumed".to_owned()));
     assert!(design_errors(&result).is_empty());
+
+    let xy = || ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let open = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Line([0.0, 0.0, 0.01, 0.0])]),
+            (xy(), vec![Member2d::Line([0.0, 0.005, 0.01, 0.005])]),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&open).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let unclamped_spline = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (
+                xy(),
+                vec![Member2d::Spline(
+                    &[[0.0, 0.0], [0.01, 0.01], [0.02, 0.01], [0.03, 0.0]],
+                    &[(3, 0.0), (2, 1.0), (2, 2.0)],
+                )],
+            ),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&unclamped_spline).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let empty_profile = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (xy(), vec![]),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&empty_profile).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let repeated_member = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (
+                xy(),
+                vec![Member2d::Circle([0.0, 0.0, 0.004]), Member2d::Repeat(0)],
+            ),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&repeated_member).contains(&"feature.profile-side-assumed".to_owned()));
 }
 
 #[test]
@@ -806,9 +903,9 @@ fn tilted_limits_faces_and_shifted_profiles() {
                 &square(),
                 [root, tilted],
                 EndLimits {
-                    side,
+                    side: Some(side),
                     plane: false,
-                    face: true,
+                    face: Some(&[]),
                 },
                 count,
             ));
@@ -829,15 +926,17 @@ fn tilted_limits_faces_and_shifted_profiles() {
             };
             assert!(picks.as_slice().iter().all(|pick| pick.native.is_some()));
             assert!(codes(&result).contains(&"feature.limit-planes-assumed".to_owned()));
+            assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
         }
-        for (plane, face) in [(true, true), (false, false)] {
+        let empty: &[u8] = &[];
+        for (plane, face) in [(true, Some(empty)), (false, None)] {
             let result = decode(crate::test_support::limit_extent_document(
                 CUTOUT,
                 &XY,
                 &square(),
                 [root, tilted],
                 EndLimits {
-                    side: 2.0,
+                    side: Some(2.0),
                     plane,
                     face,
                 },
@@ -846,8 +945,234 @@ fn tilted_limits_faces_and_shifted_profiles() {
             assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
         }
     }
+}
+
+/// The x components of the start and end plane normals.
+fn limit_normals(result: &DecodeResult) -> [f64; 2] {
+    let Some(Span::Between { start, end }) = &extrude_of(result).span else {
+        panic!("expected limits")
+    };
+    [start, end].map(|limit| {
+        let Limit::ToPlane(plane) = limit.as_ref() else {
+            panic!("expected a plane")
+        };
+        Vector3::from(plane.resolved.as_ref().unwrap().normal).x
+    })
+}
+
+fn between_with_side(planes: [([f64; 3], [f64; 3]); 2], side: Option<f64>) -> DecodeResult {
+    decode(crate::test_support::limit_extent_document(
+        CUTOUT,
+        &XY,
+        &square(),
+        planes,
+        EndLimits {
+            side,
+            plane: true,
+            face: None,
+        },
+        1,
+    ))
+}
+
+#[test]
+fn the_lower_plane_starts_the_extent_with_any_side() {
+    // Over the square the tilted plane runs from 0 mm to -7.5 mm in the first
+    // case and from 7.5 mm to 0 mm in the second. It touches the root plane at
+    // one edge of the square.
+    let root = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    for (point, normals) in [([0.0; 3], [0.6, 0.0]), ([0.01, 0.0, 0.0], [0.0, 0.6])] {
+        let tilted = (point, [0.6, 0.0, 0.8]);
+        for planes in [[root, tilted], [tilted, root]] {
+            for side in [None, Some(1.0), Some(2.0)] {
+                let result = between_with_side(planes, side);
+                assert_eq!(limit_normals(&result), normals);
+                assert!(!codes(&result).contains(&"feature.limit-order-assumed".to_owned()));
+                assert_eq!(design_errors(&result), Vec::<String>::new());
+            }
+        }
+    }
+}
+
+#[test]
+fn planes_that_cross_in_the_profile_keep_their_stored_order_as_an_assumption() {
+    // The tilted plane runs from 4 mm to -3.5 mm over the square.
+    let root = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     let crossing = ([0.0, 0.0, 0.004], [0.6, 0.0, 0.8]);
-    assert!(codes(&between([root, crossing])).contains(&"feature.extent-unread".to_owned()));
+    for (planes, normals) in [
+        ([root, crossing], [0.0, 0.6]),
+        ([crossing, root], [0.6, 0.0]),
+    ] {
+        for side in [None, Some(1.0), Some(2.0)] {
+            let result = between_with_side(planes, side);
+            assert_eq!(limit_normals(&result), normals);
+            assert!(codes(&result).contains(&"feature.limit-order-assumed".to_owned()));
+            assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+            assert_eq!(design_errors(&result), Vec::<String>::new());
+        }
+    }
+}
+
+#[test]
+fn arcs_and_spline_poles_take_part_in_the_plane_order() {
+    // Both arcs bulge to x = 6 mm and the spline poles lie at x <= 10 mm. The
+    // tilted plane is above the root plane where x is less than `meets`, so it
+    // is the upper plane when `meets` is beyond the arc or the poles.
+    const BULGE: [[f64; 2]; 4] = [[0., -0.005], [0.01, -0.005], [0.01, 0.005], [0., 0.005]];
+    const CLAMPED: [(u32, f64); 2] = [(4, 0.), (4, 1.)];
+    let chord = Member2d::Line([0., 0.005, 0., -0.005]);
+    let root = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let radius = (0.005_f64.powi(2) + 0.006_f64.powi(2)) / 0.012;
+    let half = 0.005_f64.atan2(radius - 0.006);
+    let arc = Member2d::Arc([0.006 - radius, 0., radius, -half, half]);
+    let half_ellipse = [0., 0., 0.006, 0., 5. / 6., -FRAC_PI_2, FRAC_PI_2];
+    let elliptical = Member2d::EllipticalArc(half_ellipse, 1);
+    let spline = Member2d::Spline(&BULGE, &CLAMPED);
+    for (curve, meets, assumed) in [
+        (arc, 0.008, false),
+        (arc, 0.004, true),
+        (elliptical, 0.008, false),
+        (elliptical, 0.004, true),
+        (spline, 0.012, false),
+        (spline, 0.008, true),
+    ] {
+        let tilted = ([meets, 0.0, 0.0], [0.6, 0.0, 0.8]);
+        let result = decode(crate::test_support::limit_extent_document(
+            CUTOUT,
+            &XY,
+            &[chord, curve],
+            [tilted, root],
+            EndLimits::PLANE,
+            1,
+        ));
+        assert_eq!(
+            codes(&result).contains(&"feature.limit-order-assumed".to_owned()),
+            assumed
+        );
+        if !assumed {
+            assert_eq!(limit_normals(&result), [0.0, 0.6]);
+        }
+    }
+}
+
+#[test]
+fn an_end_face_needs_the_side() {
+    let result = decode(crate::test_support::limit_extent_document(
+        CUTOUT,
+        &XY,
+        &square(),
+        [([0.0; 3], [0.0, 0.0, 1.0]); 2],
+        EndLimits {
+            side: None,
+            plane: false,
+            face: Some(&[]),
+        },
+        1,
+    ));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn a_height_range_orders_two_planes() {
+    use super::{plane_order, PlaneOrder};
+    assert_eq!(plane_order(0.0, 2.0), Some(PlaneOrder::Stored));
+    assert_eq!(plane_order(-2.0, 0.0), Some(PlaneOrder::Reversed));
+    assert_eq!(plane_order(-1.0, 2.0), Some(PlaneOrder::Unproved));
+    assert_eq!(plane_order(0.0, 0.0), None);
+    assert_eq!(
+        plane_order(f64::INFINITY, f64::NEG_INFINITY),
+        Some(PlaneOrder::Unproved)
+    );
+}
+
+fn end_operand(face: &[u8], side: f64) -> DecodeResult {
+    decode(crate::test_support::limit_extent_document(
+        EXTRUDE,
+        &XY,
+        &square(),
+        [([0.0; 3], [0.0, 0.0, 1.0]); 2],
+        EndLimits {
+            side: Some(side),
+            plane: false,
+            face: Some(face),
+        },
+        1,
+    ))
+}
+
+/// The pick of the end operand, which is the start limit with side `1`.
+fn end_operand_pick(result: &DecodeResult, side: f64) -> &Picked {
+    let Some(Span::Between { start, end }) = &extrude_of(result).span else {
+        panic!("expected limits")
+    };
+    let limit = if side == 1.0 { start } else { end };
+    let Limit::ToGeometry { target, .. } = limit.as_ref() else {
+        panic!("expected a geometry limit")
+    };
+    let Picks::Named(picks) = &target.picks else {
+        panic!("expected a named pick")
+    };
+    &picks.as_slice()[0]
+}
+
+#[test]
+fn an_end_face_states_its_surface() {
+    use cadmpeg_ir::geometry::InlineSurface;
+    let plane = face_record(14, [0.0, 0.0, 0.02], 1.0);
+    let cylinder = face_record(23, [0.0, 0.0, 0.02], 0.005);
+    for side in [1.0, 2.0] {
+        for record in [&plane, &cylinder] {
+            let result = end_operand(&topology_proxy(1, 1, 1, record), side);
+            let witness = end_operand_pick(&result, side).witness.as_ref().unwrap();
+            assert!(matches!(
+                (record[16], witness.surface.as_ref().unwrap()),
+                (14, InlineSurface::Plane(_)) | (23, InlineSurface::Cylinder(_))
+            ));
+            assert!(!codes(&result).contains(&"feature.selection-unread".to_owned()));
+            assert_eq!(design_errors(&result), Vec::<String>::new());
+        }
+    }
+    let result = end_operand(&topology_proxy(10, 1, 2, &[plane, cylinder].concat()), 2.0);
+    assert!(end_operand_pick(&result, 2.0).witness.is_some());
+    assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
+}
+
+#[test]
+fn an_end_body_without_a_stored_body_keeps_its_identifier() {
+    for side in [1.0, 2.0] {
+        let result = end_operand(&topology_proxy(15, 7, 0, &[]), side);
+        let pick = end_operand_pick(&result, side);
+        assert_eq!(
+            pick.native.as_ref().map(|name| name.value.clone()),
+            Some(NativeNameValue::Integers(vec![7]))
+        );
+        assert_eq!(pick.resolved, None);
+        assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
+        assert!(!codes(&result).contains(&"feature.limit-body-assumed".to_owned()));
+        assert_eq!(design_errors(&result), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn an_end_body_resolves_by_its_identifier() {
+    let bytes = topology_proxy(15, 7, 0, &[]);
+    let proxy = crate::psm::Object {
+        id: 21,
+        form: 0,
+        flags: 0,
+        bytes: &bytes,
+    };
+    let body = BodyId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "body"),
+        cadmpeg_ir::identity_key!("synthetic"),
+    );
+    let keys = std::collections::BTreeMap::from([(7, body.clone())]);
+    let (pick, note) = super::end_pick(&proxy, &proxy, &keys);
+    assert_eq!(pick.resolved, Some(vec![EntityRef::Body(body)]));
+    assert_eq!(
+        note.unwrap().code.local_code(),
+        "feature.limit-body-assumed"
+    );
 }
 
 #[test]
@@ -858,9 +1183,9 @@ fn missing_end_limits_leave_the_plane_extent_unresolved() {
         &square(),
         [([0.0; 3], [0.0, 0.0, 1.0]); 2],
         EndLimits {
-            side: 2.0,
+            side: Some(2.0),
             plane: false,
-            face: false,
+            face: None,
         },
         1,
     ));
@@ -897,22 +1222,7 @@ fn an_unread_profile_side_keeps_profiles_and_depth() {
                 Slot::Dim(0.007),
             ));
             assert!(design_errors(&result).is_empty());
-            let extrude = extrude_of(&result);
-            let Picks::Named(profiles) = &extrude.profile.picks else {
-                panic!("expected profiles");
-            };
-            assert_eq!(profiles.as_slice().len(), count);
-            let Some(Span::Between { end, .. }) = &extrude.span else {
-                panic!("expected finite span");
-            };
-            assert!((mm(end) - 7.0).abs() < EPS_VALUE);
-            assert_eq!(
-                result.ir().design.features[0].unstated,
-                Some(cadmpeg_ir::topology::Unstated::Members)
-            );
-            assert!(codes(&result)
-                .iter()
-                .any(|code| code == "feature.extent-unread"));
+            assert_incomplete_extrusion(&result, count);
         }
     }
 }
@@ -1014,7 +1324,9 @@ fn open_profile_side_survives_on_the_typed_extrusion() {
         Member2d::Line([0., 0.01, 0.01, 0.01]),
     ];
     for function in [CUTOUT, EXTRUDE] {
-        for (members, losses) in [(&line, 1), (&ell, 1), (&two, 2)] {
+        // Several chains are an assumption only for a protrusion (§6.2).
+        let several = usize::from(function == EXTRUDE);
+        for (members, losses) in [(&line, 0), (&ell, 0), (&two, several)] {
             for (value, token) in [(1., "left"), (2., "right")] {
                 let result = decode(crate::test_support::extent_document_with_profile_side(
                     function,
@@ -1114,7 +1426,10 @@ fn a_closed_profile_states_no_open_side_for_any_curve() {
 }
 
 fn open_side_of(result: &DecodeResult) -> Option<String> {
-    let options = &extrude_of(result).native_options;
+    side_text(&extrude_of(result).native_options)
+}
+
+fn side_text(options: &NativeOptions) -> Option<String> {
     options.values().next().map(|side| match side {
         NativeOption::Text(Dimension::Literal(side)) => side.as_str().to_owned(),
         _ => panic!("expected a text side"),
@@ -1122,7 +1437,7 @@ fn open_side_of(result: &DecodeResult) -> Option<String> {
 }
 
 #[test]
-fn the_member_created_first_sets_the_side_of_an_open_chain() {
+fn the_first_listed_member_sets_the_side_of_an_open_chain() {
     // The members are 999 and 1000, which sort the other way as text.
     let first = Member2d::Line([0., 0., 0.01, 0.]);
     let second = Member2d::Line([0.01, 0., 0.01, 0.01]);
@@ -1132,7 +1447,65 @@ fn the_member_created_first_sets_the_side_of_an_open_chain() {
     let reordered = open_cut(999, &[second, first], Slot::Double(1.));
     assert_eq!(open_side_of(&reordered).as_deref(), Some("right"));
     for result in [ordered, reordered] {
-        assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+        assert!(side_losses(&result).is_empty());
+    }
+}
+
+#[test]
+fn a_first_listed_member_inside_the_chain_is_an_assumption() {
+    let members = [
+        Member2d::Line([0.01, 0., 0.01, 0.01]),
+        Member2d::Line([0., 0., 0.01, 0.]),
+        Member2d::Line([0.01, 0.01, 0.02, 0.01]),
+    ];
+    let result = open_cut(200, &members, Slot::Double(1.));
+    assert_eq!(open_side_of(&result).as_deref(), Some("right"));
+    assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+}
+
+#[test]
+fn object_identifiers_do_not_change_the_removed_side_of_an_open_chain() {
+    // Two lines from (0, 0) to (0.01, 0) and on to (0.01, 0.01). The second
+    // line is listed first and is joined at its start, so the walk ends at
+    // (0, 0) and its left is the right of both stored lines.
+    let lines = [[0.01, 0., 0.01, 0.01], [0., 0., 0.01, 0.]];
+    for [first, second] in [[201, 202], [202, 201], [999, 1000], [1000, 999]] {
+        let members = [
+            Member2d::KeyedLine(first, lines[0]),
+            Member2d::KeyedLine(second, lines[1]),
+        ];
+        for (value, side) in [(1., "right"), (2., "left")] {
+            let result = open_cut(200, &members, Slot::Double(value));
+            assert_eq!(open_side_of(&result).as_deref(), Some(side));
+            assert!(side_losses(&result).is_empty());
+        }
+    }
+}
+
+#[test]
+fn an_open_side_is_relative_to_the_first_curve_of_the_written_sketch() {
+    // The two lines run towards each other. The first listed one sets the
+    // walk, and the identifiers select the one that the sketch states first.
+    let lines = [[0., 0., 0.01, 0.], [0.02, 0., 0.01, 0.]];
+    for ([first, second], side) in [
+        ([201, 202], "left"),
+        ([202, 201], "right"),
+        ([999, 1000], "right"),
+        ([1000, 999], "left"),
+    ] {
+        let members = [
+            Member2d::KeyedLine(first, lines[0]),
+            Member2d::KeyedLine(second, lines[1]),
+        ];
+        let result = open_cut(200, &members, Slot::Double(1.));
+        let entities = &result.ir().design.sketch_entities;
+        let EntityDefinition::Free(PlanarCurve::Line { start, .. }) = &entities[0].definition
+        else {
+            panic!("expected a line");
+        };
+        let starts_the_walk = start.get().u.abs() <= EPS_VALUE;
+        assert_eq!(starts_the_walk, side == "left");
+        assert_eq!(open_side_of(&result).as_deref(), Some(side));
     }
 }
 
@@ -1162,7 +1535,7 @@ fn a_curve_in_an_open_chain_follows_its_stored_travel() {
     ] {
         let result = open_cut(200, &members, Slot::Double(1.));
         assert_eq!(open_side_of(&result).as_deref(), Some(side));
-        assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+        assert!(side_losses(&result).is_empty());
     }
     let unclamped = Member2d::Spline(&RISE, &UNCLAMPED);
     let result = open_cut(200, &[line, unclamped], Slot::Double(1.));
@@ -1171,17 +1544,91 @@ fn a_curve_in_an_open_chain_follows_its_stored_travel() {
 }
 
 #[test]
-fn several_open_chains_state_one_side_as_an_assumption() {
+fn an_elliptical_arc_sets_the_walk_by_its_stored_travel() {
+    // The arc starts at (10, 0) mm, where the line ends.
+    let arc = [0.01, 0.01, 0.0, -0.01, 0.5, 0.0, FRAC_PI_2];
+    for (direction, side) in [(1, "right"), (0, "left")] {
+        let members = [
+            Member2d::EllipticalArc(arc, direction),
+            Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+        ];
+        let result = open_cut(200, &members, Slot::Double(1.0));
+        assert_eq!(open_side_of(&result).as_deref(), Some(side));
+    }
+}
+
+#[test]
+fn an_elliptical_arc_bounds_the_profile_side_of_the_axis() {
+    // Both ends of the arc lie on the axis, and the arc bulges to one side.
+    for (axis, sign) in [(-0.01, -1.0), (0.01, 1.0)] {
+        let arc = Member2d::EllipticalArc([0.0, 0.0, 0.0, axis, 0.5, 0.0, PI], 1);
+        let result = revolution_of(&[arc], 2.0, Slot::Double(FRAC_PI_2), [0.0; 3]);
+        assert!((sweep(revolve_of(&result)) - sign * FRAC_PI_2).abs() <= EPS_VALUE);
+    }
+}
+
+#[test]
+fn a_spline_bounds_the_profile_side_of_the_axis_by_its_poles() {
+    const CLAMPED: [(u32, f64); 2] = [(4, 0.), (4, 1.)];
+    const RIGHT: [[f64; 2]; 4] = [[0., 0.], [0.02, 0.], [0.02, 0.01], [0., 0.01]];
+    const LEFT: [[f64; 2]; 4] = [[0., 0.], [-0.02, 0.], [-0.02, 0.01], [0., 0.01]];
+    const BOTH: [[f64; 2]; 4] = [[0., 0.], [0.02, 0.], [-0.02, 0.01], [0., 0.01]];
+    let turned = |poles| {
+        let spline = Member2d::Spline(poles, &CLAMPED);
+        revolution_of(&[spline], 2.0, Slot::Double(FRAC_PI_2), [0.0; 3])
+    };
+    for (poles, sign) in [(&RIGHT, -1.0), (&LEFT, 1.0)] {
+        assert!((sweep(revolve_of(&turned(poles))) - sign * FRAC_PI_2).abs() <= EPS_VALUE);
+    }
+    assert!(codes(&turned(&BOTH)).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn several_open_chains_of_one_cutout_profile_select_the_stored_side() {
     let chains = [
         Member2d::Line([0., 0., 0.01, 0.]),
         Member2d::Line([0., 0.02, 0.01, 0.02]),
     ];
-    let result = open_cut(200, &chains, Slot::Double(1.));
-    assert_eq!(open_side_of(&result).as_deref(), Some("left"));
-    assert_eq!(
-        side_losses(&result),
-        ["feature.open-profile-side-assumed"; 2]
-    );
+    for (value, side) in [(1., "left"), (2., "right")] {
+        let result = open_cut(200, &chains, Slot::Double(value));
+        assert_eq!(open_side_of(&result).as_deref(), Some(side));
+        assert!(side_losses(&result).is_empty());
+    }
+}
+
+#[test]
+fn several_open_profiles_of_a_cutout_select_their_left_for_both_values() {
+    let same = |x| Member2d::Line([x, 0., x, 0.01]);
+    let opposite = |x: f64| {
+        if x > 0. {
+            Member2d::Line([x, 0.01, x, 0.])
+        } else {
+            Member2d::Line([x, 0., x, 0.01])
+        }
+    };
+    let members: [fn(f64) -> Member2d; 2] = [same, opposite];
+    for member in members {
+        for (function, value, side, losses) in [
+            (CUTOUT, 1., "left", 0),
+            (CUTOUT, 2., "left", 0),
+            (EXTRUDE, 1., "left", 1),
+            (EXTRUDE, 2., "right", 1),
+        ] {
+            let result = decode(crate::test_support::multi_profile_document_of(
+                function,
+                2,
+                false,
+                None,
+                [Slot::Double(value), Slot::Dim(0.007)],
+                member,
+            ));
+            assert_eq!(open_side_of(&result).as_deref(), Some(side));
+            assert_eq!(
+                side_losses(&result),
+                vec!["feature.open-profile-side-assumed"; losses]
+            );
+        }
+    }
 }
 
 fn side_losses(result: &DecodeResult) -> Vec<String> {
@@ -1291,5 +1738,255 @@ fn legacy_dimension_prefixes_supply_revolve_angles() {
         ));
         assert!((sweep(revolve_of(&result)) - FRAC_PI_2).abs() <= EPS_VALUE);
         assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    }
+}
+
+fn open_revolution(function: &str, members: &[Member2d], side: Slot) -> DecodeResult {
+    decode(crate::test_support::extent_document_with_profile_side(
+        function,
+        &XZ,
+        200,
+        members,
+        Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(2.0),
+            third: Slot::Axis {
+                point: [0.0; 3],
+                direction: [0.0, 0.0, 1.0],
+            },
+            angle: Slot::Dim(FRAC_PI_2),
+        },
+        side,
+        &[],
+    ))
+}
+
+const REVOLVES: [&str; 2] = [REVOLVE, "JMRevolvedCutoutFunction"];
+
+#[test]
+fn an_open_revolved_profile_states_the_side_of_its_first_listed_member() {
+    // Both arcs span one quarter circle clear of the axis. The written arc
+    // runs counterclockwise, against the travel of the clockwise one.
+    let arc = Member2d::DirectedArc([0.02, 0., 0.01, FRAC_PI_2, PI], 1);
+    let clockwise = Member2d::DirectedArc([0.02, 0., 0.01, PI, FRAC_PI_2], 0);
+    // This line ends where the counterclockwise arc starts.
+    let line = Member2d::Line([0.03, 0.01, 0.02, 0.01]);
+    for function in REVOLVES {
+        for (members, [first, second]) in [
+            (bar(), ["left", "right"]),
+            (vec![arc], ["left", "right"]),
+            (vec![clockwise], ["right", "left"]),
+            // The walk goes along the line towards the arc.
+            (vec![line, arc], ["left", "right"]),
+            // The line joins the start of the arc, so the walk runs the arc
+            // backwards.
+            (vec![arc, line], ["right", "left"]),
+        ] {
+            for (value, side) in [(1.0, first), (2.0, second)] {
+                let result = open_revolution(function, &members, Slot::Double(value));
+                let stated = side_text(&revolve_of(&result).native_options);
+                assert_eq!(stated.as_deref(), Some(side));
+                assert!(side_losses(&result).is_empty());
+                assert_eq!(result.ir().design.sketch_entities.len(), members.len());
+                assert_eq!(design_errors(&result), Vec::<String>::new());
+            }
+        }
+    }
+}
+
+#[test]
+fn several_open_chains_of_a_revolved_profile_charge_the_assumption() {
+    let chains = [
+        Member2d::Line([0.01, 0., 0.01, 0.01]),
+        Member2d::Line([0.02, 0., 0.02, 0.01]),
+    ];
+    for function in REVOLVES {
+        let result = open_revolution(function, &chains, Slot::Double(1.0));
+        let stated = side_text(&revolve_of(&result).native_options);
+        assert_eq!(stated.as_deref(), Some("left"));
+        assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+    }
+}
+
+#[test]
+fn a_revolve_states_no_side_without_an_open_profile_or_a_value() {
+    for function in REVOLVES {
+        let unread = open_revolution(function, &bar(), Slot::Empty);
+        assert!(revolve_of(&unread).native_options.is_empty());
+        assert_eq!(side_losses(&unread), ["feature.open-profile-side-unread"]);
+        let closed = open_revolution(function, &square(), Slot::Double(2.0));
+        assert!(revolve_of(&closed).native_options.is_empty());
+        assert!(side_losses(&closed).is_empty());
+    }
+}
+
+#[test]
+fn a_sheet_metal_cutout_reads_as_a_cutout_by_assumption() {
+    let assumed = |result: &DecodeResult| {
+        codes(result)
+            .iter()
+            .filter(|code| *code == "feature.sheet-cutout-assumed")
+            .count()
+    };
+    for (kind, side, depth) in [
+        (13.0, 2.0, Slot::Dim(0.004)),
+        (14.0, 1.0, Slot::Empty),
+        (16.0, 2.0, Slot::Empty),
+    ] {
+        let sheet = extrusion("JMSheetMetalCutoutFunction", kind, side, depth);
+        let cut = extrusion(CUTOUT, kind, side, depth);
+        assert!(is_cut(extrude_of(&sheet)));
+        assert_eq!(extrude_of(&sheet), extrude_of(&cut));
+        assert_eq!((assumed(&sheet), assumed(&cut)), (1, 0));
+        assert!(design_errors(&sheet).is_empty());
+    }
+}
+
+#[test]
+fn embassy_limiting_vertex_reads_key_point_and_refuses_other_class() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_group, slot_object, Object,
+        EXTENT_CLASSES, EXTENT_SET,
+    };
+    let build = |vertex_class: &str, with_guid: bool| {
+        let mut classes = EXTENT_CLASSES.to_vec();
+        let vertex_form = u16::try_from(classes.len()).unwrap();
+        classes.push(vertex_class);
+        let mut body = part_body_with_profile("JMProtrusionFunction", 72, EXTENT_SET + 1);
+        let end = body.len() - 72 - 4;
+        body.resize(end + 200, 0);
+        let mut extra = profile_group(EXTENT_SET, &XY, 1, 200, &square());
+        for (idx, (after, val)) in [(100, 72.0), (128, 2.0)].into_iter().enumerate() {
+            let id = 400 + u32::try_from(idx).unwrap();
+            body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(slot_object(id, Slot::Double(val)).unwrap());
+        }
+        let mut kp = vec![0_u8; 360 - 8];
+        kp[200 - 8..204 - 8].copy_from_slice(&411_u32.to_le_bytes());
+        body[end + 184..end + 188].copy_from_slice(&410_u32.to_le_bytes());
+        extra.push(Object {
+            id: 410,
+            form: 17,
+            flags: 0,
+            body: kp,
+        });
+        let mut vtx = vec![0_u8; 80];
+        if with_guid {
+            vtx[16..32].copy_from_slice(&[
+                0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a, 0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b,
+                0x41, 0x02,
+            ]);
+            vtx[32..40].copy_from_slice(&0.0_f64.to_le_bytes());
+            vtx[40..48].copy_from_slice(&0.0_f64.to_le_bytes());
+            vtx[48..56].copy_from_slice(&0.015_f64.to_le_bytes());
+        }
+        extra.push(Object {
+            id: 411,
+            form: vertex_form,
+            flags: 0,
+            body: vtx,
+        });
+        decode(feature_with_groups(body, extra, &classes))
+    };
+    let ok = build("CLSID_JMembassy", true);
+    assert!(matches!(
+        extrude_of(&ok).span,
+        Some(cadmpeg_ir::design::ops::shared::Span::Between { ref end, .. })
+            if matches!(end.as_ref(), cadmpeg_ir::design::ops::shared::Limit::ToPoint(_))
+    ));
+    assert!(codes(&ok).contains(&"feature.key-point-pick-assumed".to_owned()));
+    let refused = build("CLSID_JMPart", true);
+    assert!(matches!(
+        &refused.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn extrude_draft_treatment_reports_unread_draft_angle() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_group, slot_object, EXTENT_CLASSES,
+        EXTENT_SET,
+    };
+    let build = |with_draft: bool| {
+        let mut body = part_body_with_profile("JMProtrusionFunction", 72, EXTENT_SET + 1);
+        let end = body.len() - 72 - 4;
+        body.resize(end + 500, 0);
+        let mut extra = profile_group(EXTENT_SET, &XY, 1, 200, &square());
+        for (id, after, slot) in [
+            (400_u32, 100_usize, Slot::Double(13.0)),
+            (401, 128, Slot::Double(2.0)),
+            (402, 184, Slot::Dim(0.01)),
+        ] {
+            body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(slot_object(id, slot).unwrap());
+        }
+        if with_draft {
+            body[end + 448..end + 452].copy_from_slice(&3_u32.to_le_bytes());
+            body[end + 452..end + 456].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+            body[end + 456..end + 460].copy_from_slice(&410_u32.to_le_bytes());
+            body[end + 476..end + 480].copy_from_slice(&411_u32.to_le_bytes());
+            extra.push(slot_object(410, Slot::Double(173.0)).unwrap());
+            extra.push(slot_object(411, Slot::Dim(15.0_f64.to_radians())).unwrap());
+        }
+        decode(feature_with_groups(body, extra, &EXTENT_CLASSES))
+    };
+
+    let drafted = build(true);
+    assert!(extrude_of(&drafted).draft.is_none());
+    assert_eq!(
+        drafted.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    let notes = cadmpeg_test_support::losses::charged_local(
+        &drafted.report().losses,
+        "feature.extent-unread",
+    );
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("draft angle"), "{}", notes[0]);
+
+    let plain = build(false);
+    assert!(plain.ir().design.features[0].unstated.is_none());
+    assert!(cadmpeg_test_support::losses::charged_local(
+        &plain.report().losses,
+        "feature.extent-unread"
+    )
+    .is_empty());
+}
+
+#[test]
+fn optional_double_slot_propagates_truncated_slot_error() {
+    let types = crate::psm::TypeTable::parse(&crate::test_support::type_table(&[], &[])).unwrap();
+    let (cluster_bytes, map_bytes) = crate::test_support::cluster_and_map(&[]);
+    let map = crate::psm::SpaceMap::parse(&map_bytes).unwrap();
+    let maps = [(0, map)];
+    let cluster = crate::psm::Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+
+    for len in [4_usize, 8] {
+        let bytes = vec![0_u8; len];
+        let object = crate::psm::Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            bytes: &bytes,
+        };
+        assert_eq!(
+            crate::extents::optional_double_slot(&cluster, &types, &object, 0, 8, "side"),
+            Ok(None)
+        );
+    }
+
+    for len in [9_usize, 10, 11] {
+        let bytes = vec![0_u8; len];
+        let object = crate::psm::Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            bytes: &bytes,
+        };
+        assert!(
+            crate::extents::optional_double_slot(&cluster, &types, &object, 0, 8, "side").is_err()
+        );
     }
 }

@@ -417,6 +417,19 @@ impl<'de> Deserialize<'de> for DialectLayers {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateDialectLayer(pub DialectMatch);
 
+impl DuplicateDialectLayer {
+    /// The message of the loss that reports the omission of this layer.
+    /// `producer` names what stated both layers.
+    #[must_use]
+    pub fn omission(&self, producer: impl fmt::Display) -> String {
+        format!(
+            "{producer} produced a duplicate {} dialect layer at carrier {}; the later classification was omitted",
+            self.0.format(),
+            self.0.instance().unwrap_or("unidentified")
+        )
+    }
+}
+
 impl fmt::Display for DuplicateDialectLayer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "duplicate dialect layer key: {:?}", self.0)
@@ -790,6 +803,17 @@ mod tests {
         );
     }
 
+    /// Reading `wire` as a `T` fails with an error that holds `message`.
+    #[track_caller]
+    fn assert_read_refused<T: serde::de::DeserializeOwned + std::fmt::Debug>(
+        wire: serde_json::Value,
+        why: &str,
+        message: &str,
+    ) {
+        let error = crate::serde_erase::json::from_value::<T>(wire).expect_err(why);
+        assert!(error.to_string().contains(message), "{error}");
+    }
+
     #[test]
     fn a_dialect_match_wire_states_its_format_once_through_its_dialect() {
         let restated = crate::json!({
@@ -799,11 +823,10 @@ mod tests {
             "admission": {"kind": "admitted"},
         });
 
-        let error = crate::serde_erase::json::from_value::<DialectMatch>(restated)
-            .expect_err("the format is read from the dialect, so the wire carries no format key");
-        assert!(
-            error.to_string().contains("unknown field `format`"),
-            "{error}"
+        assert_read_refused::<DialectMatch>(
+            restated,
+            "the format is read from the dialect, so the wire carries no format key",
+            "unknown field `format`",
         );
         assert_eq!(
             DialectMatch::admitted(crate::dialect_id!("rhino:archive-80")).format(),
@@ -875,13 +898,10 @@ mod tests {
             "declared": {},
             "admission": { "kind": "unverified", "using": "step:ap242-e3" },
         });
-        let error = crate::serde_erase::json::from_value::<DialectMatch>(malformed)
-            .expect_err("a grammar substitute belongs to the classified format layer");
-        assert!(
-            error
-                .to_string()
-                .contains("invalid grammar name \"step:ap242-e3\""),
-            "{error}"
+        assert_read_refused::<DialectMatch>(
+            malformed,
+            "a grammar substitute belongs to the classified format layer",
+            "invalid grammar name \"step:ap242-e3\"",
         );
     }
 
@@ -999,11 +1019,10 @@ mod tests {
             "extra": [layer("acis"), DialectMatch::residual(crate::dialect_id!("acis:other"))],
         });
 
-        let error = crate::serde_erase::json::from_value::<DialectLayers>(serialized)
-            .expect_err("a repeated extra layer key is a read error");
-        assert!(
-            error.to_string().contains("duplicate dialect layer key"),
-            "{error}"
+        assert_read_refused::<DialectLayers>(
+            serialized,
+            "a repeated extra layer key is a read error",
+            "duplicate dialect layer key",
         );
     }
 
@@ -1014,11 +1033,10 @@ mod tests {
             "extra": [DialectMatch::residual(crate::dialect_id!("rhino:other"))],
         });
 
-        let error = crate::serde_erase::json::from_value::<DialectLayers>(serialized)
-            .expect_err("an extra layer on the primary key is a read error");
-        assert!(
-            error.to_string().contains("duplicate dialect layer key"),
-            "{error}"
+        assert_read_refused::<DialectLayers>(
+            serialized,
+            "an extra layer on the primary key is a read error",
+            "duplicate dialect layer key",
         );
     }
 

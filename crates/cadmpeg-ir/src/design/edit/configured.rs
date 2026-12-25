@@ -11,15 +11,18 @@
 //! keeps the value of the next level. With no configuration, the levels are
 //! the scope's own active arrangements.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::history::History;
+use super::resolve::ParameterRecords;
 use super::EditError;
-use crate::design::configuration::{Arrangement, DesignConfiguration, Overrides, Stated};
+use crate::design::configuration::{
+    Arrangement, DesignConfiguration, Overrides, ParameterCaches, Stated,
+};
 use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
-use crate::design::feature::FeatureDefinition;
-use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::feature::{Feature, FeatureDefinition};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId, ParameterProgramId};
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
 use crate::design::refs::{ConfigurationRef, Member};
 use crate::design::selection::OccurrencePath;
@@ -90,6 +93,14 @@ struct Levels<'a> {
     chain: Vec<&'a DesignConfiguration>,
 }
 
+/// The records of a scope that an override can state.
+struct Held<'a> {
+    /// The features of the scope's containers.
+    features: BTreeMap<&'a FeatureId, &'a Feature>,
+    /// The occurrences that the definitions the scope spans list.
+    occurrences: BTreeSet<&'a OccurrenceId>,
+}
+
 impl<'a> Levels<'a> {
     /// The overrides of each level, nearest first.
     fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
@@ -119,9 +130,13 @@ impl CadIr {
         scope: &ProductDefinitionId,
         configuration: impl Into<Option<&'c ConfigurationId>>,
     ) -> Result<BTreeMap<ParameterId, ConfiguredParameter>, EditError> {
-        let levels = self.configured_levels(scope, configuration)?;
+        let (levels, _) = self.configured_levels(scope, configuration)?;
         let parameters: Vec<_> = levels.overrides().map(|level| &level.parameters).collect();
-        let stated = levels.stated();
+        let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
+        let stating = |target: &ParameterId| parameters.iter().find_map(|level| level.get(target));
+        let parameter = |target: &ParameterId| records.parameter(target);
+        let program = |program: &ParameterProgramId| records.program(program);
+        let mut caches = ParameterCaches::new(levels.stated(), &stating, &parameter, &program);
         Ok(self
             .design
             .parameters
@@ -135,10 +150,8 @@ impl CadIr {
                         ParameterDefinition::Expression(expression) => Some(expression.clone()),
                         _ => None,
                     });
-                let value = self.cache_over(record, &parameters, stated).cloned();
-                let overridden = parameters
-                    .iter()
-                    .any(|level| level.contains_key(&record.id));
+                let value = caches.of(record).cloned();
+                let overridden = stating(&record.id).is_some();
                 (
                     record.id.clone(),
                     ConfiguredParameter {
@@ -174,15 +187,22 @@ impl CadIr {
         scope: &ProductDefinitionId,
         configuration: impl Into<Option<&'c ConfigurationId>>,
     ) -> Result<BTreeMap<FeatureId, ConfiguredFeature>, EditError> {
-        let levels = self.configured_levels(scope, configuration)?;
+        let (levels, held) = self.configured_levels(scope, configuration)?;
         let parameters: Vec<_> = levels.overrides().map(|level| &level.parameters).collect();
-        let stated = levels.stated();
+        let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
+        let stating = |target: &ParameterId| parameters.iter().find_map(|level| level.get(target));
+        let parameter = |target: &ParameterId| records.parameter(target);
+        let program = |program: &ParameterProgramId| records.program(program);
+        let mut caches = ParameterCaches::new(levels.stated(), &stating, &parameter, &program);
+        let features = match held {
+            Some(held) => held.features,
+            None => self.scope_features(scope),
+        };
         let mut states = BTreeMap::new();
-        for id in self.scope_features(scope) {
-            let record = self.design_feature(&id)?;
+        for (id, record) in features {
             let entries: Vec<_> = levels
                 .overrides()
-                .filter_map(|level| level.features.get(&id))
+                .filter_map(|level| level.features.get(id))
                 .collect();
             let suppressed = match entries.iter().find_map(|entry| entry.suppressed) {
                 Some(suppressed) => Some(suppressed),
@@ -191,9 +211,10 @@ impl CadIr {
                     Some(Dimension::Literal(value)) => Some(*value),
                     Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) => {
                         let negated = matches!(record.suppressed, Some(Dimension::Negated(_)));
-                        let cache =
-                            self.cache_over(self.design_parameter(parameter)?, &parameters, stated);
-                        match cache {
+                        let bound = records
+                            .parameter(parameter)
+                            .ok_or_else(|| EditError::UnknownParameter(parameter.clone()))?;
+                        match caches.of(bound) {
                             Some(ParameterValue::Boolean(value)) => Some(*value != negated),
                             _ => None,
                         }
@@ -202,7 +223,7 @@ impl CadIr {
             };
             let definition = entries.iter().find_map(|entry| entry.definition.clone());
             states.insert(
-                id,
+                id.clone(),
                 ConfiguredFeature {
                     suppressed,
                     definition,
@@ -226,18 +247,26 @@ impl CadIr {
         scope: &ProductDefinitionId,
         configuration: impl Into<Option<&'c ConfigurationId>>,
     ) -> Result<BTreeMap<OccurrenceId, ConfiguredOccurrence>, EditError> {
-        let levels = self.configured_levels(scope, configuration)?;
+        let (levels, held) = self.configured_levels(scope, configuration)?;
         let design = self.design.design_scope(scope);
+        let mut records = HashMap::with_capacity(self.model.occurrences.len());
+        for record in &self.model.occurrences {
+            records.entry(&record.id).or_insert(record);
+        }
+        let occurrences = match held {
+            Some(held) => held.occurrences,
+            None => self.spanned_occurrences(scope).collect(),
+        };
         let mut states = BTreeMap::new();
-        for id in self.spanned_occurrences(scope) {
-            let Some(record) = self.model.occurrences.iter().find(|record| record.id == id) else {
+        for id in occurrences {
+            let Some(record) = records.get(id).copied() else {
                 continue;
             };
             let entries: Vec<_> = levels
                 .overrides()
-                .filter_map(|level| level.occurrences.get(&id))
+                .filter_map(|level| level.occurrences.get(id))
                 .collect();
-            let own = design.and_then(|design| design.occurrences.get(&id));
+            let own = design.and_then(|design| design.occurrences.get(id));
             let state = ConfiguredOccurrence {
                 suppressed: entries
                     .iter()
@@ -276,27 +305,29 @@ impl CadIr {
                     record,
                 ),
             };
-            states.insert(id, state);
+            states.insert(id.clone(), state);
         }
         Ok(states)
     }
 
     /// The levels `configuration` of `scope` resolves through, after the
     /// checks the three resolvers share. With no configuration, the levels
-    /// are the arrangements in force in the base.
+    /// are the arrangements in force in the base, and what the scope holds is
+    /// not read.
     fn configured_levels<'c>(
         &self,
         scope: &ProductDefinitionId,
         configuration: impl Into<Option<&'c ConfigurationId>>,
-    ) -> Result<Levels<'_>, EditError> {
+    ) -> Result<(Levels<'_>, Option<Held<'_>>), EditError> {
         if self.design.design_scope(scope).is_none() {
             return Err(EditError::UnknownScope(scope.clone()));
         }
         let Some(configuration) = configuration.into() else {
-            return Ok(Levels {
+            let levels = Levels {
                 arrangements: self.design.arrangements_in_force(scope, None)?,
                 chain: Vec::new(),
-            });
+            };
+            return Ok((levels, None));
         };
         let not_in_scope = || EditError::ConfigurationNotInScope {
             configuration: configuration.clone(),
@@ -320,8 +351,10 @@ impl CadIr {
                 });
             }
         }
-        let features: BTreeSet<FeatureId> = self.scope_features(scope).into_iter().collect();
-        let occurrences: BTreeSet<OccurrenceId> = self.spanned_occurrences(scope).collect();
+        let held = Held {
+            features: self.scope_features(scope),
+            occurrences: self.spanned_occurrences(scope).collect(),
+        };
         let parameters: BTreeSet<_> = self
             .design
             .parameters
@@ -341,7 +374,7 @@ impl CadIr {
                         .overrides
                         .features
                         .keys()
-                        .find(|id| !features.contains(*id))
+                        .find(|id| !held.features.contains_key(*id))
                         .map(|id| id.as_str().to_owned())
                 })
                 .or_else(|| {
@@ -349,7 +382,7 @@ impl CadIr {
                         .overrides
                         .occurrences
                         .keys()
-                        .find(|id| !occurrences.contains(*id))
+                        .find(|id| !held.occurrences.contains(*id))
                         .map(|id| id.as_str().to_owned())
                 });
             if let Some(target) = missing {
@@ -362,34 +395,36 @@ impl CadIr {
         let arrangements = self
             .design
             .arrangements_in_force(scope, Some(configuration))?;
-        Ok(Levels {
+        let levels = Levels {
             arrangements,
             chain,
-        })
+        };
+        Ok((levels, Some(held)))
     }
 
     /// The features of a scope's containers.
-    fn scope_features(&self, scope: &ProductDefinitionId) -> Vec<FeatureId> {
+    fn scope_features(&self, scope: &ProductDefinitionId) -> BTreeMap<&FeatureId, &Feature> {
         let history = History::new(&self.design);
-        self.design
-            .features
-            .iter()
-            .filter(|feature| history.scope_of(&Member::Feature(feature.id.clone())) == Some(scope))
-            .map(|feature| feature.id.clone())
-            .collect()
+        let mut features = BTreeMap::new();
+        for feature in &self.design.features {
+            if history.scope_of(&Member::Feature(feature.id.clone())) == Some(scope) {
+                features.entry(&feature.id).or_insert(feature);
+            }
+        }
+        features
     }
 
     /// The occurrences that the definitions a scope spans list.
     fn spanned_occurrences<'a>(
         &'a self,
         scope: &ProductDefinitionId,
-    ) -> impl Iterator<Item = OccurrenceId> + 'a {
+    ) -> impl Iterator<Item = &'a OccurrenceId> + 'a {
         let spanned = self.spanned_definitions(scope);
         self.model
             .product_definitions
             .iter()
             .filter(move |definition| spanned.contains(definition.id.as_str()))
-            .flat_map(|definition| definition.occurrences.iter().cloned())
+            .flat_map(|definition| definition.occurrences.iter())
     }
 }
 

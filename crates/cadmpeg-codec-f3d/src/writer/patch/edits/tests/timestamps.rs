@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::BTreeMap;
-use std::io::Cursor;
 
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::records::recipes::CreationTimestamp;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
@@ -37,9 +35,7 @@ fn timestamp_patch_keeps_identity_after_native_storage_sorts_records() {
         .plan(EncodeInput::new(&source, None))
         .and_then(|plan| plan.write_to(&mut bytes))
         .expect("encode two timestamp carriers");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the generated carriers");
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     let (mut target, _, fidelity) = decoded.into_parts();
     let expected = {
         let mut native = f3d_native_mut(&mut target);
@@ -71,27 +67,22 @@ fn timestamp_patch_keeps_identity_after_native_storage_sorts_records() {
         .findings
         .iter()
         .any(|finding| finding.check == cadmpeg_ir::report::check::Check::ArenaOrder));
-    crate::test_support::assert_patch_declined(
-        &unordered,
-        Some(&fidelity),
-        "unchanged timestamp-id set",
-    );
-    let mut patched = Vec::new();
-    let report = F3dCodec
-        .plan(EncodeInput::new(&target, Some(&fidelity)))
-        .and_then(|plan| plan.write_to(&mut patched))
-        .expect("patch timestamps after record-list reordering");
-    assert!(matches!(
-        report.write_path(),
-        cadmpeg_ir::report::export::WritePath::Patched { .. }
-    ));
-    let result = F3dCodec
-        .decode(&mut Cursor::new(patched), &DecodeOptions::default())
-        .expect("decode patched timestamp carriers");
-    let actual = f3d_native(result.ir())
-        .creation_timestamps
-        .into_iter()
-        .map(|timestamp| (timestamp.id.clone(), timestamp))
-        .collect::<BTreeMap<_, _>>();
-    assert_eq!(actual, expected);
+    for edited in [&unordered, &target] {
+        let mut patched = Vec::new();
+        let report = F3dCodec
+            .plan(EncodeInput::new(edited, Some(&fidelity)))
+            .and_then(|plan| plan.write_to(&mut patched))
+            .expect("patch timestamps after record-list reordering");
+        assert!(matches!(
+            report.write_path(),
+            cadmpeg_ir::report::export::WritePath::Patched { .. }
+        ));
+        let result = crate::test_support::native_fixture::decode_full(&patched);
+        let actual = f3d_native(result.ir())
+            .creation_timestamps
+            .into_iter()
+            .map(|timestamp| (timestamp.id.clone(), timestamp))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(actual, expected);
+    }
 }

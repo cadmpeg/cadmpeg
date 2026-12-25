@@ -363,37 +363,12 @@ fn layer_userdata_malformed_payload_retains_complete_layer_record() {
     assert_layer_record_retained(&result, &layer, "layer per-viewport userdata at offset");
 }
 
-#[test]
-fn obsolete_layer_settings_are_consumed_without_typed_layer_fields() {
+/// A layer with the obsolete settings `userdata` decodes as the plain layer
+/// and no loss names per-viewport userdata.
+#[track_caller]
+fn assert_layer_settings_dropped(userdata: &[u8]) {
     let archive = ArchiveVersion::V8;
-    for major in [1, 2] {
-        let userdata = obsolete_layer_userdata(archive, OBSOLETE_LAYER_SETTINGS, major);
-        let layer = layer_record_with_userdata(archive, &userdata);
-        let result = decode(document(archive, layer));
-        let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
-        assert_eq!(layers.len(), 1);
-        let fields = layers[0].fields().unwrap();
-        assert_eq!(
-            fields.get("name").and_then(serde_json::Value::as_str),
-            Some("layer-witness")
-        );
-        assert!(fields
-            .get("per_viewport_settings")
-            .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)));
-        assert!(!result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("layer per-viewport userdata")));
-        assert_valid(&result);
-    }
-}
-
-#[test]
-fn malformed_obsolete_layer_settings_are_discarded_without_altering_the_layer() {
-    let archive = ArchiveVersion::V8;
-    let userdata = malformed_obsolete_layer_userdata(archive, OBSOLETE_LAYER_SETTINGS);
-    let layer = layer_record_with_userdata(archive, &userdata);
+    let layer = layer_record_with_userdata(archive, userdata);
     let result = decode(document(archive, layer));
     let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
     assert_eq!(layers.len(), 1);
@@ -411,6 +386,27 @@ fn malformed_obsolete_layer_settings_are_discarded_without_altering_the_layer() 
         .iter()
         .any(|loss| loss.message.contains("layer per-viewport userdata")));
     assert_valid(&result);
+}
+
+#[test]
+fn obsolete_layer_settings_are_consumed_without_typed_layer_fields() {
+    let archive = ArchiveVersion::V8;
+    for major in [1, 2] {
+        assert_layer_settings_dropped(&obsolete_layer_userdata(
+            archive,
+            OBSOLETE_LAYER_SETTINGS,
+            major,
+        ));
+    }
+}
+
+#[test]
+fn malformed_obsolete_layer_settings_are_discarded_without_altering_the_layer() {
+    let archive = ArchiveVersion::V8;
+    assert_layer_settings_dropped(&malformed_obsolete_layer_userdata(
+        archive,
+        OBSOLETE_LAYER_SETTINGS,
+    ));
 }
 
 #[test]
@@ -524,7 +520,7 @@ fn complete_decode_retains_negative_obsolete_mapping_minor() {
             && loss.message.contains("rendering")
             && loss
                 .message
-                .contains("unsupported obsolete rendering mapping version")
+                .contains("unsupported rendering mapping channel version")
     }),);
     assert!(result
         .source_fidelity()

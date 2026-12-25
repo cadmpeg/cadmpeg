@@ -181,12 +181,6 @@
       ],
       "faces": [
         {
-          "color": {
-            "a": 1.0,
-            "b": 0.1,
-            "g": 0.1,
-            "r": 0.9
-          },
           "id": "step:data:face#29",
           "loops": {
             "inner": [],
@@ -561,18 +555,6 @@
       "kind": "classified"
     },
     "losses": [
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "topology.pcurve-global-fidelity-unproved",
-            "kind": "decode_diagnostic",
-            "namespace": "step"
-          }
-        },
-        "message": "a finite endpoint and locus witness admits 1 pcurve relation(s); global model-space point-set equality and direction are unproved: curve #57 on surface #28 at coedge use #22",
-        "severity": "warning"
-      },
       {
         "code": {
           "kind": "namespaced",

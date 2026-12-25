@@ -4,10 +4,11 @@
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::test_archive::{
-    archive, archive_entries, streaming_archive, streaming_archive_with_options,
+    archive, archive_entries, entry_payloads, streaming_archive, streaming_archive_with_options,
 };
 use crate::FcstdCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::{Codec, Confidence, DecodeOptions};
 use std::io::Cursor;
 use zip::write::SimpleFileOptions;
@@ -80,6 +81,16 @@ fn entry_data_copy_refuses_at_retained_limit() {
 #[test]
 fn x62_object_envelope_is_admitted_before_the_xml_tree() {
     let document = r#"<Document SchemaVersion="4"><Objects Count="1"><Object type="Part::Feature" name="A"/></Objects><ObjectData Count="0"/></Document>"#;
+    assert_object_admission_precedes_tree(
+        document,
+        "object count must be charged before parsing the tree",
+    );
+}
+
+/// Asserts that the object count of `document` is charged, with `refusal`
+/// when the entity ceiling is zero, before the XML tree is parsed.
+#[track_caller]
+fn assert_object_admission_precedes_tree(document: &str, refusal: &str) {
     let bytes = archive(document);
     let mut options = cadmpeg_core::decode::InspectOptions {
         limits: cadmpeg_core::decode::ResourceLimits::service(),
@@ -91,7 +102,7 @@ fn x62_object_envelope_is_admitted_before_the_xml_tree() {
     options.limits.max_entities = 0;
     let error = FcstdCodec
         .inspect(&mut Cursor::new(&bytes), &options)
-        .expect_err("object count must be charged before parsing the tree");
+        .expect_err(refusal);
     assert!(matches!(
         error,
         cadmpeg_core::CodecError::ResourceLimit(limit)
@@ -103,24 +114,10 @@ fn x62_object_envelope_is_admitted_before_the_xml_tree() {
 #[test]
 fn x62_prefixed_object_envelope_is_admitted_before_the_xml_tree() {
     let document = r#"<fc:Document xmlns:fc="urn:freecad" SchemaVersion="4"><fc:Objects Count="1"><fc:Object type="Part::Feature" name="A"/></fc:Objects><fc:ObjectData Count="0"/></fc:Document>"#;
-    let bytes = archive(document);
-    let mut options = cadmpeg_core::decode::InspectOptions {
-        limits: cadmpeg_core::decode::ResourceLimits::service(),
-    };
-    FcstdCodec
-        .inspect(&mut Cursor::new(&bytes), &options)
-        .expect("inspect the container");
-
-    options.limits.max_entities = 0;
-    let error = FcstdCodec
-        .inspect(&mut Cursor::new(&bytes), &options)
-        .expect_err("prefixed object count must be charged before parsing the tree");
-    assert!(matches!(
-        error,
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::Entities
-                && limit.operation == "admit FCStd document objects"
-    ));
+    assert_object_admission_precedes_tree(
+        document,
+        "prefixed object count must be charged before parsing the tree",
+    );
 }
 
 /// A member of a compression method the decoder has no reading for gives up
@@ -468,6 +465,86 @@ pub(crate) fn rejects_unsafe_names() {
 }
 
 #[test]
+fn a_folder_entry_is_listed_and_holds_no_record() {
+    let xml = b"<Document SchemaVersion=\"4\" FileVersion=\"1\"><Objects Count=\"0\"/><ObjectData Count=\"0\"/></Document>";
+    let mut bytes = Cursor::new(Vec::new());
+    let mut zip = zip::ZipWriter::new(&mut bytes);
+    zip.start_file("Document.xml", SimpleFileOptions::default())
+        .expect("start entry");
+    std::io::Write::write_all(&mut zip, xml).expect("write entry");
+    zip.add_directory("thumbnails/", SimpleFileOptions::default())
+        .expect("add folder");
+    // A compressed folder entry stores the two bytes of an empty stream.
+    zip.start_file(
+        "shapes/",
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+    )
+    .expect("start folder");
+    zip.start_file("thumbnails/Thumbnail.png", SimpleFileOptions::default())
+        .expect("start entry");
+    std::io::Write::write_all(&mut zip, b"thumbnail").expect("write entry");
+    zip.finish().expect("finish ZIP");
+    let bytes = bytes.into_inner();
+
+    let summary = FcstdCodec
+        .inspect(
+            &mut Cursor::new(&bytes),
+            &cadmpeg_core::decode::InspectOptions::default(),
+        )
+        .expect("inspect an archive with folder entries");
+    let folders = summary
+        .entries
+        .iter()
+        .filter(|entry| entry.role == cadmpeg_core::container::ContainerRole::Directory)
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(folders, ["thumbnails/", "shapes/"]);
+
+    let result = FcstdCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode an archive with folder entries");
+    let mut output = Vec::new();
+    let report = FcstdCodec
+        .plan(EncodeInput::new(result.ir(), None))
+        .and_then(|plan| plan.write_to(&mut output))
+        .expect("write the decoded archive");
+    let omitted = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "native.records-omitted")
+        .collect::<Vec<_>>();
+    assert!(omitted.is_empty(), "{omitted:?}");
+    assert_eq!(
+        entry_payloads(&output).into_keys().collect::<Vec<_>>(),
+        ["Document.xml", "thumbnails/Thumbnail.png"]
+    );
+}
+
+#[test]
+fn a_folder_name_with_content_or_an_unsafe_path_is_refused() {
+    let xml = b"<Document SchemaVersion=\"4\" FileVersion=\"1\"/>";
+    for (name, content) in [
+        ("thumbnails/", b"content".as_slice()),
+        ("../", b""),
+        ("a/../", b""),
+        ("a//", b""),
+        ("/", b""),
+        ("a\\b/", b""),
+    ] {
+        let error = FcstdCodec
+            .inspect(
+                &mut Cursor::new(archive_entries(&[("Document.xml", xml), (name, content)])),
+                &cadmpeg_core::decode::InspectOptions::default(),
+            )
+            .expect_err("the name is not a folder of the archive");
+        assert!(
+            error.to_string().contains("unsafe ZIP entry path"),
+            "{name}: {error}"
+        );
+    }
+}
+
+#[test]
 fn inspects_and_closes_physical_ledger() {
     let bytes = archive("<Document SchemaVersion=\"4\" FileVersion=\"1\" ProgramVersion=\"1.0\"><Object/></Document>");
     let archive_len = cadmpeg_core::decode::u64_from_index(bytes.len());
@@ -700,6 +777,18 @@ fn retains_every_reference_to_a_shared_side_entry() {
     assert!(crate::test_support::validate_native(&corrupted)
         .iter()
         .any(|finding| finding.check == cadmpeg_ir::report::check::Check::ReferentialIntegrity));
+}
+
+#[test]
+fn a_first_document_longer_than_the_detection_head_is_high() {
+    let xml = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1"/>{}"#,
+        " ".repeat(256 * 1024)
+    );
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&FcstdCodec, &archive(&xml)),
+        Confidence::High
+    );
 }
 
 #[test]

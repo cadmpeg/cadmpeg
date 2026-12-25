@@ -2,7 +2,10 @@
 //! Design construction transfer unit tests.
 
 use crate::test_support::assert_native_feature_losses as assert_losses;
-use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
+use crate::test_support::feature_of;
+use crate::test_support::test_archive::{
+    archive, archive_entries, assert_valid_document, decode_document, decode_entries,
+};
 use crate::{test_support::non_placement_losses, FcstdCodec};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -602,7 +605,12 @@ fn distinguishes_absent_and_malformed_part_scale_uniform_flag() {
         assert!(
             matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:Part::Scale")
         );
-        assert_eq!(non_placement_losses(result.report()).len(), 1);
+        crate::test_support::assert_native_feature_losses(
+            &result,
+            &["Scale"],
+            "feature.native-kind-retained",
+            true,
+        );
         assert_valid_document(result.ir());
     }
 }
@@ -1400,17 +1408,20 @@ fn distinguishes_absent_and_malformed_loft_sweep_boolean_flags() {
             matches!(&feature(name).definition.operation, Operation::Native { kind: actual, .. } if actual.as_str() == format!("fcstd:{kind}"))
         );
     }
-    assert_eq!(
-        crate::test_support::non_component_losses(result.report()).len(),
-        7
+    crate::test_support::assert_native_feature_losses(
+        &result,
+        &[
+            "LoftBadSolid",
+            "LoftBadAllow",
+            "PipeBadSpine",
+            "PipeBadAux",
+            "SweepBadSolid",
+            "SweepBadFrenet",
+            "LoftBadLinearize",
+        ],
+        "feature.native-kind-retained",
+        false,
     );
-    assert!(crate::test_support::non_component_losses(result.report())
-        .iter()
-        .all(|loss| {
-            loss.code.namespace() == "fcstd"
-                && loss.code.local_code() == "feature.native-kind-retained"
-                && loss.severity == cadmpeg_ir::report::Severity::Blocking
-        }));
 }
 
 #[test]
@@ -1449,16 +1460,14 @@ Surfaces 0
 Triangulations 0
 TShapes 0
 *";
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Loft.Shape.brp", brep),
         ("Chamfer.Shape.brp", brep),
         ("Fusion.Shape.brp", brep),
         ("Fillet.Shape.brp", brep),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("cached operations");
+    ])
+    .expect("cached operations");
     for name in ["Loft", "Chamfer", "Fusion", "Fillet"] {
         let feature = result
             .ir()
@@ -1499,20 +1508,9 @@ fn rejects_noncanonical_subshape_binder_context_carrier() {
   <Property name="Context" type="App::PropertyXLink"><XLink name="Context" sub="Face1"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("noncanonical binder context");
+    let result = decode_document(document).expect("noncanonical binder context");
     for name in ["SubBind", "SubBindSelector"] {
-        let feature = result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, name))
-            .unwrap();
+        let feature = feature_of(result.ir(), name);
         assert!(
             matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::SubShapeBinder")
         );

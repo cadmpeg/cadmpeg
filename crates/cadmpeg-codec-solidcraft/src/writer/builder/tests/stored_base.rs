@@ -5,10 +5,12 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
-use cadmpeg_ir::codec::write::{Consumption, EncodeInput};
+use crate::test_support::solidcraft_cli;
+use crate::test_support::with_expr;
 use cadmpeg_ir::design::feature::StoredOrigin;
 use cadmpeg_ir::design::options::{NativeOption, Targets};
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_test_support::solidcraft::feature;
 use std::io::{Cursor, Read};
 
 fn exporter() -> crate::StepExporter {
@@ -130,27 +132,6 @@ fn cut_target(body: cadmpeg_ir::ids::BodyId) -> Boolean {
     }
 }
 
-fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
-    let mut document = document.clone();
-    let parameter = document["params"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap();
-    parameter["expr"] = json!(expr);
-    document
-}
-
-fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-    document["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|feature| feature["name"] == name)
-        .unwrap()
-}
-
 fn extents(report: &Value) -> [f64; 3] {
     let body = &report["bodies"][0];
     let min = &body["bbox"]["min"];
@@ -169,36 +150,6 @@ fn volumes(report: &Value) -> Vec<f64> {
     values
 }
 
-fn eval_bytes(name: &str, bytes: &[u8]) -> Option<Value> {
-    let cli = solidcraft_cli_path()?;
-    let path = std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
-    let report =
-        std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
-    std::fs::write(&path, bytes).unwrap();
-    let output = std::process::Command::new(cli)
-        .args([
-            "eval",
-            &path.to_string_lossy(),
-            "--json-out",
-            &report.to_string_lossy(),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{name} eval failed {}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let parsed: Value =
-        cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
-    for item in parsed["timeline"].as_array().expect("timeline") {
-        assert!(item["error"].is_null(), "{item}");
-        assert_eq!(item["rolled_back"], false, "{item}");
-    }
-    Some(parsed)
-}
-
 fn strip_cache(bytes: &[u8]) -> Vec<u8> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).unwrap();
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
@@ -210,7 +161,7 @@ fn strip_cache(bytes: &[u8]) -> Vec<u8> {
         }
         out.start_file(
             name,
-            SimpleFileOptions::default().compression_method(file.compression()),
+            zip::write::SimpleFileOptions::default().compression_method(file.compression()),
         )
         .unwrap();
         std::io::copy(&mut file, &mut out).unwrap();
@@ -234,7 +185,7 @@ fn cache_names(bytes: &[u8]) -> Vec<String> {
 }
 
 fn reopen_without_cache(name: &str, bytes: &[u8]) -> Option<Value> {
-    let cli = solidcraft_cli_path()?;
+    let cli = solidcraft_cli()?;
     let pid = std::process::id();
     let input = std::env::temp_dir().join(format!("solidcraft-{name}-in-{pid}.sc"));
     let saved = std::env::temp_dir().join(format!("solidcraft-{name}-saved-{pid}.sc"));
@@ -367,24 +318,12 @@ fn a_stored_solid_imports_the_cube_in_both_encodings() {
         .as_str()
         .unwrap()
         .starts_with("ISO-10303-21;"));
-    let written = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(exporter()),
-    )
-    .unwrap();
+    let written = exported(&ir, Encoding::Json, exporter());
     assert!(written
         .notes
         .iter()
         .any(|note| note == "feature outcomes: 0 live native, 1 stored import"));
-    let container = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Container,
-        Consumption::NotConsumed,
-        Some(exporter()),
-    )
-    .unwrap();
+    let container = exported(&ir, Encoding::Container, exporter());
     let mut archive = zip::ZipArchive::new(Cursor::new(&container.bytes)).unwrap();
     let mut text = String::new();
     archive
@@ -501,13 +440,7 @@ fn two_stored_features_use_distinct_step_blobs() {
         feature(&output, "Base")["id"],
         feature(&output, "Boss")["id"]
     );
-    let written = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Container,
-        Consumption::NotConsumed,
-        Some(exporter()),
-    )
-    .unwrap();
+    let written = exported(&ir, Encoding::Container, exporter());
     assert!(written
         .notes
         .iter()
@@ -688,7 +621,7 @@ fn face_offset_plate() -> Value {
     selection.picks = Picks::Named(Members::new(picks).unwrap());
     push_plane(
         &mut ir,
-        constructed_plane(
+        construction(
             vec![input],
             Some(plane_value(
                 [1.0, 2.0, 14.0],
@@ -797,7 +730,7 @@ fn a_coincident_face_datum_stays_refused() {
     design::push_extrusion(&mut ir, "Extrude1", "Sketch1", Boolean::NewBody, 10.0);
     push_plane(
         &mut ir,
-        constructed_plane(
+        construction(
             vec![plane_input(
                 Relation::Coincident,
                 PickTarget::Entity(TopoName::Generated {
@@ -888,6 +821,42 @@ fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body()
 }
 
 #[test]
+fn the_features_of_a_placed_container_are_frozen() {
+    use cadmpeg_ir::design::container::Container;
+
+    let mut ir = design::cube();
+    design::push_sketch(
+        &mut ir,
+        "Sketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+    );
+    design::push_extrusion(&mut ir, "Extrude", "Sketch", Boolean::NewBody, 10.0);
+    let (live, _, imported, _, _) = document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert!(!imported);
+    assert_eq!(live["features"].as_array().unwrap().len(), 2);
+
+    let Container::Ordered { placement, .. } = &mut ir.design.containers[0] else {
+        panic!("ordered root");
+    };
+    let mut moved = design::frame(UnitVector3::Z_AXIS);
+    moved.origin =
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0)).unwrap();
+    *placement = Some(Box::new(
+        cadmpeg_ir::design::construction::Construction::new(Vec::new(), Some(moved)),
+    ));
+    let (frozen, _, imported, _, losses) = document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert!(imported);
+    let features = frozen["features"].as_array().unwrap();
+    assert_eq!(features.len(), 1);
+    assert_eq!(features[0]["name"], "Import1");
+    assert!(losses.iter().any(|loss| {
+        loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+            && loss.message.contains("no placement for the container")
+    }));
+}
+
+#[test]
 fn face_offset_datum_in_non_root_component_is_refused() {
     let mut ir = design::cube();
     let child_id: cadmpeg_ir::ids::ProductDefinitionId = "synthetic:test:product-definition#child"
@@ -929,7 +898,7 @@ fn face_offset_datum_in_non_root_component_is_refused() {
     selection.picks = Picks::Named(Members::new(picks).unwrap());
     push_plane(
         &mut ir,
-        constructed_plane(
+        construction(
             vec![input],
             Some(plane_value(
                 [1.0, 2.0, 14.0],

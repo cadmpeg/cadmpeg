@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::lp_utf16;
 use std::io::{Cursor, Write};
 
 use super::super::decode_parameters;
@@ -16,7 +17,7 @@ fn registered_tail_archive(frame: Vec<u8>, type_guid: &str, target: u64) -> Vec<
         &[],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
         zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)
@@ -30,14 +31,6 @@ fn with_registered_tail(mut frame: Vec<u8>, target: u64) -> Vec<u8> {
     let tail = frame.len() - 12;
     frame[tail + 2..tail + 10].copy_from_slice(&target.to_le_bytes());
     frame
-}
-
-fn utf16(out: &mut Vec<u8>, text: &str) {
-    let units = text.encode_utf16().collect::<Vec<_>>();
-    out.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
-    for unit in units {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
 }
 
 #[test]
@@ -105,11 +98,11 @@ fn parameter_registered_tail_admits_compact_owned_frame() {
     frame.push(1);
     frame.extend_from_slice(&40u32.to_le_bytes());
     frame.extend_from_slice(&[0; 6]);
-    utf16(&mut frame, "3 mm");
+    lp_utf16(&mut frame, "3 mm");
     frame.extend_from_slice(&[0; 5]);
-    utf16(&mut frame, "Length");
-    utf16(&mut frame, "mm");
-    utf16(&mut frame, "Width");
+    lp_utf16(&mut frame, "Length");
+    lp_utf16(&mut frame, "mm");
+    lp_utf16(&mut frame, "Width");
     frame.extend_from_slice(&0.3f64.to_le_bytes());
     frame.extend_from_slice(&[0, 1]);
     frame.extend_from_slice(&target.to_le_bytes());

@@ -2,10 +2,6 @@
 //! Source-less generation writes what it can encode and charges a loss naming
 //! each item it drops or degrades.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
@@ -15,35 +11,24 @@ use cadmpeg_ir::topology::{EdgeCarrier, ShellMember};
 
 use crate::loss::F3dLossCode;
 use crate::test_support::assert_written_with_loss;
-use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
+use crate::test_support::native_fixture::{decode_full, f3d_native, f3d_native_mut};
+use crate::test_support::round_trip::write_reported;
 use crate::test_support::smbh_geometry_fixture::{
     synthetic_geometry_smbh, synthetic_two_body_smbh, synthetic_wire_body_smbh,
 };
 use crate::test_support::smbh_pcurves_fixture::synthetic_geometry_with_pcurve_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
-use crate::F3dCodec;
 
 fn source_less(smbh: &[u8]) -> CadIr {
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("generated fixture decodes");
+    let decoded = decode_full(&f3d_with_smbh(smbh));
     let (mut ir, _, _) = decoded.into_parts();
     ir.source = None;
     ir
 }
 
 fn write(ir: &CadIr) -> (ExportReport, CadIr) {
-    let mut bytes = Vec::new();
-    let report = F3dCodec
-        .plan(EncodeInput::new(ir, None))
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("the writer writes what it can encode");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let (report, bytes) = write_reported(ir, "the writer writes what it can encode");
+    let decoded = decode_full(&bytes);
     crate::test_support::assert_decodes_back(&report, decoded.report());
     (report, decoded.into_parts().0)
 }
@@ -583,6 +568,26 @@ fn a_face_on_a_carrier_with_no_form_is_dropped_and_the_body_written_as_a_sheet()
 }
 
 #[test]
+fn a_face_on_an_extrusion_without_the_native_interval_is_dropped() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+    let face = cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
+    let surface = ir.geometry.faces[0].surface.clone();
+    let report = assert_written_with_loss(
+        &ir,
+        None,
+        &F3dLossCode::WriterFaceOmitted.kind().to_string(),
+        &format!("face {face} (surface {surface})"),
+    );
+    assert!(
+        !charges(&report, &F3dLossCode::WriterBodyOmitted.kind().to_string()),
+        "{:#?}",
+        report.losses
+    );
+    let (_, decoded) = write(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 5);
+}
+
+#[test]
 fn a_face_on_an_edge_with_no_curve_form_is_dropped() {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
     let edge = ir.geometry.edges[0].id.clone();
@@ -632,6 +637,26 @@ fn a_face_on_an_edge_with_no_curve_form_is_dropped() {
         decoded.geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::Sheet
     );
+}
+
+#[test]
+fn a_face_on_an_edge_with_a_cacheless_intersection_is_dropped() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+    let edge = cadmpeg_test_support::cacheless::intersect_first_edge(&mut ir);
+    let curve = ir.geometry.edges[0].curve().expect("the edge curve");
+    let report = assert_written_with_loss(
+        &ir,
+        None,
+        &F3dLossCode::WriterFaceOmitted.kind().to_string(),
+        &format!("edge {edge} on curve {curve}"),
+    );
+    assert!(
+        !charges(&report, &F3dLossCode::WriterBodyOmitted.kind().to_string()),
+        "{:#?}",
+        report.losses
+    );
+    let (_, decoded) = write(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 4);
 }
 
 #[test]
@@ -712,3 +737,5 @@ fn a_carrier_whose_encoding_fails_still_drops_its_body() {
 mod edge_ranges;
 mod native_records;
 mod per_record;
+mod placed_carriers;
+mod swept;

@@ -2,10 +2,12 @@
 //! Lower complete zero-entity endpoint relations into neutral B-rep topology.
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
+use cadmpeg_ir::eval::nurbs_domain_knots;
 
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
@@ -14,8 +16,8 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense,
-    Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
+    Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -160,7 +162,9 @@ pub(super) fn transfer_closed_face_topology(
 
         let mut surfaces = HashMap::new();
         for surface in &ir.geometry.surfaces {
-            surfaces.entry(surface.id.as_str()).or_insert(&surface.geometry);
+            surfaces
+                .entry(surface.id.as_str())
+                .or_insert(&surface.geometry);
         }
         let mut curves = HashMap::new();
         for (index, curve) in ir.geometry.curves.iter().enumerate() {
@@ -620,7 +624,6 @@ pub(super) fn transfer_closed_face_topology(
 
         let mut edge_ids = Vec::new();
 
-        let mut coedges_by_support = HashMap::<u32, CoedgeId>::new();
         // Each allocation edge pushes exactly one edge id and the loop has no `continue`,
         // so `edge_ids[i]` is the edge of `allocation_edges[i]` by construction.
         for candidate in allocation_edges {
@@ -681,6 +684,7 @@ pub(super) fn transfer_closed_face_topology(
             edge_ids.push(edge_id);
         }
 
+        let first_coedge = ir.geometry.coedges.len();
         for (run_index, run) in support_runs.iter().enumerate() {
             let face = run.face.as_ref()?;
             let face_id = &face_ids[run_index];
@@ -755,10 +759,7 @@ pub(super) fn transfer_closed_face_topology(
             for (loop_index, loop_record) in face.loops.iter().flatten().enumerate() {
                 let loop_id = &loop_ids[loop_index];
                 let mut coedge_ids = Vec::new();
-                let mut vertex_uses = Vec::new();
-                for (member_index, support_record_ordinal) in
-                    loop_record.support_record_ordinals.iter().enumerate()
-                {
+                for support_record_ordinal in &loop_record.support_record_ordinals {
                     let id = admitted!(crate::resource::compose_u32_id(
                         &cadmpeg_ir::identity_namespace!("catia", "zero-entity", "topology-coedge"),
                         allocation_edges[*edge_for_support.get(support_record_ordinal)?]
@@ -769,13 +770,6 @@ pub(super) fn transfer_closed_face_topology(
                         CoedgeId::mint
                     ));
                     coedge_ids.push(id);
-                    let occurrence_index = *occurrence_by_support.get(support_record_ordinal)?;
-                    let vertex_use = AnchoredVertexUse {
-                        vertex: copied_id!(occurrence_vertex_pairs[occurrence_index][1], VertexId),
-                        after: copied_id!(coedge_ids[member_index], CoedgeId),
-                        pcurves: Vec::new(),
-                    };
-                    vertex_uses.push(vertex_use);
                 }
                 admitted!(annotate(
                     annotations,
@@ -793,12 +787,8 @@ pub(super) fn transfer_closed_face_topology(
                     .derived(loop_id, "boundary.coedges")
                     .map(|_| ())
                     .map_err(cadmpeg_core::CodecError::from));
-                admitted!(annotations
-                    .derived(loop_id, "boundary.vertex_uses")
-                    .map(|_| ())
-                    .map_err(cadmpeg_core::CodecError::from));
                 let ring =
-                    cadmpeg_ir::topology::LoopRing::new(coedge_ids.clone(), vertex_uses).ok()?;
+                    cadmpeg_ir::topology::LoopRing::new(coedge_ids.clone(), Vec::new()).ok()?;
                 if let Err(error) = admission.charge() {
                     return Some(Err(error));
                 }
@@ -846,25 +836,16 @@ pub(super) fn transfer_closed_face_topology(
                             .ok()?,
                         })
                     };
-                    let pcurve_use = if let Some(pcurve) = occurrence.pcurve.as_ref() {
-                        let range = if occurrence.forward {
-                            pcurve.parameter_range
-                        } else {
-                            [pcurve.parameter_range[1], pcurve.parameter_range[0]]
-                        };
-                        Some(PcurveUse {
-                            pcurve: copied_id!(pcurve.id, PcurveId),
-                            isoparametric: None,
-                            parameter_range: Some(
-                                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range).ok()?,
-                            ),
-                        })
-                    } else {
-                        None
-                    };
                     let mut pcurves = Vec::new();
-                    if let Some(pcurve_use) = pcurve_use {
-                        pcurves.push(pcurve_use);
+                    if let Some(pcurve) = occurrence.pcurve.as_ref() {
+                        pcurves.push(
+                            PcurveUse::over(
+                                copied_id!(pcurve.id, PcurveId),
+                                pcurve.parameter_range,
+                                !occurrence.forward,
+                            )
+                            .ok()?,
+                        );
                     }
                     let coedge_id = copied_id!(coedge_ids[member_index], CoedgeId);
                     admitted!(annotate(
@@ -910,36 +891,20 @@ pub(super) fn transfer_closed_face_topology(
                         return Some(Err(error));
                     }
                     let coedge = Coedge {
-                        id: copied_id!(coedge_id, CoedgeId),
                         owner_loop: copied_id!(loop_id, LoopId),
                         edge: copied_id!(edge_ids[edge_index], EdgeId),
                         radial_next: copied_id!(coedge_id, CoedgeId),
+                        id: coedge_id,
                         sense,
                         pcurves,
                         use_curve,
                     };
                     ir.geometry.coedges.push(coedge);
-                    coedges_by_support.insert(support_record_ordinal, coedge_id);
                 }
             }
         }
 
-        for candidate in allocation_edges {
-            let first = coedges_by_support.get(&candidate.uses[0].support_record_ordinal)?;
-            let second = coedges_by_support.get(&candidate.uses[1].support_record_ordinal)?;
-            let second_copy = copied_id!(second, CoedgeId);
-            ir.geometry
-                .coedges
-                .iter_mut()
-                .find(|coedge| coedge.id == *first)?
-                .radial_next = second_copy;
-            let first_copy = copied_id!(first, CoedgeId);
-            ir.geometry
-                .coedges
-                .iter_mut()
-                .find(|coedge| coedge.id == *second)?
-                .radial_next = first_copy;
-        }
+        radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
 
         admitted!(annotate(
             annotations,
@@ -1037,12 +1002,8 @@ fn pcurve_parameter_range(pcurve: &PcurveGeometry) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
-    let degree = usize::try_from(nurbs.degree()).ok()?;
-    let range = [
-        *nurbs.knots().get(degree)?,
-        *nurbs.knots().get(nurbs.pole_rows().count())?,
-    ];
-    (range[0] < range[1]).then_some(range)
+    nurbs_domain_knots(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
+        .filter(|[lower, upper]| lower < upper)
 }
 
 fn curve_orientation(
@@ -1064,16 +1025,10 @@ fn curve_orientation(
     else {
         return Ok(None);
     };
-    let evaluated = [start, end];
-    let direct = evaluated[0].distance(endpoints[0]) <= MODEL_POINT_TOLERANCE.get()
-        && evaluated[1].distance(endpoints[1]) <= MODEL_POINT_TOLERANCE.get();
-    let reversed = evaluated[0].distance(endpoints[1]) <= MODEL_POINT_TOLERANCE.get()
-        && evaluated[1].distance(endpoints[0]) <= MODEL_POINT_TOLERANCE.get();
-    Ok(match (direct, reversed) {
-        (true, false) => Some(false),
-        (false, true) => Some(true),
-        _ => None,
-    })
+    Ok(EndMisses::new([start.get(), end.get()], endpoints)
+        .within(MODEL_POINT_TOLERANCE.get())
+        .and_then(EndOrder::sense)
+        .map(|sense| sense == Sense::Reversed))
 }
 
 fn increasing_range(parameters: [f64; 2]) -> Option<[f64; 2]> {
@@ -1471,6 +1426,11 @@ mod tests {
         assert_eq!(counts.vertices, 3);
         assert_eq!(counts.coedges, 6);
         assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+        assert!(ir
+            .geometry
+            .loops
+            .iter()
+            .all(|loop_| loop_.anchored_vertex_uses().is_empty()));
         assert_eq!(
             ir.geometry
                 .stated_shell_faces(&ir.geometry.shells[0].id)
@@ -1492,17 +1452,15 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_curve_reversal_keeps_topology_with_unknown_carrier() {
+    fn a_parabola_that_runs_against_its_coedge_is_reversed() {
         let points = [
             Point3::new(0.0, 0.0, 0.0),
             Point3::new(1.0, 0.0, 0.0),
             Point3::new(0.0, 1.0, 0.0),
         ];
         let mut runs = vec![run(10, 1, points, false), run(11, 4, points, true)];
-        runs[1].supports[1].model_parameters = Some(crate::test_support::test_b5::finite_pair([
-            0.0,
-            std::f64::consts::FRAC_PI_2,
-        ]));
+        runs[1].supports[1].model_parameters =
+            Some(crate::test_support::test_b5::finite_pair([0.0, 2.0]));
         let curve_ids = runs
             .iter()
             .flat_map(|run| run.supports.iter())
@@ -1534,15 +1492,14 @@ mod tests {
                     .expect("test endpoints")
                     .map(FinitePoint3::get);
                 let geometry = if support.record_ordinal == 5 {
-                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                            points[0],
-                            Vector3::new(0.0, 0.0, 1.0),
-                            Vector3::new(1.0, 0.0, 0.0),
-                            1.0,
-                            1.0,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+                        cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
+                            points[1],
+                            Vector3::new(0.0, 0.0, -1.0),
+                            Vector3::new(-1.0, 0.0, 0.0),
+                            0.25,
                         )
-                        .expect("valid EllipseCurve fixture"),
+                        .expect("valid ParabolaCurve fixture"),
                     ))
                 } else {
                     CurveGeometry::Solved(SolvedCurveGeometry::Line(
@@ -1587,15 +1544,26 @@ mod tests {
         .expect("topology remains transferable");
 
         assert_eq!(counts.edges, 3);
+        let curve = &ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id == curve_ids[&5])
+            .expect("reversed carrier")
+            .geometry;
         assert!(matches!(
-            ir.geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == curve_ids[&5])
-                .expect("reversed carrier")
-                .geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+            curve,
+            CurveGeometry::Solved(SolvedCurveGeometry::Parabola(_))
         ));
+        for (parameter, end) in [(-2.0, points[2]), (0.0, points[1])] {
+            let on_curve = cadmpeg_ir::eval::decode::curve_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                curve,
+                parameter,
+            )
+            .expect("a point of the parabola");
+            assert!(on_curve.distance(end) < 1.0e-12);
+        }
         assert!(crate::assemble::neutral_model_is_admissible(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut ir,

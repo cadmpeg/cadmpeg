@@ -128,7 +128,7 @@ impl Writer<'_> {
         self.out.open(segment).v_text().close().slot();
         let id = self.next_id;
         self.next_id += 1;
-        let mut object = Stream::of(Grammar::SolidWorks);
+        let mut object = Stream::of(Grammar::new(18, 0));
         object.side_text(id, text);
         self.store.push((id, object.into_bytes()));
     }
@@ -152,7 +152,7 @@ impl Writer<'_> {
                 let id = self.next_id;
                 self.next_id += 1;
                 self.out.shell_placeholder().slot();
-                let mut object = Stream::of(Grammar::SolidWorks);
+                let mut object = Stream::of(Grammar::new(18, 0));
                 match item {
                     SwItem::Local(Item::Shell { points, strips }) => {
                         object.shell(id, points, strips);
@@ -275,7 +275,7 @@ impl SolidWorksModel {
     pub(crate) fn stream(&self) -> Vec<u8> {
         let mut writer = Writer {
             spec: self,
-            out: Stream::of(Grammar::SolidWorks),
+            out: Stream::of(Grammar::new(18, 0)),
             next_id: 0,
             store: Vec::new(),
             defined: vec![false; self.bodies.len()],
@@ -300,22 +300,6 @@ impl SolidWorksModel {
             .user_option("published_link_disp_states_to_configs=off");
         writer.out.raw(&[b'h', 1]);
         writer.out.separator();
-        writer.out.open("?Include Library/references");
-        let mut store = std::mem::take(&mut writer.store);
-        store.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
-        let (texts, geometry): (Vec<_>, Vec<_>) = store
-            .into_iter()
-            .partition(|(_, bytes)| bytes.first() == Some(&b's'));
-        for (_, bytes) in &geometry {
-            writer.out.raw(bytes);
-        }
-        writer.out.close();
-        writer.out.separator();
-        for (_, bytes) in &texts {
-            writer.out.raw(bytes).close();
-        }
-        writer.out.separator().separator();
-        writer.out.trailer_and_end();
-        writer.out.into_bytes()
+        writer.out.close_with_references(writer.store)
     }
 }

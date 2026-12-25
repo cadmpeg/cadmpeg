@@ -3,18 +3,14 @@
 
 use super::{DesignParameterScope, DesignScopePayload};
 use crate::records::identity::{MaybeRecordedValue, ReferenceRun};
-use serde::ser::{SerializeMap, SerializeSeq};
+use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
 struct ReferenceValues<'a>(&'a ReferenceRun<u32>);
 
 impl Serialize for ReferenceValues<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for value in self.0.values() {
-            sequence.serialize_element(value)?;
-        }
-        sequence.end()
+        serializer.collect_seq(self.0.values())
     }
 }
 
@@ -22,11 +18,7 @@ struct ReferenceOffsets<'a>(&'a ReferenceRun<u32>);
 
 impl Serialize for ReferenceOffsets<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.offsets().len()))?;
-        for offset in self.0.offsets() {
-            sequence.serialize_element(offset)?;
-        }
-        sequence.end()
+        serializer.collect_seq(self.0.offsets())
     }
 }
 
@@ -95,6 +87,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("placed_occurrences", self.placed_occurrences.as_ref());
         emit_opt!("swept_selection", self.swept_selection.as_ref());
         emit_opt!("mesh_tessellation", self.mesh_tessellation.as_ref());
+        emit_opt!("mesh_operation", self.mesh_operation.as_ref());
         emit_opt!("form_evidence", self.form_evidence.as_ref());
         emit_opt!("decal_prefix", self.decal_prefix.as_ref());
         emit_opt!("product_owner", self.product_owner.as_ref());
@@ -108,8 +101,13 @@ impl Serialize for DesignParameterScope {
         emit_some!("mesh_sources", self.mesh_sources);
         emit_some!("form_cages", self.form_cages);
         emit_some!("input_states", self.input_states);
+        emit_some!("datum_inputs", self.datum_inputs);
         emit_some!("output_bodies", self.output_bodies);
+        emit_opt!("inserted_body_kind", self.inserted_body_kind);
         emit_opt!("configured_suppression", self.configured_suppression);
+        emit_some!("linked_scopes", self.linked_scopes);
+        emit_some!("result_sketches", self.result_sketches);
+        emit_opt!("identity_history", self.identity_history.as_ref());
         emit_some!("profile_regions", self.profile_regions);
         emit_some!("group_profiles", self.group_profiles);
         emit!("id", &self.id);
@@ -128,6 +126,10 @@ impl Serialize for DesignParameterScope {
                 extrude.extrude_side_controls.as_ref()
             );
             emit_opt!(
+                "extrude_target_words",
+                extrude.extrude_target_words.as_ref()
+            );
+            emit_opt!(
                 "fixed_extrude_parameters",
                 extrude.fixed_extrude_parameters.as_ref()
             );
@@ -140,6 +142,8 @@ impl Serialize for DesignParameterScope {
                 "join_consumed_bodies",
                 extrude.join_consumed_bodies.as_ref()
             );
+            emit_some!("extrude_limit_faces", extrude.extrude_limit_faces);
+            emit_some!("extrude_profile_places", extrude.extrude_profile_places);
         }
         if let Some(coil) = self.coil() {
             if let Some(value) = coil.operation.as_ref() {
@@ -170,6 +174,7 @@ impl Serialize for DesignParameterScope {
         emit!("feature_ordinal_offset", self.feature_ordinal_offset);
         emit_opt!("label", self.label.as_ref());
         emit_opt!("display_name", self.display_name.as_deref());
+        emit_opt!("item_name", self.item_name.as_ref());
         emit_opt!("tail_flags", self.tail_flags.as_ref());
         emit_opt!("companion_suppressed", self.companion_suppressed.as_ref());
         emit_opt!("flange_side", self.flange_side.as_ref());
@@ -213,7 +218,7 @@ impl Serialize for DesignParameterScope {
                 emit!("direct_face_operation", DirectFaceRef::Thicken(value));
             }
             DesignScopePayload::MotionLink(Some(value)) => {
-                emit!("linked_rotations", value);
+                emit!("linked_motions", value);
             }
             DesignScopePayload::GeometricRelationship(Some(value)) => {
                 emit!("geometric_relationship", value);
@@ -267,12 +272,17 @@ impl Serialize for DesignParameterScope {
         emit_opt!("edge_flange_construction", self.edge_flange_construction());
         emit_opt!("hem_operation", self.hem_operation());
         emit_opt!("contour_flange_operation", self.contour_flange_operation());
+        emit_opt!("bend_operation", self.bend_operation());
+        emit_opt!("convert_operation", self.convert_operation());
+        emit_opt!("rip_operation", self.rip_operation());
+        emit_opt!("corner_closure_operation", self.corner_closure_operation());
         emit_opt!("unfold_operation", self.unfold_operation());
         emit_opt!("refold_operation", self.refold_operation());
         emit_opt!("fixed_fillet_parameters", self.fixed_fillet_parameters());
         emit_opt!("fillet_sets", self.fillet_sets());
         emit_opt!("fixed_chamfer_parameters", self.fixed_chamfer_parameters());
         emit_opt!("chamfer_sets", self.chamfer_sets());
+        emit_opt!("chamfer_specification", self.chamfer_specification());
 
         match &self.payload {
             DesignScopePayload::Revolve(Some(value)) => {
@@ -369,6 +379,7 @@ impl Serialize for DesignParameterScope {
                 "work_plane_input_selections",
                 frame.input_selections.as_ref()
             );
+            emit_opt!("work_plane_entity", frame.work_plane_entity);
         }
         emit_opt!("work_axis_construction", self.work_axis_construction());
         if let Some(frame) = self.joint_origin_frame() {
@@ -400,6 +411,11 @@ impl Serialize for DesignParameterScope {
             emit!("derived_base_owner", derived_base_owner);
         }
         emit_opt!("derived_base_source", self.derived_base_source.as_ref());
+        emit_opt!("derived_base_run", self.derived_base_run.as_ref());
+        emit_opt!("component_item", self.component_item.as_ref());
+        if self.component_unread {
+            emit!("component_unread", self.component_unread);
+        }
         emit_opt!("hole_construction", self.hole_construction());
         emit_opt!("hole_extent", self.hole_extent());
         if let Some(sketch) = self.sketch_entity() {

@@ -1,4 +1,3 @@
-use crate::math::portable::Portable;
 use cadmpeg_core::serde_erase::json;
 
 #[cfg(target_pointer_width = "64")]
@@ -326,37 +325,6 @@ fn a_nonzero_length_magnitude_is_the_positive_length_it_admits() {
         assert_eq!(magnitude.get().to_bits(), value.abs().to_bits());
         assert_eq!(PositiveLength::new(value.abs()), Some(magnitude));
     }
-}
-
-#[test]
-fn a_length_scaled_by_a_sine_stays_admitted_and_not_above_the_length() {
-    use crate::scalar::{Angle, NonNegativeLength};
-
-    let length = NonNegativeLength::new(f64::MAX).unwrap();
-    for radians in [
-        0.25,
-        -0.25,
-        std::f64::consts::FRAC_PI_2,
-        -std::f64::consts::FRAC_PI_2,
-        1.0e300,
-        0.0,
-    ] {
-        let angle = Angle::new(radians).unwrap();
-        let scaled = length.scaled_by_sine(angle);
-        assert_eq!(NonNegativeLength::new(scaled.get()), Some(scaled));
-        assert!(scaled.get() <= length.get());
-        assert_eq!(scaled.get(), f64::MAX * radians.portable_sin().abs());
-    }
-    let slant = NonNegativeLength::new(2.0).unwrap();
-    let half_angle = Angle::new(0.25).unwrap();
-    assert_eq!(
-        slant.scaled_by_sine(half_angle).get(),
-        2.0 * 0.25_f64.portable_sin()
-    );
-    assert_eq!(
-        NonNegativeLength::ZERO.scaled_by_sine(half_angle),
-        NonNegativeLength::ZERO
-    );
 }
 
 #[test]
@@ -705,4 +673,16 @@ fn finite_binary32_widens_exactly_to_finite_real() {
         let widened: FiniteReal = admitted.into();
         assert_eq!(widened.get().to_bits(), f64::from(source).to_bits());
     }
+}
+
+#[test]
+fn a_byte_is_the_nearest_channel_value() {
+    use crate::topology::Color;
+
+    let stored = Color::from_rgba8(1, 128, 254, 255);
+    assert_eq!(stored.to_rgba8(), [1, 128, 254, 255]);
+    assert!(stored.is_rgb8());
+    let between = Color::new(0.5, 0.0, 1.0, 0.3).unwrap();
+    assert_eq!(between.to_rgba8(), [128, 0, 255, 77]);
+    assert!(!between.is_rgb8());
 }

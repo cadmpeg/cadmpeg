@@ -8,12 +8,13 @@
 //! degrees. A parameter's value is its own expression, evaluated in its
 //! unit; a reference cycle has no value.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{AddOp, BinaryOp, Constant, Function, MulOp, Node, UnaryOp};
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::NonNegativeReal;
 
@@ -54,13 +55,6 @@ pub(super) fn symbol(name: &str) -> Option<UnitSymbol> {
         "rad" => UnitSymbol::Rad,
         _ => return None,
     })
-}
-
-pub(super) fn single_unit(symbol: UnitSymbol) -> Option<Unit> {
-    Some(Unit(vec![UnitFactor {
-        symbol,
-        power: std::num::NonZeroI8::new(1)?,
-    }]))
 }
 
 /// The dimension and size of a unit name.
@@ -168,7 +162,7 @@ impl Parsed {
 }
 
 fn with_unit(mut node: Node<ParameterRef>, symbol: UnitSymbol) -> Option<Node<ParameterRef>> {
-    let unit = single_unit(symbol)?;
+    let unit = Unit::from(symbol);
     if let Node::Number { unit: literal, .. } = &mut node {
         *literal = unit;
         return Some(node);
@@ -301,6 +295,16 @@ pub(super) struct Parameter {
 #[derive(Debug, Default)]
 pub(super) struct Scope {
     parameters: BTreeMap<String, Parameter>,
+    /// The value of each parameter that a reference has evaluated.
+    values: RefCell<BTreeMap<String, Known>>,
+}
+
+/// The value of a parameter, and the length of its longest reference chain,
+/// itself included.
+#[derive(Debug, Clone, Copy)]
+struct Known {
+    value: Value,
+    chain: usize,
 }
 
 impl Scope {
@@ -329,12 +333,15 @@ impl Scope {
                 },
             );
         }
-        Self { parameters }
+        Self {
+            parameters,
+            values: RefCell::default(),
+        }
     }
 
     /// The value of `text` as a `kind`, in millimetres or radians.
     pub(super) fn eval(&self, text: &str, kind: Kind) -> Option<f64> {
-        let value = self.parse(text, 0, false, &mut Memo::new())?.value;
+        let value = self.parse(text, 0, false)?.0.value;
         let result = value.as_kind(kind);
         result.is_finite().then_some(result)
     }
@@ -359,16 +366,13 @@ impl Scope {
     /// pure number, with the dimension of its unit.
     pub(super) fn parameter_value(&self, name: &str) -> Option<(f64, Kind)> {
         let kind = self.parameters.get(name)?.kind;
-        let value = self
-            .parameter(name, 0, false, &mut Memo::new())?
-            .value
-            .as_kind(kind);
+        let value = self.reference(name, 0)?.value.as_kind(kind);
         value.is_finite().then_some((value, kind))
     }
 
     pub(super) fn definition(&self, name: &str) -> Option<(f64, Kind, Option<Node<ParameterRef>>)> {
         let kind = self.parameters.get(name)?.kind;
-        let parsed = self.parameter(name, 0, true, &mut Memo::new())?;
+        let (parsed, _) = self.parameter(name, 0, true)?;
         let value = parsed.value.as_kind(kind);
         value
             .is_finite()
@@ -393,38 +397,44 @@ impl Scope {
         names
     }
 
-    fn parse(
-        &self,
-        text: &str,
-        references: usize,
-        project: bool,
-        memo: &mut Memo,
-    ) -> Option<Parsed> {
+    /// The value of the parameter `name`, reached through `references`
+    /// references. A chain longer than [`MAX_REFERENCES`] has no value.
+    fn reference(&self, name: &str, references: usize) -> Option<Known> {
+        let known = self.values.borrow().get(name).copied();
+        if let Some(known) = known {
+            return (references + known.chain <= MAX_REFERENCES).then_some(known);
+        }
+        let (parsed, chain) = self.parameter(name, references, false)?;
+        let known = Known {
+            value: parsed.value,
+            chain,
+        };
+        self.values.borrow_mut().insert(name.to_owned(), known);
+        Some(known)
+    }
+
+    /// The expression `text`, and the longest reference chain it starts.
+    fn parse(&self, text: &str, references: usize, project: bool) -> Option<(Parsed, usize)> {
         let tokens = tokens(text)?;
         let mut parser = Parser {
             scope: self,
             tokens: &tokens,
             at: 0,
             references,
-            memo,
+            chain: 0,
             project,
         };
         let value = parser.sum(0)?;
-        (parser.at == tokens.len()).then_some(value)
+        (parser.at == tokens.len()).then_some((value, parser.chain))
     }
 
-    fn parameter(
-        &self,
-        name: &str,
-        references: usize,
-        project: bool,
-        memo: &mut Memo,
-    ) -> Option<Parsed> {
+    /// The parameter `name`, and the length of its reference chain.
+    fn parameter(&self, name: &str, references: usize, project: bool) -> Option<(Parsed, usize)> {
         if references >= MAX_REFERENCES {
             return None;
         }
         let parameter = self.parameters.get(name)?;
-        let mut parsed = self.parse(&parameter.expression, references + 1, project, memo)?;
+        let (mut parsed, chain) = self.parse(&parameter.expression, references + 1, project)?;
         if parsed.value.kind == Kind::Unitless && parameter.kind != Kind::Unitless {
             parsed.value.v *= parameter.scale;
             parsed.value.kind = parameter.kind;
@@ -439,7 +449,7 @@ impl Scope {
         if !parameter.matches(parsed.value.kind) {
             parsed.node = None;
         }
-        Some(parsed)
+        Some((parsed, chain + 1))
     }
 }
 
@@ -453,15 +463,13 @@ impl Parameter {
     }
 }
 
-// A shared dependency reached deeper must still respect MAX_REFERENCES.
-type Memo = BTreeMap<(String, usize), Value>;
-
 struct Parser<'p> {
-    memo: &'p mut Memo,
     scope: &'p Scope,
     tokens: &'p [Token],
     at: usize,
     references: usize,
+    /// The longest reference chain that the read names start.
+    chain: usize,
     project: bool,
 }
 
@@ -644,23 +652,15 @@ impl Parser<'_> {
                                 node: symbol(&name).filter(|_| self.project).and_then(|symbol| {
                                     Some(Box::new(Node::Number {
                                         value: NonNegativeReal::new(1.0)?,
-                                        unit: single_unit(symbol)?,
+                                        unit: Unit::from(symbol),
                                     }))
                                 }),
                             })
                         }
                         _ => {
-                            let key = (name.clone(), self.references);
-                            let value = if let Some(value) = self.memo.get(&key) {
-                                *value
-                            } else {
-                                let value = self
-                                    .scope
-                                    .parameter(&name, self.references, false, self.memo)?
-                                    .value;
-                                self.memo.insert(key, value);
-                                value
-                            };
+                            let Known { value, chain } =
+                                self.scope.reference(&name, self.references)?;
+                            self.chain = self.chain.max(chain);
                             let parameter = self.scope.parameters.get(&name)?;
                             let node = (self.project
                                 && parameter.matches(value.kind)
@@ -883,6 +883,23 @@ mod tests {
         assert!(node.is_some());
         assert_eq!(scope.parameter_value("deep"), None);
     }
+
+    #[test]
+    fn a_known_value_keeps_the_reference_limit() {
+        let mut params = vec![json!({"name":"p0","expr":"1","unit":"mm"})];
+        for i in 1..=MAX_REFERENCES {
+            params.push(json!({"name":format!("p{i}"),"expr":format!("p{}", i - 1),"unit":"mm"}));
+        }
+        let scope = Scope::of(&params);
+        let last = format!("p{}", MAX_REFERENCES - 1);
+        let past = format!("p{MAX_REFERENCES}");
+        assert_eq!(scope.eval(&past, Kind::Length), None);
+        assert_eq!(scope.eval(&last, Kind::Length), Some(1.0));
+        assert_eq!(scope.eval(&past, Kind::Length), None);
+        assert_eq!(scope.parameter_value(&past), None);
+        assert_eq!(scope.eval(&last, Kind::Length), Some(1.0));
+    }
+
     #[test]
     fn parameters_name_their_references_and_take_their_unit() {
         let scope = scope();

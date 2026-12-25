@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::history::{component_face, record_id};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ParameterId;
@@ -41,7 +42,11 @@ fn rim(producer: u32, local: u32, ends: [u32; 2]) -> Vec<Vec<u32>> {
 
 /// The lane `slot` with one vector of the record `record` for each edge of
 /// `edges`: its hops, and the record whose result holds it.
-fn lane(slot: &str, record: &str, edges: &[(Vec<Vec<u32>>, Option<&str>)]) -> FeatureInputLane {
+pub(super) fn lane(
+    slot: &str,
+    record: &str,
+    edges: &[(Vec<Vec<u32>>, Option<&str>)],
+) -> FeatureInputLane {
     lane_from(EdgeLane::new(), slot, record, edges)
 }
 
@@ -98,12 +103,7 @@ fn fillet_edges(
             ("moExtrusion_c", "Boss2", 12),
         ],
     );
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let histories = native.feature_histories.clone();
     native.feature_input_lanes = lanes(&|source| {
         histories
@@ -117,6 +117,27 @@ fn fillet_edges(
     let (timeline, _, _) = typed_timeline_of(&ir, &native, active);
     let picks = fillet_picks(timeline_feature(&timeline, "Fillet1")).to_vec();
     (picks, timeline)
+}
+
+/// Asserts that the parameter `id` drives the radius of the fillet.
+#[track_caller]
+fn assert_radius(feature: &Feature, id: ParameterId) {
+    let radius = FilletSize::Radius(Dimension::Parameter(id));
+    assert_eq!(fillet_size(feature), Some(&radius));
+}
+
+/// Asserts that the parameter `id` drives the conic rho of the fillet section.
+#[track_caller]
+fn assert_rho(feature: &Feature, id: ParameterId) {
+    let rho = FilletProfile::Conic(ConicShape::Rho {
+        rho: Some(Dimension::Parameter(id)),
+    });
+    assert_eq!(fillet_profile(feature), Some(&rho));
+}
+
+#[track_caller]
+fn assert_bound(typed: &super::super::typed::Typed<'_>, id: &ParameterId, quantity: Quantity) {
+    assert_eq!(typed.bound.get(id), Some(&ValueKind::Quantity(quantity)));
 }
 
 #[test]
@@ -310,12 +331,7 @@ pub(super) fn dressed(
         r#"<Keywords Name="Part"><{tag} Name="Edge1" id="9">{dimensions}</{tag}></Keywords>"#
     );
     let ir = part_with_history(history.as_bytes(), &[(class, "Edge1", 9)]);
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let record = native.feature_histories[0].features[0].id.clone();
     native.feature_input_lanes = lane(&record);
     let (timeline, entries, typed) = typed_timeline(&ir, &native);
@@ -411,8 +427,7 @@ fn a_fillet_whose_edges_are_not_stored_states_an_unread_selection() {
                 panic!("expected one edge set")
             };
             assert_eq!(edges.picks, Picks::Unread);
-            let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
-            assert_eq!(fillet_size(feature), Some(&radius));
+            assert_radius(feature, id("D1"));
             assert!(unread(feature, typed).contains("the edges"));
         },
     );
@@ -423,8 +438,7 @@ fn a_fillet_whose_edges_are_not_stored_states_an_unread_selection() {
 fn a_fillet_with_a_radius_and_other_dimensions_states_the_radius_alone() {
     let dimensions = [("D1", "2mm"), ("D3", "0.5")];
     dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
-        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
-        assert_eq!(fillet_size(feature), Some(&radius));
+        assert_radius(feature, id("D1"));
         assert_eq!(fillet_profile(feature), None);
         assert!(unread(feature, typed).contains("a dimension that no operand holds"));
     });
@@ -435,20 +449,10 @@ fn a_fillet_with_a_radius_and_other_dimensions_states_the_radius_alone() {
 fn a_fillet_states_a_conic_ratio_beside_its_radius() {
     let dimensions = [("D1", "2mm"), ("D3", "&lt;MOD-RHO&gt;0.5")];
     dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
-        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
-        assert_eq!(fillet_size(feature), Some(&radius));
-        let rho = FilletProfile::Conic(ConicShape::Rho {
-            rho: Some(Dimension::Parameter(id("D3"))),
-        });
-        assert_eq!(fillet_profile(feature), Some(&rho));
-        assert_eq!(
-            typed.bound.get(&id("D1")),
-            Some(&ValueKind::Quantity(Quantity::LENGTH))
-        );
-        assert_eq!(
-            typed.bound.get(&id("D3")),
-            Some(&ValueKind::Quantity(Quantity::REAL))
-        );
+        assert_radius(feature, id("D1"));
+        assert_rho(feature, id("D3"));
+        assert_bound(typed, &id("D1"), Quantity::LENGTH);
+        assert_bound(typed, &id("D3"), Quantity::REAL);
         assert_eq!(feature.unstated, None);
         assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
     });
@@ -462,13 +466,9 @@ fn a_fillet_whose_only_dimension_is_a_radius_display_states_that_radius() {
         &[("D1", "&lt;MOD-RHO&gt;0.5")],
         one_edge,
         |feature, id, typed| {
-            let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
-            assert_eq!(fillet_size(feature), Some(&radius));
+            assert_radius(feature, id("D1"));
             assert_eq!(fillet_profile(feature), None);
-            assert_eq!(
-                typed.bound.get(&id("D1")),
-                Some(&ValueKind::Quantity(Quantity::LENGTH))
-            );
+            assert_bound(typed, &id("D1"), Quantity::LENGTH);
             assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
         },
     );
@@ -479,13 +479,9 @@ fn a_fillet_whose_only_dimension_is_a_radius_display_states_that_radius() {
 fn a_fillet_radius_display_on_d1_stays_the_radius() {
     let dimensions = [("D1", "&lt;MOD-RHO&gt;0.5"), ("D3", "2mm")];
     dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
-        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
-        assert_eq!(fillet_size(feature), Some(&radius));
+        assert_radius(feature, id("D1"));
         assert_eq!(fillet_profile(feature), None);
-        assert_eq!(
-            typed.bound.get(&id("D1")),
-            Some(&ValueKind::Quantity(Quantity::LENGTH))
-        );
+        assert_bound(typed, &id("D1"), Quantity::LENGTH);
         assert!(!typed.bound.contains_key(&id("D3")));
         assert!(unread(feature, typed).contains("a dimension that no operand holds"));
     });
@@ -496,20 +492,10 @@ fn a_fillet_radius_display_on_d1_stays_the_radius() {
 fn a_fillet_that_names_no_d1_states_its_radius_in_the_remaining_dimension() {
     let dimensions = [("Bend", "R2mm"), ("D3", "&lt;MOD-RHO&gt;0.5")];
     dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
-        let radius = FilletSize::Radius(Dimension::Parameter(id("Bend")));
-        assert_eq!(fillet_size(feature), Some(&radius));
-        let rho = FilletProfile::Conic(ConicShape::Rho {
-            rho: Some(Dimension::Parameter(id("D3"))),
-        });
-        assert_eq!(fillet_profile(feature), Some(&rho));
-        assert_eq!(
-            typed.bound.get(&id("Bend")),
-            Some(&ValueKind::Quantity(Quantity::LENGTH))
-        );
-        assert_eq!(
-            typed.bound.get(&id("D3")),
-            Some(&ValueKind::Quantity(Quantity::REAL))
-        );
+        assert_radius(feature, id("Bend"));
+        assert_rho(feature, id("D3"));
+        assert_bound(typed, &id("Bend"), Quantity::LENGTH);
+        assert_bound(typed, &id("D3"), Quantity::REAL);
         assert!(noted(
             &typed.operations,
             SldprtLossCode::DesignFilletRadiusFromRemaining
@@ -523,8 +509,7 @@ fn a_fillet_that_names_no_d1_states_its_radius_in_the_remaining_dimension() {
 fn a_fillet_rho_marker_outside_the_open_unit_interval_stays_unread() {
     let dimensions = [("D1", "2mm"), ("D3", "&lt;MOD-RHO&gt;1.5")];
     dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
-        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
-        assert_eq!(fillet_size(feature), Some(&radius));
+        assert_radius(feature, id("D1"));
         assert_eq!(fillet_profile(feature), None);
         assert!(unread(feature, typed).contains("a dimension that no operand holds"));
     });
@@ -682,44 +667,14 @@ fn full_round_faces_name_their_producer() {
         br#"<Keywords Name="Part"><Extrusion Name="Producer" id="5"/><Fillet Name="Fillet1" id="9"/></Keywords>"#,
         &[("moExtrusion_c", "Producer", 5), ("moFillet_c", "Fillet1", 9)],
     );
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
-    let record = |name: &str| {
-        native.feature_histories[0]
-            .features
-            .iter()
-            .find(|record| record.name == name)
-            .unwrap()
-            .id
-            .clone()
-    };
-    let producer = record("Producer");
-    let fillet = record("Fillet1");
+    let mut native = crate::test_support::native::sldprt_native(&ir);
+    let producer = record_id(&native, "Producer");
+    let fillet = record_id(&native, "Fillet1");
     let mut lane = EdgeLane::new().lane();
     lane.surface_selections = [2_u32, 4, 6]
         .into_iter()
         .zip(0_u32..)
-        .map(|(local, ordinal)| FeatureInputSurfaceSelection {
-            id: format!("face:{ordinal}"),
-            parent: "lane".into(),
-            ordinal,
-            offset: u64::from(ordinal),
-            selector: 0,
-            kind: FeatureInputSurfaceSelectionKind::Component,
-            object_name_ref: "name".into(),
-            feature_ref: fillet.clone(),
-            producer_feature_refs: vec![producer.clone()],
-            terminal_feature_ref: Some(producer.clone()),
-            components: vec![FeatureInputComponentPathEntry {
-                instance: Some(1),
-                type_signature: [0; 12].into(),
-                local_id: Some(local),
-            }],
-        })
+        .map(|(local, ordinal)| component_face(&fillet, producer.clone(), ordinal, [local]))
         .collect();
     native.feature_input_lanes = vec![lane];
     let (timeline, _, typed) = typed_timeline(&ir, &native);
@@ -802,10 +757,7 @@ fn a_chamfer_of_one_length_states_its_distance() {
     dressed(CHAMFER, &[("D1", "2mm")], one_edge, |feature, id, typed| {
         let distance = ChamferSize::Distance(Dimension::Parameter(id("D1")));
         assert_eq!(chamfer_size(feature), Some(&distance));
-        assert_eq!(
-            typed.bound.get(&id("D1")),
-            Some(&ValueKind::Quantity(Quantity::LENGTH))
-        );
+        assert_bound(typed, &id("D1"), Quantity::LENGTH);
         assert_eq!(feature.unstated, None);
     });
 }
@@ -987,12 +939,7 @@ fn a_chamfer_whose_mark_records_share_a_path_takes_the_edges_their_hops_name() {
         br#"<Keywords Name="Part"><Extrusion Name="Boss1" id="5"/><Chamfer Name="Chamfer1" id="9"><Dimension Name="D1">2mm</Dimension></Chamfer></Keywords>"#,
         &[("moExtrusion_c", "Boss1", 5), (CHAMFER.1, "Chamfer1", 9)],
     );
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let id = |source| {
         native.feature_histories[0]
             .features
@@ -1050,12 +997,7 @@ fn a_distance_angle_chamfer_keeps_the_stored_distance_its_display_text_rounds() 
         br#"<Keywords Name="Part"><Chamfer Name="Edge1" id="9"><Dimension Name="D1">0.03</Dimension><Dimension Name="D2">45deg</Dimension></Chamfer></Keywords>"#,
         &[(CHAMFER.1, "Edge1", 9)],
     );
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let record = native.feature_histories[0].features[0].id.clone();
     native.feature_input_lanes = one_edge(&record);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -1101,13 +1043,7 @@ fn a_distance_angle_chamfer_keeps_the_stored_distance_its_display_text_rounds() 
             )
         ))
     );
-    assert_eq!(
-        typed.bound.get(&id("D1")),
-        Some(&ValueKind::Quantity(Quantity::LENGTH))
-    );
-    assert_eq!(
-        typed.bound.get(&id("D2")),
-        Some(&ValueKind::Quantity(Quantity::ANGLE))
-    );
+    assert_bound(&typed, &id("D1"), Quantity::LENGTH);
+    assert_bound(&typed, &id("D2"), Quantity::ANGLE);
     assert!(unread(feature, &typed).contains("reference face and the flip"));
 }

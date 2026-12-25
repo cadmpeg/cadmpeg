@@ -7,6 +7,7 @@
 //! identity and fidelity resolution: a backend cannot report a format, a
 //! target, or a fidelity state other than the one it was given.
 
+use crate::topology::{Edge, EdgeEnds};
 use std::collections::BTreeMap;
 use std::io::Write;
 
@@ -26,7 +27,6 @@ use crate::report::{
     },
     loss::{LossNamespace, LossNote},
     strictness::Strictness,
-    Severity,
 };
 use crate::source_fidelity::SourceFidelity;
 use cadmpeg_core::decode::{
@@ -51,26 +51,43 @@ mod coverage;
 pub mod edge_ranges;
 #[doc(hidden)]
 pub mod edge_recovery;
+#[doc(hidden)]
+pub mod edits;
 mod encode_set;
+#[doc(hidden)]
+pub mod kept_source;
 mod loss;
+#[doc(hidden)]
+pub mod lowering;
 mod native;
+#[doc(hidden)]
+pub mod parameter_table;
 pub use loss::{
     carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
     edit_dropped_note, edit_unverified, evaluation_missing, evaluation_stale, face_partial,
     feature_lowered, fit_dropped, fit_restated, general_tolerance_dropped, link_unwritten,
-    native_records_omitted, output_empty, parameter_flattened, parameter_renamed,
+    listed_message, native_records_omitted, output_empty, parameter_flattened, parameter_renamed,
     partial_topology_omitted, record_invalid, record_residual_unavailable, rule_invalid,
     solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
 #[doc(hidden)]
-pub use partial::{without_faces_and_bodies, without_partial_topology};
+pub use partial::{leave_out, without_faces_and_bodies, without_partial_topology, LeftOut};
+#[doc(hidden)]
+pub mod point_uses;
+#[doc(hidden)]
+pub mod record_edits;
 mod scene;
 #[doc(hidden)]
+pub mod solved_form_pcurves;
+#[doc(hidden)]
 pub mod subset_lowering;
+#[doc(hidden)]
+pub mod taken_names;
 pub mod target;
+#[doc(hidden)]
+pub mod use_intervals;
 
-use carried::{EntityLocation, FindingLocator};
 pub use coverage::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions,
     ProcessArenaDispositions,
@@ -933,6 +950,17 @@ fn merge_output(
     Ok(())
 }
 
+/// The end vertices of `edge`, for a writer that does not encode an edge with
+/// no vertex. `writer` names the writer in the refusal.
+pub fn required_edge_ends<'a>(writer: &str, edge: &'a Edge) -> Result<&'a EdgeEnds, CodecError> {
+    edge.ends.as_ref().ok_or_else(|| {
+        CodecError::NotImplemented(format!(
+            "{writer} writer does not encode edge {} with no vertex",
+            edge.id
+        ))
+    })
+}
+
 /// `export:evaluation.stale` naming each current state of `ir` whose status
 /// is `Stale` or `Failed` and that holds bodies or poses, for a `format`
 /// write that writes that geometry without a stale mark.
@@ -1135,11 +1163,7 @@ pub struct PlannedOutput {
 /// first in that order of preference, then in arena order.
 fn output_definitions(ir: &CadIr, per_file: bool) -> Vec<Option<&ProductDefinition>> {
     let model = &ir.model;
-    let placed: std::collections::BTreeSet<&ProductDefinitionId> = model
-        .occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect();
+    let placed = crate::products::placed_definitions(model);
     let files = || {
         model
             .product_definitions
@@ -1635,6 +1659,63 @@ impl ExportBody {
             native,
         )
     }
+
+    /// Replaces `bytes` with the SHA-256 digest of a payload written directly
+    /// to the caller's spool.
+    #[must_use]
+    pub fn with_spooled(mut self, digest: Sha256Digest) -> Self {
+        self.bytes.clear();
+        self.spooled = Some(digest);
+        self
+    }
+}
+
+/// Streams an encoder payload to a caller's [`Spool`] while computing its
+/// SHA-256 digest concurrently via [`cadmpeg_core::digest_stream::Sha256Stream`].
+pub struct SpoolSink<'a> {
+    spool: &'a dyn Spool,
+    sha: cadmpeg_core::digest_stream::Sha256Stream,
+}
+
+impl<'a> SpoolSink<'a> {
+    /// Starts a fresh spooled payload, discarding any earlier bytes.
+    #[must_use]
+    pub fn new(spool: &'a dyn Spool) -> Self {
+        spool.restart();
+        Self {
+            spool,
+            sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
+        }
+    }
+
+    /// Appends an immutable chunk without copying into the spool or hash
+    /// worker queues.
+    pub fn write_shared(&mut self, chunk: std::sync::Arc<Vec<u8>>) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.sha.update_shared(std::sync::Arc::clone(&chunk));
+        self.spool.append_shared(chunk);
+    }
+
+    /// Finalizes the background SHA-256 worker and returns the digest.
+    #[must_use]
+    pub fn finish(self) -> Sha256Digest {
+        use sha2::Digest as _;
+        Sha256Digest::from_bytes(self.sha.finalize().finalize().into())
+    }
+}
+
+impl Write for SpoolSink<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.sha.update(buf);
+        self.spool.append(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The payload of one output of an [`ExportPlan`].
@@ -1730,75 +1811,22 @@ impl ExportPlan {
     /// namespace, or by their own format's encoder; any other backend reads
     /// no native namespace other than its own format's.
     pub fn carried_errors<'r>(&self, ir: &CadIr, report: &'r ValidationReport) -> Vec<&'r Finding> {
-        let errors = error_findings(report);
-        if errors.is_empty() {
-            return errors;
-        }
-        let locator = FindingLocator::new(ir, errors.iter().copied());
-        self.carried_located(&locator, errors)
-    }
-
-    /// The findings of `errors` that this payload carries, located by
-    /// `locator`, which indexes at least their ids
-    /// ([`Self::carried_errors`]).
-    fn carried_located<'r>(
-        &self,
-        locator: &FindingLocator<'_, 'r>,
-        errors: Vec<&'r Finding>,
-    ) -> Vec<&'r Finding> {
-        errors
+        carried::carried(ir, report, &self.coverage, self.format)
             .into_iter()
-            .filter(|finding| {
-                locator.scope(finding).is_none_or(|locations| {
-                    locations
-                        .into_iter()
-                        .any(|location| self.carries_location(location))
-                })
-            })
+            .map(|(finding, _)| finding)
             .collect()
     }
 
-    /// Charges `export:record.invalid` for each Error of `report` that this
-    /// payload carries ([`Self::carried_errors`]): with the kind of the
-    /// record's arena where the finding names one, and naming the rule
-    /// otherwise (§3.4, Refusals).
+    /// Charges `export:record.invalid` for each of [`Self::carried_errors`]:
+    /// with the kind of the record's arena where the finding names one, and
+    /// naming the rule otherwise (§3.4, Refusals).
     fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
-        let errors = error_findings(report);
-        if errors.is_empty() {
-            return;
-        }
-        let locator = FindingLocator::new(ir, errors.iter().copied());
-        let carried = self.carried_located(&locator, errors);
-        let notes: Vec<LossNote> = carried
-            .iter()
-            .map(|finding| {
-                let kind = locator.scope(finding).and_then(|locations| {
-                    locations.into_iter().find_map(|location| match location {
-                        EntityLocation::Model(kind) => Some(kind),
-                        EntityLocation::Native(_) => None,
-                    })
-                });
-                match (kind, finding.entity.as_deref()) {
-                    (Some(kind), Some(entity)) => record_invalid(
-                        kind,
-                        format!("{entity}: {} ({})", finding.message, finding.rule),
-                    ),
-                    _ => rule_invalid(format!("{}: {}", finding.rule, finding.message)),
-                }
-            })
-            .collect();
-        self.report.losses.extend(notes);
-    }
-
-    fn carries_location(&self, location: EntityLocation<'_>) -> bool {
-        match location {
-            EntityLocation::Model(kind) => self.coverage.carries(kind),
-            EntityLocation::Native(namespace) => {
-                self.coverage == ArenaCoverage::Complete
-                    || self.format == CadirEncoder::FORMAT
-                    || namespace == self.format.as_str()
-            }
-        }
+        self.report.losses.extend(carried::invalid_records(
+            ir,
+            report,
+            &self.coverage,
+            self.format,
+        ));
     }
 
     /// Writes the payload of a plan with one output and returns the
@@ -2013,9 +2041,13 @@ fn plan_cadir_core<'a>(
         .filter(|fidelity| !fidelity.cadir_stubs.is_empty())
         .map(|fidelity| {
             let mut ir = input.ir.clone();
-            for id in &fidelity.cadir_stubs {
-                ir.native.remove_records("cadir", "unknowns", id);
-            }
+            ir.native.remove_ids(
+                &crate::give_up::Arena::Native {
+                    codec: "cadir".into(),
+                    arena: "unknowns".into(),
+                },
+                &fidelity.cadir_stubs,
+            );
             ir
         });
     let mut modified_after_clean = false;
@@ -2058,13 +2090,14 @@ fn plan_cadir_core<'a>(
         if owned.is_none() && !modified_after_clean && input.bounds_clean {
             (None, crate::bounds::Measured::default())
         } else {
-            match crate::hash::probe_canonical_bounds(current) {
+            match crate::hash::probe_bounds(current, crate::bounds::probe::Floats::Refused) {
                 Ok(measured) => (None, measured),
                 Err(refusal) => {
                     let (ir, unwritable) =
                         without_unwritable_records(ctx, current, &refusal, &mut native)?;
                     losses.extend(unwritable);
-                    let measured = crate::hash::probe_canonical_bounds(&ir);
+                    let measured =
+                        crate::hash::probe_bounds(&ir, crate::bounds::probe::Floats::Refused);
                     debug_assert!(
                         measured.is_ok(),
                         "a document without each record whose canonical JSON alone is refused \
@@ -2482,7 +2515,7 @@ fn restate_expressions_past_the_bound(
             value_unwritable(CadirEncoder::NAME, &reason, [seed.id])
         })
         .collect();
-    let measured = crate::hash::probe_canonical_bounds(&*ir)
+    let measured = crate::hash::probe_bounds(&*ir, crate::bounds::probe::Floats::Refused)
         .map_err(|error| CodecError::Malformed(error.to_string()))?;
     Ok((losses, measured.records))
 }
@@ -2576,17 +2609,63 @@ fn drop_records_past_the_bounds(
     Ok(losses)
 }
 
-/// The findings of `report` at or above [`Severity::Error`], in report order.
-fn error_findings(report: &ValidationReport) -> Vec<&Finding> {
-    report
-        .findings
-        .iter()
-        .filter(|finding| finding.severity >= Severity::Error)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod spool_sink_tests {
+    use super::SpoolSink;
+    use crate::hash::digest::Sha256Digest;
+    use cadmpeg_core::decode::Spool;
+    use std::io::Write as _;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    #[derive(Debug, Default)]
+    struct MemorySpool(Mutex<Vec<u8>>);
+
+    impl Spool for MemorySpool {
+        fn restart(&self) {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+        }
+
+        fn append(&self, bytes: &[u8]) {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(bytes);
+        }
+
+        fn append_shared(&self, chunk: Arc<Vec<u8>>) {
+            self.append(&chunk);
+        }
+    }
+
+    #[test]
+    fn spool_sink_matches_contiguous_sha256_and_bytes() {
+        let spool = MemorySpool::default();
+        let mut sink = SpoolSink::new(&spool);
+        let mut expected = Vec::new();
+        let head = b"HEADER\n";
+        sink.write_all(head).unwrap_or(());
+        expected.extend_from_slice(head);
+        let chunk_a = vec![b'A'; 5 << 20];
+        let chunk_b = vec![b'B'; 4 << 20];
+        expected.extend_from_slice(&chunk_a);
+        expected.extend_from_slice(&chunk_b);
+        sink.write_shared(Arc::new(chunk_a));
+        sink.write_shared(Arc::new(chunk_b));
+        let tail = b"END\n";
+        sink.write_all(tail).unwrap_or(());
+        expected.extend_from_slice(tail);
+        let digest = sink.finish();
+        let actual = spool.0.into_inner().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(actual, expected);
+        assert_eq!(digest, Sha256Digest::digest(&expected));
+    }
+}
 
 #[cfg(test)]
 mod test_support;

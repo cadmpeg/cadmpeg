@@ -5,7 +5,6 @@
 
 use std::io::{Cursor, Write};
 
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -19,6 +18,7 @@ use crate::test_support::configuration_table::{
     property_target, root_record, string_cell, table_document, with_root_segment, ROOT_RECORD,
 };
 use crate::test_support::native_fixture::{add_empty_f3d_native, f3d_native};
+use crate::test_support::round_trip::write_reported;
 use crate::F3dCodec;
 
 /// A native design with a feature scope and a sketch.
@@ -35,23 +35,13 @@ fn decode(archive: &[u8]) -> CadIr {
         .clone()
 }
 
-fn write(ir: &CadIr) -> (ExportReport, Vec<u8>) {
-    let mut bytes = Vec::new();
-    let report = F3dCodec
-        .plan(EncodeInput::new(ir, None))
-        .expect("F3D plan")
-        .write_to(&mut bytes)
-        .expect("F3D write");
-    (report, bytes)
-}
-
 /// Writes `ir` directly and through CADIR JSON, and returns the report and
 /// the file that both give.
 fn written(ir: &CadIr) -> (ExportReport, Vec<u8>) {
     let json = ir.to_canonical_json().expect("CADIR serializes");
     let read = CadIr::from_json(&json).expect("CADIR deserializes");
-    let (report, bytes) = write(ir);
-    let (read_report, read_bytes) = write(&read);
+    let (report, bytes) = write_reported(ir, "F3D write");
+    let (read_report, read_bytes) = write_reported(&read, "F3D write");
     assert!(bytes == read_bytes, "direct and CADIR JSON output differ");
     assert_eq!(report.losses, read_report.losses);
     assert_eq!(report.notes, read_report.notes);
@@ -176,7 +166,7 @@ fn a_native_table_is_written_and_not_omitted_on_both_routes() {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(SKETCHED.to_vec())).expect("an archive");
     zip.start_file(
         "FusionAssetName[Active]/DesignConfigurationTable.123.dsgcfg",
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
     )
     .expect("a member");
     zip.write_all(&serde_json::to_vec(&document).expect("a document"))

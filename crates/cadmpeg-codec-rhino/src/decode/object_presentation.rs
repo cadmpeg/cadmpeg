@@ -3,15 +3,13 @@
 //! visibility, and name of a curve, surface, or point that no topology uses,
 //! and the layer of every object.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, AttributeId, BodyId, IdentityKey, LayerId,
-};
+use cadmpeg_ir::appearance::Appearance;
+use cadmpeg_ir::ids::{AppearanceId, BodyId, IdentityKey, LayerId};
+use cadmpeg_ir::presentation::carriers::{CarrierRef, UsedCarriers, WireCarriers};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Meshed;
@@ -53,49 +51,6 @@ pub(super) fn record(
             }
         })
         .or_insert(Some(presentation));
-}
-
-/// A carrier no topology uses.
-enum Carrier {
-    Curve(cadmpeg_ir::ids::CurveId),
-    Surface(cadmpeg_ir::ids::SurfaceId),
-    Point(cadmpeg_ir::ids::PointId),
-}
-
-impl Carrier {
-    fn key(&self) -> IdentityKey {
-        match self {
-            Self::Curve(id) => cadmpeg_ir::identity_key!("curve.").then(id.key()),
-            Self::Surface(id) => cadmpeg_ir::identity_key!("surface.").then(id.key()),
-            Self::Point(id) => cadmpeg_ir::identity_key!("point.").then(id.key()),
-        }
-    }
-
-    fn appearance_target(&self) -> AppearanceTarget {
-        match self {
-            Self::Curve(id) => AppearanceTarget::Curve(id.clone()),
-            Self::Surface(id) => AppearanceTarget::Surface(id.clone()),
-            Self::Point(id) => AppearanceTarget::Point(id.clone()),
-        }
-    }
-
-    fn attribute_target(&self) -> AttributeTarget {
-        match self {
-            Self::Curve(id) => AttributeTarget::Curve(id.clone()),
-            Self::Surface(id) => AttributeTarget::Surface(id.clone()),
-            Self::Point(id) => AttributeTarget::Point(id.clone()),
-        }
-    }
-
-    fn presentation_item(&self) -> PresentationItem {
-        match self {
-            Self::Curve(id) => PresentationItem::Curve { curve: id.clone() },
-            Self::Surface(id) => PresentationItem::Surface {
-                surface: id.clone(),
-            },
-            Self::Point(id) => PresentationItem::Point { point: id.clone() },
-        }
-    }
 }
 
 /// States what the bodies and meshes of the decoded objects do not: each
@@ -144,48 +99,23 @@ pub(super) fn state(
         }
     }
 
-    let used = UsedCarriers::of(ir);
-    let mut carriers = Vec::new();
-    for curve in &ir.geometry.curves {
-        if !used.curves.contains(curve.id.as_str()) {
-            if let Some(presentation) = lookup(curve.source_object.as_ref()) {
-                carriers.push((Carrier::Curve(curve.id.clone()), presentation));
-            }
-        }
-    }
-    for surface in &ir.geometry.surfaces {
-        if !used.surfaces.contains(surface.id.as_str()) {
-            if let Some(presentation) = lookup(surface.source_object.as_ref()) {
-                carriers.push((Carrier::Surface(surface.id.clone()), presentation));
-            }
-        }
-    }
-    for point in &ir.geometry.points {
-        if !used.points.contains(point.id.as_str()) {
-            if let Some(presentation) = lookup(point.source_object.as_ref()) {
-                carriers.push((Carrier::Point(point.id.clone()), presentation));
-            }
-        }
-    }
-
+    let used = UsedCarriers::of(&ir.geometry, WireCarriers::OfTheBody);
+    let carriers = CarrierRef::all(&ir.geometry)
+        .filter(|(carrier, _)| !used.contains(*carrier))
+        .filter_map(|(carrier, source)| Some((carrier, lookup(source)?)));
     let mut appearances = BTreeMap::new();
     let mut bindings = Vec::new();
     let mut attributes = Vec::new();
     let mut hidden_without_color = 0_usize;
-    for (carrier, presentation) in &carriers {
+    for (carrier, presentation) in carriers {
         place(presentation, carrier.presentation_item());
         let display = &presentation.display;
         if let Some(name) = &display.name {
             ctx.charge_entities(1, "rhino_object_presentation")?;
-            attributes.push(SourceAttribute {
-                id: AttributeId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "model", "attribute"),
-                    carrier.key(),
-                ),
-                target: carrier.attribute_target().into(),
-                name: "name".to_owned(),
-                values: vec![Some(AttributeValue::String(name.clone()))],
-            });
+            attributes.push(carrier.name_attribute(
+                &cadmpeg_ir::identity_namespace!("rhino", "model", "attribute"),
+                name,
+            ));
         }
         let Some(color) = display.color else {
             if display.visible == Some(false) {
@@ -199,37 +129,19 @@ pub(super) fn state(
             appearances.insert(appearance.clone(), color);
         }
         ctx.charge_entities(1, "rhino_object_presentation")?;
-        bindings.push(AppearanceBinding {
-            id: AppearanceBindingId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "model", "appearance-binding"),
-                carrier.key(),
-            ),
-            target: carrier.appearance_target().into(),
+        bindings.push(carrier.binding(
+            &cadmpeg_ir::identity_namespace!("rhino", "model", "appearance-binding"),
             appearance,
-            precedence: None,
-            source_entity_id: None,
-            visible: display.visible,
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
+            display.visible,
+        ));
     }
 
     let presentation_layers = presentation_layers(ctx, layers, on_layer)?;
-    ir.model
-        .appearances
-        .extend(appearances.into_iter().map(|(id, color)| Appearance {
-            id,
-            name: None,
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: Some("rhino_object_color".to_owned()),
-            category: None,
-            base_color: Some(color),
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
-        }));
+    ir.model.appearances.extend(
+        appearances
+            .into_iter()
+            .map(|(id, color)| Appearance::of_color(id, "rhino_object_color", color)),
+    );
     ir.model.appearance_bindings.extend(bindings);
     ir.model.attributes.extend(attributes);
     ir.model.presentation_layers.extend(presentation_layers);
@@ -396,43 +308,6 @@ fn body_objects<'p>(
         .into_iter()
         .map(|(body, presentation)| (body.clone(), presentation))
         .collect()
-}
-
-/// The carriers that edges, faces, coedges, and vertices name.
-struct UsedCarriers<'a> {
-    curves: BTreeSet<&'a str>,
-    surfaces: BTreeSet<&'a str>,
-    points: BTreeSet<&'a str>,
-}
-
-impl<'a> UsedCarriers<'a> {
-    fn of(ir: &'a CadIr) -> Self {
-        let geometry = &ir.geometry;
-        let mut curves = BTreeSet::new();
-        for edge in &geometry.edges {
-            if let Some(curve) = edge.curve() {
-                curves.insert(curve.as_str());
-            }
-        }
-        for coedge in &geometry.coedges {
-            if let Some(use_curve) = &coedge.use_curve {
-                curves.insert(use_curve.curve.as_str());
-            }
-        }
-        Self {
-            curves,
-            surfaces: geometry
-                .faces
-                .iter()
-                .map(|face| face.surface.as_str())
-                .collect(),
-            points: geometry
-                .vertices
-                .iter()
-                .map(|vertex| vertex.point.as_str())
-                .collect(),
-        }
-    }
 }
 
 #[cfg(test)]

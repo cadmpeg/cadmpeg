@@ -5,17 +5,22 @@
 //! [`cadmpeg_ir::diff`] reports as empty against the pre-write document.
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use std::io::Cursor;
 
 use super::super::records::TopologyIndex;
+use super::write_at;
+use crate::test_support::decode;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::ProceduralSurface;
 use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::SourceFidelity;
 use cadmpeg_test_support::golden::Harness;
 
@@ -54,6 +59,114 @@ fn surface_construction<'a>(ir: &'a CadIr, surface: &SurfaceId) -> Option<&'a Pr
         .procedural_surfaces
         .iter()
         .find(|construction| construction_owns_surface(ir, construction, surface))
+}
+
+/// Asserts that `decoded` projects every entity and that its neutral model is
+/// valid.
+#[track_caller]
+fn assert_projected_and_valid(decoded: &DecodeResult, version: IgesVersion) {
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code != crate::loss::IgesLossCode::EntityNotProjected.kind()),
+        "{version:?}: {:#?}",
+        decoded.report().losses
+    );
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    assert!(
+        validation.is_ok(),
+        "{version:?}: {:#?}",
+        validation.findings
+    );
+}
+
+/// A construction of one swept kind, with the parameter interval it states.
+struct Swept(Option<[f64; 2]>);
+
+/// A construction as one swept kind, and `None` for every other kind.
+type SweptKind = fn(&ProceduralSurfaceDefinition) -> Option<Swept>;
+
+fn extrusion(definition: &ProceduralSurfaceDefinition) -> Option<Swept> {
+    match definition {
+        ProceduralSurfaceDefinition::Extrusion(payload) => Some(Swept(
+            payload
+                .parameter_interval()
+                .map(cadmpeg_ir::units::FiniteVector::get),
+        )),
+        _ => None,
+    }
+}
+
+fn revolution(definition: &ProceduralSurfaceDefinition) -> Option<Swept> {
+    match definition {
+        ProceduralSurfaceDefinition::Revolution(payload) => {
+            Some(Swept(payload.parameter_interval().map(
+                cadmpeg_ir::topology::IncreasingParameterInterval::endpoints,
+            )))
+        }
+        _ => None,
+    }
+}
+
+/// The points of the first swept surface of `decoded` that `kind` accepts, at
+/// each `(fraction, v)` of its own parameter interval.
+#[track_caller]
+fn sweep_points(decoded: &DecodeResult, kind: SweptKind, samples: &[(f64, f64)]) -> Vec<Point3> {
+    let ir = decoded.ir();
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| {
+            ir.geometry.procedural_surfaces.iter().any(|procedural| {
+                construction_owns_surface(ir, procedural, &surface.id)
+                    && kind(procedural.definition()).is_some()
+            })
+        })
+        .unwrap_or_else(|| panic!("no swept surface; losses={:#?}", decoded.report().losses));
+    let range = surface_construction(ir, &surface.id)
+        .and_then(|procedural| kind(procedural.definition())?.0)
+        .expect("the swept surface states its parameter interval");
+    let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    samples
+        .iter()
+        .map(|&(fraction, v)| {
+            cadmpeg_ir::eval::model_surface_point_by_id(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &index,
+                &surface.id,
+                range[0] + fraction * (range[1] - range[0]),
+                v,
+            )
+            .expect("the swept surface evaluates")
+            .get()
+        })
+        .collect()
+}
+
+/// Asserts that the swept surfaces of `original` and `round_trip` agree within
+/// `tolerance` at each `(fraction, v)`.
+#[track_caller]
+fn assert_sweeps_agree(
+    original: &DecodeResult,
+    round_trip: &DecodeResult,
+    kind: SweptKind,
+    samples: &[(f64, f64)],
+    tolerance: f64,
+    version: IgesVersion,
+) {
+    for (source_point, round_point) in sweep_points(original, kind, samples)
+        .into_iter()
+        .zip(sweep_points(round_trip, kind, samples))
+    {
+        assert!(
+            source_point.distance(round_point) < tolerance,
+            "{version:?}: source={source_point:?} round_trip={round_point:?}"
+        );
+    }
 }
 
 fn try_lossless_round_trip(
@@ -128,22 +241,8 @@ fn semantic_writer_round_trips_a_normalized_line_generatrix() {
     const EPS_LINE_REVOLUTION_ROUND_TRIP: f64 = 1.0e-10;
 
     for version in [IgesVersion::V4_0, IgesVersion::V5_0, IgesVersion::V5_3] {
-        let original = IgesCodec
-            .decode(
-                &mut Cursor::new(line_surface_of_revolution_file()),
-                &DecodeOptions::default(),
-            )
-            .expect("line revolution fixture decodes");
-        let plan = Encoder::plan(
-            &IgesCodec,
-            EncodeInput::new(original.ir(), None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("normalized line revolution has a semantic writer path");
-        let mut produced = Vec::new();
-        let report = plan
-            .write_to(&mut produced)
-            .expect("line revolution writes");
+        let original = decode(line_surface_of_revolution_file());
+        let (report, produced) = write_at(original.ir(), version);
         assert!(
             report.losses.iter().all(|loss| {
                 loss.code.taxonomy()
@@ -152,9 +251,7 @@ fn semantic_writer_round_trips_a_normalized_line_generatrix() {
             "{version:?}: {:#?}",
             report.losses
         );
-        let round_trip = IgesCodec
-            .decode(&mut Cursor::new(produced), &DecodeOptions::default())
-            .expect("line revolution output decodes");
+        let round_trip = decode(produced);
         let procedural = round_trip
             .ir()
             .geometry
@@ -257,12 +354,7 @@ fn semantic_writer_round_trips_a_normalized_line_directrix() {
     const EPS_LINE_EXTRUSION_ROUND_TRIP: f64 = 1.0e-10;
 
     for version in [IgesVersion::V4_0, IgesVersion::V5_0, IgesVersion::V5_3] {
-        let original = IgesCodec
-            .decode(
-                &mut Cursor::new(cacheless_line_tabulated_surface_file()),
-                &DecodeOptions::default(),
-            )
-            .expect("line extrusion fixture decodes");
+        let original = decode(cacheless_line_tabulated_surface_file());
         let source_surface = original
             .ir()
             .geometry
@@ -290,23 +382,14 @@ fn semantic_writer_round_trips_a_normalized_line_directrix() {
             .map(cadmpeg_ir::geometry::RecordBounds::get)
             .and_then(|bounds| bounds[1])
             .expect("source line carrier interval");
-        let plan = Encoder::plan(
-            &IgesCodec,
-            EncodeInput::new(original.ir(), None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("normalized line extrusion has a semantic writer path");
-        let mut produced = Vec::new();
-        let report = plan.write_to(&mut produced).expect("line extrusion writes");
+        let (report, produced) = write_at(original.ir(), version);
         assert!(
             report.losses.iter().all(|loss| loss.code.taxonomy()
                 != cadmpeg_ir::report::loss::LossTaxonomy::GeometryNotTransferred),
             "{version:?}: {:#?}",
             report.losses
         );
-        let round_trip = IgesCodec
-            .decode(&mut Cursor::new(produced), &DecodeOptions::default())
-            .expect("line extrusion output decodes");
+        let round_trip = decode(produced);
         let round_procedural = round_trip
             .ir()
             .geometry
@@ -383,19 +466,18 @@ fn semantic_writer_maps_a_normalized_line_generatrix_pcurve_to_source_domain() {
     const EPS_PCURVE_SOURCE_DOMAIN: f64 = 1.0e-12;
     test_ctx!(ctx);
 
-    let original = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_surface_of_revolution_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("procedural line generatrix fixture decodes");
+    let mut original = decode(trimmed_surface_of_revolution_file()).ir().clone();
+    for surface in &mut original.geometry.surfaces {
+        if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
+            *cache = None;
+        }
+    }
     let pcurve = original
-        .ir()
         .geometry
         .pcurves
         .first()
         .expect("procedural line generatrix pcurve");
-    let source = super::super::source_pcurve(&ctx, &TopologyIndex::new(original.ir()), pcurve)
+    let source = super::super::source_pcurve(&ctx, &TopologyIndex::new(&original), pcurve)
         .expect("procedural pcurve source-domain mapping");
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } = &source.geometry else {
         panic!("expected a NURBS source pcurve");
@@ -403,7 +485,7 @@ fn semantic_writer_maps_a_normalized_line_generatrix_pcurve_to_source_domain() {
     assert!((nurbs.control_points()[0].u - 0.5).abs() < EPS_PCURVE_SOURCE_DOMAIN);
     assert!((nurbs.control_points()[0].v - 0.3).abs() < EPS_PCURVE_SOURCE_DOMAIN);
 
-    let mut source_without_record_bounds = original.ir().clone();
+    let mut source_without_record_bounds = original.clone();
     for procedural in &mut source_without_record_bounds.geometry.procedural_surfaces {
         {
             let replacement: Option<[Option<f64>; 4]> = None;
@@ -442,26 +524,12 @@ fn semantic_writer_maps_a_normalized_line_generatrix_pcurve_to_source_domain() {
 
 #[test]
 fn semantic_writer_round_trips_a_degree_zero_bspline_curve() {
-    let original = IgesCodec
-        .decode(
-            &mut Cursor::new(polynomial_nurbs_curve_file(
-                b"126,0,0,0,1,1,0,0,1,1,1,2,3,0,1;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("degree-zero B-spline fixture decodes");
+    let original = decode(polynomial_nurbs_curve_file(
+        b"126,0,0,0,1,1,0,0,1,1,1,2,3,0,1;",
+    ));
 
     for version in [IgesVersion::V4_0, IgesVersion::V5_0, IgesVersion::V5_3] {
-        let plan = Encoder::plan(
-            &IgesCodec,
-            EncodeInput::new(original.ir(), None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("degree-zero B-spline is writable");
-        let mut produced = Vec::new();
-        let report = plan
-            .write_to(&mut produced)
-            .expect("degree-zero output writes");
+        let (report, produced) = write_at(original.ir(), version);
         assert!(
             report.losses.iter().all(|loss| loss.code.taxonomy()
                 != cadmpeg_ir::report::loss::LossTaxonomy::GeometryNotTransferred),
@@ -469,9 +537,7 @@ fn semantic_writer_round_trips_a_degree_zero_bspline_curve() {
             report.losses
         );
 
-        let round_trip = IgesCodec
-            .decode(&mut Cursor::new(produced), &DecodeOptions::default())
-            .expect("degree-zero output decodes");
+        let round_trip = decode(produced);
         let Some(SolvedCurveGeometry::Nurbs(nurbs)) =
             round_trip.ir().geometry.curves[0].geometry.solved()
         else {
@@ -490,41 +556,15 @@ fn semantic_writer_round_trips_a_degree_zero_bspline_curve() {
                 .map(cadmpeg_ir::units::FiniteVector::get),
             Some([0.0, 1.0])
         );
-        assert!(
-            round_trip
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code != crate::loss::IgesLossCode::EntityNotProjected.kind()),
-            "{version:?}: {:#?}",
-            round_trip.report().losses
-        );
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-        assert!(
-            validation.is_ok(),
-            "{version:?}: {:#?}",
-            validation.findings
-        );
+        assert_projected_and_valid(&round_trip, version);
     }
 }
 
 fn assert_degree_zero_surface_round_trip(input: Vec<u8>, expected_counts: (usize, usize)) {
-    let original = IgesCodec
-        .decode(&mut Cursor::new(input), &DecodeOptions::default())
-        .expect("degree-zero B-spline surface fixture decodes");
+    let original = decode(input);
 
     for version in [IgesVersion::V4_0, IgesVersion::V5_0, IgesVersion::V5_3] {
-        let plan = Encoder::plan(
-            &IgesCodec,
-            EncodeInput::new(original.ir(), None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("degree-zero B-spline surface is writable");
-        let mut produced = Vec::new();
-        let report = plan
-            .write_to(&mut produced)
-            .expect("degree-zero surface output writes");
+        let (report, produced) = write_at(original.ir(), version);
         assert!(
             report.losses.iter().all(|loss| loss.code.taxonomy()
                 != cadmpeg_ir::report::loss::LossTaxonomy::GeometryNotTransferred),
@@ -532,9 +572,7 @@ fn assert_degree_zero_surface_round_trip(input: Vec<u8>, expected_counts: (usize
             report.losses
         );
 
-        let round_trip = IgesCodec
-            .decode(&mut Cursor::new(produced), &DecodeOptions::default())
-            .expect("degree-zero surface output decodes");
+        let round_trip = decode(produced);
         let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
             round_trip.ir().geometry.surfaces[0].geometry.solved()
         else {
@@ -555,22 +593,7 @@ fn assert_degree_zero_surface_round_trip(input: Vec<u8>, expected_counts: (usize
             original.ir().geometry.surfaces[0].geometry,
             "{version:?}"
         );
-        assert!(
-            round_trip
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code != crate::loss::IgesLossCode::EntityNotProjected.kind()),
-            "{version:?}: {:#?}",
-            round_trip.report().losses
-        );
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-        assert!(
-            validation.is_ok(),
-            "{version:?}: {:#?}",
-            validation.findings
-        );
+        assert_projected_and_valid(&round_trip, version);
     }
 }
 
@@ -589,22 +612,8 @@ fn semantic_writer_emits_type122_for_cacheless_hyperbola_extrusion() {
     const EPS_EXTRUSION_ROUND_TRIP: f64 = 1.0e-10;
 
     for version in [IgesVersion::V4_0, IgesVersion::V5_0, IgesVersion::V5_3] {
-        let original = IgesCodec
-            .decode(
-                &mut Cursor::new(tabulated_hyperbola_file()),
-                &DecodeOptions::default(),
-            )
-            .expect("hyperbola tabulated fixture decodes");
-        let plan = Encoder::plan(
-            &IgesCodec,
-            EncodeInput::new(original.ir(), None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("cache-less extrusion has an exact Type 122 writer path");
-        let mut produced = Vec::new();
-        let report = plan
-            .write_to(&mut produced)
-            .expect("Type 122 output writes");
+        let original = decode(tabulated_hyperbola_file());
+        let (report, produced) = write_at(original.ir(), version);
         assert!(
             report.losses.iter().all(|loss| {
                 loss.code != crate::loss::IgesLossCode::ProceduralReduced.kind()
@@ -614,9 +623,7 @@ fn semantic_writer_emits_type122_for_cacheless_hyperbola_extrusion() {
             "{version:?}: {:#?}",
             report.losses
         );
-        let round_trip = IgesCodec
-            .decode(&mut Cursor::new(produced), &DecodeOptions::default())
-            .expect("Type 122 output decodes");
+        let round_trip = decode(produced);
         assert!(
             round_trip
                 .ir()
@@ -630,106 +637,15 @@ fn semantic_writer_emits_type122_for_cacheless_hyperbola_extrusion() {
                 }),
             "{version:?}: output has no Type 122 entity"
         );
-        let source_surface = original
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| {
-                original
-                    .ir()
-                    .geometry
-                    .procedural_surfaces
-                    .iter()
-                    .any(|procedural| {
-                        construction_owns_surface(original.ir(), procedural, &surface.id)
-                            && matches!(
-                                procedural.definition(),
-                                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(_)
-                            )
-                    })
-            })
-            .expect("source extrusion surface");
-        let round_surface = round_trip
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| {
-                round_trip
-                    .ir()
-                    .geometry
-                    .procedural_surfaces
-                    .iter()
-                    .any(|procedural| {
-                        construction_owns_surface(round_trip.ir(), procedural, &surface.id)
-                            && matches!(
-                                procedural.definition(),
-                                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(_)
-                            )
-                    })
-            })
-            .expect("round-trip extrusion surface");
-        let source_range = surface_construction(original.ir(), &source_surface.id)
-            .and_then(|procedural| match procedural.definition() {
-                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(payload) => {
-                    payload.parameter_interval()
-                }
-                _ => None,
-            })
-            .expect("source extrusion interval");
-        let round_range = surface_construction(round_trip.ir(), &round_surface.id)
-            .and_then(|procedural| match procedural.definition() {
-                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(payload) => {
-                    payload.parameter_interval()
-                }
-                _ => None,
-            })
-            .expect("round-trip extrusion interval");
-        let source_index = cadmpeg_ir::index::ModelIndex::build(original.ir());
-        let round_index = cadmpeg_ir::index::ModelIndex::build(round_trip.ir());
-        for fraction in [0.25, 0.75] {
-            let source_parameter = source_range[0] + fraction * (source_range[1] - source_range[0]);
-            let round_parameter = round_range[0] + fraction * (round_range[1] - round_range[0]);
-            let source_point = cadmpeg_ir::eval::model_surface_point_by_id(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &source_index,
-                &source_surface.id,
-                source_parameter,
-                1.0,
-            )
-            .expect("source extrusion evaluates")
-            .get();
-            let round_point = cadmpeg_ir::eval::model_surface_point_by_id(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &round_index,
-                &round_surface.id,
-                round_parameter,
-                1.0,
-            )
-            .expect("round-trip extrusion evaluates")
-            .get();
-            assert!(
-                source_point.distance(round_point) < EPS_EXTRUSION_ROUND_TRIP,
-                "{version:?}: source={source_point:?} round_trip={round_point:?}"
-            );
-        }
-        assert!(
-            round_trip
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code != crate::loss::IgesLossCode::EntityNotProjected.kind()),
-            "{version:?}: {:#?}",
-            round_trip.report().losses
+        assert_sweeps_agree(
+            &original,
+            &round_trip,
+            extrusion,
+            &[(0.25, 1.0), (0.75, 1.0)],
+            EPS_EXTRUSION_ROUND_TRIP,
+            version,
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-        assert!(
-            validation.is_ok(),
-            "{version:?}: {:#?}",
-            validation.findings
-        );
+        assert_projected_and_valid(&round_trip, version);
     }
 }
 
@@ -738,22 +654,8 @@ fn semantic_writer_round_trips_a_placed_type122_directrix() {
     const EPS_PLACED_EXTRUSION_ROUND_TRIP: f64 = 1.0e-10;
 
     for version in [IgesVersion::V4_0, IgesVersion::V5_0, IgesVersion::V5_3] {
-        let original = IgesCodec
-            .decode(
-                &mut Cursor::new(placed_tabulated_hyperbola_file()),
-                &DecodeOptions::default(),
-            )
-            .expect("placed hyperbola tabulated fixture decodes");
-        let plan = Encoder::plan(
-            &IgesCodec,
-            EncodeInput::new(original.ir(), None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("placed Type 122 has an exact semantic writer path");
-        let mut produced = Vec::new();
-        let report = plan
-            .write_to(&mut produced)
-            .expect("placed Type 122 output writes");
+        let original = decode(placed_tabulated_hyperbola_file());
+        let (report, produced) = write_at(original.ir(), version);
         assert!(
             report.losses.iter().all(|loss| {
                 loss.code != crate::loss::IgesLossCode::ProceduralReduced.kind()
@@ -763,131 +665,24 @@ fn semantic_writer_round_trips_a_placed_type122_directrix() {
             "{version:?}: {:#?}",
             report.losses
         );
-        let round_trip = IgesCodec
-            .decode(&mut Cursor::new(produced), &DecodeOptions::default())
-            .expect("placed Type 122 output decodes");
-        let source_surface = original
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| {
-                original
-                    .ir()
-                    .geometry
-                    .procedural_surfaces
-                    .iter()
-                    .any(|procedural| {
-                        construction_owns_surface(original.ir(), procedural, &surface.id)
-                            && matches!(
-                                procedural.definition(),
-                                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(_)
-                            )
-                    })
-            })
-            .expect("source placed extrusion surface");
-        let round_surface = round_trip
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| {
-                round_trip
-                    .ir()
-                    .geometry
-                    .procedural_surfaces
-                    .iter()
-                    .any(|procedural| {
-                        construction_owns_surface(round_trip.ir(), procedural, &surface.id)
-                            && matches!(
-                                procedural.definition(),
-                                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(_)
-                            )
-                    })
-            })
-            .expect("round-trip placed extrusion surface");
-        let source_range = surface_construction(original.ir(), &source_surface.id)
-            .and_then(|procedural| match procedural.definition() {
-                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(payload) => {
-                    payload.parameter_interval()
-                }
-                _ => None,
-            })
-            .expect("source placed extrusion interval");
-        let round_range = surface_construction(round_trip.ir(), &round_surface.id)
-            .and_then(|procedural| match procedural.definition() {
-                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(payload) => {
-                    payload.parameter_interval()
-                }
-                _ => None,
-            })
-            .expect("round-trip placed extrusion interval");
-        let source_index = cadmpeg_ir::index::ModelIndex::build(original.ir());
-        let round_index = cadmpeg_ir::index::ModelIndex::build(round_trip.ir());
-        for fraction in [0.25, 0.5, 0.75] {
-            let source_parameter = source_range[0] + fraction * (source_range[1] - source_range[0]);
-            let round_parameter = round_range[0] + fraction * (round_range[1] - round_range[0]);
-            let source_point = cadmpeg_ir::eval::model_surface_point_by_id(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &source_index,
-                &source_surface.id,
-                source_parameter,
-                1.0,
-            )
-            .expect("source placed extrusion evaluates")
-            .get();
-            let round_point = cadmpeg_ir::eval::model_surface_point_by_id(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &round_index,
-                &round_surface.id,
-                round_parameter,
-                1.0,
-            )
-            .expect("round-trip placed extrusion evaluates")
-            .get();
-            assert!(
-                source_point.distance(round_point) < EPS_PLACED_EXTRUSION_ROUND_TRIP,
-                "{version:?}: source={source_point:?} round_trip={round_point:?}"
-            );
-        }
-        assert!(
-            round_trip
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code != crate::loss::IgesLossCode::EntityNotProjected.kind()),
-            "{version:?}: {:#?}",
-            round_trip.report().losses
+        let round_trip = decode(produced);
+        assert_sweeps_agree(
+            &original,
+            &round_trip,
+            extrusion,
+            &[(0.25, 1.0), (0.5, 1.0), (0.75, 1.0)],
+            EPS_PLACED_EXTRUSION_ROUND_TRIP,
+            version,
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-        assert!(
-            validation.is_ok(),
-            "{version:?}: {:#?}",
-            validation.findings
-        );
+        assert_projected_and_valid(&round_trip, version);
     }
 }
 
 #[test]
 fn semantic_writer_writes_a_placed_nurbs_type122_directrix() {
     for version in [IgesVersion::V4_0, IgesVersion::V5_0, IgesVersion::V5_3] {
-        let original = IgesCodec
-            .decode(
-                &mut Cursor::new(placed_tabulated_line_file()),
-                &DecodeOptions::default(),
-            )
-            .expect("placed line tabulated fixture decodes");
-        let plan = Encoder::plan(
-            &IgesCodec,
-            EncodeInput::new(original.ir(), None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("placed NURBS Type 122 has an exact semantic writer path");
-        let mut produced = Vec::new();
-        let report = plan
-            .write_to(&mut produced)
-            .expect("placed NURBS Type 122 output writes");
+        let original = decode(placed_tabulated_line_file());
+        let (report, produced) = write_at(original.ir(), version);
         // The Type 128 output has no directrix, so the physically dependent
         // source directrix has no written parent.
         let withheld = report
@@ -903,9 +698,7 @@ fn semantic_writer_writes_a_placed_nurbs_type122_directrix() {
             withheld[0].code,
             crate::loss::IgesLossCode::WriterSupportGeometryNotRepresented.kind()
         );
-        let round_trip = IgesCodec
-            .decode(&mut Cursor::new(produced), &DecodeOptions::default())
-            .expect("placed NURBS Type 122 output decodes");
+        let round_trip = decode(produced);
         assert!(
             round_trip
                 .ir()
@@ -918,44 +711,15 @@ fn semantic_writer_writes_a_placed_nurbs_type122_directrix() {
                 )),
             "{version:?}: no NURBS tabulated surface"
         );
-        assert!(
-            round_trip
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code != crate::loss::IgesLossCode::EntityNotProjected.kind()),
-            "{version:?}: {:#?}",
-            round_trip.report().losses
-        );
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-        assert!(
-            validation.is_ok(),
-            "{version:?}: {:#?}",
-            validation.findings
-        );
+        assert_projected_and_valid(&round_trip, version);
     }
 }
 
 fn assert_type120_round_trip(version: IgesVersion) {
     const EPS_REVOLUTION_ROUND_TRIP: f64 = 1.0e-10;
 
-    let original = IgesCodec
-        .decode(
-            &mut Cursor::new(hyperbola_surface_of_revolution_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("hyperbola revolution fixture decodes");
-    let plan = Encoder::plan(
-        &IgesCodec,
-        EncodeInput::new(original.ir(), None)
-            .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-    )
-    .expect("cache-less revolution has an exact Type 120 writer path");
-    let mut produced = Vec::new();
-    let report = plan
-        .write_to(&mut produced)
-        .expect("Type 120 output writes");
+    let original = decode(hyperbola_surface_of_revolution_file());
+    let (report, produced) = write_at(original.ir(), version);
     assert!(
         report
             .losses
@@ -964,9 +728,7 @@ fn assert_type120_round_trip(version: IgesVersion) {
         "{version:?}: {:#?}",
         report.losses
     );
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(produced), &DecodeOptions::default())
-        .expect("Type 120 output decodes");
+    let round_trip = decode(produced);
     assert_eq!(
         round_trip
             .report()
@@ -976,93 +738,14 @@ fn assert_type120_round_trip(version: IgesVersion) {
             .declared()["effective_version"],
         version.name()
     );
-    let source_surface = original
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| {
-            original
-                .ir()
-                .geometry
-                .procedural_surfaces
-                .iter()
-                .any(|procedural| {
-                    construction_owns_surface(original.ir(), procedural, &surface.id)
-                        && matches!(
-                            procedural.definition(),
-                            cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Revolution(_)
-                        )
-                })
-        })
-        .expect("source revolution surface");
-    let Some(round_surface) = round_trip.ir().geometry.surfaces.iter().find(|surface| {
-        round_trip
-            .ir()
-            .geometry
-            .procedural_surfaces
-            .iter()
-            .any(|procedural| {
-                construction_owns_surface(round_trip.ir(), procedural, &surface.id)
-                    && matches!(
-                        procedural.definition(),
-                        cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Revolution(_)
-                    )
-            })
-    }) else {
-        panic!(
-            "{version:?}: round-trip revolution surface missing; losses={:#?}",
-            round_trip.report().losses
-        );
-    };
-    let source_index = cadmpeg_ir::index::ModelIndex::build(original.ir());
-    let round_index = cadmpeg_ir::index::ModelIndex::build(round_trip.ir());
-    let source_range = surface_construction(original.ir(), &source_surface.id)
-        .and_then(|procedural| match procedural.definition() {
-            cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Revolution(
-                payload,
-            ) => payload
-                .parameter_interval()
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
-            _ => None,
-        })
-        .expect("source revolution interval");
-    let round_range = surface_construction(round_trip.ir(), &round_surface.id)
-        .and_then(|procedural| match procedural.definition() {
-            cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Revolution(
-                payload,
-            ) => payload
-                .parameter_interval()
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
-            _ => None,
-        })
-        .expect("round-trip revolution interval");
-    for (fraction, angle) in [(0.25, 0.0), (0.75, 0.7)] {
-        let source_parameter = source_range[0] + fraction * (source_range[1] - source_range[0]);
-        let round_parameter = round_range[0] + fraction * (round_range[1] - round_range[0]);
-        let source_point = cadmpeg_ir::eval::model_surface_point_by_id(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &source_index,
-            &source_surface.id,
-            source_parameter,
-            angle,
-        )
-        .expect("source revolution evaluates")
-        .get();
-        let round_point = cadmpeg_ir::eval::model_surface_point_by_id(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &round_index,
-            &round_surface.id,
-            round_parameter,
-            angle,
-        )
-        .expect("round-trip revolution evaluates")
-        .get();
-        assert!(
-            source_point.distance(round_point) < EPS_REVOLUTION_ROUND_TRIP,
-            "source={source_point:?} round_trip={round_point:?}"
-        );
-    }
+    assert_sweeps_agree(
+        &original,
+        &round_trip,
+        revolution,
+        &[(0.25, 0.0), (0.75, 0.7)],
+        EPS_REVOLUTION_ROUND_TRIP,
+        version,
+    );
     assert!(
         round_trip
             .report()

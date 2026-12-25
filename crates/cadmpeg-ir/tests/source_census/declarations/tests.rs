@@ -263,12 +263,10 @@ fn a_conversion_that_resolves_nowhere_leaves_its_wire_unpaired() {
             ),
         ],
     );
-    let offenders = fixture.offenders();
-    assert_eq!(offenders.len(), 1, "{offenders:#?}");
-    assert!(
-            offenders[0].contains("SketchWire.name cadmpeg_ir::design::SketchWire may be read for cadmpeg_ir::design::Sketch"),
-            "{offenders:#?}"
-        );
+    assert_one_offender(
+        &fixture,
+        "SketchWire.name cadmpeg_ir::design::SketchWire may be read for cadmpeg_ir::design::Sketch",
+    );
 }
 
 const SPACE: &str = r"
@@ -385,12 +383,9 @@ fn an_impl_outside_the_wire_crates_leaves_the_associated_type_unread() {
             ),
         ],
     );
-    let offenders = fixture.offenders();
-    assert_eq!(offenders.len(), 1, "{offenders:#?}");
-    assert!(
-        offenders[0]
-            .contains("an impl of Space at crates/codec/src/lib.rs:1 is outside the wire crates"),
-        "{offenders:#?}"
+    assert_one_offender(
+        &fixture,
+        "an impl of Space at crates/codec/src/lib.rs:1 is outside the wire crates",
     );
 }
 
@@ -406,14 +401,59 @@ fn a_macro_call_naming_the_trait_leaves_its_impls_unread() {
                 pub struct Extra;
                 implement!(Space, Extra);
             ";
-    let offenders = space("associated-macro", &source).offenders();
-    assert_eq!(offenders.len(), 1, "{offenders:#?}");
-    assert!(
-        offenders[0].contains("the call to implement! at crates/cadmpeg-ir/src/space.rs:"),
-        "{offenders:#?}"
+    assert_one_offender(
+        &space("associated-macro", &source),
+        "the call to implement! at crates/cadmpeg-ir/src/space.rs:",
     );
 }
 
+/// A macro that states a generic impl of a trait it names, for a call whose
+/// bound names `Space`.
+const WALK: &str = r"
+    pub trait Walk { fn walk(&self) {} }
+    macro_rules! walk {
+        ($name:ident where $param:ident: $bound:path) => {
+            impl<$param: $bound> $crate::space::Walk for $name<$param> { HELPER }
+        };
+    }
+    walk!(Entity where S: Space);
+";
+
+#[test]
+fn a_macro_call_naming_the_trait_as_a_bound_states_no_impl_of_it() {
+    let source = SPACE.replace("PLANAR", "u16")
+        + "macro_rules! body { ($param:ident) => { fn walk(&self) { println!() } }; }"
+        + &WALK.replace("HELPER", "body!($param);");
+    let offenders = space("macro-bound", &source).offenders();
+    assert!(offenders.is_empty(), "{offenders:#?}");
+}
+
+#[test]
+fn a_macro_call_whose_expansion_the_caller_can_choose_leaves_the_impls_unread() {
+    let plain = SPACE.replace("PLANAR", "u16");
+    let walk = |helper: &str| WALK.replace("HELPER", helper);
+    for source in [
+        // The helper macro implements the trait its caller names.
+        walk("implement!($bound, $param);")
+            + "macro_rules! implement { ($t:path, $n:ident) => { impl $t for $n {} }; }",
+        // No wire crate defines the helper macro.
+        walk("external::implement!($bound);"),
+        // The caller names the macro that expands.
+        walk("$param!($bound);"),
+        // A derive can implement the trait.
+        walk("") + "macro_rules! walk { ($d:path) => { #[derive($d)] struct Derived; }; }",
+        // The body repeats an impl that the call spells.
+        walk("")
+            + "macro_rules! repeat { ($($t:tt)*) => { $($t)* }; } repeat!(impl Space for u8 {});",
+    ] {
+        assert_one_offender(
+            &space("macro-caller-chooses", &(plain.clone() + &source)),
+            "Space",
+        );
+    }
+}
+
+#[track_caller]
 fn assert_one_offender(fixture: &Fixture, reason: &str) {
     let offenders = fixture.offenders();
     assert_eq!(offenders.len(), 1, "{reason}: {offenders:#?}");
@@ -1483,11 +1523,9 @@ fn a_path_does_not_resolve_through_a_parent_module() {
             ("crates/cadmpeg-ir/src/features/serialization.rs", ""),
         ],
     );
-    let offenders = parent_leak.offenders();
-    assert_eq!(offenders.len(), 1, "{offenders:#?}");
-    assert!(
-        offenders[0].contains("whose conversion names a X that resolves to no one declaration"),
-        "{offenders:#?}"
+    assert_one_offender(
+        &parent_leak,
+        "whose conversion names a X that resolves to no one declaration",
     );
 
     let unqualified_nested = Fixture::new(
@@ -1503,12 +1541,9 @@ fn a_path_does_not_resolve_through_a_parent_module() {
                  }",
         )],
     );
-    let offenders = unqualified_nested.offenders();
-    assert_eq!(offenders.len(), 1, "{offenders:#?}");
-    assert!(
-        offenders[0]
-            .contains("the type Alias can name an alias, and resolves to no one declaration"),
-        "{offenders:#?}"
+    assert_one_offender(
+        &unqualified_nested,
+        "the type Alias can name an alias, and resolves to no one declaration",
     );
 }
 

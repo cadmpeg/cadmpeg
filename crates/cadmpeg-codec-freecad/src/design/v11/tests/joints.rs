@@ -1,3 +1,4 @@
+use cadmpeg_test_support::decode::demanding;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
@@ -143,6 +144,39 @@ fn frame_picks(
         })
         .collect();
     picks
+}
+
+/// `FreeCAD` exchanges two enabled limits whose minimum is above the maximum
+/// before it solves, so the joint holds the range between them.
+#[test]
+fn enabled_limits_in_reverse_order_bound_the_range_between_them() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, JointKind};
+
+    let document = ASSEMBLY
+        .replace(r#"<Float value="-30"/>"#, r#"<Float value="90"/>"#)
+        .replace(r#"<Float value="45"/>"#, r#"<Float value="-90"/>"#);
+    let ir = decode(&archive(&document), DecodeDepth::Design);
+    let (_, hinge) = joint_feature(&ir, "Hinge");
+    let JointKind::Motion { limits, .. } = &hinge.kind else {
+        panic!("{:?}", hinge.kind);
+    };
+    let [AxisLimits::Rotation {
+        limits:
+            Some(Bounds {
+                min: Some(Dimension::Literal(min)),
+                max: Some(Dimension::Literal(max)),
+            }),
+        ..
+    }] = limits.as_slice()
+    else {
+        panic!("{limits:?}");
+    };
+    assert!((min.get().to_degrees() + 90.0).abs() < EPS_ANGLE_DEGREES);
+    assert!((max.get().to_degrees() - 90.0).abs() < EPS_ANGLE_DEGREES);
+    for used in ["AngleMin", "AngleMax"] {
+        assert_eq!(option(&hinge.source_settings, used), None, "{used}");
+    }
 }
 
 #[test]
@@ -1044,15 +1078,7 @@ fn a_direct_joint_reference_picks_the_primary_occurrence_of_a_listed_link() {
 
 #[test]
 fn geometry_depth_charges_omitted_joints() {
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(ASSEMBLY)),
-            &DecodeOptions {
-                demand: DecodeDepth::Geometry.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let decoded = demanding(&FcstdCodec, &archive(ASSEMBLY), DecodeDepth::Geometry).unwrap();
     assert!(decoded.ir().design.features.is_empty());
     assert!(decoded
         .report()

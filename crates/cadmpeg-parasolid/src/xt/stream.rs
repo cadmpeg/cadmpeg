@@ -188,7 +188,7 @@ pub enum DescriptionKind {
 }
 
 /// The node-sequence terminator: node type `1` and the encoded null index `1`.
-const NODE_SEQUENCE_TERMINATOR: [u8; 4] = [0, 1, 0, 1];
+pub(crate) const NODE_SEQUENCE_TERMINATOR: [u8; 4] = [0, 1, 0, 1];
 
 /// Whether `stream` is a neutral-binary transmit stream whose node sequence
 /// holds no node: the transmit header, zero user fields, and the terminator at
@@ -223,21 +223,37 @@ pub fn description_kind(description: &[u8]) -> DescriptionKind {
     }
 }
 
+/// The position, among the streams that follow a transmit stream in file order, of the mesh node
+/// sequence whose meshes the MESH records of that stream receive.
+///
+/// The mesh node sequence follows its transmit stream, so another transmit stream between the two
+/// receives the meshes in its place. A stream with no recognized body form does not part them.
+#[must_use]
+pub fn mesh_file_after(following: impl IntoIterator<Item = DescriptionKind>) -> Option<usize> {
+    for (position, kind) in following.into_iter().enumerate() {
+        match kind {
+            DescriptionKind::Mesh => return Some(position),
+            DescriptionKind::Partition | DescriptionKind::Deltas | DescriptionKind::Plain => {
+                return None
+            }
+            DescriptionKind::Unresolved => {}
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{description_kind, holds_no_node, read, DescriptionKind, TransmitForm};
+    use super::{
+        description_kind, holds_no_node, mesh_file_after, read, DescriptionKind, TransmitForm,
+    };
+    use crate::test_support::transmit::transmit_header_of;
 
     /// A transmit header with schema `SCH_999_13006` and zero user fields,
     /// followed by `body`.
     fn transmit_stream(body: &[u8]) -> Vec<u8> {
-        let description = b": TRANSMIT FILE created by test";
-        let schema = b"SCH_999_13006";
-        let mut stream = b"PS".to_vec();
-        stream.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-        stream.extend_from_slice(description);
-        stream.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-        stream.extend_from_slice(schema);
-        stream.extend_from_slice(&0u32.to_be_bytes());
+        let mut stream =
+            transmit_header_of(b": TRANSMIT FILE created by test", b"SCH_999_13006", None);
         stream.extend_from_slice(body);
         stream
     }
@@ -293,6 +309,17 @@ mod tests {
         ] {
             assert_eq!(description_kind(description), expected, "{description:?}");
         }
+    }
+
+    #[test]
+    fn a_mesh_node_sequence_belongs_to_the_transmit_stream_before_it() {
+        use DescriptionKind::{Deltas, Mesh, Partition, Plain, Unresolved};
+        assert_eq!(mesh_file_after([Mesh, Mesh]), Some(0));
+        assert_eq!(mesh_file_after([Unresolved, Mesh]), Some(1));
+        for other in [Partition, Deltas, Plain] {
+            assert_eq!(mesh_file_after([other, Mesh]), None, "{other:?}");
+        }
+        assert_eq!(mesh_file_after([Unresolved]), None);
     }
 
     #[test]

@@ -15,14 +15,17 @@ use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::body::{construction, Source};
+use super::body::Source;
 use super::joint::Places;
 use super::records::Records;
+use crate::design::features::{composed_name_loss, stored_name};
 use crate::ids::native_stream;
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
-use cadmpeg_ir::design::construction::{kinds, PostStep};
+use cadmpeg_ir::design::construction::{kinds, Construction, PostStep};
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
 
 /// Project creation groups and bind occurrence-transfer carriers.
@@ -265,6 +268,97 @@ pub(super) fn creations(
     moves
 }
 
+/// The name of a component in the browser. A linked design has the display name
+/// of its document, which is its label, over the name that its root component
+/// stores. A label that is the path of the document stands for no display name.
+fn component_name(definition: &ProductDefinition) -> Option<&str> {
+    let stored = definition.source_name.as_deref();
+    let document = match &definition.storage {
+        Storage::File { document, .. } | Storage::External(document) => document,
+        Storage::Embedded => return stored,
+    };
+    let path = document.path.as_ref().map(NonBlankString::as_str);
+    definition
+        .label
+        .as_deref()
+        .filter(|label| path != Some(*label))
+        .or(stored)
+}
+
+/// Give each item that inserts, pastes or cuts one occurrence the name that
+/// Fusion shows: the stored kind spelling and the name of the occurrence. Each
+/// name is composed and charged; an item whose occurrence has no known name
+/// keeps the kind spelling and the ordinal.
+pub(super) fn names(
+    features: &mut [Feature],
+    occurrences: &[Occurrence],
+    definitions: &[ProductDefinition],
+    records: &Records,
+    losses: &mut Vec<LossNote>,
+) {
+    let scopes = records
+        .design_parameter_scopes
+        .iter()
+        .filter(|scope| {
+            matches!(
+                scope.kind_name(),
+                "Component Insert" | "CopyPaste" | "CutPaste"
+            ) && stored_name(scope).is_none()
+        })
+        .map(|scope| (scope.id.as_str(), scope))
+        .collect::<HashMap<_, _>>();
+    if scopes.is_empty() {
+        return;
+    }
+    let occurrences = occurrences
+        .iter()
+        .map(|occurrence| (&occurrence.id, occurrence))
+        .collect::<HashMap<_, _>>();
+    let definitions = definitions
+        .iter()
+        .filter_map(|definition| Some((&definition.id, component_name(definition)?)))
+        .collect::<HashMap<_, _>>();
+    let ordinals = records
+        .design_component_occurrences
+        .iter()
+        .map(|carrier| (carrier.id.as_str(), carrier.occurrence_ordinal()))
+        .chain(records.xref_references.iter().filter_map(|reference| {
+            Some((
+                reference.id.as_str(),
+                crate::xref::instance_ordinal(reference)?,
+            ))
+        }))
+        .collect::<HashMap<_, _>>();
+    for feature in features {
+        let Some(scope) = feature
+            .native_ref
+            .as_ref()
+            .and_then(|id| scopes.get(id.as_str()))
+        else {
+            continue;
+        };
+        let shown = match &feature.definition.operation {
+            FeatureOperation::Place(place) => {
+                occurrences.get(&place.occurrence).and_then(|occurrence| {
+                    occurrence.name.clone().or_else(|| {
+                        let ordinal = ordinals.get(occurrence.native_ref.as_ref()?.as_str())?;
+                        let definition = definitions.get(&occurrence.prototype)?;
+                        Some(format!("{definition}:{ordinal}"))
+                    })
+                })
+            }
+            _ => None,
+        };
+        if let Some(shown) = shown {
+            feature.name = Some(format!("{} {shown}", scope.source_kind_name()));
+        }
+        losses.push(composed_name_loss(
+            scope,
+            feature.name.as_deref().unwrap_or_default(),
+        ));
+    }
+}
+
 /// The occurrences that the scope places. A source whose record joins no
 /// occurrence is an insert member of its own.
 pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
@@ -325,7 +419,7 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
             }
             let placement = intent.target_transform.and_then(|matrix| {
                 let transform = crate::design::components::neutral_affine(matrix)?;
-                let mut placement = construction::<kinds::Frame>(Vec::new(), None);
+                let mut placement = Construction::<kinds::Frame>::default();
                 placement.after.push(PostStep::Fixed(transform));
                 Some(placement)
             });

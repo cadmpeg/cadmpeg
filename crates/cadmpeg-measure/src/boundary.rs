@@ -14,7 +14,9 @@ pub(crate) mod piece;
 use crate::FastMap;
 use std::sync::Arc;
 
+use cadmpeg_ir::geometry::periods::{joint, pole_travel};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::loop_order::LoopOrderError;
 use cadmpeg_ir::topology::{Coedge, Face, Loop, LoopBoundary, Sense};
 
 use crate::canonical::curve::{CurveChart, CurveShape};
@@ -27,7 +29,7 @@ use crate::orientation::declared_normal;
 use crate::owners::Owners;
 use crate::reason::UnavailableReason;
 use crate::report::{DeclaredRole, ListedOrder, NormalReading, UvSource};
-use crate::traversal::{traverse, TraversalError};
+use crate::traversal::traverse;
 use pcurve::UseFrame;
 use piece::{CoedgeUse, Piece};
 
@@ -92,6 +94,12 @@ struct Join {
     allowance: f64,
 }
 
+/// The piece before a junction and the piece after it, and their points there.
+struct JunctionEnds<'a, 'ir> {
+    pieces: [&'a Piece<'ir>; 2],
+    points: [Point3; 2],
+}
+
 /// The pieces of one coedge.
 enum CoedgePieces<'ir> {
     /// Pieces in traversal order; `directed` is false when the direction of
@@ -109,7 +117,7 @@ enum CoedgePieces<'ir> {
 
 /// What the resolver needs to know about the face.
 pub(crate) struct FaceFrame<'a, 'ir> {
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     pub(crate) face: &'ir Face,
     pub(crate) chart: &'a Chart<'ir>,
@@ -223,15 +231,15 @@ impl<'ir> FaceFrame<'_, 'ir> {
             Ok(traversal) => traversal,
             Err(error) => {
                 let (reason, message) = match error {
-                    TraversalError::Failed => (
+                    LoopOrderError::Failed => (
                         UnavailableReason::BoundaryRingChainFailed,
                         "the ring's coedges form no closed traversal by vertex identity",
                     ),
-                    TraversalError::Ambiguous => (
+                    LoopOrderError::Ambiguous => (
                         UnavailableReason::BoundaryRingChainAmbiguous,
                         "the ring's coedges form several closed traversals",
                     ),
-                    TraversalError::Exhausted => (
+                    LoopOrderError::Exhausted => (
                         UnavailableReason::EvaluationWorkExhausted,
                         "the ring traversal search ran out of steps",
                     ),
@@ -327,7 +335,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
     }
 
     /// Whether another coedge of the same edge belongs to this face.
-    pub(crate) fn is_seam(owners: &Owners<'_>, face: &Face, coedge: &Coedge) -> bool {
+    pub(crate) fn is_seam(owners: &Owners<'_, '_>, face: &Face, coedge: &Coedge) -> bool {
         owners
             .edge_coedges(coedge.edge.as_str())
             .iter()
@@ -402,10 +410,14 @@ impl<'ir> FaceFrame<'_, 'ir> {
                 if let Some(previous) = pieces.last() {
                     let from = previous.end_uv(eval, self.chart)?;
                     let to = piece.start_uv(eval, self.chart)?;
-                    piece.shift = lift(periods, from, to);
+                    piece.shift = joint(from, to, periods).shift;
                     let to = piece.start_uv(eval, self.chart)?;
                     let end = previous.end_point(eval)?;
-                    if let Some(turn) = self.pole_turn(from, [end, start], to[0] - from[0]) {
+                    let ends = JunctionEnds {
+                        pieces: [previous, &piece],
+                        points: [end, start],
+                    };
+                    if let Some(turn) = self.pole_turn(eval, from, &ends, to[0] - from[0])? {
                         piece.shift[0] += turn;
                     }
                     let to = piece.start_uv(eval, self.chart)?;
@@ -472,7 +484,11 @@ impl<'ir> FaceFrame<'_, 'ir> {
                 let mut turns = ((end[direction] - start[direction]) / period).round();
                 if direction == 0 {
                     let jump = start[0] + turns * period - end[0];
-                    if let Some(turn) = self.pole_turn(end, [end_point, start_point], jump) {
+                    let ends = JunctionEnds {
+                        pieces: [last, first],
+                        points: [end_point, start_point],
+                    };
+                    if let Some(turn) = self.pole_turn(eval, end, &ends, jump)? {
                         turns += (turn / period).round();
                     }
                 }
@@ -528,33 +544,48 @@ impl<'ir> FaceFrame<'_, 'ir> {
     /// the pole keeps the region on its left: `−u` at the upper pole and
     /// `+u` at the lower pole for loops oriented with the region on their
     /// left, reversed for a face whose declared normal is reversed, by an
-    /// amount in `[0, 2π)`. `None` when the junction is not at a pole, or
-    /// when the amount lies within the angular allowance of 0 or a full
-    /// turn, where the nearest lift stands.
-    fn pole_turn(&self, from: [f64; 2], points: [Point3; 2], jump: f64) -> Option<f64> {
+    /// amount in `[0, 2π)`. The center of a horn torus is the upper pole for
+    /// a loop that reaches it in `+v` and leaves it in `−v`, and the lower
+    /// pole for the opposite directions; a loop that passes through it is not
+    /// at a pole. `None` when the junction is not at a pole, or when the
+    /// amount lies within the angular allowance of 0 or a full turn, where
+    /// the nearest lift stands.
+    fn pole_turn(
+        &self,
+        eval: &Eval<'_, '_>,
+        from: [f64; 2],
+        ends: &JunctionEnds<'_, 'ir>,
+        jump: f64,
+    ) -> Measure<Option<f64>> {
         let radius = match self.chart {
             Chart::Sphere(sphere) => sphere.radius,
             Chart::Torus(torus) => torus.minor,
-            _ => return None,
+            _ => return Ok(None),
         };
-        let [(low, _), (high, _)] = self.chart.poles()?;
-        if !points
+        if !ends
+            .points
             .iter()
             .all(|point| self.chart.singular_at(*point, self.alpha))
         {
-            return None;
+            return Ok(None);
         }
-        let period = std::f64::consts::TAU;
-        let keeping = match declared_normal(self.face, Some(self.chart)) {
-            NormalReading::Reversed => -1.0,
-            _ => 1.0,
-        };
-        let direction = if from[1] > low.midpoint(high) {
-            -keeping
+        let upper = if let Some([(low, _), (high, _)]) = self.chart.poles() {
+            from[1] > low.midpoint(high)
         } else {
-            keeping
+            let [previous, next] = ends.pieces;
+            let arrival = previous.end_rate(eval, self.chart, true)?;
+            let departure = next.end_rate(eval, self.chart, false)?;
+            if arrival * departure >= 0.0 {
+                return Ok(None);
+            }
+            arrival > 0.0
         };
-        let amount = (direction * jump).rem_euclid(period);
+        let period = std::f64::consts::TAU;
+        let reversed = matches!(
+            declared_normal(self.face, Some(self.chart)),
+            NormalReading::Reversed
+        );
+        let (direction, amount) = pole_travel(0.0, jump, upper, reversed);
         let allowance = self
             .owners
             .ir
@@ -563,10 +594,10 @@ impl<'ir> FaceFrame<'_, 'ir> {
             .get()
             .max(self.alpha / radius.abs());
         if amount <= allowance || period - amount <= allowance {
-            return None;
+            return Ok(None);
         }
         let turn = direction * amount - jump;
-        (turn != 0.0).then_some(turn)
+        Ok((turn != 0.0).then_some(turn))
     }
 
     /// The gap two consecutive pieces may leave: the sum of their edges'
@@ -875,12 +906,4 @@ fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2
         }
     }
     net_shift[0] = 0;
-}
-
-/// The period multiples that bring `to` nearest `from`.
-fn lift(periods: [Option<f64>; 2], from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
-    std::array::from_fn(|direction| match periods[direction] {
-        Some(period) => ((from[direction] - to[direction]) / period).round() * period,
-        None => 0.0,
-    })
 }

@@ -2,7 +2,6 @@
 //! Exact face-copy components; recipe atoms retain their ordinary signed encoding.
 
 use crate::om::core_reader::Reader;
-use crate::om::scalar::ShiftedBinary64;
 use std::num::NonZeroU8;
 
 pub(super) const CLASSES: [&str; 7] = [
@@ -17,14 +16,6 @@ pub(super) const CLASSES: [&str; 7] = [
 
 fn selector(r: &mut Reader<'_>) -> Option<u8> {
     NonZeroU8::new(r.byte()?).map(NonZeroU8::get)
-}
-fn recipe_atom(r: &mut Reader<'_>) -> Option<()> {
-    if r.bytes.get(r.at) == Some(&0) {
-        r.byte()?;
-    } else {
-        ShiftedBinary64::read(r.take(8)?)?;
-    }
-    Some(())
 }
 
 /// Return selectors only after the entire record grammar admits.
@@ -65,31 +56,22 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 7]> {
     r.fixed(b"\xff")?;
     let recipe = selector(&mut r)?;
     r.fixed(b"\0")?;
-    recipe_atom(&mut r)?;
-    recipe_atom(&mut r)?;
+    r.zero_or_binary64()?;
+    r.zero_or_binary64()?;
     r.fixed(&[1, count])?;
     for _ in 0..entries {
         r.feature()?;
     }
     r.fixed(b"\0\0\x0b\0\xf0\x01\x02\x01")?;
     r.feature()?;
-    r.fixed(b"\x01\0\0\0\0\0\0\x0d\x01\x02\x01\0\0\0")?;
-    r.feature()?;
-    r.fixed(b"\x01\x01\x01\x01\x02")?;
-    let triplet = r.take(3)?;
-    r.fixed(triplet)?;
-    r.fixed(b"\x01\0\0\xff\0\xff")?;
-    r.byte()?;
-    r.fixed(b"\xc0\x1f\xff\xff\x01\x02\x01")?;
+    r.fixed(b"\x01\0\0\0\0\0\0")?;
+    r.inherited_prefix([2, 1])?;
     r.feature()?;
     r.feature()?;
     r.fixed(b"\x01\x03\x02")?;
     r.take(9)?;
-    let ordinal = r.feature()?;
-    (r.feature()?.raw() == ordinal.raw()).then_some(())?;
-    r.feature()?;
-    r.fixed(b"\0")?;
-    (r.at == bytes.len()).then_some([owner, label, face, orient, options, recipe, endpoint])
+    r.record_end()?;
+    Some([owner, label, face, orient, options, recipe, endpoint])
 }
 
 #[cfg(test)]

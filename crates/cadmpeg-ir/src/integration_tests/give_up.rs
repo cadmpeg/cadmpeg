@@ -2,6 +2,7 @@
 //! A design written past a bound, or whose scope is given up, keeps no
 //! record whose scope or container is gone (§3.3, §3.4, §5.1, §5.2).
 
+use crate::test_support::negations;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -9,7 +10,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use crate::bounds::MAX_EXPRESSION_DEPTH;
 use crate::codec::write::{CadirEncoder, EncodeInput, Encoder};
 use crate::design::configuration::ParameterOverride;
-use crate::design::expr::{Expression, Neutral, Node, UnaryOp};
+use crate::design::expr::Expression;
 use crate::design::ids::ParameterId;
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::units::ValueKind;
@@ -30,17 +31,6 @@ fn errors(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
         .filter(|finding| finding.severity >= Severity::Error)
         .map(|finding| (finding.rule.as_str().to_owned(), finding.entity))
         .collect()
-}
-
-/// `depth - 1` negations of `true`: a tree `depth` levels deep.
-fn negations(depth: usize) -> Expression {
-    Expression::Neutral(Neutral((1..depth).fold(
-        Node::Boolean(true),
-        |operand, _| Node::Unary {
-            op: UnaryOp::Not,
-            operand: Box::new(operand),
-        },
-    )))
 }
 
 /// The design fixture, whose part also places `bolt`, a part whose scope
@@ -110,7 +100,7 @@ fn placing_a_bolt(expression: Expression) -> CadIr {
 /// of the scope keeps its scope and container.
 #[test]
 fn the_cadir_writer_keeps_a_scope_that_holds_an_expression_past_its_bound() {
-    let ir = placing_a_bolt(negations(MAX_EXPRESSION_DEPTH + 1));
+    let ir = placing_a_bolt(Expression::Neutral(negations(MAX_EXPRESSION_DEPTH + 1)));
     let part: ProductDefinitionId = id("definition", "part");
     let before = errors(&ir);
 
@@ -177,7 +167,7 @@ fn the_decode_wrapper_keeps_a_scope_that_holds_an_expression_past_its_bound() {
     use crate::report::strictness::Strictness;
     use crate::source_fidelity::SourceFidelity;
 
-    let ir = placing_a_bolt(negations(MAX_EXPRESSION_DEPTH + 1));
+    let ir = placing_a_bolt(Expression::Neutral(negations(MAX_EXPRESSION_DEPTH + 1)));
     let part: ProductDefinitionId = id("definition", "part");
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())

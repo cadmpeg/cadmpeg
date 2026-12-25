@@ -3,14 +3,17 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 
-use crate::writer::patch::edits::encode_sketch_relation_state;
+use crate::test_support::tokens_fixture::{t_dbl, t_end, t_ident, t_pos, t_vec};
+use crate::writer::patch::edits::{encode_sketch_relation_state, NurbsCurveEdit};
 use crate::writer::patch::geometry::{patch_framed_geometry, GeometryEdits};
 use crate::writer::primitives::normalized_face_sense_to_native;
 use cadmpeg_asm::edit::AsmEditSet;
+use cadmpeg_asm::sab::Record;
 use cadmpeg_asm::test_support::sab;
 
 fn decode_surface(record: &cadmpeg_asm::sab::Record) -> Option<(SolvedSurfaceGeometry, bool)> {
@@ -19,6 +22,53 @@ fn decode_surface(record: &cadmpeg_asm::sab::Record) -> Option<(SolvedSurfaceGeo
 
 fn decode_curve(record: &cadmpeg_asm::sab::Record) -> Option<CurveGeometry> {
     cadmpeg_asm::brep::geometry::decode_curve(record)
+}
+
+/// Edits that change no geometry.
+pub(super) const NO_EDITS: GeometryEdits<'static> = GeometryEdits {
+    positions: &BTreeMap::new(),
+    lines: &BTreeMap::new(),
+    conics: &BTreeMap::new(),
+    degenerate_curves: &BTreeMap::new(),
+    planes: &BTreeMap::new(),
+    spheres: &BTreeMap::new(),
+    tori: &BTreeMap::new(),
+    cones: &BTreeMap::new(),
+    body_transforms: &BTreeMap::new(),
+    entity_colors: &BTreeMap::new(),
+    edge_ranges: &BTreeMap::new(),
+    face_senses: &BTreeMap::new(),
+    coedge_senses: &BTreeMap::new(),
+    procedural_surface_edits: &BTreeMap::new(),
+    nurbs_surfaces: &BTreeMap::new(),
+    nurbs_curves: &BTreeMap::new(),
+    pcurves: &BTreeMap::new(),
+    procedural_curve_edits: &BTreeMap::new(),
+    procedural_surface_fits: &BTreeMap::new(),
+    creation_timestamps: &BTreeMap::new(),
+    edge_continuities: &BTreeMap::new(),
+    vertex_ownerships: &BTreeMap::new(),
+    face_sidedness: &BTreeMap::new(),
+    tolerant_edges: &BTreeMap::new(),
+    tolerant_vertices: &BTreeMap::new(),
+};
+
+/// The records of a generated stream of eight-byte references.
+fn framed(bytes: &[u8]) -> Vec<Record> {
+    sab::frame(
+        bytes,
+        0,
+        bytes.len(),
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+    )
+    .expect("generated records")
+}
+
+/// The first record of `bytes` after `edits` patch the stream.
+fn patched_record(bytes: &mut [u8], edits: &GeometryEdits<'_>) -> Record {
+    let records = framed(bytes);
+    patch_framed_geometry(bytes, &records, edits).expect("generated geometry edit");
+    framed(bytes).remove(0)
 }
 
 #[test]
@@ -70,68 +120,23 @@ fn generated_face_sense_edit_preserves_native_normalization_relation() {
 #[test]
 fn generated_straight_record_patches_by_token_boundaries() {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"\x0d\x08straight");
-    bytes.push(0x13);
-    for value in [1.0f64, 2.0, 3.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.push(0x14);
-    for value in [1.0f64, 0.0, 0.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.push(0x11);
-    let records = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated straight record");
+    t_ident(&mut bytes, "straight");
+    t_pos(&mut bytes, [1.0, 2.0, 3.0]);
+    t_vec(&mut bytes, [1.0, 0.0, 0.0]);
+    t_end(&mut bytes);
     let lines = BTreeMap::from([(
         "f3d:brep:entity#0".to_string(),
         (Point3::new(40.0, 50.0, 60.0), Vector3::new(0.0, 1.0, 0.0)),
     )]);
-    patch_framed_geometry(
+    let record = patched_record(
         &mut bytes,
-        &records,
         &GeometryEdits {
-            positions: &BTreeMap::new(),
             lines: &lines,
-            conics: &BTreeMap::new(),
-            degenerate_curves: &BTreeMap::new(),
-            planes: &BTreeMap::new(),
-            spheres: &BTreeMap::new(),
-            tori: &BTreeMap::new(),
-            cones: &BTreeMap::new(),
-            body_transforms: &BTreeMap::new(),
-            entity_colors: &BTreeMap::new(),
-            edge_ranges: &BTreeMap::new(),
-            face_senses: &BTreeMap::new(),
-            coedge_senses: &BTreeMap::new(),
-            procedural_surface_edits: &BTreeMap::new(),
-            nurbs_surfaces: &BTreeMap::new(),
-            nurbs_curves: &BTreeMap::new(),
-            pcurves: &BTreeMap::new(),
-            procedural_curve_edits: &BTreeMap::new(),
-            procedural_surface_fits: &BTreeMap::new(),
-            creation_timestamps: &BTreeMap::new(),
-            edge_continuities: &BTreeMap::new(),
-            vertex_ownerships: &BTreeMap::new(),
-            face_sidedness: &BTreeMap::new(),
-            tolerant_edges: &BTreeMap::new(),
-            tolerant_vertices: &BTreeMap::new(),
+            ..NO_EDITS
         },
-    )
-    .expect("generated line edit");
-    let decoded = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("patched generated straight record");
+    );
     assert!(
-        matches!(decode_curve(&decoded[0]), Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)))
+        matches!(decode_curve(&record), Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)))
         if {
             let origin = line_curve.origin().get();
             let direction = *line_curve.direction().as_raw();
@@ -141,30 +146,63 @@ fn generated_straight_record_patches_by_token_boundaries() {
     );
 }
 
+/// The record of the curve holds two poles, and the edit has three.
+#[test]
+fn a_refused_spline_edit_names_the_edited_curve() {
+    use cadmpeg_asm::test_support::carrier::{put_double, put_int, put_name};
+    let width = cadmpeg_asm::kernel_header::RefWidth::Eight;
+    let mut bytes = Vec::new();
+    put_name(&mut bytes, "intcurve");
+    t_ident(&mut bytes, "nubs");
+    for (tag, value) in [(0x04, 1), (0x15, 0), (0x04, 2)] {
+        put_int(&mut bytes, width, tag, value);
+    }
+    for knot in [0.0, 1.0] {
+        put_double(&mut bytes, knot);
+        put_int(&mut bytes, width, 0x04, 1);
+    }
+    for coordinate in [0.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+        put_double(&mut bytes, coordinate);
+    }
+    t_end(&mut bytes);
+    let poles = [0.0, 1.0, 2.0].map(|x| Point3::new(x, 0.0, 0.0)).to_vec();
+    let curve = NurbsCurve::from_lanes(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], poles, None, false)
+        .expect("degree, knots and control points agree");
+    let nurbs_curves = BTreeMap::from([(
+        "f3d:brep:entity#0".to_string(),
+        NurbsCurveEdit {
+            curve,
+            periodic: None,
+        },
+    )]);
+    let records = framed(&bytes);
+    let error = patch_framed_geometry(
+        &mut bytes,
+        &records,
+        &GeometryEdits {
+            nurbs_curves: &nurbs_curves,
+            ..NO_EDITS
+        },
+    )
+    .expect_err("the record has no room for a third pole");
+    assert!(
+        error.to_string().contains(
+            "edited F3D carrier f3d:brep:entity#0: \
+             edit changes the control-point count of spline record 0"
+        ),
+        "{error}"
+    );
+}
+
 #[test]
 fn generated_signed_sphere_patches_exact_frame_and_radius() {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"\x0d\x06sphere");
-    bytes.push(0x13);
-    for value in [0.0f64, 0.0, 0.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.push(0x06);
-    bytes.extend_from_slice(&1.0f64.to_le_bytes());
-    for vector in [[1.0f64, 0.0, 0.0], [0.0, 0.0, 1.0]] {
-        bytes.push(0x14);
-        for value in vector {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    bytes.push(0x11);
-    let records = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated sphere record");
+    t_ident(&mut bytes, "sphere");
+    t_pos(&mut bytes, [0.0, 0.0, 0.0]);
+    t_dbl(&mut bytes, 1.0);
+    t_vec(&mut bytes, [1.0, 0.0, 0.0]);
+    t_vec(&mut bytes, [0.0, 0.0, 1.0]);
+    t_end(&mut bytes);
     let spheres = BTreeMap::from([(
         "f3d:brep:entity#0".to_string(),
         (
@@ -174,47 +212,15 @@ fn generated_signed_sphere_patches_exact_frame_and_radius() {
             -25.0,
         ),
     )]);
-    patch_framed_geometry(
+    let record = patched_record(
         &mut bytes,
-        &records,
         &GeometryEdits {
-            positions: &BTreeMap::new(),
-            lines: &BTreeMap::new(),
-            conics: &BTreeMap::new(),
-            degenerate_curves: &BTreeMap::new(),
-            planes: &BTreeMap::new(),
             spheres: &spheres,
-            tori: &BTreeMap::new(),
-            cones: &BTreeMap::new(),
-            body_transforms: &BTreeMap::new(),
-            entity_colors: &BTreeMap::new(),
-            edge_ranges: &BTreeMap::new(),
-            face_senses: &BTreeMap::new(),
-            coedge_senses: &BTreeMap::new(),
-            procedural_surface_edits: &BTreeMap::new(),
-            nurbs_surfaces: &BTreeMap::new(),
-            nurbs_curves: &BTreeMap::new(),
-            pcurves: &BTreeMap::new(),
-            procedural_curve_edits: &BTreeMap::new(),
-            procedural_surface_fits: &BTreeMap::new(),
-            creation_timestamps: &BTreeMap::new(),
-            edge_continuities: &BTreeMap::new(),
-            vertex_ownerships: &BTreeMap::new(),
-            face_sidedness: &BTreeMap::new(),
-            tolerant_edges: &BTreeMap::new(),
-            tolerant_vertices: &BTreeMap::new(),
+            ..NO_EDITS
         },
-    )
-    .expect("generated sphere edit");
-    let decoded = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("patched sphere record");
+    );
     assert!(
-        matches!(decode_surface(&decoded[0]), Some((SolvedSurfaceGeometry::Sphere(sphere_surface), false))
+        matches!(decode_surface(&record), Some((SolvedSurfaceGeometry::Sphere(sphere_surface), false))
                 if {
                     let center = sphere_surface.center();
         let axis = sphere_surface.frame().axis().as_raw();
@@ -231,28 +237,14 @@ fn generated_signed_sphere_patches_exact_frame_and_radius() {
 #[test]
 fn generated_plane_patch_keeps_its_reference_vector_length_and_sense() {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"\x0d\x05plane");
-    bytes.push(0x13);
-    for value in [0.0f64, 0.0, 0.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
+    t_ident(&mut bytes, "plane");
+    t_pos(&mut bytes, [0.0, 0.0, 0.0]);
     // The normal, then a reference vector of length 0.5.
-    for vector in [[0.0f64, 0.0, 1.0], [0.5, 0.0, 0.0]] {
-        bytes.push(0x14);
-        for value in vector {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
+    t_vec(&mut bytes, [0.0, 0.0, 1.0]);
+    t_vec(&mut bytes, [0.5, 0.0, 0.0]);
     // Reversed v-sense.
     bytes.push(0x0a);
-    bytes.push(0x11);
-    let records = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated plane record");
+    t_end(&mut bytes);
     let planes = BTreeMap::from([(
         "f3d:brep:entity#0".to_string(),
         (
@@ -261,58 +253,23 @@ fn generated_plane_patch_keeps_its_reference_vector_length_and_sense() {
             Vector3::new(0.0, 0.0, 1.0),
         ),
     )]);
-    patch_framed_geometry(
+    let record = patched_record(
         &mut bytes,
-        &records,
         &GeometryEdits {
-            positions: &BTreeMap::new(),
-            lines: &BTreeMap::new(),
-            conics: &BTreeMap::new(),
-            degenerate_curves: &BTreeMap::new(),
             planes: &planes,
-            spheres: &BTreeMap::new(),
-            tori: &BTreeMap::new(),
-            cones: &BTreeMap::new(),
-            body_transforms: &BTreeMap::new(),
-            entity_colors: &BTreeMap::new(),
-            edge_ranges: &BTreeMap::new(),
-            face_senses: &BTreeMap::new(),
-            coedge_senses: &BTreeMap::new(),
-            procedural_surface_edits: &BTreeMap::new(),
-            nurbs_surfaces: &BTreeMap::new(),
-            nurbs_curves: &BTreeMap::new(),
-            pcurves: &BTreeMap::new(),
-            procedural_curve_edits: &BTreeMap::new(),
-            procedural_surface_fits: &BTreeMap::new(),
-            creation_timestamps: &BTreeMap::new(),
-            edge_continuities: &BTreeMap::new(),
-            vertex_ownerships: &BTreeMap::new(),
-            face_sidedness: &BTreeMap::new(),
-            tolerant_edges: &BTreeMap::new(),
-            tolerant_vertices: &BTreeMap::new(),
+            ..NO_EDITS
         },
-    )
-    .expect("generated plane edit");
-    let decoded = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("patched plane record");
+    );
     // The new reference direction keeps the stored length, so the plane's
     // pcurve chart is unchanged.
     assert_eq!(
-        cadmpeg_asm::nurbs::support_chart::plane_record_chart(
-            decoded[0].head(),
-            &decoded[0].tokens
-        ),
+        cadmpeg_asm::nurbs::support_chart::plane_record_chart(record.head(), &record.tokens),
         Some(cadmpeg_asm::nurbs::support_chart::NativeChart::Plane {
             reverse_v: true,
             scale: 0.5,
         })
     );
-    assert!(decoded[0]
+    assert!(record
         .tokens
         .contains(&cadmpeg_asm::sab::Token::Vector3([0.0, 0.0, 0.5])));
 }
@@ -320,31 +277,13 @@ fn generated_plane_patch_keeps_its_reference_vector_length_and_sense() {
 #[test]
 fn generated_torus_preserves_signed_self_intersecting_radii() {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"\x0d\x05torus");
-    bytes.push(0x13);
-    for value in [0.0f64, 0.0, 0.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.push(0x14);
-    for value in [0.0f64, 0.0, 1.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    for value in [1.0f64, 0.25] {
-        bytes.push(0x06);
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.push(0x14);
-    for value in [1.0f64, 0.0, 0.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.push(0x11);
-    let records = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated torus record");
+    t_ident(&mut bytes, "torus");
+    t_pos(&mut bytes, [0.0, 0.0, 0.0]);
+    t_vec(&mut bytes, [0.0, 0.0, 1.0]);
+    t_dbl(&mut bytes, 1.0);
+    t_dbl(&mut bytes, 0.25);
+    t_vec(&mut bytes, [1.0, 0.0, 0.0]);
+    t_end(&mut bytes);
     let tori = BTreeMap::from([(
         "f3d:brep:entity#0".to_string(),
         (
@@ -355,47 +294,15 @@ fn generated_torus_preserves_signed_self_intersecting_radii() {
             -35.0,
         ),
     )]);
-    patch_framed_geometry(
+    let record = patched_record(
         &mut bytes,
-        &records,
         &GeometryEdits {
-            positions: &BTreeMap::new(),
-            lines: &BTreeMap::new(),
-            conics: &BTreeMap::new(),
-            degenerate_curves: &BTreeMap::new(),
-            planes: &BTreeMap::new(),
-            spheres: &BTreeMap::new(),
             tori: &tori,
-            cones: &BTreeMap::new(),
-            body_transforms: &BTreeMap::new(),
-            entity_colors: &BTreeMap::new(),
-            edge_ranges: &BTreeMap::new(),
-            face_senses: &BTreeMap::new(),
-            coedge_senses: &BTreeMap::new(),
-            procedural_surface_edits: &BTreeMap::new(),
-            nurbs_surfaces: &BTreeMap::new(),
-            nurbs_curves: &BTreeMap::new(),
-            pcurves: &BTreeMap::new(),
-            procedural_curve_edits: &BTreeMap::new(),
-            procedural_surface_fits: &BTreeMap::new(),
-            creation_timestamps: &BTreeMap::new(),
-            edge_continuities: &BTreeMap::new(),
-            vertex_ownerships: &BTreeMap::new(),
-            face_sidedness: &BTreeMap::new(),
-            tolerant_edges: &BTreeMap::new(),
-            tolerant_vertices: &BTreeMap::new(),
+            ..NO_EDITS
         },
-    )
-    .expect("generated torus edit");
-    let decoded = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("patched torus record");
+    );
     assert!(
-        matches!(decode_surface(&decoded[0]), Some((SolvedSurfaceGeometry::Torus(torus_surface), true))
+        matches!(decode_surface(&record), Some((SolvedSurfaceGeometry::Torus(torus_surface), true))
                 if {
                     let center = torus_surface.center();
         let axis = torus_surface.frame().axis().as_raw();
@@ -414,29 +321,15 @@ fn generated_torus_preserves_signed_self_intersecting_radii() {
 #[test]
 fn generated_cylinder_preserves_native_angle_branch() {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"\x0d\x04cone");
-    bytes.push(0x13);
-    for value in [0.0f64, 0.0, 0.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    for vector in [[0.0f64, 0.0, 1.0], [1.0, 0.0, 0.0]] {
-        bytes.push(0x14);
-        for value in vector {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    for value in [1.0f64, 0.0, -1.0, 1.0] {
-        bytes.push(0x06);
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.push(0x11);
-    let records = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated cylinder record");
+    t_ident(&mut bytes, "cone");
+    t_pos(&mut bytes, [0.0, 0.0, 0.0]);
+    t_vec(&mut bytes, [0.0, 0.0, 1.0]);
+    t_vec(&mut bytes, [1.0, 0.0, 0.0]);
+    t_dbl(&mut bytes, 1.0);
+    t_dbl(&mut bytes, 0.0);
+    t_dbl(&mut bytes, -1.0);
+    t_dbl(&mut bytes, 1.0);
+    t_end(&mut bytes);
     let cones = BTreeMap::from([(
         "f3d:brep:entity#0".to_string(),
         (
@@ -448,49 +341,17 @@ fn generated_cylinder_preserves_native_angle_branch() {
             0.0,
         ),
     )]);
-    patch_framed_geometry(
+    let record = patched_record(
         &mut bytes,
-        &records,
         &GeometryEdits {
-            positions: &BTreeMap::new(),
-            lines: &BTreeMap::new(),
-            conics: &BTreeMap::new(),
-            degenerate_curves: &BTreeMap::new(),
-            planes: &BTreeMap::new(),
-            spheres: &BTreeMap::new(),
-            tori: &BTreeMap::new(),
             cones: &cones,
-            body_transforms: &BTreeMap::new(),
-            entity_colors: &BTreeMap::new(),
-            edge_ranges: &BTreeMap::new(),
-            face_senses: &BTreeMap::new(),
-            coedge_senses: &BTreeMap::new(),
-            procedural_surface_edits: &BTreeMap::new(),
-            nurbs_surfaces: &BTreeMap::new(),
-            nurbs_curves: &BTreeMap::new(),
-            pcurves: &BTreeMap::new(),
-            procedural_curve_edits: &BTreeMap::new(),
-            procedural_surface_fits: &BTreeMap::new(),
-            creation_timestamps: &BTreeMap::new(),
-            edge_continuities: &BTreeMap::new(),
-            vertex_ownerships: &BTreeMap::new(),
-            face_sidedness: &BTreeMap::new(),
-            tolerant_edges: &BTreeMap::new(),
-            tolerant_vertices: &BTreeMap::new(),
+            ..NO_EDITS
         },
-    )
-    .expect("generated cylinder edit");
-    let decoded = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("patched cylinder record");
+    );
     // The patch preserves the record's native negative-cosine angle
     // branch, so decode reports the inward-normal flag.
     assert!(
-        matches!(decode_surface(&decoded[0]), Some((SolvedSurfaceGeometry::Cylinder(cylinder_surface), true))
+        matches!(decode_surface(&record), Some((SolvedSurfaceGeometry::Cylinder(cylinder_surface), true))
                 if {
                     let origin = cylinder_surface.origin();
         let axis = cylinder_surface.frame().axis().as_raw();
@@ -507,27 +368,12 @@ fn generated_cylinder_preserves_native_angle_branch() {
 #[test]
 fn generated_ellipse_preserves_negative_ratio_phase() {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"\x0d\x07ellipse");
-    bytes.push(0x13);
-    for value in [0.0f64, 0.0, 0.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    for vector in [[0.0f64, 0.0, 1.0], [1.0, 0.0, 0.0]] {
-        bytes.push(0x14);
-        for value in vector {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    bytes.push(0x06);
-    bytes.extend_from_slice(&(-0.5f64).to_le_bytes());
-    bytes.push(0x11);
-    let records = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated ellipse record");
+    t_ident(&mut bytes, "ellipse");
+    t_pos(&mut bytes, [0.0, 0.0, 0.0]);
+    t_vec(&mut bytes, [0.0, 0.0, 1.0]);
+    t_vec(&mut bytes, [1.0, 0.0, 0.0]);
+    t_dbl(&mut bytes, -0.5);
+    t_end(&mut bytes);
     let conics = BTreeMap::from([(
         "f3d:brep:entity#0".to_string(),
         (
@@ -538,41 +384,16 @@ fn generated_ellipse_preserves_negative_ratio_phase() {
             10.0,
         ),
     )]);
-    patch_framed_geometry(
+    let record = patched_record(
         &mut bytes,
-        &records,
         &GeometryEdits {
-            positions: &BTreeMap::new(),
-            lines: &BTreeMap::new(),
             conics: &conics,
-            degenerate_curves: &BTreeMap::new(),
-            planes: &BTreeMap::new(),
-            spheres: &BTreeMap::new(),
-            tori: &BTreeMap::new(),
-            cones: &BTreeMap::new(),
-            body_transforms: &BTreeMap::new(),
-            entity_colors: &BTreeMap::new(),
-            edge_ranges: &BTreeMap::new(),
-            face_senses: &BTreeMap::new(),
-            coedge_senses: &BTreeMap::new(),
-            procedural_surface_edits: &BTreeMap::new(),
-            nurbs_surfaces: &BTreeMap::new(),
-            nurbs_curves: &BTreeMap::new(),
-            pcurves: &BTreeMap::new(),
-            procedural_curve_edits: &BTreeMap::new(),
-            procedural_surface_fits: &BTreeMap::new(),
-            creation_timestamps: &BTreeMap::new(),
-            edge_continuities: &BTreeMap::new(),
-            vertex_ownerships: &BTreeMap::new(),
-            face_sidedness: &BTreeMap::new(),
-            tolerant_edges: &BTreeMap::new(),
-            tolerant_vertices: &BTreeMap::new(),
+            ..NO_EDITS
         },
-    )
-    .expect("generated ellipse edit");
+    );
     let ratio_offset = cadmpeg_asm::test_support::sab::payload_token_offsets(
         &bytes,
-        &records[0],
+        &record,
         cadmpeg_asm::kernel_header::RefWidth::Eight,
         0x06,
     )
@@ -585,15 +406,8 @@ fn generated_ellipse_preserves_negative_ratio_phase() {
         ),
         -0.25
     );
-    let decoded = sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("patched ellipse record");
     assert!(
-        matches!(decode_curve(&decoded[0]), Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)))
+        matches!(decode_curve(&record), Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)))
                 if {
                     let center = ellipse_curve.center().get();
         let axis = ellipse_curve.frame().axis().as_raw();

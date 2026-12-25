@@ -38,6 +38,7 @@
 //!   classes declared after it move to it on the same evidence.
 //! - The root class has one object, so a tag naming it never opens one.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -47,7 +48,10 @@ use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
+use crate::carchive::declaration::{declarations, Declaration};
+use crate::carchive::word::{word_at, Word, CLASS_TAG_BIT};
 use crate::container::ContainerScan;
+use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 
 /// Configuration object streams read with a `ResolvedFeatures` stream.
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
@@ -59,16 +63,12 @@ const RECONCILED_CONFIGURATION_COUNT: CoverageKey =
 const CLASS_DECLARATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_declaration_count");
 
-/// Length of a class declaration's fixed header: `ff ff`, schema, name length.
-const DECLARATION_HEADER_LEN: usize = 6;
 /// The tag that opens a class declaration (§2.2).
 const NEW_CLASS_TAG: [u8; 2] = [0xff, 0xff];
 /// The u16 a compound-file part's `ResolvedFeatures` stream opens with.
 pub(crate) const COMPOUND_OPENING_LEN: usize = 2;
-/// Shortest class name a declaration carries.
-const SHORTEST_CLASS_NAME: u8 = 3;
-/// Longest class name a declaration carries.
-const LONGEST_CLASS_NAME: u8 = 0x3f;
+/// The first schema that no class of an object stream declares.
+const SCHEMA_LIMIT: u16 = 0x0200;
 /// Body bytes that identify a class's objects.
 const OPENING_LEN: usize = 6;
 /// Highest index read for the name class from name tags (`k 80 ff fe ff`).
@@ -84,8 +84,6 @@ pub(crate) const DECLARATION_INDICES: i64 = 2;
 /// Highest first map index read from the name class's declaration; a higher
 /// reading is not a name tag.
 const HIGHEST_DECLARED_FIRST_INDEX: i64 = 0x7e;
-/// A word at or above this value, without bit 15, is data inside a body.
-const DATA_WORD_FLOOR: u16 = 0x1000;
 /// Largest downward move of the counter at a declaration.
 const LARGEST_MOVE_DOWN: i64 = 50;
 /// Largest upward move of the counter at a declaration.
@@ -115,14 +113,10 @@ const AMBIGUOUS_OPENING_CLASSES: [&str; 4] = [
     "moFaceRef_c",
     "moSketchRegion_c",
 ];
-/// Bit 15 of a class tag word.
-const CLASS_TAG_BIT: u16 = 0x8000;
 /// Distinct 15-bit tag indices.
 const TAG_INDICES: usize = 1 << 15;
 /// Bytes of class-map tag index charged as one work unit.
 const CLASS_MAP_INDEX_BYTES_PER_CHARGE: usize = 1024;
-/// A Unicode `CString` marker.
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 
 /// The class map one configuration object stream reaches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,10 +244,11 @@ pub(crate) fn walk(
     features: &[u8],
     ctx: &DecodeContext<'_>,
 ) -> Result<ClassMap, CodecError> {
-    let walker = walked(payload, resolved_count.map(i64::from), features, ctx)?;
+    let stream = ObjectStream::new(payload, features, ctx);
+    let walker = walked(&stream, resolved_count.map(i64::from))?;
     Ok(ClassMap {
         end: walker.next,
-        declarations: walker.scan.declarations.len(),
+        declarations: walker.index.declarations.len(),
         consistent: walker.consistent()?,
     })
 }
@@ -316,8 +311,17 @@ pub(crate) fn scan_class_index(
     features: &[u8],
     ctx: &DecodeContext<'_>,
 ) -> Result<ClassIndexScan, CodecError> {
-    let walker = walked(payload, Some(i64::from(resolved_count)), features, ctx)?;
-    if !walker.reaches(i64::from(resolved_count))? {
+    scan_object_stream(&ObjectStream::new(payload, features, ctx), resolved_count)
+}
+
+/// [`scan_class_index`] of an indexed stream.
+pub(crate) fn scan_object_stream(
+    stream: &ObjectStream<'_, '_, '_>,
+    resolved_count: u32,
+) -> Result<ClassIndexScan, CodecError> {
+    let bound = i64::from(resolved_count);
+    let walker = walked(stream, Some(bound))?;
+    if !walker.reaches(bound)? {
         return Ok(ClassIndexScan::Ended {
             reached: walker.next,
             classes: walker.classes(),
@@ -329,42 +333,14 @@ pub(crate) fn scan_class_index(
     }))
 }
 
-/// The class map of a configuration object stream whose walk reaches
-/// `resolved_count` but places two classes closer than
-/// [`DECLARATION_INDICES`]. `None` when the walk ends at another count. The
-/// caller confirms the map by an exact walk of the `ResolvedFeatures` stream.
-pub(crate) fn count_matched_class_index_map(
-    payload: &[u8],
-    resolved_count: u32,
-    features: &[u8],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<std::collections::BTreeMap<u32, String>>, CodecError> {
-    let walker = walked(payload, Some(i64::from(resolved_count)), features, ctx)?;
-    if walker.next != i64::from(resolved_count) {
-        return Ok(None);
-    }
-    Ok(Some(walker.classes()))
-}
-
-/// Walks `payload` from its first map index. When the name tags do not give
+/// Walks `stream` from its first map index. When the name tags do not give
 /// that index, the walk starts from the name class's declaration, and from
 /// [`FALLBACK_FIRST_INDEX`] when that walk does not reach `bound`.
 fn walked<'p, 'a, 'c>(
-    payload: &'p [u8],
+    stream: &'c ObjectStream<'p, 'a, '_>,
     bound: Option<i64>,
-    features: &'p [u8],
-    ctx: &'c DecodeContext<'a>,
 ) -> Result<Walker<'p, 'a, 'c>, CodecError> {
-    let scan = std::rc::Rc::new(SharedArchiveScan::build(payload, features)?);
-    let walker = walked_reading(
-        payload,
-        bound,
-        features,
-        ctx,
-        &scan,
-        NestedTagReading::Unchecked,
-        false,
-    )?;
+    let walker = walked_reading(stream, bound, NestedTagReading::Unchecked, false)?;
     if let Some(count) = bound {
         if !walker.reaches(count)? {
             let mut ordered = Vec::new();
@@ -372,7 +348,7 @@ fn walked<'p, 'a, 'c>(
                 ordered.push(NestedTagReading::Unchecked);
             }
             for reading in [NestedTagReading::Anchored, NestedTagReading::Held] {
-                let other = walked_reading(payload, bound, features, ctx, &scan, reading, false)?;
+                let other = walked_reading(stream, bound, reading, false)?;
                 if other.reaches(count)? {
                     return Ok(other);
                 }
@@ -381,7 +357,7 @@ fn walked<'p, 'a, 'c>(
                 }
             }
             for reading in ordered {
-                let other = walked_reading(payload, bound, features, ctx, &scan, reading, true)?;
+                let other = walked_reading(stream, bound, reading, true)?;
                 if other.reaches(count)? {
                     return Ok(other);
                 }
@@ -392,42 +368,25 @@ fn walked<'p, 'a, 'c>(
 }
 
 fn walked_reading<'p, 'a, 'c>(
-    payload: &'p [u8],
+    stream: &'c ObjectStream<'p, 'a, '_>,
     bound: Option<i64>,
-    features: &'p [u8],
-    ctx: &'c DecodeContext<'a>,
-    scan: &std::rc::Rc<SharedArchiveScan<'p>>,
     nested_tags: NestedTagReading,
     fit_order: bool,
 ) -> Result<Walker<'p, 'a, 'c>, CodecError> {
-    let (first, alternate) = match name_tag_first_index(payload) {
+    let (first, alternate) = match name_tag_first_index(stream.payload) {
         Some(first) => (first, None),
-        None => match declared_first_index(payload) {
+        None => match declared_first_index(stream.payload) {
             Some(first) => (first, Some(FALLBACK_FIRST_INDEX)),
             None => (FALLBACK_FIRST_INDEX, None),
         },
     };
-    let mut walker = Walker::new(
-        payload,
-        features,
-        bound,
-        first,
-        ctx,
-        std::rc::Rc::clone(scan),
-    )?;
+    let mut walker = Walker::new(stream, bound, first)?;
     walker.nested_tags = nested_tags;
     walker.fit_order = fit_order;
     walker.run()?;
     if let (Some(alternate), Some(bound)) = (alternate, bound) {
         if !walker.reaches(bound)? {
-            let mut other = Walker::new(
-                payload,
-                features,
-                Some(bound),
-                alternate,
-                ctx,
-                std::rc::Rc::clone(scan),
-            )?;
+            let mut other = Walker::new(stream, Some(bound), alternate)?;
             other.nested_tags = nested_tags;
             other.fit_order = fit_order;
             other.run()?;
@@ -442,22 +401,12 @@ fn walked_reading<'p, 'a, 'c>(
 /// The class-index map of a configuration object stream whose walk takes
 /// `seed`'s exact state at `seed.at` and then reconciles with `resolved_count`.
 pub(crate) fn seeded_class_index_map(
-    payload: &[u8],
+    stream: &ObjectStream<'_, '_, '_>,
     resolved_count: u32,
-    features: &[u8],
-    ctx: &DecodeContext<'_>,
     seed: Seed,
 ) -> Result<Option<std::collections::BTreeMap<u32, String>>, CodecError> {
     let bound = i64::from(resolved_count);
-    let scan = std::rc::Rc::new(SharedArchiveScan::build(payload, features)?);
-    let mut walker = Walker::new(
-        payload,
-        features,
-        Some(bound),
-        FALLBACK_FIRST_INDEX,
-        ctx,
-        scan,
-    )?;
+    let mut walker = Walker::new(stream, Some(bound), FALLBACK_FIRST_INDEX)?;
     walker.seed = Some(seed);
     walker.run()?;
     if let Some(seed) = walker.seed.take() {
@@ -479,7 +428,8 @@ pub(crate) fn unbounded_class_index_map(
     features: &[u8],
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(ClassIndexMap, u32)>, CodecError> {
-    let walker = walked(payload, None, features, ctx)?;
+    let stream = ObjectStream::new(payload, features, ctx);
+    let walker = walked(&stream, None)?;
     let Ok(end) = u32::try_from(walker.next) else {
         return Ok(None);
     };
@@ -496,31 +446,6 @@ pub(crate) fn unbounded_class_index_map(
 /// The map count a `ResolvedFeatures` stream opens with (see [`resolved_count`]).
 pub(crate) fn resolved_features_count(resolved: &[u8]) -> Option<u32> {
     resolved_count(resolved)
-}
-
-/// One class declaration.
-#[derive(Debug, Clone, Copy)]
-struct Declaration<'a> {
-    offset: usize,
-    name: &'a str,
-    body: usize,
-}
-
-/// What the word at an offset looks like.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Word {
-    /// End of the payload.
-    End,
-    /// `ff ff`.
-    Declaration,
-    /// `ff fe ff`.
-    String,
-    /// Bit 15 set: a class tag.
-    Tag,
-    /// Below `0x1000`: a count, flag or small integer.
-    Small,
-    /// Anything else: data inside a body.
-    Data,
 }
 
 /// The walker's record of one class name.
@@ -543,7 +468,50 @@ enum NestedTagReading {
     Held,
 }
 
-struct SharedArchiveScan<'p> {
+/// A configuration object stream, its `ResolvedFeatures` stream, and the
+/// index that every class-map walk of the pair reads.
+pub(crate) struct ObjectStream<'p, 'a, 'c> {
+    payload: &'p [u8],
+    features: &'p [u8],
+    ctx: &'c DecodeContext<'a>,
+    index: OnceCell<StreamIndex<'p>>,
+}
+
+impl<'p, 'a, 'c> ObjectStream<'p, 'a, 'c> {
+    pub(crate) fn new(payload: &'p [u8], features: &'p [u8], ctx: &'c DecodeContext<'a>) -> Self {
+        Self {
+            payload,
+            features,
+            ctx,
+            index: OnceCell::new(),
+        }
+    }
+
+    /// The index of the pair, built and charged at its first use.
+    fn index(&self) -> Result<&StreamIndex<'p>, CodecError> {
+        if let Some(index) = self.index.get() {
+            return Ok(index);
+        }
+        let index_bytes = TAG_INDICES
+            .checked_mul(std::mem::size_of::<Vec<usize>>())
+            .and_then(|bytes| bytes.checked_add(self.payload.len()))
+            .and_then(|bytes| bytes.checked_add(self.features.len()))
+            .ok_or_else(count_overflow)?;
+        let index_charges = index_bytes / CLASS_MAP_INDEX_BYTES_PER_CHARGE
+            + usize::from(index_bytes % CLASS_MAP_INDEX_BYTES_PER_CHARGE != 0);
+        self.ctx.charge_entities(
+            u64_from_index(index_charges),
+            "walk SLDPRT object-stream class map",
+        )?;
+        Ok(self
+            .index
+            .get_or_init(|| StreamIndex::new(self.payload, self.features)))
+    }
+}
+
+/// The positions in an object stream and its feature stream that a class-map
+/// walk looks up.
+struct StreamIndex<'p> {
     declarations: Vec<Declaration<'p>>,
     /// Occurrences of each class tag word, by 15-bit index, in stream order.
     tags: Vec<Vec<usize>>,
@@ -555,24 +523,22 @@ struct SharedArchiveScan<'p> {
     opening_counts: FastMap<&'p [u8], usize>,
     /// Unique body openings that a reference site reads, by class.
     site_openings: FastMap<&'p [u8], &'p str>,
-    /// Charge units for building the retained index, applied per walk attempt.
-    index_charges: usize,
 }
 
-impl<'p> SharedArchiveScan<'p> {
-    fn build(payload: &'p [u8], features: &'p [u8]) -> Result<Self, CodecError> {
-        let declarations = declarations(payload);
+impl<'p> StreamIndex<'p> {
+    fn new(payload: &'p [u8], features: &'p [u8]) -> Self {
+        let declarations = class_declarations(payload).collect::<Vec<_>>();
         let mut opening_counts = FastMap::<&[u8], usize>::default();
         for declaration in &declarations {
             *opening_counts
-                .entry(opening(payload, declaration.body))
+                .entry(opening(payload, declaration.body()))
                 .or_default() += 1;
         }
         let unique = |bytes: &[u8]| opening_counts.get(bytes) == Some(&1) && distinct_bytes(bytes);
         let mut site_openings = FastMap::default();
         let mut openings = FastMap::<&[u8], Vec<usize>>::default();
         for declaration in &declarations {
-            let bytes = opening(payload, declaration.body);
+            let bytes = opening(payload, declaration.body());
             if unique(bytes) {
                 openings.entry(bytes).or_default();
                 if !AMBIGUOUS_OPENING_CLASSES.contains(&declaration.name) {
@@ -610,13 +576,6 @@ impl<'p> SharedArchiveScan<'p> {
                 }
             }
         }
-        let index_bytes = TAG_INDICES
-            .checked_mul(std::mem::size_of::<Vec<usize>>())
-            .and_then(|bytes| bytes.checked_add(payload.len()))
-            .and_then(|bytes| bytes.checked_add(features.len()))
-            .ok_or_else(count_overflow)?;
-        let index_charges = index_bytes / CLASS_MAP_INDEX_BYTES_PER_CHARGE
-            + usize::from(index_bytes % CLASS_MAP_INDEX_BYTES_PER_CHARGE != 0);
         let mut tags = (0..TAG_INDICES)
             .map(|_| Vec::new())
             .collect::<Vec<Vec<usize>>>();
@@ -625,15 +584,14 @@ impl<'p> SharedArchiveScan<'p> {
                 tags[tag_key(pair[0], pair[1])].push(at);
             }
         }
-        Ok(Self {
+        Self {
             declarations,
             tags,
             openings,
             feature_openings,
             opening_counts,
             site_openings,
-            index_charges,
-        })
+        }
     }
 }
 
@@ -646,7 +604,7 @@ struct Walker<'p, 'a, 'c> {
     features: &'p [u8],
     /// Charges the class-map work and its retained index.
     ctx: &'c DecodeContext<'a>,
-    scan: std::rc::Rc<SharedArchiveScan<'p>>,
+    index: &'c StreamIndex<'p>,
     bound: Option<i64>,
     next: i64,
     /// Map index to class name.
@@ -676,25 +634,18 @@ pub(crate) struct Seed {
 
 impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
     fn new(
-        payload: &'p [u8],
-        features: &'p [u8],
+        stream: &'c ObjectStream<'p, 'a, '_>,
         bound: Option<i64>,
         first: i64,
-        ctx: &'c DecodeContext<'a>,
-        scan: std::rc::Rc<SharedArchiveScan<'p>>,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(
-            u64_from_index(scan.index_charges),
-            "walk SLDPRT object-stream class map",
-        )?;
         Ok(Self {
             nested_tags: NestedTagReading::Unchecked,
             fit_order: false,
             assumptions: Vec::new(),
-            payload,
-            features,
-            ctx,
-            scan,
+            payload: stream.payload,
+            features: stream.features,
+            ctx: stream.ctx,
+            index: stream.index()?,
             bound,
             next: first,
             known: FastMap::default(),
@@ -724,7 +675,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             }
             // A declaration a tag stepped over is data inside that tag's body.
             while self
-                .scan
+                .index
                 .declarations
                 .get(declaration)
                 .is_some_and(|found| found.offset < at)
@@ -732,7 +683,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                 declaration += 1;
             }
             if let Some(found) = self
-                .scan
+                .index
                 .declarations
                 .get(declaration)
                 .copied()
@@ -740,14 +691,14 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             {
                 declaration += 1;
                 self.declare(found)?;
-                at = found.body;
+                at = found.body();
                 continue;
             }
             let Some(word) = View::u16_le_at(payload, at) else {
                 break;
             };
-            if word & 0x8000 != 0 && word != u16::MAX {
-                let index = i64::from(word & 0x7fff);
+            if word & CLASS_TAG_BIT != 0 && word != u16::MAX {
+                let index = i64::from(word & !CLASS_TAG_BIT);
                 let held = self
                     .known
                     .get(&index)
@@ -792,11 +743,11 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
     /// Records a declaration, moving the counter when the declaration's
     /// recurrences name another index.
     fn declare(&mut self, found: Declaration<'p>) -> Result<(), CodecError> {
-        let bytes = opening(self.payload, found.body);
+        let bytes = opening(self.payload, found.body());
         let mut index = self.next;
         let mut confirmed = false;
-        if self.scan.opening_counts.get(bytes) == Some(&1) && distinct_bytes(bytes) {
-            let readings = self.readings(found.body, index)?;
+        if self.index.opening_counts.get(bytes) == Some(&1) && distinct_bytes(bytes) {
+            let readings = self.readings(found.body(), index)?;
             if readings.get(&0).is_some_and(|count| *count > 0) {
                 confirmed = true;
             } else if let Some(shift) = dominant_shift(&readings) {
@@ -811,10 +762,10 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         }
         self.known.insert(index, found.name);
         self.order.push(found.name);
-        let opening_word = word_at(self.payload, found.body);
+        let opening_word = word_at(self.payload, found.body());
         let class = self.classes.entry(found.name).or_insert_with(|| Class {
             index,
-            body: found.body,
+            body: found.body(),
             opening: opening_word,
             anchors: 0,
             anchored: false,
@@ -832,7 +783,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             .get(found.name)
             .is_some_and(|class| !class.anchored)
         {
-            let anchors = self.anchors(found.body);
+            let anchors = self.anchors(found.body());
             if let Some(class) = self.classes.get_mut(found.name) {
                 class.anchors = anchors;
                 class.anchored = true;
@@ -885,7 +836,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let payload = self.payload;
         let Some(&name) = payload
             .get(at + 2..at + 2 + OPENING_LEN)
-            .and_then(|bytes| self.scan.site_openings.get(bytes))
+            .and_then(|bytes| self.index.site_openings.get(bytes))
         else {
             return Ok(false);
         };
@@ -938,7 +889,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             .map_or(body, |released| released.max(body));
         let passed = usize::try_from(index)
             .ok()
-            .and_then(|key| self.scan.tags.get(key))
+            .and_then(|key| self.index.tags.get(key))
             .map(|sites| {
                 let first = sites.partition_point(|&site| site <= start);
                 let end = sites.partition_point(|&site| site < at);
@@ -962,13 +913,13 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
     /// Whether `at` lies in a class declaration's header or name.
     fn in_declaration(&self, at: usize) -> bool {
         let after = self
-            .scan
+            .index
             .declarations
             .partition_point(|found| found.offset <= at);
         after
             .checked_sub(1)
-            .and_then(|last| self.scan.declarations.get(last))
-            .is_some_and(|found| at < found.body)
+            .and_then(|last| self.index.declarations.get(last))
+            .is_some_and(|found| at < found.body())
     }
 
     /// The classes of the map, by index.
@@ -1062,7 +1013,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                 return Ok(());
             }
             let bytes = opening(self.payload, body);
-            if self.scan.opening_counts.get(bytes) == Some(&1)
+            if self.index.opening_counts.get(bytes) == Some(&1)
                 && distinct_bytes(bytes)
                 && self.recurrences(old, body, bytes)? > self.recurrences(target, body, bytes)?
             {
@@ -1105,7 +1056,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let payload = self.payload;
         let bytes = opening(payload, body);
         let mut readings = HashMap::<i64, usize>::new();
-        let Some(occurrences) = self.scan.openings.get(bytes) else {
+        let Some(occurrences) = self.index.openings.get(bytes) else {
             return Ok(readings);
         };
         let supported = self.feature_support(index, bytes)?;
@@ -1122,10 +1073,10 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             let Some(word) = View::u16_le_at(payload, tag_at) else {
                 continue;
             };
-            if word & 0x8000 == 0 || word == u16::MAX {
+            if word & CLASS_TAG_BIT == 0 || word == u16::MAX {
                 continue;
             }
-            let shift = sub(i64::from(word & 0x7fff), index)?;
+            let shift = sub(i64::from(word & !CLASS_TAG_BIT), index)?;
             let named = add(index, shift)?;
             if (-LARGEST_MOVE_DOWN..=LARGEST_MOVE_UP).contains(&shift)
                 && named >= 0
@@ -1142,7 +1093,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let in_features = self.feature_support(index, bytes)?;
         let Some(sites) = usize::try_from(index)
             .ok()
-            .and_then(|key| self.scan.tags.get(key))
+            .and_then(|key| self.index.tags.get(key))
         else {
             return Ok(in_features);
         };
@@ -1160,7 +1111,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
     /// Tags `0x8000 | index` in the feature stream that are followed by the unique
     /// opening `bytes`: objects of the class that holds `index`.
     fn feature_support(&self, index: i64, bytes: &[u8]) -> Result<usize, CodecError> {
-        let Some(sites) = self.scan.feature_openings.get(bytes) else {
+        let Some(sites) = self.index.feature_openings.get(bytes) else {
             return Ok(0);
         };
         let Some(tag) = u16::try_from(index)
@@ -1188,10 +1139,9 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let pattern = clipped(payload, at, 2 + OPENING_LEN);
         let key = tag_key(payload[at], payload[at + 1]);
         let mut count = 0;
-        let sites = &self.scan.tags[key];
+        let sites = &self.index.tags[key];
         let start = sites.partition_point(|&site| site < at);
-        // Preserve the scan budget charged for the skipped prefix.
-        let mut scanned = start;
+        let mut scanned = 0_usize;
         let mut free = at;
         for &site in &sites[start..] {
             scanned = scanned.checked_add(1).ok_or_else(count_overflow)?;
@@ -1223,7 +1173,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         }
         if payload[at..at + 3] == STRING_MARKER
             || self
-                .scan
+                .index
                 .declarations
                 .binary_search_by_key(&at, |declaration| declaration.offset)
                 .is_ok()
@@ -1231,9 +1181,9 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             return true;
         }
         View::u16_le_at(payload, at).is_some_and(|word| {
-            word & 0x8000 != 0
+            word & CLASS_TAG_BIT != 0
                 && word != u16::MAX
-                && self.known.contains_key(&i64::from(word & 0x7fff))
+                && self.known.contains_key(&i64::from(word & !CLASS_TAG_BIT))
         })
     }
 }
@@ -1260,32 +1210,22 @@ fn dominant_shift(readings: &HashMap<i64, usize>) -> Option<i64> {
 /// the first name tag after the declaration's own name, less two for each
 /// declaration before it.
 fn declared_first_index(payload: &[u8]) -> Option<i64> {
-    let declarations = declarations(payload);
+    let declarations = class_declarations(payload).collect::<Vec<_>>();
     let position = declarations
         .iter()
         .position(|declaration| declaration.name == NAME_CLASS)?;
-    let mut at = declarations.get(position)?.body;
-    if payload.get(at..at.checked_add(STRING_MARKER.len())?)? != STRING_MARKER {
-        return None;
-    }
-    at = at.checked_add(STRING_MARKER.len())?;
-    let mut units = usize::from(*payload.get(at)?);
-    at = at.checked_add(1)?;
-    if units == usize::from(u8::MAX) {
-        units = usize::from(View::u16_le_at(payload, at)?);
-        at = at.checked_add(2)?;
-    }
-    at = at.checked_add(units.checked_mul(2)?)?;
+    let name = declarations.get(position)?.body();
+    let mut at = text_range(payload, name)?.end;
     let before = i64::try_from(position)
         .ok()?
         .checked_mul(DECLARATION_INDICES)?;
     while at.checked_add(2 + STRING_MARKER.len())? <= payload.len() {
         let word = View::u16_le_at(payload, at)?;
-        if word & 0x8000 != 0
+        if word & CLASS_TAG_BIT != 0
             && word != u16::MAX
             && payload.get(at + 2..at + 2 + STRING_MARKER.len()) == Some(&STRING_MARKER[..])
         {
-            let first = i64::from(word & 0x7fff).checked_sub(before)?;
+            let first = i64::from(word & !CLASS_TAG_BIT).checked_sub(before)?;
             return (0..=HIGHEST_DECLARED_FIRST_INDEX)
                 .contains(&first)
                 .then_some(first);
@@ -1336,63 +1276,10 @@ pub(crate) fn first_map_index(payload: &[u8]) -> u32 {
         .unwrap_or_default()
 }
 
-/// Every class declaration, in stream order.
-fn declarations(payload: &[u8]) -> Vec<Declaration<'_>> {
-    let mut found = Vec::new();
-    let mut at = 0;
-    while at + DECLARATION_HEADER_LEN <= payload.len() {
-        let header = &payload[at..at + DECLARATION_HEADER_LEN];
-        let length = header[4];
-        if header[..2] != [0xff, 0xff]
-            || header[3] > 1
-            || !(1..=LONGEST_CLASS_NAME).contains(&length)
-            || header[5] != 0
-        {
-            at += 1;
-            continue;
-        }
-        let start = at + DECLARATION_HEADER_LEN;
-        let body = start + usize::from(length);
-        let name = clipped(payload, start, usize::from(length));
-        if let Some(name) = class_name(name) {
-            found.push(Declaration {
-                offset: at,
-                name,
-                body,
-            });
-        }
-        at = start;
-    }
-    found
-}
-
-/// A run-time class name: a letter or underscore, then letters, digits or
-/// underscores.
-fn class_name(bytes: &[u8]) -> Option<&str> {
-    let (&first, rest) = bytes.split_first()?;
-    let valid = bytes.len() >= usize::from(SHORTEST_CLASS_NAME)
-        && (first.is_ascii_alphabetic() || first == b'_')
-        && rest
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
-    valid.then(|| std::str::from_utf8(bytes).ok()).flatten()
-}
-
-fn word_at(payload: &[u8], at: usize) -> Word {
-    let Some(word) = View::u16_le_at(payload, at) else {
-        return Word::End;
-    };
-    if word == u16::MAX {
-        Word::Declaration
-    } else if payload.get(at..at + 3) == Some(&STRING_MARKER[..]) {
-        Word::String
-    } else if word & 0x8000 != 0 {
-        Word::Tag
-    } else if word < DATA_WORD_FLOOR {
-        Word::Small
-    } else {
-        Word::Data
-    }
+/// The class declarations of an object stream, in stream order.
+fn class_declarations(payload: &[u8]) -> impl Iterator<Item = Declaration<'_>> {
+    declarations(payload)
+        .filter(|declaration| declaration.schema < SCHEMA_LIMIT && declaration.is_distinct())
 }
 
 /// The body opening at `body`, shorter at the end of the payload.
@@ -1401,7 +1288,7 @@ fn opening(payload: &[u8], body: usize) -> &[u8] {
 }
 
 /// Up to `len` bytes from `at`.
-fn clipped(payload: &[u8], at: usize, len: usize) -> &[u8] {
+pub(crate) fn clipped(payload: &[u8], at: usize, len: usize) -> &[u8] {
     let start = at.min(payload.len());
     let end = at
         .checked_add(len)

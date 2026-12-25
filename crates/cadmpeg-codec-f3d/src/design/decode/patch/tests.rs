@@ -230,9 +230,7 @@ fn selection_scope(frame_length: u64) -> DesignParameterScope {
             draft.byte_offset = 17;
             draft.reference_count_offset = 26;
             draft.frame_length = frame_length;
-            draft.paired_byte_offset = 17 + frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     scope

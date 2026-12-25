@@ -25,6 +25,7 @@ use crate::design::ops::sheet_metal::{
 };
 use crate::design::refs::EntityRef;
 use crate::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
+use crate::disjoint_set;
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::ids::VertexId;
 use crate::math::Point3;
@@ -211,17 +212,15 @@ fn surface_shape<'a>(
     face: &str,
 ) -> Option<(&'a SolvedSurfaceGeometry, bool)> {
     let face = topology.faces.get(face)?;
-    let mut geometry = topology
+    let geometry = topology
         .surfaces
         .get(face.surface.as_str())?
         .geometry
         .solved()?;
-    let mut rigid = true;
-    while let SolvedSurfaceGeometry::Transformed(inner) = geometry {
-        rigid &= inner.transform().is_proper_rigid();
-        geometry = inner.basis();
-    }
-    Some((geometry, rigid))
+    let rigid = geometry
+        .placements()
+        .all(crate::transform::Transform::is_proper_rigid);
+    Some((geometry.unplaced(), rigid))
 }
 
 /// Whether a face is planar. `None` where its surface is not analytic.
@@ -260,13 +259,6 @@ fn cylindrical(topology: &StateTopology<'_>, face: &str) -> Option<bool> {
 fn position(topology: &StateTopology<'_>, vertex: &str) -> Option<Point3> {
     let point = topology.vertices.get(vertex)?.point.as_str();
     Some(topology.points.get(point)?.position().get())
-}
-
-pub(super) fn literal<T: Copy>(dimension: &Dimension<T>) -> Option<T> {
-    match dimension {
-        Dimension::Literal(value) => Some(*value),
-        Dimension::Parameter(_) | Dimension::Negated(_) => None,
-    }
 }
 
 /// The checks of one feature definition.
@@ -412,8 +404,8 @@ impl<'a> Probe<'_, 'a> {
                 if let Some(FlangeWidth::FromEnds { first, second }) = &flange.width {
                     self.setbacks_fit(
                         &flange.edges,
-                        first.as_ref().and_then(literal),
-                        second.as_ref().and_then(literal),
+                        first.as_ref().and_then(Dimension::literal),
+                        second.as_ref().and_then(Dimension::literal),
                     );
                 }
             }
@@ -423,8 +415,8 @@ impl<'a> Probe<'_, 'a> {
                 ..
             } => self.setbacks_fit(
                 edges,
-                first.as_ref().and_then(literal),
-                second.as_ref().and_then(literal),
+                first.as_ref().and_then(Dimension::literal),
+                second.as_ref().and_then(Dimension::literal),
             ),
             _ => {}
         }
@@ -931,13 +923,6 @@ fn shared_sheet<'a>(topology: &StateTopology<'a>, edge: &str) -> Shared<'a> {
 /// The number of pieces the faces of `sheet` form, joined across every edge
 /// they share but those in `cut`.
 fn pieces(topology: &StateTopology<'_>, sheet: &str, cut: &BTreeSet<&str>) -> usize {
-    fn root(parent: &mut [usize], mut at: usize) -> usize {
-        while parent[at] != at {
-            parent[at] = parent[parent[at]];
-            at = parent[at];
-        }
-        at
-    }
     let faces: Vec<&str> = topology
         .faces
         .keys()
@@ -959,12 +944,11 @@ fn pieces(topology: &StateTopology<'_>, sheet: &str, cut: &BTreeSet<&str>) -> us
             .filter_map(|face| slot.get(face).copied())
             .collect();
         for pair in slots.windows(2) {
-            let (first, second) = (root(&mut parent, pair[0]), root(&mut parent, pair[1]));
-            parent[first] = second;
+            disjoint_set::union(&mut parent, pair[1], pair[0]);
         }
     }
     (0..faces.len())
-        .filter(|&at| root(&mut parent, at) == at)
+        .filter(|&at| disjoint_set::root(&mut parent, at) == at)
         .count()
 }
 

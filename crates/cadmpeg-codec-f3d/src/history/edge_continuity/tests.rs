@@ -64,8 +64,8 @@ fn filleted_box_top() -> AsmHistoricalTopology {
     )
     .unwrap();
     AsmHistoricalTopology {
-        faces: vec![TOP, FILLET, PLUS_X],
-        edges: vec![TANGENT_EDGE, SHARP_EDGE, OPEN_EDGE],
+        faces: vec![TOP, FILLET, PLUS_X].into(),
+        edges: vec![TANGENT_EDGE, SHARP_EDGE, OPEN_EDGE].into(),
         face_loops: vec![
             AsmHistoricalRelation {
                 owner_ref: TOP,

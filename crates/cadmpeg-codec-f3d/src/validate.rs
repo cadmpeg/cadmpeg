@@ -9,9 +9,11 @@
 //! [`Finding`] values in a fixed emission order; callers append them to the
 //! generic IR validation report.
 
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::{history, ids, native, records};
 use assembly::{validate_component_occurrences, validate_joint_activations};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
@@ -77,6 +79,7 @@ mod work_geometry;
 mod body_ownership;
 mod chamfer_sets;
 mod dimensions;
+mod documents;
 mod emboss;
 mod extrude_operands;
 mod images;
@@ -156,6 +159,8 @@ impl<'a> std::ops::Deref for Ctx<'a, '_> {
 }
 
 struct Indexes<'a> {
+    /// The ASM histories of each document.
+    documents: documents::DocumentHistories<'a>,
     recipe_tags: crate::design::decode::dimension_frames::RecipeTags<'a>,
     /// The decoded document, for model-side body, face, and edge identity.
     ir: &'a CadIr,
@@ -164,39 +169,39 @@ struct Indexes<'a> {
     /// Design record headers keyed by `(stream, record_index)`.
     records_by_index: HashMap<(&'a str, u32), &'a records::decal::DesignRecordHeader>,
     /// Construction recipes keyed by recipe id.
-    recipes_by_id: HashMap<&'a str, &'a records::recipes::ConstructionRecipe>,
+    recipes_by_id: FastMap<&'a str, &'a records::recipes::ConstructionRecipe>,
     /// Parameters keyed by `(stream, record_index)`.
-    parameters_by_index: HashMap<(&'a str, u32), &'a records::parameters::DesignParameter>,
+    parameters_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameter>,
     /// Parameter owners keyed by `(stream, record_index)`.
-    owners_by_index: HashMap<(&'a str, u32), &'a records::parameters::DesignParameterOwner>,
+    owners_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterOwner>,
     /// Parameter companions keyed by `(stream, record_index)`.
-    companions_by_index: HashMap<(&'a str, u32), &'a records::parameters::DesignParameterCompanion>,
+    companions_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterCompanion>,
     /// Parameter scopes keyed by `(stream, record_index)`.
-    scopes_by_index: HashMap<(&'a str, u32), &'a records::feature::scope::DesignParameterScope>,
+    scopes_by_index: FastMap<(&'a str, u32), &'a records::feature::scope::DesignParameterScope>,
     /// Entity headers keyed by `(stream, entity_suffix)`.
-    entities_by_suffix: HashMap<(&'a str, u64), &'a records::entity_header::DesignEntityHeader>,
+    entities_by_suffix: FastMap<(&'a str, u64), &'a records::entity_header::DesignEntityHeader>,
     /// Sketch geometry record indices keyed by `(stream, record_index)`.
-    sketch_geometry_indices: HashSet<(&'a str, u32)>,
+    sketch_geometry_indices: FastSet<(&'a str, u32)>,
     /// Sketch placements keyed by `(stream, scope_record_index)`.
     placements_by_scope:
-        HashMap<(&'a str, u32), &'a records::sketch_placement::DesignSketchPlacement>,
+        FastMap<(&'a str, u32), &'a records::sketch_placement::DesignSketchPlacement>,
     /// Extrude selection groups keyed by `(stream, record_index)`.
-    groups_by_index: HashMap<
+    groups_by_index: FastMap<
         (&'a str, u32),
         &'a records::topology::extrude_selection::DesignExtrudeSelectionGroup,
     >,
     /// Construction operand groups keyed by `(stream, record_index)`.
-    operand_groups_by_index: HashMap<
+    operand_groups_by_index: FastMap<
         (&'a str, u32),
         &'a records::topology::construction::DesignConstructionOperandGroup,
     >,
     /// Extrude selection members keyed by `(stream, group_record_index, ordinal)`.
-    members_by_slot: HashMap<
+    members_by_slot: FastMap<
         (&'a str, u32, u32),
         &'a records::topology::extrude_selection::DesignExtrudeSelectionMember,
     >,
     /// Sketch owner entity ids keyed by `(stream, suffix)`.
-    sketch_owner_ids: HashMap<(&'a str, u32), &'a str>,
+    sketch_owner_ids: FastMap<(&'a str, u32), &'a str>,
 }
 
 fn push_constant_finding(
@@ -239,22 +244,37 @@ impl<'a, 'd> Ctx<'a, 'd> {
     /// Build every shared index over `native` up front. All builds are pure and
     /// emit no findings, so their eager construction does not affect the
     /// observable finding order.
+    #[cfg(test)]
     fn new(
         ir: &'a CadIr,
         native: &'a native::F3dNative,
         decode: &'a DecodeContext<'d>,
         token: NativeToken,
     ) -> Self {
+        Self::build(ir, native, decode, token, false)
+    }
+
+    fn build(
+        ir: &'a CadIr,
+        native: &'a native::F3dNative,
+        decode: &'a DecodeContext<'d>,
+        token: NativeToken,
+        compacted_only: bool,
+    ) -> Self {
         let records_by_index = native
             .design_record_headers
             .iter()
             .map(|record| ((design_stream(&record.id), record.record_index), record))
             .collect::<std::collections::HashMap<_, _>>();
-        let recipes_by_id = native
-            .construction_recipes
-            .iter()
-            .map(|recipe| (recipe.id.as_str(), recipe))
-            .collect::<std::collections::HashMap<_, _>>();
+        let recipes_by_id = if compacted_only {
+            FastMap::default()
+        } else {
+            native
+                .construction_recipes
+                .iter()
+                .map(|recipe| (recipe.id.as_str(), recipe))
+                .collect::<FastMap<_, _>>()
+        };
         let parameters_by_index = native
             .design_parameters
             .iter()
@@ -264,12 +284,12 @@ impl<'a, 'd> Ctx<'a, 'd> {
                     parameter,
                 )
             })
-            .collect::<std::collections::HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         let owners_by_index = native
             .design_parameter_owners
             .iter()
             .map(|owner| ((design_stream(owner.id()), owner.record_index()), owner))
-            .collect::<std::collections::HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         let companions_by_index = native
             .design_parameter_companions
             .iter()
@@ -279,33 +299,41 @@ impl<'a, 'd> Ctx<'a, 'd> {
                     companion,
                 )
             })
-            .collect::<std::collections::HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         let scopes_by_index = native
             .design_parameter_scopes
             .iter()
             .map(|scope| ((design_stream(&scope.id), scope.record_index), scope))
-            .collect::<std::collections::HashMap<_, _>>();
-        let entities_by_suffix = native
-            .design_entity_headers
-            .iter()
-            .map(|entity| {
-                (
-                    (design_stream(&entity.id), entity.entity_id.suffix()),
-                    entity,
+            .collect::<FastMap<_, _>>();
+        let entities_by_suffix = if compacted_only {
+            FastMap::default()
+        } else {
+            native
+                .design_entity_headers
+                .iter()
+                .map(|entity| {
+                    (
+                        (design_stream(&entity.id), entity.entity_id.suffix()),
+                        entity,
+                    )
+                })
+                .collect::<FastMap<_, _>>()
+        };
+        let sketch_geometry_indices = if compacted_only {
+            FastSet::default()
+        } else {
+            native
+                .sketch_points
+                .iter()
+                .map(|point| (design_stream(&point.id), point.record_index))
+                .chain(
+                    native
+                        .sketch_curve_identities
+                        .iter()
+                        .map(|curve| (design_stream(&curve.id), curve.record_index)),
                 )
-            })
-            .collect::<std::collections::HashMap<_, _>>();
-        let sketch_geometry_indices = native
-            .sketch_points
-            .iter()
-            .map(|point| (design_stream(&point.id), point.record_index))
-            .chain(
-                native
-                    .sketch_curve_identities
-                    .iter()
-                    .map(|curve| (design_stream(&curve.id), curve.record_index)),
-            )
-            .collect::<std::collections::HashSet<_>>();
+                .collect::<FastSet<_>>()
+        };
         let placements_by_scope = native
             .design_sketch_placements
             .iter()
@@ -315,31 +343,43 @@ impl<'a, 'd> Ctx<'a, 'd> {
                     placement,
                 ))
             })
-            .collect::<std::collections::HashMap<_, _>>();
-        let groups_by_index = native
-            .design_extrude_selection_groups
-            .iter()
-            .map(|group| ((design_stream(&group.id), group.record_index), group))
-            .collect::<std::collections::HashMap<_, _>>();
-        let operand_groups_by_index = native
-            .design_construction_operand_groups
-            .iter()
-            .map(|group| ((design_stream(&group.id), group.record_index), group))
-            .collect::<std::collections::HashMap<_, _>>();
-        let members_by_slot = native
-            .design_extrude_selection_members
-            .iter()
-            .map(|member| {
-                (
+            .collect::<FastMap<_, _>>();
+        let groups_by_index = if compacted_only {
+            FastMap::default()
+        } else {
+            native
+                .design_extrude_selection_groups
+                .iter()
+                .map(|group| ((design_stream(&group.id), group.record_index), group))
+                .collect::<FastMap<_, _>>()
+        };
+        let operand_groups_by_index = if compacted_only {
+            FastMap::default()
+        } else {
+            native
+                .design_construction_operand_groups
+                .iter()
+                .map(|group| ((design_stream(&group.id), group.record_index), group))
+                .collect::<FastMap<_, _>>()
+        };
+        let members_by_slot = if compacted_only {
+            FastMap::default()
+        } else {
+            native
+                .design_extrude_selection_members
+                .iter()
+                .map(|member| {
                     (
-                        design_stream(&member.id),
-                        member.group_record_index,
-                        member.group_member_ordinal,
-                    ),
-                    member,
-                )
-            })
-            .collect::<std::collections::HashMap<_, _>>();
+                        (
+                            design_stream(&member.id),
+                            member.group_record_index,
+                            member.group_member_ordinal,
+                        ),
+                        member,
+                    )
+                })
+                .collect::<FastMap<_, _>>()
+        };
         let sketch_owner_ids = native
             .design_entity_headers
             .iter()
@@ -353,14 +393,25 @@ impl<'a, 'd> Ctx<'a, 'd> {
                     header.entity_id.as_str(),
                 ))
             })
-            .collect::<std::collections::HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
+        let documents = if compacted_only {
+            documents::DocumentHistories::empty()
+        } else {
+            documents::DocumentHistories::new(&native.asm_histories)
+        };
+        let recipe_tags = if compacted_only {
+            crate::design::decode::dimension_frames::RecipeTags::new(&[])
+        } else {
+            crate::design::decode::dimension_frames::RecipeTags::new(
+                &native.persistent_subentity_tags,
+            )
+        };
         Ctx {
             decode,
             token,
             indexes: std::sync::Arc::new(Indexes {
-                recipe_tags: crate::design::decode::dimension_frames::RecipeTags::new(
-                    &native.persistent_subentity_tags,
-                ),
+                documents,
+                recipe_tags,
                 ir,
                 native,
                 records_by_index,
@@ -413,7 +464,8 @@ fn has_compacted_member(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
     let mut all_members = crate::history_records::fast_map::FastSet::default();
     let mut full_members = crate::history_records::fast_map::FastSet::default();
     for (arena, records) in namespace.arenas() {
-        let never_linked = native::F3dNative::is_never_linked_source_backed(arena.as_str());
+        let never_linked = native::F3dNative::is_never_linked_source_backed(arena.as_str())
+            && !native::F3dNative::is_standalone_only_source_backed(arena.as_str());
         for record in records {
             if let Some(key) = member_key(record.id()) {
                 all_members.insert(key);
@@ -458,22 +510,20 @@ pub(crate) fn validate_native_with_source(
         !ir.fragment && has_retained_source_image(source) && may_omit_arenas;
     let loaded = if ir.fragment {
         native::F3dNative::load_fragment(decode, namespace)
+    } else if compacted_with_source {
+        native::F3dNative::load_for_compacted_validation(decode, namespace)
+            .map(|native| (native, Vec::new()))
     } else {
         native::F3dNative::load_with_options(decode, namespace, may_omit_arenas)
             .map(|native| (native, Vec::new()))
     };
-    let (native, skipped) = match loaded.map_err(CodecError::from) {
+    let (native, skipped) = match loaded {
         Ok(native) => native,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(vec![Finding {
-                rule: cadmpeg_ir::rule_name!("f3d/validate.fusion-native-namespace-does-not-match"),
-                related: Vec::new(),
-                check: Check::NativeLinks,
-                severity: Severity::Error,
-                message: "Fusion native namespace does not match the expected arena shape".into(),
-                entity: None,
-            }]);
+        Err(error) => {
+            return Ok(vec![error.into_finding(
+                cadmpeg_ir::rule_name!("f3d/validate.fusion-native-namespace-does-not-match"),
+                "Fusion native namespace does not match the expected arena shape",
+            )?]);
         }
     };
     let mut findings = validate_loaded(decode, token, ir, &native, compacted_with_source)?;
@@ -496,7 +546,7 @@ fn validate_loaded(
     compacted_with_source: bool,
 ) -> Result<Vec<Finding>, CodecError> {
     type Group<'a> = &'a (dyn Fn(&Ctx, &mut Vec<Finding>) -> Result<(), CodecError> + Sync);
-    let ctx = Ctx::new(ir, native, decode, token);
+    let ctx = Ctx::build(ir, native, decode, token, compacted_with_source);
     let mut findings = if compacted_with_source {
         Vec::new()
     } else {
@@ -540,23 +590,23 @@ fn validate_loaded(
     let scope_histories = if compacted_with_source {
         HashMap::new()
     } else {
-        let scope_histories = history::scope_histories::bind_scope_histories(
-            &native.design_parameter_scopes,
-            &native.design_body_bindings,
-            &native.design_body_recipe_operands,
-            native_edge_recipe_faces(native),
-            &native.asm_histories,
-            &mut Vec::new(),
-        );
-        // discarded-value: the decoder reported these losses when it bound the operands.
-        let _ = history::face_operand_history::bind_face_operand_history_candidates(
-            decode,
-            &mut expected_face_operands,
-            &native.design_parameter_scopes,
-            &native.design_construction_operand_groups,
-            &native.construction_recipes,
-            history::binding_histories::BindingHistories::Shared(&native.asm_histories),
-            &scope_histories,
+        let scope_histories = ctx.documents.scope_histories(native);
+        expected_face_operands = ctx.documents.bind(
+            expected_face_operands,
+            |operand| &operand.id,
+            |operands, histories| {
+                // discarded-value: the decoder reported these losses when it bound the operands.
+                let _ = history::face_operand_history::bind_face_operand_history_candidates(
+                    decode,
+                    operands,
+                    &native.design_parameter_scopes,
+                    &native.design_construction_operand_groups,
+                    &native.construction_recipes,
+                    history::binding_histories::BindingHistories::Shared(histories),
+                    &scope_histories,
+                )?;
+                Ok::<_, CodecError>(())
+            },
         )?;
         scope_histories
     };
@@ -774,31 +824,18 @@ fn validate_loaded(
     if !compacted_with_source {
         groups.extend_from_slice(full_only_groups);
     }
-    let workers = cadmpeg_core::parallelism();
-    let mut done = 0;
-    if !ir.fragment && workers > 1 {
-        let indexes = &ctx.indexes;
-        let results = decode.fork_each(workers, &groups, |local, group| {
-            let ctx = Ctx {
-                decode: local,
-                token,
-                indexes: std::sync::Arc::clone(indexes),
-            };
-            let mut findings = Vec::new();
-            group(&ctx, &mut findings).ok()?;
-            Some(findings)
-        });
-        for result in results {
-            if !decode.commit_fork(&result) {
-                break;
-            }
-            findings.extend(result.value);
-            done += 1;
-        }
-    }
-    for group in &groups[done..] {
+    let schedule = Schedule::at_once(cadmpeg_core::parallelism()).when(!ir.fragment);
+    let found = decode.try_map_ordered_with(schedule, &groups, |decode, group| {
+        let ctx = Ctx {
+            decode,
+            token,
+            indexes: std::sync::Arc::clone(&ctx.indexes),
+        };
+        let mut findings = Vec::new();
         group(&ctx, &mut findings)?;
-    }
+        Ok::<_, CodecError>(findings)
+    })?;
+    findings.extend(found.into_iter().flatten());
     Ok(findings)
 }
 

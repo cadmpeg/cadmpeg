@@ -3,15 +3,17 @@
 use super::*;
 use cadmpeg_ir::design::dimension::Dimension;
 
-#[test]
-fn a_member_scope_binding_selects_its_base_feature_history() {
+/// A tail that names `history` binds its state in the second history, which
+/// the blob `blob` stores.
+#[track_caller]
+fn assert_member_history_binds(blob: &'static str, history: &str) {
     let histories = histories(&[
         Stored {
             name: "BREP.x",
             states: &[1, 5],
         },
         Stored {
-            name: "BREP.y",
+            name: blob,
             states: &[3, 5],
         },
     ]);
@@ -19,30 +21,20 @@ fn a_member_scope_binding_selects_its_base_feature_history() {
         state: Some(5),
         previous: Some(3),
         flags: None,
-        history: Some("f3d:member@Breps/BREP.y:asm-history#0"),
+        history: Some(history),
+        linked: &[],
     };
     assert_eq!(bind(&histories, &tail, 5), bound(1, 5, Some(3)));
 }
 
 #[test]
+fn a_member_scope_binding_selects_its_base_feature_history() {
+    assert_member_history_binds("BREP.y", "f3d:member@Breps/BREP.y:asm-history#0");
+}
+
+#[test]
 fn a_member_history_binding_matches_an_encoded_blob_name() {
-    let histories = histories(&[
-        Stored {
-            name: "BREP.x",
-            states: &[1, 5],
-        },
-        Stored {
-            name: "BREP.y z",
-            states: &[3, 5],
-        },
-    ]);
-    let tail = Tail {
-        state: Some(5),
-        previous: Some(3),
-        flags: None,
-        history: Some("f3d:member@Breps/BREP.y%20z:asm-history#0"),
-    };
-    assert_eq!(bind(&histories, &tail, 5), bound(1, 5, Some(3)));
+    assert_member_history_binds("BREP.y z", "f3d:member@Breps/BREP.y%20z:asm-history#0");
 }
 
 #[test]
@@ -114,4 +106,61 @@ fn a_current_constructive_feature_does_not_get_a_base_feature_alias() {
     })
     .unwrap();
     assert!(out.is_empty());
+}
+
+#[test]
+fn a_current_linked_feature_has_an_explicit_after_state() {
+    use cadmpeg_ir::design::feature::{Link, StoredOrigin};
+    let mut design = design(&["paste"], "paste", vec![body("1", None)]);
+    design.ir.design.features[0].definition.operation = FeatureOperation::Stored {
+        bodies: Some(vec![design.ir.geometry.bodies[0].id.clone()]),
+        tessellations: Vec::new(),
+        origin: StoredOrigin::Linked(Box::new(Link {
+            source: None,
+            document: None,
+            transform: None,
+            scale: None,
+            associative: None,
+            state: None,
+            native_ref: None,
+        })),
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    };
+    let mut out = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::current_base(ctx, &design.ir, &design.scope, &mut out)
+    })
+    .unwrap();
+    let [after] = out.as_slice() else {
+        panic!("one state")
+    };
+    assert_eq!(after.of, Evaluated::State(design.scope.at.clone()));
+    let content = after.content.as_ref().unwrap();
+    assert_eq!(content.base, StateBase::Current(design.scope.at.clone()));
+    assert_eq!(content.delta, StateDelta::default());
+}
+
+/// A member scope reads the histories of the member's own document, not of
+/// the document whose xref table holds the member's `File` definition.
+#[test]
+fn a_member_scope_reads_the_histories_of_its_own_document() {
+    assert_eq!(
+        crate::design_v11::states::history_prefix("f3d:model:component#root"),
+        ""
+    );
+    assert_eq!(
+        crate::design_v11::states::history_prefix("f3d:xref:product-definition#part.f3d"),
+        "part.f3d@"
+    );
+    assert_eq!(
+        crate::design_v11::states::history_prefix(
+            "f3d:outer.f3d@xref:product-definition#inner.f3d"
+        ),
+        "inner.f3d@"
+    );
+    assert_eq!(
+        crate::design_v11::states::history_prefix("f3d:outer.f3d@model:component#part"),
+        "outer.f3d@"
+    );
 }

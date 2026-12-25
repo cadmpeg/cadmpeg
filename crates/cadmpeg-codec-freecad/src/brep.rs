@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded framing for text and binary exact-shape side entries.
 
+pub(crate) mod copies;
 pub(crate) mod location_identity;
 pub(crate) mod triangulation;
 
@@ -1677,7 +1678,59 @@ pub(crate) enum TextCurve2d {
     },
 }
 
+/// The depth of one more inline record over a basis of depth `inner`.
+fn nested_depth(inner: usize, kind: &str) -> Result<usize, String> {
+    let depth = inner + 1;
+    if depth > MAX_GEOMETRY_NESTING_DEPTH {
+        return Err(format!(
+            "{kind} nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
+        ));
+    }
+    Ok(depth)
+}
+
+/// `range`, the parameter range that `label` stores in increasing order.
+fn increasing_range(label: &str, range: [FiniteReal; 2]) -> Result<[FiniteReal; 2], CodecError> {
+    if range[0] > range[1] {
+        return Err(CodecError::malformed(format_args!(
+            "{label} parameter range is reversed"
+        )));
+    }
+    Ok(range)
+}
+
+/// `direction`, which `label` stores as a vector that is not zero.
+fn nonzero_direction(label: &str, direction: FiniteVector3) -> Result<FiniteVector3, CodecError> {
+    if direction.get().norm() == 0.0 {
+        return Err(CodecError::malformed(format_args!("{label} is zero")));
+    }
+    Ok(direction)
+}
+
+/// The flags that a `TShape` record restores. Version 1 does not state the
+/// checked flag, whose stored value is then ignored.
+fn restored_flags(mut flags: [bool; 7], topology_version: u8) -> [bool; 7] {
+    if topology_version == 1 {
+        flags[2] = false;
+    }
+    flags
+}
+
 impl TextCurve2d {
+    fn trimmed(parameter_range: [FiniteReal; 2], basis: Self) -> Result<Self, CodecError> {
+        Ok(Self::Trimmed {
+            parameter_range: increasing_range("trimmed 2D curve", parameter_range)?,
+            basis: NestedCurve2d::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
+    fn offset(distance: FiniteReal, basis: Self) -> Result<Self, CodecError> {
+        Ok(Self::Offset {
+            distance,
+            basis: NestedCurve2d::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
     /// Inline records this curve carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
@@ -1703,12 +1756,7 @@ pub(crate) struct NestedCurve2d {
 impl NestedCurve2d {
     /// Admits `curve` as the basis of one more inline record.
     pub(crate) fn try_new(curve: TextCurve2d) -> Result<Self, String> {
-        let depth = curve.nesting_depth() + 1;
-        if depth > MAX_GEOMETRY_NESTING_DEPTH {
-            return Err(format!(
-                "parameter-curve nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-            ));
-        }
+        let depth = nested_depth(curve.nesting_depth(), "parameter-curve")?;
         Ok(Self {
             curve: Box::new(curve),
             depth,
@@ -1808,6 +1856,25 @@ pub(crate) enum TextCurve {
 }
 
 impl TextCurve {
+    fn trimmed(parameter_range: [FiniteReal; 2], basis: Self) -> Result<Self, CodecError> {
+        Ok(Self::Trimmed {
+            parameter_range: increasing_range("trimmed curve", parameter_range)?,
+            basis: NestedCurve::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
+    fn offset(
+        distance: FiniteReal,
+        direction: FiniteVector3,
+        basis: Self,
+    ) -> Result<Self, CodecError> {
+        Ok(Self::Offset {
+            distance,
+            direction: nonzero_direction("offset curve direction", direction)?,
+            basis: NestedCurve::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
     /// Inline records this curve carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
@@ -1833,12 +1900,7 @@ pub(crate) struct NestedCurve {
 impl NestedCurve {
     /// Admits `curve` as the basis or directrix of one more inline record.
     pub(crate) fn try_new(curve: TextCurve) -> Result<Self, String> {
-        let depth = curve.nesting_depth() + 1;
-        if depth > MAX_GEOMETRY_NESTING_DEPTH {
-            return Err(format!(
-                "3D curve nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-            ));
-        }
+        let depth = nested_depth(curve.nesting_depth(), "3D curve")?;
         Ok(Self {
             curve: Box::new(curve),
             depth,
@@ -1936,6 +1998,42 @@ pub(crate) enum TextSurface {
 }
 
 impl TextSurface {
+    fn extrusion(direction: FiniteVector3, directrix: TextCurve) -> Result<Self, CodecError> {
+        Ok(Self::Extrusion {
+            direction: nonzero_direction("extrusion direction", direction)?,
+            directrix: NestedCurve::try_new(directrix).map_err(CodecError::malformed)?,
+        })
+    }
+
+    fn revolution(
+        axis_origin: FinitePoint3,
+        axis_direction: FiniteVector3,
+        directrix: TextCurve,
+    ) -> Result<Self, CodecError> {
+        Ok(Self::Revolution {
+            axis_origin,
+            axis_direction: nonzero_direction("revolution axis direction", axis_direction)?,
+            directrix: NestedCurve::try_new(directrix).map_err(CodecError::malformed)?,
+        })
+    }
+
+    fn trimmed([u, v]: [[FiniteReal; 2]; 2], basis: Self) -> Result<Self, CodecError> {
+        Ok(Self::Trimmed {
+            parameter_ranges: [
+                increasing_range("trimmed surface", u)?,
+                increasing_range("trimmed surface", v)?,
+            ],
+            basis: NestedSurface::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
+    fn offset(distance: FiniteReal, basis: Self) -> Result<Self, CodecError> {
+        Ok(Self::Offset {
+            distance,
+            basis: NestedSurface::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
     /// Whether the surface's OCCT frame is left-handed. The neutral carrier
     /// keeps the right-handed frame and a reversed parameter, so its normal is
     /// opposite the OCCT normal; a trimmed or offset surface inherits it from
@@ -1982,12 +2080,7 @@ pub(crate) struct NestedSurface {
 impl NestedSurface {
     /// Admits `surface` as the basis of one more inline record.
     pub(crate) fn try_new(surface: TextSurface) -> Result<Self, String> {
-        let depth = surface.nesting_depth() + 1;
-        if depth > MAX_GEOMETRY_NESTING_DEPTH {
-            return Err(format!(
-                "surface nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-            ));
-        }
+        let depth = nested_depth(surface.nesting_depth(), "surface")?;
         Ok(Self {
             surface: Box::new(surface),
             depth,
@@ -2076,21 +2169,18 @@ pub(crate) fn surface_parameter_affine(surface: &TextSurface) -> SurfaceParamete
     }
 }
 
-/// Parse a persisted drawing reference shape without adding model geometry.
-pub(crate) fn parse_reference_payload(
-    name: &str,
-    view: View<'_>,
-) -> Result<ShapePayload, CodecError> {
-    if view.window().is_empty() {
+/// Parse one stored shape without adding model geometry.
+pub(crate) fn parse_shape_payload(name: &str, data: &[u8]) -> Result<ShapePayload, CodecError> {
+    if data.is_empty() {
         Ok(ShapePayload::Empty)
     } else if name
         .rsplit_once('.')
         .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("bin"))
     {
-        let (facts, version) = parse_binary_prefix(view.window())?;
+        let (facts, version) = parse_binary_prefix(data)?;
         Ok(ShapePayload::Binary { facts, version })
     } else {
-        let (facts, version) = parse_text(view.window())?;
+        let (facts, version) = parse_text(data)?;
         Ok(ShapePayload::Text { facts, version })
     }
 }
@@ -2107,7 +2197,8 @@ pub(crate) fn parse_payloads(
         .iter()
         .map(|job| Ok(job.record(job.parse()?)))
         .collect::<Result<Vec<_>, CodecError>>()?;
-    if let Some(error) = jobs.stop {
+    let refused = jobs.refused.into_iter().next().map(|(_, error)| error);
+    if let Some(error) = jobs.stop.or(refused) {
         return Err(error);
     }
     Ok(payloads)
@@ -2140,7 +2231,8 @@ pub(crate) fn parsed_carrier_census(
             }
         }
     }
-    if let Some(error) = jobs.stop {
+    let unbound = jobs.refused.into_iter().next().map(|(_, error)| error);
+    if let Some(error) = jobs.stop.or(unbound) {
         return Err(error);
     }
     if let Some(error) = refused {
@@ -2159,25 +2251,16 @@ struct PayloadJob<'p, 'e> {
 
 impl PayloadJob<'_, '_> {
     fn parse(&self) -> Result<ShapePayload, CodecError> {
-        let data = self.entry.data();
-        if data.is_empty() {
-            Ok(ShapePayload::Empty)
-        } else if self
-            .name
-            .rsplit_once('.')
-            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("bin"))
-        {
-            let (facts, version) = parse_binary_prefix(data)?;
-            Ok(ShapePayload::Binary { facts, version })
-        } else {
-            let (facts, version) = parse_text(data)?;
-            Ok(ShapePayload::Text { facts, version })
-        }
+        parse_shape_payload(&self.name, self.entry.data())
+    }
+
+    fn payload_id(&self) -> String {
+        crate::native::native_child_id("shape-payload", &self.property.id, &self.name)
     }
 
     fn record(&self, payload: ShapePayload) -> ShapePayloadRecord {
         ShapePayloadRecord {
-            id: crate::native::native_child_id("shape-payload", &self.property.id, &self.name),
+            id: self.payload_id(),
             property: self.property.id.clone(),
             entry: self.entry.id().to_owned(),
             payload,
@@ -2185,14 +2268,15 @@ impl PayloadJob<'_, '_> {
     }
 }
 
-/// The exact-shape properties in property order up to the first that does
-/// not bind its entry.
+/// The exact-shape properties in property order.
 struct PayloadJobs<'p, 'e> {
     /// The selected properties with their entries.
     jobs: Vec<PayloadJob<'p, 'e>>,
     /// The properties with a side entry the selection passes over.
     passed: Vec<&'p PropertyRecord>,
-    /// The refusal of the first property that does not bind its entry.
+    /// The properties whose carrier does not read, each with its refusal.
+    refused: Vec<(&'p PropertyRecord, CodecError)>,
+    /// The refusal that ends the decode while binding entries.
     stop: Option<CodecError>,
 }
 
@@ -2210,6 +2294,7 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
         let mut jobs = Self {
             jobs: Vec::new(),
             passed: Vec::new(),
+            refused: Vec::new(),
             stop: None,
         };
         for property in properties
@@ -2219,6 +2304,10 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
             let name = match direct_shape_entry(ctx, property) {
                 Ok(Some(name)) => name,
                 Ok(None) => continue,
+                Err(error) if pipeline::costs_one_shape(&error) => {
+                    jobs.refused.push((property, error));
+                    continue;
+                }
                 Err(error) => {
                     jobs.stop = Some(error);
                     break;
@@ -2239,6 +2328,23 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
         }
         jobs
     }
+}
+
+/// The payload of shape property `property`, and `None` where it names no
+/// stored entry.
+fn stored_payload(
+    ctx: &DecodeContext<'_>,
+    property: &PropertyRecord,
+    entries: &[EntryRecord],
+) -> Result<Option<ShapePayload>, CodecError> {
+    let jobs = PayloadJobs::of(ctx, std::slice::from_ref(property), entries, |_| true);
+    if let Some(error) = jobs
+        .stop
+        .or_else(|| jobs.refused.into_iter().next().map(|(_, error)| error))
+    {
+        return Err(error);
+    }
+    jobs.jobs.first().map(PayloadJob::parse).transpose()
 }
 
 pub(crate) fn direct_shape_entry(
@@ -2967,6 +3073,7 @@ fn parse_binary_tshape(
     for flag in &mut flags {
         *flag = cursor.bool("binary TShape flag")?;
     }
+    let flags = restored_flags(flags, version);
     let mut children = Vec::new();
     loop {
         let orientation = cursor.u8("binary child orientation")?;
@@ -3306,17 +3413,15 @@ fn parse_binary_surface(
                 u_reversed: frame_v_reversed(axis.get(), ref_direction.get(), y_direction.get()),
             }
         }
-        6 => TextSurface::Extrusion {
-            direction: cursor.finite_vector3("binary extrusion direction")?,
-            directrix: NestedCurve::try_new(parse_binary_curve(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
-        7 => TextSurface::Revolution {
-            axis_origin: cursor.finite_point3("binary revolution axis origin")?,
-            axis_direction: cursor.finite_vector3("binary revolution axis direction")?,
-            directrix: NestedCurve::try_new(parse_binary_curve(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
+        6 => TextSurface::extrusion(
+            cursor.finite_vector3("binary extrusion direction")?,
+            parse_binary_curve(cursor, depth + 1)?,
+        )?,
+        7 => TextSurface::revolution(
+            cursor.finite_point3("binary revolution axis origin")?,
+            cursor.finite_vector3("binary revolution axis direction")?,
+            parse_binary_curve(cursor, depth + 1)?,
+        )?,
         8 => {
             let u_rational = cursor.bool("binary Bezier u-rational flag")?;
             let v_rational = cursor.bool("binary Bezier v-rational flag")?;
@@ -3332,14 +3437,13 @@ fn parse_binary_surface(
             let rational = u_rational || v_rational;
             // Each pole consumes at least a 24-byte point3.
             cursor.bounded(pole_count, 24, "binary Bezier surface pole")?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point3("binary Bezier surface pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary Bezier surface weight")?);
-                }
-            }
+            let (control_points, weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point3("binary Bezier surface pole"),
+                |cursor| cursor.finite_f64("binary Bezier surface weight"),
+            )?;
             TextSurface::Nurbs(
                 NurbsSurface::from_finite_lanes(
                     NurbsSurfaceAxis::new(
@@ -3383,14 +3487,13 @@ fn parse_binary_surface(
             let rational = u_rational || v_rational;
             // Each pole consumes at least a 24-byte point3.
             cursor.bounded(pole_count, 24, "binary B-spline surface pole")?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point3("binary B-spline surface pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary B-spline surface weight")?);
-                }
-            }
+            let (control_points, weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point3("binary B-spline surface pole"),
+                |cursor| cursor.finite_f64("binary B-spline surface weight"),
+            )?;
             TextSurface::Nurbs(normalize_periodic_surface(
                 [u_degree, v_degree],
                 [
@@ -3411,8 +3514,8 @@ fn parse_binary_surface(
                 [u_periodic, v_periodic],
             )?)
         }
-        10 => TextSurface::Trimmed {
-            parameter_ranges: [
+        10 => TextSurface::trimmed(
+            [
                 [
                     cursor.finite_f64("binary surface u trim start")?,
                     cursor.finite_f64("binary surface u trim end")?,
@@ -3422,14 +3525,12 @@ fn parse_binary_surface(
                     cursor.finite_f64("binary surface v trim end")?,
                 ],
             ],
-            basis: NestedSurface::try_new(parse_binary_surface(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
-        11 => TextSurface::Offset {
-            distance: cursor.finite_f64("binary surface offset")?,
-            basis: NestedSurface::try_new(parse_binary_surface(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
+            parse_binary_surface(cursor, depth + 1)?,
+        )?,
+        11 => TextSurface::offset(
+            cursor.finite_f64("binary surface offset")?,
+            parse_binary_surface(cursor, depth + 1)?,
+        )?,
         other => {
             return Err(CodecError::malformed(format_args!(
                 "invalid binary surface kind {other}"
@@ -3447,6 +3548,25 @@ fn checked_grid_count(u_count: usize, v_count: usize, label: &str) -> Result<usi
     u_count
         .checked_mul(v_count)
         .ok_or_else(|| CodecError::malformed(format_args!("{label} pole count overflows")))
+}
+
+/// `count` poles, each followed by its weight when the record is rational.
+fn weighted_poles<C, P>(
+    cursor: &mut C,
+    count: usize,
+    rational: bool,
+    mut pole: impl FnMut(&mut C) -> Result<P, CodecError>,
+    mut weight: impl FnMut(&mut C) -> Result<FiniteReal, CodecError>,
+) -> Result<(Vec<P>, Option<Vec<FiniteReal>>), CodecError> {
+    let mut control_points = Vec::new();
+    let mut weights = (rational).then(Vec::new);
+    for _ in 0..count {
+        control_points.push(pole(cursor)?);
+        if let Some(weights) = &mut weights {
+            weights.push(weight(cursor)?);
+        }
+    }
+    Ok((control_points, weights))
 }
 
 fn parse_binary_curve(
@@ -3521,14 +3641,13 @@ fn parse_binary_curve(
                 .ok_or_else(|| CodecError::Malformed("binary Bezier pole count overflow".into()))?;
             // Each pole consumes at least a 24-byte point3.
             cursor.bounded(pole_count, 24, "binary Bezier pole")?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point3("binary Bezier pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary Bezier weight")?);
-                }
-            }
+            let (control_points, weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point3("binary Bezier pole"),
+                |cursor| cursor.finite_f64("binary Bezier weight"),
+            )?;
             TextCurve::Nurbs(
                 NurbsCurve::from_finite_lanes(
                     u32::try_from(degree).map_err(|_| {
@@ -3550,14 +3669,13 @@ fn parse_binary_curve(
             let pole_count = cursor.count("binary B-spline pole count", 24)?;
             // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
             let knot_count = cursor.count("binary B-spline knot count", 12)?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point3("binary B-spline pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary B-spline weight")?);
-                }
-            }
+            let (mut control_points, mut weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point3("binary B-spline pole"),
+                |cursor| cursor.finite_f64("binary B-spline weight"),
+            )?;
             let knots = cursor.expanded_knots(
                 knot_count,
                 knot_vector_length(pole_count, degree)?,
@@ -3570,20 +3688,18 @@ fn parse_binary_curve(
                     .map_err(|error| CodecError::Malformed(error.to_string()))?,
             )
         }
-        8 => TextCurve::Trimmed {
-            parameter_range: [
+        8 => TextCurve::trimmed(
+            [
                 cursor.finite_f64("binary trim start")?,
                 cursor.finite_f64("binary trim end")?,
             ],
-            basis: NestedCurve::try_new(parse_binary_curve(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
-        9 => TextCurve::Offset {
-            distance: cursor.finite_f64("binary offset distance")?,
-            direction: cursor.finite_vector3("binary offset direction")?,
-            basis: NestedCurve::try_new(parse_binary_curve(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
+            parse_binary_curve(cursor, depth + 1)?,
+        )?,
+        9 => TextCurve::offset(
+            cursor.finite_f64("binary offset distance")?,
+            cursor.finite_vector3("binary offset direction")?,
+            parse_binary_curve(cursor, depth + 1)?,
+        )?,
         other => {
             return Err(CodecError::malformed(format_args!(
                 "invalid binary 3D curve kind {other}"
@@ -3640,14 +3756,13 @@ fn parse_binary_curve2d(
                 .ok_or_else(|| CodecError::Malformed("binary Bezier pole count overflow".into()))?;
             // Each pole consumes at least a 16-byte point2.
             cursor.bounded(pole_count, 16, "binary Bezier parameter pole")?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point2("binary Bezier pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary Bezier weight")?);
-                }
-            }
+            let (control_points, weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point2("binary Bezier pole"),
+                |cursor| cursor.finite_f64("binary Bezier weight"),
+            )?;
             TextCurve2d::Nurbs(NurbsCurve2d {
                 degree: u32::try_from(degree).map_err(|_| {
                     CodecError::Malformed("binary Bezier degree exceeds u32".into())
@@ -3666,14 +3781,13 @@ fn parse_binary_curve2d(
             let pole_count = cursor.count("binary B-spline pole count", 16)?;
             // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
             let knot_count = cursor.count("binary B-spline knot count", 12)?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point2("binary B-spline pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary B-spline weight")?);
-                }
-            }
+            let (mut control_points, mut weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point2("binary B-spline pole"),
+                |cursor| cursor.finite_f64("binary B-spline weight"),
+            )?;
             let knots = cursor.expanded_knots(
                 knot_count,
                 parameter_curve_knot_bound(pole_count, degree, 1_000_000)?,
@@ -3689,19 +3803,17 @@ fn parse_binary_curve2d(
                 periodic,
             })
         }
-        8 => TextCurve2d::Trimmed {
-            parameter_range: [
+        8 => TextCurve2d::trimmed(
+            [
                 cursor.finite_f64("binary trim start")?,
                 cursor.finite_f64("binary trim end")?,
             ],
-            basis: NestedCurve2d::try_new(parse_binary_curve2d(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
-        9 => TextCurve2d::Offset {
-            distance: cursor.finite_f64("binary offset distance")?,
-            basis: NestedCurve2d::try_new(parse_binary_curve2d(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
+            parse_binary_curve2d(cursor, depth + 1)?,
+        )?,
+        9 => TextCurve2d::offset(
+            cursor.finite_f64("binary offset distance")?,
+            parse_binary_curve2d(cursor, depth + 1)?,
+        )?,
         other => {
             return Err(CodecError::malformed(format_args!(
                 "invalid binary parameter-curve kind {other}"
@@ -4016,25 +4128,17 @@ fn parse_curve2d(
         },
         6 => TextCurve2d::Nurbs(parse_bezier_curve2d(cursor)?),
         7 => TextCurve2d::Nurbs(parse_nurbs_curve2d(cursor)?),
-        8 => {
-            let first = cursor.finite_real("trimmed 2D curve first parameter")?;
-            let last = cursor.finite_real("trimmed 2D curve last parameter")?;
-            if first > last {
-                return Err(CodecError::Malformed(
-                    "trimmed 2D curve parameter range is reversed".into(),
-                ));
-            }
-            TextCurve2d::Trimmed {
-                parameter_range: [first, last],
-                basis: NestedCurve2d::try_new(parse_curve2d(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
-        9 => TextCurve2d::Offset {
-            distance: cursor.finite_real("offset 2D curve distance")?,
-            basis: NestedCurve2d::try_new(parse_curve2d(cursor, depth + 1, table_index)?)
-                .map_err(CodecError::malformed)?,
-        },
+        8 => TextCurve2d::trimmed(
+            [
+                cursor.finite_real("trimmed 2D curve first parameter")?,
+                cursor.finite_real("trimmed 2D curve last parameter")?,
+            ],
+            parse_curve2d(cursor, depth + 1, table_index)?,
+        )?,
+        9 => TextCurve2d::offset(
+            cursor.finite_real("offset 2D curve distance")?,
+            parse_curve2d(cursor, depth + 1, table_index)?,
+        )?,
         other => {
             return Err(CodecError::NotImplemented(format!(
                 "text B-rep 2D curve family {other} at table index {table_index}"
@@ -4047,14 +4151,13 @@ fn parse_bezier_curve2d(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve2d, Code
     let rational = cursor.boolean("2D Bezier rational flag")?;
     let degree = cursor.count("2D Bezier degree", 64)?;
     let pole_count = degree + 1;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point2("2D Bezier pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("2D Bezier weight")?);
-        }
-    }
+    let (control_points, weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point2("2D Bezier pole"),
+        |cursor| cursor.finite_real("2D Bezier weight"),
+    )?;
     Ok(NurbsCurve2d {
         degree: u32::try_from(degree)
             .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
@@ -4073,14 +4176,13 @@ fn parse_nurbs_curve2d(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve2d, Codec
     // value and multiplicity tokens.
     let pole_count = cursor.declared("2D B-spline pole count", 2)?;
     let knot_count = cursor.declared("2D B-spline knot count", 2)?;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point2("2D B-spline pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("2D B-spline weight")?);
-        }
-    }
+    let (mut control_points, mut weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point2("2D B-spline pole"),
+        |cursor| cursor.finite_real("2D B-spline weight"),
+    )?;
     let knots = parse_knots(
         cursor,
         knot_count,
@@ -4629,10 +4731,7 @@ fn parse_shape_flags(token: &str, topology_version: u8) -> Result<[bool; 7], Cod
     for (index, byte) in token.bytes().enumerate() {
         flags[index] = byte == b'1';
     }
-    if topology_version == 1 {
-        flags[2] = false;
-    }
-    Ok(flags)
+    Ok(restored_flags(flags, topology_version))
 }
 
 fn parse_shape_use(
@@ -4708,12 +4807,7 @@ fn parse_range(cursor: &mut TextLexer<'_>, label: &str) -> Result<[FiniteReal; 2
         cursor.finite_real(&format!("{label} first parameter"))?,
         cursor.finite_real(&format!("{label} last parameter"))?,
     ];
-    if range[0] > range[1] {
-        return Err(CodecError::malformed(format_args!(
-            "{label} parameter range is reversed"
-        )));
-    }
-    Ok(range)
+    increasing_range(label, range)
 }
 
 fn parse_surface(
@@ -4733,59 +4827,34 @@ fn parse_surface(
         3 => parse_analytic_surface(AnalyticSurfaceKind::Cone, cursor)?,
         4 => parse_analytic_surface(AnalyticSurfaceKind::Sphere, cursor)?,
         5 => parse_analytic_surface(AnalyticSurfaceKind::Torus, cursor)?,
-        6 => {
-            let direction = cursor.finite_vector("extrusion direction")?;
-            if direction.get().norm() == 0.0 {
-                return Err(CodecError::Malformed("extrusion direction is zero".into()));
-            }
-            TextSurface::Extrusion {
-                direction,
-                directrix: NestedCurve::try_new(parse_curve(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
-        7 => {
-            let axis_origin = cursor.finite_point("revolution axis origin")?;
-            let axis_direction = cursor.finite_vector("revolution axis direction")?;
-            if axis_direction.get().norm() == 0.0 {
-                return Err(CodecError::Malformed(
-                    "revolution axis direction is zero".into(),
-                ));
-            }
-            TextSurface::Revolution {
-                axis_origin,
-                axis_direction,
-                directrix: NestedCurve::try_new(parse_curve(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
+        6 => TextSurface::extrusion(
+            cursor.finite_vector("extrusion direction")?,
+            parse_curve(cursor, depth + 1, table_index)?,
+        )?,
+        7 => TextSurface::revolution(
+            cursor.finite_point("revolution axis origin")?,
+            cursor.finite_vector("revolution axis direction")?,
+            parse_curve(cursor, depth + 1, table_index)?,
+        )?,
         8 => TextSurface::Nurbs(parse_bezier_surface(cursor)?),
         9 => TextSurface::Nurbs(parse_nurbs_surface(cursor)?),
-        10 => {
-            let u_range = [
-                cursor.finite_real("trimmed surface first u parameter")?,
-                cursor.finite_real("trimmed surface last u parameter")?,
-            ];
-            let v_range = [
-                cursor.finite_real("trimmed surface first v parameter")?,
-                cursor.finite_real("trimmed surface last v parameter")?,
-            ];
-            if u_range[0] > u_range[1] || v_range[0] > v_range[1] {
-                return Err(CodecError::Malformed(
-                    "trimmed surface parameter range is reversed".into(),
-                ));
-            }
-            TextSurface::Trimmed {
-                parameter_ranges: [u_range, v_range],
-                basis: NestedSurface::try_new(parse_surface(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
-        11 => TextSurface::Offset {
-            distance: cursor.finite_real("offset surface distance")?,
-            basis: NestedSurface::try_new(parse_surface(cursor, depth + 1, table_index)?)
-                .map_err(CodecError::malformed)?,
-        },
+        10 => TextSurface::trimmed(
+            [
+                [
+                    cursor.finite_real("trimmed surface first u parameter")?,
+                    cursor.finite_real("trimmed surface last u parameter")?,
+                ],
+                [
+                    cursor.finite_real("trimmed surface first v parameter")?,
+                    cursor.finite_real("trimmed surface last v parameter")?,
+                ],
+            ],
+            parse_surface(cursor, depth + 1, table_index)?,
+        )?,
+        11 => TextSurface::offset(
+            cursor.finite_real("offset surface distance")?,
+            parse_surface(cursor, depth + 1, table_index)?,
+        )?,
         other => {
             return Err(CodecError::NotImplemented(format!(
                 "text B-rep surface family {other} at table index {table_index}"
@@ -4879,14 +4948,13 @@ fn parse_nurbs_surface(cursor: &mut TextLexer<'_>) -> Result<NurbsSurface, Codec
     let pole_count = checked_grid_count(u_count, v_count, "B-spline surface")?;
     // Each pole consumes its three point tokens.
     cursor.bounded(pole_count, 3, "B-spline surface pole")?;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point("B-spline surface pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("B-spline surface weight")?);
-        }
-    }
+    let (control_points, weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point("B-spline surface pole"),
+        |cursor| cursor.finite_real("B-spline surface weight"),
+    )?;
     let u_knots = parse_knots(
         cursor,
         u_knot_count,
@@ -4927,14 +4995,13 @@ fn parse_bezier_surface(cursor: &mut TextLexer<'_>) -> Result<NurbsSurface, Code
     let pole_count = u_count
         .checked_mul(v_count)
         .ok_or_else(|| CodecError::Malformed("Bezier surface pole count overflow".into()))?;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point("Bezier surface pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("Bezier surface weight")?);
-        }
-    }
+    let (control_points, weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point("Bezier surface pole"),
+        |cursor| cursor.finite_real("Bezier surface weight"),
+    )?;
     NurbsSurface::from_finite_lanes(
         NurbsSurfaceAxis::new(
             u32::try_from(u_degree)
@@ -5254,35 +5321,18 @@ fn parse_curve(
         }
         6 => TextCurve::Nurbs(parse_bezier_curve(cursor)?),
         7 => TextCurve::Nurbs(parse_nurbs_curve(cursor)?),
-        8 => {
-            let first = cursor.finite_real("trimmed curve first parameter")?;
-            let last = cursor.finite_real("trimmed curve last parameter")?;
-            if first > last {
-                return Err(CodecError::Malformed(
-                    "trimmed curve parameter range is reversed".into(),
-                ));
-            }
-            TextCurve::Trimmed {
-                parameter_range: [first, last],
-                basis: NestedCurve::try_new(parse_curve(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
-        9 => {
-            let distance = cursor.finite_real("offset curve distance")?;
-            let direction = cursor.finite_vector("offset curve direction")?;
-            if direction.get().norm() == 0.0 {
-                return Err(CodecError::Malformed(
-                    "offset curve direction is zero".into(),
-                ));
-            }
-            TextCurve::Offset {
-                distance,
-                direction,
-                basis: NestedCurve::try_new(parse_curve(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
+        8 => TextCurve::trimmed(
+            [
+                cursor.finite_real("trimmed curve first parameter")?,
+                cursor.finite_real("trimmed curve last parameter")?,
+            ],
+            parse_curve(cursor, depth + 1, table_index)?,
+        )?,
+        9 => TextCurve::offset(
+            cursor.finite_real("offset curve distance")?,
+            cursor.finite_vector("offset curve direction")?,
+            parse_curve(cursor, depth + 1, table_index)?,
+        )?,
         other => {
             return Err(CodecError::NotImplemented(format!(
                 "text B-rep 3D curve family {other} at table index {table_index}"
@@ -5299,14 +5349,13 @@ fn parse_nurbs_curve(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve, CodecErro
     // multiplicity tokens.
     let pole_count = cursor.declared("B-spline pole count", 3)?;
     let knot_count = cursor.declared("B-spline knot count", 2)?;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point("B-spline pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("B-spline weight")?);
-        }
-    }
+    let (mut control_points, mut weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point("B-spline pole"),
+        |cursor| cursor.finite_real("B-spline weight"),
+    )?;
     let knots = parse_knots(
         cursor,
         knot_count,
@@ -5336,14 +5385,13 @@ fn parse_bezier_curve(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve, CodecErr
     let rational = cursor.boolean("Bezier rational flag")?;
     let degree = cursor.count("Bezier degree", 64)?;
     let pole_count = degree + 1;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point("Bezier pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("Bezier weight")?);
-        }
-    }
+    let (control_points, weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point("Bezier pole"),
+        |cursor| cursor.finite_real("Bezier weight"),
+    )?;
     NurbsCurve::from_finite_lanes(
         u32::try_from(degree)
             .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
@@ -5608,6 +5656,16 @@ where
     I::try_from(native::model_id(kind, parent, child)).map_err(CodecError::malformed)
 }
 
+fn source_association(object_id: &str) -> Result<SourceObjectAssociation, CodecError> {
+    Ok(SourceObjectAssociation {
+        geometry_role: None,
+        format: cadmpeg_ir::codec_id!("fcstd"),
+        object_id: cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
+            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
+        instance_path: Vec::new(),
+    })
+}
+
 fn transfer_text_curves(
     ctx: &DecodeContext<'_>,
     payload: &ShapePayloadRecord,
@@ -5617,13 +5675,7 @@ fn transfer_text_curves(
     let Some(curves) = payload.payload.shape_set().map(|set| &set.curves) else {
         return Ok(transfer);
     };
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
-            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-        instance_path: Vec::new(),
-    };
+    let association = source_association(object_id)?;
     for (index, curve) in curves.iter().enumerate() {
         let id: CurveId = model_identity("curve", &payload.id, &(index + 1).to_string())?;
         append_text_curve(ctx, curve, id, &association, &mut transfer)?;
@@ -5862,13 +5914,7 @@ fn transfer_text_surfaces(
     let Some(surfaces) = payload.payload.shape_set().map(|set| &set.surfaces) else {
         return Ok(transfer);
     };
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
-            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-        instance_path: Vec::new(),
-    };
+    let association = source_association(object_id)?;
     for (index, surface) in surfaces.iter().enumerate() {
         let id: SurfaceId = model_identity("surface", &payload.id, &(index + 1).to_string())?;
         append_text_surface(

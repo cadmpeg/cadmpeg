@@ -6,15 +6,17 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, VertexId};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, LoopBoundary, LoopRing, Sense,
 };
 
-use super::{chained, coedge_trace, joint_tolerance, Line, Revolved, Trace};
+use super::{chained, coedge_trace, is_bare_ring, joint_tolerance, position, Line, Trace};
 use crate::writer::EPS_WRITE_DEGENERATE;
 
 /// A singular trim that the writer adds to a cone face at its apex: the
@@ -77,45 +79,42 @@ impl Apex {
 /// loop with the apex coedge does not close in the parameters.
 pub(super) fn trim(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
+    index: &ModelIndex<'_>,
     face: &Face,
     surface: &SurfaceGeometry,
-    form: &Revolved,
+    form: &RevolvedForm,
     face_loops: &[Vec<&Coedge>],
 ) -> Result<Option<(Vec<Trace>, Apex)>, ResourceLimit> {
-    if form.slope == 0.0 {
+    let RevolvedProfile::Ruled { radius, slope, .. } = form.profile else {
+        return Ok(None);
+    };
+    if slope == 0.0 {
         return Ok(None);
     }
     let stated = face.loops.stated().collect::<Vec<_>>();
     let ([coedges], [loop_id]) = (face_loops, stated.as_slice()) else {
         return Ok(None);
     };
-    if !ir.geometry.loops.iter().any(|loop_| {
-        loop_.id == **loop_id
-            && matches!(&loop_.boundary, LoopBoundary::Ring(ring) if ring.vertex_uses().is_empty())
-    }) {
+    if !is_bare_ring(index, loop_id) {
         return Ok(None);
     }
     let mut traced = Vec::with_capacity(coedges.len() + 1);
     for coedge in coedges {
-        let Ok(trace @ Trace::Line(_)) = coedge_trace(ctx, ir, surface, form, coedge)? else {
+        let Ok(trace @ Trace::Line(_)) = coedge_trace(ctx, index, surface, form, coedge)? else {
             return Ok(None);
         };
         traced.push(trace);
     }
-    let tolerance = joint_tolerance(ir);
-    let height = -form.radius / form.slope;
+    let tolerance = joint_tolerance(index.ir());
+    let height = -radius / slope;
     let apex = Point3::new(
         form.origin.x + form.z.x * height,
         form.origin.y + form.z.y * height,
         form.origin.z + form.z.z * height,
     );
     let end_vertex = |coedge: &Coedge| {
-        let ends = ir
-            .geometry
-            .edges
-            .iter()
-            .find(|edge| edge.id == coedge.edge)?
+        let ends = index
+            .edges(coedge.edge.as_str(), StandardIndex)?
             .ends
             .as_ref()?;
         Some(match coedge.sense {
@@ -124,11 +123,8 @@ pub(super) fn trim(
         })
     };
     let start_vertex = |coedge: &Coedge| {
-        let ends = ir
-            .geometry
-            .edges
-            .iter()
-            .find(|edge| edge.id == coedge.edge)?
+        let ends = index
+            .edges(coedge.edge.as_str(), StandardIndex)?
             .ends
             .as_ref()?;
         Some(match coedge.sense {
@@ -137,32 +133,19 @@ pub(super) fn trim(
         })
     };
     let at_apex = |id: &VertexId| {
-        let point = &ir
-            .geometry
-            .vertices
-            .iter()
-            .find(|vertex| vertex.id == *id)?
-            .point;
-        let position = ir
-            .geometry
-            .points
-            .iter()
-            .find(|candidate| candidate.id == *point)?
-            .position()
-            .get();
-        let distance = position.distance(apex);
+        let distance = position(index, id)?.distance(apex);
         (distance <= tolerance).then_some(distance)
     };
     let count = coedges.len();
     let junctions = (0..count)
-        .filter_map(|index| {
-            let next = (index + 1) % count;
-            let vertex = end_vertex(coedges[index])?;
+        .filter_map(|at| {
+            let next = (at + 1) % count;
+            let vertex = end_vertex(coedges[at])?;
             let distance = at_apex(&vertex)?;
-            (start_vertex(coedges[next])? == vertex).then_some((index, vertex, distance))
+            (start_vertex(coedges[next])? == vertex).then_some((at, vertex, distance))
         })
         .collect::<Vec<_>>();
-    let [(index, vertex, distance)] = junctions.as_slice() else {
+    let [(junction, vertex, distance)] = junctions.as_slice() else {
         return Ok(None);
     };
     let travel = traced
@@ -172,7 +155,7 @@ pub(super) fn trim(
             end.u - start.u
         })
         .sum::<f64>();
-    let scale = form.radius.max(1.0);
+    let scale = radius.max(1.0);
     if travel.abs() * scale <= tolerance || (TAU - travel.abs()) * scale <= tolerance {
         return Ok(None);
     }
@@ -202,21 +185,15 @@ pub(super) fn trim(
         let face = face.id.as_str();
         let edge = EdgeId::try_from(super::super::derived_id(face, "edge", "apex")?).ok()?;
         let coedge = CoedgeId::try_from(super::super::derived_id(face, "coedge", "apex")?).ok()?;
-        let geometry = &ir.geometry;
-        let taken = geometry.edges.iter().any(|record| record.id == edge)
-            || geometry.coedges.iter().any(|record| record.id == coedge)
+        let taken = index.edges(edge.as_str(), StandardIndex).is_some()
+            || index.coedges(coedge.as_str(), StandardIndex).is_some()
             || coedges
                 .iter()
                 .map(|record| &record.id)
                 .chain([&coedge])
                 .any(|id| {
                     super::super::derived_id(id.as_str(), "pcurve", "analytic").is_none_or(
-                        |pcurve| {
-                            geometry
-                                .pcurves
-                                .iter()
-                                .any(|record| record.id.as_str() == pcurve)
-                        },
+                        |pcurve| index.pcurves(pcurve.as_str(), StandardIndex).is_some(),
                     )
                 });
         (!taken).then_some((edge, coedge))
@@ -224,9 +201,9 @@ pub(super) fn trim(
     let Some((edge_id, coedge_id)) = ids() else {
         return Ok(None);
     };
-    let [_, arrival] = traced[*index].ends();
+    let [_, arrival] = traced[*junction].ends();
     traced.insert(
-        index + 1,
+        junction + 1,
         Trace::Line(Line {
             coedge: coedge_id.clone(),
             sense: Sense::Forward,
@@ -236,14 +213,14 @@ pub(super) fn trim(
             rate: Point2::new(-travel.signum(), 0.0),
         }),
     );
-    let Some(chain) = chained(ir, form, traced) else {
+    let Some(chain) = chained(index.ir(), form, traced) else {
         return Ok(None);
     };
     let mut ring = coedges
         .iter()
         .map(|coedge| coedge.id.clone())
         .collect::<Vec<_>>();
-    ring.insert(index + 1, coedge_id.clone());
+    ring.insert(junction + 1, coedge_id.clone());
     let Ok(ring) = LoopRing::new(ring, Vec::new()) else {
         return Ok(None);
     };

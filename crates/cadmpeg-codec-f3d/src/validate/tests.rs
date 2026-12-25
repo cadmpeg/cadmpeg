@@ -13,6 +13,10 @@
 pub(crate) mod align;
 
 use crate::records::topology::construction::DesignConstructionOperandGroupFrame;
+use crate::records::topology::construction::{
+    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
+};
+use crate::test_support::operand_group_frame;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -44,9 +48,11 @@ mod edge_treatment_vertex;
 mod entity_bindings;
 mod extrude_extent;
 mod extrude_group;
+mod extrude_limit_faces;
 mod extrude_member;
 mod extrude_omitted_offset;
 mod extrude_operation_state;
+mod extrude_profile_places;
 mod extrude_prologue_offsets;
 mod face_boundary;
 mod face_group;
@@ -60,32 +66,65 @@ mod move_transform;
 mod operand_group_carrier;
 mod parameter_owner;
 mod parameter_scope;
+mod primitive_target_roles;
 mod repro_fragments;
 mod revolve_target_roles;
+mod ruled_surface;
 mod shape_target_ordinal;
 mod split_face;
 mod stored_flags;
+mod subentity_tags;
 mod sweep_body_roles;
 mod thread_link;
 mod timeline;
 mod xref;
 
+/// The document decoded from the generated archive with its protein assets.
+#[track_caller]
+fn generated_ir() -> cadmpeg_ir::CadIr {
+    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .expect("generated F3D decode");
+    decoded.into_parts().0
+}
+
+/// The findings of native validation for `ir`.
+#[track_caller]
+pub(super) fn native_findings(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
+    crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, ir))
+        .expect("validate the native namespace")
+}
+
+/// The validation context of the F3D codec over `ir` and `native`.
+fn validation_ctx<'a, 'd>(
+    ir: &'a cadmpeg_ir::CadIr,
+    native: &'a crate::native::F3dNative,
+    decode: &'a cadmpeg_core::decode::DecodeContext<'d>,
+) -> super::Ctx<'a, 'd> {
+    super::Ctx::new(ir, native, decode, F3dCodec.native_token())
+}
+
+/// The findings `validate` adds for `native` beside the unit cube.
+fn findings_of(
+    native: &crate::native::F3dNative,
+    validate: impl FnOnce(&super::Ctx<'_, '_>, &mut Vec<cadmpeg_ir::report::check::Finding>),
+) -> Vec<cadmpeg_ir::report::check::Finding> {
+    crate::test_support::with_decode_context(|decode| {
+        let ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+        let ctx = validation_ctx(&ir, native, decode);
+        let mut findings = Vec::new();
+        validate(&ctx, &mut findings);
+        findings
+    })
+}
+
 fn recipe_reference() -> crate::records::dimensions::DesignRecipeReference {
     crate::records::dimensions::DesignRecipeReference {
-        selector: 1,
         selector_offset: 20,
-        token: "3".into(),
-        token_integer: 0,
         token_offset: 28,
-        design_reference: 329,
         design_reference_offset: 37,
-        candidate_faces: vec![
-            cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#10").expect("identity grammar")
-        ],
-        candidate_edges: Vec::new(),
-        alternate_selector_faces: Vec::new(),
-        alternate_selector_edges: Vec::new(),
-        operand_offset: None,
+        ..crate::test_support::history::unlocated_recipe_reference(1, "3", 329, &[10])
     }
 }
 
@@ -189,9 +228,7 @@ fn validation_accepts_class_410_component_insert_identity_frame() {
         native.design_parameter_scopes.push(scope);
     }
 
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = native_findings(&ir);
     assert!(!findings.iter().any(|finding| {
         finding.entity.as_deref() == Some(scope_id.as_str())
             && finding.message == "Fusion Design parameter scope has an invalid paired frame"
@@ -204,9 +241,7 @@ fn validation_accepts_class_410_component_insert_identity_frame() {
     {
         slot.construction = None;
     }
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &envelope_only).unwrap()
-    });
+    let findings = native_findings(&envelope_only);
     assert!(!findings.iter().any(|finding| {
         finding.entity.as_deref() == Some(scope_id.as_str())
             && finding.message == "Fusion Design parameter scope has an invalid paired frame"
@@ -214,9 +249,7 @@ fn validation_accepts_class_410_component_insert_identity_frame() {
 
     f3d_native_mut(&mut ir).design_parameter_scopes[0].paired_class_tag =
         crate::records::references::DesignClassTag::try_from("263".to_owned()).unwrap();
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = native_findings(&ir);
     assert!(findings.iter().any(|finding| {
         finding.entity.as_deref() == Some(scope_id.as_str())
             && finding.message == "Fusion Design parameter scope has an invalid paired frame"
@@ -229,13 +262,22 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
         decal::DesignRecordHeader,
         feature::{
             extrude::{
-                DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue,
-                DesignExtrudeStart,
+                DesignExtrudeDistanceTail, DesignExtrudeExtent, DesignExtrudeMeasurement,
+                DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
             },
             scope::{DesignExtrudeScope, DesignFeatureKind, DesignParameterScope},
         },
         identity::ReferenceRun,
     };
+
+    fn tail(measurement_offset: u64) -> DesignExtrudeDistanceTail {
+        DesignExtrudeDistanceTail {
+            target_option: 0,
+            target_option_offset: 135,
+            measurement: DesignExtrudeMeasurement::EachSide,
+            measurement_offset,
+        }
+    }
 
     let stream = "f3d:Design/BulkStream.dat";
     let scope_id = format!("{stream}:design-parameter-scope#0");
@@ -264,6 +306,7 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
                     side_extent_discriminators: [1, 1],
                     side_extent_discriminator_offsets: [126, 139],
                     extent: Some(DesignExtrudeExtent::SymmetricDistance),
+                    distance_tail: None,
                     direction_face_extend_offsets: [31, 35],
                     direction_reversed: false,
                     direction_reversed_offset: 39,
@@ -290,15 +333,20 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
         native.design_parameter_scopes.push(scope.clone());
     }
     let has_invalid_frame = |ir: &cadmpeg_ir::CadIr| {
-        crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native(ctx, ir).expect("validate the native namespace")
-        })
-        .iter()
-        .any(|finding| {
+        native_findings(ir).iter().any(|finding| {
             finding.entity.as_deref() == Some(scope_id.as_str())
                 && finding.message == "Fusion Design parameter scope has an invalid paired frame"
         })
     };
+    assert!(!has_invalid_frame(&ir));
+
+    let mut measured = scope.clone();
+    if let Some(DesignExtrudePrologue::LegacyShifted { distance_tail, .. }) =
+        measured.extrude_prologue_mut()
+    {
+        *distance_tail = Some(tail(151));
+    }
+    f3d_native_mut(&mut ir).design_parameter_scopes[0] = measured;
     assert!(!has_invalid_frame(&ir));
 
     let mutations: &[fn(&mut DesignParameterScope)] = &[
@@ -336,6 +384,13 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
                 scope.extrude_prologue_mut()
             {
                 *extent = Some(DesignExtrudeExtent::TwoSidedDistance);
+            }
+        },
+        |scope| {
+            if let Some(DesignExtrudePrologue::LegacyShifted { distance_tail, .. }) =
+                scope.extrude_prologue_mut()
+            {
+                *distance_tail = Some(tail(152));
             }
         },
     ];
@@ -434,9 +489,7 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
             ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         )
         .unwrap();
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = native_findings(&ir);
     assert!(
         !findings.iter().any(|finding| {
             finding.message.contains("feature timeline")
@@ -463,11 +516,7 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
             ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         )
         .unwrap();
-    assert!(crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(|finding| {
+    assert!(native_findings(&ir).iter().any(|finding| {
         finding.entity.as_deref()
             == Some(
                 duplicate_type_owner.design_feature_timelines[0]
@@ -503,11 +552,7 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
             ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         )
         .unwrap();
-    assert!(crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(|finding| {
+    assert!(native_findings(&ir).iter().any(|finding| {
         finding.entity.as_deref() == Some(native.design_feature_timelines[0].id().as_str())
             && finding.message == "Fusion Design feature timeline has an invalid typed frame"
     }));
@@ -547,9 +592,7 @@ fn validation_accepts_carrier_local_component_references() {
         ]);
     }
 
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = native_findings(&ir);
     assert!(!findings
         .iter()
         .any(|finding| finding.message.contains("component occurrence")));
@@ -600,10 +643,7 @@ fn validation_scopes_direct_body_operand_ordinals_by_owning_scope() {
                     } else {
                         vec![1, 2, 3, 4, 5, operand_record_index]
                     });
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
+                draft.layout_fixture_frame();
             })
             .unwrap();
         if let crate::records::feature::scope::DesignScopePayloadMut::Combine(slot) =
@@ -730,9 +770,7 @@ fn validation_scopes_direct_body_operand_ordinals_by_owning_scope() {
         native.design_body_recipe_operands = operands;
     }
 
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = native_findings(&ir);
     let invalid_operands = findings
         .iter()
         .filter(|finding| {
@@ -764,10 +802,7 @@ fn validation_accepts_hole_and_surface_trim_construction_group_roles() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![100, 101, 200, 201]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let group = |record_index: u32,
@@ -790,25 +825,12 @@ fn validation_accepts_hole_and_surface_trim_construction_group_roles() {
                     offset: byte_offset + 26,
                 }],
                 lost_edge_references: Vec::new(),
-                frame: DesignConstructionOperandGroupFrame::try_from(
-                    crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                        member_count_offset: byte_offset + 21,
-                        auxiliary_records: Vec::new(),
-                        auxiliary_paths: Vec::new(),
-                        trailing_records: Vec::new(),
-                        trailing_transforms: Vec::new(),
-                        trailing_dual_transforms: Vec::new(),
-                        trailing_flags: Vec::new(),
-                        opaque_index: 1,
-                        opaque_index_offset: role_offset + 18,
-                        opaque_scalar: 0.0,
-                        opaque_scalar_offset: role_offset + 22,
-                        variant: false,
-                        closing_flag: false,
-                    },
-                )
+                frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(
+                    byte_offset + 21,
+                    role_offset + 18,
+                ))
                 .unwrap(),
-                operand_role: crate::records::topology::construction::DesignConstructionOperandRole::Other(role),
+                operand_role: DesignConstructionOperandRole::Other(role),
                 role_offset,
                 paired_class_tag: crate::records::references::DesignClassTag::try_from(
                     "258".to_owned(),
@@ -861,32 +883,16 @@ fn validation_accepts_hole_and_surface_trim_construction_group_roles() {
     let invalid_frame = |finding: &cadmpeg_ir::report::check::Finding| {
         finding.message == "Fusion Design construction operand group has an invalid frame"
     };
-    assert!(!crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(invalid_frame));
+    assert!(!native_findings(&ir).iter().any(invalid_frame));
 
     // A Hole body group can use role 0x8 for its whole-body recipe operand.
     f3d_native_mut(&mut ir).design_construction_operand_groups[1].operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
-            DesignOperandRole::BODIES_B,
-        );
-    assert!(!crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(invalid_frame));
+        DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
+    assert!(!native_findings(&ir).iter().any(invalid_frame));
 
     f3d_native_mut(&mut ir).design_construction_operand_groups[1].operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
-            DesignOperandRole::PROFILE,
-        );
-    assert!(crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(invalid_frame));
+        DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
+    assert!(native_findings(&ir).iter().any(invalid_frame));
 
     {
         let mut native = f3d_native_mut(&mut ir);
@@ -898,25 +904,13 @@ fn validation_accepts_hole_and_surface_trim_construction_group_roles() {
             })
             .unwrap();
         native.design_construction_operand_groups[1].operand_role =
-            crate::records::topology::construction::DesignConstructionOperandRole::Other(
-                DesignOperandRole::ROLE_0X21,
-            );
+            DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X21);
     }
-    assert!(!crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(invalid_frame));
+    assert!(!native_findings(&ir).iter().any(invalid_frame));
 
     f3d_native_mut(&mut ir).design_construction_operand_groups[1].operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
-            DesignOperandRole::BODIES_B,
-        );
-    assert!(crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(invalid_frame));
+        DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
+    assert!(native_findings(&ir).iter().any(invalid_frame));
 }
 
 #[test]
@@ -965,10 +959,7 @@ fn validation_checks_generic_sweep_group_carriers() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![1, 2, 3, 4, 20, 21]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let path_group = DesignConstructionOperandGroup::try_from(
@@ -982,28 +973,9 @@ fn validation_checks_generic_sweep_group_carriers() {
                 .unwrap(),
             members: Vec::new(),
             lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 1_021,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
-                    trailing_records: Vec::new(),
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 1_058,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 1_062,
-                    variant: false,
-                    closing_flag: false,
-                },
-            )
-            .unwrap(),
-            operand_role:
-                crate::records::topology::construction::DesignConstructionOperandRole::Other(
-                    DesignOperandRole::ROLE_0X5,
-                ),
+            frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1_021, 1_058))
+                .unwrap(),
+            operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
             role_offset: 1_040,
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
                 "258".to_owned(),
@@ -1036,16 +1008,14 @@ fn validation_checks_generic_sweep_group_carriers() {
     }
 
     let group_native_finding_count = |ir: &cadmpeg_ir::CadIr| {
-        crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native(ctx, ir).expect("validate the native namespace")
-        })
-        .iter()
-        .filter(|finding| {
-            finding.entity.as_deref()
-                == Some("f3d:Design/BulkStream.dat:design-construction-operand-group#20")
-                && finding.check == cadmpeg_ir::report::check::Check::NativeLinks
-        })
-        .count()
+        native_findings(ir)
+            .iter()
+            .filter(|finding| {
+                finding.entity.as_deref()
+                    == Some("f3d:Design/BulkStream.dat:design-construction-operand-group#20")
+                    && finding.check == cadmpeg_ir::report::check::Check::NativeLinks
+            })
+            .count()
     };
     // The empty group violates both its counted frame and its typed-member
     // carrier invariant. The validator reports those independent failures.
@@ -1075,27 +1045,20 @@ fn validation_checks_generic_sweep_group_carriers() {
     // Both body roles are admitted Sweep roles; a role outside the Sweep set
     // adds the frame finding.
     f3d_native_mut(&mut ir).design_construction_operand_groups[0].operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
-            DesignOperandRole::BODIES_B,
-        );
+        DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
     assert_eq!(group_native_finding_count(&ir), 1);
 
     f3d_native_mut(&mut ir).design_construction_operand_groups[0].operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
-            DesignOperandRole::ROLE_0X10,
-        );
+        DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X10);
     assert_eq!(group_native_finding_count(&ir), 2);
 }
 
-/// A sketch point identity is unique within its Sketch. Distinct curve records
-/// of one Sketch can carry one `(primary, secondary)` identity pair.
-#[test]
-fn validation_rejects_shared_point_identities_and_accepts_shared_curve_identities() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
-    let (mut ir, _, _) = decoded.into_parts();
+/// The generated document whose second sketch point takes the persistent
+/// identity of the first and whose second curve takes the identities of the
+/// first, with `owners` as the owners of each first and second entity. Returns
+/// the ids of the second point and curve.
+fn shared_sketch_identities(owners: [Option<u32>; 2]) -> (cadmpeg_ir::CadIr, String, String) {
+    let mut ir = generated_ir();
     let (point_id, curve_id) = {
         let mut native = f3d_native_mut(&mut ir);
         assert!(native.sketch_points.len() >= 2);
@@ -1112,22 +1075,28 @@ fn validation_rejects_shared_point_identities_and_accepts_shared_curve_identitie
         };
         *persistent_id = std::num::NonZeroU64::new(source_id).unwrap();
         native.sketch_points[1].try_set_record_form(form).unwrap();
-        native.sketch_points[0].owner_reference = Some(100);
-        native.sketch_points[1].owner_reference = Some(100);
         native.sketch_curve_identities[1].primary_id = native.sketch_curve_identities[0].primary_id;
         native.sketch_curve_identities[1].secondary_id =
             native.sketch_curve_identities[0].secondary_id;
-        native.sketch_curve_identities[0].owner_reference = Some(100);
-        native.sketch_curve_identities[1].owner_reference = Some(100);
+        for (index, owner) in owners.into_iter().enumerate() {
+            native.sketch_points[index].owner_reference = owner;
+            native.sketch_curve_identities[index].owner_reference = owner;
+        }
         (
             native.sketch_points[1].id.clone(),
             native.sketch_curve_identities[1].id.clone(),
         )
     };
+    (ir, point_id, curve_id)
+}
 
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+/// A sketch point identity is unique within its Sketch. Distinct curve records
+/// of one Sketch can carry one `(primary, secondary)` identity pair.
+#[test]
+fn validation_rejects_shared_point_identities_and_accepts_shared_curve_identities() {
+    let (ir, point_id, curve_id) = shared_sketch_identities([Some(100), Some(100)]);
+
+    let findings = native_findings(&ir);
     assert!(findings.iter().any(|finding| {
         finding.check == cadmpeg_ir::report::check::Check::NativeLinks
             && finding.entity.as_deref() == Some(point_id.as_str())
@@ -1142,45 +1111,9 @@ fn validation_rejects_shared_point_identities_and_accepts_shared_curve_identitie
 
 #[test]
 fn validation_accepts_sketch_geometry_persistent_identities_reused_by_another_owner() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
-    let (mut ir, _, _) = decoded.into_parts();
-    let (point_id, curve_id) = {
-        let mut native = f3d_native_mut(&mut ir);
-        assert!(native.sketch_points.len() >= 2);
-        assert!(native.sketch_curve_identities.len() >= 2);
-        let source_id = native.sketch_points[0]
-            .persistent_id()
-            .expect("generated point identity");
-        let mut form = native.sketch_points[1].record_form().clone().into_raw();
-        let crate::records::sketch_geometry::SketchPointRecordForm::Version11 {
-            persistent_id, ..
-        } = &mut form
-        else {
-            panic!("generated point has a version-11 record form");
-        };
-        *persistent_id = std::num::NonZeroU64::new(source_id).unwrap();
-        native.sketch_points[1].try_set_record_form(form).unwrap();
-        native.sketch_points[0].owner_reference = Some(100);
-        native.sketch_points[1].owner_reference = Some(101);
-        native.sketch_curve_identities[1].primary_id = native.sketch_curve_identities[0].primary_id;
-        native.sketch_curve_identities[1].secondary_id =
-            native.sketch_curve_identities[0].secondary_id;
-        native.sketch_curve_identities[0].owner_reference = Some(100);
-        native.sketch_curve_identities[1].owner_reference = Some(101);
-        (
-            native.sketch_points[1].id.clone(),
-            native.sketch_curve_identities[1].id.clone(),
-        )
-    };
+    let (ir, point_id, curve_id) = shared_sketch_identities([Some(100), Some(101)]);
 
-    assert!(!crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(|finding| {
+    assert!(!native_findings(&ir).iter().any(|finding| {
         finding.check == cadmpeg_ir::report::check::Check::NativeLinks
             && (finding.entity.as_deref() == Some(point_id.as_str())
                 || finding.entity.as_deref() == Some(curve_id.as_str()))
@@ -1190,41 +1123,9 @@ fn validation_accepts_sketch_geometry_persistent_identities_reused_by_another_ow
 
 #[test]
 fn validation_accepts_sketch_geometry_identities_with_unknown_owner() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
-    let (mut ir, _, _) = decoded.into_parts();
-    {
-        let mut native = f3d_native_mut(&mut ir);
-        assert!(native.sketch_points.len() >= 2);
-        assert!(native.sketch_curve_identities.len() >= 2);
-        let source_id = native.sketch_points[0]
-            .persistent_id()
-            .expect("generated point identity");
-        let mut form = native.sketch_points[1].record_form().clone().into_raw();
-        let crate::records::sketch_geometry::SketchPointRecordForm::Version11 {
-            persistent_id, ..
-        } = &mut form
-        else {
-            panic!("generated point has a version-11 record form");
-        };
-        *persistent_id = std::num::NonZeroU64::new(source_id).unwrap();
-        native.sketch_points[1].try_set_record_form(form).unwrap();
-        native.sketch_points[0].owner_reference = None;
-        native.sketch_points[1].owner_reference = None;
-        native.sketch_curve_identities[1].primary_id = native.sketch_curve_identities[0].primary_id;
-        native.sketch_curve_identities[1].secondary_id =
-            native.sketch_curve_identities[0].secondary_id;
-        native.sketch_curve_identities[0].owner_reference = None;
-        native.sketch_curve_identities[1].owner_reference = None;
-    }
+    let (ir, _, _) = shared_sketch_identities([None, None]);
 
-    assert!(!crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(|finding| {
+    assert!(!native_findings(&ir).iter().any(|finding| {
         finding.check == cadmpeg_ir::report::check::Check::NativeLinks
             && finding.message.contains("persistent identity")
     }));
@@ -1232,11 +1133,7 @@ fn validation_accepts_sketch_geometry_identities_with_unknown_owner() {
 
 #[test]
 fn validation_rejects_aliased_sketch_geometry_records() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
-    let (mut ir, _, _) = decoded.into_parts();
+    let mut ir = generated_ir();
     let curve_id = {
         let mut native = f3d_native_mut(&mut ir);
         let point_record_index = native.sketch_points[0].record_index;
@@ -1244,11 +1141,7 @@ fn validation_rejects_aliased_sketch_geometry_records() {
         native.sketch_curve_identities[0].id.clone()
     };
 
-    assert!(crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(|finding| {
+    assert!(native_findings(&ir).iter().any(|finding| {
         finding.check == cadmpeg_ir::report::check::Check::NativeLinks
             && finding.entity.as_deref() == Some(curve_id.as_str())
             && finding
@@ -1259,11 +1152,7 @@ fn validation_rejects_aliased_sketch_geometry_records() {
 
 #[test]
 fn validation_rejects_duplicate_design_entity_suffixes() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
-    let (mut ir, _, _) = decoded.into_parts();
+    let mut ir = generated_ir();
     let duplicate_id = {
         let mut native = f3d_native_mut(&mut ir);
         let mut duplicate = native
@@ -1281,11 +1170,7 @@ fn validation_rejects_duplicate_design_entity_suffixes() {
         id
     };
 
-    assert!(crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(|finding| {
+    assert!(native_findings(&ir).iter().any(|finding| {
         finding.check == cadmpeg_ir::report::check::Check::NativeLinks
             && finding.entity.as_deref() == Some(duplicate_id.as_str())
             && finding.message.contains("entity suffix is duplicated")
@@ -1294,11 +1179,7 @@ fn validation_rejects_duplicate_design_entity_suffixes() {
 
 #[test]
 fn validation_accepts_user_design_parameter_frame() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated F3D decode");
-    let (mut ir, _, _) = decoded.into_parts();
+    let mut ir = generated_ir();
     let parameter = crate::records::parameters::DesignParameter::try_from(
         crate::records::parameters::DesignParameterDraft {
             id: "f3d:generated:design-parameter#0".into(),
@@ -1330,10 +1211,7 @@ fn validation_accepts_user_design_parameter_frame() {
     )
     .unwrap();
     f3d_native_mut(&mut ir).design_parameters.push(parameter);
-    assert!(crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .is_empty());
+    assert!(native_findings(&ir).is_empty());
 }
 
 #[test]
@@ -1467,9 +1345,7 @@ fn validation_accepts_legacy_owner_frames_and_ownerless_class_287_parameters() {
         ]);
     }
 
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = native_findings(&ir);
     assert!(
         findings.iter().all(|finding| {
             !finding
@@ -1503,6 +1379,8 @@ fn validation_accepts_grouped_and_direct_extrude_profiles() {
     let profile = DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 20,
             byte_offset: 200,
@@ -1600,27 +1478,17 @@ fn validation_accepts_grouped_and_direct_extrude_profiles() {
             }],
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 420,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
+                DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![crate::records::identity::Located {
                         value: 31,
                         offset: 440,
                     }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 468,
                     opaque_scalar: 0.5,
-                    opaque_scalar_offset: 472,
-                    variant: false,
-                    closing_flag: false,
+                    ..operand_group_frame(420, 468)
                 },
             )
             .unwrap(),
-            operand_role: crate::records::topology::construction::DesignConstructionOperandRole::ExtrudeProfile,
+            operand_role: DesignConstructionOperandRole::ExtrudeProfile,
             role_offset: 450,
 
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
@@ -1641,9 +1509,7 @@ fn validation_accepts_grouped_and_direct_extrude_profiles() {
     let profile_message = |finding: &cadmpeg_ir::report::check::Finding| {
         finding.message == "Fusion Design Extrude profile conflicts with its profile operand group"
     };
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = native_findings(&ir);
     assert!(!findings.iter().any(profile_message));
     assert!(!findings
         .iter()
@@ -1652,22 +1518,14 @@ fn validation_accepts_grouped_and_direct_extrude_profiles() {
     f3d_native_mut(&mut ir)
         .design_construction_operand_groups
         .push(group);
-    assert!(crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(profile_message));
+    assert!(native_findings(&ir).iter().any(profile_message));
 
     let profile = f3d_native_mut(&mut ir).design_parameter_scopes[0]
         .extrude_mut()
         .unwrap()
         .extrude_profile
         .take();
-    assert!(!crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(profile_message));
+    assert!(!native_findings(&ir).iter().any(profile_message));
     f3d_native_mut(&mut ir).design_parameter_scopes[0]
         .extrude_mut()
         .unwrap()
@@ -1676,21 +1534,13 @@ fn validation_accepts_grouped_and_direct_extrude_profiles() {
     f3d_native_mut(&mut ir)
         .design_construction_operand_groups
         .clear();
-    assert!(!crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(profile_message));
+    assert!(!native_findings(&ir).iter().any(profile_message));
 
     f3d_native_mut(&mut ir).design_parameter_scopes[0]
         .extrude_profile_mut()
         .expect("test Extrude profile")
         .scope_reference_ordinal = 1;
-    assert!(crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(profile_message));
+    assert!(native_findings(&ir).iter().any(profile_message));
 }
 
 #[test]
@@ -1719,30 +1569,16 @@ fn validation_accepts_unindexed_construction_identity_terminal() {
             members: Vec::new(),
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 1_021,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
+                DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![crate::records::identity::Located {
                         value: 101,
                         offset: 1_025,
                     }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 1_059,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 1_063,
-                    variant: false,
-                    closing_flag: false,
+                    ..operand_group_frame(1_021, 1_059)
                 },
             )
             .unwrap(),
-            operand_role:
-                crate::records::topology::construction::DesignConstructionOperandRole::Other(
-                    DesignOperandRole::from_raw(0),
-                ),
+            operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::from_raw(0)),
             role_offset: 1_041,
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
                 "261".to_owned(),
@@ -1823,11 +1659,7 @@ fn validation_accepts_unindexed_construction_identity_terminal() {
         finding.entity.as_deref() == Some(identity_id.as_str())
             && finding.message.contains("invalid nested frame")
     };
-    assert!(!crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(invalid_identity));
+    assert!(!native_findings(&ir).iter().any(invalid_identity));
 
     let mut native = crate::native::F3dNative::load_inner(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -1846,11 +1678,7 @@ fn validation_accepts_unindexed_construction_identity_terminal() {
             ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         )
         .unwrap();
-    assert!(crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(invalid_identity));
+    assert!(native_findings(&ir).iter().any(invalid_identity));
 }
 
 #[test]
@@ -1881,25 +1709,9 @@ fn validation_accepts_marked_sketch_curve_entity_selection_frame() {
                 offset: 926,
             }],
             lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 921,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
-                    trailing_records: Vec::new(),
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 971,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 975,
-                    variant: false,
-                    closing_flag: false,
-                },
-            )
-            .unwrap(),
-            operand_role: crate::records::topology::construction::DesignConstructionOperandRole::ExtrudeProfile,
+            frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(921, 971))
+                .unwrap(),
+            operand_role: DesignConstructionOperandRole::ExtrudeProfile,
             role_offset: 953,
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
                 "265".to_owned(),
@@ -1969,11 +1781,7 @@ fn validation_accepts_marked_sketch_curve_entity_selection_frame() {
             && finding.message
                 == "Fusion Design entity-selection operand has an invalid nested frame"
     };
-    assert!(!crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(invalid_entity_selection));
+    assert!(!native_findings(&ir).iter().any(invalid_entity_selection));
 }
 
 mod face_recipe_lengths;
@@ -1983,7 +1791,9 @@ mod rigid_alignment;
 mod work_plane;
 
 mod loft_lists;
+mod past_subentity_tags;
 mod sketch_point_frames;
+mod two_clause_edge_recipe;
 mod unclosed_operand_group;
 
 mod profile_curves;

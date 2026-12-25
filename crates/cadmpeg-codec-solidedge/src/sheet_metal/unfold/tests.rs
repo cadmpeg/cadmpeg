@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 
@@ -12,7 +10,6 @@ use cadmpeg_ir::design::options::NativeOption;
 
 use super::bends::bend_faces;
 use crate::test_support::{bends_proxy, kind_document, BendSpec, Operand};
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
@@ -20,65 +17,48 @@ const EPS_VALUE: f64 = 1e-9;
 const UNFOLD_BENDS: usize = 96;
 
 fn decode(function: &str) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(kind_document(function, &Operand::None, &[], &[])),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    crate::test_support::decode(kind_document(function, &Operand::None, &[], &[]))
 }
 
 fn decode_bends(function: &str, proxy: &[u8], after: usize) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(kind_document(
-                function,
-                &Operand::Proxy(proxy, after),
-                &[],
-                &[],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    crate::test_support::decode(kind_document(
+        function,
+        &Operand::Proxy(proxy, after),
+        &[],
+        &[],
+    ))
+}
+
+fn option_value<'a>(result: &'a DecodeResult, name: &str) -> Option<&'a NativeOption> {
+    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
+    else {
+        panic!("expected a sheet-metal operation");
+    };
+    sheet
+        .native_options
+        .iter()
+        .find_map(|(key, value)| (key.as_str() == format!("solidedge:{name}")).then_some(value))
 }
 
 fn option_mm(result: &DecodeResult, name: &str) -> Option<f64> {
-    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
-    else {
-        panic!("expected a sheet-metal operation");
-    };
-    sheet.native_options.iter().find_map(|(key, value)| {
-        let NativeOption::Length(Dimension::Literal(length)) = value else {
-            return None;
-        };
-        (key.as_str() == format!("solidedge:{name}")).then(|| length.get())
-    })
+    match option_value(result, name)? {
+        NativeOption::Length(Dimension::Literal(length)) => Some(length.get()),
+        _ => None,
+    }
 }
 
 fn option_angle(result: &DecodeResult, name: &str) -> Option<f64> {
-    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
-    else {
-        panic!("expected a sheet-metal operation");
-    };
-    sheet.native_options.iter().find_map(|(key, value)| {
-        let NativeOption::Angle(Dimension::Literal(angle)) = value else {
-            return None;
-        };
-        (key.as_str() == format!("solidedge:{name}")).then(|| angle.get())
-    })
+    match option_value(result, name)? {
+        NativeOption::Angle(Dimension::Literal(angle)) => Some(angle.get()),
+        _ => None,
+    }
 }
 
 fn option_integer(result: &DecodeResult, name: &str) -> Option<i64> {
-    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
-    else {
-        panic!("expected a sheet-metal operation");
-    };
-    sheet.native_options.iter().find_map(|(key, value)| {
-        let NativeOption::Integer(Dimension::Literal(number)) = value else {
-            return None;
-        };
-        (key.as_str() == format!("solidedge:{name}")).then_some(*number)
-    })
+    match option_value(result, name)? {
+        NativeOption::Integer(Dimension::Literal(number)) => Some(*number),
+        _ => None,
+    }
 }
 
 fn kind(result: &DecodeResult) -> &SheetMetalKind {
@@ -206,18 +186,6 @@ fn a_bends_proxy_with_different_arc_spans_states_no_bend() {
     let at = 695 + 10 + 89;
     proxy[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
     assert!(bend_faces(&proxy).is_none());
-}
-
-#[test]
-fn the_flat_length_of_a_bend_follows_the_neutral_factor_and_setback() {
-    // Section 15.6: L1 + L2 - 2 (r + t) tan(a / 2) + (r + K t) a.
-    let developed = |l1: f64, l2: f64, r: f64, t: f64, k: f64, a: f64| {
-        l1 + l2 - 2.0 * (r + t) * (a / 2.0).tan() + (r + k * t) * a
-    };
-    let quarter = developed(40.0, 15.0, 1.0, 2.0, 0.44, std::f64::consts::FRAC_PI_2);
-    assert!((quarter - (55.0 - 6.0 + 1.88 * std::f64::consts::FRAC_PI_2)).abs() <= EPS_VALUE);
-    // A straight sheet (a = 0) keeps the sum of the lengths.
-    assert!((developed(40.0, 15.0, 1.0, 2.0, 0.44, 0.0) - 55.0).abs() <= EPS_VALUE);
 }
 
 #[test]

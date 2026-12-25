@@ -15,10 +15,11 @@
 //! names one occurrence this document transfers, each body list entry takes
 //! the participant entry form, each body descriptor is named, and the kernel
 //! stream decodes without withheld records into exactly the named bodies. A
-//! document that fails any of these keeps its changed solids in the native
-//! records under `assembly.changed-solid-native`, because the `AmBRep` stream
-//! holds all of them together and no rule separates the joined solids from
-//! the rest.
+//! face that no shell owns belongs to no body, so it does not count here and
+//! is given up on its own. A document that fails any of these keeps its
+//! changed solids in the native records under `assembly.changed-solid-native`,
+//! because the `AmBRep` stream holds all of them together and no rule
+//! separates the joined solids from the rest.
 //!
 //! A weldment assembly stores its weld beads as one body of the `AmBRep`
 //! stream. The weldment record of the `AmDc` segment names, among its record
@@ -35,20 +36,19 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{InstanceBodies, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
 use cadmpeg_ir::CadIr;
 
+use crate::decode::withheld_part;
 use crate::kernel::{decode_kernel_carrier, select_assembly_carrier, ActiveCarrierState};
 use crate::loss::InventorLossCode;
-use crate::pmdc::Cursor;
+use crate::reader::Cursor;
 use crate::records::RseRecordTable;
-use crate::rse::{
-    RecordFrameState, RecordReferenceTargets, RseInventory, SegmentBulkState, SegmentKind,
-};
+use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
 
 /// A participant body: the changed solids of one occurrence of one feature.
 pub(crate) const PARTICIPANT_BODY_TYPE: [u8; 16] = [
@@ -154,13 +154,10 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
         if segment.kind != SegmentKind::AmBRep {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.version_major() else {
             continue;
         };
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         for record in &table.records {
@@ -190,18 +187,10 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
         if segment.kind != SegmentKind::AmDc {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        if !crate::pmdc::record_version_supported(version)
-            || crate::pmdc::class_offsets::stores_class_offsets(version)
-        {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         let records = SegmentRecords::new(segment.pair.token.as_str(), version, table);
@@ -333,19 +322,10 @@ pub(crate) fn participant_body(
     // The body list: marker 6, then one entry of a word and a body node
     // reference per changed body. Only the participant entry form, whose
     // leading word is 2, joins.
-    let marker = [
-        cursor.u16("body list marker 0")?,
-        cursor.u16("body list marker 1")?,
-    ];
-    if marker != [6, 0x3000] {
+    if cursor.peek_u32("body list marker")? != 0x3000_0006 {
         return Ok(None);
     }
-    let count = usize::try_from(cursor.u32("body list count")?)
-        .map_err(|_| CodecError::malformed("Inventor body list count exceeds target range"))?;
-    if count > 0 {
-        cursor.u32("body list metadata")?;
-        cursor.u32("body list metadata")?;
-    }
+    let (count, _) = cursor.list_head(6, 8, "body list", Cursor::u32_array::<2>)?;
     let mut references = Vec::new();
     let mut unknown = 0usize;
     for _ in 0..count {
@@ -444,24 +424,27 @@ fn transferable_bodies(
 /// participant body or body list entry is unjoined, no body descriptor is
 /// unnamed, every path names one occurrence the decode transferred, and the
 /// weldment record names the bead body node whose descriptor states kind 0.
-/// The kernel carrier must decode without withheld records, every decoded
-/// body must carry a body descriptor with a nonnegative key, and the set of
-/// keys must equal the set of entity ids the joined descriptors and weld beads
-/// name. A document that fails any of these keeps its changed solids and weld
-/// bead bodies in the native records under `assembly.changed-solid-native`.
+/// The kernel carrier must decode without withheld records other than faces
+/// that no shell owns, every decoded body must carry a body descriptor with a
+/// nonnegative key, and the set of keys must equal the set of entity ids the
+/// joined descriptors and weld beads name. A document that fails any of these
+/// keeps its changed solids and weld bead bodies in the native records under
+/// `assembly.changed-solid-native`.
 /// The cosmetic weld descriptors that join state kind 4 and name no solid;
 /// their wire geometry stays in the native records under
 /// `assembly.cosmetic-weld-native`.
 ///
 /// Returns the transfer remainder of the kernel stream when the solids moved
 /// into the IR, so the caller folds its unknowns, annotations, and losses into
-/// the document's own handling, and `None` when nothing moved.
+/// the document's own handling, and `None` when nothing moved. When they
+/// moved, `given_up` gets each face of the stream that no shell owns.
 pub(crate) fn emit(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     document: &RseInventory<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<cadmpeg_asm::brep::transfer::AsmTransferRemainder>, CodecError> {
     let joined = joins(ctx, document);
     let expected = joined.solids.len() + joined.beads.len();
@@ -575,7 +558,11 @@ pub(crate) fn emit(
             return Ok(None);
         }
     };
-    if !decoded.withheld.is_empty()
+    let (loose_faces, withheld): (Vec<_>, Vec<_>) = decoded
+        .withheld
+        .into_iter()
+        .partition(|(_, record)| record.is_face_on_no_shell());
+    if !withheld.is_empty()
         || !decoded.brep.withheld.is_empty()
         || !decoded.brep.undecoded_procedural_curve_edges.is_empty()
         || !decoded.brep.approximated_procedural_curve_edges.is_empty()
@@ -586,7 +573,7 @@ pub(crate) fn emit(
                 "Retained the {expected} changed solid(s) and weld bead bod(ies) of the \
                  assembly's own features as native records: the kernel stream decode left {} \
                  record(s) without a disposition.",
-                decoded.withheld.len()
+                withheld.len()
                     + decoded.brep.withheld.len()
                     + decoded.brep.undecoded_procedural_curve_edges.len()
                     + decoded.brep.approximated_procedural_curve_edges.len()
@@ -626,6 +613,13 @@ pub(crate) fn emit(
     };
     let brep = decoded.brep;
     let (_, remainder) = cadmpeg_asm::brep::transfer::transfer_into_ir(ctx, ir, token, brep)?;
+    for (offset, record) in &loose_faces {
+        given_up.push(ctx.give_up_part(
+            withheld_part(&carrier, *offset, record),
+            record.cause,
+            record.error(),
+        )?);
+    }
     // Group the joined solids by occurrence path; each path shows its bodies
     // in place of its prototype's bodies.
     let mut entries: Vec<(u32, Vec<BodyId>)> = Vec::new();
@@ -655,10 +649,7 @@ pub(crate) fn emit(
         );
         ctx.charge_entities(1, "project Inventor assembly changed solid")?;
         root.instance_bodies.push(InstanceBodies {
-            occurrence: OccurrencePath(vec![PathStep {
-                occurrence: StepRef::Occurrence(id),
-                configuration: None,
-            }]),
+            occurrence: std::iter::once(id).collect(),
             bodies,
         });
     }
@@ -766,124 +757,66 @@ mod tests {
         ]
     }
 
-    #[test]
-    fn a_participant_body_joins_its_context_path_and_body_nodes() {
-        let mut records = context_and_node(25, 42);
-        records.push((
-            PARTICIPANT_BODY_TYPE,
-            participant_body_record(25, 0, &[(2, 1)]),
-        ));
+    /// Joins the participant body `record`, stored after a context record and
+    /// body node 42 of a segment at major version `version`.
+    fn join_participant(version: u8, record: Vec<u8>) -> Option<ParticipantBodyJoin> {
+        let mut records = context_and_node(version, 42);
+        records.push((PARTICIPANT_BODY_TYPE, record));
         let segment = segment(&records);
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
-        assert_eq!(
-            joined,
-            Some(ParticipantBodyJoin {
-                participants: vec![0],
-                path: vec![7],
-                indices: vec![42],
-                unknown: 0,
-            })
-        );
+        participant_body(&ctx, &segment, payload, version).expect("participant body")
+    }
+
+    /// The join of body node 42 under context path 7, with `unknown` entries
+    /// that lack the participant form.
+    fn joined_node_42(unknown: usize) -> ParticipantBodyJoin {
+        ParticipantBodyJoin {
+            participants: vec![0],
+            path: vec![7],
+            indices: vec![42],
+            unknown,
+        }
+    }
+
+    #[test]
+    fn a_participant_body_joins_its_context_path_and_body_nodes() {
+        let joined = join_participant(25, participant_body_record(25, 0, &[(2, 1)]));
+        assert_eq!(joined, Some(joined_node_42(0)));
     }
 
     #[test]
     fn a_participant_body_of_a_late_segment_reads_the_flags_extension() {
-        let mut records = context_and_node(28, 42);
-        records.push((
-            PARTICIPANT_BODY_TYPE,
-            participant_body_record(28, 0, &[(2, 1)]),
-        ));
-        let segment = segment(&records);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 28).expect("participant body");
-        assert_eq!(
-            joined,
-            Some(ParticipantBodyJoin {
-                participants: vec![0],
-                path: vec![7],
-                indices: vec![42],
-                unknown: 0,
-            })
-        );
+        let joined = join_participant(28, participant_body_record(28, 0, &[(2, 1)]));
+        assert_eq!(joined, Some(joined_node_42(0)));
     }
 
     #[test]
     fn a_body_list_entry_without_the_participant_form_joins_nothing() {
-        let mut records = context_and_node(25, 42);
-        records.push((
-            PARTICIPANT_BODY_TYPE,
-            participant_body_record(25, 0, &[(1073, 1)]),
-        ));
-        let segment = segment(&records);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
+        let joined = join_participant(25, participant_body_record(25, 0, &[(1073, 1)]));
         assert_eq!(joined, None);
     }
 
     #[test]
     fn a_body_list_counts_the_entries_without_the_participant_form() {
-        let mut records = context_and_node(25, 42);
-        records.push((
-            PARTICIPANT_BODY_TYPE,
-            participant_body_record(25, 0, &[(2, 1), (1074, 1)]),
-        ));
-        let segment = segment(&records);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
-        assert_eq!(
-            joined,
-            Some(ParticipantBodyJoin {
-                participants: vec![0],
-                path: vec![7],
-                indices: vec![42],
-                unknown: 1,
-            })
-        );
+        let joined = join_participant(25, participant_body_record(25, 0, &[(2, 1), (1074, 1)]));
+        assert_eq!(joined, Some(joined_node_42(1)));
     }
 
     #[test]
     fn a_participant_body_whose_context_selects_no_context_record_joins_nothing() {
-        let mut records = context_and_node(25, 42);
-        records.push((
-            PARTICIPANT_BODY_TYPE,
-            participant_body_record(25, 1, &[(2, 1)]),
-        ));
-        let segment = segment(&records);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
+        let joined = join_participant(25, participant_body_record(25, 1, &[(2, 1)]));
         assert_eq!(joined, None);
     }
 
     #[test]
     fn a_participant_body_whose_state_word_disagrees_joins_nothing() {
-        let mut records = context_and_node(25, 42);
-        let mut payload = participant_body_record(25, 0, &[(2, 1)]);
+        let mut record = participant_body_record(25, 0, &[(2, 1)]);
         let header = content_at(0, 25, &[]).len();
-        payload[header..header + 4].copy_from_slice(&0u32.to_le_bytes());
-        records.push((PARTICIPANT_BODY_TYPE, payload));
-        let segment = segment(&records);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
-        assert_eq!(joined, None);
+        record[header..header + 4].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(join_participant(25, record), None);
     }
 
     fn solid(entity_id: u32) -> ChangedSolid {

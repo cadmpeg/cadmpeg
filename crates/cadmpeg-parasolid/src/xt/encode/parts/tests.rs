@@ -3,24 +3,17 @@
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_test_support::assembly::part_definition;
 
 use super::{
-    part_structure, rigid_factor, InstancePart, OccurrenceAssumption, OccurrenceOmission,
-    PartTarget, IDENTITY_PLACEMENT,
+    part_structure, InstancePart, OccurrenceAssumption, OccurrenceOmission, PartTarget,
+    IDENTITY_PLACEMENT,
 };
 
 fn definition(name: &str, bodies: Vec<BodyId>) -> ProductDefinition {
-    let mut definition = ProductDefinition::new(
-        ProductDefinitionId::mint(format!("test:model:product#{name}")).unwrap(),
-        Storage::Embedded,
-    );
-    definition.kind = Some(ProductDefinitionKind::Part);
-    definition.bodies = bodies;
-    definition
+    part_definition(&format!("test:model:product#{name}"), bodies)
 }
 
 /// One occurrence with the occurrence whose prototype owns it, `None` for
@@ -252,14 +245,6 @@ fn an_orphan_child_is_omitted() {
     let parts = part_structure(&ir);
     assert!(parts.is_empty());
     assert_eq!(parts.omitted[0].cause, OccurrenceOmission::ParentNotWritten);
-}
-
-#[test]
-fn a_uniformly_scaled_rotation_factors_into_rotation_and_scale() {
-    let (rotation, scale) = rigid_factor([0.0, -2.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0]).unwrap();
-    assert_eq!(scale, 2.0);
-    assert_eq!(rotation, [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
-    assert!(rigid_factor([1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0]).is_none());
 }
 
 #[test]

@@ -6,8 +6,10 @@ use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
-use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::ids::{Identity, VertexId};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::{
     dropped_with, gives_up, needs, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
 };
@@ -799,46 +801,27 @@ fn non_resource_error(error: CodecError) -> Result<String, CodecError> {
     }
 }
 
-fn directed_cycle<I: DoubleEndedIterator<Item = u32>>(
-    sequence: u32,
-    visited: &mut BTreeSet<u32>,
-    successors: impl Fn(u32) -> I,
-) -> bool {
-    if visited.contains(&sequence) {
-        return false;
-    }
-    let mut active = BTreeSet::new();
-    let mut stack = vec![(sequence, false)];
-    while let Some((current, expanded)) = stack.pop() {
-        if expanded {
-            active.remove(&current);
-            visited.insert(current);
-            continue;
-        }
-        if visited.contains(&current) {
-            continue;
-        }
-        if !active.insert(current) {
-            return true;
-        }
-        stack.push((current, true));
-        for target in successors(current).rev() {
-            if active.contains(&target) {
-                return true;
-            }
-            if !visited.contains(&target) {
-                stack.push((target, false));
-            }
-        }
-    }
-    false
-}
-
 fn pointer(record: &ParameterRecord, index: usize) -> Option<u32> {
     record.integer(index).and_then(|value| {
         let sequence = u32::try_from(value).ok()?;
         (sequence % 2 == 1).then_some(sequence)
     })
+}
+
+/// [`pointer`] when `entries` holds the Directory sequence it names.
+fn existing_pointer(
+    record: &ParameterRecord,
+    index: usize,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+) -> Option<u32> {
+    pointer(record, index).filter(|sequence| entries.contains_key(sequence))
+}
+
+fn point_position(index: &ModelIndex<'_>, id: &VertexId) -> Option<FinitePoint3> {
+    let vertex = index.vertices(id.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    index
+        .points(vertex.point.as_str(), cadmpeg_ir::index::StandardIndex)
+        .map(cadmpeg_ir::topology::Point::position)
 }
 
 fn mirror_flag_valid(value: i64) -> bool {
@@ -865,11 +848,13 @@ pub(crate) mod copious;
 mod csg;
 pub(crate) mod curve_conversion;
 pub(crate) mod drawing;
+mod free_edge;
 pub(crate) mod geometry;
 pub(crate) mod nurbs_controls;
 mod offsets;
 pub(crate) mod ownership;
 pub(crate) mod presentation;
+pub(crate) mod properties;
 mod splines;
 pub(crate) mod structure;
 pub(crate) mod surfaces;

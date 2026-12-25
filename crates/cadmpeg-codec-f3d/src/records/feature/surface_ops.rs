@@ -2,7 +2,11 @@
 //! Surface operations: stitch, extend, offset, trim, rule and patch.
 
 use crate::records::{
-    identity::NonEmptyVec, mesh::DesignRelaxedGuidText, references::DesignClassTag,
+    feature::direction_frame::DesignDirectionFrame, feature::scope::DesignWorkPlaneInputSelection,
+    feature::work_geometry::POINT_DIRECTION_TYPE_GUID, identity::NonEmptyVec,
+    mesh::DesignRelaxedGuidText, references::DesignClassTag,
+    topology::construction::DesignConstructionOperandGroup,
+    topology::edge_identity::DesignEdgeOperand, topology::extrude_selection::DesignOperandRole,
 };
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use serde::{Deserialize, Serialize};
@@ -224,18 +228,65 @@ pub(crate) struct DesignSurfaceTrimChainRecord {
     pub(crate) frame_length: u64,
 }
 
-/// One source `BRep` cell entry in a `SurfaceTrim` cell table.
+/// One entry of a `SurfaceTrim` cell table: a record that generates topology of
+/// the operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignSurfaceTrimCellEntry {
-    /// Indexed cell-record identity.
+    /// Indexed identity of the generating record.
     pub(crate) record_index: u32,
-    /// Byte offset of the marked cell-record reference.
+    /// Byte offset of the marked reference to the record.
     pub(crate) record_reference_offset: u64,
-    /// One-based entry value; a removed-cell partition ordinal when the entry count is below the trailing value.
+    /// One-based entry value. The names of the topology that the record
+    /// generates have this value as their token.
     pub(crate) ordinal: u64,
     /// Byte offset of the serialized entry ordinal.
     pub(crate) ordinal_offset: u64,
 }
+
+/// One piece of a face that a `SurfaceTrim` operation removes.
+///
+/// A removed region is connected and can have pieces of several faces.
+///
+/// The recipe of a removed piece names the piece itself by its first operand:
+/// the name of the divided face, whose token integer is the one-based number
+/// of the piece.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignSurfaceTrimPiece {
+    /// Position of the removed region in the scope's run of piece lists.
+    pub(crate) region_ordinal: u32,
+    /// Indexed record of the bounded-face recipe of the piece.
+    pub(crate) record_index: u32,
+    /// Persistent token of the divided face.
+    pub(crate) token: String,
+    /// One-based number of the piece in the partition of the face.
+    pub(crate) number: std::num::NonZeroU32,
+    /// Design references of the divided face.
+    pub(crate) design_references: Vec<i64>,
+    /// The partition of the face, read from the states around the operation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_trim_partition"
+    )]
+    pub(crate) partition: Option<DesignSurfaceTrimPartition>,
+}
+
+/// The face that a trim divides and the number of its pieces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignSurfaceTrimPartition {
+    /// Stable slot of the face in the state before the trim.
+    pub(crate) face_slot: i64,
+    /// Number of the pieces.
+    pub(crate) piece_count: u32,
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_trim_partition,
+    DesignSurfaceTrimPartition,
+    "partition"
+);
 
 /// Exact auxiliary carrier of a `SurfaceTrim` operation.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -247,7 +298,7 @@ pub(crate) struct DesignSurfaceTrimOperation {
     pub(crate) scope_record_index: u32,
     /// The scope's record-timestamp table and the indexed record that follows it.
     pub(crate) chain_records: [DesignSurfaceTrimChainRecord; 2],
-    /// Indexed record carrying the counted BRep-cell table.
+    /// Indexed record carrying the counted cell table.
     pub(crate) cell_table_record_index: u32,
     /// Byte offset of the cell-table primary header.
     cell_table_byte_offset: u64,
@@ -269,6 +320,8 @@ pub(crate) struct DesignSurfaceTrimOperation {
     pub(crate) trailing_value_offset: u64,
     /// Byte offset of the zero value after `trailing_value`.
     pub(crate) trailing_zero_offset: u64,
+    /// Pieces that the operation removes, in region and list order.
+    pub(crate) removed_pieces: Vec<DesignSurfaceTrimPiece>,
 }
 
 #[cfg(test)]
@@ -295,6 +348,7 @@ impl Clone for DesignSurfaceTrimOperation {
             trailing_value: self.trailing_value,
             trailing_value_offset: self.trailing_value_offset,
             trailing_zero_offset: self.trailing_zero_offset,
+            removed_pieces: self.removed_pieces.clone(),
         }
     }
 }
@@ -315,6 +369,8 @@ struct DesignSurfaceTrimOperationRef<'a> {
     trailing_value: u32,
     trailing_value_offset: u64,
     trailing_zero_offset: u64,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    removed_pieces: &'a [DesignSurfaceTrimPiece],
 }
 
 impl Serialize for DesignSurfaceTrimOperation {
@@ -334,6 +390,7 @@ impl Serialize for DesignSurfaceTrimOperation {
             trailing_value: self.trailing_value,
             trailing_value_offset: self.trailing_value_offset,
             trailing_zero_offset: self.trailing_zero_offset,
+            removed_pieces: &self.removed_pieces,
         }
         .serialize(serializer)
     }
@@ -347,7 +404,7 @@ pub(crate) struct DesignSurfaceTrimOperationWire {
     pub(crate) scope_record_index: u32,
     /// The scope's record-timestamp table and the indexed record that follows it.
     pub(crate) chain_records: [DesignSurfaceTrimChainRecord; 2],
-    /// Indexed record carrying the counted BRep-cell table.
+    /// Indexed record carrying the counted cell table.
     pub(crate) cell_table_record_index: u32,
     /// Byte offset of the cell-table primary header.
     pub(crate) cell_table_byte_offset: u64,
@@ -369,6 +426,9 @@ pub(crate) struct DesignSurfaceTrimOperationWire {
     pub(crate) trailing_value_offset: u64,
     /// Byte offset of the zero value after `trailing_value`.
     pub(crate) trailing_zero_offset: u64,
+    /// Pieces that the operation removes, in region and list order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) removed_pieces: Vec<DesignSurfaceTrimPiece>,
 }
 
 impl TryFrom<DesignSurfaceTrimOperationWire> for DesignSurfaceTrimOperation {
@@ -391,6 +451,7 @@ impl TryFrom<DesignSurfaceTrimOperationWire> for DesignSurfaceTrimOperation {
             trailing_value: wire.trailing_value,
             trailing_value_offset: wire.trailing_value_offset,
             trailing_zero_offset: wire.trailing_zero_offset,
+            removed_pieces: wire.removed_pieces,
         })
     }
 }
@@ -413,17 +474,19 @@ impl From<DesignSurfaceTrimOperation> for DesignSurfaceTrimOperationWire {
             trailing_value: value.trailing_value,
             trailing_value_offset: value.trailing_value_offset,
             trailing_zero_offset: value.trailing_zero_offset,
+            removed_pieces: value.removed_pieces,
         }
     }
 }
 
+#[cfg(test)]
 impl DesignSurfaceTrimOperation {
     pub(crate) fn cell_entries(&self) -> &[DesignSurfaceTrimCellEntry] {
         self.cell_entries.as_slice()
     }
 }
 
-/// Direction law encoded by a `SurfaceRuled` operation.
+/// Ruled type of a `SurfaceRuled` operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DesignRuledSurfaceMethod {
@@ -448,13 +511,17 @@ pub(crate) enum DesignRuledSurfaceCorner {
 /// Fixed construction carried by a `SurfaceRuled` scope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignRuledSurfaceOperation {
-    /// Direction law.
+    /// Property-block presence byte of the scope header.
+    pub(crate) property_flag: u8,
+    /// Whether the scope header stores a property block, which is empty.
+    pub(crate) property_block: bool,
+    /// Ruled type.
     pub(crate) method: DesignRuledSurfaceMethod,
-    /// Byte offset of the direction-law enum.
+    /// Byte offset of the ruled-type u32.
     pub(crate) method_offset: u64,
     /// Corner construction law.
     pub(crate) corner: DesignRuledSurfaceCorner,
-    /// Byte offset of the corner-law enum.
+    /// Byte offset of the mitered-corner Boolean.
     pub(crate) corner_offset: u64,
     /// Whether the opposite incident face supplies the angle reference.
     pub(crate) alternate_face: bool,
@@ -468,8 +535,182 @@ pub(crate) struct DesignRuledSurfaceOperation {
     pub(crate) edge_group_record_indices: Vec<u32>,
     /// Ordered auxiliary selection records between the edge-group runs.
     pub(crate) auxiliary_record_indices: Vec<u32>,
-    /// Serialized direction entity identity; the all-zero UUID means absent.
-    pub(crate) direction_entity_id: Option<DesignRelaxedGuidText>,
+    /// Ordered selection inputs: an edge group that repeats the first boundary
+    /// edge, then the direction carrier of a `Direction` operation.
+    pub(crate) input_record_indices: Vec<u32>,
+    /// The GUID after the reference runs, when it is not the null GUID.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_ruled_entity_guid"
+    )]
+    pub(crate) entity_guid: Option<DesignRelaxedGuidText>,
+    /// Solved direction of a `Direction` operation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_ruled_direction"
+    )]
+    pub(crate) direction: Option<DesignRuledSurfaceDirection>,
+}
+
+impl DesignRuledSurfaceOperation {
+    /// Offset of the controls from the primary indexed header: the end of the
+    /// scope header.
+    pub(crate) fn controls_offset(&self) -> usize {
+        let property_block = if self.property_block { 4 } else { 0 };
+        crate::layout::surface_ruled_scope_header::LEN + property_block
+    }
+
+    /// Whether the scope header is one that the decoder reads: only presence
+    /// byte `0` can omit the property block.
+    pub(crate) fn header_holds(&self) -> bool {
+        self.property_block || self.property_flag == 0
+    }
+
+    /// Whether the scope reference table `members` starts with the distance
+    /// owner and the angle owner and holds every edge group and selection
+    /// input, of which there is at least one edge group.
+    pub(crate) fn references_hold(&self, members: &[u32]) -> bool {
+        members.first() == Some(&self.distance_owner_record_index)
+            && members.get(1) == Some(&self.angle_owner_record_index)
+            && !self.edge_group_record_indices.is_empty()
+            && self
+                .edge_group_record_indices
+                .iter()
+                .chain(&self.input_record_indices)
+                .all(|record_index| members.contains(record_index))
+    }
+
+    /// Whether every boundary group is an edge group.
+    pub(crate) fn boundary_groups_hold<'a>(
+        &self,
+        group: impl Fn(u32) -> Option<&'a DesignConstructionOperandGroup>,
+        edge: impl Fn(u32) -> Option<&'a DesignEdgeOperand>,
+    ) -> bool {
+        self.edge_group_record_indices
+            .iter()
+            .all(|record| group(*record).is_some_and(|group| is_edge_group(group, &edge)))
+    }
+
+    /// What the selection inputs store in place of their form: an edge group
+    /// whose one member repeats the edge recipe of the first ruled edge, then
+    /// the carrier of the solved direction, once and last.
+    pub(crate) fn input_deviation<'a>(
+        &self,
+        group: impl Fn(u32) -> Option<&'a DesignConstructionOperandGroup>,
+        edge: impl Fn(u32) -> Option<&'a DesignEdgeOperand>,
+    ) -> Option<RuledInputDeviation> {
+        let carrier = self
+            .direction
+            .as_ref()
+            .map(|direction| direction.carrier_record_index);
+        let first = self.input_record_indices.first().copied();
+        if first.is_none() || first == carrier {
+            return Some(RuledInputDeviation::NoRepeatedEdge);
+        }
+        let recipe = |record| {
+            edge(record).map(|operand| (&operand.recipe_prefix_bytes, &operand.recipe_program))
+        };
+        let repeats_first_edge = |input| {
+            let ruled = self
+                .edge_group_record_indices
+                .first()
+                .and_then(|record| group(*record))
+                .and_then(|ruled| ruled.members().first())
+                .and_then(|member| recipe(member.value));
+            group(input).is_some_and(|input| match input.members() {
+                [member] => {
+                    is_edge_group(input, &edge) && ruled.is_some() && recipe(member.value) == ruled
+                }
+                _ => false,
+            })
+        };
+        let unexplained = self
+            .input_record_indices
+            .iter()
+            .enumerate()
+            .filter(|(ordinal, input)| {
+                let last = ordinal + 1 == self.input_record_indices.len();
+                let direction = last && Some(**input) == carrier;
+                let repeated = *ordinal == 0 && repeats_first_edge(**input);
+                !(direction || repeated)
+            })
+            .count();
+        (unexplained != 0).then_some(RuledInputDeviation::Unexplained(unexplained))
+    }
+}
+
+/// Whether `group` has the role of an edge group and only members that `edge`
+/// gives an edge recipe.
+fn is_edge_group<'a>(
+    group: &DesignConstructionOperandGroup,
+    edge: impl Fn(u32) -> Option<&'a DesignEdgeOperand>,
+) -> bool {
+    group.role() == DesignOperandRole::BODIES_B
+        && !group.members().is_empty()
+        && group
+            .members()
+            .iter()
+            .all(|member| edge(member.value).is_some())
+}
+
+/// A selection-input run of a `SurfaceRuled` operation without its usual form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RuledInputDeviation {
+    /// No input stands in the place of the repeated first ruled edge.
+    NoRepeatedEdge,
+    /// The number of inputs that are neither that edge nor the direction.
+    Unexplained(usize),
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_ruled_entity_guid,
+    DesignRelaxedGuidText,
+    "entity_guid"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_ruled_direction,
+    DesignRuledSurfaceDirection,
+    "direction"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_direction_selection,
+    DesignWorkPlaneInputSelection,
+    "selection"
+);
+
+/// Direction of a `SurfaceRuled` operation, read from its carrier record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignRuledSurfaceDirection {
+    /// Point-direction record that stores the vector.
+    pub(crate) carrier_record_index: u32,
+    /// Selection record that the carrier names as its input.
+    pub(crate) selector_record_index: u32,
+    /// Direction vector as stored, in `frame`.
+    pub(crate) vector: [FiniteReal; 3],
+    /// Frame of the vector.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) frame: DesignDirectionFrame,
+    /// Selection record of the direction, when it stores one persistent identity
+    /// alone.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_direction_selection"
+    )]
+    pub(crate) selection: Option<DesignWorkPlaneInputSelection>,
+}
+
+impl DesignRuledSurfaceDirection {
+    /// Whether a registered type is that of a direction carrier: a version-4
+    /// point-direction record.
+    pub(crate) fn carrier_type_holds(type_guid: &str, version: u32) -> bool {
+        type_guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) && version == 4
+    }
 }
 
 /// Boundary condition a `SurfacePatch` component imposes against its adjacent
@@ -595,6 +836,7 @@ mod tests {
             trailing_value: 10,
             trailing_value_offset: 110,
             trailing_zero_offset: 114,
+            removed_pieces: Vec::new(),
         })
         .unwrap()
     }
@@ -616,8 +858,7 @@ mod tests {
         crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &operation,
             "design_surface_trim_operations",
-            || SURFACE_TRIM_OPERATION_CLONE_COUNT.with(|count| count.set(0)),
-            || SURFACE_TRIM_OPERATION_CLONE_COUNT.with(std::cell::Cell::get),
+            &SURFACE_TRIM_OPERATION_CLONE_COUNT,
         );
     }
 }

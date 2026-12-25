@@ -4,9 +4,209 @@
 use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 
-use crate::history_records::fast_map::FastMap;
+use crate::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_ir::index::IdentityHasher;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+type CachedStreamTypesMap = HashMap<u64, (usize, u32), cadmpeg_ir::index::FastBuildHasher>;
+
+/// Type GUID and record version keyed by Design entity id, backed either by a
+/// shared thread-local cache referencing `types` or an owned map for tests.
+#[derive(Clone, Debug)]
+pub(crate) enum StreamTypes<'a> {
+    Owned(HashMap<u64, (&'a str, u32), cadmpeg_ir::index::FastBuildHasher>),
+    Cached {
+        types: &'a [SegmentType],
+        by_entity: Arc<CachedStreamTypesMap>,
+    },
+}
+
+impl Default for StreamTypes<'_> {
+    #[inline]
+    fn default() -> Self {
+        Self::Owned(HashMap::default())
+    }
+}
+
+impl<'a> FromIterator<(u64, (&'a str, u32))> for StreamTypes<'a> {
+    fn from_iter<T: IntoIterator<Item = (u64, (&'a str, u32))>>(iter: T) -> Self {
+        Self::Owned(iter.into_iter().collect())
+    }
+}
+
+impl<'a> StreamTypes<'a> {
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        match self {
+            Self::Owned(map) => map.is_empty(),
+            Self::Cached { by_entity, .. } => by_entity.is_empty(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn contains_key(&self, key: impl std::borrow::Borrow<u64>) -> bool {
+        let key = key.borrow();
+        match self {
+            Self::Owned(map) => map.contains_key(key),
+            Self::Cached { by_entity, .. } => by_entity.contains_key(key),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, key: impl std::borrow::Borrow<u64>) -> Option<(&'a str, u32)> {
+        let key = key.borrow();
+        match self {
+            Self::Owned(map) => map.get(key).copied(),
+            Self::Cached { types, by_entity } => {
+                let &(ord, version) = by_entity.get(key)?;
+                Some((types.get(ord)?.type_guid.as_str(), version))
+            }
+        }
+    }
+
+    pub(crate) fn keys(&self) -> StreamTypesKeys<'_> {
+        match self {
+            Self::Owned(map) => StreamTypesKeys::Owned(map.keys()),
+            Self::Cached { by_entity, .. } => StreamTypesKeys::Cached(by_entity.keys()),
+        }
+    }
+
+    pub(crate) fn iter(&self) -> StreamTypesIter<'_, 'a> {
+        match self {
+            Self::Owned(map) => StreamTypesIter::Owned(map.iter()),
+            Self::Cached { types, by_entity } => StreamTypesIter::Cached {
+                types,
+                iter: by_entity.iter(),
+            },
+        }
+    }
+
+    pub(crate) fn insert(&mut self, key: u64, value: (&'a str, u32)) -> Option<(&'a str, u32)> {
+        if let Self::Cached { types, by_entity } = self {
+            let owned = by_entity
+                .iter()
+                .filter_map(|(&id, &(ord, version))| {
+                    Some((id, (types.get(ord)?.type_guid.as_str(), version)))
+                })
+                .collect();
+            *self = Self::Owned(owned);
+        }
+        match self {
+            Self::Owned(map) => map.insert(key, value),
+            Self::Cached { .. } => None,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn remove(&mut self, key: impl std::borrow::Borrow<u64>) -> Option<(&'a str, u32)> {
+        let key = key.borrow();
+        if let Self::Cached { types, by_entity } = self {
+            let owned = by_entity
+                .iter()
+                .filter_map(|(&id, &(ord, version))| {
+                    Some((id, (types.get(ord)?.type_guid.as_str(), version)))
+                })
+                .collect();
+            *self = Self::Owned(owned);
+        }
+        match self {
+            Self::Owned(map) => map.remove(key),
+            Self::Cached { .. } => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn get_mut(
+        &mut self,
+        key: impl std::borrow::Borrow<u64>,
+    ) -> Option<&mut (&'a str, u32)> {
+        let key = key.borrow();
+        if let Self::Cached { types, by_entity } = self {
+            let owned = by_entity
+                .iter()
+                .filter_map(|(&id, &(ord, version))| {
+                    Some((id, (types.get(ord)?.type_guid.as_str(), version)))
+                })
+                .collect();
+            *self = Self::Owned(owned);
+        }
+        match self {
+            Self::Owned(map) => map.get_mut(key),
+            Self::Cached { .. } => None,
+        }
+    }
+}
+
+#[cfg(test)]
+impl<'a> std::ops::Index<&u64> for StreamTypes<'a> {
+    type Output = (&'a str, u32);
+
+    fn index(&self, key: &u64) -> &Self::Output {
+        match self {
+            Self::Owned(map) => &map[key],
+            Self::Cached { .. } => panic!("indexing cached StreamTypes is not supported in tests"),
+        }
+    }
+}
+
+pub(crate) enum StreamTypesKeys<'m> {
+    Owned(std::collections::hash_map::Keys<'m, u64, (&'m str, u32)>),
+    Cached(std::collections::hash_map::Keys<'m, u64, (usize, u32)>),
+}
+
+impl<'m> Iterator for StreamTypesKeys<'m> {
+    type Item = &'m u64;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Owned(iter) => iter.next(),
+            Self::Cached(iter) => iter.next(),
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Owned(iter) => iter.size_hint(),
+            Self::Cached(iter) => iter.size_hint(),
+        }
+    }
+}
+
+pub(crate) enum StreamTypesIter<'m, 'a> {
+    Owned(std::collections::hash_map::Iter<'m, u64, (&'a str, u32)>),
+    Cached {
+        types: &'a [SegmentType],
+        iter: std::collections::hash_map::Iter<'m, u64, (usize, u32)>,
+    },
+}
+
+impl<'m, 'a> IntoIterator for &'m StreamTypes<'a> {
+    type Item = (u64, (&'a str, u32));
+    type IntoIter = StreamTypesIter<'m, 'a>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a> Iterator for StreamTypesIter<'_, 'a> {
+    type Item = (u64, (&'a str, u32));
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Owned(iter) => iter.next().map(|(&k, &v)| (k, v)),
+            Self::Cached { types, iter } => iter.find_map(|(&k, &(ord, version))| {
+                Some((k, (types.get(ord)?.type_guid.as_str(), version)))
+            }),
+        }
+    }
+}
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -14,8 +214,10 @@ use cadmpeg_core::CodecError;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::{take_reference, Reference};
 use crate::container::ContainerScan;
+use crate::design::decode::sampled_fingerprint;
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::{
     entity_header::{DesignFeatureTimeline, SegmentType, SegmentTypeData, DESIGN_MODULE_FUSION},
     recipes::DesignComponentNamingSpace,
@@ -196,6 +398,7 @@ fn insert_component_naming_space(
             context_uuid_offset,
             name: name.map(|(name, _)| name),
             name_offset,
+            body_context: None,
         },
         record,
     ));
@@ -297,6 +500,46 @@ fn is_component_naming_space_type(design_type: &SegmentTypeData) -> bool {
             .value()
             .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
             .is_some_and(|base| base.eq_ignore_ascii_case(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID))
+}
+
+/// Whether the Design stream `stream` registers a component naming space other
+/// than that of `component`, bound or not.
+pub(crate) fn registers_other_component(
+    types: &[SegmentType],
+    stream: &str,
+    component: u64,
+) -> bool {
+    registered_components(types, stream).any(|entity| entity != component)
+}
+
+/// Whether the Design stream `stream` registers more than one component naming
+/// space, bound or not.
+pub(crate) fn registers_several_components(types: &[SegmentType], stream: &str) -> bool {
+    registered_components(types, stream)
+        .next()
+        .is_some_and(|first| registers_other_component(types, stream, first))
+}
+
+/// The root entity of each component naming space that the Design stream
+/// `stream` registers.
+fn registered_components<'a>(
+    types: &'a [SegmentType],
+    stream: &str,
+) -> impl Iterator<Item = u64> + 'a {
+    stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+        .into_iter()
+        .flat_map(move |entry| {
+            types
+                .iter()
+                .filter(|design_type| is_component_naming_space_type(design_type))
+                .filter(move |design_type| {
+                    native_stream(design_type.id())
+                        .is_some_and(|scope| meta_scope_matches_bulk(scope, &entry))
+                })
+        })
+        .flat_map(|design_type| design_type.entities.values().copied())
 }
 
 /// Decode each component entity's UUID-bound local naming space.
@@ -573,34 +816,13 @@ pub(crate) struct DesignPrimaryFrame<'a> {
     pub(crate) design_type: &'a SegmentTypeData,
 }
 
-pub(super) fn dynamic_type<'a>(
-    meta: &'a crate::metastream::MetaStream,
-    class_tag: &crate::records::references::DesignClassTag,
-) -> Option<(usize, &'a SegmentTypeData)> {
-    let ordinal = class_tag.as_str().parse::<usize>().ok()?.checked_sub(256)?;
-    Some((ordinal, meta.types.get(ordinal)?))
-}
-
 pub(super) fn record_header_class_tag(
     bytes: &[u8],
     at: usize,
     end: usize,
     expected_entity_id: u64,
 ) -> Option<crate::records::references::DesignClassTag> {
-    let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)?;
-    let indexed_matches = after_tag
-        .checked_add(4)
-        .filter(|entity_end| *entity_end <= end)
-        .and_then(|_| View::u32_le_at(bytes, after_tag))
-        .is_some_and(|entity_id| u64::from(entity_id) == expected_entity_id);
-    let named_matches = after_tag
-        .checked_add(8)
-        .filter(|entity_end| *entity_end <= end)
-        .and_then(|_| View::u64_le_at(bytes, after_tag))
-        == Some(expected_entity_id);
-    if !indexed_matches && !named_matches {
-        return None;
-    }
+    let class_tag = crate::metastream::indexed_header_tag(bytes, at, end, expected_entity_id)?;
     crate::design::decode::text::class_tag_from_view(class_tag).ok()
 }
 
@@ -750,7 +972,7 @@ fn design_primary_frame<'a>(
             "F3D primary record index points to an invalid record header".into(),
         ));
     };
-    let Some((type_ordinal, design_type)) = dynamic_type(meta, &class_tag) else {
+    let Some((type_ordinal, design_type)) = meta.tagged_type(class_tag.as_str()) else {
         return Err(CodecError::Malformed(
             "F3D primary record class tag is outside its type table".into(),
         ));
@@ -768,7 +990,7 @@ fn design_primary_frame<'a>(
                 "F3D secondary record index points to an invalid nested header".into(),
             ));
         };
-        if dynamic_type(meta, &nested_class_tag).is_none() {
+        if meta.tagged_type(nested_class_tag.as_str()).is_none() {
             return Err(CodecError::Malformed(
                 "F3D secondary record header is incompatible with its primary record".into(),
             ));
@@ -835,7 +1057,7 @@ fn filter_unambiguous_design_primary_frames<'a>(
     mut frames: Vec<DesignPrimaryFrame<'a>>,
     meta: &crate::metastream::MetaStream,
 ) -> Vec<DesignPrimaryFrame<'a>> {
-    let mut registered = HashMap::<u64, usize>::new();
+    let mut registered = FastMap::<u64, usize>::default();
     for entity_id in meta.types.iter().flat_map(|row| row.entities.values()) {
         *registered.entry(*entity_id).or_default() += 1;
     }
@@ -881,7 +1103,7 @@ pub(super) fn typed_primary_frames_from<'a>(
     type_guid: &str,
     record_kind: &str,
 ) -> Result<Vec<TypedPrimaryFrame<'a>>, CodecError> {
-    let mut typed_entities = HashSet::new();
+    let mut typed_entities = FastSet::default();
     for design_type in &meta.types {
         if !design_type
             .type_guid
@@ -901,18 +1123,18 @@ pub(super) fn typed_primary_frames_from<'a>(
         }
     }
 
-    let mut resolved_entities = HashSet::new();
+    let mut resolved_entities = FastSet::default();
     let mut frames = Vec::new();
     let valid_entities = primary_frames
         .iter()
         .map(|frame| frame.entity_id)
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let unread_entities = meta
         .records
         .iter()
         .map(|record| record.entity_id)
         .filter(|entity| !valid_entities.contains(entity))
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     for primary_frame in primary_frames {
         if !primary_frame
             .design_type
@@ -945,25 +1167,160 @@ pub(super) fn typed_primary_frames_from<'a>(
     Ok(frames)
 }
 
+/// Locate the unique indexed header frame for `record_index` whose class tag
+/// resolves in `meta_types` to `expected_guid` at a version that `accepts`
+/// takes; also returns that version.
+pub(crate) fn unique_typed_frame_where(
+    offsets: &IndexedRecordOffsets,
+    meta_types: &[(String, u32)],
+    bytes_len: usize,
+    record_index: u32,
+    expected_guid: &str,
+    accepts: impl Fn(u32) -> bool,
+) -> Option<(usize, usize, u32)> {
+    let mut found = None;
+    for &start in offsets.offsets(record_index) {
+        let ordinal = offsets
+            .header_at(start)?
+            .design_class_tag()?
+            .dynamic_ordinal()?;
+        let (guid, version) = meta_types.get(ordinal)?;
+        if accepts(*version) && guid.eq_ignore_ascii_case(expected_guid) {
+            if found.is_some() {
+                return None;
+            }
+            let end = offsets
+                .next_offset(start.checked_add(11)?)
+                .unwrap_or(bytes_len);
+            found = Some((start, end, *version));
+        }
+    }
+    found
+}
+
+/// The types that the `MetaStream` sibling of `bulk_entry_name` declares.
+pub(crate) fn bulk_stream_types<'a, 'b>(
+    types: &'a [SegmentType],
+    bulk_entry_name: &'b str,
+) -> impl Iterator<Item = &'a SegmentType> + 'b
+where
+    'a: 'b,
+{
+    types.iter().filter(move |design_type| {
+        native_stream(design_type.id())
+            .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
+    })
+}
+
+struct CachedStreamTypes {
+    ptr: usize,
+    len: usize,
+    fingerprint: u64,
+    by_bulk: FastMap<String, Arc<CachedStreamTypesMap>>,
+}
+
+std::thread_local! {
+    static STREAM_TYPES_CACHE: RefCell<Option<CachedStreamTypes>> = const { RefCell::new(None) };
+}
+
+fn build_stream_types_map(types: &[SegmentType], bulk_entry_name: &str) -> CachedStreamTypesMap {
+    let cap: usize = types
+        .iter()
+        .filter(|design_type| {
+            native_stream(design_type.id())
+                .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
+        })
+        .map(|design_type| design_type.entities.len())
+        .sum();
+    let mut by_entity = CachedStreamTypesMap::with_capacity_and_hasher(
+        cap,
+        std::hash::BuildHasherDefault::default(),
+    );
+    for (ordinal, design_type) in types.iter().enumerate() {
+        if !native_stream(design_type.id())
+            .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
+        {
+            continue;
+        }
+        let value = (ordinal, design_type.version);
+        for &entity_id in design_type.entities.values() {
+            by_entity.insert(entity_id, value);
+        }
+    }
+    by_entity
+}
+
+fn full_stream_types_fingerprint(types: &[SegmentType]) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = IdentityHasher::default();
+    hasher.write_usize(types.len());
+    for design_type in types {
+        hasher.write_u64(design_type.byte_offset);
+        hasher.write_u32(design_type.version);
+        hasher.write(design_type.id().as_bytes());
+        hasher.write_u8(0);
+        hasher.write(design_type.type_guid.as_str().as_bytes());
+        hasher.write_u8(0);
+        hasher.write_usize(design_type.entities.len());
+        let mut ent_xor = 0_u64;
+        for &entity_id in design_type.entities.values() {
+            let mut item = IdentityHasher::default();
+            item.write_u64(entity_id);
+            ent_xor ^= item.finish();
+        }
+        hasher.write_u64(ent_xor);
+    }
+    hasher.finish()
+}
+
 /// Type GUID and record version keyed by the Design entity ids that carry the
 /// type in the sibling `BulkStream`.
 pub(crate) fn stream_types_by_entity<'a>(
     types: &'a [SegmentType],
     bulk_entry_name: &str,
-) -> HashMap<u64, (&'a str, u32)> {
-    let mut by_entity = HashMap::new();
-    for design_type in types.iter().filter(|design_type| {
-        native_stream(design_type.id())
-            .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
-    }) {
-        for &entity_id in design_type.entities.values() {
-            by_entity.insert(
-                entity_id,
-                (design_type.type_guid.as_str(), design_type.version),
-            );
+) -> StreamTypes<'a> {
+    if types.len() < 16 {
+        let mut by_entity = HashMap::with_capacity_and_hasher(
+            bulk_stream_types(types, bulk_entry_name)
+                .map(|design_type| design_type.entities.len())
+                .sum(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for design_type in bulk_stream_types(types, bulk_entry_name) {
+            let value = (design_type.type_guid.as_str(), design_type.version);
+            for &entity_id in design_type.entities.values() {
+                by_entity.insert(entity_id, value);
+            }
         }
+        return StreamTypes::Owned(by_entity);
     }
-    by_entity
+    let ptr = types.as_ptr().addr();
+    let len = types.len();
+    let fingerprint = full_stream_types_fingerprint(types);
+    let by_entity = STREAM_TYPES_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        let matches = cache
+            .as_ref()
+            .is_some_and(|c| c.ptr == ptr && c.len == len && c.fingerprint == fingerprint);
+        if !matches {
+            *cache = None;
+        }
+        let cached = cache.get_or_insert_with(|| CachedStreamTypes {
+            ptr,
+            len,
+            fingerprint,
+            by_bulk: FastMap::default(),
+        });
+        if let Some(existing) = cached.by_bulk.get(bulk_entry_name) {
+            return Arc::clone(existing);
+        }
+        let built = Arc::new(build_stream_types_map(types, bulk_entry_name));
+        cached
+            .by_bulk
+            .insert(bulk_entry_name.to_owned(), Arc::clone(&built));
+        built
+    });
+    StreamTypes::Cached { types, by_entity }
 }
 
 const ORIGIN_AXIS_TYPE_GUID: &str = "19031004-3AB6-4D13-ABBF-C51EE214688D";
@@ -1017,37 +1374,22 @@ std::thread_local! {
 }
 
 fn types_fingerprint(types: &[SegmentType]) -> u64 {
-    let mut hash = cadmpeg_core::decode::u64_from_index(types.len());
-    let last = types.len().checked_sub(1);
-    for idx in [
-        Some(0),
-        Some(types.len() / 4),
-        Some(types.len() / 2),
-        Some(types.len() * 3 / 4),
-        last,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if let Some(t) = types.get(idx) {
-            hash = hash.rotate_left(13) ^ t.byte_offset;
-            hash = hash.rotate_left(7) ^ cadmpeg_core::decode::u64_from_index(t.entities.len());
-            hash = hash.rotate_left(5) ^ cadmpeg_core::decode::u64_from_index(t.id().len());
-            if let Some(&first) = t.type_guid.as_str().as_bytes().first() {
-                hash ^= u64::from(first);
-            }
+    sampled_fingerprint(types, |mut hash, t| {
+        hash = hash.rotate_left(13) ^ t.byte_offset;
+        hash = hash.rotate_left(7) ^ cadmpeg_core::decode::u64_from_index(t.entities.len());
+        hash = hash.rotate_left(5) ^ cadmpeg_core::decode::u64_from_index(t.id().len());
+        hash = hash.rotate_left(3) ^ u64::from(t.version);
+        if let Some(&first) = t.type_guid.as_str().as_bytes().first() {
+            hash ^= u64::from(first);
         }
-    }
-    hash
+        hash
+    })
 }
 
 fn build_origin_summary(types: &[SegmentType], bulk_entry_name: &str) -> OriginSummary {
     let mut roles = FastMap::default();
     let mut components = HashSet::new();
-    for design_type in types.iter().filter(|design_type| {
-        native_stream(design_type.id())
-            .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
-    }) {
+    for design_type in bulk_stream_types(types, bulk_entry_name) {
         if is_component_naming_space_type(design_type) {
             components.extend(design_type.entities.values().copied());
         }
@@ -1323,20 +1665,31 @@ pub(crate) fn is_construction_plane_entity(
     })
 }
 
+/// Return whether the Design type table lists `identity` under the axis type
+/// and under no other type.
+pub(crate) fn is_construction_axis_entity(
+    types: &[SegmentType],
+    stream: &str,
+    identity: u64,
+) -> bool {
+    let Some(entry) = stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+    else {
+        return false;
+    };
+    with_origin_summary(types, &entry, |summary| {
+        summary.roles.get(&identity) == Some(&OriginRole::Axis)
+    })
+}
+
 /// Complete type-table row keyed by the segment-local dynamic class tag.
 pub(super) fn stream_types_by_class_tag<'a>(
     types: &'a [SegmentType],
     bulk_entry_name: &str,
 ) -> HashMap<u32, &'a SegmentType> {
     let mut by_class_tag = HashMap::new();
-    for (ordinal, design_type) in types
-        .iter()
-        .filter(|design_type| {
-            native_stream(design_type.id())
-                .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
-        })
-        .enumerate()
-    {
+    for (ordinal, design_type) in bulk_stream_types(types, bulk_entry_name).enumerate() {
         let Some(class_tag) = u32::try_from(ordinal)
             .ok()
             .and_then(|ordinal| ordinal.checked_add(256))
@@ -1655,6 +2008,7 @@ pub(crate) fn decode_feature_timelines(
             bytes,
             type_guids_by_entity: &type_guids_by_entity,
         };
+        let tails = super::item_tail::ItemTails::new(&meta, bytes, &type_guids_by_entity);
         let mut source_ordinal = 0_u32;
         for (type_ordinal, design_type) in meta
             .types
@@ -1684,7 +2038,16 @@ pub(crate) fn decode_feature_timelines(
                     ));
                 }
 
-                out.push(timeline);
+                let stated = tails.of(&timeline);
+                let pins = tails.pins(&meta, &timeline);
+                let pastes = tails.pastes(&timeline);
+                out.push(
+                    timeline
+                        .with_item_tails(stated)
+                        .and_then(|timeline| timeline.with_pins(pins))
+                        .and_then(|timeline| timeline.with_pastes(pastes))
+                        .map_err(CodecError::Malformed)?,
+                );
             }
         }
     }

@@ -14,28 +14,18 @@ use super::{
     EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8,
 };
 use crate::design::decode::scopes::extrude::{
-    is_class_296_legacy_one_sided_distance_layout, is_class_296_legacy_one_sided_to_face_layout,
-    is_class_296_one_sided_to_face_layout, is_class_296_symmetric_distance_layout,
-    is_class_296_two_sided_to_faces_layout,
+    frame_layouts,
+    place_words::extrude_target_words_admitted,
     side_controls::{extrude_side_controls_admitted, shape_target_ordinal_admitted},
     through_all,
 };
-use crate::design::decode::scopes::legacy_class_397::Class397SymmetricFrame;
-use crate::design::decode::scopes::legacy_class_415;
 use crate::layout::{
-    assembly_operand_path_wrapper as path_wrapper,
-    class_296_261_legacy_extrude_prefix as class_296_legacy_prefix,
-    class_296_261_legacy_one_sided_distance_tail as class_296_legacy_distance,
-    class_296_261_legacy_one_sided_to_face_tail as class_296_legacy_to_face,
-    class_296_261_one_sided_to_face_extrude_prefix as class_296_to_face,
-    class_296_261_symmetric_distance_extrude_prefix as class_296_symmetric,
-    class_296_261_two_sided_to_faces_extrude_prefix as class_296_two_faces,
-    legacy_class_397_symmetric_extrude_frame as class_397,
-    legacy_class_415_symmetric_extrude_prefix as class_415,
+    assembly_operand_path_wrapper as path_wrapper, surface_ruled_controls as ruled_controls,
 };
 use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
 use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
+use crate::records::topology::extrude_selection::{DesignExtrudeFaceRole, DesignOperandRole};
 use crate::{design, ids, records};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
@@ -43,6 +33,106 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
+
+/// Whether each limit face of another component names one termination group of
+/// `scope`, by its sole member and its two locators, and the two components
+/// differ in their occurrences.
+pub(super) fn extrude_limit_faces_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let mut held = HashSet::new();
+    scope.extrude_limit_faces().iter().all(|limit| {
+        let mut named = groups
+            .clone()
+            .filter(|group| group.record_index == limit.group_record_index);
+        let (Some(group), None) = (named.next(), named.next()) else {
+            return false;
+        };
+        held.insert(limit.group_record_index)
+            && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+            && matches!(group.members(), [member] if member.value == limit.record_index)
+            && group.frame.auxiliary_records.len() == 2
+            && !limit.own.is_same_occurrence(&limit.target)
+            && limit.face.entity == DesignGroupEntity::Face
+    })
+}
+
+/// Whether each pair of profile components names one profile group of `scope`
+/// with two locators, and the two components differ in their occurrences.
+pub(super) fn extrude_profile_places_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let mut held = HashSet::new();
+    scope.extrude_profile_places().iter().all(|places| {
+        let mut named = groups
+            .clone()
+            .filter(|group| group.record_index == places.group_record_index);
+        let (Some(group), None) = (named.next(), named.next()) else {
+            return false;
+        };
+        held.insert(places.group_record_index)
+            && design::decode::operands::limit_places::selects_profile(group)
+            && group.frame.auxiliary_records.len() == 2
+            && places.own.keys != places.source.keys
+    })
+}
+
+/// Whether the controls of a ruled surface stand after the header that its
+/// property block gives, and its references stand in the scope reference table.
+pub(super) fn ruled_surface_operation_valid(
+    scope: &DesignParameterScope,
+    operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,
+) -> bool {
+    let members = scope
+        .reference_members()
+        .values()
+        .copied()
+        .collect::<Vec<_>>();
+    let at = |field: usize| {
+        scope
+            .byte_offset()
+            .checked_add(u64_from_index(operation.controls_offset() + field))
+    };
+    operation.header_holds()
+        && at(ruled_controls::ALTERNATE_FACE) == Some(operation.alternate_face_offset)
+        && at(ruled_controls::MITERED_CORNER) == Some(operation.corner_offset)
+        && at(ruled_controls::RULED_TYPE) == Some(operation.method_offset)
+        && operation.distance_owner_record_index != operation.angle_owner_record_index
+        && operation.references_hold(&members)
+        && operation.direction.as_ref().is_none_or(|direction| {
+            operation.method == records::feature::surface_ops::DesignRuledSurfaceMethod::Direction
+                && operation.input_record_indices.last() == Some(&direction.carrier_record_index)
+                && members.contains(&direction.selector_record_index)
+        })
+}
+
+/// Whether the boundary groups and the selection inputs of a ruled surface have
+/// the form that the decoder reads without an assumption.
+pub(super) fn ruled_surface_inputs_hold(
+    scope: &DesignParameterScope,
+    operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,
+    groups: &[&records::topology::construction::DesignConstructionOperandGroup],
+    edges: &[records::topology::edge_identity::DesignEdgeOperand],
+) -> bool {
+    let stream = design_stream(&scope.id);
+    let group = |record: u32| {
+        groups
+            .iter()
+            .copied()
+            .find(|group| group.record_index == record)
+    };
+    let edge = |record: u32| {
+        let mut operands = edges.iter().filter(|edge| {
+            edge.record_index() == record
+                && edge.scope_record_index == scope.record_index
+                && design_stream(&edge.id) == stream
+        });
+        operands.next().filter(|_| operands.next().is_none())
+    };
+    operation.boundary_groups_hold(group, edge) && operation.input_deviation(group, edge).is_none()
+}
 
 /// Whether the ordinal before a shape target stands five bytes before the
 /// first-side extent and names the one role-`0x05` group of `scope` in
@@ -156,7 +246,7 @@ pub(super) fn validate_parameter_scopes(
                         })
                     }
                     && profile.region_selection.as_ref().is_none_or(|selection| {
-                        super::sketch_scope::profile_region_link(scope, profile, selection)
+                        super::sketch_scope::profile_region_link(profile, selection)
                     })
             };
         let valid_sketch_profile =
@@ -198,8 +288,8 @@ pub(super) fn validate_parameter_scopes(
                 && operation.carrier_frame.is_none_or(|frame| {
                     operation.direction_reference.local_record_index().is_some_and(|record_index| {
                         records_by_index.get(&(native_stream, record_index)).is_some_and(|header| header.byte_offset == frame.primary_offset)
-                            && stream_types.get(&u64::from(record_index)).is_some_and(|(guid, version)| {
-                                guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && *version == frame.version
+                            && stream_types.get(u64::from(record_index)).is_some_and(|(guid, version)| {
+                                guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && version == frame.version
                             })
                             && native_stream.strip_suffix("BulkStream.dat").is_some_and(|prefix| {
                                 native.design_types.iter().filter(|row| {
@@ -231,10 +321,19 @@ pub(super) fn validate_parameter_scopes(
             .contour_flange_operation()
             .is_none_or(|operation| operation.valid_for_scope(scope))
             && scope
+                .bend_operation()
+                .is_none_or(|operation| operation.valid_for_scope(scope))
+            && scope
                 .unfold_operation()
                 .is_none_or(|operation| operation.valid_for_scope(scope))
             && scope
                 .refold_operation()
+                .is_none_or(|operation| operation.valid_for_scope(scope))
+            && scope
+                .rip_operation()
+                .is_none_or(|operation| operation.valid_for_scope(scope))
+            && scope
+                .corner_closure_operation()
                 .is_none_or(|operation| operation.valid_for_scope(scope));
         let base_flange_link = match scope.base_flange_operation() {
             None => true,
@@ -343,25 +442,7 @@ pub(super) fn validate_parameter_scopes(
                     operation.aggregate_operand_record_index(),
                     operation.settings_record_index,
                 ];
-                match &operation.parameter_owners {
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::GapLength {
-                        gap_owner_record_index,
-                        length_owner_record_index,
-                    } => claimed.extend([*gap_owner_record_index, *length_owner_record_index]),
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::RadiusAngle {
-                        radius_owner_record_index,
-                        angle_owner_record_index,
-                    } => claimed.extend([*radius_owner_record_index, *angle_owner_record_index]),
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::GapLengthRadius {
-                        gap_owner_record_index,
-                        length_owner_record_index,
-                        radius_owner_record_index,
-                    } => claimed.extend([
-                        *gap_owner_record_index,
-                        *length_owner_record_index,
-                        *radius_owner_record_index,
-                    ]),
-                }
+                claimed.extend(operation.parameter_owners.slots().into_iter().flatten());
                 claimed.iter().copied().collect::<HashSet<_>>().len() == claimed.len()
                     && claimed.len() == scope.reference_members().len()
                     && claimed.iter().all(|index| {
@@ -430,17 +511,10 @@ pub(super) fn validate_parameter_scopes(
             None => true,
             Some(construction) => {
                 let instances_link = construction.instances().is_none_or(|instances| {
-                    let active = [
-                        (construction.u_count(), construction.u_extent()),
-                        (construction.v_count(), construction.v_extent()),
-                    ]
-                    .into_iter()
-                    .filter(|(count, _)| *count > 1)
-                    .collect::<Vec<_>>();
-                    let [(count, extent)] = active.as_slice() else {
+                    let Some((count, extent)) = construction.single_run() else {
                         return false;
                     };
-                    let Ok(count) = usize::try_from(*count) else {
+                    let Ok(count) = usize::try_from(count) else {
                         return false;
                     };
                     let Some(reference_end) = count.checked_add(5) else {
@@ -570,7 +644,10 @@ pub(super) fn validate_parameter_scopes(
                     .any(|carrier| {
                         evidence.frame_length == u64_from_index(carrier.length)
                             && carrier.matches_offsets(origin)
-                            && carrier.has_registered_types(target, stream_types)
+                            && (!carrier.is_identity
+                                || origin.joint_origin_transform
+                                    == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
+                            && carrier.has_registered_types(target, |id| stream_types.get(id))
                             && carrier
                                 .construction_index(
                                     &evidence.prefix,
@@ -801,14 +878,11 @@ pub(super) fn validate_parameter_scopes(
                                     );
                                 let envelope_ends = paths.each_ref().map(|path| {
                                     let link = path.link();
-                                    let skipped_index = (rigid_as_built || compact_as_built)
-                                        && design::assembly::typed_as_built_path_wrapper_gap(
-                                            link.locator_record_index,
-                                            path.record_index,
-                                            link.wrapper_record_index,
-                                            stream_types,
-                                        )
-                                        && path.two_keys_in_one_typed_record();
+                                    let skipped_index = design::assembly::path_has_wrapper_gap(
+                                        scope,
+                                        path,
+                                        stream_types,
+                                    );
                                     let continuation_count = if counted_wrapper && !skipped_index {
                                         link.wrapper_record_index
                                             .checked_sub(link.locator_record_index)?
@@ -1106,6 +1180,8 @@ pub(super) fn validate_parameter_scopes(
                     rigid_group_members_link(scope, alignment, rigid_as_built, stream_types);
                 operand_frames_link
                     && alignment.additional_tail_reference.is_none()
+                    && alignment.joint_reference.is_none()
+                    && !alignment.paths_place_occurrences
                     && (alignment.additional_owner_run.is_none()
                         || design::assembly::placement_ordered_as_built_scope(scope)
                         || design::assembly::ownerless_as_built_scope(scope))
@@ -1246,6 +1322,13 @@ pub(super) fn validate_parameter_scopes(
                     }
                     _ => false,
                 };
+                let frame_matches_transform =
+                    match crate::records::feature::assembly_features::component_insert_tail_form(
+                        scope,
+                    ) {
+                        Some(form) => form.admits(scope, construction),
+                        None => frame_matches_transform,
+                    };
                 let role_valid = valid_component_insert_role(&construction.neutron_role);
                 scope
                     .reference_members()
@@ -1625,7 +1708,14 @@ pub(super) fn validate_parameter_scopes(
                             == assembly.byte_offset().checked_add(25)
                 })
             });
-            inline || assembly_operand || single_operand_assembly
+            let placement = design::decode::placement_construction::joint_origins::solved_frame(
+                scope,
+                &native.design_placement_constructions,
+            );
+            inline
+                || assembly_operand
+                || single_operand_assembly
+                || placement.as_ref() == Some(origin)
         });
         let work_point_link = valid_work_point_construction(ctx, scope, native_stream)?;
         let work_plane_link = valid_work_plane_construction(ctx, scope, native_stream);
@@ -1661,182 +1751,7 @@ pub(super) fn validate_parameter_scopes(
             Some(prologue) if through_all::matches_scope(scope) => {
                 through_all::valid_prologue(scope, prologue)
             }
-            Some(records::feature::extrude::DesignExtrudePrologue::LegacyDistance {
-                prefix_zero_offset,
-                operation_offset,
-                extent_kind_offset,
-                direction_reversed_offset,
-                solid_operation_offset,
-                ..
-            }) => {
-                let marker_offset = scope.byte_offset().checked_add(20);
-                let prefix_valid =
-                    match prefix_zero_offset {
-                        None => {
-                            marker_offset
-                                .and_then(|offset| offset.checked_add(1))
-                                .is_some_and(|expected_offset| operation_offset == expected_offset)
-                                && scope.byte_offset().checked_add(208).is_some_and(
-                                    |expected_offset| {
-                                        scope.reference_count_offset() == expected_offset
-                                    },
-                                )
-                        }
-                        Some(offset) => {
-                            marker_offset
-                                .and_then(|offset| offset.checked_add(1))
-                                .is_some_and(|expected_offset| offset == expected_offset)
-                                && offset.checked_add(4).is_some_and(|expected_offset| {
-                                    operation_offset == expected_offset
-                                })
-                                && scope.byte_offset().checked_add(212).is_some_and(
-                                    |expected_offset| {
-                                        scope.reference_count_offset() == expected_offset
-                                    },
-                                )
-                        }
-                    };
-                prefix_valid
-                    && operation_offset
-                        .checked_add(4)
-                        .is_some_and(|expected_offset| extent_kind_offset == expected_offset)
-                    && extent_kind_offset
-                        .checked_add(4)
-                        .is_some_and(|expected_offset| direction_reversed_offset == expected_offset)
-                    && direction_reversed_offset
-                        .checked_add(1)
-                        .is_some_and(|expected_offset| solid_operation_offset == expected_offset)
-            }
-            Some(records::feature::extrude::DesignExtrudePrologue::ShiftedReferenceAware {
-                operation_offset,
-                direction_face_extend_values,
-                side_extent_discriminators,
-                side_extent_discriminator_offsets,
-                extent,
-                direction_face_extend_offsets,
-                direction_reversed_offset,
-                solid_operation_offset,
-                start_offset,
-                ..
-            }) => {
-                let expected_layout =
-                    match (scope.class_tag.as_str(), scope.paired_class_tag.as_str()) {
-                        ("357", "258") | ("275" | "361", "262") => Some((
-                            538_u64,
-                            292_u64,
-                            13_usize,
-                            [2, 1],
-                            [2, 0],
-                            records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces,
-                            288_u64,
-                        )),
-                        ("349", "266") => Some((
-                            538_u64,
-                            292_u64,
-                            13_usize,
-                            [2, 1],
-                            [2, 0],
-                            records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces,
-                            288_u64,
-                        )),
-                        ("323", "263")
-                            if scope.byte_offset().checked_add(292).is_some_and(
-                                |expected_offset| scope.reference_count_offset() == expected_offset,
-                            ) =>
-                        {
-                            Some((
-                                516_u64,
-                                292_u64,
-                                11_usize,
-                                [2, 1],
-                                [2, 0],
-                                records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces,
-                                288_u64,
-                            ))
-                        }
-                        ("323", "263")
-                            if scope.byte_offset().checked_add(272).is_some_and(
-                                |expected_offset| scope.reference_count_offset() == expected_offset,
-                            ) =>
-                        {
-                            Some((
-                                485_u64,
-                                272_u64,
-                                10_usize,
-                                [3, 0],
-                                [4, 4],
-                                records::feature::extrude::DesignExtrudeExtent::SymmetricThroughAll,
-                                129_u64,
-                            ))
-                        }
-                        _ => None,
-                    };
-                expected_layout.is_some_and(
-                    |(
-                        frame_length,
-                        reference_count_offset,
-                        reference_member_count,
-                        expected_direction_face_extend_values,
-                        expected_side_extent_discriminators,
-                        expected_extent,
-                        second_side_extent_offset,
-                    )| {
-                        scope.canonical_name_frame_length() == Some(frame_length)
-                            && scope
-                                .byte_offset()
-                                .checked_add(scope.frame_length())
-                                .is_some_and(|expected_offset| {
-                                    scope.paired_byte_offset() == expected_offset
-                                })
-                            && scope
-                                .byte_offset()
-                                .checked_add(reference_count_offset)
-                                .is_some_and(|expected_offset| {
-                                    scope.reference_count_offset() == expected_offset
-                                })
-                            && scope.reference_members().len() == reference_member_count
-                            && scope
-                                .byte_offset()
-                                .checked_add(27)
-                                .is_some_and(|expected_offset| operation_offset == expected_offset)
-                            && direction_face_extend_values == expected_direction_face_extend_values
-                            && side_extent_discriminators == expected_side_extent_discriminators
-                            && extent == expected_extent
-                            && scope
-                                .byte_offset()
-                                .checked_add(116)
-                                .zip(scope.byte_offset().checked_add(second_side_extent_offset))
-                                .map(|(first, second)| [first, second])
-                                .is_some_and(|expected_offset| {
-                                    side_extent_discriminator_offsets == expected_offset
-                                })
-                            && scope
-                                .byte_offset()
-                                .checked_add(31)
-                                .zip(scope.byte_offset().checked_add(35))
-                                .map(|(first, second)| [first, second])
-                                .is_some_and(|expected_offset| {
-                                    direction_face_extend_offsets == expected_offset
-                                })
-                            && scope
-                                .byte_offset()
-                                .checked_add(39)
-                                .is_some_and(|expected_offset| {
-                                    direction_reversed_offset == expected_offset
-                                })
-                            && scope
-                                .byte_offset()
-                                .checked_add(40)
-                                .is_some_and(|expected_offset| {
-                                    solid_operation_offset == expected_offset
-                                })
-                            && scope
-                                .byte_offset()
-                                .checked_add(41)
-                                .is_some_and(|expected_offset| start_offset == expected_offset)
-                    },
-                )
-            }
+            Some(prologue) if frame_layouts::frame_stores(scope, prologue) => true,
             Some(records::feature::extrude::DesignExtrudePrologue::ReferenceAware {
                 reference,
                 operation_offset,
@@ -1844,6 +1759,7 @@ pub(super) fn validate_parameter_scopes(
                 side_extent_discriminators,
                 side_extent_discriminator_offsets,
                 first_side_target_ordinal,
+                distance_tail,
                 opaque_distance_word,
                 extent,
                 direction_face_extend_offsets,
@@ -1882,19 +1798,18 @@ pub(super) fn validate_parameter_scopes(
                             typed_references
                                 && reference.trailing_zero_count == 0
                                 && reference.operation_prefix_marker_offset.is_none()
-                                && scope.byte_offset().checked_add(u64_from_index(
-                                    crate::layout::typed_reference_extrude_anchor_prefix::LEN,
-                                )) == Some(operation_offset)
+                                && typed_extrude_anchor_valid(
+                                    scope.byte_offset(),
+                                    reference.record_index_offset,
+                                    operation_offset,
+                                )
                         } else {
-                            matches!(reference.trailing_zero_count, 6..=8) && marker_valid
+                            matches!(reference.trailing_zero_count, 6..=8)
+                                && marker_valid
+                                && scope.byte_offset().checked_add(26)
+                                    == Some(reference.record_index_offset)
                         };
-                        scope
-                            .byte_offset()
-                            .checked_add(26)
-                            .is_some_and(|expected_offset| {
-                                reference.record_index_offset == expected_offset
-                            })
-                            && encoding_valid
+                        encoding_valid
                             && scope
                                 .reference_members()
                                 .values()
@@ -1914,84 +1829,6 @@ pub(super) fn validate_parameter_scopes(
                 } else {
                     0
                 };
-                let legacy_class_415_layout = scope
-                    .canonical_name_frame_length()
-                    .zip(
-                        scope
-                            .reference_count_offset()
-                            .checked_sub(scope.byte_offset()),
-                    )
-                    .is_some_and(|(frame_length, reference_count_delta)| {
-                        legacy_class_415::is_symmetric_distance_layout(
-                            scope.class_tag.as_str(),
-                            scope.paired_class_tag.as_str(),
-                            frame_length,
-                            reference_count_delta,
-                            scope.reference_members().len(),
-                        )
-                    });
-                let legacy_class_415_one_sided_layout = scope
-                    .canonical_name_frame_length()
-                    .zip(
-                        scope
-                            .reference_count_offset()
-                            .checked_sub(scope.byte_offset()),
-                    )
-                    .is_some_and(|(frame_length, reference_count_delta)| {
-                        legacy_class_415::is_one_sided_layout(
-                            scope.class_tag.as_str(),
-                            scope.paired_class_tag.as_str(),
-                            frame_length,
-                            reference_count_delta,
-                            scope.reference_members().len(),
-                        )
-                    });
-                let legacy_class_415_extent = legacy_class_415_layout
-                    && scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_415::OPERATION))
-                        .is_some_and(|expected_offset| operation_offset == expected_offset)
-                    && direction_face_extend_values == [3, 2]
-                    && side_extent_discriminators == [1, 1]
-                    && extent == records::feature::extrude::DesignExtrudeExtent::SymmetricDistance
-                    && scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_415::FIRST_SIDE_EXTENT))
-                        .zip(
-                            scope
-                                .byte_offset()
-                                .checked_add(u64_from_index(class_415::SECOND_SIDE_EXTENT)),
-                        )
-                        .map(|(first, second)| [first, second])
-                        .is_some_and(|expected_offset| {
-                            side_extent_discriminator_offsets == expected_offset
-                        })
-                    && scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_415::DIRECTION))
-                        .zip(
-                            scope
-                                .byte_offset()
-                                .checked_add(u64_from_index(class_415::FACE_EXTEND)),
-                        )
-                        .map(|(first, second)| [first, second])
-                        .is_some_and(|expected_offset| {
-                            direction_face_extend_offsets == expected_offset
-                        })
-                    && scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_415::DIRECTION_REVERSED))
-                        .is_some_and(|expected_offset| {
-                            direction_reversed_offset == expected_offset
-                        })
-                    && scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_415::GEOMETRY_KIND))
-                        .is_some_and(|expected_offset| solid_operation_offset == expected_offset)
-                    && scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_415::START_SUPPORT))
-                        .is_some_and(|expected_offset| start_offset == expected_offset);
                 let first_side_offset_valid = operation_offset
                     .checked_add(49)
                     .and_then(|offset| offset.checked_add(target_prefix_length))
@@ -2003,18 +1840,23 @@ pub(super) fn validate_parameter_scopes(
                     operation_offset
                         .checked_sub(scope.byte_offset())
                         .and_then(|operation| usize::try_from(operation).ok())
-                        .is_some_and(|operation| {
-                            design::decode::scopes::extrude::admits_opaque_distance_word(
+                        .zip(
+                            word.byte_offset
+                                .checked_sub(side_extent_discriminator_offsets[0])
+                                .and_then(|place| usize::try_from(place).ok()),
+                        )
+                        .is_some_and(|(operation, place)| {
+                            design::decode::scopes::extrude::OpaqueDistanceWordForm {
                                 operation,
-                                direction_face_extend_values,
-                                side_extent_discriminators,
-                                solid_operation,
+                                typed: typed_references,
+                                direction_face_extend: direction_face_extend_values,
+                                side_extents: side_extent_discriminators,
+                                solid: solid_operation,
                                 start,
-                            )
+                                measured: distance_tail.is_some(),
+                            }
+                            .admits(word.value, place)
                         })
-                        && side_extent_discriminator_offsets[0].checked_add(u64_from_index(
-                            crate::layout::current_extrude_non_target_extent_pair::TARGET_OPTION,
-                        )) == Some(word.byte_offset)
                 });
                 let second_side_offset_valid = (if side_extent_discriminators == [2, 2]
                     || (side_extent_discriminators == [2, 1]
@@ -2030,10 +1872,7 @@ pub(super) fn validate_parameter_scopes(
                 })
                 .is_some_and(|expected_offset| {
                     side_extent_discriminator_offsets[1] == expected_offset
-                }) || (legacy_class_415_one_sided_layout
-                    && scope.reference_count_offset().checked_sub(4).is_some_and(
-                        |expected_offset| side_extent_discriminator_offsets[1] == expected_offset,
-                    ));
+                });
                 let standard_extent = design::decode::scopes::extrude::exact_extrude_extent(
                     direction_face_extend_values[0],
                     side_extent_discriminators,
@@ -2055,7 +1894,6 @@ pub(super) fn validate_parameter_scopes(
                     && matches!(direction_face_extend_values[0], 1..=3)
                     && (standard_extent
                         || mixed_extent
-                        || legacy_class_415_extent
                         || dual_lane_symmetric_extent)
                     && first_side_target_ordinal.is_none_or(|_| side_extent_discriminators[0] == 2)
                     && target_ordinal_valid
@@ -2082,458 +1920,11 @@ pub(super) fn validate_parameter_scopes(
                         .checked_add(4)
                         .is_some_and(|end| end <= scope.reference_count_offset())
             }
-            Some(records::feature::extrude::DesignExtrudePrologue::LegacyShifted {
-                operation_prefix_marker_offset,
-                operation_offset,
-                direction_face_extend_values,
-                side_extent_discriminators,
-                side_extent_discriminator_offsets,
-                extent,
-                direction_face_extend_offsets,
-                direction_reversed_offset,
-                solid_operation_offset,
-                start_offset,
-                ..
-            }) => {
-                let field_shift =
-                    match operation_prefix_marker_offset {
-                        None if scope
-                            .byte_offset()
-                            .checked_add(27)
-                            .is_some_and(|expected_offset| operation_offset == expected_offset) =>
-                        {
-                            Some(0)
-                        }
-                        Some(marker_offset)
-                            if scope.byte_offset().checked_add(27).is_some_and(
-                                |expected_offset| marker_offset == expected_offset,
-                            ) && marker_offset.checked_add(1).is_some_and(
-                                |expected_offset| operation_offset == expected_offset,
-                            ) =>
-                        {
-                            Some(1)
-                        }
-                        _ => None,
-                    };
-                let compact_extent_offsets = if operation_prefix_marker_offset.is_none()
-                    && scope
-                        .byte_offset()
-                        .checked_add(26)
-                        .is_some_and(|expected_offset| operation_offset == expected_offset)
-                {
-                    scope
-                        .reference_count_offset()
-                        .checked_sub(scope.byte_offset())
-                        .and_then(|offset| match offset {
-                            251 => scope
-                                .byte_offset()
-                                .checked_add(105)
-                                .zip(scope.byte_offset().checked_add(109))
-                                .map(|(first, second)| [first, second]),
-                            281 => scope
-                                .byte_offset()
-                                .checked_add(124)
-                                .zip(scope.byte_offset().checked_add(128))
-                                .map(|(first, second)| [first, second]),
-                            _ => None,
-                        })
-                } else {
-                    None
-                };
-                let class_296_extent_offsets = if scope
-                    .canonical_name_frame_length()
-                    .zip(
-                        scope
-                            .reference_count_offset()
-                            .checked_sub(scope.byte_offset()),
-                    )
-                    .is_some_and(|(frame_length, reference_count_offset)| {
-                        is_class_296_one_sided_to_face_layout(
-                            frame_length,
-                            reference_count_offset,
-                            scope.reference_members().len(),
-                        )
-                    })
-                    && scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_296_to_face::OPERATION))
-                        .is_some_and(|expected_offset| operation_offset == expected_offset)
-                {
-                    scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_296_to_face::FIRST_SIDE_EXTENT))
-                        .zip(
-                            scope
-                                .byte_offset()
-                                .checked_add(u64_from_index(class_296_to_face::SECOND_SIDE_EXTENT)),
-                        )
-                        .map(|(first, second)| [first, second])
-                } else {
-                    None
-                };
-                let class_296_symmetric_extent_offsets =
-                    if scope
-                        .canonical_name_frame_length()
-                        .zip(
-                            scope
-                                .reference_count_offset()
-                                .checked_sub(scope.byte_offset()),
-                        )
-                        .is_some_and(|(frame_length, reference_count_offset)| {
-                            is_class_296_symmetric_distance_layout(
-                                scope.class_tag.as_str(),
-                                scope.paired_class_tag.as_str(),
-                                frame_length,
-                                reference_count_offset,
-                                scope.reference_members().len(),
-                            )
-                        })
-                        && scope
-                            .byte_offset()
-                            .checked_add(u64_from_index(class_296_symmetric::OPERATION))
-                            .is_some_and(|expected_offset| operation_offset == expected_offset)
-                    {
-                        scope
-                            .byte_offset()
-                            .checked_add(u64_from_index(class_296_symmetric::FIRST_SIDE_EXTENT))
-                            .zip(scope.byte_offset().checked_add(u64_from_index(
-                                class_296_symmetric::SECOND_SIDE_EXTENT,
-                            )))
-                            .map(|(first, second)| [first, second])
-                    } else {
-                        None
-                    };
-                let class_296_two_faces_extent_offsets =
-                    if scope
-                        .canonical_name_frame_length()
-                        .zip(
-                            scope
-                                .reference_count_offset()
-                                .checked_sub(scope.byte_offset()),
-                        )
-                        .is_some_and(|(frame_length, reference_count_offset)| {
-                            is_class_296_two_sided_to_faces_layout(
-                                scope.class_tag.as_str(),
-                                scope.paired_class_tag.as_str(),
-                                frame_length,
-                                reference_count_offset,
-                                scope.reference_members().len(),
-                            )
-                        })
-                        && scope
-                            .byte_offset()
-                            .checked_add(u64_from_index(class_296_two_faces::OPERATION))
-                            .is_some_and(|expected_offset| operation_offset == expected_offset)
-                    {
-                        scope
-                            .byte_offset()
-                            .checked_add(u64_from_index(class_296_two_faces::FIRST_SIDE_EXTENT))
-                            .zip(scope.byte_offset().checked_add(u64_from_index(
-                                class_296_two_faces::SECOND_SIDE_EXTENT,
-                            )))
-                            .map(|(first, second)| [first, second])
-                    } else {
-                        None
-                    };
-                let class_296_legacy_to_face_extent_offsets = if scope
-                    .canonical_name_frame_length()
-                    .zip(
-                        scope
-                            .reference_count_offset()
-                            .checked_sub(scope.byte_offset()),
-                    )
-                    .is_some_and(|(frame_length, reference_count_offset)| {
-                        is_class_296_legacy_one_sided_to_face_layout(
-                            frame_length,
-                            reference_count_offset,
-                            scope.reference_members().len(),
-                        )
-                    })
-                    && scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_296_legacy_prefix::OPERATION))
-                        .is_some_and(|expected_offset| operation_offset == expected_offset)
-                {
-                    scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_296_legacy_prefix::FIRST_SIDE_EXTENT))
-                        .zip(scope.byte_offset().checked_add(u64_from_index(
-                            class_296_legacy_to_face::SECOND_SIDE_EXTENT,
-                        )))
-                        .map(|(first, second)| [first, second])
-                } else {
-                    None
-                };
-                let class_296_legacy_distance_extent_offsets = if scope
-                    .canonical_name_frame_length()
-                    .zip(
-                        scope
-                            .reference_count_offset()
-                            .checked_sub(scope.byte_offset()),
-                    )
-                    .is_some_and(|(frame_length, reference_count_offset)| {
-                        is_class_296_legacy_one_sided_distance_layout(
-                            frame_length,
-                            reference_count_offset,
-                            scope.reference_members().len(),
-                        )
-                    })
-                    && scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_296_legacy_prefix::OPERATION))
-                        .is_some_and(|expected_offset| operation_offset == expected_offset)
-                {
-                    scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_296_legacy_prefix::FIRST_SIDE_EXTENT))
-                        .zip(scope.byte_offset().checked_add(u64_from_index(
-                            class_296_legacy_distance::SECOND_SIDE_EXTENT,
-                        )))
-                        .map(|(first, second)| [first, second])
-                } else {
-                    None
-                };
-                let class_397_frame = scope
-                    .canonical_name_frame_length()
-                    .zip(
-                        scope
-                            .reference_count_offset()
-                            .checked_sub(scope.byte_offset()),
-                    )
-                    .and_then(|(frame_length, reference_count_offset)| {
-                        Class397SymmetricFrame::new(
-                            scope.class_tag.as_str(),
-                            scope.paired_class_tag.as_str(),
-                            frame_length,
-                            reference_count_offset,
-                            scope.reference_members().len(),
-                        )
-                    });
-                let extent_valid = if let Some(frame) = class_397_frame {
-                    operation_prefix_marker_offset.is_none()
-                        && scope
-                            .byte_offset()
-                            .checked_add(u64_from_index(class_397::OPERATION))
-                            .is_some_and(|expected_offset| operation_offset == expected_offset)
-                        && direction_face_extend_values
-                            == [class_397::DIRECTION_VALUE, class_397::FACE_EXTEND_VALUE]
-                        && extent.is_some()
-                        && extent
-                            == frame
-                                .extent(direction_face_extend_values[0], side_extent_discriminators)
-                } else if compact_extent_offsets.is_some() {
-                    matches!(
-                        (
-                            direction_face_extend_values,
-                            side_extent_discriminators,
-                            extent,
-                        ),
-                        (
-                            [1, _],
-                            [1, 0],
-                            Some(records::feature::extrude::DesignExtrudeExtent::OneSidedDistance)
-                        ) | (
-                            [3, _],
-                            [1, 0],
-                            Some(records::feature::extrude::DesignExtrudeExtent::SymmetricDistance)
-                        ) | (
-                            [2, 0],
-                            [1, 2],
-                            Some(records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFace)
-                        )
-                    )
-                } else if class_296_extent_offsets.is_some() {
-                    direction_face_extend_values[0] == 1
-                        && matches!(direction_face_extend_values[1], 1 | 2)
-                        && side_extent_discriminators == [2, 0]
-                        && extent
-                            == Some(records::feature::extrude::DesignExtrudeExtent::OneSidedToFace)
-                } else if class_296_symmetric_extent_offsets.is_some() {
-                    direction_face_extend_values == [3, 2]
-                        && side_extent_discriminators == [1, 0]
-                        && extent
-                            == Some(
-                                records::feature::extrude::DesignExtrudeExtent::SymmetricDistance,
-                            )
-                } else if class_296_two_faces_extent_offsets.is_some() {
-                    direction_face_extend_values[0] == 2
-                        && matches!(direction_face_extend_values[1], 1 | 2)
-                        && side_extent_discriminators == [2, 0]
-                        && extent
-                            == Some(records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces)
-                } else if class_296_legacy_to_face_extent_offsets.is_some() {
-                    direction_face_extend_values == [1, 1]
-                        && side_extent_discriminators == [2, 0]
-                        && extent
-                            == Some(records::feature::extrude::DesignExtrudeExtent::OneSidedToFace)
-                } else if class_296_legacy_distance_extent_offsets.is_some() {
-                    direction_face_extend_values == [1, 2]
-                        && side_extent_discriminators == [1, 0]
-                        && extent
-                            == Some(
-                                records::feature::extrude::DesignExtrudeExtent::OneSidedDistance,
-                            )
-                } else {
-                    matches!(direction_face_extend_values[0], 1..=3)
-                        && matches!(
-                            (
-                                direction_face_extend_values[0],
-                                side_extent_discriminators,
-                                extent,
-                            ),
-                            (
-                                1,
-                                [1, 0],
-                                Some(records::feature::extrude::DesignExtrudeExtent::OneSidedDistance)
-                            ) | (
-                                1,
-                                [2, 0],
-                                Some(records::feature::extrude::DesignExtrudeExtent::OneSidedToFace)
-                            ) | (
-                                1,
-                                [3, 0],
-                                Some(records::feature::extrude::DesignExtrudeExtent::OneSidedThroughNext),
-                            ) | (
-                                1,
-                                [4, 0],
-                                Some(records::feature::extrude::DesignExtrudeExtent::OneSidedThroughAll)
-                            ) | (
-                                2,
-                                [1, 1],
-                                Some(records::feature::extrude::DesignExtrudeExtent::TwoSidedDistance)
-                            ) | (
-                                3,
-                                [1, 0 | 1],
-                                Some(records::feature::extrude::DesignExtrudeExtent::SymmetricDistance)
-                            ) | (
-                                3,
-                                [4, 4],
-                                Some(records::feature::extrude::DesignExtrudeExtent::SymmetricThroughAll)
-                            )
-                        )
-                };
-                let side_offsets_valid = if class_397_frame.is_some() {
-                    scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(class_397::FIRST_SIDE_EXTENT))
-                        .zip(
-                            scope
-                                .byte_offset()
-                                .checked_add(u64_from_index(class_397::SECOND_SIDE_EXTENT)),
-                        )
-                        .map(|(first, second)| [first, second])
-                        .is_some_and(|expected_offset| {
-                            side_extent_discriminator_offsets == expected_offset
-                        })
-                } else {
-                    compact_extent_offsets
-                        .is_some_and(|offsets| side_extent_discriminator_offsets == offsets)
-                        || class_296_extent_offsets
-                            .is_some_and(|offsets| side_extent_discriminator_offsets == offsets)
-                        || class_296_symmetric_extent_offsets
-                            .is_some_and(|offsets| side_extent_discriminator_offsets == offsets)
-                        || class_296_two_faces_extent_offsets
-                            .is_some_and(|offsets| side_extent_discriminator_offsets == offsets)
-                        || class_296_legacy_to_face_extent_offsets
-                            .is_some_and(|offsets| side_extent_discriminator_offsets == offsets)
-                        || class_296_legacy_distance_extent_offsets
-                            .is_some_and(|offsets| side_extent_discriminator_offsets == offsets)
-                        || field_shift.is_some_and(|field_shift| {
-                            (if direction_face_extend_values[0] == 2 {
-                                if scope
-                                    .reference_count_offset()
-                                    .checked_sub(scope.byte_offset())
-                                    .and_then(|offset| offset.checked_sub(field_shift))
-                                    == Some(283)
-                                {
-                                    scope
-                                        .byte_offset()
-                                        .checked_add(166 + field_shift)
-                                        .zip(scope.byte_offset().checked_add(181 + field_shift))
-                                        .map(|(first, second)| [first, second])
-                                } else {
-                                    scope
-                                        .byte_offset()
-                                        .checked_add(155 + field_shift)
-                                        .zip(scope.byte_offset().checked_add(178 + field_shift))
-                                        .map(|(first, second)| [first, second])
-                                }
-                            } else if side_extent_discriminators[0] == 2 {
-                                let first_offset = side_extent_discriminator_offsets[0];
-                                if matches!(
-                                    first_offset
-                                        .checked_sub(scope.byte_offset())
-                                        .and_then(|offset| offset.checked_sub(field_shift)),
-                                    Some(106 | 116)
-                                ) {
-                                    scope
-                                        .reference_count_offset()
-                                        .checked_sub(4)
-                                        .map(|second| [first_offset, second])
-                                } else {
-                                    Some([0, 0])
-                                }
-                            } else if scope
-                                .byte_offset()
-                                .checked_add(116 + field_shift)
-                                .zip(scope.byte_offset().checked_add(129 + field_shift))
-                                .map(|(first, second)| [first, second])
-                                .is_some_and(|expected_offset| {
-                                    side_extent_discriminator_offsets == expected_offset
-                                })
-                            {
-                                Some(side_extent_discriminator_offsets)
-                            } else if scope
-                                .byte_offset()
-                                .checked_add(116 + field_shift)
-                                .is_some_and(|expected_offset| {
-                                    side_extent_discriminator_offsets[0] == expected_offset
-                                })
-                            {
-                                scope
-                                    .byte_offset()
-                                    .checked_add(116 + field_shift)
-                                    .zip(scope.byte_offset().checked_add(130 + field_shift))
-                                    .map(|(first, second)| [first, second])
-                            } else {
-                                scope
-                                    .byte_offset()
-                                    .checked_add(106 + field_shift)
-                                    .zip(scope.byte_offset().checked_add(110 + field_shift))
-                                    .map(|(first, second)| [first, second])
-                            })
-                            .is_some_and(|expected_offset| {
-                                side_extent_discriminator_offsets == expected_offset
-                            })
-                        })
-                };
-                (field_shift.is_some()
-                    || compact_extent_offsets.is_some()
-                    || class_296_extent_offsets.is_some()
-                    || class_296_symmetric_extent_offsets.is_some()
-                    || class_296_two_faces_extent_offsets.is_some()
-                    || class_296_legacy_to_face_extent_offsets.is_some()
-                    || class_296_legacy_distance_extent_offsets.is_some())
-                    && extent_valid
-                    && side_offsets_valid
-                    && operation_offset
-                        .checked_add(4)
-                        .zip(operation_offset.checked_add(8))
-                        .map(|(first, second)| [first, second])
-                        .is_some_and(|expected_offset| {
-                            direction_face_extend_offsets == expected_offset
-                        })
-                    && operation_offset
-                        .checked_add(14)
-                        .is_some_and(|expected_offset| start_offset == expected_offset)
-                    && operation_offset
-                        .checked_add(13)
-                        .is_some_and(|expected_offset| solid_operation_offset == expected_offset)
-                    && operation_offset
-                        .checked_add(12)
-                        .is_some_and(|expected_offset| direction_reversed_offset == expected_offset)
-                    && direction_face_extend_offsets[1] < scope.reference_count_offset()
-            }
+            Some(
+                records::feature::extrude::DesignExtrudePrologue::LegacyDistance { .. }
+                | records::feature::extrude::DesignExtrudePrologue::ShiftedReferenceAware { .. }
+                | records::feature::extrude::DesignExtrudePrologue::LegacyShifted { .. },
+            ) => false,
             None => true,
         } && match &scope.payload() {
             records::feature::scope::DesignScopePayload::SurfaceStitch(operation) => {
@@ -2548,44 +1939,14 @@ pub(super) fn validate_parameter_scopes(
             _ => true,
         } && match &scope.payload() {
             records::feature::scope::DesignScopePayload::SurfaceRuled(operation) => {
-                scope
-                    .byte_offset()
-                    .checked_add(20)
-                    .is_some_and(|expected_offset| operation.method_offset == expected_offset)
-                    && scope
-                        .byte_offset()
-                        .checked_add(27)
-                        .is_some_and(|expected_offset| {
-                            operation.alternate_face_offset == expected_offset
-                        })
-                    && scope
-                        .byte_offset()
-                        .checked_add(50)
-                        .is_some_and(|expected_offset| operation.corner_offset == expected_offset)
-                    && scope.reference_members().values().next()
-                        == Some(&operation.distance_owner_record_index)
-                    && scope.reference_members().values().nth(1)
-                        == Some(&operation.angle_owner_record_index)
-                    && operation.distance_owner_record_index != operation.angle_owner_record_index
-                    && !operation.edge_group_record_indices.is_empty()
-                    && operation
-                        .edge_group_record_indices
-                        .iter()
-                        .all(|record_index| {
-                            scope
-                                .reference_members()
-                                .values()
-                                .any(|value| value == record_index)
-                        })
-                    && match operation.method {
-                        records::feature::surface_ops::DesignRuledSurfaceMethod::Direction => {
-                            operation.direction_entity_id.is_some()
-                        }
-                        records::feature::surface_ops::DesignRuledSurfaceMethod::Normal
-                        | records::feature::surface_ops::DesignRuledSurfaceMethod::Tangent => {
-                            operation.direction_entity_id.is_none()
-                        }
-                    }
+                ruled_surface_operation_valid(scope, operation)
+                    && operation.direction.as_ref().is_none_or(|direction| {
+                        stream_types
+                            .get(u64::from(direction.carrier_record_index))
+                            .is_some_and(|(guid, version)| {
+                                records::feature::surface_ops::DesignRuledSurfaceDirection::carrier_type_holds(guid, version)
+                            })
+                    })
             }
             _ => true,
         } && deleted_members_hold(scope, records_by_index, native_stream)
@@ -2652,6 +2013,13 @@ pub(super) fn validate_parameter_scopes(
                     )
                 })
             })
+            && scope.extrude_target_words().is_none_or(|words| {
+                scope
+                    .extrude_prologue()
+                    .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
+            })
+            && extrude_limit_faces_hold(scope, &scope_groups)
+            && extrude_profile_places_hold(scope, &scope_groups)
             && unique_index;
         if !valid {
             push_constant_finding(
@@ -2660,6 +2028,27 @@ pub(super) fn validate_parameter_scopes(
                 "Fusion Design parameter scope has an invalid paired frame",
                 Some(scope.id.clone()),
             );
+        }
+        if scope.ruled_surface_operation().is_some_and(|operation| {
+            !ruled_surface_inputs_hold(
+                scope,
+                operation,
+                &scope_groups.clone().collect::<Vec<_>>(),
+                &native.design_edge_operands,
+            )
+        }) {
+            findings.push(Finding {
+                rule: cadmpeg_ir::rule_name!(
+                    "f3d/parameter_scopes.fusion-ruled-surface-inputs-assumed"
+                ),
+                related: Vec::new(),
+                check: Check::NativeLinks,
+                severity: Severity::Warning,
+                message:
+                    "Fusion SurfaceRuled boundary groups are not all edge groups, or its selection inputs do not start with the first ruled edge or hold an input of unknown meaning"
+                        .into(),
+                entity: Some(scope.id.clone()),
+            });
         }
         if split_face_link
             && scope.split_face_operation().is_some_and(
@@ -2754,31 +2143,58 @@ pub(super) fn act_link_is_document_root(
     !component_entities(STANDARD_ROOT_COMPONENT_ENTITY) && component_entities(tracked)
 }
 
+/// Whether a typed-reference Extrude scope with a prologue reference stores the
+/// reference and its operation fields at admitted offsets: with and without a
+/// property count before the reference.
+pub(super) fn typed_extrude_anchor_valid(
+    scope_offset: u64,
+    record_index_offset: u64,
+    operation_offset: u64,
+) -> bool {
+    use crate::layout::compact_typed_reference_extrude_anchor_prefix as compact;
+    use crate::layout::typed_reference_extrude_anchor_prefix as anchor;
+    [
+        (anchor::CONSTRUCTION_GROUP_REFERENCE, anchor::LEN),
+        (compact::CONSTRUCTION_GROUP_REFERENCE, compact::LEN),
+    ]
+    .into_iter()
+    .any(|(reference, operation)| {
+        scope_offset.checked_add(u64_from_index(reference + 1)) == Some(record_index_offset)
+            && scope_offset.checked_add(u64_from_index(operation)) == Some(operation_offset)
+    })
+}
+
 /// Whether a reference-aware Extrude scope without a prologue reference
-/// starts its operation fields at an admitted offset. The plain form starts
-/// them at offset 24 or 28; a typed-reference scope starts them at offset 22
-/// or 26.
+/// starts its operation fields at an admitted offset.
 pub(super) fn direct_extrude_operation_valid(
     scope_offset: u64,
     typed_references: bool,
     operation_offset: u64,
 ) -> bool {
-    let admitted: &[usize] = if typed_references {
-        &[
-            crate::layout::typed_reference_extrude_prologue::OPERATION,
-            crate::layout::shifted_typed_reference_extrude_prologue::OPERATION,
-        ]
+    use design::decode::scopes::extrude::specified_color;
+    let (admitted, after_color): (&[usize], &[usize]) = if typed_references {
+        (
+            &[
+                crate::layout::typed_reference_extrude_prologue::OPERATION,
+                crate::layout::shifted_typed_reference_extrude_prologue::OPERATION,
+            ],
+            &[specified_color::TYPED_OPERATION],
+        )
     } else {
-        &[
-            crate::layout::offset_23_extrude_prologue::OPERATION,
-            crate::layout::offset_24_extrude_prologue::OPERATION,
-            crate::layout::compact_shifted_extrude_prologue::OPERATION,
-            crate::layout::shifted_extrude_prologue::OPERATION,
-            28,
-        ]
+        (
+            &[
+                crate::layout::offset_23_extrude_prologue::OPERATION,
+                crate::layout::offset_24_extrude_prologue::OPERATION,
+                crate::layout::compact_shifted_extrude_prologue::OPERATION,
+                crate::layout::shifted_extrude_prologue::OPERATION,
+                28,
+            ],
+            &specified_color::PLAIN_OPERATIONS,
+        )
     };
     admitted
         .iter()
+        .chain(after_color)
         .any(|delta| scope_offset.checked_add(u64_from_index(*delta)) == Some(operation_offset))
 }
 

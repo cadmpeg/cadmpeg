@@ -11,21 +11,27 @@
 //! minor radius `r`, and a control spline is the clamped uniform B-spline
 //! of its `degree` over its points.
 
+use cadmpeg_ir::math::array::cross;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::json;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::UnitVector2;
 use serde_json::Value;
 
 use super::expr::{Kind, Scope};
-use super::fit;
 use super::make;
 
 /// A 3-vector.
 pub(super) type V3 = [f64; 3];
+
+/// The chord length that a repeated point of a fit spline takes.
+const CHORD_FLOOR: f64 = 1e-9;
 
 /// A sketch plane frame.
 #[derive(Debug, Clone, Copy)]
@@ -36,14 +42,6 @@ pub(super) struct Frame {
     pub(super) x: V3,
     /// The sketch y axis.
     pub(super) y: V3,
-}
-
-pub(super) fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 pub(super) fn dot(a: V3, b: V3) -> f64 {
@@ -92,8 +90,8 @@ pub(super) fn point(value: Option<&Value>, scope: &Scope) -> Option<V3> {
     vector(value, scope)
 }
 
-/// A direction: `[x, y, z]` numbers.
-pub(super) fn direction(value: Option<&Value>) -> Option<V3> {
+/// Three plain numbers: `[x, y, z]`.
+pub(super) fn numbers3(value: Option<&Value>) -> Option<V3> {
     let items = value?.as_array()?;
     let [x, y, z] = items.as_slice() else {
         return None;
@@ -141,9 +139,9 @@ pub(super) fn plane(
         "face" => {
             let plane = reference.get("plane")?;
             Some(Frame {
-                origin: direction(plane.get("origin"))?,
-                x: direction(plane.get("x_dir"))?,
-                y: direction(plane.get("y_dir"))?,
+                origin: numbers3(plane.get("origin"))?,
+                x: numbers3(plane.get("x_dir"))?,
+                y: numbers3(plane.get("y_dir"))?,
             })
         }
         "construction" => planes.get(&reference.get("feature")?.as_u64()?).copied(),
@@ -151,15 +149,15 @@ pub(super) fn plane(
         "custom" => {
             let plane = reference.get("plane")?;
             Some(Frame {
-                origin: direction(plane.get("origin"))?,
-                x: direction(plane.get("x_dir"))?,
-                y: direction(plane.get("y_dir"))?,
+                origin: numbers3(plane.get("origin"))?,
+                x: numbers3(plane.get("x_dir"))?,
+                y: numbers3(plane.get("y_dir"))?,
             })
         }
         "placed" => Some(Frame {
             origin: point(reference.get("origin"), scope)?,
-            x: direction(reference.get("x_dir"))?,
-            y: direction(reference.get("y_dir"))?,
+            x: numbers3(reference.get("x_dir"))?,
+            y: numbers3(reference.get("y_dir"))?,
         }),
         "offset" => {
             let base = base("base")?;
@@ -247,7 +245,7 @@ fn fit_spline(curve: &Value) -> bool {
 }
 
 /// The positions of the points that a spline record indexes.
-fn point_list(curve: &Value, points: &[Option<SketchPoint>]) -> Option<Vec<[f64; 2]>> {
+pub(super) fn point_list(curve: &Value, points: &[Option<SketchPoint>]) -> Option<Vec<[f64; 2]>> {
     curve
         .get("pts")?
         .as_array()?
@@ -289,46 +287,46 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
         },
         "arc" => {
             let (centre, start, end) = (at("c")?, at("a")?, at("b")?);
-            let start_angle = angle_of(centre, start);
-            let mut end_angle = angle_of(centre, end);
-            if end_angle <= start_angle {
-                end_angle += TAU;
-            }
+            let radius = PositiveLength::new(distance(centre, start))?;
+            let center = make::point2(centre)?;
+            let [start, end] = ccw_range(
+                center.get(),
+                make::point2(start)?.get(),
+                make::point2(end)?.get(),
+            )?;
             PlanarCurve::Arc {
-                center: make::point2(centre)?,
-                radius: PositiveLength::new(distance(centre, start))?,
-                start: Angle::new(start_angle)?,
-                end: Angle::new(end_angle)?,
+                center,
+                radius,
+                start,
+                end,
             }
         }
         "ellipse" => {
             let (centre, major) = (at("c")?, at("m")?);
-            let semi_major = distance(centre, major);
-            let semi_minor = curve.get("r")?.as_f64()?;
-            let (major_radius, minor_radius, major_angle) = if semi_major >= semi_minor {
-                (semi_major, semi_minor, angle_of(centre, major))
-            } else {
-                (semi_minor, semi_major, angle_of(centre, major) + TAU / 4.0)
-            };
+            let axes = EllipseAxes {
+                angle: angle_of(centre, major),
+                radii: [distance(centre, major), curve.get("r")?.as_f64()?],
+                range: None,
+            }
+            .major_first();
             PlanarCurve::Ellipse {
                 center: make::point2(centre)?,
-                major: UnitVector2::new([major_angle.portable_cos(), major_angle.portable_sin()])?,
+                major: UnitVector2::new([axes.angle.portable_cos(), axes.angle.portable_sin()])?,
                 radii: [
-                    PositiveLength::new(major_radius)?,
-                    PositiveLength::new(minor_radius)?,
+                    PositiveLength::new(axes.radii[0])?,
+                    PositiveLength::new(axes.radii[1])?,
                 ],
                 range: None,
             }
         }
         "spline" if fit_spline(curve) => {
-            let pieces = fit::bezier_pieces(&point_list(curve, points)?)?;
-            let (knots, poles) = fit::bezier_chain(&pieces);
-            nurbs_curve(json!({
-                "degree": 3,
-                "knots": knots,
-                "periodic": false,
-                "poles": {"kind": "polynomial", "points": poles.into_iter().map(uv).collect::<Vec<_>>()},
-            }))?
+            let points = point_list(curve, points)?;
+            let chords: Vec<_> = points
+                .windows(2)
+                .map(|pair| distance(pair[0], pair[1]).max(CHORD_FLOOR))
+                .collect();
+            let points: Vec<_> = points.iter().map(|&[u, v]| Point2::new(u, v)).collect();
+            PlanarCurve::Nurbs(PcurveNurbs::natural_cubic(&points, &chords)?)
         }
         "spline"
             if curve.get("control").and_then(Value::as_bool) == Some(true)
@@ -480,6 +478,30 @@ mod tests {
         assert_eq!(radius.get(), 2.0);
         let (start, end) = (start.get(), end.get());
         assert!((start - TAU / 4.0).abs() < 1e-12 && (end - TAU).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_fit_spline_that_repeats_a_point_passes_through_its_points() {
+        let points = sketch_points(&[[0.0, 0.0], [3.0, 4.0], [3.0, 4.0], [6.0, 0.0]]);
+        let record = json!({"type": "spline", "pts": [0, 1, 2, 3]});
+        let Some(PlanarCurve::Nurbs(curve)) = curve_geometry(&record, &points) else {
+            panic!("a fit spline is a spline");
+        };
+        assert_eq!(
+            curve.knots().as_slice(),
+            [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                5.0,
+                5.0 + CHORD_FLOOR,
+                5.0 + CHORD_FLOOR + 5.0,
+                5.0 + CHORD_FLOOR + 5.0,
+                5.0 + CHORD_FLOOR + 5.0,
+                5.0 + CHORD_FLOOR + 5.0
+            ]
+        );
     }
 
     #[test]

@@ -40,6 +40,19 @@ pub(crate) enum BodyBoolean {
     Intersect,
 }
 
+impl BodyBoolean {
+    /// The operation that a part-operation code states.
+    pub(crate) fn from_code(code: u16) -> Option<Self> {
+        Some(match code {
+            1 => Self::NewBody,
+            2 => Self::Cut,
+            3 => Self::Join,
+            4 => Self::Intersect,
+            _ => return None,
+        })
+    }
+}
+
 /// Side a trim keeps. Unread is the record's own "not read", not a default.
 #[derive(Clone, Copy)]
 pub(crate) enum TrimSide {
@@ -61,18 +74,19 @@ pub(crate) enum PlaneSource {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct PlaneFrame {
     pub(crate) origin: FinitePoint3,
-    pub(crate) normal: NonzeroVector3,
-    pub(crate) u_axis: NonzeroVector3,
+    pub(crate) normal: UnitVector3,
+    pub(crate) u_axis: UnitVector3,
 }
 
 impl PlaneFrame {
-    /// The plane at `origin`, where the origin is finite and both directions
-    /// have a length.
+    /// The plane at `origin`, its directions normalized, where the origin is
+    /// finite and both directions have a length.
     pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
+        let unit = |axis| UnitVector3::normalized_nonzero(NonzeroVector3::new(axis)?.into());
         Some(Self {
             origin: FinitePoint3::new(origin)?,
-            normal: NonzeroVector3::new(normal)?,
-            u_axis: NonzeroVector3::new(u_axis)?,
+            normal: unit(normal)?,
+            u_axis: unit(u_axis)?,
         })
     }
 }
@@ -102,6 +116,7 @@ pub(crate) enum Termination {
     Blind(NonZeroLength),
     ThroughAll,
     ToPlane(PlaneTarget),
+    JoinedFace(FaceRead),
     ToFace {
         native: String,
         source: FaceSelection,
@@ -130,6 +145,18 @@ pub(crate) enum ExtrudeOrigin {
     Plane(PlaneTarget),
 }
 
+/// What a face draft leaves in place.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum DraftHold {
+    /// Edges of the drafted faces.
+    Edges(EdgeRead),
+    /// The plane that the drafted faces turn about.
+    Plane(PlaneTarget),
+    /// A model face, named by its face item. The record does not say whether
+    /// it is a fixed plane or a parting tool.
+    Face { native: String },
+}
+
 /// One pattern seed.
 #[derive(Clone)]
 pub(crate) enum Seed {
@@ -152,6 +179,15 @@ pub(crate) struct LinearAxis {
     pub(crate) whole_length: bool,
 }
 
+/// The plane of a mirror, in the part coordinate system.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MirrorPlane {
+    pub(crate) origin: FinitePoint3,
+    pub(crate) normal: UnitVector3,
+    /// The plane record.
+    pub(crate) record: String,
+}
+
 /// How a pattern repeats its seeds.
 #[derive(Clone)]
 pub(crate) enum PatternLaw {
@@ -172,10 +208,7 @@ pub(crate) enum PatternLaw {
         /// last.
         whole_length: bool,
     },
-    Mirror {
-        origin: FinitePoint3,
-        normal: NonzeroVector3,
-    },
+    Mirror(MirrorPlane),
     Circular {
         origin: FinitePoint3,
         direction: NonzeroVector3,
@@ -183,6 +216,8 @@ pub(crate) enum PatternLaw {
         /// step from one instance to the next when `step` is set.
         angle: Angle,
         count: u32,
+        /// The parameter that drives the count.
+        count_parameter: Option<cadmpeg_ir::design::ids::ParameterId>,
         step: bool,
         /// The copies the pattern does not make, counted from zero along the
         /// ring.
@@ -216,8 +251,16 @@ pub(crate) struct WireEdge {
 /// What partitions a body.
 #[derive(Clone)]
 pub(crate) enum SplitTool {
-    Plane { plane: FeatureId },
-    Surface { native: String },
+    Plane {
+        plane: FeatureId,
+    },
+    Surface {
+        native: String,
+    },
+    Sketch {
+        native: String,
+        curves: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
+    },
 }
 
 /// What divides selected faces.
@@ -251,6 +294,12 @@ pub(crate) enum Operation {
         plane: FeatureId,
         keep: TrimSide,
     },
+    TrimAtSketch {
+        targets: BodyOperand,
+        native: String,
+        curves: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
+        keep: TrimSide,
+    },
     SplitBody {
         targets: BodyOperand,
         tool: SplitTool,
@@ -273,6 +322,10 @@ pub(crate) enum Operation {
     Stitch {
         bodies: BodyOperand,
         gap: Option<PositiveLength>,
+    },
+    /// A sheet that fills the profile.
+    Patch {
+        profile: ProfileRead,
     },
     Extrude {
         profile_normal: Option<bool>,
@@ -311,7 +364,8 @@ pub(crate) enum Operation {
         op: BodyBoolean,
         solid: bool,
     },
-    /// A contour flange. The thickness is on the right side of the profile.
+    /// A contour flange. A forward `side` puts the thickness on the right side
+    /// of the profile.
     Contour {
         profile: ProfileRead,
         direction: UnitVector3,
@@ -320,6 +374,7 @@ pub(crate) enum Operation {
         inside_radius: NonNegativeLength,
         neutral: Option<cadmpeg_ir::scalar::FiniteReal>,
         attachment: Option<operands::ContourAttachment>,
+        side: operands::PlateSide,
     },
     Fillet {
         sets: Vec<FilletSet>,
@@ -328,6 +383,13 @@ pub(crate) enum Operation {
         edges: EdgeRead,
         size: ChamferSize,
         flip: bool,
+    },
+    /// Faces tilted by `angle` about what `hold` leaves in place.
+    Draft {
+        faces: FaceRead,
+        hold: DraftHold,
+        pull: UnitVector3,
+        angle: SlopeAngle,
     },
     Shell {
         direction: Option<u16>,
@@ -362,10 +424,7 @@ pub(crate) enum Operation {
     /// source stays.
     MirrorBodies {
         source: BodyOperand,
-        origin: FinitePoint3,
-        normal: UnitVector3,
-        /// The plane record, unless its work plane is a timeline dependency.
-        plane: Option<String>,
+        plane: MirrorPlane,
     },
     /// A flat sheet-metal plate.
     Wall {
@@ -383,6 +442,10 @@ pub(crate) enum Operation {
     BendWithUnreadLine {
         native: String,
         inside_radius: NonNegativeLength,
+        /// The plate of the wall that the bend joins to the sheet.
+        plate: Option<operands::UnattachedPlate>,
+        /// The bend's own relief and transition.
+        controls: Option<operands::BendControls>,
     },
     /// A flat sheet-metal plate that attaches to edges of the existing sheet.
     AttachedPlate {
@@ -392,10 +455,13 @@ pub(crate) enum Operation {
         attachment: EdgeRead,
     },
     Bend(Box<Bend>),
-    /// A corner of a bend that changes no body.
+    /// A separate Corner Seam. `seam` is set for two resolved edges and a
+    /// seam reading.
     CornerSeam {
         edges: EdgeRead,
+        seam: Option<Box<operands::SeamRead>>,
     },
+    /// A corner of a bend that changes no body.
     Corner {
         bend: FeatureId,
     },
@@ -425,6 +491,10 @@ impl Operation {
         match self {
             Self::Fillet { sets } => sets.iter().map(|set| &set.edges).collect(),
             Self::Chamfer { edges, .. }
+            | Self::Draft {
+                hold: DraftHold::Edges(edges),
+                ..
+            }
             | Self::AttachedPlate {
                 attachment: edges, ..
             }
@@ -441,6 +511,10 @@ impl Operation {
         match self {
             Self::Fillet { sets } => sets.iter_mut().map(|set| &mut set.edges).collect(),
             Self::Chamfer { edges, .. }
+            | Self::Draft {
+                hold: DraftHold::Edges(edges),
+                ..
+            }
             | Self::AttachedPlate {
                 attachment: edges, ..
             }
@@ -460,6 +534,7 @@ impl Operation {
             | Self::Thicken { faces, .. }
             | Self::OffsetFaces { faces, .. }
             | Self::MoveFaces { faces, .. }
+            | Self::Draft { faces, .. }
             | Self::Thread { face: faces, .. } => Some(faces),
             _ => None,
         }
@@ -469,6 +544,20 @@ impl Operation {
         let mut faces: Vec<_> = self.faces().into_iter().collect();
         if let Self::Shell { overrides, .. } = self {
             faces.extend(overrides.iter().map(|(faces, _, _)| faces));
+        }
+        if let Self::Extrude { extent, .. } = self {
+            let sides = match extent.as_ref() {
+                Extent::One(side) | Extent::Symmetric(side) => vec![side],
+                Extent::Two { first, second } => vec![first, second],
+            };
+            faces.extend(
+                sides
+                    .into_iter()
+                    .filter_map(|side| match &side.termination {
+                        Termination::JoinedFace(face) => Some(face),
+                        _ => None,
+                    }),
+            );
         }
         faces
     }
@@ -483,6 +572,7 @@ impl Operation {
             Self::Thicken { faces, .. }
             | Self::OffsetFaces { faces, .. }
             | Self::MoveFaces { faces, .. }
+            | Self::Draft { faces, .. }
             | Self::Thread { face: faces, .. } => vec![faces],
             _ => Vec::new(),
         }
@@ -524,7 +614,9 @@ impl Operation {
                 targets.resolve(bodies, Some(earlier), None);
                 tools.resolve(bodies, None, None);
             }
-            Self::TrimAtPlane { targets, .. } => targets.resolve(bodies, Some(earlier), None),
+            Self::TrimAtPlane { targets, .. } | Self::TrimAtSketch { targets, .. } => {
+                targets.resolve(bodies, Some(earlier), None);
+            }
             Self::SplitBody { targets, .. } => {
                 targets.resolve(bodies, qualified_target.then_some(earlier), None);
             }
@@ -564,6 +656,7 @@ impl Operation {
                 }
             }
             Self::Stitch { .. }
+            | Self::Patch { .. }
             | Self::SplitFace { .. }
             | Self::Coil { .. }
             | Self::Revolve { .. }
@@ -572,6 +665,7 @@ impl Operation {
             | Self::Contour { .. }
             | Self::Fillet { .. }
             | Self::Chamfer { .. }
+            | Self::Draft { .. }
             | Self::Shell { .. }
             | Self::Thicken { .. }
             | Self::OffsetFaces { .. }
@@ -598,11 +692,13 @@ impl Operation {
             Self::Combine { .. } => OperationFamily::Combine,
             Self::Trim { .. }
             | Self::TrimAtPlane { .. }
+            | Self::TrimAtSketch { .. }
             | Self::SplitBody { .. }
             | Self::SplitFace { .. } => OperationFamily::Split,
             Self::MoveBody { .. } => OperationFamily::TransformBodies,
             Self::Pattern { .. } => OperationFamily::Pattern,
             Self::Stitch { .. } => OperationFamily::Knit,
+            Self::Patch { .. } => OperationFamily::Patch,
             Self::Extrude { .. } => OperationFamily::Extrude,
             Self::Coil { .. } => OperationFamily::HelicalSweep,
             Self::Revolve { .. } => OperationFamily::Revolve,
@@ -611,6 +707,7 @@ impl Operation {
             Self::Contour { .. } => OperationFamily::SheetMetal,
             Self::Fillet { .. } => OperationFamily::Fillet,
             Self::Chamfer { .. } => OperationFamily::Chamfer,
+            Self::Draft { .. } => OperationFamily::Draft,
             Self::Shell { .. } => OperationFamily::Shell,
             Self::Thicken { .. } => OperationFamily::Thicken,
             Self::OffsetFaces { .. } => OperationFamily::Offset,
@@ -659,6 +756,7 @@ impl Operation {
             Self::Combine { .. }
                 | Self::Trim { .. }
                 | Self::TrimAtPlane { .. }
+                | Self::TrimAtSketch { .. }
                 | Self::SplitBody { .. }
         )
     }
@@ -668,7 +766,7 @@ impl Operation {
     pub(crate) fn has_native_section(&self) -> bool {
         let native = |profile: &ProfileRead| matches!(profile, ProfileRead::Native(_));
         match self {
-            Self::Extrude { profile, .. } => native(profile),
+            Self::Extrude { profile, .. } | Self::Patch { profile } => native(profile),
             Self::Loft {
                 sections,
                 solid: false,
@@ -688,6 +786,9 @@ impl Operation {
                 ..
             } => vec![target, tools],
             Self::TrimAtPlane {
+                targets: bodies, ..
+            }
+            | Self::TrimAtSketch {
                 targets: bodies, ..
             }
             | Self::SplitBody {
@@ -712,7 +813,9 @@ impl Operation {
         use super::history_states::{BASE_TAG, DERIVED_TAG, LOFT_TAG, SPLIT_TAG};
         match self {
             Self::Combine { .. } => "combine",
-            Self::Trim { .. } | Self::TrimAtPlane { .. } => "trim_bodies",
+            Self::Trim { .. } | Self::TrimAtPlane { .. } | Self::TrimAtSketch { .. } => {
+                "trim_bodies"
+            }
             Self::SplitBody { .. } => SPLIT_TAG,
             Self::SplitFace { .. } => "split_face",
             Self::MoveBody { .. } => "move_body",
@@ -722,7 +825,7 @@ impl Operation {
                 ..
             } => "rectangular_pattern",
             Self::Pattern {
-                law: PatternLaw::Mirror { .. },
+                law: PatternLaw::Mirror(_),
                 ..
             }
             | Self::MirrorBodies { .. } => "mirror",
@@ -731,6 +834,7 @@ impl Operation {
                 ..
             } => "circular_pattern",
             Self::Stitch { .. } => super::stitch::TAG,
+            Self::Patch { .. } => "boundary_patch",
             Self::Extrude { .. } => "extrude",
             Self::Coil { .. } => "helical_sweep",
             Self::Revolve { .. } => "revolve",
@@ -739,6 +843,7 @@ impl Operation {
             Self::Contour { .. } => "sheet_metal_contour_flange",
             Self::Fillet { .. } => "fillet",
             Self::Chamfer { .. } => "chamfer",
+            Self::Draft { .. } => "face_draft",
             Self::Shell { .. } => "shell",
             Self::Thicken { .. } | Self::OffsetFaces { .. } => "thicken",
             Self::Hole(_) => "hole",

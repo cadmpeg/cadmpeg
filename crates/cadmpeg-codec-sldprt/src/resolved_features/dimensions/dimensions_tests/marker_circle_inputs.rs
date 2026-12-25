@@ -1,6 +1,5 @@
 use super::super::{
-    native_dimensioned_circle_construction_state, radial_circle_records, radial_dimension_radius,
-    MarkerCircleInputs,
+    native_dimensioned_circle_construction_state, radial_circle_records, MarkerCircleInputs,
 };
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::operand_tag::NativeOperandTag;
@@ -9,16 +8,14 @@ use crate::records::{
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
 };
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
+use crate::test_support::sketch_records::marker_payload;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;
 
 fn radial_record(radial_index: u16) -> Vec<u8> {
-    let mut record = vec![0; 112];
-    record[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    record[5..13].fill(0xff);
-    record[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut record = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 112);
     record[17..21].copy_from_slice(&2u32.to_le_bytes());
     record[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
     record[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -153,7 +150,7 @@ fn marker_circle_inputs_match_the_parameter_and_lane_scans() {
                 .iter()
                 .filter(|parameter| parameter.owner.as_ref() == Some(id))
                 .filter_map(|parameter| {
-                    radial_dimension_radius(parameter).map(|radius| (parameter.ordinal, radius))
+                    parameter.radius().map(|radius| (parameter.ordinal, radius))
                 })
                 .collect::<Vec<_>>();
             let indexed = inputs

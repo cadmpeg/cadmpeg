@@ -73,6 +73,7 @@ fn extrude_history_identity_resolves_only_in_context_component_breps() {
             context_uuid_offset: 12,
             name: None,
             name_offset: None,
+            body_context: None,
         },
         crate::records::recipes::DesignComponentNamingSpace {
             id: crate::ids::native_design_component_naming_space_id(design_stream, 100),
@@ -85,6 +86,7 @@ fn extrude_history_identity_resolves_only_in_context_component_breps() {
             context_uuid_offset: 112,
             name: None,
             name_offset: None,
+            body_context: None,
         },
     ];
     let binding = |at, entity_suffix, blob_name: &str| {
@@ -172,8 +174,8 @@ fn extrude_history_identity_resolves_only_in_context_component_breps() {
 #[test]
 fn historical_recipe_join_unions_fragments_without_raw_selector_equality() {
     let mut topology = AsmHistoricalTopology {
-        faces: vec![10, 11, 12],
-        edges: vec![20],
+        faces: vec![10, 11, 12].into(),
+        edges: vec![20].into(),
         ..Default::default()
     };
     let tag = |entity_kind, entity_ref, selector, references: Vec<i64>| {
@@ -183,7 +185,8 @@ fn historical_recipe_join_unions_fragments_without_raw_selector_equality() {
             selector,
             token: "rim".into(),
             token_integer: 0,
-            design_references: references,
+            discriminator: 0,
+            design_references: references.into(),
             ordinal: 0,
         }
     };
@@ -199,6 +202,7 @@ fn historical_recipe_join_unions_fragments_without_raw_selector_equality() {
         selector_offset: 0,
         token: "rim".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 4,
         design_reference: 301,
         design_reference_offset: 8,
@@ -249,6 +253,7 @@ fn direct_face_recipe_selects_every_fragment_in_its_own_reference_lane() {
             selector_offset: 0,
             token: "face".into(),
             token_integer: 0,
+            discriminator: 0,
             token_offset: 0,
             design_reference,
             design_reference_offset: 0,
@@ -292,11 +297,11 @@ fn corner_recipe_intersects_vertex_sets_across_fragment_unions() {
         member_refs,
     };
     let topology = AsmHistoricalTopology {
-        faces: vec![10, 11, 12],
-        loops: vec![100, 101, 102],
-        coedges: vec![200, 201, 202],
-        edges: vec![20, 21, 22],
-        vertices: vec![1, 2, 3, 4, 5],
+        faces: vec![10, 11, 12].into(),
+        loops: vec![100, 101, 102].into(),
+        coedges: vec![200, 201, 202].into(),
+        edges: vec![20, 21, 22].into(),
+        vertices: vec![1, 2, 3, 4, 5].into(),
         face_loops: vec![
             relation(10, vec![100]),
             relation(11, vec![101]),
@@ -336,6 +341,7 @@ fn corner_recipe_intersects_vertex_sets_across_fragment_unions() {
             selector_offset: 0,
             token: token.into(),
             token_integer: 0,
+            discriminator: 0,
             token_offset: 0,
             design_reference: 301,
             design_reference_offset: 0,

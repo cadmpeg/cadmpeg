@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::dense::{DenseId, SlotId, SlotInterner};
 use super::Slots;
-use crate::history_records::fast_map::FastMap;
+use crate::history::rows::Rows;
 use crate::history_records::{
     AsmHistoricalBodyDesignLink, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
@@ -10,18 +11,14 @@ use crate::history_records::{
     AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius,
     AsmHistoricalTopology,
 };
-use std::collections::hash_map::Entry;
 
 /// One bit per topology family.
 type Families = u64;
 
-/// Dense slot-to-index map with direct array indexing for `0..direct_cap` and
-/// a hash overflow table for sparse or negative synthetic keys.
+/// The dense slots of the topology with the families and the edit marks of each.
 #[derive(Default)]
 struct SlotTable {
-    direct_cap: usize,
-    overflow: FastMap<i64, u32>,
-    overflow_slots: Vec<i64>,
+    interner: SlotInterner,
     families: Vec<Families>,
     marks: Vec<u32>,
     written: Vec<Families>,
@@ -31,9 +28,7 @@ struct SlotTable {
 impl SlotTable {
     fn with_direct_cap(direct_cap: usize) -> Self {
         Self {
-            direct_cap,
-            overflow: FastMap::default(),
-            overflow_slots: Vec::new(),
+            interner: SlotInterner::new(direct_cap),
             families: std::iter::repeat_n(0, direct_cap).collect(),
             marks: std::iter::repeat_n(0, direct_cap).collect(),
             written: std::iter::repeat_n(0, direct_cap).collect(),
@@ -42,135 +37,25 @@ impl SlotTable {
     }
 
     #[inline]
-    fn has_overflow(&self) -> bool {
-        !self.overflow_slots.is_empty()
-    }
-
-    #[inline]
     fn get(&self, slot: i64) -> Option<usize> {
-        if slot >= 0 {
-            if let Ok(idx) = usize::try_from(slot) {
-                if idx < self.direct_cap {
-                    return Some(idx);
-                }
-            }
-        }
-        self.overflow
-            .get(&slot)
-            .and_then(|&id| usize::try_from(id).ok())
+        self.interner.get(slot).map(DenseId::idx)
     }
 
     #[inline]
     fn intern(&mut self, slot: i64) -> Option<usize> {
-        if slot >= 0 {
-            if let Ok(idx) = usize::try_from(slot) {
-                if idx < self.direct_cap {
-                    return Some(idx);
-                }
-            }
+        let idx = self.interner.intern(slot)?.idx();
+        if idx == self.families.len() {
+            self.families.push(0);
+            self.marks.push(0);
+            self.written.push(0);
         }
-        match self.overflow.entry(slot) {
-            Entry::Occupied(entry) => usize::try_from(*entry.get()).ok(),
-            Entry::Vacant(entry) => {
-                let raw = self.direct_cap.checked_add(self.overflow_slots.len())?;
-                let id = u32::try_from(raw).ok()?;
-                self.overflow_slots.push(slot);
-                self.families.push(0);
-                self.marks.push(0);
-                self.written.push(0);
-                entry.insert(id);
-                Some(raw)
-            }
-        }
-    }
-
-    #[inline]
-    fn slot_at(&self, idx: usize) -> i64 {
-        if idx < self.direct_cap {
-            i64::try_from(idx).unwrap_or_default()
-        } else {
-            self.overflow_slots[idx - self.direct_cap]
-        }
+        Some(idx)
     }
 
     #[inline]
     fn next_gen(&mut self) -> u32 {
-        if let Some(next) = self.gen.checked_add(1) {
-            self.gen = next;
-        } else {
-            self.marks.fill(0);
-            self.gen = 1;
-        }
+        cadmpeg_core::collections::next_epoch(&mut self.gen, &mut self.marks);
         self.gen
-    }
-}
-
-/// Inline storage for the common single-row key, spilling to a heap vector
-/// only when multiple rows share the same key.
-#[derive(Default)]
-enum Rows<T> {
-    #[default]
-    Empty,
-    One(T),
-    Many(Vec<T>),
-}
-
-impl<T> Rows<T> {
-    #[inline]
-    fn push(&mut self, value: T) {
-        match self {
-            Self::Empty => *self = Self::One(value),
-            Self::Many(items) => items.push(value),
-            Self::One(_) => {
-                let Self::One(first) = std::mem::replace(self, Self::Empty) else {
-                    return;
-                };
-                *self = Self::Many(vec![first, value]);
-            }
-        }
-    }
-
-    #[inline]
-    fn as_slice(&self) -> &[T] {
-        match self {
-            Self::Empty => &[],
-            Self::One(item) => std::slice::from_ref(item),
-            Self::Many(items) => items.as_slice(),
-        }
-    }
-}
-
-impl<T: Clone> Rows<T> {
-    #[inline]
-    fn assign_slice(&mut self, rows: &[T]) {
-        match rows {
-            [] => *self = Self::Empty,
-            [single] => *self = Self::One(single.clone()),
-            _ => match self {
-                Self::Many(vec) => {
-                    vec.clear();
-                    vec.extend_from_slice(rows);
-                }
-                _ => *self = Self::Many(rows.to_vec()),
-            },
-        }
-    }
-
-    #[inline]
-    fn extend_from_slice(&mut self, rows: &[T]) {
-        match self {
-            Self::Empty => self.assign_slice(rows),
-            Self::Many(items) => items.extend_from_slice(rows),
-            Self::One(_) => {
-                let Self::One(first) = std::mem::replace(self, Self::Empty) else {
-                    return;
-                };
-                let mut items = Vec::with_capacity(1 + rows.len());
-                items.push(first);
-                items.extend_from_slice(rows);
-                *self = Self::Many(items);
-            }
-        }
     }
 }
 
@@ -210,6 +95,19 @@ impl<T> FamilyMap<T> {
 
     #[inline]
     fn push_row(&mut self, idx: usize, value: T) {
+        self.upsert(idx, value, Rows::One, Rows::push);
+    }
+
+    /// Gives `idx` a pool slot that holds `fresh(source)`, or applies `update`
+    /// to the rows that `idx` already has.
+    #[inline]
+    fn upsert<S>(
+        &mut self,
+        idx: usize,
+        source: S,
+        fresh: impl FnOnce(S) -> Rows<T>,
+        update: impl FnOnce(&mut Rows<T>, S),
+    ) {
         if idx >= self.index.len() {
             self.index.resize(idx + 1, u32::MAX);
         }
@@ -217,19 +115,19 @@ impl<T> FamilyMap<T> {
         if p == u32::MAX {
             let slot_p = if let Some(recycled) = self.free.pop() {
                 if let Some(pi) = pool_index(recycled) {
-                    self.pool[pi] = Rows::One(value);
+                    self.pool[pi] = fresh(source);
                 }
                 recycled
             } else {
                 let Ok(next) = u32::try_from(self.pool.len()) else {
                     return;
                 };
-                self.pool.push(Rows::One(value));
+                self.pool.push(fresh(source));
                 next
             };
             self.index[idx] = slot_p;
         } else if let Some(pi) = pool_index(p) {
-            self.pool[pi].push(value);
+            update(&mut self.pool[pi], source);
         }
     }
 
@@ -251,29 +149,16 @@ impl<T> FamilyMap<T> {
 impl<T: Clone> FamilyMap<T> {
     #[inline]
     fn set_slice(&mut self, idx: usize, rows: &[T]) {
-        if idx >= self.index.len() {
-            self.index.resize(idx + 1, u32::MAX);
-        }
-        let p = self.index[idx];
-        if p == u32::MAX {
-            let mut slot = Rows::Empty;
-            slot.assign_slice(rows);
-            let slot_p = if let Some(recycled) = self.free.pop() {
-                if let Some(pi) = pool_index(recycled) {
-                    self.pool[pi] = slot;
-                }
-                recycled
-            } else {
-                let Ok(next) = u32::try_from(self.pool.len()) else {
-                    return;
-                };
-                self.pool.push(slot);
-                next
-            };
-            self.index[idx] = slot_p;
-        } else if let Some(pi) = pool_index(p) {
-            self.pool[pi].assign_slice(rows);
-        }
+        self.upsert(
+            idx,
+            rows,
+            |rows| {
+                let mut slot = Rows::Empty;
+                slot.assign_slice(rows);
+                slot
+            },
+            Rows::assign_slice,
+        );
     }
 
     #[inline]
@@ -298,7 +183,7 @@ fn group<T>(
     let (hint, _) = iter.size_hint();
     let mut map = FamilyMap::default();
     if hint > 0 {
-        if !slots.has_overflow() {
+        if !slots.interner.has_overflow() {
             map.index.resize(slots.families.len(), u32::MAX);
         }
         map.pool.reserve(hint);
@@ -314,8 +199,8 @@ fn group<T>(
     map
 }
 
-fn ordered_rows<T>(rows: &[T], key: impl Fn(&T) -> i64) -> bool {
-    rows.windows(2).all(|pair| key(&pair[0]) <= key(&pair[1]))
+fn ordered_rows<T>(rows: &crate::history_records::SharedVec<T>, key: impl Fn(&T) -> i64) -> bool {
+    rows.is_sorted_by_key(key)
 }
 
 fn strictly_sorted_slice(keys: &[i64]) -> bool {
@@ -328,23 +213,25 @@ fn write_family<T: Clone>(
     current: &mut FamilyMap<T>,
     slots: &mut SlotTable,
     gen: u32,
-    rows: &[T],
+    rows: &crate::history_records::SharedVec<T>,
     key: impl Fn(&T) -> i64,
     family: Families,
 ) {
-    for run in rows.chunk_by(|left, right| key(left) == key(right)) {
-        let slot = key(&run[0]);
-        let Some(idx) = slots.get(slot) else {
-            continue;
-        };
-        if slots.marks[idx] != gen {
-            continue;
-        }
-        if slots.written[idx] & family == 0 {
-            current.set_slice(idx, run);
-            slots.written[idx] |= family;
-        } else {
-            current.extend_slice(idx, run);
+    for page in rows.pages() {
+        for run in page.chunk_by(|left, right| key(left) == key(right)) {
+            let slot = key(&run[0]);
+            let Some(idx) = slots.get(slot) else {
+                continue;
+            };
+            if slots.marks[idx] != gen {
+                continue;
+            }
+            if slots.written[idx] & family == 0 {
+                current.set_slice(idx, run);
+                slots.written[idx] |= family;
+            } else {
+                current.extend_slice(idx, run);
+            }
         }
     }
 }
@@ -456,7 +343,7 @@ macro_rules! indexed_topology {
 
             pub(super) fn materialize(&self) -> AsmHistoricalTopology {
                 let mut out = AsmHistoricalTopology::default();
-                if !self.slots.has_overflow() {
+                if !self.slots.interner.has_overflow() {
                     for (idx, &present) in self.slots.families.iter().enumerate() {
                         if present == 0 {
                             continue;
@@ -475,7 +362,7 @@ macro_rules! indexed_topology {
                         .iter()
                         .enumerate()
                         .filter(|&(_, &present)| present != 0)
-                        .map(|(idx, _)| (self.slots.slot_at(idx), idx))
+                        .filter_map(|(idx, _)| Some((self.slots.interner.slot(SlotId::from_idx(idx)?), idx)))
                         .collect();
                     keys.sort_unstable_by_key(|&(slot, _)| slot);
                     for (_, idx) in keys {
@@ -692,13 +579,14 @@ macro_rules! indexed_topology {
                             {
                                 $container += 1;
                             }
-                            let c_start = $container;
+                            let mut c_buf = Vec::new();
                             while $container < part.$container.len()
                                 && $ckey(&part.$container[$container]) == key
                             {
+                                c_buf.push(part.$container[$container].clone());
                                 $container += 1;
                             }
-                            let $container = &part.$container[c_start..$container];
+                            let $container = c_buf.as_slice();
                             if !$container.is_empty() {
                                 let bit = 1 << $cbit;
                                 written |= bit;
@@ -797,13 +685,14 @@ macro_rules! indexed_topology {
                             {
                                 $entity += 1;
                             }
-                            let e_start = $entity;
+                            let mut e_buf = Vec::new();
                             while $entity < part.$entity.len()
                                 && $ekey(&part.$entity[$entity]) == key
                             {
+                                e_buf.push(part.$entity[$entity].clone());
                                 $entity += 1;
                             }
-                            let $entity = &part.$entity[e_start..$entity];
+                            let $entity = e_buf.as_slice();
                             if !$entity.is_empty() {
                                 let bit = 1 << $ebit;
                                 written |= bit;
@@ -910,13 +799,14 @@ mod tests {
             selector: 7,
             token: "face".into(),
             token_integer: 0,
-            design_references: vec![8],
+            discriminator: 0,
+            design_references: vec![8].into(),
             ordinal,
         };
         let mut newer = AsmHistoricalTopology {
-            faces: vec![1],
-            surfaces: vec![10, 10, 20],
-            curves: vec![40, 40],
+            faces: vec![1].into(),
+            surfaces: vec![10, 10, 20].into(),
+            curves: vec![40, 40].into(),
             persistent_subentity_tags: vec![tag(0), tag(1)].into(),
             ..Default::default()
         };
@@ -971,14 +861,14 @@ mod tests {
     #[test]
     fn sparse_edit_preserves_other_slots() {
         let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            surfaces: vec![10, 20, 30],
+            surfaces: vec![10, 20, 30].into(),
             ..Default::default()
         });
         let keys = [20];
         assert_eq!(indexed.project(&keys, false).surfaces, vec![20]);
         indexed.replace(
             AsmHistoricalTopology {
-                surfaces: vec![20, 20],
+                surfaces: vec![20, 20].into(),
                 ..Default::default()
             },
             &keys,
@@ -991,12 +881,12 @@ mod tests {
     #[test]
     fn replace_keeps_every_row_of_an_unsorted_part() {
         let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            surfaces: vec![10, 20, 30],
+            surfaces: vec![10, 20, 30].into(),
             ..Default::default()
         });
         indexed.replace(
             AsmHistoricalTopology {
-                surfaces: vec![20, 10, 20],
+                surfaces: vec![20, 10, 20].into(),
                 ..Default::default()
             },
             &[10, 20],
@@ -1008,15 +898,15 @@ mod tests {
     #[test]
     fn replace_keeps_the_other_half_of_a_slot() {
         let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            faces: vec![5],
-            surfaces: vec![5],
-            bodies: vec![5],
+            faces: vec![5].into(),
+            surfaces: vec![5].into(),
+            bodies: vec![5].into(),
             ..Default::default()
         });
         let keys = [5];
         indexed.replace(
             AsmHistoricalTopology {
-                surfaces: vec![5],
+                surfaces: vec![5].into(),
                 ..Default::default()
             },
             &keys,
@@ -1034,9 +924,9 @@ mod tests {
     #[test]
     fn replace_diff_matches_project_replace_across_steps_and_restamps() {
         let initial = AsmHistoricalTopology {
-            faces: vec![-5, 10, 1_000_000],
-            surfaces: vec![-5, 20, 20, 30],
-            bodies: vec![1, 50],
+            faces: vec![-5, 10, 1_000_000].into(),
+            surfaces: vec![-5, 20, 20, 30].into(),
+            bodies: vec![1, 50].into(),
             shell_faces: vec![AsmHistoricalRelation {
                 owner_ref: 3,
                 member_refs: vec![10, 1_000_000],
@@ -1050,13 +940,13 @@ mod tests {
         let steps = vec![
             (
                 AsmHistoricalTopology {
-                    faces: vec![10, 1_000_000],
-                    surfaces: vec![20, 30],
+                    faces: vec![10, 1_000_000].into(),
+                    surfaces: vec![20, 30].into(),
                     ..Default::default()
                 },
                 vec![-5, 10, 20, 30, 1_000_000],
                 AsmHistoricalTopology {
-                    bodies: vec![1, 50],
+                    bodies: vec![1, 50].into(),
                     shell_faces: vec![AsmHistoricalRelation {
                         owner_ref: 3,
                         member_refs: vec![10],
@@ -1070,13 +960,13 @@ mod tests {
             ),
             (
                 AsmHistoricalTopology {
-                    faces: vec![10, 40],
-                    surfaces: vec![30, 30],
+                    faces: vec![10, 40].into(),
+                    surfaces: vec![30, 30].into(),
                     ..Default::default()
                 },
                 vec![10, 30, 40, 1_000_000],
                 AsmHistoricalTopology {
-                    bodies: vec![1, 50],
+                    bodies: vec![1, 50].into(),
                     shell_faces: vec![AsmHistoricalRelation {
                         owner_ref: 3,
                         member_refs: vec![10],
@@ -1193,14 +1083,14 @@ mod tests {
     #[test]
     fn replace_diff_handles_unsorted_part_fallback() {
         let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            surfaces: vec![10, 20, 30],
+            surfaces: vec![10, 20, 30].into(),
             ..Default::default()
         });
         let mut prior = AsmHistoricalTopology::default();
         let mut older = AsmHistoricalTopology::default();
         indexed.replace_diff(
             AsmHistoricalTopology {
-                surfaces: vec![20, 10, 20],
+                surfaces: vec![20, 10, 20].into(),
                 ..Default::default()
             },
             &[10, 20],

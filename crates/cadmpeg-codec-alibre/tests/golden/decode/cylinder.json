@@ -404,7 +404,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#159",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#128"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -455,7 +458,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "15[mm]"
+                "text": "0.590551181102362[in]"
               }
             }
           },
@@ -545,12 +548,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 15.0
@@ -1635,6 +1632,7 @@
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -1847,7 +1845,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state E1: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state E1: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -1859,7 +1857,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -2122,7 +2120,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "87b4e6feca958b5ae27c666118d40cf33d5fb4ce837c4bdb4a08951418dfef08",
+    "content_digest": "71d5322bb116ba11cbca2f570ef91bead5cb521a62384e7ab74e4e62e2b63879",
     "decode_digest": "f89c07eb29466302d8aa7994905573b3dcb5261b44e5304f0cba2ba0b5e843bf",
     "file_digests": {},
     "retained_records": {},

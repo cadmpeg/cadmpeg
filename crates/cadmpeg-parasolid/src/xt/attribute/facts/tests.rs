@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::emitted_records::field_descriptor;
 use crate::test_support::encoded_xmt;
+use crate::test_support::transmit::{counted_node, declared_node, transmit_header_of};
 use crate::xt::attribute::{
     attribute_facts, AttributeAction, AttributeFactsPath, AttributeField, AttributeFieldValue,
     AttributeUnresolved,
@@ -11,13 +13,11 @@ const FLAGS_14: [u8; 14] = [1; 14];
 
 /// A terminated partition header.
 fn header() -> Vec<u8> {
-    let mut bytes = b"PS".to_vec();
-    for field in [": TRANSMIT FILE (partition) attributes", "SCH_999_13006"] {
-        bytes.extend(u32::try_from(field.len()).unwrap().to_be_bytes());
-        bytes.extend(field.as_bytes());
-    }
-    bytes.extend(0u32.to_be_bytes());
-    bytes
+    transmit_header_of(
+        b": TRANSMIT FILE (partition) attributes",
+        b"SCH_999_13006",
+        None,
+    )
 }
 
 /// A terminated stream and the offset of each supplied node.
@@ -39,18 +39,9 @@ impl Fixture {
     }
 }
 
-/// A variable-length node: type, element count, index, then `payload`.
-fn counted(kind: u16, count: u32, index: u32, payload: &[u8]) -> Vec<u8> {
-    let mut bytes = kind.to_be_bytes().to_vec();
-    bytes.extend(count.to_be_bytes());
-    bytes.extend(encoded_xmt(index));
-    bytes.extend_from_slice(payload);
-    bytes
-}
-
 /// A type-79 identifier node.
 fn key(index: u32, name: &str) -> Vec<u8> {
-    counted(
+    counted_node(
         79,
         u32::try_from(name.len()).unwrap(),
         index,
@@ -75,7 +66,7 @@ fn definition(
     fixed.extend(encoded_xmt(field_names));
     fixed.extend_from_slice(flags);
     fixed.extend_from_slice(field_codes);
-    counted(80, u32::try_from(field_codes.len()).unwrap(), index, &fixed)
+    counted_node(80, u32::try_from(field_codes.len()).unwrap(), index, &fixed)
 }
 
 /// A type-81 instance owned by `owner`, with `fields` trailing references.
@@ -87,7 +78,7 @@ fn instance(index: u32, sequence: u32, definition: u32, owner: u32, fields: &[u3
     for pointer in fields {
         fixed.extend(encoded_xmt(*pointer));
     }
-    counted(81, u32::try_from(fields.len()).unwrap(), index, &fixed)
+    counted_node(81, u32::try_from(fields.len()).unwrap(), index, &fixed)
 }
 
 /// A type-99 field-name list node.
@@ -96,7 +87,7 @@ fn field_name_list(index: u32, names: &[u32]) -> Vec<u8> {
     for name in names {
         payload.extend(encoded_xmt(*name));
     }
-    counted(99, u32::try_from(names.len()).unwrap(), index, &payload)
+    counted_node(99, u32::try_from(names.len()).unwrap(), index, &payload)
 }
 
 /// A type-82 integer value node.
@@ -105,7 +96,7 @@ fn integers(index: u32, values: &[u32]) -> Vec<u8> {
     for value in values {
         payload.extend(value.to_be_bytes());
     }
-    counted(82, u32::try_from(values.len()).unwrap(), index, &payload)
+    counted_node(82, u32::try_from(values.len()).unwrap(), index, &payload)
 }
 
 /// A type-83 real value node.
@@ -114,12 +105,12 @@ fn reals(index: u32, values: &[f64]) -> Vec<u8> {
     for value in values {
         payload.extend(value.to_be_bytes());
     }
-    counted(83, u32::try_from(values.len()).unwrap(), index, &payload)
+    counted_node(83, u32::try_from(values.len()).unwrap(), index, &payload)
 }
 
 /// A type-84 character value node.
 fn characters(index: u32, text: &str) -> Vec<u8> {
-    counted(
+    counted_node(
         84,
         u32::try_from(text.len()).unwrap(),
         index,
@@ -133,16 +124,7 @@ fn unicode(index: u32, units: &[u16]) -> Vec<u8> {
     for unit in units {
         payload.extend(unit.to_be_bytes());
     }
-    counted(98, u32::try_from(units.len()).unwrap(), index, &payload)
-}
-
-/// A scanned counted value record: tag, count, index, then `payload`.
-fn scan_value(tag: u8, count: u32, index: u32, payload: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![0, tag];
-    bytes.extend(count.to_be_bytes());
-    bytes.extend(encoded_xmt(index));
-    bytes.extend_from_slice(payload);
-    bytes
+    counted_node(98, u32::try_from(units.len()).unwrap(), index, &payload)
 }
 
 /// Two finite vectors in serialized xyz order.
@@ -227,6 +209,24 @@ fn a_field_name_list_without_its_values_is_recorded() {
 }
 
 #[test]
+fn a_record_of_a_class_without_fields_is_an_instance_without_values() {
+    let fixture = Fixture::new(&[
+        key(60, "CLASS"),
+        definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[]),
+        instance(40, 7, 50, 300, &[]),
+    ]);
+    let facts = attribute_facts(&fixture.bytes).unwrap();
+    assert!(facts.unresolved.is_empty());
+    assert_eq!(facts.classes[0].field_codes, []);
+    let [instance] = facts.instances.as_slice() else {
+        panic!("one instance: {:?}", facts.instances);
+    };
+    assert_eq!(instance.offset, fixture.offsets[2]);
+    assert_eq!((instance.class_index, instance.owner_xmt), (Some(0), 300));
+    assert!(instance.fields.is_empty());
+}
+
+#[test]
 fn every_value_family_resolves_through_its_declared_field_code() {
     let mut bytes = key(60, "FAMILY");
     bytes.extend(definition(
@@ -249,15 +249,15 @@ fn every_value_family_resolves_through_its_declared_field_code() {
     for value in [7, u32::MAX] {
         integer_payload.extend(value.to_be_bytes());
     }
-    bytes.extend(scan_value(0x52, 2, 101, &integer_payload));
-    bytes.extend(scan_value(0x53, 1, 102, &0.25_f64.to_be_bytes()));
-    bytes.extend(scan_value(0x54, 5, 103, b"label"));
-    bytes.extend(scan_value(0x55, 2, 104, &vector_payload()));
-    bytes.extend(scan_value(0x56, 2, 105, &vector_payload()));
-    bytes.extend(scan_value(0x59, 2, 106, &vector_payload()));
-    bytes.extend(scan_value(0x57, 2, 107, &vector_payload()));
-    bytes.extend(scan_value(0x58, 1, 108, &17_u32.to_be_bytes()));
-    bytes.extend(scan_value(0x62, 1, 109, &0x03bc_u16.to_be_bytes()));
+    bytes.extend(counted_node(0x52, 2, 101, &integer_payload));
+    bytes.extend(counted_node(0x53, 1, 102, &0.25_f64.to_be_bytes()));
+    bytes.extend(counted_node(0x54, 5, 103, b"label"));
+    bytes.extend(counted_node(0x55, 2, 104, &vector_payload()));
+    bytes.extend(counted_node(0x56, 2, 105, &vector_payload()));
+    bytes.extend(counted_node(0x59, 2, 106, &vector_payload()));
+    bytes.extend(counted_node(0x57, 2, 107, &vector_payload()));
+    bytes.extend(counted_node(0x58, 1, 108, &17_u32.to_be_bytes()));
+    bytes.extend(counted_node(0x62, 1, 109, &0x03bc_u16.to_be_bytes()));
 
     let facts = attribute_facts(&bytes).unwrap();
     assert_eq!(facts.path, AttributeFactsPath::Scanned);
@@ -405,20 +405,21 @@ fn an_instance_without_a_class_does_not_guess_a_value_family() {
 }
 
 #[test]
-fn a_zero_field_instance_is_refused_with_a_fact() {
+fn a_zero_field_instance_of_a_class_with_fields_is_refused_with_a_fact() {
     let fixture = Fixture::new(&[
         key(60, "CLASS"),
         definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]),
         instance(40, 7, 50, 300, &[]),
     ]);
-    assert!(crate::xt::attribute::entity_51_records(&fixture.bytes).is_empty());
+    let records = crate::xt::attribute::entity_51_records(&fixture.bytes);
+    assert!(records[0].trailing_references.values().is_empty());
     let facts = attribute_facts(&fixture.bytes).unwrap();
     assert!(facts.instances.is_empty());
     assert_eq!(
         facts.unresolved,
         [AttributeUnresolved::InstanceRefused {
             offset: fixture.offsets[2],
-            xmt: Some(40),
+            xmt: 40,
         }]
     );
 }
@@ -466,8 +467,53 @@ fn a_definition_without_a_unique_identifier_is_refused_with_a_fact() {
         facts.unresolved,
         [AttributeUnresolved::DefinitionRefused {
             offset: fixture.offsets[0],
+            xmt: 50,
         }]
     );
+}
+
+/// Scanned declarations with one unreadable field each: a null type id, an
+/// action code outside its domain, and a field-name reference whose remainder
+/// word -32768 has no magnitude (`parasolid.md` §1).
+fn declarations_with_an_unreadable_field() -> [Vec<u8>; 3] {
+    let mut names = definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]);
+    let field_names = 24;
+    names.splice(field_names..field_names + 2, [0x80, 0x00, 0, 1]);
+    [
+        definition(50, 60, 0, [0; 8], 1, &FLAGS_14, &[1]),
+        definition(50, 60, 8000, [7, 0, 0, 0, 0, 0, 0, 0], 1, &FLAGS_14, &[1]),
+        names,
+    ]
+}
+
+#[test]
+fn a_scanned_declaration_with_an_unreadable_field_is_refused_with_a_fact() {
+    for declaration in declarations_with_an_unreadable_field() {
+        let mut bytes = key(60, "CLASS");
+        let offset = bytes.len();
+        bytes.extend(declaration);
+
+        let facts = attribute_facts(&bytes).unwrap();
+        assert_eq!(facts.path, AttributeFactsPath::Scanned);
+        assert!(facts.classes.is_empty());
+        assert_eq!(
+            facts.unresolved,
+            [AttributeUnresolved::DefinitionRefused { offset, xmt: 50 }]
+        );
+        assert!(facts.refused_definitions().eq([50]));
+    }
+}
+
+#[test]
+fn a_scanned_tag_value_without_a_known_identifier_states_no_declaration() {
+    for declaration in declarations_with_an_unreadable_field() {
+        let mut bytes = key(61, "CLASS");
+        bytes.extend(declaration);
+
+        let facts = attribute_facts(&bytes).unwrap();
+        assert!(facts.classes.is_empty());
+        assert!(facts.unresolved.is_empty());
+    }
 }
 
 #[test]
@@ -475,7 +521,7 @@ fn a_scanned_sixteen_flag_definition_uses_the_instance_value_families() {
     let mut bytes = key(60, "CLASS");
     bytes.extend(definition(50, 60, 8000, [0; 8], 1, &[1; 16], &[2]));
     bytes.extend(instance(40, 7, 50, 100, &[101]));
-    bytes.extend(scan_value(0x53, 1, 101, &0.25_f64.to_be_bytes()));
+    bytes.extend(counted_node(0x53, 1, 101, &0.25_f64.to_be_bytes()));
 
     let facts = attribute_facts(&bytes).unwrap();
     assert_eq!(facts.path, AttributeFactsPath::Scanned);
@@ -513,7 +559,7 @@ fn a_scanned_declaration_with_contradicting_extents_is_recorded() {
     let definition_offset = bytes.len();
     bytes.extend(definition(50, 60, 8000, [0; 8], 1, &[1; 16], &[2]));
     bytes.extend(instance(40, 7, 50, 100, &[101]));
-    bytes.extend(scan_value(0x54, 3, 101, b"tag"));
+    bytes.extend(counted_node(0x54, 3, 101, b"tag"));
     bytes.push(0);
 
     let facts = attribute_facts(&bytes).unwrap();
@@ -525,7 +571,50 @@ fn a_scanned_declaration_with_contradicting_extents_is_recorded() {
         .unresolved
         .contains(&AttributeUnresolved::OwnerFlagExtentUnresolved {
             offset: definition_offset,
+            xmt: 50,
         }));
+}
+
+#[test]
+fn scanned_copies_of_one_record_are_one_record() {
+    let mut bytes = Vec::new();
+    for _ in 0..2 {
+        bytes.extend(key(60, "CLASS"));
+        bytes.extend(definition(50, 60, 8000, [0; 8], 1, &[1; 16], &[1]));
+        bytes.extend(instance(40, 7, 50, 100, &[101]));
+        bytes.extend(integers(101, &[5]));
+    }
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.path, AttributeFactsPath::Scanned);
+    assert_eq!(facts.classes.len(), 1);
+    assert_eq!(facts.instances.len(), 1);
+    assert_eq!(
+        facts.instances[0].fields,
+        [AttributeFieldValue::Integer(vec![5])]
+    );
+    assert!(facts.unresolved.is_empty());
+}
+
+#[test]
+fn a_scanned_value_identity_that_states_two_values_is_unresolved() {
+    let mut bytes = key(60, "CLASS");
+    bytes.extend(definition(50, 60, 8000, [0; 8], 1, &[1; 16], &[1]));
+    let instance_offset = bytes.len();
+    bytes.extend(instance(40, 7, 50, 100, &[101]));
+    bytes.extend(integers(101, &[5]));
+    bytes.extend(integers(101, &[6]));
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.instances[0].fields, [AttributeFieldValue::Unresolved]);
+    assert_eq!(
+        facts.unresolved,
+        [AttributeUnresolved::ValueUnresolved {
+            instance_offset,
+            field_ordinal: 0,
+            reference: 101,
+        }]
+    );
 }
 
 #[test]
@@ -549,52 +638,24 @@ fn a_scanned_declaration_without_an_extent_is_recorded() {
         facts.unresolved,
         [AttributeUnresolved::OwnerFlagExtentUnresolved {
             offset: definition_offset,
+            xmt: 50,
         }]
     );
 }
 
 /// A header whose node types declare their schema at first use.
 fn embedded_header() -> Vec<u8> {
-    let mut bytes = b"PS".to_vec();
-    for field in [
-        ": TRANSMIT FILE (partition) attributes",
-        "SCH_999_999_13006",
-    ] {
-        bytes.extend(u32::try_from(field.len()).unwrap().to_be_bytes());
-        bytes.extend(field.as_bytes());
-    }
-    bytes.extend(250u16.to_be_bytes());
-    bytes.extend(0u32.to_be_bytes());
-    bytes
-}
-
-/// A first-use node whose schema declaration is `program`.
-fn declared(kind: u16, program: &[u8], count: u32, index: u32, payload: &[u8]) -> Vec<u8> {
-    let mut bytes = kind.to_be_bytes().to_vec();
-    bytes.extend_from_slice(program);
-    bytes.extend(count.to_be_bytes());
-    bytes.extend(encoded_xmt(index));
-    bytes.extend_from_slice(payload);
-    bytes
-}
-
-/// A non-pointer descriptor of `n_elements` elements of `data_type`.
-fn descriptor(name: &str, n_elements: u16, data_type: u8) -> Vec<u8> {
-    let mut bytes = vec![u8::try_from(name.len()).unwrap()];
-    bytes.extend(name.as_bytes());
-    bytes.extend(0u16.to_be_bytes());
-    bytes.extend((n_elements + 1).to_be_bytes());
-    bytes.extend([1, data_type]);
-    if n_elements == 1 {
-        bytes.push(1);
-    }
-    bytes
+    transmit_header_of(
+        b": TRANSMIT FILE (partition) attributes",
+        b"SCH_999_999_13006",
+        Some(250),
+    )
 }
 
 #[test]
 fn a_terminated_declaration_keeps_a_seventeen_flag_extent_and_its_names() {
     let mut program = vec![7, b'C', b'C', b'C', b'C', b'C', b'D', b'I'];
-    program.extend(descriptor("legal_owners", 17, b'l'));
+    program.extend(field_descriptor("legal_owners", 17, b'l'));
     program.push(b'C');
     program.push(b'Z');
     let mut fixed = encoded_xmt(1);
@@ -612,11 +673,11 @@ fn a_terminated_declaration_keeps_a_seventeen_flag_extent_and_its_names() {
     }
 
     let mut bytes = embedded_header();
-    bytes.extend(declared(79, &[255], 4, 60, b"NAME"));
-    bytes.extend(declared(80, &program, 2, 50, &fixed));
-    bytes.extend(declared(99, &[255], 2, 70, &names));
-    bytes.extend(declared(84, &[255], 3, 101, b"row"));
-    bytes.extend(declared(98, &[255], 2, 102, &units));
+    bytes.extend(declared_node(79, &[255], 4, 60, b"NAME"));
+    bytes.extend(declared_node(80, &program, 2, 50, &fixed));
+    bytes.extend(declared_node(99, &[255], 2, 70, &names));
+    bytes.extend(declared_node(84, &[255], 3, 101, b"row"));
+    bytes.extend(declared_node(98, &[255], 2, 102, &units));
     bytes.extend(END);
 
     let facts = attribute_facts(&bytes).unwrap();

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::brep::attrib::NativeIdentity;
+use crate::test_support::tessellation::open_top_mesh;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 
@@ -12,6 +14,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
+use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{BodyForm, BooleanOp, NativeOption, SymmetricMeasure};
@@ -24,9 +27,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Unstated;
 
-use super::{
-    no_ids, noted, objects, part_with_history, timeline_feature, typed_timeline_with_read,
-};
+use super::{no_ids, noted, objects, part_with_history, timeline_feature, typed_timeline_with_ids};
 use crate::design_v11::parameters::Entries;
 use crate::design_v11::read::objects::Objects;
 use crate::design_v11::read::selections::Hops;
@@ -38,7 +39,7 @@ use crate::resolved_features::datums::Datums;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::StartOffset;
 use crate::resolved_features::terminations::{
-    EndSpec, FaceCondition, FaceReference, SecondDirection, Termination,
+    EndSpec, FaceCondition, FaceReference, SecondDirection, SecondEnd, Termination, WalkedFace,
 };
 
 const EPS_VALUE: f64 = 1.0e-12;
@@ -105,7 +106,11 @@ impl Solid {
         .unwrap();
         match self.faces {
             Faces::Whole => {}
-            Faces::Open => ir.model.tessellations.push(opening(&ir.geometry)),
+            Faces::Open => ir.model.tessellations.push(open_top_mesh(
+                &ir.geometry,
+                "synthetic:cut:mesh#opening",
+                [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)],
+            )),
             Faces::Cavity => {
                 for face in &mut ir.geometry.faces {
                     face.sense = cadmpeg_ir::topology::Sense::Reversed;
@@ -134,52 +139,6 @@ impl Solid {
     }
 }
 
-/// A mesh of the top face of the cube `geometry` that leaves the square
-/// from `(2, 2)` to `(8, 8)` open.
-fn opening(geometry: &Topology) -> cadmpeg_ir::tessellation::Tessellation {
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
-    let top = geometry
-        .faces
-        .iter()
-        .find(|face| {
-            let surface = geometry.surfaces.iter().find(|s| s.id == face.surface);
-            matches!(
-                surface.and_then(|surface| surface.geometry.solved()),
-                Some(SolvedSurfaceGeometry::Plane(plane)) if plane.origin().get().z == 10.0
-                    && plane.frame().axis().as_raw().z.abs() == 1.0
-            )
-        })
-        .unwrap();
-    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
-    let inner = [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)];
-    let vertices = corners
-        .into_iter()
-        .chain(inner)
-        .map(|(x, y)| Point3::new(x, y, 10.0))
-        .collect();
-    let triangles = (0..4)
-        .flat_map(|side| {
-            let next = (side + 1) % 4;
-            [[side, next, next + 4], [side, next + 4, side + 4]]
-        })
-        .collect();
-    let mut mesh = Tessellation::new(
-        TessellationId::mint("synthetic:cut:mesh#opening").unwrap(),
-        TessellationMesh::List {
-            vertices,
-            triangles,
-        },
-        Vec::new(),
-    )
-    .unwrap();
-    mesh.of = Meshed::Body {
-        body: geometry.bodies[0].id.clone(),
-        faces: vec![top.id.clone()],
-    };
-    mesh
-}
-
 fn fixture(keywords: &[u8]) -> (CadIr, crate::native::SldprtNative, DesignRead) {
     let ir = part_with_history(
         keywords,
@@ -193,12 +152,7 @@ fn fixture(keywords: &[u8]) -> (CadIr, crate::native::SldprtNative, DesignRead) 
         ],
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     (ir, native, read)
 }
 
@@ -218,6 +172,17 @@ fn boss_with_read(
     dimensions: &[(&'static str, &str)],
     solid: Option<Solid>,
     change: impl FnOnce(&mut Objects<'_>, &str, &mut DesignRead),
+) -> Boss {
+    boss_with_faces(dimensions, solid, change, |_| Vec::new())
+}
+
+/// [`boss_with_read`], where `name` changes the solid and gives the stored
+/// lists of its faces.
+fn boss_with_faces(
+    dimensions: &[(&'static str, &str)],
+    solid: Option<Solid>,
+    change: impl FnOnce(&mut Objects<'_>, &str, &mut DesignRead),
+    name: impl FnOnce(&mut Topology) -> Vec<NativeIdentity<cadmpeg_ir::ids::FaceId>>,
 ) -> Boss {
     let mut listed = String::new();
     for (name, value) in dimensions {
@@ -241,7 +206,12 @@ fn boss_with_read(
     }
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     change(&mut objects, &record.id, &mut stated);
-    let (timeline, entries, typed) = typed_timeline_with_read(&ir, &native, None, objects, &stated);
+    let persistent = crate::design_v11::Persistent {
+        faces: Box::leak(name(&mut ir.geometry).into_boxed_slice()),
+        ..no_ids()
+    };
+    let (timeline, entries, typed) =
+        typed_timeline_with_ids(&ir, &native, None, objects, &stated, None, persistent);
     let feature = timeline_feature(&timeline, "Boss");
     let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
         panic!("expected typed extrude");
@@ -258,21 +228,88 @@ fn boss_with_read(
     }
 }
 
+/// An end spec of `termination`, the reversal word `reversed` and the stored
+/// travel `travel`, with no start condition and `outside` unset.
+fn end_spec(
+    termination: Option<Termination>,
+    reversed: Option<bool>,
+    travel: Option<[f64; 3]>,
+) -> EndSpec {
+    EndSpec {
+        outside: false,
+        start: None,
+        termination,
+        reversed,
+        travel,
+        direction: None,
+        start_offset: None,
+        start_face: None,
+        start_entity: None,
+        second: None,
+    }
+}
+
 /// `Boss` with `dimensions`, whose end spec states `termination`.
 fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) -> Boss {
     boss(dimensions, None, |objects, record| {
-        objects.end_specs.insert(
-            record.to_owned(),
-            EndSpec {
-                outside: false,
-                start: None,
-                termination,
-                reversed: Some(false),
-                travel: None,
-                start_offset: None,
-            },
-        );
+        objects
+            .end_specs
+            .insert(record.to_owned(), end_spec(termination, Some(false), None));
     })
+}
+
+/// The direction of `Boss`, a blind extrude of a sketch in the plane `z = 0`
+/// whose end spec names the direction `named` and has the reversal word
+/// `reversed`, and whether its side is charged as an assumption.
+fn directed(named: [f64; 3], reversed: bool) -> (Option<[f64; 3]>, bool) {
+    let boss = boss_with_read(&[("D1", "10")], None, |objects, record, read| {
+        read.sketches[0].placement = SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let spec = EndSpec {
+            direction: Some(named),
+            ..end_spec(Some(Termination::ThroughAll), Some(reversed), None)
+        };
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    let along = match &boss.extrude.direction {
+        Some(ExtrudeDirection::Along { direction, .. }) => {
+            let direction = cadmpeg_ir::math::Vector3::from(direction.resolved.unwrap());
+            Some([direction.x, direction.y, direction.z])
+        }
+        Some(ExtrudeDirection::ProfileNormal { .. }) => None,
+        None => panic!("a direction"),
+    };
+    let assumed = boss.noted(SldprtLossCode::DesignExtrudeDirectionSideAssumed);
+    (along, assumed)
+}
+
+/// A named direction has the side of the profile normal that the reversal
+/// word gives, whichever way its own vector points.
+#[test]
+fn an_extrude_along_a_named_direction_keeps_the_side_of_its_reversal_word() {
+    assert_eq!(
+        directed([0.0, 0.6, 0.8], false),
+        (Some([0.0, 0.6, 0.8]), false)
+    );
+    assert_eq!(
+        directed([0.0, -0.6, -0.8], false),
+        (Some([0.0, 0.6, 0.8]), false)
+    );
+    assert_eq!(
+        directed([0.0, 0.6, 0.8], true),
+        (Some([0.0, -0.6, -0.8]), false)
+    );
+    // On the line of the profile normal the direction is that normal.
+    assert_eq!(directed([0.0, 0.0, -1.0], false), (None, false));
+    // In the profile plane the normal gives no side.
+    assert_eq!(
+        directed([1.0, 0.0, 0.0], true),
+        (Some([-1.0, 0.0, 0.0]), true)
+    );
 }
 
 fn ends(boss: &Boss) -> (&Limit<Length>, &Limit<Length>) {
@@ -280,6 +317,48 @@ fn ends(boss: &Boss) -> (&Limit<Length>, &Limit<Length>) {
         panic!("a span between two limits: {:?}", boss.extrude.span);
     };
     (start, end)
+}
+
+/// An end at a body picks the body of the feature that its list names. A body
+/// of an unknown feature leaves the end unread.
+#[test]
+fn an_extrude_ends_at_the_body_that_its_end_names() {
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+
+    for (producer, known) in [(8, true), (999, false)] {
+        let body = Termination::Body {
+            condition: FaceCondition::ToFace,
+            list: vec![74, producer, 7, 0, 1],
+        };
+        let boss = ended(&[], Some(body));
+        let (_, Limit::ToGeometry { target, .. }) = ends(&boss) else {
+            panic!("the extrude ends at geometry");
+        };
+        let named = matches!(&target.picks, Picks::Named(picks) if matches!(
+            &picks.as_slice()[0].target,
+            PickTarget::Entity(TopoName::Generated { kind: NameKind::Body, .. })
+        ));
+        assert_eq!(named, known);
+        assert_eq!(boss.unread("the face an extrude ends at"), !known);
+    }
+}
+
+/// The end spec of an end at a body can hold a depth dimension, which the end
+/// does not use: a native option keeps it.
+#[test]
+fn an_end_at_a_body_keeps_the_depth_that_it_does_not_use() {
+    let body = Termination::Body {
+        condition: FaceCondition::ToFace,
+        list: vec![74, 8, 7, 0, 1],
+    };
+    let boss = ended(&[("D1", "10")], Some(body));
+    let (_, Limit::ToGeometry { offset: None, .. }) = ends(&boss) else {
+        panic!("the extrude ends at geometry");
+    };
+    let depth = Dimension::Parameter(boss.dimensions["D1"].clone());
+    let options = boss.extrude.native_options.values().collect::<Vec<_>>();
+    assert_eq!(options, [&NativeOption::Length(depth)]);
+    assert!(!boss.unread("a dimension that no operand holds"));
 }
 
 #[test]
@@ -354,12 +433,8 @@ fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
             objects.end_specs.insert(
                 record.to_owned(),
                 EndSpec {
-                    outside: false,
                     start: Some(start),
-                    termination: None,
-                    reversed: Some(false),
-                    travel: None,
-                    start_offset: None,
+                    ..end_spec(None, Some(false), None)
                 },
             );
         });
@@ -377,15 +452,16 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
             objects.end_specs.insert(
                 record.to_owned(),
                 EndSpec {
-                    outside: false,
                     start: Some(StartCondition::Offset),
-                    termination: Some(Termination::Blind { depth_m: None }),
-                    reversed: Some(false),
-                    travel: Some([0.0, 0.0, 1.0]),
                     start_offset: Some(StartOffset {
                         dimension: "D19".to_owned(),
                         span: Some(span),
                     }),
+                    ..end_spec(
+                        Some(Termination::Blind { depth_m: None }),
+                        Some(false),
+                        Some([0.0, 0.0, 1.0]),
+                    )
                 },
             );
         });
@@ -400,28 +476,188 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
     }
 }
 
+/// An offset start of an extrude along a named direction takes its side from
+/// the profile normal, along which its dimension is measured, and is charged
+/// for it.
+#[test]
+fn an_offset_start_along_a_named_direction_takes_the_side_of_the_normal() {
+    let start = |span: [f64; 3], named: Option<[f64; 3]>| {
+        boss_with_read(
+            &[("D1", "10"), ("D19", "5")],
+            None,
+            |objects, record, read| {
+                read.sketches[0].placement = SketchPlacement::try_resolved(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap();
+                let spec = EndSpec {
+                    direction: named,
+                    start: Some(StartCondition::Offset),
+                    start_offset: Some(StartOffset {
+                        dimension: "D19".to_owned(),
+                        span: Some(span),
+                    }),
+                    ..end_spec(Some(Termination::ThroughAll), Some(false), None)
+                };
+                objects.end_specs.insert(record.to_owned(), spec);
+            },
+        )
+    };
+    let charged = |boss: &Boss| boss.noted(SldprtLossCode::DesignExtrudeStartOffsetNormal);
+    let named = Some([0.0, 0.6, 0.8]);
+    for (span, along) in [([0.0, 0.0, 0.005], true), ([0.0, 0.0, -0.005], false)] {
+        let boss = start(span, named);
+        let parameter = boss.dimensions["D19"].clone();
+        let distance = if along {
+            Dimension::Parameter(parameter)
+        } else {
+            Dimension::Negated(parameter)
+        };
+        assert_eq!(boss.extrude.origin, Some(ExtrudeOrigin::Offset(distance)));
+        assert!(charged(&boss));
+    }
+    assert!(!charged(&start([0.0, 0.0, 0.005], None)));
+}
+
 /// An offset start whose dimension writes no span states no side, and so no
-/// origin.
+/// origin, unless the offset is zero.
 #[test]
 fn an_offset_start_without_a_span_states_no_origin() {
-    let boss = boss(&[("D1", "10"), ("D19", "5")], None, |objects, record| {
-        objects.end_specs.insert(
-            record.to_owned(),
-            EndSpec {
-                outside: false,
-                start: Some(StartCondition::Offset),
-                termination: Some(Termination::Blind { depth_m: None }),
-                reversed: Some(false),
-                travel: Some([0.0, 0.0, 1.0]),
-                start_offset: Some(StartOffset {
-                    dimension: "D19".to_owned(),
-                    span: None,
-                }),
-            },
-        );
-    });
-    assert_eq!(boss.extrude.origin, None);
-    assert!(boss.unread("the side of the profile plane where an extrude starts"));
+    let start = |size: &str| {
+        boss(&[("D1", "10"), ("D19", size)], None, |objects, record| {
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    start: Some(StartCondition::Offset),
+                    start_offset: Some(StartOffset {
+                        dimension: "D19".to_owned(),
+                        span: None,
+                    }),
+                    ..end_spec(
+                        Some(Termination::Blind { depth_m: None }),
+                        Some(false),
+                        Some([0.0, 0.0, 1.0]),
+                    )
+                },
+            );
+        })
+    };
+    let side = "the side of the profile plane where an extrude starts";
+    let offset = start("5");
+    assert_eq!(offset.extrude.origin, None);
+    assert!(offset.unread(side));
+    let zero = start("0");
+    let distance = Dimension::Parameter(zero.dimensions["D19"].clone());
+    assert_eq!(zero.extrude.origin, Some(ExtrudeOrigin::Offset(distance)));
+    assert!(!zero.unread(side));
+}
+
+/// A start of type 1 takes the face that its reference names as the origin,
+/// and states no origin where the face is unread.
+#[test]
+fn a_face_start_takes_its_face_as_the_origin() {
+    use crate::carchive::reader::{ComponentPath, ForeignEntity};
+
+    let list = vec![81, 5, 7, 0, 1, 0, 0];
+    let face = WalkedFace {
+        list: list.clone(),
+        foreign: Some(ForeignEntity {
+            target: Some(std::sync::Arc::new(ComponentPath {
+                assembly: "Rig.SLDASM".into(),
+                instances: vec!["Frame-1".into()],
+                configuration: None,
+            })),
+            own: None,
+        }),
+    };
+    let start = |face: Option<WalkedFace>| {
+        boss(&[("D1", "10")], None, |objects, record| {
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    outside: false,
+                    start: Some(StartCondition::Unresolved),
+                    termination: Some(Termination::Blind { depth_m: None }),
+                    reversed: Some(false),
+                    travel: Some([0.0, 0.0, 1.0]),
+                    direction: None,
+                    start_offset: None,
+                    start_face: face,
+                    start_entity: None,
+                    second: None,
+                },
+            );
+        })
+    };
+
+    let read = start(Some(face));
+    let Some(ExtrudeOrigin::Faces {
+        faces,
+        offset: None,
+    }) = &read.extrude.origin
+    else {
+        panic!("a face origin: {:?}", read.extrude.origin);
+    };
+    let Picks::Named(picks) = &faces.picks else {
+        panic!("one face: {faces:?}");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one face: {picks:?}");
+    };
+    assert_eq!(
+        pick.native.as_ref().map(|native| &native.value),
+        Some(&NativeNameValue::Integers(
+            list.into_iter().map(i64::from).collect()
+        ))
+    );
+    assert!(!read.unread("where an extrude starts"));
+
+    let unread = start(None);
+    assert_eq!(unread.extrude.origin, None);
+    assert!(unread.unread("where an extrude starts"));
+}
+
+/// A blind second direction with no dimension ends on the start plane, also
+/// where the first direction takes the one dimension of the feature.
+#[test]
+fn a_blind_second_direction_without_a_dimension_ends_on_the_start_plane() {
+    let two = |first: Termination, dimensions: &[(&'static str, &str)]| {
+        boss(dimensions, None, |objects, record| {
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    outside: false,
+                    start: Some(StartCondition::ProfilePlane),
+                    termination: Some(first),
+                    reversed: Some(false),
+                    travel: None,
+                    direction: None,
+                    start_offset: None,
+                    start_face: None,
+                    start_entity: None,
+                    second: Some(SecondEnd::Read(Termination::Blind { depth_m: None })),
+                },
+            );
+        })
+    };
+    let next = two(Termination::ThroughNext, &[]);
+    assert_eq!(ends(&next), (&Limit::AtOrigin, &Limit::Next));
+    assert!(next.noted(SldprtLossCode::DesignExtrudeSecondDepthAssumed));
+
+    let sized = two(Termination::Blind { depth_m: None }, &[("D1", "10")]);
+    assert!(matches!(ends(&sized), (Limit::AtOrigin, end) if sized.holds(end, "D1")));
+    assert!(sized.noted(SldprtLossCode::DesignExtrudeSecondDepthAssumed));
+
+    let both = two(
+        Termination::Blind { depth_m: None },
+        &[("D1", "10"), ("D2", "4")],
+    );
+    assert!(
+        matches!(ends(&both), (start, end) if both.holds(start, "D2") && both.holds(end, "D1"))
+    );
+    assert!(!both.noted(SldprtLossCode::DesignExtrudeSecondDepthAssumed));
 }
 
 #[test]
@@ -454,6 +690,8 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            entity: None,
+            foreign: None,
             point: None,
         }),
     );
@@ -466,6 +704,8 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            entity: None,
+            foreign: None,
             point: Some([0.0625, 0.125, 0.5]),
         }),
     );
@@ -484,6 +724,8 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            entity: None,
+            foreign: None,
             point: Some([0.5, -0.25, 0.125]),
         }),
     );
@@ -560,12 +802,31 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
     assert!(boss.unread("the offset of an extrude from its face"));
 }
 
+/// The lanes of an extrude can agree on its second end alone.
+#[test]
+fn a_second_end_without_a_first_one_charges_its_unread_offset_sense() {
+    let boss = boss(&[("D2", "3mm")], None, |objects, record| {
+        let mut spec = end_spec(None, Some(false), None);
+        spec.second = Some(SecondEnd::Read(Termination::Face {
+            condition: FaceCondition::OffsetFromFace,
+            reference: FaceReference::Canonical("face".into()),
+            selection: None,
+            walked: None,
+            identity: "face".into(),
+        }));
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    let options = &boss.extrude.native_options;
+    assert!(options.contains_key(&cadmpeg_ir::codec_name!("sldprt:second_face_offset")));
+    assert!(boss.noted(SldprtLossCode::DesignExtrudeOffsetSenseUnread));
+    assert!(boss.unread("the sense of an extrude's offset from its face"));
+}
+
 /// A face of another document of the assembly is a pick in the context of that assembly, by the
 /// identity that the document gives it. It is not looked up in this part.
 #[test]
 fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly() {
     use crate::carchive::reader::{ComponentPath, ForeignEntity};
-    use crate::resolved_features::terminations::WalkedFace;
     use cadmpeg_ir::design::selection::{PickContext, StepRef};
 
     let place = |instance: &str| {
@@ -696,6 +957,24 @@ fn a_drafted_extrude_retains_its_angle_and_reports_the_unread_sense() {
 }
 
 #[test]
+fn an_extrude_with_two_drafts_retains_both_angles() {
+    let boss = ended(&[("Depth", "10mm"), ("D3", "10deg"), ("D4", "5deg")], None);
+    let options = &boss.extrude.native_options;
+    let second = options.get(&cadmpeg_ir::codec_name!("sldprt:second_draft_angle"));
+    assert!(matches!(
+        second,
+        Some(NativeOption::Angle(angle)) if boss.is(angle, "D4")
+    ));
+    assert!(!boss.unread("a dimension that no operand holds"));
+    assert!(boss.noted(SldprtLossCode::DesignExtrudeDraftSenseUnread));
+
+    // The second angle alone leaves the draft unread as well.
+    let boss = ended(&[("Depth", "10mm"), ("D4", "5deg")], None);
+    assert!(boss.unread("the draft of an extrude"));
+    assert_eq!(boss.unstated, Some(Unstated::Members));
+}
+
+#[test]
 fn a_draft_whose_text_is_no_angle_is_unread_unless_it_holds_the_depth() {
     let boss = ended(&[("D1", "10"), ("D3", "slope")], None);
     assert!(boss.extrude.native_options.is_empty());
@@ -708,6 +987,83 @@ fn a_draft_whose_text_is_no_angle_is_unread_unless_it_holds_the_depth() {
 
     let boss = ended(&[("D3", "10")], Some(Termination::ThroughAll));
     assert!(boss.unread("the draft of an extrude"));
+}
+
+/// The solid can show the draft of the second direction where the text of the
+/// first one is no angle. That one stays unread.
+#[test]
+fn a_first_draft_that_is_no_angle_is_unread_beside_a_second_one() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+
+    // The cube lies below the profile, on the side of the second direction.
+    let solid = Solid {
+        start: 10.0,
+        faces: Faces::Whole,
+    };
+    let dimensions = [("D1", "10"), ("D2", "10"), ("D3", "slope"), ("D4", "10deg")];
+    let blind = || Termination::Blind { depth_m: None };
+    let boss = boss_with_faces(
+        &dimensions,
+        Some(solid),
+        |objects, record, _| {
+            let mut spec = end_spec(Some(blind()), Some(false), None);
+            spec.second = Some(SecondEnd::Read(blind()));
+            objects.end_specs.insert(record.to_owned(), spec);
+        },
+        |geometry| {
+            let (sine, cosine) = 10.0_f64.to_radians().sin_cos();
+            let mut named = Vec::new();
+            for face in &geometry.faces {
+                let mut surfaces = geometry.surfaces.iter_mut();
+                let surface = surfaces.find(|row| row.id == face.surface).unwrap();
+                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) =
+                    &mut surface.geometry
+                else {
+                    panic!("a cube has planes")
+                };
+                let normal = *plane.frame().axis().as_raw();
+                if normal.z.abs() > 0.5 {
+                    continue;
+                }
+                let tilted = Vector3::new(cosine * normal.x, cosine * normal.y, -sine);
+                let along = Vector3::new(-normal.y, normal.x, 0.0);
+                *plane = PlaneSurface::try_new(plane.origin().get(), tilted, along).unwrap();
+                let local = u32::try_from(named.len()).unwrap();
+                named.push(NativeIdentity {
+                    target: face.id.clone(),
+                    values: vec![74, 7, 100, 0, local],
+                });
+            }
+            named
+        },
+    );
+    let draft = boss.extrude.draft.as_ref().expect("the second draft");
+    assert!(draft.start.is_some() && draft.end.is_none(), "{draft:?}");
+    assert!(boss.unread("the draft of an extrude"));
+}
+
+/// A cut whose sketch is unread takes its side from its reversal flag.
+#[test]
+fn a_cut_without_a_sketch_keeps_the_side_of_its_flag() {
+    let boss = boss_with_read(&[("D1", "10")], None, |objects, record, stated| {
+        objects.profiles.remove(record);
+        let mut nodes = stated.nodes.iter_mut();
+        let node = nodes.find(|node| node.name.as_deref() == Some("Boss"));
+        node.unwrap().role =
+            crate::design_read::nodes::Role::Extrude(crate::design_read::nodes::Profile::Unread);
+        objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+        let blind = Termination::Blind { depth_m: None };
+        let spec = end_spec(Some(blind), Some(false), None);
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    assert_eq!(boss.extrude.profile.picks, Picks::Unread);
+    assert_eq!(
+        boss.extrude.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        })
+    );
 }
 
 /// The solid takes a reversal back where it contradicts it, the end caps of
@@ -789,14 +1145,7 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             objects.operations.insert(record.to_owned(), op.clone());
             objects.end_specs.insert(
                 record.to_owned(),
-                EndSpec {
-                    outside: false,
-                    start: None,
-                    termination: Some(termination.clone()),
-                    reversed: Some(reversal),
-                    travel: None,
-                    start_offset: None,
-                },
+                end_spec(Some(termination.clone()), Some(reversal), None),
             );
         });
         assert_eq!(
@@ -834,14 +1183,7 @@ fn the_flag_sets_the_first_side_of_a_two_direction_cut() {
             objects.operations.insert(record.to_owned(), BooleanOp::Cut);
             objects.end_specs.insert(
                 record.to_owned(),
-                EndSpec {
-                    outside: false,
-                    start: None,
-                    termination: Some(two.clone()),
-                    reversed: Some(reversal),
-                    travel: None,
-                    start_offset: None,
-                },
+                end_spec(Some(two.clone()), Some(reversal), None),
             );
         });
         assert_eq!(
@@ -873,14 +1215,7 @@ fn a_cut_with_no_side_reads_no_side() {
                 objects.operations.insert(record.to_owned(), BooleanOp::Cut);
                 objects.end_specs.insert(
                     record.to_owned(),
-                    EndSpec {
-                        outside: false,
-                        start: None,
-                        termination: Some(termination.clone()),
-                        reversed,
-                        travel: None,
-                        start_offset: None,
-                    },
+                    end_spec(Some(termination.clone()), reversed, None),
                 );
             });
             for side in ["the side of a cut", "the side of a reversed cut"] {
@@ -907,14 +1242,11 @@ fn the_stored_travel_sets_the_side_of_a_cut() {
                 objects.operations.insert(record.to_owned(), BooleanOp::Cut);
                 objects.end_specs.insert(
                     record.to_owned(),
-                    EndSpec {
-                        outside: false,
-                        start: None,
-                        termination: Some(Termination::Blind { depth_m: None }),
-                        reversed: Some(reversed),
-                        travel: Some(travel),
-                        start_offset: None,
-                    },
+                    end_spec(
+                        Some(Termination::Blind { depth_m: None }),
+                        Some(reversed),
+                        Some(travel),
+                    ),
                 );
             },
         )
@@ -1054,11 +1386,7 @@ fn a_cut_travels_by_its_face_its_caps_its_travel_and_its_flag() {
                     record.to_owned(),
                     EndSpec {
                         outside,
-                        start: None,
-                        termination: Some(termination.clone()),
-                        reversed,
-                        travel,
-                        start_offset: None,
+                        ..end_spec(Some(termination.clone()), reversed, travel)
                     },
                 );
             },
@@ -1100,14 +1428,7 @@ fn the_flag_of_a_cut_on_an_inward_sketch_states_the_other_side() {
                 objects.operations.insert(record.to_owned(), BooleanOp::Cut);
                 objects.end_specs.insert(
                     record.to_owned(),
-                    EndSpec {
-                        outside: false,
-                        start: None,
-                        termination: Some(Termination::ThroughAll),
-                        reversed: Some(reversed),
-                        travel: None,
-                        start_offset: None,
-                    },
+                    end_spec(Some(Termination::ThroughAll), Some(reversed), None),
                 );
                 assert!(!stated.sketches.is_empty());
                 for sketch in &mut stated.sketches {
@@ -1145,11 +1466,7 @@ fn the_end_spec_states_a_cut_of_the_outside() {
                     record.to_owned(),
                     EndSpec {
                         outside,
-                        start: None,
-                        termination: Some(Termination::ThroughAll),
-                        reversed: Some(false),
-                        travel: None,
-                        start_offset: None,
+                        ..end_spec(Some(Termination::ThroughAll), Some(false), None)
                     },
                 );
             },
@@ -1182,14 +1499,7 @@ fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
                     .insert(record.to_owned(), BooleanOp::Join);
                 objects.end_specs.insert(
                     record.to_owned(),
-                    EndSpec {
-                        outside: false,
-                        start: None,
-                        termination: Some(two.clone()),
-                        reversed: Some(true),
-                        travel: Some(travel),
-                        start_offset: None,
-                    },
+                    end_spec(Some(two.clone()), Some(true), Some(travel)),
                 );
             },
         );
@@ -1251,14 +1561,7 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
                     .insert(record.to_owned(), BooleanOp::Join);
                 objects.end_specs.insert(
                     record.to_owned(),
-                    EndSpec {
-                        outside: false,
-                        start: None,
-                        termination: Some(one.clone()),
-                        reversed: Some(reversal),
-                        travel: Some(travel),
-                        start_offset: None,
-                    },
+                    end_spec(Some(one.clone()), Some(reversal), Some(travel)),
                 );
             },
         );
@@ -1305,14 +1608,7 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
                 .insert(record.to_owned(), BooleanOp::Join);
             objects.end_specs.insert(
                 record.to_owned(),
-                EndSpec {
-                    outside: false,
-                    start: None,
-                    termination: Some(two.clone()),
-                    reversed: Some(true),
-                    travel: Some([0.0, 0.0, 1.0]),
-                    start_offset: None,
-                },
+                end_spec(Some(two.clone()), Some(true), Some([0.0, 0.0, 1.0])),
             );
         },
     );
@@ -1323,6 +1619,35 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
         })
     );
     assert!(!boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed));
+}
+
+/// The `Profile` of an extrude names a feature object. The index of a layer
+/// is no such name; the same id on a second object leaves it unresolved.
+#[test]
+fn a_layer_index_does_not_hide_the_profile_that_an_extrude_names() {
+    let profile = |beside: &str| {
+        let (ir, native, _) = fixture(
+            format!(
+                r#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><{beside} Name="Beside" id="8"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Profile="8"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#
+            )
+            .as_bytes(),
+        );
+        let datums = Datums::default();
+        let read = Read::new(
+            &native.feature_histories,
+            &native.feature_input_lanes,
+            &datums,
+            &datums,
+            Hops::default(),
+            objects(&native.feature_histories, &native.feature_input_lanes),
+            ir.tolerances,
+        );
+        let named = |name| read.record_of_name(name).unwrap();
+        read.profile(named("Boss"))
+            .map(|profile| profile == named("Sketch1").id)
+    };
+    assert_eq!(profile("Layer"), Some(true));
+    assert_eq!(profile("Feature"), None);
 }
 
 /// The solid is the active configuration's: the direction of an extrude in
@@ -1348,14 +1673,11 @@ fn the_solid_settles_no_direction_of_a_configuration() {
             .insert(record.id.clone(), BooleanOp::Join);
         objects.end_specs.insert(
             record.id.clone(),
-            EndSpec {
-                outside: false,
-                start: None,
-                termination: Some(Termination::Blind { depth_m: None }),
-                reversed: Some(reversed),
-                travel: None,
-                start_offset: None,
-            },
+            end_spec(
+                Some(Termination::Blind { depth_m: None }),
+                Some(reversed),
+                None,
+            ),
         );
         Read::new(
             &native.feature_histories,
@@ -1364,7 +1686,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
             &datums,
             Hops::default(),
             objects,
-            ir.tolerances.angular.get(),
+            ir.tolerances,
         )
     };
     let id =

@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Base Features whose bodies a later timeline item consumes (§5.10).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::state_view::{EvaluationResolver, ResolvedState};
+use cadmpeg_ir::design::edit::state_view::StateBodies;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
-use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -54,28 +55,12 @@ impl Restated {
     }
 }
 
-/// Records that a pair of `suffix` in `stream` selects `body`.
-pub(in crate::design_v11) fn pair(
-    pairs: &mut PairBodies,
-    stream: &str,
-    suffix: u64,
-    body: &BodyId,
-) {
-    pairs
-        .entry((stream.to_owned(), suffix))
-        .and_modify(|held| {
-            if held.as_ref() != Some(body) {
-                *held = None;
-            }
-        })
-        .or_insert_with(|| Some(body.clone()));
-}
-
 /// States the bodies of each native Base Feature of `scope` whose body entity
-/// suffixes all select one body in `pairs`, or whose one suffix no pair names
-/// and whose state adds one body, where the state directly after
+/// suffixes all select one body in `pairs`, where the state directly after
 /// the feature holds each of these bodies and the latest stored state before
-/// it holds none. Any other feature stays native and keeps its losses.
+/// it holds none. Where no pair names some of the suffixes, and that state adds
+/// as many other bodies, these are the bodies of those suffixes. Any other
+/// feature stays native and keeps its losses.
 pub(in crate::design_v11) fn restate(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -114,9 +99,9 @@ pub(in crate::design_v11) fn restate(
             source_settings: std::mem::take(source_settings),
             native_options,
         };
-        if assumed {
+        if let Some(suffixes) = unnamed(&assumed) {
             losses.push(F3dLossCode::FeatureBaseFeatureStateBodyAssumed.note(format!(
-                "feature {id}: no body-map pair names the body entity suffix; the one body that the state after the feature adds is read as its result (DR-4190)"
+                "feature {id}: no body-map pair names {suffixes}; the state after the feature adds as many other bodies, which are read as its results (DR-4190)"
             )));
         }
         restated.0.insert(id, remaining);
@@ -130,8 +115,26 @@ struct Found {
     index: usize,
     id: FeatureId,
     bodies: Vec<BodyId>,
-    /// No body-map pair names the body.
-    assumed: bool,
+    /// The body entity suffixes that no body-map pair names.
+    assumed: BTreeSet<u64>,
+}
+
+/// The words of a loss that name `suffixes`, where there is one.
+fn unnamed(suffixes: &BTreeSet<u64>) -> Option<String> {
+    match suffixes.iter().collect::<Vec<_>>().as_slice() {
+        [] => None,
+        [suffix] => Some(format!("the body entity suffix {suffix}")),
+        several => {
+            let several = several
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(format!(
+                "the body entity suffixes {several}, and no record states which body each of them selects"
+            ))
+        }
+    }
 }
 
 /// The features that [`restate`] states, last first.
@@ -166,21 +169,8 @@ fn consumed_results(
         else {
             continue;
         };
-        let states = states.get_or_insert_with(|| States::new(ctx, ir, scope));
-        let selected = suffixes
-            .iter()
-            .map(|suffix| pairs.get(&(stream.clone(), *suffix)))
-            .collect::<Vec<_>>();
-        let assumed = matches!(selected.as_slice(), [None]);
-        let bodies = if assumed {
-            inserted_body(states, at).map(|body| vec![body])
-        } else {
-            selected
-                .into_iter()
-                .map(|body| body.cloned().flatten())
-                .collect::<Option<Vec<_>>>()
-        };
-        let Some(bodies) = bodies else {
+        let states = states.get_or_insert_with(|| ScopeBodies::new(ctx, ir, scope));
+        let Some((bodies, assumed)) = selected(states, at, pairs, stream, suffixes) else {
             continue;
         };
         let distinct = bodies.iter().collect::<BTreeSet<_>>();
@@ -200,12 +190,52 @@ fn consumed_results(
     Ok(found)
 }
 
+/// The body of each of `suffixes`, and the suffixes that no pair names. The
+/// bodies of these are the other bodies that the state after the member at `at`
+/// adds, in the order of their ids, where there are as many.
+fn selected(
+    states: &mut ScopeBodies<'_, '_>,
+    at: usize,
+    pairs: &PairBodies,
+    stream: &str,
+    suffixes: &[u64],
+) -> Option<(Vec<BodyId>, BTreeSet<u64>)> {
+    let mut named = Vec::with_capacity(suffixes.len());
+    let mut assumed = BTreeSet::new();
+    for suffix in suffixes {
+        match pairs.get(&(stream.to_owned(), *suffix)) {
+            Some(Some(body)) => named.push(Some(body.clone())),
+            // The pairs of the suffix select several bodies.
+            Some(None) => return None,
+            None if assumed.insert(*suffix) => named.push(None),
+            None => return None,
+        }
+    }
+    let mut added = if assumed.is_empty() {
+        BTreeSet::new()
+    } else {
+        inserted_bodies(states, at)?
+    };
+    for body in named.iter().flatten() {
+        added.remove(body);
+    }
+    if added.len() != assumed.len() {
+        return None;
+    }
+    let mut added = added.into_iter();
+    let bodies = named
+        .into_iter()
+        .map(|body| body.or_else(|| added.next()))
+        .collect::<Option<Vec<_>>>()?;
+    Some((bodies, assumed))
+}
+
 pub(super) fn suffix_option() -> CodecName {
     cadmpeg_ir::codec_name!("f3d:body_entity_suffixes")
 }
 
 /// The body entity suffixes of a native Base Feature.
-fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
+pub(in crate::design_v11) fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
     let FeatureOperation::Native { native_options, .. } = operation else {
         return None;
     };
@@ -225,53 +255,57 @@ fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
 /// Whether the state directly after the member at `at`, in each configuration
 /// that stores one, holds every one of `bodies`,
 /// and the latest stated state before it holds none.
-fn contributes(states: &mut States<'_, '_>, at: usize, bodies: &BTreeSet<&BodyId>) -> bool {
-    let held = |state: &ResolvedState| {
-        state
-            .records()
-            .bodies
+fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&BodyId>) -> bool {
+    let held = |state: &HashSet<&str, FastBuildHasher>| {
+        bodies
             .iter()
-            .filter(|body| bodies.contains(&body.id))
+            .filter(|body| state.contains(body.as_str()))
             .count()
     };
-    let Some(after) = states.after(at) else {
-        return false;
-    };
-    if after.is_empty() || after.iter().any(|state| held(state) != bodies.len()) {
+    let after = states.after_indices(at);
+    if after.is_empty() {
         return false;
     }
-    for before in (0..at).rev() {
-        match states.after(before) {
-            None => return false,
-            Some(states) if states.is_empty() => {}
-            Some(states) => return states.iter().all(|state| held(state) == 0),
+    for eval_idx in after {
+        let Some(state) = states.resolve(eval_idx) else {
+            return false;
+        };
+        if held(state) != bodies.len() {
+            return false;
         }
+    }
+    for before in (0..at).rev() {
+        let earlier = states.after_indices(before);
+        if earlier.is_empty() {
+            continue;
+        }
+        for eval_idx in earlier {
+            let Some(state) = states.resolve(eval_idx) else {
+                return false;
+            };
+            if held(state) != 0 {
+                return false;
+            }
+        }
+        return true;
     }
     true
 }
 
-/// The one body that the state directly after the member at `at` holds and
-/// the latest stated state before it does not: the result of a Base Feature
-/// with one body entity suffix that no body-map pair names.
-fn inserted_body(states: &mut States<'_, '_>, at: usize) -> Option<BodyId> {
-    let held = |state: &ResolvedState| {
-        state
-            .records()
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect::<BTreeSet<_>>()
-    };
-    let after = states.after(at)?;
-    let [after] = after.as_slice() else {
+/// The bodies that the state directly after the member at `at` holds and the
+/// latest stated state before it does not.
+fn inserted_bodies(states: &mut ScopeBodies<'_, '_>, at: usize) -> Option<BTreeSet<BodyId>> {
+    let after = states.after_indices(at);
+    let [after_idx] = after.as_slice() else {
         return None;
     };
-    let mut inserted = held(after);
+    let mut inserted: BTreeSet<&str> = states.resolve(*after_idx)?.iter().copied().collect();
     for before in (0..at).rev() {
-        let earlier = states.after(before)?;
-        if let [state] = earlier.as_slice() {
-            for body in held(state) {
-                inserted.remove(&body);
+        let earlier = states.after_indices(before);
+        if let [before_idx] = earlier.as_slice() {
+            let state = states.resolve(*before_idx)?;
+            for body in state {
+                inserted.remove(*body);
             }
             break;
         }
@@ -279,51 +313,50 @@ fn inserted_body(states: &mut States<'_, '_>, at: usize) -> Option<BodyId> {
             return None;
         }
     }
-    let mut inserted = inserted.into_iter();
-    inserted.next().filter(|_| inserted.next().is_none())
+    inserted
+        .into_iter()
+        .map(|body| BodyId::mint(body).ok())
+        .collect()
 }
 
-/// The stored states of a scope, resolved by one session that shares their
-/// chain.
-struct States<'a, 'c> {
+/// The bodies of the stored states of a scope.
+struct ScopeBodies<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
     scope: &'a Scope,
     /// The evaluations with content of the state after each feature.
-    evaluations: BTreeMap<&'a FeatureId, Vec<&'a EvaluationId>>,
-    resolver: EvaluationResolver<'a>,
+    evaluations: BTreeMap<&'a FeatureId, Vec<usize>>,
+    bodies: StateBodies<'a>,
 }
 
-impl<'a, 'c> States<'a, 'c> {
+impl<'a, 'c> ScopeBodies<'a, 'c> {
     fn new(ctx: &'a DecodeContext<'c>, ir: &'a CadIr, scope: &'a Scope) -> Self {
         let mut evaluations = BTreeMap::<_, Vec<_>>::new();
-        for evaluation in &ir.design.evaluations {
+        for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
             if evaluation.scope != scope.definition || evaluation.content.is_none() {
                 continue;
             }
             if let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of {
-                evaluations.entry(feature).or_default().push(&evaluation.id);
+                evaluations.entry(feature).or_default().push(index);
             }
         }
         Self {
             ctx,
             scope,
             evaluations,
-            resolver: ir.evaluation_resolver(),
+            bodies: ir.state_bodies(),
         }
     }
 
-    /// The stored states after the member at `at`, or `None` where one of
-    /// them does not resolve.
-    fn after(&mut self, at: usize) -> Option<Vec<ResolvedState>> {
+    /// The stored states after the member at `at`.
+    fn after_indices(&self, at: usize) -> Vec<usize> {
         let Member::Feature(feature) = &self.scope.members[at] else {
-            return Some(Vec::new());
+            return Vec::new();
         };
-        let limits = &self.ctx.policy().limits;
-        let mut resolved = Vec::new();
-        for id in self.evaluations.get(feature).into_iter().flatten() {
-            resolved.push(self.resolver.resolve(id, limits).ok()?);
-        }
-        Some(resolved)
+        self.evaluations.get(feature).cloned().unwrap_or_default()
+    }
+
+    fn resolve(&mut self, index: usize) -> Option<&HashSet<&'a str, FastBuildHasher>> {
+        self.bodies.at(index, &self.ctx.policy().limits).ok()
     }
 }
 

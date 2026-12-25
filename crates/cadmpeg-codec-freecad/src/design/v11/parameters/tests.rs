@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode_valid;
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
 use crate::design::stored::StoredValue;
+use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, Neutral};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
@@ -25,14 +27,6 @@ const CORE_OPERATIONS: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../corpus/freecad_fcstd/fixtures/core_operations.FCStd"
 ));
-
-fn decode(bytes: &[u8]) -> CadIr {
-    let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    assert_valid_document(decoded.ir());
-    decoded.ir().clone()
-}
 
 fn parameter<'a>(ir: &'a CadIr, id: &str) -> &'a DesignParameter {
     ir.design
@@ -59,7 +53,7 @@ fn neutral(parameter: &DesignParameter) -> (String, Vec<String>) {
 
 #[test]
 fn a_property_bound_to_a_named_constraint_is_a_neutral_expression() {
-    let ir = decode(CONSTRAINT_BOUND);
+    let ir = decode_valid(CONSTRAINT_BOUND);
     let width = "fcstd:design:parameter#Sketch:constraint:10";
     assert_eq!(
         neutral(parameter(&ir, "fcstd:design:parameter#Pad:Length")),
@@ -79,7 +73,7 @@ fn a_property_bound_to_a_named_constraint_is_a_neutral_expression() {
 
 #[test]
 fn a_reference_to_a_sheet_alias_names_the_cell_parameter() {
-    let ir = decode(SHEET_BOUND);
+    let ir = decode_valid(SHEET_BOUND);
     let sheet =
         cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Parameters").unwrap();
     let cell = ir
@@ -118,7 +112,7 @@ fn a_dimensionless_reference_bound_to_a_length_is_in_millimetres() {
 </ConstraintList></Property>
 <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Constraints.width" expression="Sheet.w"/></ExpressionEngine></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     let distance = parameter(&ir, "fcstd:design:parameter#Sketch:constraint:1");
     assert_eq!(distance.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     let (text, refs) = neutral(distance);
@@ -139,7 +133,7 @@ fn a_dimensionless_reference_bound_to_an_angle_is_in_degrees() {
 </ConstraintList></Property>
 <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Constraints.tilt" expression="Sheet.tilt"/></ExpressionEngine></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     let angle = parameter(&ir, "fcstd:design:parameter#Sketch:constraint:1");
     assert_eq!(angle.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     let (text, refs) = neutral(angle);
@@ -220,7 +214,7 @@ fn a_cell_reads_its_content_as_freecad_does() {
 <Cell address="A11" content="3 dm" displayUnit="dm"/>
 </Cells></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     let cell =
         |address: &str| parameter(&ir, &format!("fcstd:design:parameter#Sheet:cell:{address}"));
     let text = |address: &str, text: &str| {
@@ -306,7 +300,7 @@ fn a_cell_reads_its_content_as_freecad_does() {
 
 #[test]
 fn a_stored_angle_is_a_literal_in_degrees() {
-    let ir = decode(CORE_OPERATIONS);
+    let ir = decode_valid(CORE_OPERATIONS);
     let angle = parameter(&ir, "fcstd:design:parameter#Draft:Angle");
     assert_eq!(neutral(angle), ("5[deg]".to_owned(), Vec::new()));
     assert_eq!(angle.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
@@ -321,7 +315,7 @@ fn literal_text(text: &str, value: &StoredValue, carrier: Option<&str>) -> Optio
 
 #[test]
 fn pattern_count_is_a_unitless_integer_literal() {
-    let ir = decode(CORE_OPERATIONS);
+    let ir = decode_valid(CORE_OPERATIONS);
     let count = parameter(&ir, "fcstd:design:parameter#LinearPattern:Occurrences");
     assert_eq!(count.kind, Some(ValueKind::Integer));
     assert_eq!(neutral(count), ("4".to_owned(), Vec::new()));
@@ -399,8 +393,33 @@ fn a_literal_is_the_shortest_decimal_at_fifteen_significant_digits() {
         literal_text("0.30000000000000004", &tenth, None).as_deref(),
         Some("0.3[mm]")
     );
-    assert_eq!(super::decimal(0.1 + 0.2, |value| value), "0.3");
-    assert_eq!(super::decimal(12.5, f64::to_radians), "12.5");
+}
+
+#[test]
+fn a_text_and_a_boolean_reference_are_neutral_and_a_boolean_multiplies_as_a_number() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object name="Sheet" type="Spreadsheet::Sheet"/></Objects>
+<ObjectData Count="1">
+<Object name="Sheet"><Properties Count="1"><Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="6">
+<Cell address="A1" content="5 mm"/>
+<Cell address="A2" content="note"/>
+<Cell address="A3" content="=A1 == A1"/>
+<Cell address="B2" content="=A2"/>
+<Cell address="B3" content="=A3"/>
+<Cell address="C3" content="=A3 * 2"/>
+</Cells></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode_valid(&archive(document));
+    let id = |address: &str| format!("fcstd:design:parameter#Sheet:cell:{address}");
+    let cell = |address: &str| parameter(&ir, &id(address));
+    assert_eq!(neutral(cell("B2")), ("$0".to_owned(), vec![id("A2")]));
+    assert_eq!(cell("B2").kind, Some(ValueKind::Text));
+    assert_eq!(neutral(cell("B3")), ("$0".to_owned(), vec![id("A3")]));
+    assert_eq!(cell("B3").kind, Some(ValueKind::Boolean));
+    assert_eq!(
+        neutral(cell("C3")),
+        ("if($0, 1, 0) * 2".to_owned(), vec![id("A3")])
+    );
 }
 
 #[test]
@@ -417,7 +436,7 @@ fn sheet_cells_are_parameters_named_by_their_alias() {
 <Cell address="B2" content="=Sheet.w / 4"/>
 </Cells></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     let cell =
         |address: &str| parameter(&ir, &format!("fcstd:design:parameter#Sheet:cell:{address}"));
     let name = |address: &str| {
@@ -485,7 +504,7 @@ fn a_lone_reference_to_a_formula_cell_takes_the_cells_quantity() {
 </ConstraintList></Property>
 <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Constraints.width" expression="Sheet.double"/></ExpressionEngine></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     let distance = parameter(&ir, "fcstd:design:parameter#Sketch:constraint:1");
     assert_eq!(
         neutral(distance),
@@ -517,6 +536,76 @@ fn charged(
     losses
         .iter()
         .any(|loss| loss.code == code && loss.message.contains(id))
+}
+
+/// The `Length` of an object `Consumer`, with the stored `value` and bound to
+/// `expression`, beside an object `Operand` with a `Length` of 5.
+fn consumer(
+    property_type: &str,
+    value: &str,
+    expression: &str,
+) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    decode_with_losses(&format!(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Feature" name="Consumer"/><Object type="PartDesign::Feature" name="Operand"/></Objects><ObjectData Count="2"><Object name="Consumer"><Properties Count="2"><Property name="Length" type="{property_type}">{value}</Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="{expression}"/></ExpressionEngine></Property></Properties></Object><Object name="Operand"><Properties Count="1"><Property name="Length" type="App::PropertyLength"><Float value="5"/></Property></Properties></Object></ObjectData></Document>"#
+    ))
+}
+
+/// The object `Length` has a `Size` and no `Value`, and `Consumer` has a
+/// `Length` of its own.
+#[test]
+fn a_path_whose_object_has_no_such_property_names_the_own_property() {
+    for (expression, named) in [
+        ("Length.Value * 2", "Consumer:Length"),
+        ("Length.Size * 2", "Length:Size"),
+    ] {
+        let (ir, _) = decode_with_losses(&format!(
+            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Feature" name="Consumer"/><Object type="PartDesign::Feature" name="Length"/></Objects><ObjectData Count="2"><Object name="Consumer"><Properties Count="3"><Property name="Radius" type="App::PropertyLength"><Float value="14"/></Property><Property name="Length" type="App::PropertyLength"><Float value="7"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Radius" expression="{expression}"/></ExpressionEngine></Property></Properties></Object><Object name="Length"><Properties Count="1"><Property name="Size" type="App::PropertyLength"><Float value="7"/></Property></Properties></Object></ObjectData></Document>"#
+        ));
+        let radius = parameter(&ir, "fcstd:design:parameter#Consumer:Radius");
+        let (_, references) = neutral(radius);
+        assert_eq!(
+            references,
+            [format!("fcstd:design:parameter#{named}")],
+            "{expression}"
+        );
+    }
+}
+
+#[test]
+fn a_formula_of_an_integer_with_no_double_keeps_its_references() {
+    let (ir, _) = consumer(
+        "App::PropertyInteger",
+        r#"<Integer value="9007199254740993"/>"#,
+        "Operand.Length * 2",
+    );
+    let length = parameter(&ir, "fcstd:design:parameter#Consumer:Length");
+    let ParameterDefinition::Expression(expression @ Expression::Source { .. }) =
+        &length.definition
+    else {
+        panic!("{length:?}");
+    };
+    let operand = parameter(&ir, "fcstd:design:parameter#Operand:Length");
+    assert!(
+        matches!(expression.references()[..], [ParameterRef { target: RefTarget::Parameter(id), .. }] if *id == operand.id),
+        "{expression:?}"
+    );
+}
+
+#[test]
+fn a_bound_formula_larger_than_the_reader_parses_is_charged() {
+    let long = format!("Operand.Length{}", " + 1 mm".repeat(600));
+    for (expression, dropped) in [("Operand.Length + 1 mm", false), (long.as_str(), true)] {
+        let (_, losses) = consumer("App::PropertyLength", r#"<Float value="6"/>"#, expression);
+        assert_eq!(
+            charged(
+                &losses,
+                crate::loss::FreecadLossCode::ParameterDependencyDropped,
+                "fcstd:design:parameter#Consumer:Length"
+            ),
+            dropped,
+            "{losses:?}"
+        );
+    }
 }
 
 #[test]
@@ -811,7 +900,7 @@ fn bound_constraint(is_driving: &str) -> CadIr {
 <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Constraints[0]" expression="Sheet.w"/></ExpressionEngine></Property>
 </Properties></Object></ObjectData></Document>"#
     );
-    decode(&archive(&document))
+    decode_valid(&archive(&document))
 }
 
 #[test]
@@ -876,7 +965,7 @@ fn a_constraint_parameter_is_placed_by_its_index_in_the_constraint_list() {
 <Constrain Name="" Type="6" First="1" FirstPos="1" Second="1" SecondPos="2" Value="7" IsDriving="1"/>
 </ConstraintList></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     for (key, position) in [(1, 0), (2, 1)] {
         let id = format!("fcstd:design:parameter#Sketch:constraint:{key}");
         assert_eq!(parameter(&ir, &id).position, Some(position), "{id}");
@@ -887,7 +976,7 @@ fn a_constraint_parameter_is_placed_by_its_index_in_the_constraint_list() {
 /// parameter states no position.
 #[test]
 fn a_spreadsheet_cell_parameter_states_no_position() {
-    let ir = decode(SHEET_BOUND);
+    let ir = decode_valid(SHEET_BOUND);
     let cells = ir
         .design
         .parameters

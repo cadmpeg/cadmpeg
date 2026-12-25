@@ -11,24 +11,23 @@
 )]
 
 mod base_feature_history;
+mod consumed_states;
+mod derived_base_history;
 mod edge_recipe_faces;
 mod treatment;
 
 use crate::history::body_closures::bodies_intersecting;
 use crate::history::edge_operand_history::historical_edge_axis;
-use crate::history::face_boundaries::edge_changes_across_state_chain;
-use crate::history::face_boundaries::edge_recipe_reference_context;
-use crate::history::face_boundaries::face_changes_across_state_chain;
-use crate::history::face_boundaries::historical_loop_boundary;
-use crate::history::face_boundaries::preceding_support_face_slots;
-use crate::history::face_boundaries::EdgeBoundaryContext;
-use crate::history::face_boundaries::FaceBoundaryArena;
+use crate::history::face_boundaries::{
+    edge_changes_across_state_chain, edge_recipe_reference_context,
+    face_changes_across_state_chain, historical_loop_boundary, preceding_support_face_slots,
+    EdgeBoundaryContext, FaceBoundaryArena,
+};
 use crate::history::face_resolution::resolve_pattern_face_by_surface_radius;
 use crate::history::face_support::historical_face_support_contexts;
 use crate::history::scope_histories::bind_scope_histories;
 use crate::history::selection::boundary_edges_in_changes;
 use crate::history::selection::faces_in_topology;
-use crate::history::selection::historical_edge_context;
 use crate::history::selection::historical_identity_edge;
 use crate::history::selection::historical_pattern_identity_axes;
 use crate::history::selection::historical_pattern_identity_axes_for_selection;
@@ -40,10 +39,9 @@ use crate::history::selection::HistoricalIdentityIndex;
 use crate::history::topology_rows::historical_topology;
 use crate::history::treatment_candidates::terminal_edge_recipe_faces;
 use crate::history::treatment_candidates::terminal_edge_recipe_reference_faces;
-use crate::history_records::states::bound_history_state_pair;
-use crate::history_records::states::bound_scope_history;
 use crate::history_records::states::effective_scope_previous_history_state_id;
 use crate::history_records::states::header_scope_previous_history_state_id;
+use crate::history_records::states::histories_of_scope;
 use crate::history_records::states::unique_header_history_state_pair;
 use crate::history_records::states::unique_history_state;
 use crate::history_records::states::unique_history_state_pair;
@@ -52,6 +50,7 @@ use crate::history_records::AsmDeltaState;
 use crate::history_records::AsmHistoricalCoedge;
 use crate::history_records::AsmHistoricalEdge;
 use crate::history_records::AsmHistoricalRelation;
+use crate::history_records::AsmHistoricalSurfaceAxis;
 use crate::history_records::AsmHistoricalTopology;
 use crate::history_records::AsmHistoricalTransition;
 use crate::history_records::AsmHistoryRecord;
@@ -59,6 +58,7 @@ use crate::history_records::SharedVec;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::historical_context::AsmFaceBoundary;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[test]
@@ -273,14 +273,13 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             &[],
             Default::default(),
             &histories,
+            &[],
             &mut Vec::new(),
         )
     };
     assert_eq!(bindings[&scope.id], histories[1].id);
     assert_eq!(
-        bound_scope_history(&scope.id, &bindings, &histories)
-            .expect("scope binding resolves one history")
-            .id,
+        histories_of_scope(&scope.id, &bindings, &histories)[0].id,
         histories[1].id
     );
 
@@ -337,6 +336,7 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             std::slice::from_ref(&operand),
             Default::default(),
             &histories,
+            &[],
             &mut Vec::new(),
         )
     };
@@ -432,6 +432,7 @@ fn state_pairs_use_raw_next_links_before_transitions_are_derived() {
         &[],
         Default::default(),
         &histories,
+        &[],
         &mut Vec::new(),
     );
     assert_eq!(bindings.len(), 2);
@@ -533,6 +534,10 @@ fn circular_pattern_face_uses_unique_rigid_surface_radius() {
     );
 }
 
+fn edge_axis(edge: i64, topology: &AsmHistoricalTopology) -> Option<(Point3, Vector3)> {
+    historical_edge_axis(edge, topology, &mut Default::default())
+}
+
 #[test]
 fn historical_edge_axis_uses_the_state_specific_curve_carrier() {
     let topology = AsmHistoricalTopology {
@@ -542,39 +547,35 @@ fn historical_edge_axis_uses_the_state_specific_curve_carrier() {
         }]),
         curve_axes: SharedVec::from(vec![AsmHistoricalCurveAxis {
             curve: 27,
-            origin: cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            direction: cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            origin: Point3::new(1.0, 2.0, 3.0),
+            direction: Vector3::new(0.0, 0.0, 1.0),
         }]),
         ..AsmHistoricalTopology::default()
     };
     assert_eq!(
-        historical_edge_axis(7, &topology),
-        Some((
-            cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-        ))
+        edge_axis(7, &topology),
+        Some((Point3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 0.0, 1.0)))
     );
-    assert_eq!(historical_edge_axis(8, &topology), None);
+    assert_eq!(edge_axis(8, &topology), None);
 }
 
 #[test]
 fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
-    let surface_axis =
-        |surface, origin, direction| crate::history_records::AsmHistoricalSurfaceAxis {
-            surface,
-            origin,
-            direction,
-        };
+    let surface_axis = |surface, origin, direction| AsmHistoricalSurfaceAxis {
+        surface,
+        origin,
+        direction,
+    };
     let mut topology = AsmHistoricalTopology {
-        face_loops: SharedVec::from(vec![crate::history_records::AsmHistoricalRelation {
+        face_loops: SharedVec::from(vec![AsmHistoricalRelation {
             owner_ref: 11,
             member_refs: vec![21],
         }]),
-        loop_coedges: SharedVec::from(vec![crate::history_records::AsmHistoricalRelation {
+        loop_coedges: SharedVec::from(vec![AsmHistoricalRelation {
             owner_ref: 21,
             member_refs: vec![31],
         }]),
-        coedge_topology: SharedVec::from(vec![crate::history_records::AsmHistoricalCoedge {
+        coedge_topology: SharedVec::from(vec![AsmHistoricalCoedge {
             coedge: 31,
             owner_loop: 21,
             edge: 7,
@@ -588,16 +589,13 @@ fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
         }]),
         surface_axes: SharedVec::from(vec![surface_axis(
             41,
-            cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
         )]),
         ..AsmHistoricalTopology::default()
     };
-    let expected = Some((
-        cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-    ));
-    assert_eq!(historical_edge_axis(7, &topology), expected);
+    let expected = Some((Point3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 0.0, 1.0)));
+    assert_eq!(edge_axis(7, &topology), expected);
 
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
         entity: 11,
@@ -605,39 +603,33 @@ fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
     });
     topology.surface_axes.push(surface_axis(
         42,
-        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
     ));
-    assert_eq!(historical_edge_axis(7, &topology), None);
+    assert_eq!(edge_axis(7, &topology), None);
 
     topology.face_surfaces.pop();
-    topology
-        .face_loops
-        .push(crate::history_records::AsmHistoricalRelation {
-            owner_ref: 12,
-            member_refs: vec![22],
-        });
-    topology
-        .loop_coedges
-        .push(crate::history_records::AsmHistoricalRelation {
-            owner_ref: 22,
-            member_refs: vec![32],
-        });
-    topology
-        .coedge_topology
-        .push(crate::history_records::AsmHistoricalCoedge {
-            coedge: 32,
-            owner_loop: 22,
-            edge: 7,
-            next: 32,
-            previous: 32,
-            radial_next: 32,
-        });
+    topology.face_loops.push(AsmHistoricalRelation {
+        owner_ref: 12,
+        member_refs: vec![22],
+    });
+    topology.loop_coedges.push(AsmHistoricalRelation {
+        owner_ref: 22,
+        member_refs: vec![32],
+    });
+    topology.coedge_topology.push(AsmHistoricalCoedge {
+        coedge: 32,
+        owner_loop: 22,
+        edge: 7,
+        next: 32,
+        previous: 32,
+        radial_next: 32,
+    });
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
         entity: 12,
         carrier: 42,
     });
-    assert_eq!(historical_edge_axis(7, &topology), None);
+    assert_eq!(edge_axis(7, &topology), None);
 }
 
 #[test]
@@ -649,7 +641,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
     };
     let origin = cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0);
     let topology = AsmHistoricalTopology {
-        faces: vec![11],
+        faces: vec![11].into(),
         face_surfaces: SharedVec::from(vec![AsmHistoricalCarrierBinding {
             entity: 11,
             carrier: 41,
@@ -759,7 +751,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
                     ..history.states()[0].clone()
                 },
                 Some(AsmHistoricalTopology {
-                    faces: vec![11],
+                    faces: vec![11].into(),
                     ..Default::default()
                 }),
                 Vec::new(),
@@ -867,10 +859,10 @@ fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
 #[test]
 fn historical_identity_edge_requires_unique_incidence() {
     let mut topology = AsmHistoricalTopology {
-        edges: vec![7, 8],
-        coedges: vec![17, 18],
-        curves: vec![27],
-        pcurves: vec![37],
+        edges: vec![7, 8].into(),
+        coedges: vec![17, 18].into(),
+        curves: vec![27].into(),
+        pcurves: vec![37].into(),
         coedge_topology: SharedVec::from(vec![
             crate::history_records::AsmHistoricalCoedge {
                 coedge: 17,
@@ -937,6 +929,7 @@ fn terminal_edge_recipe_faces_use_exact_then_alternate_references() {
             selector_offset: 0,
             token: "1".into(),
             token_integer: 0,
+            discriminator: 0,
             token_offset: 0,
             design_reference: 1,
             design_reference_offset: 0,
@@ -1036,28 +1029,46 @@ fn bound_state_pair_keeps_repeated_numeric_ids_in_one_history() {
             Vec::new(),
         )
     };
-    let history = |id: &str| {
+    let history = |id: &str, follows: i64| {
         crate::test_support::history::history(
             id.into(),
             0,
             None,
             false,
             vec![
-                state(id, 11, Some(10)),
+                state(id, 11, Some(follows)),
                 state(id, 10, Some(9)),
                 state(id, 9, None),
             ],
         )
     };
-    let histories = [history("history-a"), history("history-b")];
+    let histories = [history("history-a", 10), history("history-b", 10)];
     let bindings = HashMap::from([("scope".into(), "history-b".into())]);
 
+    let bound = histories_of_scope("scope", &bindings, &histories);
     let (selected, state, previous) =
-        bound_history_state_pair("scope", 11, 9, &bindings, &histories)
-            .expect("scope-bound repeated state pair");
+        unique_history_state_pair(bound, 11, 9).expect("scope-bound repeated state pair");
     assert_eq!(selected.id, "history-b");
     assert_eq!(state.parent, "history-b");
     assert_eq!(previous.parent, "history-b");
+
+    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        "scope",
+        crate::records::feature::scope::DesignFeatureKind::Combine,
+        0,
+    );
+    scope
+        .try_edit(|draft| draft.history_state_id = Some(11))
+        .unwrap();
+    let histories = [history("history-a", 10), history("history-b", 9)];
+    let selected = crate::history::face_selections::scope_selection_state(
+        &scope,
+        &bindings,
+        &histories,
+        |_, _| true,
+    )
+    .expect("a bound scope that stores no preceding state has one in its history");
+    assert_eq!((selected.history, selected.previous_state_id), (1, 9));
 }
 
 #[test]
@@ -1072,7 +1083,7 @@ fn result_face_support_maps_only_to_one_preceding_owner() {
 
     let result_faces = [FaceId::mint("f3d:brep:entity#40").expect("identity grammar")];
     let result = AsmHistoricalTopology {
-        faces: vec![40],
+        faces: vec![40].into(),
         face_surfaces: SharedVec::from(vec![AsmHistoricalCarrierBinding {
             entity: 40,
             carrier: 20,
@@ -1080,7 +1091,7 @@ fn result_face_support_maps_only_to_one_preceding_owner() {
         ..AsmHistoricalTopology::default()
     };
     let preceding = AsmHistoricalTopology {
-        faces: vec![4, 5],
+        faces: vec![4, 5].into(),
         face_surfaces: SharedVec::from(vec![
             AsmHistoricalCarrierBinding {
                 entity: 4,
@@ -1139,7 +1150,7 @@ fn active_face_support_retains_invariant_preceding_owners() {
         )
     };
     let active = AsmHistoricalTopology {
-        faces: vec![40],
+        faces: vec![40].into(),
         face_surfaces: SharedVec::from(vec![AsmHistoricalCarrierBinding {
             entity: 40,
             carrier: 20,
@@ -1154,7 +1165,7 @@ fn active_face_support_retains_invariant_preceding_owners() {
         vec![state(2, active.clone()), state(3, active)],
     );
     let preceding = AsmHistoricalTopology {
-        faces: vec![4, 5],
+        faces: vec![4, 5].into(),
         face_surfaces: SharedVec::from(vec![
             AsmHistoricalCarrierBinding {
                 entity: 4,
@@ -1229,8 +1240,8 @@ fn topology_changes_span_only_complete_acyclic_state_chains() {
         (
             change_state(id),
             Some(AsmHistoricalTopology {
-                faces: faces.to_vec(),
-                edges: edges.to_vec(),
+                faces: faces.to_vec().into(),
+                edges: edges.to_vec().into(),
                 ..Default::default()
             }),
             versions
@@ -1398,7 +1409,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
     assert_eq!(topology.coedge_topology[0].edge, 7);
     assert_eq!(topology.coedge_topology[0].radial_next, 6);
     assert_eq!(
-        historical_edge_context(7, &topology),
+        EdgeContextIndex::new(&topology).context(7),
         crate::records::topology::historical_context::DesignHistoricalEdgeContext {
             edge_slot: 7,
             incident_loops: vec![
@@ -1555,6 +1566,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         selector_offset: 0,
         token: "1".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference: 1,
         design_reference_offset: 1,
@@ -1742,7 +1754,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
 }
 
 #[test]
-fn indexed_edge_context_reads_the_first_matching_rows() {
+fn an_edge_context_reads_no_row_that_the_topology_states_twice() {
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
         member_refs,
@@ -1756,11 +1768,12 @@ fn indexed_edge_context_reads_the_first_matching_rows() {
         radial_next: coedge,
     };
     let topology = AsmHistoricalTopology {
-        face_loops: vec![relation(10, vec![100, 101]), relation(11, vec![100])].into(),
+        face_loops: vec![relation(10, vec![100, 101, 102]), relation(11, vec![102])].into(),
         loop_coedges: SharedVec::from(vec![
             relation(100, vec![1, 2, 3]),
             relation(100, vec![3, 2, 1]),
             relation(101, vec![4]),
+            relation(102, vec![5]),
         ]),
         coedge_topology: SharedVec::from(vec![
             coedge(1, 100, 7),
@@ -1772,38 +1785,21 @@ fn indexed_edge_context_reads_the_first_matching_rows() {
         ]),
         ..AsmHistoricalTopology::default()
     };
-    let index = EdgeContextIndex::new(&topology);
+    let context = EdgeContextIndex::new(&topology).context(7);
     assert_eq!(
-        historical_edge_context(7, &topology).incident_loops.len(),
-        2
+        context
+            .incident_loops
+            .iter()
+            .map(|incident| (incident.coedge_slot, incident.face_slot))
+            .collect::<Vec<_>>(),
+        [(4, 10)]
     );
-    for edge in [7, 8, 9, 99] {
-        assert_eq!(
-            index.context(edge),
-            historical_edge_context(edge, &topology)
-        );
-    }
 }
 
 mod identity;
 
 fn change_state(state_id: i64) -> crate::history_records::AsmDeltaState {
-    AsmDeltaState {
-        id: format!("state-{state_id}"),
-        parent: "history".into(),
-        byte_offset: 0,
-        state_id,
-        version_flag: 1,
-        state_flag: 0,
-        previous_ref: None,
-        next_ref: None,
-        node_index: state_id,
-        partner_ref: None,
-        owner_ref: 0,
-        bulletin_boards: Vec::new(),
-        records: Vec::new(),
-        transition: None,
-    }
+    crate::test_support::history::delta_state(format!("state-{state_id}"), "history", state_id)
 }
 
 fn edge_recipe_scope_binding(
@@ -1893,6 +1889,7 @@ fn edge_recipe_scope_binding_with_peer(
                     selector_offset: 0,
                     token: "1".into(),
                     token_integer: 0,
+                    discriminator: 0,
                     token_offset: 0,
                     design_reference: reference,
                     design_reference_offset: 0,
@@ -1914,6 +1911,7 @@ fn edge_recipe_scope_binding_with_peer(
                 selector: 1,
                 token: cadmpeg_core::nonblank_literal!("1"),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![reference],
                 ordinal: u32::try_from(index).unwrap(),
             }
@@ -1935,6 +1933,7 @@ fn edge_recipe_scope_binding_with_peer(
             tags: &tags,
         },
         &histories,
+        &[],
         &mut notes,
     );
     (bindings, notes)

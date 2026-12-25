@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::feature::loft_sweep::tests::edited;
 use crate::feature::tests::{
     raw_parameter, reference, reference_list, test_feature, test_property,
 };
-use crate::record_identity::{Located, RecordTypeId};
+use crate::feature::PmDcFeatureEnumFamily;
+use crate::record_identity::RecordTypeId;
+use crate::test_support::property_by_reference;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 struct Fixture {
@@ -12,17 +15,6 @@ struct Fixture {
     properties: Vec<PmDcFeatureProperty>,
     parameters: [PmDcParameter; 2],
     values: [ParameterValue; 2],
-}
-
-fn edited<T: Clone>(record: &Located<T>, edit: impl FnOnce(&mut T)) -> Located<T> {
-    let mut payload = (**record).clone();
-    edit(&mut payload);
-    Located::new(
-        payload,
-        record.identity.type_id.clone(),
-        record.identity.segment_token.clone(),
-        record.identity.record_ordinal,
-    )
 }
 
 impl Fixture {
@@ -107,18 +99,10 @@ impl Fixture {
     }
 
     fn admitted_with_op(&self) -> Result<(SolidSections, BodyBoolean), NativeReason> {
-        sections(
-            &self.source,
-            |r| {
-                self.properties
-                    .iter()
-                    .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-            },
-            |r| {
-                let ordinal = usize::try_from(r.record_ordinal()?).ok()?.checked_sub(9)?;
-                Some((self.parameters.get(ordinal)?, self.values.get(ordinal)?))
-            },
-        )
+        sections(&self.source, property_by_reference(&self.properties), |r| {
+            let ordinal = usize::try_from(r.record_ordinal()?).ok()?.checked_sub(9)?;
+            Some((self.parameters.get(ordinal)?, self.values.get(ordinal)?))
+        })
     }
 }
 
@@ -310,7 +294,7 @@ fn positional_vectors_require_exact_slots_distinct_sections_and_one_result() {
         });
         assert_eq!(f.admitted(), Err(NativeReason::SectionList));
     }
-    for members in [&[][..], &[100, 101]] {
+    for members in [&[][..], &[0], &[100, 101]] {
         let mut f = Fixture::new();
         f.properties[5] = edited(&f.properties[5], |p| {
             p.kind = PmDcFeaturePropertyKind::References {
@@ -447,18 +431,10 @@ fn surface_fixture() -> Fixture {
 
 impl Fixture {
     fn admitted_surface(&self) -> Result<FaceLoopSections, NativeReason> {
-        surface_sections(
-            &self.source,
-            |r| {
-                self.properties
-                    .iter()
-                    .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-            },
-            |r| {
-                let ordinal = usize::try_from(r.record_ordinal()?).ok()?.checked_sub(9)?;
-                Some((self.parameters.get(ordinal)?, self.values.get(ordinal)?))
-            },
-        )
+        surface_sections(&self.source, property_by_reference(&self.properties), |r| {
+            let ordinal = usize::try_from(r.record_ordinal()?).ok()?.checked_sub(9)?;
+            Some((self.parameters.get(ordinal)?, self.values.get(ordinal)?))
+        })
     }
 }
 

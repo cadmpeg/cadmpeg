@@ -9,11 +9,15 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::{LoopId, PcurveId};
+use cadmpeg_ir::geometry::procedural_curves::{
+    CompoundComponent, CompoundCurveConstruction, DirectedParameterRange, ProceduralCurveDefinition,
+};
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::{CurveId, LoopId, PcurveId, ProceduralCurveId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::{FaceLoops, PcurveUse, Sense};
+use cadmpeg_ir::topology::{Edge, FaceLoops, PcurveUse, Sense};
 use cadmpeg_ir::CadIr;
 
 use super::analytic_pcurves::{band_between, reversed};
@@ -84,6 +88,45 @@ fn with_ring_lines(mut ir: CadIr, origins: [Point2; 2], uses: [Option<[f64; 2]>;
         }];
         ir.geometry.pcurves.push(pcurve);
     }
+    listed_in_arena_order(ir)
+}
+
+/// `ir` with the circle of its ring `key` stated as a compound curve of that one
+/// circle. The compound holds no points of its own, so the direction of a pcurve
+/// along it is not decided.
+fn with_compound_ring(mut ir: CadIr, key: &str) -> CadIr {
+    let name = |kind: &str| format!("test:band:{kind}#{key}-compound");
+    let ring = format!("test:band:edge#{key}");
+    let edges = &ir.geometry.edges;
+    let edge = edges.iter().find(|edge| edge.id.as_str() == ring);
+    let circle = edge.and_then(Edge::curve).cloned().expect("the ring curve");
+    let component = CurveId::mint(name("curve")).expect("identity grammar");
+    let construction = ProceduralCurveId::mint(name("procedural-curve")).expect("identity grammar");
+    let compound = CompoundCurveConstruction::try_new(
+        vec![0.0, TAU],
+        vec![CompoundComponent {
+            parameter: 0.0,
+            component: component.clone(),
+        }],
+        None,
+    );
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction.clone(),
+        ProceduralCurveDefinition::Compound(compound.expect("a compound")),
+    ));
+    let curves = &mut ir.geometry.curves;
+    let record = curves.iter_mut().find(|curve| curve.id == circle);
+    let record = record.expect("the ring curve record");
+    let compound = CurveGeometry::Procedural {
+        construction,
+        cache: None,
+    };
+    let part = Curve {
+        geometry: std::mem::replace(&mut record.geometry, compound),
+        id: component,
+        ..record.clone()
+    };
+    curves.push(part);
     listed_in_arena_order(ir)
 }
 
@@ -204,8 +247,7 @@ fn a_band_whose_ring_uses_state_intervals_is_written_on_its_band() {
 }
 
 /// Rings whose uses state intervals run those intervals' way, also where
-/// their pcurves start an eighth of a turn before their vertices, so that
-/// the images of their pcurves leave their directions open: no band is
+/// their pcurves start an eighth of a turn before their vertices: no band is
 /// assumed.
 #[test]
 fn a_ring_use_interval_decides_the_ring_direction() {
@@ -249,8 +291,7 @@ fn a_band_whose_rings_run_the_same_way_is_not_written() {
     assert_band_undecided("same way", &ir, SAME_SIDE);
 }
 
-/// A band whose ring pcurves start an eighth of a turn before their
-/// vertices run no decided way along their coedges: it is written on the
+/// A band whose rings run no decided way along their coedges is written on the
 /// band between the stated latitudes of its rings, with a warning that
 /// names the face and both rings.
 #[test]
@@ -270,27 +311,28 @@ fn a_band_whose_ring_direction_is_not_decided_is_written_on_its_stated_band() {
     );
 }
 
-/// The test band whose ring pcurves start an eighth of a turn before their
-/// vertices, so that their directions are not decided.
+/// The test band whose ring directions are not decided.
 fn undecided_band() -> CadIr {
-    let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), false);
-    with_ring_lines(
-        ir,
-        [
-            Point2::new(-PI / 4.0, 0.0),
-            Point2::new(-PI / 4.0, FRAC_PI_2),
-        ],
-        [None, None],
-    )
+    let ir = stated_band(0.0, FRAC_PI_2, [0.0, FRAC_PI_2], false);
+    with_compound_ring(with_compound_ring(ir, "low"), "high")
 }
 
 /// `ir` with a copy of each face, loop, coedge, edge, vertex, point, curve,
-/// surface and pcurve record of `twin`, each identity in the copies that
+/// surface, pcurve and procedural curve record of `twin`, each identity in the copies that
 /// names one of those records suffixed with `-twin`, in the body and shell
 /// of `ir`.
 fn with_twin(ir: &CadIr, twin: &CadIr) -> CadIr {
-    const ARENAS: [&str; 9] = [
-        "faces", "loops", "coedges", "edges", "vertices", "points", "curves", "surfaces", "pcurves",
+    const ARENAS: [&str; 10] = [
+        "faces",
+        "loops",
+        "coedges",
+        "edges",
+        "vertices",
+        "points",
+        "curves",
+        "surfaces",
+        "pcurves",
+        "procedural_curves",
     ];
     fn renamed(value: &mut serde_json::Value, ids: &BTreeSet<String>) {
         match value {
@@ -379,6 +421,12 @@ fn band_area(lo: f64, hi: f64) -> f64 {
 /// The area of the patch that `ir`'s one face is written on.
 fn written_patch_area(label: &str, ir: &CadIr) -> f64 {
     let (decoded, losses) = written(ir);
+    decoded_patch_area(label, &decoded, &losses)
+}
+
+/// The area of the patch of the one face of `decoded`, a written file read
+/// back, whose writer states `losses`.
+fn decoded_patch_area(label: &str, decoded: &CadIr, losses: &[String]) -> f64 {
     assert_eq!(decoded.geometry.faces.len(), 1, "{label}: {losses:#?}");
     let face = &decoded.geometry.faces[0];
     let surface = decoded
@@ -406,13 +454,11 @@ fn one_decided_ring_decides_the_band() {
     let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), false);
     let ir = with_ring_lines(
         ir,
-        [
-            Point2::new(-PI / 4.0, 0.0),
-            Point2::new(-PI / 4.0, FRAC_PI_2 - TAU),
-        ],
+        [Point2::new(0.0, 0.0), Point2::new(0.0, FRAC_PI_2 - TAU)],
         [Some([0.0, TAU]), None],
     );
-    let (_, losses) = written(&ir);
+    let ir = with_compound_ring(ir, "high");
+    let (decoded, losses) = written(&ir);
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(
         !losses.iter().any(|loss| loss.starts_with(&code)),
@@ -420,7 +466,7 @@ fn one_decided_ring_decides_the_band() {
     );
     assert_area(
         "one decided ring",
-        written_patch_area("one decided ring", &ir),
+        decoded_patch_area("one decided ring", &decoded, &losses),
         band_area(0.0, FRAC_PI_2),
     );
 }
@@ -445,19 +491,20 @@ fn a_reversed_face_on_the_same_rings_is_written_on_the_other_band() {
 /// the whole tube, and no band is assumed.
 #[test]
 fn two_undecided_rings_at_one_latitude_bound_the_whole_tube() {
-    let ir = band_between(torus(), ring(0.0), ring(0.0), false);
-    let ir = with_ring_lines(
-        ir,
-        [Point2::new(-PI / 4.0, 0.0), Point2::new(-PI / 4.0, 0.0)],
-        [None, None],
-    );
-    let (_, losses) = written(&ir);
+    let ir = stated_band(0.0, 0.0, [0.0, 0.0], false);
+    let ir = with_compound_ring(with_compound_ring(ir, "low"), "high");
+    let (decoded, losses) = written(&ir);
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(
         !losses.iter().any(|loss| loss.starts_with(&code)),
         "{losses:#?}"
     );
-    assert_whole_tube("undecided rings at one latitude", &ir);
+    let label = "undecided rings at one latitude";
+    assert_area(
+        label,
+        decoded_patch_area(label, &decoded, &losses),
+        whole_tube_area(),
+    );
 }
 
 /// The area of the whole test torus, `4π²Rr`.
@@ -563,11 +610,10 @@ fn a_cylinder_band_with_stated_rings_is_not_a_torus_band() {
     );
 }
 
-/// A loop whose one trim climbs in `v` as it runs a turn of `u` is not a
-/// ring: a band of two such loops that run the same way is not refused as a
-/// torus band.
-#[test]
-fn a_trim_that_climbs_in_v_is_not_a_ring() {
+/// Runs each trim of a torus band along `direction` and writes the band. No
+/// loss refuses it as a torus band.
+#[track_caller]
+fn assert_band_along_is_not_a_ring(direction: Point2) {
     let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), true);
     let mut ir = with_ring_lines(
         ir,
@@ -579,8 +625,7 @@ fn a_trim_that_climbs_in_v_is_not_a_ring() {
             continue;
         };
         pcurve.geometry = PcurveGeometry::Line(
-            LinePcurve::try_new(line.origin().get(), Point2::new(1.0, 0.01))
-                .expect("a line pcurve"),
+            LinePcurve::try_new(line.origin().get(), direction).expect("a line pcurve"),
         );
     }
     let (_, losses) = written(&ir);
@@ -590,27 +635,17 @@ fn a_trim_that_climbs_in_v_is_not_a_ring() {
     );
 }
 
+/// A loop whose one trim climbs in `v` as it runs a turn of `u` is not a
+/// ring: a band of two such loops that run the same way is not refused as a
+/// torus band.
+#[test]
+fn a_trim_that_climbs_in_v_is_not_a_ring() {
+    assert_band_along_is_not_a_ring(Point2::new(1.0, 0.01));
+}
+
 /// A loop whose one trim runs half a turn of `u` is not a ring: a band of
 /// two such loops that run the same way is not refused as a torus band.
 #[test]
 fn a_trim_that_runs_half_a_turn_is_not_a_ring() {
-    let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), true);
-    let mut ir = with_ring_lines(
-        ir,
-        [Point2::new(0.0, 0.0), Point2::new(0.0, FRAC_PI_2)],
-        [None, None],
-    );
-    for pcurve in &mut ir.geometry.pcurves {
-        let PcurveGeometry::Line(line) = &pcurve.geometry else {
-            continue;
-        };
-        pcurve.geometry = PcurveGeometry::Line(
-            LinePcurve::try_new(line.origin().get(), Point2::new(0.5, 0.0)).expect("a line pcurve"),
-        );
-    }
-    let (_, losses) = written(&ir);
-    assert!(
-        !losses.iter().any(|loss| loss.contains(SAME_SIDE)),
-        "{losses:#?}"
-    );
+    assert_band_along_is_not_a_ring(Point2::new(0.5, 0.0));
 }

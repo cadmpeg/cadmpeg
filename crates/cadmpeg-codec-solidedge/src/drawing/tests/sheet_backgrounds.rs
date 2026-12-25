@@ -1,6 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
+const BACKGROUND_TYPES: [&str; 4] = [
+    "JSheets Object",
+    "JSheet Object",
+    "CLSID_JSheetGroup",
+    "CLSID_JTextBox",
+];
+
+/// The annotations of one text box "Note" of object form `form` under
+/// `owners`, the direct and the background sheets of each object.
+fn note_annotations(
+    form: u16,
+    types: &[&str],
+    owners: [&BTreeMap<u32, Vec<DrawingId>>; 2],
+) -> (CadIr, Vec<LossNote>) {
+    let mut text = crate::test_support::drawing_text(50, false, "Note");
+    text.form = form;
+    let (bytes, map) = cluster_and_map(&[text]);
+    let map = SpaceMap::parse(&map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
+    let types = TypeTable::parse(&type_table(types, &[])).unwrap();
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    annotations(&cluster, &types, owners, &mut ir, &mut losses);
+    (ir, losses)
+}
+
 fn shown_background_owners(two_sheets: bool) -> BTreeMap<u32, Vec<DrawingId>> {
     let mut background = drawing_sheet(10, 1, 0, "Background");
     background.body.splice(..4, 50_u32.to_le_bytes());
@@ -12,7 +39,8 @@ fn shown_background_owners(two_sheets: bool) -> BTreeMap<u32, Vec<DrawingId>> {
     };
     let (bytes, map) = cluster_and_map(&[background, wrapper]);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(
         &[
             "JSheets Object",
@@ -35,30 +63,7 @@ fn shown_background_owners(two_sheets: bool) -> BTreeMap<u32, Vec<DrawingId>> {
 fn background_wrapper_transfers_annotation_ownership() {
     let owners = shown_background_owners(false);
     assert_eq!(owners.get(&50), Some(&vec![id(1)]));
-    let mut text = crate::test_support::drawing_text(50, false, "Note");
-    text.form = 3;
-    let (bytes, map) = cluster_and_map(&[text]);
-    let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
-    let types = TypeTable::parse(&type_table(
-        &[
-            "JSheets Object",
-            "JSheet Object",
-            "CLSID_JSheetGroup",
-            "CLSID_JTextBox",
-        ],
-        &[],
-    ))
-    .unwrap();
-    let mut ir = CadIr::empty();
-    let mut losses = Vec::new();
-    annotations(
-        &cluster,
-        &types,
-        [&BTreeMap::new(), &owners],
-        &mut ir,
-        &mut losses,
-    );
+    let (ir, losses) = note_annotations(3, &BACKGROUND_TYPES, [&BTreeMap::new(), &owners]);
     assert_eq!(ir.model.pmi.len(), 1);
     assert!(matches!(&presentation(&ir.model.pmi[0]).placement,
         Some(Placement::Drawing { on, .. }) if *on == id(1)));
@@ -69,30 +74,7 @@ fn background_wrapper_transfers_annotation_ownership() {
 fn a_shared_background_states_its_text_on_each_sheet() {
     let owners = shown_background_owners(true);
     assert_eq!(owners.get(&50).unwrap().len(), 2);
-    let mut text = crate::test_support::drawing_text(50, false, "Note");
-    text.form = 3;
-    let (bytes, map) = cluster_and_map(&[text]);
-    let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
-    let types = TypeTable::parse(&type_table(
-        &[
-            "JSheets Object",
-            "JSheet Object",
-            "CLSID_JSheetGroup",
-            "CLSID_JTextBox",
-        ],
-        &[],
-    ))
-    .unwrap();
-    let mut ir = CadIr::empty();
-    let mut losses = Vec::new();
-    annotations(
-        &cluster,
-        &types,
-        [&BTreeMap::new(), &owners],
-        &mut ir,
-        &mut losses,
-    );
+    let (ir, losses) = note_annotations(3, &BACKGROUND_TYPES, [&BTreeMap::new(), &owners]);
     let sheets: Vec<_> = ir
         .model
         .pmi
@@ -109,46 +91,18 @@ fn a_shared_background_states_its_text_on_each_sheet() {
 
 #[test]
 fn two_working_sheets_that_list_one_text_box_keep_it_counted() {
-    let mut text = crate::test_support::drawing_text(50, false, "Note");
-    text.form = 0;
-    let (bytes, map) = cluster_and_map(&[text]);
-    let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
-    let types = TypeTable::parse(&type_table(&["CLSID_JTextBox"], &[])).unwrap();
     let direct = BTreeMap::from([(50, vec![id(1), id(2)])]);
     let background = BTreeMap::from([(50, vec![id(1)])]);
-    let mut ir = CadIr::empty();
-    let mut losses = Vec::new();
-    annotations(
-        &cluster,
-        &types,
-        [&direct, &background],
-        &mut ir,
-        &mut losses,
-    );
+    let (ir, losses) = note_annotations(0, &["CLSID_JTextBox"], [&direct, &background]);
     assert!(ir.model.pmi.is_empty());
     assert_eq!(charged(&losses, Loss::DrawingNoteUnread), 1);
 }
 
 #[test]
 fn direct_ownership_keeps_background_copies_without_duplicates() {
-    let mut text = crate::test_support::drawing_text(50, false, "Note");
-    text.form = 0;
-    let (bytes, map) = cluster_and_map(&[text]);
-    let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
-    let types = TypeTable::parse(&type_table(&["CLSID_JTextBox"], &[])).unwrap();
     let direct = BTreeMap::from([(50, vec![id(1)])]);
     let background = BTreeMap::from([(50, vec![id(1), id(2)])]);
-    let mut ir = CadIr::empty();
-    let mut losses = Vec::new();
-    annotations(
-        &cluster,
-        &types,
-        [&direct, &background],
-        &mut ir,
-        &mut losses,
-    );
+    let (ir, losses) = note_annotations(0, &["CLSID_JTextBox"], [&direct, &background]);
     let sheets: Vec<_> = ir
         .model
         .pmi

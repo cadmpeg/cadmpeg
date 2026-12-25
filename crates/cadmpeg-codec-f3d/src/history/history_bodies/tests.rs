@@ -1,191 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-
 use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_asm::test_support::carrier::{
+    put_fields, put_header, put_name, put_plain, put_sphere_solid, put_state, put_surface, INT, REF,
+};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use std::collections::BTreeMap;
-
-fn put_ref(out: &mut Vec<u8>, width: RefWidth, tag: u8, value: i64) {
-    out.push(tag);
-    match width {
-        RefWidth::Four => out.extend_from_slice(
-            &i32::try_from(value)
-                .expect("fixture value fits i32")
-                .to_le_bytes(),
-        ),
-        RefWidth::Eight => out.extend_from_slice(&value.to_le_bytes()),
-    }
-}
-
-fn put_name(out: &mut Vec<u8>, name: &str) {
-    let parts: Vec<&str> = name.split('-').collect();
-    for (index, part) in parts.iter().enumerate() {
-        out.push(if index + 1 == parts.len() { 0x0d } else { 0x0e });
-        out.push(u8::try_from(part.len()).expect("fixture name fits a byte"));
-        out.extend_from_slice(part.as_bytes());
-    }
-}
-
-/// A record whose payload is references and integers: `(tag, value)` pairs.
-fn put_plain(out: &mut Vec<u8>, width: RefWidth, name: &str, fields: &[(u8, i64)]) {
-    put_fields(out, width, name, fields);
-    out.push(0x11);
-}
-
-/// The name and fields of a record, before its terminator.
-fn put_fields(out: &mut Vec<u8>, width: RefWidth, name: &str, fields: &[(u8, i64)]) {
-    put_name(out, name);
-    for &(tag, value) in fields {
-        put_ref(out, width, tag, value);
-    }
-}
-
-const REF: u8 = 0x0c;
-const INT: u8 = 0x04;
-
-fn put_header(out: &mut Vec<u8>, width: RefWidth) {
-    let (magic, len): (&[u8], usize) = match width {
-        RefWidth::Four => (b"ASM BinaryFile4", 31),
-        RefWidth::Eight => (b"ASM BinaryFile8", 47),
-    };
-    out.extend_from_slice(magic);
-    out.extend_from_slice(&23_200_u32.to_le_bytes());
-    out.resize(len, 0);
-    for _ in 0..3 {
-        out.extend_from_slice(&[0x07, 0]);
-    }
-    for _ in 0..3 {
-        out.push(0x06);
-        out.extend_from_slice(&1.0f64.to_le_bytes());
-    }
-}
-
-/// The records of a sphere solid below a body, from slot `body + 1` on:
-/// lump, shell, face, sphere surface. `body` is the slot of the body record.
-fn put_sphere_solid(
-    out: &mut Vec<u8>,
-    width: RefWidth,
-    body: i64,
-    key: i64,
-    refer: i64,
-    center: [f64; 3],
-) {
-    let (lump, shell, face, surface) = (body + 1, body + 2, body + 3, body + 4);
-    put_plain(
-        out,
-        width,
-        "body",
-        &[
-            (REF, -1),
-            (INT, key),
-            (REF, refer),
-            (REF, lump),
-            (REF, -1),
-            (REF, -1),
-        ],
-    );
-    put_plain(
-        out,
-        width,
-        "lump",
-        &[
-            (REF, -1),
-            (INT, -1),
-            (REF, -1),
-            (REF, -1),
-            (REF, shell),
-            (REF, body),
-        ],
-    );
-    put_plain(
-        out,
-        width,
-        "shell",
-        &[
-            (REF, -1),
-            (INT, -1),
-            (REF, -1),
-            (REF, -1),
-            (REF, -1),
-            (REF, face),
-            (REF, -1),
-            (REF, lump),
-        ],
-    );
-    put_fields(
-        out,
-        width,
-        "face",
-        &[
-            (REF, -1),
-            (INT, -1),
-            (REF, -1),
-            (REF, -1),
-            (REF, -1),
-            (REF, shell),
-            (REF, -1),
-            (REF, surface),
-        ],
-    );
-    out.extend_from_slice(&[0x0b, 0x0b, 0x11]);
-    put_surface(out, width, center);
-}
-
-fn put_surface(out: &mut Vec<u8>, width: RefWidth, center: [f64; 3]) {
-    put_name(out, "sphere-surface");
-    put_ref(out, width, REF, -1);
-    put_ref(out, width, INT, -1);
-    put_ref(out, width, REF, -1);
-    out.push(0x13);
-    for value in center {
-        out.extend_from_slice(&value.to_le_bytes());
-    }
-    out.push(0x06);
-    out.extend_from_slice(&2.5f64.to_le_bytes());
-    for triple in [[1.0f64, 0.0, 0.0], [0.0, 0.0, 1.0]] {
-        out.push(0x14);
-        for value in triple {
-            out.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    out.extend_from_slice(&[0x0b; 5]);
-    out.push(0x11);
-}
-
-/// A `delta_state` record with one board of `(old, new)` changes.
-fn put_state(
-    out: &mut Vec<u8>,
-    width: RefWidth,
-    ids: (i64, i64, i64, i64),
-    changes: &[(i64, i64)],
-) {
-    let (id, previous, next, node) = ids;
-    put_name(out, "delta_state");
-    for value in [id, 1, 0] {
-        put_ref(out, width, INT, value);
-    }
-    for value in [previous, next, node, -1, -1] {
-        put_ref(out, width, REF, value);
-    }
-    out.push(0x0b);
-    put_ref(out, width, INT, 1);
-    put_ref(out, width, REF, node);
-    put_ref(out, width, INT, 1);
-    for &(old, new) in changes {
-        put_ref(out, width, INT, 1);
-        put_ref(out, width, REF, old);
-        put_ref(out, width, REF, new);
-    }
-    put_ref(out, width, INT, 0);
-    put_ref(out, width, INT, 0);
-    out.push(0x11);
-}
 
 fn carrier_bytes(width: RefWidth) -> Vec<u8> {
     let mut out = Vec::new();
     put_header(&mut out, width);
     put_plain(&mut out, width, "asmheader", &[]);
-    put_sphere_solid(&mut out, width, 1, 7, -1, [10.0, 0.0, 0.0]);
+    put_sphere_solid(&mut out, width, 1, [-1, 7, -1], [10.0, 0.0, 0.0]);
     put_state(&mut out, width, (13, -1, 1, 0), &[(6, 1), (7, 5)]);
     put_plain(
         &mut out,
@@ -221,11 +47,31 @@ fn run(
     Vec<(FeatureId, BodyKind)>,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
+    let wants = (0..count)
+        .map(|scope| want(scope, 0, state, 1))
+        .collect::<Vec<_>>();
+    let (kinds, losses) = run_wants(bytes, width, &wants, &WorkBudget::new(work));
+    let kinds = kinds
+        .into_iter()
+        .map(|(position, kind)| (wants[position].feature.clone(), kind))
+        .collect();
+    (kinds, losses)
+}
+
+fn want(scope: usize, source: usize, state: i64, slot: i64) -> Want {
+    Want {
+        scope,
+        feature: FeatureId::mint("f3d:model:feature#base").unwrap(),
+        source,
+        state,
+        slot,
+    }
+}
+
+fn decode_history(ctx: &DecodeContext<'_>, bytes: &[u8], width: RefWidth) -> AsmHistory {
     let mut allowance = u64::MAX;
     let mut history = super::super::decode(
-        &ctx,
+        ctx,
         bytes,
         "test",
         width,
@@ -235,23 +81,30 @@ fn run(
     .unwrap()
     .unwrap();
     history.retain_state_headers();
-    let feature = FeatureId::mint("f3d:model:feature#base").unwrap();
-    let wants = (0..count)
-        .map(|_| Want {
-            feature: &feature,
-            state,
-            slot: 1,
-        })
-        .collect::<Vec<_>>();
-    let mut kinds = Vec::new();
+    history
+}
+
+/// [`read_kinds`] for `wants` of two sources that both hold the history of
+/// `bytes`.
+fn run_wants(
+    bytes: &[u8],
+    width: RefWidth,
+    wants: &[Want],
+    work: &WorkBudget,
+) -> (
+    Vec<(usize, BodyKind)>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
+    let history = decode_history(&ctx, bytes, width);
     let mut losses = Vec::new();
-    read_kinds(
+    let kinds = read_kinds(
         &ctx,
-        bytes,
-        &history,
-        &wants,
-        &mut kinds,
-        &WorkBudget::new(work),
+        &[&history, &history],
+        |_| Ok(cadmpeg_asm::asm_header::parse(bytes).map(|header| (header.metadata, bytes.len()))),
+        wants,
+        work,
         &mut losses,
     )
     .unwrap();
@@ -278,12 +131,130 @@ fn a_body_reads_at_an_earlier_state_and_at_the_last_one() {
 }
 
 #[test]
+fn wants_of_interleaved_histories_and_states_read_in_feature_order() {
+    let bytes = carrier_bytes(RefWidth::Four);
+    // Slot 99 holds no body, state 99 does not exist, and the walk reaches
+    // state 13 before state 12.
+    let wants = [
+        (0, 12, 1),
+        (1, 12, 99),
+        (0, 13, 99),
+        (1, 99, 1),
+        (1, 13, 1),
+        (0, 12, 99),
+        (0, 13, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(scope, (source, state, slot))| Want {
+        feature: FeatureId::mint(format!("f3d:model:feature#{scope}")).unwrap(),
+        ..want(scope, source, state, slot)
+    })
+    .collect::<Vec<_>>();
+    let (kinds, losses) = run_wants(
+        &bytes,
+        RefWidth::Four,
+        &wants,
+        &WorkBudget::new(MAX_HISTORY_BODY_WORK),
+    );
+    assert_eq!(kinds, [0, 4, 6].map(|position| (position, BodyKind::Solid)));
+    let expected = [(1, 12), (2, 13), (5, 12)].map(|(scope, state)| {
+        F3dLossCode::FeatureHistoryBodyUndecoded.note(format!(
+            "f3d:model:feature#{scope} body slot 99 state {state} has an incomplete or invalid geometry closure"
+        ))
+    });
+    assert_eq!(losses, expected);
+}
+
+#[test]
+fn the_body_cap_skips_the_last_feature_of_interleaved_histories() {
+    let bytes = carrier_bytes(RefWidth::Four);
+    let wants = (0..=MAX_HISTORY_BODIES)
+        .map(|scope| Want {
+            feature: FeatureId::mint(format!("f3d:model:feature#{scope}")).unwrap(),
+            ..want(scope, scope % 2, 12, 1)
+        })
+        .collect::<Vec<_>>();
+    let (kinds, losses) = run_wants(
+        &bytes,
+        RefWidth::Four,
+        &wants,
+        &WorkBudget::new(MAX_HISTORY_BODY_WORK),
+    );
+    let read = kinds
+        .iter()
+        .map(|(position, _)| *position)
+        .collect::<Vec<_>>();
+    assert_eq!(read, (0..MAX_HISTORY_BODIES).collect::<Vec<_>>());
+    assert_eq!(
+        losses,
+        [F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+            "f3d:model:feature#{MAX_HISTORY_BODIES} body slot 1 state 12 exceeds the history body cap"
+        ))]
+    );
+}
+
+#[test]
+fn the_work_cap_pays_for_features_in_order_and_for_an_archive_once() {
+    let bytes = carrier_bytes(RefWidth::Four);
+    let read = |states: &[i64], limit: usize| {
+        let wants = states
+            .iter()
+            .enumerate()
+            .map(|(scope, &state)| want(scope, 0, state, 1))
+            .collect::<Vec<_>>();
+        let work = WorkBudget::new(limit);
+        let (kinds, losses) = run_wants(&bytes, RefWidth::Four, &wants, &work);
+        (kinds, losses, limit - work.remaining())
+    };
+    let cost = |states: &[i64]| read(states, MAX_HISTORY_BODY_WORK).2;
+    let again = cost(&[12, 12]) - cost(&[12]);
+    assert!(0 < again && again < cost(&[12]));
+    assert_eq!(cost(&[12, 12, 12]), cost(&[12, 12]) + again);
+    assert_eq!(cost(&[12, 13]), cost(&[13]) + again);
+    assert_eq!(cost(&[13, 12]), cost(&[12, 13]));
+    for states in [[12, 13], [13, 12]] {
+        let (kinds, losses, _) = read(&states, cost(&states) - 1);
+        assert_eq!(kinds, [(0, BodyKind::Solid)], "states {states:?}");
+        assert_eq!(
+            losses,
+            [F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+                "f3d:model:feature#base body slot 1 state {} exceeds the history body cap",
+                states[1]
+            ))]
+        );
+    }
+}
+
+#[test]
+fn one_walk_holds_the_states_of_later_wants_until_their_last_read() {
+    let bytes = carrier_bytes(RefWidth::Four);
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+    let history = decode_history(&ctx, &bytes, RefWidth::Four);
+    let cached = history.cached_record_archive().unwrap();
+    let wants = [12, 13, 12].map(|state| want(0, 0, state, 1));
+    let mut tables = StateTables::new(&wants);
+    for (position, held) in [vec![12, 13], vec![12], vec![]].into_iter().enumerate() {
+        assert!(tables
+            .at(position, &wants[position], &history, cached)
+            .is_some());
+        tables.release(position, &wants[position]);
+        let mut states = tables.held.keys().map(|key| key.1).collect::<Vec<_>>();
+        states.sort_unstable();
+        assert_eq!(states, held, "after want {position}");
+    }
+    assert_eq!(tables.rows, 0);
+}
+
+#[test]
 fn an_incomplete_body_closure_reports_the_undecoded_body() {
     for width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = Vec::new();
         put_header(&mut bytes, width);
         put_plain(&mut bytes, width, "asmheader", &[]);
-        put_sphere_solid(&mut bytes, width, 1, 7, -1, [10.0, 0.0, 0.0]);
+        put_sphere_solid(&mut bytes, width, 1, [-1, 7, -1], [10.0, 0.0, 0.0]);
         put_plain(&mut bytes, width, "lump", &[]);
         put_state(&mut bytes, width, (13, -1, 1, 0), &[(7, 1), (-1, 6)]);
         put_plain(
@@ -323,7 +294,7 @@ fn invalid_body_topology_reports_the_undecoded_body() {
         let mut bytes = Vec::new();
         put_header(&mut bytes, width);
         put_plain(&mut bytes, width, "asmheader", &[]);
-        put_sphere_solid(&mut bytes, width, 1, 7, -1, [10.0, 0.0, 0.0]);
+        put_sphere_solid(&mut bytes, width, 1, [-1, 7, -1], [10.0, 0.0, 0.0]);
         put_plain(
             &mut bytes,
             width,
@@ -504,39 +475,6 @@ fn history_body_caps_report_the_skipped_body() {
 }
 
 #[test]
-fn the_output_blob_disambiguates_equal_state_identifiers() {
-    let histories = ["a", "b"].map(|source| {
-        AsmHistory::new(
-            format!("f3d:Breps.BlobParts/BREP.{source}:asm-history#0"),
-            0,
-            None,
-            false,
-            Vec::new(),
-        )
-    });
-    assert_eq!(
-        output_history(["f3d:brep/a/entity#1"].into_iter(), &histories, None),
-        Some(histories[0].id.as_str())
-    );
-    assert_eq!(
-        output_history(
-            ["f3d:brep:entity#1"].into_iter(),
-            &histories,
-            Some("Breps.BlobParts/BREP.b")
-        ),
-        Some(histories[1].id.as_str())
-    );
-    assert_eq!(
-        output_history(
-            ["f3d:brep/a/entity#1", "f3d:brep/b/entity#2"].into_iter(),
-            &histories,
-            None
-        ),
-        None
-    );
-}
-
-#[test]
 fn subtype_references_follow_archive_byte_order_across_revisions() {
     use cadmpeg_asm::sab::{Record, Token};
     fn definition(index: usize, offset: usize, z: f64) -> Record {
@@ -608,7 +546,6 @@ fn cube() -> Topology {
 
 fn admitted(topology: Topology) -> bool {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert!(!escapes(&ctx, &topology).expect("references"));
     cadmpeg_ir::admit_closed_topology(&ctx, topology).expect("admission")
 }
 
@@ -658,6 +595,33 @@ fn admission_rejects_a_shell_of_unconnected_faces() {
 }
 
 #[test]
+fn a_body_with_a_composite_edge_curve_is_extracted_with_the_pieces() {
+    use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition};
+
+    let mut geometry = cadmpeg_ir::examples::unit_cube().expect("cube").geometry;
+    let mut piece = geometry.curves[0].clone();
+    piece.id = cadmpeg_ir::ids::CurveId::mint("test:brep:curve#piece").expect("curve id");
+    geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        segments: vec![CompositeCurveSegment {
+            curve: piece.id.clone(),
+            same_sense: true,
+            transition: CompositeCurveTransition::Continuous,
+        }]
+        .try_into()
+        .expect("one piece"),
+        self_intersect: None,
+    });
+    geometry.curves.push(piece);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let Extract::Nest(topology) =
+        extract(&ctx, &geometry, geometry.bodies[0].id.as_str()).expect("extract cube")
+    else {
+        panic!("the body and the piece are closed");
+    };
+    assert_eq!(topology.curves, geometry.curves);
+}
+
+#[test]
 fn a_read_kind_serializes_no_native_record() {
     use cadmpeg_core::decode::{test_support::charged_at, ResourceDimension};
 
@@ -687,7 +651,7 @@ fn a_body_with_a_wrapped_surface_record_reads_its_kind() {
         let mut bytes = Vec::new();
         put_header(&mut bytes, width);
         put_plain(&mut bytes, width, "asmheader", &[]);
-        put_sphere_solid(&mut bytes, width, 1, 7, -1, [10.0, 0.0, 0.0]);
+        put_sphere_solid(&mut bytes, width, 1, [-1, 7, -1], [10.0, 0.0, 0.0]);
         put_state(&mut bytes, width, (13, -1, 1, 0), &[(7, 1), (6, 5)]);
         put_name(&mut bytes, "End-of-ASM-History-Section");
         put_surface(&mut bytes, width, [0.0, 0.0, 0.0]);

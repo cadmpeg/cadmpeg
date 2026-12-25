@@ -3,10 +3,12 @@
 
 use super::curve_conversion::angularly_equal;
 use super::geometry::{
-    curve_geometry_coplanar, linear_nurbs_parameters, planar_polyline_has_self_intersection,
-    plane_coordinates, resolve_transform, PlanarPairBudget, ProjectionOutcome, TransformFailure,
-    TransformResolutionError,
+    curve_geometry_coplanar, entry_transform, linear_nurbs_points,
+    planar_polyline_has_self_intersection, plane_coordinates, resolve_transform, PlanarPairBudget,
+    ProjectionOutcome, TransformFailure, TransformResolutionError,
 };
+use super::{existing_pointer, point_position};
+use crate::attribute_table;
 use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::parameter::{
@@ -14,16 +16,19 @@ use crate::parameter::{
     TrailingPointerAnalysis,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
-use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::{nurbs::NurbsCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::ids::{CurveId, FaceId, VertexId};
+use cadmpeg_ir::geometry::{
+    nurbs::NurbsCurve, parallel, SolvedCurveGeometry, SolvedSurfaceGeometry,
+};
+use cadmpeg_ir::ids::{CurveId, FaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Region, Sense, Shell};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,149 +66,6 @@ struct SolidAssembly {
     items: Vec<(u32, u32)>,
 }
 
-#[derive(Clone)]
-struct SubfigureDefinition {
-    depth: usize,
-    members: Vec<u32>,
-}
-
-#[derive(Clone)]
-struct NetworkDefinition {
-    depth: usize,
-    members: Vec<u32>,
-    connect_points: Vec<Option<u32>>,
-}
-
-#[derive(Clone)]
-struct NetworkInstance {
-    definition: u32,
-    connect_points: Vec<Option<u32>>,
-}
-
-fn network_connect_points(
-    record: &ParameterRecord,
-    count_index: usize,
-    first_pointer_index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    global_table: GlobalTable,
-) -> Option<Vec<Option<u32>>> {
-    let count = record.count(count_index)?;
-    let mut points = Vec::new();
-    for index in 0..count {
-        let value = if matches!(global_table, GlobalTable::V4_0) {
-            record.integer(first_pointer_index + index)
-        } else {
-            record.integer_or(first_pointer_index + index, 0)
-        };
-        let value = value?;
-        let point = if value == 0 {
-            if matches!(global_table, GlobalTable::V4_0) {
-                return None;
-            }
-            None
-        } else {
-            let sequence = u32::try_from(value).ok().filter(|sequence| {
-                sequence % 2 == 1
-                    && entries
-                        .get(sequence)
-                        .is_some_and(|entry| entry.entity_type == 132)
-            })?;
-            Some(sequence)
-        };
-
-        points.push(point);
-    }
-    Some(points)
-}
-
-fn network_connectivity_valid(
-    definition: &[Option<u32>],
-    instance: &[Option<u32>],
-    global_table: GlobalTable,
-) -> bool {
-    let slots_match = definition
-        .iter()
-        .zip(instance)
-        .all(|(definition, instance)| definition.is_some() || instance.is_none());
-    definition.len() == instance.len()
-        && slots_match
-        && (!matches!(global_table, GlobalTable::V4_0)
-            || (definition.iter().all(Option::is_some) && instance.iter().all(Option::is_some)))
-}
-
-/// How a Type 308 or Type 320 definition holds one member.
-#[derive(Clone, Copy)]
-enum Member {
-    /// The member is not an instance, or it is a decodable instance of a
-    /// shallower definition.
-    Held,
-    /// The member instance places a definition whose depth is not below the
-    /// containing definition's depth.
-    TooDeep(u32),
-    /// The member has no decodable instance in the projection.
-    Needed(u32),
-}
-
-/// Decodes the Type 308 or Type 320 definition `entry` whose members are
-/// held as `members`, or charges its loss. Invalid own fields and a member
-/// of a definition that is not shallower break the definition's rules. A
-/// member that the projection does not hold makes the definition a
-/// dependent of that member.
-fn settle_definition(
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    decoded: &mut BTreeSet<u32>,
-    entry: &DirectoryEntry,
-    fields_valid: bool,
-    members: &[Member],
-    kind: &str,
-) {
-    let too_deep = members.iter().find_map(|member| match member {
-        Member::TooDeep(sequence) => Some(*sequence),
-        Member::Held | Member::Needed(_) => None,
-    });
-    if !fields_valid {
-        super::push_entity_loss(
-            losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("{kind} definition fields or nesting depth is invalid"),
-        );
-        return;
-    }
-    if let Some(sequence) = too_deep {
-        super::push_entity_loss(
-            losses,
-            entry,
-            Cause::Unreadable,
-            format_args!(
-                "{kind} definition member D{sequence} places a definition whose depth is not \
-                 below this definition's depth"
-            ),
-        );
-        return;
-    }
-    let needed = members
-        .iter()
-        .filter_map(|member| match member {
-            Member::Needed(sequence) => Some(*sequence),
-            Member::Held | Member::TooDeep(_) => None,
-        })
-        .collect::<Vec<_>>();
-    if needed.is_empty() {
-        decoded.insert(entry.sequence);
-        return;
-    }
-    for sequence in needed {
-        super::push_entity_loss_needing(
-            losses,
-            entry,
-            Some(sequence),
-            Cause::Undecoded,
-            format_args!("{kind} definition member D{sequence} is not decoded"),
-        );
-    }
-}
-
 fn subfigure_definition_directory_fields_valid(
     entry: &DirectoryEntry,
     global_table: GlobalTable,
@@ -239,13 +101,12 @@ fn subfigure_definition_transform_valid(
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    match resolve_transform(
-        entry.transform,
+    match entry_transform(
+        entry,
         entries,
         records,
         global.length_factor_mm(),
         global.real_precision(),
-        &mut BTreeSet::new(),
         ctx,
     ) {
         Ok(_) => Ok(true),
@@ -261,44 +122,6 @@ struct FlowAssociativity {
     form: i64,
     associated: Vec<u32>,
     continuations: Vec<Option<u32>>,
-}
-
-fn single_target_cycle(
-    sequence: u32,
-    targets: &BTreeMap<u32, u32>,
-    visited: &mut BTreeSet<u32>,
-) -> bool {
-    if visited.contains(&sequence) {
-        return false;
-    }
-
-    let mut path = Vec::new();
-    let mut visiting = BTreeSet::new();
-    let mut current = sequence;
-    loop {
-        if visited.contains(&current) {
-            for node in path {
-                visited.insert(node);
-            }
-            return false;
-        }
-        if !visiting.insert(current) {
-            return true;
-        }
-
-        path.push(current);
-        let Some(target) = targets
-            .get(&current)
-            .copied()
-            .filter(|target| targets.contains_key(target))
-        else {
-            for node in path {
-                visited.insert(node);
-            }
-            return false;
-        };
-        current = target;
-    }
 }
 
 pub(crate) fn array_base_type(entity_type: i64, form: i64) -> bool {
@@ -1197,17 +1020,6 @@ fn property_fields_valid(
     }
 }
 
-fn existing_pointer(
-    record: &ParameterRecord,
-    index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-) -> Option<u32> {
-    record
-        .integer(index)
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence))
-}
-
 fn type402_structure_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
     matches!(global_table, GlobalTable::V4_0) || entry.structure == 0
 }
@@ -1428,40 +1240,26 @@ fn predefined_associativity_valid(
     }
 }
 
-fn vertex_position(index: &ModelIndex<'_>, vertex: &VertexId) -> Option<Point3> {
-    let vertex = index.vertices(vertex.as_str(), cadmpeg_ir::index::StandardIndex)?;
-    index
-        .points(vertex.point.as_str(), cadmpeg_ir::index::StandardIndex)
-        .map(|point| point.position().get())
-}
-
-fn plane_carrier(index: &ModelIndex<'_>, sequence: u32) -> Option<(Point3, Vector3)> {
+fn plane_carrier(index: &ModelIndex<'_>, sequence: u32) -> Option<(Point3, UnitVector3)> {
     let mut key_storage = [0_u8; 64];
     let key = crate::ids::directory_lookup_key("iges:model:surface#D", sequence, &mut key_storage)?;
     let surface = index.surfaces(key, cadmpeg_ir::index::StandardIndex)?;
     match surface.geometry.solved() {
         Some(SolvedSurfaceGeometry::Plane(plane_surface)) => {
             let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            Some((origin, *normal))
+            Some((origin, *plane_surface.frame().axis()))
         }
         _ => None,
     }
 }
 
 fn planes_are_coplanar(
-    parent: (Point3, Vector3),
-    child: (Point3, Vector3),
+    parent: (Point3, UnitVector3),
+    child: (Point3, UnitVector3),
     resolution: f64,
 ) -> bool {
-    let (parent_origin, parent_normal) = parent;
-    let (child_origin, child_normal) = child;
-    parent_normal.cross(child_normal).norm() <= LEGACY_PLANE_NORMAL_EPSILON
-        && child_origin
-            .vector_from(parent_origin)
-            .dot(parent_normal)
-            .abs()
-            <= resolution
+    parallel::planes(parent, child, LEGACY_PLANE_NORMAL_EPSILON)
+        .is_some_and(|(_, distance)| distance.abs() <= resolution)
 }
 
 fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
@@ -1469,47 +1267,14 @@ fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
     distance == 0.0 || (resolution > 0.0 && distance < resolution)
 }
 
-fn linear_nurbs_boundary_points(
-    nurbs: &NurbsCurve,
-    parameter_range: [f64; 2],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<Point3>>, CodecError> {
-    if (0..nurbs.pole_count()).any(|index| {
-        nurbs
-            .pole_rows()
-            .weight_at(index)
-            .is_some_and(|weight| weight <= 0.0)
-    }) {
-        return Ok(None);
-    }
-    let Some(parameters) = linear_nurbs_parameters(
-        nurbs.degree(),
-        nurbs.knots(),
-        nurbs.pole_count(),
-        nurbs.periodic(),
-        parameter_range,
-    ) else {
-        return Ok(None);
-    };
-    let mut points = Vec::new();
-    for parameter in parameters {
-        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, parameter),
-        )?)?
-        else {
-            return Ok(None);
-        };
-        points.push(point.get());
-    }
-    Ok(Some(points))
-}
-
 fn linear_nurbs_is_simple_closed(
     nurbs: &NurbsCurve,
     parameter_range: [f64; 2],
     context: PlaneBoundarySimplicity<'_, '_, '_>,
 ) -> Result<bool, PlaneBoundaryError> {
-    let Some(points) = linear_nurbs_boundary_points(nurbs, parameter_range, context.ctx)? else {
+    let Some(points) =
+        linear_nurbs_points(nurbs, parameter_range, |weight| weight <= 0.0, context.ctx)?
+    else {
         return Ok(false);
     };
     let Some(points) = points
@@ -1749,12 +1514,13 @@ impl From<CodecError> for PlaneBoundaryError {
 
 fn plane_boundary_edge(
     index: &ModelIndex<'_>,
-    plane: (Point3, Vector3),
+    (origin, normal): (Point3, UnitVector3),
     boundary_sequence: u32,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     rules: PlaneBoundaryRules<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Edge, PlaneBoundaryError> {
+    let plane = (origin, *normal.as_raw());
     let resolution = rules.resolution;
     let mut key_storage = [0_u8; 64];
     let key =
@@ -1810,11 +1576,11 @@ fn plane_boundary_edge(
     }
     let start = source_edge
         .start()
-        .and_then(|vertex| vertex_position(index, vertex))
+        .and_then(|vertex| point_position(index, vertex).map(FinitePoint3::get))
         .ok_or(PlaneBoundaryError::MissingStart)?;
     let end = source_edge
         .end()
-        .and_then(|vertex| vertex_position(index, vertex))
+        .and_then(|vertex| point_position(index, vertex).map(FinitePoint3::get))
         .ok_or(PlaneBoundaryError::MissingEnd)?;
     if start.distance(end) > resolution {
         return Err(PlaneBoundaryError::NotClosed);
@@ -2028,7 +1794,7 @@ fn legacy_single_parent_face(
         crate::ids::Stem::word_directory(crate::ids::Word::LegacySingleParent, entry.sequence);
     let boundary_edge = |boundary_index: usize,
                          plane_sequence: u32,
-                         plane: (Point3, Vector3)|
+                         plane: (Point3, UnitVector3)|
      -> Result<(usize, Edge), LegacyPlaneError> {
         let boundary_sequence = records
             .get(&plane_sequence)
@@ -2181,16 +1947,14 @@ fn read_flow_required_pointers(
     cursor: &mut usize,
     count: usize,
 ) -> Option<Vec<u32>> {
-    let mut pointers = Vec::new();
-    for _ in 0..count {
-        let Some(FlowPointer::Sequence(sequence)) =
-            read_flow_pointer(record, entries, cursor, false)
-        else {
-            return None;
-        };
-        pointers.push(sequence);
-    }
-    Some(pointers)
+    (0..count)
+        .map(
+            |_| match read_flow_pointer(record, entries, cursor, false)? {
+                FlowPointer::Null => None,
+                FlowPointer::Sequence(sequence) => Some(sequence),
+            },
+        )
+        .collect()
 }
 
 fn read_flow_optional_pointers(
@@ -2199,30 +1963,14 @@ fn read_flow_optional_pointers(
     cursor: &mut usize,
     count: usize,
 ) -> Option<Vec<Option<u32>>> {
-    let mut pointers = Vec::new();
-    for _ in 0..count {
-        let pointer = read_flow_pointer(record, entries, cursor, true)?;
-        pointers.push(match pointer {
-            FlowPointer::Null => None,
-            FlowPointer::Sequence(sequence) => Some(sequence),
-        });
-    }
-    Some(pointers)
-}
-
-/// The `count` member pointers of a Type 308 or Type 320 definition, each a
-/// positive odd Directory sequence. A member that the projection does not
-/// hold makes the definition a dependent of that member.
-fn definition_members(record: &ParameterRecord, count: usize) -> Option<Vec<u32>> {
-    let mut members = Vec::new();
-    for index in 0..count {
-        let sequence = record
-            .integer(4 + index)
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|sequence| sequence % 2 == 1)?;
-        members.push(sequence);
-    }
-    Some(members)
+    (0..count)
+        .map(|_| {
+            Some(match read_flow_pointer(record, entries, cursor, true)? {
+                FlowPointer::Null => None,
+                FlowPointer::Sequence(sequence) => Some(sequence),
+            })
+        })
+        .collect()
 }
 
 fn flow_associativity(
@@ -2529,7 +2277,6 @@ pub(super) fn project(
         resolution: global.minimum_resolution_mm(),
         pairs: &planar_pairs,
     };
-    let mut placement_rejections = BTreeMap::new();
     let mut assemblies = BTreeMap::new();
     let mut attribute_shapes = BTreeMap::<u32, Vec<(i64, usize)>>::new();
     let mut legacy_face_candidates = Vec::<(&DirectoryEntry, u32, FaceId, ModelDraft)>::new();
@@ -2795,62 +2542,34 @@ pub(super) fn project(
         let list_type_valid = record.integer(2).is_some_and(|value| {
             attribute_list_type_meaning(value, global.global_table()).is_some()
         });
-        let attribute_count = record.count(3).filter(|count| *count > 0);
-        let mut cursor = 4;
-        let mut attributes_valid = attribute_count.is_some();
+        let attributes = attribute_table::attributes(record, entry.form, record.parameter_end())
+            .map_or_else(Vec::new, |(attributes, _)| attributes);
         let mut attribute_types = BTreeSet::new();
-        let mut shape = Vec::new();
-        for _ in 0..attribute_count.unwrap_or_default() {
-            let attribute_type_valid = match record.integer(cursor) {
-                Some(value) if (0..=9999).contains(&value) => attribute_types.insert(value),
-                _ => false,
-            };
-            let data_type = record
-                .integer(cursor + 1)
-                .filter(|value| matches!(value, 0..=6));
-            let value_count = match record.value(cursor + 2) {
-                None | Some(TokenValue::Omitted) => record.integer_or(cursor + 2, 1).map(|_| 1),
-                Some(TokenValue::Integer(value)) => {
-                    usize::try_from(*value).ok().and_then(|count| {
-                        (entry.form == 0
-                            || cursor
-                                .checked_add(3)
-                                .and_then(|start| record.parameter_end().checked_sub(start))
-                                .is_some_and(|available| count <= available))
-                        .then_some(count)
-                    })
-                }
-                Some(TokenValue::Real(_) | TokenValue::String(_) | TokenValue::Unreadable(_)) => {
-                    None
-                }
-            };
-            cursor += 3;
-            attributes_valid &=
-                attribute_type_valid && data_type.is_some() && value_count.is_some();
-            if let Some(descriptor) = data_type.zip(value_count) {
-                shape.push(descriptor);
-            }
-            if entry.form != 0 {
-                for _ in 0..value_count.unwrap_or_default() {
-                    attributes_valid &= data_type.is_some_and(|data_type| {
-                        attribute_value_valid(record, cursor, data_type, &entries)
-                    });
-                    cursor += 1;
-                    if entry.form == 2 {
-                        attributes_valid &= record.integer_or(cursor, 0).is_some_and(|value| {
-                            value == 0
-                                || u32::try_from(value).ok().is_some_and(|sequence| {
-                                    entries
-                                        .get(&sequence)
-                                        .is_some_and(|target| target.entity_type == 312)
-                                })
+        let shape = attributes
+            .iter()
+            .map(|attribute| {
+                record
+                    .integer(attribute.at)
+                    .filter(|value| (0..=9999).contains(value) && attribute_types.insert(*value))?;
+                let data_type = record
+                    .integer(attribute.at + 1)
+                    .filter(|value| matches!(value, 0..=6))?;
+                let values_valid = attribute.values(entry.form).all(|value| {
+                    let template_valid = entry.form != 2
+                        || record.integer_or(value + 1, 0).is_some_and(|template| {
+                            template == 0
+                                || u32::try_from(template)
+                                    .ok()
+                                    .and_then(|sequence| entries.get(&sequence))
+                                    .is_some_and(|target| target.entity_type == 312)
                         });
-                        cursor += 1;
-                    }
-                }
-            }
-        }
-        if name_valid && list_type_valid && attributes_valid {
+                    template_valid && attribute_value_valid(record, value, data_type, &entries)
+                });
+                values_valid.then_some((data_type, attribute.count?))
+            })
+            .collect::<Option<Vec<_>>>()
+            .filter(|shape| !shape.is_empty());
+        if let Some(shape) = shape.filter(|_| name_valid && list_type_valid) {
             decoded.insert(entry.sequence);
             if entry.form == 0 {
                 attribute_shapes.insert(entry.sequence, shape);
@@ -2878,35 +2597,24 @@ pub(super) fn project(
             .and_then(|value| u32::try_from(value).ok())
             .filter(|sequence| sequence % 2 == 1);
         let shape = definition.and_then(|sequence| attribute_shapes.get(&sequence));
-        let declared_row_count = if entry.form == 0 {
-            Some(1)
-        } else {
-            record.count(1).filter(|count| *count > 0)
-        };
-        let value_start = if entry.form == 0 { 1 } else { 2 };
-        let values_per_row = shape.and_then(|shape| {
+        let states_rows = entry.form == 0 || record.integer(1).is_some_and(|count| count > 0);
+        let values_valid = shape.filter(|_| states_rows).is_some_and(|shape| {
+            let types = shape
+                .iter()
+                .flat_map(|(data_type, count)| std::iter::repeat_n(*data_type, *count));
             shape
                 .iter()
                 .try_fold(0_usize, |total, (_, count)| total.checked_add(*count))
+                .and_then(|width| {
+                    let end = record.parameter_end();
+                    attribute_table::instance_values(record, entry.form, width, end).ok()
+                })
+                .is_some_and(|values| {
+                    values.zip(types.cycle()).all(|(value, data_type)| {
+                        attribute_value_valid(record, value, data_type, &entries)
+                    })
+                })
         });
-        let row_count = declared_row_count
-            .zip(values_per_row)
-            .and_then(|(rows, width)| {
-                record
-                    .parameter_end()
-                    .checked_sub(value_start)
-                    .and_then(|available| (width == 0 || rows <= available / width).then_some(rows))
-            });
-        let mut cursor = value_start;
-        let mut values_valid = shape.is_some() && row_count.is_some();
-        for _ in 0..row_count.unwrap_or_default() {
-            for (data_type, count) in shape.into_iter().flatten() {
-                for _ in 0..*count {
-                    values_valid &= attribute_value_valid(record, cursor, *data_type, &entries);
-                    cursor += 1;
-                }
-            }
-        }
         if values_valid {
             decoded.insert(entry.sequence);
         } else {
@@ -3388,7 +3096,10 @@ pub(super) fn project(
         );
     }
 
-    let mut visited_flows = BTreeSet::new();
+    let continued = flows
+        .iter()
+        .map(|(&sequence, flow)| (sequence, flow.continuations.iter().flatten().copied()));
+    let cyclic_flows: BTreeSet<u32> = keyed_cycles(continued).unordered().collect();
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 402 && matches!(entry.form, 18 | 20))
@@ -3410,14 +3121,7 @@ pub(super) fn project(
                     })
                 })
         });
-        let cyclic = super::directed_cycle(entry.sequence, &mut visited_flows, |sequence| {
-            flows
-                .get(&sequence)
-                .into_iter()
-                .flat_map(|flow| flow.continuations.iter().flatten().copied())
-                .filter(|target| flows.contains_key(target))
-        });
-        if flow_targets_valid && !cyclic {
+        if flow_targets_valid && !cyclic_flows.contains(&entry.sequence) {
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(
@@ -3475,7 +3179,8 @@ pub(super) fn project(
             array_targets.insert(entry.sequence, target);
         }
     }
-    let mut visited_arrays = BTreeSet::new();
+    let bases = array_targets.iter().map(|(&array, &base)| (array, [base]));
+    let cyclic_arrays: BTreeSet<u32> = keyed_cycles(bases).unordered().collect();
     for entry in directory
         .iter()
         .filter(|entry| matches!(entry.entity_type, 412 | 414) && entry.form == 0)
@@ -3494,7 +3199,7 @@ pub(super) fn project(
                     .get(target)
                     .is_some_and(|base| array_base_type(base.entity_type, base.form))
         });
-        let cyclic = single_target_cycle(entry.sequence, &array_targets, &mut visited_arrays);
+        let cyclic = cyclic_arrays.contains(&entry.sequence);
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
         let fields_valid = if entry.entity_type == 412 {
@@ -3655,7 +3360,10 @@ pub(super) fn project(
         }
     }
 
-    let mut visited_instances = BTreeSet::new();
+    let instanced = solid_instances
+        .iter()
+        .map(|(&instance, &solid)| (instance, [solid]));
+    let cyclic_instances: BTreeSet<u32> = keyed_cycles(instanced).unordered().collect();
     for (sequence, target) in &solid_instances {
         let entry = entries[sequence];
         let target_valid = entries.get(target).is_some_and(|target_entry| {
@@ -3670,8 +3378,7 @@ pub(super) fn project(
         });
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
-        let cyclic = single_target_cycle(*sequence, &solid_instances, &mut visited_instances);
-        if target_valid && transform_valid && !cyclic {
+        if target_valid && transform_valid && !cyclic_instances.contains(sequence) {
             decoded.insert(*sequence);
         } else {
             super::push_entity_finding(
@@ -3737,7 +3444,11 @@ pub(super) fn project(
         );
     }
 
-    let mut visited = BTreeSet::new();
+    let assembled = assemblies.iter().map(|(&sequence, assembly)| {
+        let items = assembly.items.iter();
+        (sequence, items.map(|(item, _)| *item))
+    });
+    let cyclic_assemblies: BTreeSet<u32> = keyed_cycles(assembled).unordered().collect();
     for (sequence, assembly) in &assemblies {
         let entry = entries[sequence];
         let has_brep = assembly.items.iter().any(|(item, _)| {
@@ -3782,19 +3493,12 @@ pub(super) fn project(
                 break;
             }
         }
-        let cyclic = super::directed_cycle(*sequence, &mut visited, |sequence| {
-            assemblies
-                .get(&sequence)
-                .into_iter()
-                .flat_map(|definition| definition.items.iter().map(|(item, _)| *item))
-                .filter(|item| assemblies.contains_key(item))
-        });
         let own_transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
         if entry.status.use_flag(global.global_table()) != Some(UseFlag::Definition)
             || (assembly.form == 1) != has_brep
             || !items_valid
-            || cyclic
+            || cyclic_assemblies.contains(sequence)
             || !own_transform_valid
         {
             super::push_entity_finding(
@@ -3809,458 +3513,21 @@ pub(super) fn project(
         decoded.insert(*sequence);
     }
 
-    let mut definitions = BTreeMap::new();
-    let mut definition_fields_valid = BTreeSet::new();
-    for entry in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 308 && entry.form == 0)
-    {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
-            continue;
-        };
-        let depth = record
-            .integer(1)
-            .and_then(|value| usize::try_from(value).ok());
-        let name_valid = record.string(2).is_some_and(|name| !name.is_empty());
-        let count = record.count(3);
-        let members = match count {
-            Some(count) => definition_members(record, count),
-            None => None,
-        };
-        let (Some(depth), Some(members)) = (depth, members) else {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("subfigure depth, member count, or member pointer is invalid"),
-            );
-            continue;
-        };
-        definitions.insert(entry.sequence, SubfigureDefinition { depth, members });
-        if name_valid
-            && subfigure_definition_directory_fields_valid(entry, global.global_table())
-            && subfigure_definition_label_display_valid(entry, &entries)
-            && subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?
-        {
-            definition_fields_valid.insert(entry.sequence);
-        }
-    }
-
-    let mut instances = BTreeMap::new();
-    let mut instance_fields_valid = BTreeSet::new();
-    // The placement failure of each parsed Type 408 or Type 420 instance.
-    let mut placement_failures = BTreeMap::<u32, PlacementFailure>::new();
-    // The parsed Type 420 instances whose own fields or connect-point list
-    // break their rules.
-    let mut network_instance_fields_damaged = BTreeSet::new();
-    for entry in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 408 && entry.form == 0)
-    {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            placement_rejections.insert(entry.sequence, PlacementRejection::MissingRecord);
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
-            continue;
-        };
-        let definition = record.integer(1).and_then(|value| {
-            let sequence = u32::try_from(value).ok()?;
-            (sequence % 2 == 1 && definitions.contains_key(&sequence)).then_some(sequence)
-        });
-        let placement = match placement_affine(
-            entry,
-            record,
-            &entries,
-            &records,
-            global.length_factor_mm(),
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(_) => None,
-            Err(error) => Some(error.non_resource()?),
-        };
-        if placement.is_some() {
-            placement_rejections.insert(entry.sequence, PlacementRejection::InvalidPlacement);
-        }
-        let placement_damaged = placement
-            .as_ref()
-            .is_some_and(|failure| failure.cause() == Cause::Unreadable);
-        let Some(definition) = definition else {
-            placement_rejections
-                .entry(entry.sequence)
-                .or_insert(PlacementRejection::InvalidDefinition);
-            super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                super::pointer(record, 1).filter(|target| {
-                    !placement_damaged
-                        && entries
-                            .get(target)
-                            .is_none_or(|target| target.entity_type == 308)
-                }),
-                Cause::Unreadable,
-                format_args!("subfigure-instance definition pointer is invalid"),
-            );
-            continue;
-        };
-        instances.insert(entry.sequence, definition);
-        match placement {
-            Some(failure) => {
-                placement_failures.insert(entry.sequence, failure);
-            }
-            None => {
-                instance_fields_valid.insert(entry.sequence);
-            }
-        }
-    }
-
-    let mut network_definitions = BTreeMap::new();
-    let mut network_definition_fields_valid = BTreeSet::new();
-    for entry in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 320 && entry.form == 0)
-    {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
-            continue;
-        };
-        let depth = record
-            .integer(1)
-            .and_then(|value| usize::try_from(value).ok());
-        let name_valid = record.string(2).is_some_and(|name| !name.is_empty());
-        let member_count = record.count(3);
-        let members = match member_count {
-            Some(count) => definition_members(record, count),
-            None => None,
-        };
-        let Some((depth, member_count, members)) = depth
-            .zip(member_count)
-            .zip(members)
-            .map(|((depth, member_count), members)| (depth, member_count, members))
-        else {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("network definition header or member list is invalid"),
-            );
-            continue;
-        };
-        let type_flag_valid = record
-            .integer(4 + member_count)
-            .is_some_and(|value| matches!(value, 0..=2));
-        let designator_valid = record.string_or_empty(5 + member_count).is_some();
-        let display_valid = record.integer_or(6 + member_count, 0).is_some_and(|value| {
-            value == 0
-                || u32::try_from(value).ok().is_some_and(|sequence| {
-                    entries
-                        .get(&sequence)
-                        .is_some_and(|target| target.entity_type == 312)
-                })
-        });
-        let Some(connect_points) = network_connect_points(
-            record,
-            7 + member_count,
-            8 + member_count,
-            &entries,
-            global.global_table(),
-        ) else {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("network definition connect-point count is invalid"),
-            );
-            continue;
-        };
-        network_definitions.insert(
-            entry.sequence,
-            NetworkDefinition {
-                depth,
-                members,
-                connect_points,
-            },
-        );
-        if name_valid
-            && type_flag_valid
-            && designator_valid
-            && display_valid
-            && subfigure_definition_directory_fields_valid(entry, global.global_table())
-            && subfigure_definition_label_display_valid(entry, &entries)
-            && subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?
-        {
-            network_definition_fields_valid.insert(entry.sequence);
-        }
-    }
-
-    let mut network_instances = BTreeMap::new();
-    let mut network_instance_fields_valid = BTreeSet::new();
-    for entry in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 420 && entry.form == 0)
-    {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            placement_rejections.insert(entry.sequence, PlacementRejection::MissingRecord);
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
-            continue;
-        };
-        let definition = record.integer(1).and_then(|value| {
-            let sequence = u32::try_from(value).ok()?;
-            network_definitions
-                .contains_key(&sequence)
-                .then_some(sequence)
-        });
-        let type_flag_valid = record
-            .integer_or(8, 0)
-            .is_some_and(|value| matches!(value, 0..=2));
-        let designator_valid = record.string_or_empty(9).is_some();
-        let display_valid = record.integer_or(10, 0).is_some_and(|value| {
-            value == 0
-                || u32::try_from(value).ok().is_some_and(|sequence| {
-                    entries
-                        .get(&sequence)
-                        .is_some_and(|target| target.entity_type == 312)
-                })
-        });
-        let connect_points =
-            network_connect_points(record, 11, 12, &entries, global.global_table());
-        let placement = match placement_affine(
-            entry,
-            record,
-            &entries,
-            &records,
-            global.length_factor_mm(),
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(_) => None,
-            Err(error) => Some(error.non_resource()?),
-        };
-        if placement.is_some() {
-            placement_rejections.insert(entry.sequence, PlacementRejection::InvalidPlacement);
-        }
-        let placement_damaged = placement
-            .as_ref()
-            .is_some_and(|failure| failure.cause() == Cause::Unreadable);
-        let connect_points_valid = connect_points.is_some();
-        let (Some(definition), Some(connect_points)) = (definition, connect_points) else {
-            placement_rejections
-                .entry(entry.sequence)
-                .or_insert_with(|| match definition {
-                    Some(definition) => PlacementRejection::InvalidMetadata { definition },
-                    None => PlacementRejection::InvalidDefinition,
-                });
-            super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                super::pointer(record, 1).filter(|target| {
-                    definition.is_none()
-                        && entries
-                            .get(target)
-                            .is_none_or(|target| target.entity_type == 320)
-                        && connect_points_valid
-                        && !placement_damaged
-                        && type_flag_valid
-                        && designator_valid
-                        && display_valid
-                }),
-                Cause::Unreadable,
-                format_args!("network instance definition or count is invalid"),
-            );
-            continue;
-        };
-        network_instances.insert(
-            entry.sequence,
-            NetworkInstance {
-                definition,
-                connect_points,
-            },
-        );
-        if !(type_flag_valid && designator_valid && display_valid) {
-            network_instance_fields_damaged.insert(entry.sequence);
-        } else if let Some(failure) = placement {
-            placement_failures.insert(entry.sequence, failure);
-        } else {
-            network_instance_fields_valid.insert(entry.sequence);
-        }
-    }
-
-    // How a definition of depth `depth` holds its member `member`.
-    let member = |member: u32, depth: usize| {
-        let Some(member_entry) = entries.get(&member) else {
-            return Member::Needed(member);
-        };
-        let (fields_valid, child_depth) = match member_entry.entity_type {
-            408 => {
-                let Some(definition) = instances.get(&member) else {
-                    return Member::Needed(member);
-                };
-                (
-                    instance_fields_valid.contains(&member)
-                        && definition_fields_valid.contains(definition),
-                    definitions.get(definition).map(|child| child.depth),
-                )
-            }
-            420 => {
-                let Some(instance) = network_instances.get(&member) else {
-                    return Member::Needed(member);
-                };
-                (
-                    network_instance_fields_valid.contains(&member)
-                        && network_definition_fields_valid.contains(&instance.definition),
-                    network_definitions
-                        .get(&instance.definition)
-                        .map(|child| child.depth),
-                )
-            }
-            _ => return Member::Held,
-        };
-        match child_depth {
-            Some(child_depth) if child_depth >= depth => Member::TooDeep(member),
-            Some(_) if fields_valid => Member::Held,
-            _ => Member::Needed(member),
-        }
-    };
-    for (sequence, definition) in &definitions {
-        let entry = entries[sequence];
-        let members = definition
-            .members
-            .iter()
-            .map(|sequence| member(*sequence, definition.depth))
-            .collect::<Vec<_>>();
-        settle_definition(
-            &mut losses,
-            &mut decoded,
-            entry,
-            definition_fields_valid.contains(sequence),
-            &members,
-            "subfigure",
-        );
-    }
-    for (sequence, definition_sequence) in &instances {
-        let entry = entries[sequence];
-        if instance_fields_valid.contains(sequence)
-            && definition_fields_valid.contains(definition_sequence)
-            && decoded.contains(definition_sequence)
-        {
-            decoded.insert(*sequence);
-            continue;
-        }
-        placement_rejections
-            .entry(*sequence)
-            .or_insert(PlacementRejection::InvalidDefinition);
-        match placement_failures.get(sequence) {
-            Some(failure) => super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                failure.needs(),
-                failure.cause(),
-                format_args!("subfigure-instance placement is invalid: {failure}"),
-            ),
-            None => super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                Some(*definition_sequence),
-                Cause::Undecoded,
-                format_args!("subfigure-instance definition D{definition_sequence} is not decoded"),
-            ),
-        }
-    }
-    for (sequence, definition) in &network_definitions {
-        let entry = entries[sequence];
-        let members = definition
-            .members
-            .iter()
-            .map(|sequence| member(*sequence, definition.depth))
-            .collect::<Vec<_>>();
-        settle_definition(
-            &mut losses,
-            &mut decoded,
-            entry,
-            network_definition_fields_valid.contains(sequence),
-            &members,
-            "network",
-        );
-    }
-    for (sequence, instance) in &network_instances {
-        let entry = entries[sequence];
-        let connectivity_valid =
-            network_definitions
-                .get(&instance.definition)
-                .is_some_and(|definition| {
-                    network_connectivity_valid(
-                        &definition.connect_points,
-                        &instance.connect_points,
-                        global.global_table(),
-                    )
-                });
-        if network_instance_fields_valid.contains(sequence)
-            && connectivity_valid
-            && decoded.contains(&instance.definition)
-        {
-            decoded.insert(*sequence);
-            continue;
-        }
-        placement_rejections.entry(*sequence).or_insert(
-            if decoded.contains(&instance.definition) {
-                PlacementRejection::InvalidMetadata {
-                    definition: instance.definition,
-                }
-            } else {
-                PlacementRejection::InvalidDefinition
-            },
-        );
-        if network_instance_fields_damaged.contains(sequence) || !connectivity_valid {
-            super::push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("network instance fields or connection list is invalid"),
-            );
-        } else if let Some(failure) = placement_failures.get(sequence) {
-            super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                failure.needs(),
-                failure.cause(),
-                format_args!("network instance placement is invalid: {failure}"),
-            );
-        } else {
-            super::push_entity_loss_needing(
-                &mut losses,
-                entry,
-                Some(instance.definition),
-                Cause::Undecoded,
-                format_args!(
-                    "network instance definition D{} is not decoded",
-                    instance.definition
-                ),
-            );
-        }
-    }
+    let placement_rejections = subfigures::project(
+        &subfigures::Sources {
+            directory,
+            entries: &entries,
+            records: &records,
+            global,
+        },
+        &mut decoded,
+        &mut losses,
+        ctx,
+    )?;
 
     Ok((ProjectionOutcome { decoded, losses }, placement_rejections))
 }
 
+mod subfigures;
 #[cfg(test)]
 mod tests;

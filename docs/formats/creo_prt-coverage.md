@@ -160,10 +160,26 @@ that gate.
   carrier remains excluded from cross-face pcurve endpoint reconciliation until
   the spline trim join is defined. Those uses require the common boundary and
   topology gates. Incomplete, duplicate, conflicting, or non-visible carriers
-  remain native.
+  remain native. Scoped non-visible topology rows join the visible graph only
+  when they close a same-face successor cycle; a missing successor can join
+  the unique same-face row whose stored parameter endpoint continues the
+  walk. Their curve, edge, and loop identities use the `NovisGeom` namespace.
+  A connected admitted-face shell whose faces all lack a visible surface row
+  (only active-datum or non-visible carrier faces) is a non-body carrier shell
+  and remains native; its retained rows neither open nor extend the closed
+  material shell. A component's material body is solid
+  when each curve used by its admitted face loops names faces of that component
+  on both native half-edge sides, including a side outside every closed loop.
+  Body ownership skips active-datum and non-visible-carrier faces without a
+  visible row, excluding a carrier face whose admitted loops do not connect it
+  to a body-owned face and dropping its exclusive loop curves; packed
+  surface-row owner `list_id` values at least `0x4000` keep quilt components
+  separate from material bodies.
 - Legacy ASCII `Sld_VisGeom.active_geom.crv_array` joins complete curve objects
   to their two face references, two successor references, signed endpoint
-  directions, and bounded `crv_pnt_arr` endpoint witnesses. These rows use the
+  directions, and complete `crv_pnt_arr` sample paths. A path with samples
+  between its endpoints supplies the same two-chart evidence for a curve
+  carrier as a binary canonical two-chart body. These rows use the
   common guarded half-edge, vertex, and face-loop transfer path; incomplete or
   ambiguous curve objects remain native.
 - Legacy ASCII topology admission filters persistence components by admitted
@@ -205,9 +221,15 @@ that gate.
   circular loops on one plane additionally require a common center, distinct
   radii, and antipodal endpoints so radius order proves outer versus inner;
   line-only and ambiguous circular loops remain native.
-- A non-planar face whose loops have simple native parameter polygons with
+- A non-planar face whose loops have simple parameter polygons with
   pairwise disjoint parameter bounds splits into one region per loop.
-  Overlapping, nested, or non-simple parameter polygons remain native.
+  Overlapping, nested, or non-simple parameter polygons remain native. When a
+  loop has no native pcurve or stored two-chart path, each solved curve carrier
+  is sampled at 24 uniform stations (lines use endpoints), mapped onto the
+  analytic surface chart within `1e-6` relative residual, and unwrapped across
+  a periodic U seam before the same simple-polygon and disjoint-bound rules.
+  Synthetic tests cover disconnected cylinder regions across the stored seam.
+  An off-surface station leaves the face native.
 - Legacy ASCII neutral body transfer requires one admitted component when body
   metadata does not resolve multi-quilt ownership. Ambiguous multi-component
   sets remain native until their body assignment is decoded.
@@ -377,7 +399,8 @@ that gate.
   `Version`/`Release` product token, including the concatenated `Release` form,
   are preserved as source metadata. Legacy `@Toc` rows enumerate exact
   banner-relative named-section extents; monolithic framing markers are not
-  exposed as sections. Attribute declarations, locally resolved depth/value
+  exposed as sections. A body that the file stores as Unix `compress` streams
+  expands before these records are read. Attribute declarations, locally resolved depth/value
   rows, and immediate `$` continuations are structurally enumerated. A unique
   legacy type-10 `principal_sys_units` scalar transfers the active length
   system and its canonical millimeter scale. The neutral unit boundary applies
@@ -1216,7 +1239,7 @@ boundary-interval loss. Synthetic checks refuse full-turn travel and a missing
 constant path.
 A mixed cap requires a strictly convex line perimeter and disjoint complete
 circular holes. An unresolved stored-domain interval retains
-`geometry.revolution-boundary-interval-unresolved`, and its connected faces
+`geometry.revolution-boundary-interval-unresolved`, and the faces it bounds
 remain native. Synthetic checks cover
 frame completion, shared carrier refusal, directed circle intervals, bounded
 generator paths, and cap containment.
@@ -1237,8 +1260,12 @@ before it transfer, and the decoder gives up the rest of the section as one
 `component-rows` part. A table that closes with a row count other than its
 declared count retains `assembly.member-table-incomplete`. A `members` field
 whose table does not transfer is given up from the field to the end of its
-section as a `component-table` part. An `ASSEMBLY` header with no `members`
-field in a `NeuAsmSld` section retains `assembly.member-table-unread`.
+section as a `component-table` part. The component features of a legacy ASCII
+assembly transfer in the same way, with the suppressed state of the component
+and the family-table instance that its model reference names. An `ASSEMBLY`
+header with neither a `members` field in a `NeuAsmSld` section nor a legacy
+feature list retains `assembly.member-table-unread`, and so does a component
+feature that does not read or that is not placed.
 `assembly.components-external` counts the external occurrences and files, and
 `assembly.constraints-not-transferred` records that placement constraints do
 not transfer. Synthetic checks cover each frame-slot form, repeat runs, row
@@ -1252,6 +1279,26 @@ that a native pcurve midpoint selects, or the parabola or hyperbola branch
 interval, runs from the end vertex to the start vertex, the carrier reverses its
 parameter direction and the interval maps to the reversed parameters. A
 periodic start angle lies in `[0, tau)`; an angle that wraps to one full turn
-becomes zero. Synthetic checks cover reversed circle, parabola, and hyperbola
-intervals, an unchanged forward arc, a seam-crossing arc, and an endpoint just
-below the seam.
+becomes zero. A stored two-chart interior sample that is not the arc midpoint
+selects the ellipse arc that contains it; synthetic checks cover both arcs,
+endpoint-only ambiguity, and an off-curve point. Synthetic checks cover
+reversed circle, parabola, and hyperbola intervals, an unchanged forward arc, a
+seam-crossing arc, and an endpoint just below the seam.
+
+The legacy and pcurve stateful scalar streams read the four-byte `ea` literal
+with the angular and frame-slot reconstruction. Synthetic coverage checks the
+bit image and consumed length.
+
+A fillet NURBS carrier normalizes its longitudinal knot vector by
+`par_v_1 - par_v_0` and subdivides each angular quadrant into eight rational
+quadratic spans. Synthetic coverage checks the `[0, 1]` domain, linear
+longitudinal station coordinates, and cross-section angle agreement.
+
+Complete two-chart sample paths over any solved surface pair produce cubic
+NURBS intersection curves and two parameter-space NURBS pcurves when the charts
+agree at stored sample precision and dense chart-mapped samples remain on the
+3D curve. A solved NURBS carrier is typed non-linear geometry for a two-edge
+loop, and complete sample paths supply loop chart polygons when start-vertex
+polygons are degenerate. Synthetic coverage checks the curve and both chart
+pcurves, refuses a mismatched sample and an incomplete chart path, and checks
+the NURBS two-edge classification.

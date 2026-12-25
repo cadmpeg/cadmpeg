@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::assert_wire_preserved;
 use cadmpeg_core::serde_erase::json;
 
 fn decal_wire_fixture() -> serde_json::Value {
@@ -29,34 +30,12 @@ fn decal_image_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn decal_image_native_retained_limit_refuses_before_record_clone() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
     let image = decal_image_fixture();
-    let arena_name = "design_decal_images";
-    let needed = json::to_vec(&image).unwrap().len();
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-    let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    super::DECAL_IMAGE_CLONE_COUNT.with(|count| count.set(0));
-    let error = namespace
-        .set_arena(&limited, arena_name, std::slice::from_ref(&image))
-        .unwrap_err();
-    super::DECAL_IMAGE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-    assert!(matches!(
-        cadmpeg_core::CodecError::from(error),
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "serialize native record"
-    ));
-
-    let (service, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    namespace
-        .set_arena(&service, arena_name, std::slice::from_ref(&image))
-        .unwrap();
-    assert_eq!(namespace.arenas()[arena_name].len(), 1);
+    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+        &image,
+        "design_decal_images",
+        &super::DECAL_IMAGE_CLONE_COUNT,
+    );
 }
 
 #[test]
@@ -68,13 +47,8 @@ fn decal_image_wire_derives_consecutive_records_and_scope_offsets() {
         let wire: crate::records::decal::DesignDecalImageWire =
             json::from_value(value).expect("Decal wire");
         let expected = json::to_string(&wire).expect("Decal wire bytes");
-        let image: crate::records::decal::DesignDecalImage =
-            serde_json::from_str(&expected).expect("Decal binding");
+        let image: crate::records::decal::DesignDecalImage = assert_wire_preserved(&expected);
         assert_eq!(image.scope_byte_offset(), 200);
-        assert_eq!(
-            json::to_string(&image).expect("Decal binding bytes"),
-            expected
-        );
     }
     let mut unicode = base.clone();
     unicode["asset_name"] = cadmpeg_core::json!("图😀.png");
@@ -84,12 +58,7 @@ fn decal_image_wire_derives_consecutive_records_and_scope_offsets() {
     let wire: crate::records::decal::DesignDecalImageWire =
         json::from_value(unicode).expect("Decal Unicode wire");
     let expected = json::to_string(&wire).expect("Decal Unicode bytes");
-    let image: crate::records::decal::DesignDecalImage =
-        serde_json::from_str(&expected).expect("Decal Unicode name");
-    assert_eq!(
-        json::to_string(&image).expect("Decal Unicode output"),
-        expected
-    );
+    assert_wire_preserved::<crate::records::decal::DesignDecalImage>(&expected);
     for field in [
         "asset_reference_offset",
         "scope_code_offset",
@@ -198,8 +167,9 @@ fn decal_image_wire_refuses_an_asset_frame_of_another_layout() {
 #[test]
 fn decal_image_wire_admits_a_placement_frame_before_the_asset_record() {
     let placement = cadmpeg_core::json!({
-        "byte_offset": 40, "class_tag": "267", "vertex_count": 3, "ordinal": 1,
-        "u_axis": [0.5, 0.0, 0.0], "v_axis": [0.0, -0.5, 0.0], "flag_bytes": "010000", "reference_separator": 1, "normal_gap": 4,
+        "byte_offset": 40, "class_tag": "267", "type_version": 7, "vertex_count": 3, "ordinal": 1,
+        "u_axis": [0.5, 0.0, 0.0], "v_axis": [0.0, -0.5, 0.0], "flag_bytes": "010000",
+        "scalar_separator": 1, "reference_separator": 1, "normal_gap": 4,
         "normal": [0.0, 0.0, -1.0], "origin": [1.0, 2.0, 0.0], "image_name": "mark",
         "triangle_index_count": 3
     });
@@ -214,6 +184,7 @@ fn decal_image_wire_admits_a_placement_frame_before_the_asset_record() {
         ("class_tag", cadmpeg_core::json!("")),
         ("image_name", cadmpeg_core::json!("")),
         ("normal", cadmpeg_core::json!([0.0, 0.0, 2.0])),
+        ("scalar_separator", cadmpeg_core::json!(2)),
         ("reference_separator", cadmpeg_core::json!(2)),
         ("normal_gap", cadmpeg_core::json!(3)),
         ("normal_gap", cadmpeg_core::json!(6)),
@@ -225,9 +196,28 @@ fn decal_image_wire_admits_a_placement_frame_before_the_asset_record() {
             "{field}"
         );
     }
-    let mut null = value;
-    null["placement"] = serde_json::Value::Null;
-    assert!(json::from_value::<crate::records::decal::DesignDecalImage>(null).is_err());
+    for separator in [0, 1] {
+        let mut refused = value.clone();
+        refused["placement"]["scalar_separator"] = cadmpeg_core::json!(0);
+        refused["placement"]["reference_separator"] = cadmpeg_core::json!(separator);
+        refused["placement"]["normal_gap"] = cadmpeg_core::json!(5);
+        assert!(
+            json::from_value::<crate::records::decal::DesignDecalImage>(refused).is_err(),
+            "{separator}"
+        );
+    }
+    let mut omitted = value.clone();
+    let fields = omitted["placement"].as_object_mut().unwrap();
+    fields.remove("scalar_separator");
+    fields.remove("type_version");
+    let read = json::from_value::<crate::records::decal::DesignDecalImage>(omitted).unwrap();
+    let read = read.placement.unwrap();
+    assert_eq!((read.scalar_separator, read.type_version), (1, None));
+    for (pointer, field) in [("", "placement"), ("/placement", "type_version")] {
+        let mut null = value.clone();
+        null.pointer_mut(pointer).unwrap()[field] = serde_json::Value::Null;
+        assert!(json::from_value::<crate::records::decal::DesignDecalImage>(null).is_err());
+    }
 }
 
 #[test]
@@ -243,7 +233,7 @@ fn placement_normal_is_parallel_to_the_axes_within_the_tolerance() {
         json::from_value::<crate::records::decal::DesignDecalPlacement>(cadmpeg_core::json!({
             "byte_offset": 40, "class_tag": "267", "vertex_count": 3, "ordinal": 1,
             "u_axis": u_axis, "v_axis": v, "flag_bytes": "010000",
-            "reference_separator": 1, "normal_gap": 4,
+            "scalar_separator": 1, "reference_separator": 1, "normal_gap": 4,
             "normal": normal, "origin": [1.0, 2.0, 0.0], "image_name": "mark",
             "triangle_index_count": 3
         }))

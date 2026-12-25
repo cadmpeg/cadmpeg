@@ -5,6 +5,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::brep::feature_source::FeatureSourceId;
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
@@ -162,11 +163,12 @@ impl Configuration {
     /// The configuration's index `N`, which names its `Config-N` streams: the
     /// stored `SourceIndex`, else the decimal Keywords `id` (`sldprt.md` §2).
     pub(crate) fn partition_index(&self) -> Option<u32> {
-        self.source_index.or_else(|| {
-            self.properties
-                .get("id")
-                .and_then(|value| value.parse().ok())
-        })
+        self.source_index.or_else(|| self.stated_id()?.parse().ok())
+    }
+
+    /// The Keywords `id` as stated.
+    pub(crate) fn stated_id(&self) -> Option<&str> {
+        self.properties.get("id").map(String::as_str)
     }
 }
 
@@ -331,6 +333,16 @@ mod tree_parent_wire {
 pub(crate) const LAYER_XML_TAG: &str = "Layer";
 
 impl Feature {
+    /// The source identifier as text: `-1` for the reserved one, and the
+    /// record id without one.
+    pub(crate) fn source_text(&self) -> String {
+        match self.source_id {
+            Some(FeatureSource::Reserved) => "-1".to_owned(),
+            Some(FeatureSource::Id(id)) => id.value().to_string(),
+            None => self.id.clone(),
+        }
+    }
+
     pub(crate) fn source_ordinal(&self) -> u32 {
         self.id
             .strip_prefix("sldprt:history:feature#")
@@ -348,8 +360,8 @@ impl Feature {
 
     /// The source identity under which the record names one feature object.
     ///
-    /// The reserved `-1` marker names no object, so it takes no part in the
-    /// identity space of feature objects.
+    /// The reserved `-1` marker and the index of a layer name no object, so
+    /// they take no part in the identity space of feature objects.
     pub(crate) fn object_identity(&self) -> Option<FeatureSource> {
         self.source_id
             .filter(|source| *source != FeatureSource::Reserved && self.names_object())
@@ -363,9 +375,9 @@ impl Feature {
         self.tree_parent.as_ref().and_then(TreeParent::source_id)
     }
 
-    /// The native identifier of this feature, when it carries a real one.
+    /// The value of [`Feature::object_identity`].
     pub(crate) fn source_value(&self) -> Option<u32> {
-        self.source_id.and_then(FeatureSource::value)
+        self.object_identity().and_then(FeatureSource::value)
     }
 
     /// Whether the record states any of the properties `keys`.
@@ -381,26 +393,6 @@ pub(crate) const MOVE_FACE_PROPERTIES: [&str; 2] = ["Mode", "Direction"];
 /// The end condition whose absence makes the decoder fill an extrusion's
 /// termination from the feature-input lane.
 pub(crate) const EXTRUSION_TERMINATION_GATE: [&str; 1] = ["EndCondition"];
-/// The record fields of a circular pattern the decoder fills from its walked
-/// object: the axis, the seed's source id, and the names of the dimensions
-/// that hold the count and the angle.
-pub(crate) const CIRCULAR_PATTERN_WALKED_PROPERTIES: [&str; 5] = [
-    "AxisOrigin",
-    "AxisDirection",
-    CIRCULAR_PATTERN_SEED_SOURCES,
-    CIRCULAR_PATTERN_COUNT_DIMENSION,
-    CIRCULAR_PATTERN_ANGLE_DIMENSION,
-];
-
-/// The source ids of a walked circular pattern's seeds.
-pub(crate) const CIRCULAR_PATTERN_SEED_SOURCES: &str = "SeedSources";
-
-/// The name of the dimension that holds a walked circular pattern's count.
-pub(crate) const CIRCULAR_PATTERN_COUNT_DIMENSION: &str = "CountDimension";
-
-/// The name of the dimension that holds a walked circular pattern's angle.
-pub(crate) const CIRCULAR_PATTERN_ANGLE_DIMENSION: &str = "AngleDimension";
-
 /// One parametric construction-history feature (e.g. an extrude or fillet operation).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Feature {
@@ -533,6 +525,29 @@ pub(crate) struct FeatureHistory {
     /// Ordered construction-history features, in regeneration order.
     #[serde(default)]
     pub(crate) features: Vec<Feature>,
+}
+
+impl FeatureHistory {
+    /// The one feature of each object identifier. `None` marks an identifier
+    /// that more than one feature states.
+    pub(crate) fn features_by_source(&self) -> HashMap<u32, Option<&Feature>> {
+        unique_index(
+            self.features
+                .iter()
+                .filter_map(|feature| Some((feature.source_value()?, feature))),
+        )
+    }
+}
+
+/// The features of `histories`, each with the index of its history and its
+/// index in it.
+pub(crate) fn indexed_features(
+    histories: &[FeatureHistory],
+) -> impl Iterator<Item = ((usize, usize), &Feature)> {
+    histories.iter().enumerate().flat_map(|(at, history)| {
+        let features = history.features.iter().enumerate();
+        features.map(move |(index, feature)| ((at, index), feature))
+    })
 }
 
 /// Every history's features by record id, and in history order.
@@ -669,6 +684,16 @@ pub(crate) struct FeatureInputLaneWire {
     /// Typed sketch-entity markers located within `native_payload`.
     #[serde(default)]
     sketch_entities: Vec<SketchInputEntityWire>,
+}
+
+impl FeatureInputLane {
+    /// The part of the lane identifier that names the lane in the identifiers of
+    /// its records.
+    pub(crate) fn key(&self) -> &str {
+        self.id
+            .rsplit_once('#')
+            .map_or(self.id.as_str(), |(_, key)| key)
+    }
 }
 
 impl FeatureInputLaneWire {

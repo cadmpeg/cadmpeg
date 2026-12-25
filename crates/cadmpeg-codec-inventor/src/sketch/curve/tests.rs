@@ -1,28 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
+use crate::pmdc::PmDcReference;
 use crate::record_identity::{Located, RecordTypeId};
+use crate::test_support::reference_list::packed_list;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
-fn list(indices: &[u32]) -> PmDcReferenceList {
-    PmDcReferenceList::new(
-        2,
-        (!indices.is_empty()).then_some(PmDcListMetadata::U32([2, 0])),
-        indices
-            .iter()
-            .copied()
-            .map(PmDcReference::from_packed)
-            .collect(),
-    )
-    .expect("synthetic reference list")
-}
-
 fn ellipse(ends: &[u32], state: u8) -> PmDcSketchEntityKind {
     PmDcSketchEntityKind::Ellipse {
-        points: list(ends),
+        points: packed_list(2, ends),
         auxiliary: Vec::new(),
         center: PmDcReference::from_packed(1),
         major_direction: [FiniteReal::ONE, FiniteReal::ZERO],
@@ -42,7 +30,7 @@ fn entity(kind: PmDcSketchEntityKind) -> PmDcSketchEntity {
             },
             "entity_flags": 0, "sketch": PmDcReference::from_packed(3),
             "kind": {"form": "point", "position": [0.0, 0.0],
-                "endpoint_of": list(&[]), "center_of": list(&[]),
+                "endpoint_of": packed_list(2, &[]), "center_of": packed_list(2, &[]),
                 "state": null, "associations": null}
         }))
         .expect("synthetic entity");
@@ -93,7 +81,7 @@ fn native_curve_losses_name_each_retained_helper_and_trim_reason() {
         ),
         (
             PmDcSketchEntityKind::BlockMember {
-                instances: list(&[1]),
+                instances: packed_list(2, &[1]),
                 member: PmDcReference::from_packed(2),
             },
             "block member link",
@@ -127,8 +115,8 @@ fn native_curve_losses_name_each_retained_helper_and_trim_reason() {
 fn ellipse_projection_checks_the_stored_state() {
     let center = entity(PmDcSketchEntityKind::Point {
         position: [FiniteReal::ZERO; 2],
-        endpoint_of: list(&[]),
-        center_of: list(&[]),
+        endpoint_of: packed_list(2, &[]),
+        center_of: packed_list(2, &[]),
         tail: super::super::PointTail::Absent,
     });
     let sources = std::collections::HashMap::from([(("generated", 0), Some(&center))]);
@@ -152,8 +140,8 @@ fn a_bounded_ellipse_reads_its_parameter_range() {
     let point = |ordinal: u32, position: [f64; 2]| {
         let mut record = entity(PmDcSketchEntityKind::Point {
             position: position.map(|value| FiniteReal::new(value).expect("point position")),
-            endpoint_of: list(&[]),
-            center_of: list(&[]),
+            endpoint_of: packed_list(2, &[]),
+            center_of: packed_list(2, &[]),
             tail: super::super::PointTail::Absent,
         });
         record.identity.record_ordinal = ordinal;
@@ -169,6 +157,10 @@ fn a_bounded_ellipse_reads_its_parameter_range() {
     ]);
     let mut source = entity(ellipse(&[2, 3], 0));
     source.identity.record_ordinal = 4;
+    assert_eq!(
+        super::super::entity_endpoint_refs(&source, &sources),
+        [start.id(), end.id()]
+    );
     let curve = super::super::read_geometry(&source, &sources).expect("ellipse piece");
     let Some(PlanarCurve::Ellipse {
         radii,
@@ -192,8 +184,8 @@ fn a_bounded_ellipse_reads_its_parameter_range() {
 fn an_ellipse_stored_smaller_radius_first_keeps_its_curve() {
     let center = entity(PmDcSketchEntityKind::Point {
         position: [FiniteReal::ZERO; 2],
-        endpoint_of: list(&[]),
-        center_of: list(&[]),
+        endpoint_of: packed_list(2, &[]),
+        center_of: packed_list(2, &[]),
         tail: super::super::PointTail::Absent,
     });
     let sources = std::collections::HashMap::from([(("generated", 0), Some(&center))]);

@@ -39,6 +39,8 @@ enum Carrier {
     Cone,
     /// The same locus as `Cone`, about `+z` with half angle `−HALF_ANGLE`.
     FlippedCone,
+    /// As `Cone`, with half angle `HALF_ANGLE + π`.
+    FoldedCone,
     /// The same locus as `Cone`, with radius 0 at its apex.
     ApexCone,
     /// The unit sphere about the origin, at its pole on `+z`.
@@ -95,7 +97,7 @@ fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &st
 /// loop lies; on `Plane`, a point of the plane.
 fn apex_point(carrier: Carrier) -> Point3 {
     match carrier {
-        Carrier::Cone | Carrier::FlippedCone | Carrier::ApexCone => {
+        Carrier::Cone | Carrier::FlippedCone | Carrier::FoldedCone | Carrier::ApexCone => {
             Point3::new(0.0, 0.0, 1.0 / HALF_ANGLE.tan())
         }
         Carrier::Sphere | Carrier::Plane => Point3::new(0.0, 0.0, 1.0),
@@ -118,6 +120,7 @@ fn surface(carrier: Carrier) -> SolvedSurfaceGeometry {
     match carrier {
         Carrier::Cone => cone(origin, down, 1.0, HALF_ANGLE),
         Carrier::FlippedCone => cone(origin, up, 1.0, -HALF_ANGLE),
+        Carrier::FoldedCone => cone(origin, down, 1.0, HALF_ANGLE + std::f64::consts::PI),
         Carrier::ApexCone => cone(apex_point(carrier), down, 0.0, HALF_ANGLE),
         Carrier::Sphere | Carrier::LowerSphere => SolvedSurfaceGeometry::Sphere(
             SphereSurface::try_new(origin, up, reference, 1.0).expect("sphere"),
@@ -336,13 +339,7 @@ fn exported(carrier: Carrier, apex: Apex) -> Exported {
     let index = ModelIndex::new_model_only(&ir);
     let mut tessellator =
         cadmpeg_tessellate::Tessellator::new(&ir, cadmpeg_tessellate::Options::default());
-    export(
-        &ir,
-        &index,
-        &ir.geometry.bodies[0],
-        &mut tessellator.batch(),
-    )
-    .expect("the sheet has a face")
+    export(&index, &ir.geometry.bodies[0], &mut tessellator.batch()).expect("the sheet has a face")
 }
 
 /// A loop after the first loop of its face that is one coedge of a point
@@ -355,6 +352,7 @@ fn a_loop_of_one_point_edge_at_an_apex_or_pole_is_written_as_a_vertex_loop() {
     for (carrier, apex) in [
         (Carrier::Cone, Apex::Point),
         (Carrier::FlippedCone, Apex::Point),
+        (Carrier::FoldedCone, Apex::Point),
         (Carrier::ApexCone, Apex::Point),
         (Carrier::Cone, Apex::WithinTolerance),
         (Carrier::Cone, Apex::VertexTolerance),

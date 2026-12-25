@@ -1,25 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::emit_annotation_records;
+use super::{
+    annotate, emit_annotation_records_dense, emit_unknown_annotation_records_dense,
+    AnnotationDenseInputs, AnnotationRecord, AnnotationTag,
+};
+use crate::brep::dense::{
+    IdCache, ReachableBits, RecordTableView, NONE_POS, R_EMITTED_ENTITY, R_EMITTED_UNKNOWN,
+    R_RANGED_EDGE,
+};
 use crate::brep::{AsmBrep, Carriers};
 use crate::sab::Record;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 
+/// Annotate `records`, whose decode set `bits` and stored the carrier of the
+/// record at each position under `carrier_out_idx`.
 fn emit(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
     records: &[Record],
-    by_index: &crate::brep::FastMap<i64, &Record>,
+    (bits, carrier_out_idx): (&[u32], &[u32]),
     carriers: &Carriers,
+    stream: &str,
     format: crate::ids::IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
+    let view = RecordTableView::new(None, records)?;
+    let mut reach = ReachableBits::new(&view, false);
+    for (pos, &bits) in bits.iter().enumerate() {
+        reach.insert(pos, bits);
+    }
+    emit_annotation_records_dense::<false>(
+        ctx,
+        out,
+        records,
+        &AnnotationDenseInputs {
+            view: &view,
+            reach: &reach,
+            carriers,
+            carrier_out_idx,
+            stream,
+            format,
+        },
+        &mut IdCache::new(format, &view),
     )
-    .unwrap();
-    emit_annotation_records::<false>(&ctx, out, records, by_index, carriers, "source", format)
 }
 
 #[test]
@@ -36,10 +58,6 @@ fn every_annotation_copy_of_the_stream_name_is_charged() {
         offset: 0,
         len: 0,
     }];
-    let by_index = records
-        .iter()
-        .map(|record| (i64::try_from(record.index).unwrap(), record))
-        .collect();
     let carriers = Carriers {
         procedural_support_sources: (0..SOURCES)
             .map(|source| {
@@ -56,11 +74,11 @@ fn every_annotation_copy_of_the_stream_name_is_charged() {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
         let mut out = AsmBrep::default();
-        emit_annotation_records::<false>(
+        emit(
             &ctx,
             &mut out,
             &records,
-            &by_index,
+            (&[0], &[NONE_POS]),
             &carriers,
             &stream,
             crate::asm_format!("f3d"),
@@ -91,28 +109,24 @@ fn synthetic_annotations_use_record_keys_independent_of_id_text() {
         offset: 1234,
         len: 0,
     }];
-    let by_index = records
-        .iter()
-        .map(|record| {
-            (
-                i64::try_from(record.index).expect("test value fits"),
-                record,
-            )
-        })
-        .collect();
     let mut out = AsmBrep::default();
     let carriers = Carriers {
         procedural_support_sources: vec![(37, SurfaceId::mint("f3d:child:support#named").unwrap())],
         procedural_curve_child_sources: vec![(37, CurveId::mint("f3d:child:curve#named").unwrap())],
         ..Carriers::default()
     };
-    emit(
-        &mut out,
-        &records,
-        &by_index,
-        &carriers,
-        crate::asm_format!("f3d"),
-    )
+    crate::test_support::with_service_context(&[], |ctx| {
+        emit(
+            ctx,
+            &mut out,
+            &records,
+            (&[0], &[NONE_POS]),
+            &carriers,
+            "source",
+            crate::asm_format!("f3d"),
+        )
+    })
+    .unwrap()
     .unwrap();
     let annotations: Vec<_> = out
         .annotation_records
@@ -177,7 +191,6 @@ fn ellipse_edge_annotation_names_only_a_stored_carrier_range() {
             len: 0,
         },
     ];
-    let by_index = crate::brep::FastMap::from_iter([(1, &records[0]), (2, &records[1])]);
     for range in [None, Some([0.0, 1.0])] {
         let mut out = AsmBrep {
             edges: vec![Edge {
@@ -195,13 +208,19 @@ fn ellipse_edge_annotation_names_only_a_stored_carrier_range() {
             }],
             ..AsmBrep::default()
         };
-        emit(
-            &mut out,
-            &records,
-            &by_index,
-            &Carriers::default(),
-            crate::asm_format!("sat"),
-        )
+        let edge = R_EMITTED_ENTITY | range.map_or(0, |_| R_RANGED_EDGE);
+        crate::test_support::with_service_context(&[], |ctx| {
+            emit(
+                ctx,
+                &mut out,
+                &records,
+                (&[edge, 0], &[NONE_POS; 2]),
+                &Carriers::default(),
+                "source",
+                crate::asm_format!("sat"),
+            )
+        })
+        .unwrap()
         .unwrap();
         let annotation = &out.annotation_records[0];
         assert_eq!(annotation.id.as_str(), "sat:brep:entity#1");
@@ -251,13 +270,18 @@ fn unresolved_analytic_carriers_have_no_derived_geometry_fields() {
         }],
         ..AsmBrep::default()
     };
-    emit(
-        &mut out,
-        &records,
-        &crate::brep::FastMap::default(),
-        &Carriers::default(),
-        crate::asm_format!("sat"),
-    )
+    crate::test_support::with_service_context(&[], |ctx| {
+        emit(
+            ctx,
+            &mut out,
+            &records,
+            (&[R_EMITTED_ENTITY; 2], &[0; 2]),
+            &Carriers::default(),
+            "source",
+            crate::asm_format!("sat"),
+        )
+    })
+    .unwrap()
     .unwrap();
     assert_eq!(out.annotation_records.len(), 2);
     assert!(out
@@ -267,173 +291,118 @@ fn unresolved_analytic_carriers_have_no_derived_geometry_fields() {
 }
 
 #[test]
-fn a_state_decode_charges_each_annotation_it_does_not_build() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::ids::EdgeId;
-    use cadmpeg_ir::topology::{Edge, EdgeCarrier};
-
-    let format = crate::asm_format!("sat");
-    let record = |index: usize, name: &str| Record {
-        index,
-        name: name.into(),
-        tokens: Vec::new().into(),
-        offset: 0,
-        len: 0,
-    };
-    let edge = |id: &str| Edge {
-        id: EdgeId::mint(id).unwrap(),
-        carrier: EdgeCarrier::new(None, None).unwrap(),
-        ends: None,
-        tolerance: None,
-    };
-    let out = AsmBrep {
-        edges: ["#1", "#1", "#2", "#01", "#9", "#x"]
-            .map(|key| edge(&format!("sat:brep:entity{key}")))
-            .to_vec(),
-        ..AsmBrep::default()
-    };
-    let sourced = Carriers {
-        procedural_support_sources: vec![(2, SurfaceId::mint("sat:child:support#a").unwrap())],
-        ..Carriers::default()
-    };
-    let unsourced = Carriers {
-        procedural_curve_child_sources: vec![(5, CurveId::mint("sat:child:curve#a").unwrap())],
-        ..Carriers::default()
-    };
-    let tables = [
-        vec![record(1, "edge"), record(2, "spline"), record(3, "point")],
-        vec![record(1, "edge"), record(2, "bad#head")],
-    ];
-    for records in &tables {
-        let by_index = records
-            .iter()
-            .map(|record| (i64::try_from(record.index).unwrap(), record))
-            .collect();
-        for carriers in [&sourced, &unsourced] {
-            let decode = |build: bool| {
-                let arena = DecodeArena::new();
-                let (ctx, _) =
-                    DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-                let mut graph = AsmBrep {
-                    edges: out.edges.clone(),
-                    ..AsmBrep::default()
-                };
-                let annotate = if build {
-                    emit_annotation_records::<false>
-                } else {
-                    super::charge_annotation_records
-                };
-                let built = annotate(&ctx, &mut graph, records, &by_index, carriers, "s", format)
-                    .map(|()| graph.annotation_records.len())
-                    .map_err(|error| error.to_string());
-                (built, ctx.usage())
-            };
-            let (built, usage) = decode(true);
-            let (charged, charged_usage) = decode(false);
-            assert_eq!(charged_usage, usage);
-            assert_eq!(charged.as_ref().err(), built.as_ref().err());
-            if let Ok(built) = built {
-                assert_eq!(charged, Ok(0));
-                assert!(built > 0);
-            }
-        }
-    }
-}
-
-#[test]
-fn an_inspection_keeps_the_unknown_annotations_that_the_model_decode_builds() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::ids::{EdgeId, UnknownId};
-    use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
+    use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::ids::UnknownId;
     use cadmpeg_ir::UnknownRecord;
 
+    const STREAM: &str = "source";
     let format = crate::asm_format!("sat");
-    let record = |index: usize, name: &str| Record {
+    let records = [(3, "point"), (1, "edge"), (2, "spline")].map(|(index, name)| Record {
         index,
         name: name.into(),
         tokens: Vec::new().into(),
         offset: 10 * index,
         len: 0,
-    };
-    let edge = EdgeId::mint("sat:brep:entity#1").unwrap();
-    let unknown =
-        |id: &str| UnknownRecord::retained(UnknownId::mint(id).unwrap(), 0, Vec::new(), Vec::new());
-    let unknown_sets = [
-        vec![
-            "sat:brep:point#3",
-            "sat:brep:spline#2",
-            "sat:brep:spline#02",
-        ],
-        vec!["sat:brep:point#3", "sat:brep:point#3", "sat:brep:face#3"],
-        vec!["sat:brep:spline#2", "sat:brep:entity#1"],
-        vec!["sat:brep:spline#2", "sat:child:support#a"],
-        vec![],
-    ];
+    });
+    let view = RecordTableView::new(None, &records).unwrap();
     let carriers = Carriers {
         procedural_support_sources: vec![(2, SurfaceId::mint("sat:child:support#a").unwrap())],
         ..Carriers::default()
     };
-    let tables = [
-        vec![record(3, "point"), record(1, "edge"), record(2, "spline")],
-        vec![record(1, "edge"), record(2, "bad#head")],
-    ];
-    for records in &tables {
-        let by_index = records
-            .iter()
-            .map(|record| (i64::try_from(record.index).unwrap(), record))
-            .collect();
-        for ids in &unknown_sets {
-            let decode = |inspect: bool| {
-                let arena = DecodeArena::new();
-                let (ctx, _) =
-                    DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-                let mut graph = AsmBrep {
-                    edges: vec![Edge {
-                        id: edge.clone(),
-                        carrier: EdgeCarrier::new(None, None).unwrap(),
-                        ends: None,
-                        tolerance: None,
-                    }],
-                    unknowns: ids.iter().map(|id| unknown(id)).collect(),
-                    ..AsmBrep::default()
-                };
-                let annotate = if inspect {
-                    super::emit_unknown_annotation_records
-                } else {
-                    emit_annotation_records::<false>
-                };
-                let kept = annotate(&ctx, &mut graph, records, &by_index, &carriers, "s", format)
-                    .map(|()| {
-                        graph
-                            .annotation_records
-                            .iter()
-                            .filter(|annotation| {
-                                graph
-                                    .unknowns
-                                    .iter()
-                                    .any(|unknown| unknown.id().as_str() == annotation.id.as_str())
-                            })
-                            .map(|annotation| {
-                                (
-                                    annotation.id.as_str().to_owned(),
-                                    annotation.offset,
-                                    annotation.tag.as_str().to_owned(),
-                                    annotation.stream.clone(),
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .map_err(|error| error.to_string());
-                let built = graph.annotation_records.len();
-                (kept, built, ctx.usage())
-            };
-            let (modeled, _, model_usage) = decode(false);
-            let (inspected, built, inspect_usage) = decode(true);
-            assert_eq!(inspect_usage, model_usage);
-            assert_eq!(inspected, modeled);
-            if let Ok(kept) = &inspected {
-                assert_eq!(built, kept.len());
-            }
+    let decode = |unknowns: &[(usize, &str)], inspect: bool| {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let mut reach = ReachableBits::new(&view, false);
+        reach.insert(1, R_EMITTED_ENTITY);
+        for &(pos, _) in unknowns {
+            reach.insert(pos, R_EMITTED_UNKNOWN);
         }
+        let mut out = AsmBrep {
+            unknowns: unknowns
+                .iter()
+                .map(|(_, id)| {
+                    let id = UnknownId::mint(*id).unwrap();
+                    UnknownRecord::retained(id, 0, Vec::new(), Vec::new())
+                })
+                .collect(),
+            ..AsmBrep::default()
+        };
+        let inputs = AnnotationDenseInputs {
+            view: &view,
+            reach: &reach,
+            carriers: &carriers,
+            carrier_out_idx: &[NONE_POS; 3],
+            stream: STREAM,
+            format,
+        };
+        if inspect {
+            emit_unknown_annotation_records_dense(&ctx, &mut out, &records, &inputs)
+        } else {
+            emit_annotation_records_dense::<false>(
+                &ctx,
+                &mut out,
+                &records,
+                &inputs,
+                &mut IdCache::new(format, &view),
+            )
+        }
+        .unwrap();
+        let annotations = out
+            .annotation_records
+            .iter()
+            .map(|annotation| {
+                (
+                    annotation.id.as_str().to_owned(),
+                    annotation.offset,
+                    annotation.tag.as_str().to_owned(),
+                    annotation.stream.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        (annotations, ctx.usage().retained)
+    };
+    let point = (0, "sat:brep:point#3");
+    let spline = (2, "sat:brep:spline#2");
+    for unknowns in [&[point, spline][..], &[spline], &[]] {
+        let (mut kept, _) = decode(unknowns, false);
+        kept.retain(|(id, ..)| unknowns.iter().any(|(_, unknown)| unknown == id));
+        assert_eq!(kept.len(), unknowns.len());
+        let charged = u64_from_index(kept.len() * STREAM.len());
+        assert_eq!(decode(unknowns, true), (kept, charged));
     }
+}
+
+/// Records of one kernel stream share its document stream name, also after a
+/// record of another stream, and each derived field is noted.
+#[test]
+fn annotations_state_the_document_name_of_their_stream() {
+    let records = ["a", "a", "b", "a"]
+        .iter()
+        .enumerate()
+        .map(|(index, stream)| AnnotationRecord {
+            id: cadmpeg_ir::ids::Identity::new(format!("inventor:asm:body#{index}"))
+                .expect("identity grammar"),
+            stream: (*stream).to_owned(),
+            offset: 7,
+            tag: AnnotationTag::ProceduralSurface,
+            derived_fields: vec!["definition.surface"],
+        })
+        .collect::<Vec<_>>();
+    let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
+    annotate(&mut annotations, &records, |stream| {
+        cadmpeg_ir::stream_name!("inventor:").with_suffix(stream)
+    })
+    .expect("admitted annotations");
+    let annotations = annotations.build();
+    let names = records
+        .iter()
+        .map(|record| annotations.provenance[record.id.as_str()].stream())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        ["inventor:a", "inventor:a", "inventor:b", "inventor:a"]
+    );
+    assert_eq!(annotations.exactness().len(), records.len());
 }

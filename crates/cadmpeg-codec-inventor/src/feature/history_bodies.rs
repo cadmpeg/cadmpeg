@@ -7,13 +7,13 @@
 //! reader materializes that state, decodes it, and keeps the state together
 //! with the id that the one body with the checked key has in it.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use cadmpeg_ir::topology::body_reach::{is_self_contained, BodyIndex, ReachedIds, UsedRecord};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::carriers::StreamCarriers;
 use cadmpeg_asm::brep::inspect_with_source_carriers;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
-use cadmpeg_asm::history::walk_entity_versions;
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -25,9 +25,10 @@ use cadmpeg_ir::topology::{BodyKind, EdgeCarrier};
 use cadmpeg_ir::UnknownRecord;
 
 use super::history_states::{
-    creates_body, Binding, Closed, FeatureHistoryState, BASE_TAG, NATIVE_BASE_KIND, SPLIT_TAG,
+    creates_body, Binding, Closed, FeatureHistoryState, VisitedState, BASE_TAG, NATIVE_BASE_KIND,
+    SPLIT_TAG,
 };
-use super::history_views::{stream_subtype_table, with_state_table, Decoded};
+use super::history_views::{with_state_table, Decoded};
 use crate::kernel::ActiveCarrier;
 
 /// Cap of history bodies of one part. The states of one carrier stream share
@@ -323,14 +324,7 @@ pub(crate) fn build(
     if wants.is_empty() {
         return Ok(built);
     }
-    let Closed {
-        views,
-        archived_ids,
-        active_count,
-        ..
-    } = closed;
-    let state_count = views.len();
-    let Some(archive) = closed.archive() else {
+    let Some(source) = closed.stream() else {
         built.outcome.undecoded += wants.len();
         for want in &wants {
             built.give_up(want, Unbuilt::Undecoded, records)?;
@@ -339,8 +333,7 @@ pub(crate) fn build(
     };
     let head_work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
     let extra_work = WorkBudget::new(MAX_HISTORY_BODY_EXTRA);
-    let subtypes = stream_subtype_table(archive, header.metadata.save_format_version);
-    let carriers = StreamCarriers::new(&subtypes);
+    let carriers = StreamCarriers::new(source.subtypes);
     let mut by_ordinal = BTreeMap::<u32, Vec<usize>>::new();
     for (index, want) in wants.iter().enumerate() {
         by_ordinal.entry(want.ordinal).or_default().push(index);
@@ -349,29 +342,21 @@ pub(crate) fn build(
         .iter()
         .map(|node| (node.record.as_str(), &node.id))
         .collect::<HashMap<_, _>>();
-    let mut visited = 0_usize;
-    let mut failure = None;
     let mut handled = [false; MAX_HISTORY_BODIES];
     let bytes = carrier.bytes.window();
     let stream = carrier.record_stream();
-    walk_entity_versions(views, *active_count, archived_ids, |slot, versions| {
-        let visit = visited;
-        visited += 1;
-        let Some(ordinal) = state_count
-            .checked_sub(visit + 1)
-            .and_then(|ordinal| u32::try_from(ordinal).ok())
-        else {
-            return;
-        };
-        let Some(indices) = by_ordinal.get(&ordinal) else {
-            return;
-        };
-        if failure.is_some() {
-            return;
-        }
-        let mut visit = || -> Result<(), CodecError> {
+    if let Some((&oldest, _)) = by_ordinal.first_key_value() {
+        closed.walk_back_to(oldest, |state| {
+            let VisitedState {
+                ordinal,
+                view,
+                versions,
+            } = state;
+            let Some(indices) = by_ordinal.get(&ordinal) else {
+                return Ok(());
+            };
             for &index in indices {
-                wants[index].state_id = views[slot].state_id;
+                wants[index].state_id = view.state_id;
             }
             let refused = |why| indices.iter().map(|_| Err(why)).collect::<Vec<_>>();
             let priority = indices
@@ -379,7 +364,7 @@ pub(crate) fn build(
                 .any(|&index| wants[index].index < HISTORY_BODY_PRIORITY);
             let budget = if priority { &head_work } else { &extra_work };
             let (state, candidates) = if budget.charge_by(work_units(versions.len())) {
-                match with_state_table(ctx, archive, versions, |state_ctx, table| {
+                match with_state_table(ctx, source.archive, versions, |state_ctx, table| {
                     let decoded = inspect_with_source_carriers(
                         state_ctx,
                         table,
@@ -463,11 +448,7 @@ pub(crate) fn build(
                 built.states.insert(ordinal, state);
             }
             Ok(())
-        };
-        failure = visit().err();
-    });
-    if let Some(error) = failure {
-        return Err(error);
+        })?;
     }
     for (index, want) in wants.iter().enumerate() {
         if !handled[index] {
@@ -543,145 +524,6 @@ fn history_body_id(ordinal: usize) -> Result<Identity, CodecError> {
         .map_err(|error| CodecError::malformed(format_args!("{error}")))
 }
 
-/// One record of a decoded state, by identity.
-#[derive(Clone, Copy)]
-enum Record<'a> {
-    Body(&'a cadmpeg_ir::topology::Body),
-    Region(&'a cadmpeg_ir::topology::Region),
-    Shell(&'a cadmpeg_ir::topology::Shell),
-    Face(&'a cadmpeg_ir::topology::Face),
-    Loop(&'a cadmpeg_ir::topology::Loop),
-    Coedge(&'a cadmpeg_ir::topology::Coedge),
-    Edge(&'a cadmpeg_ir::topology::Edge),
-    Vertex(&'a cadmpeg_ir::topology::Vertex),
-    /// A carrier, which refers to no record of the state.
-    Surface,
-    /// A carrier, which refers to no record of the state.
-    Curve,
-    Pcurve(&'a cadmpeg_ir::geometry::pcurve::Pcurve),
-    Point(&'a cadmpeg_ir::topology::Point),
-}
-
-impl Record<'_> {
-    fn references(
-        self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        match self {
-            // A carrier names a procedural construction or a source object at
-            // most; the body needs its solved geometry only.
-            Self::Surface | Self::Curve => Ok(()),
-            Self::Body(record) => record.visit_references(ctx, visitor),
-            Self::Region(record) => record.visit_references(ctx, visitor),
-            Self::Shell(record) => record.visit_references(ctx, visitor),
-            Self::Face(record) => record.visit_references(ctx, visitor),
-            Self::Loop(record) => record.visit_references(ctx, visitor),
-            Self::Coedge(record) => record.visit_references(ctx, visitor),
-            Self::Edge(record) => record.visit_references(ctx, visitor),
-            Self::Vertex(record) => record.visit_references(ctx, visitor),
-            Self::Pcurve(record) => record.visit_references(ctx, visitor),
-            Self::Point(record) => record.visit_references(ctx, visitor),
-        }
-    }
-}
-
-/// One index of a decoded state, shared by every body measured in that state.
-struct BodyIndex<'a> {
-    table: HashMap<&'a str, Record<'a>>,
-    children: HashMap<&'a str, Vec<&'a str>>,
-}
-
-impl<'a> BodyIndex<'a> {
-    fn new(geometry: &'a Topology) -> Self {
-        let mut table = HashMap::<&str, Record<'_>>::new();
-        macro_rules! index {
-            ($arena:ident, $variant:ident) => {
-                for record in &geometry.$arena {
-                    table.insert(record.identity(), Record::$variant(record));
-                }
-            };
-        }
-        index!(bodies, Body);
-        index!(regions, Region);
-        index!(shells, Shell);
-        index!(faces, Face);
-        index!(loops, Loop);
-        index!(coedges, Coedge);
-        index!(edges, Edge);
-        index!(vertices, Vertex);
-        for record in &geometry.surfaces {
-            table.insert(record.identity(), Record::Surface);
-        }
-        for record in &geometry.curves {
-            table.insert(record.identity(), Record::Curve);
-        }
-        index!(pcurves, Pcurve);
-        index!(points, Point);
-        let mut children = HashMap::<&str, Vec<&str>>::new();
-        for region in &geometry.regions {
-            children
-                .entry(region.body.as_str())
-                .or_default()
-                .push(region.id.as_str());
-        }
-        for shell in &geometry.shells {
-            children
-                .entry(shell.region.as_str())
-                .or_default()
-                .push(shell.id.as_str());
-        }
-        for face in &geometry.faces {
-            children
-                .entry(face.shell.as_str())
-                .or_default()
-                .push(face.id.as_str());
-        }
-        Self { table, children }
-    }
-}
-
-/// The records reachable from `body`, with the count of references that name
-/// no record of the model.
-fn reach<'a>(
-    ctx: &DecodeContext<'_>,
-    index: &BodyIndex<'a>,
-    body: &str,
-) -> Result<(HashSet<&'a str>, usize), CodecError> {
-    let Some((&start, _)) = index.table.get_key_value(body) else {
-        return Ok((HashSet::new(), 0));
-    };
-    let mut seen = HashSet::from([start]);
-    let mut queue = VecDeque::from([start]);
-    let mut missing = 0;
-    while let Some(id) = queue.pop_front() {
-        for &child in index.children.get(id).into_iter().flatten() {
-            if seen.insert(child) {
-                queue.push_back(child);
-            }
-        }
-        let Some(record) = index.table.get(id).copied() else {
-            continue;
-        };
-        let mut targets = Vec::new();
-        record.references(ctx, &mut |target| {
-            targets.push(target.to_owned());
-            Ok(())
-        })?;
-        for target in targets {
-            match index.table.get_key_value(target.as_str()) {
-                Some((&key, _)) => {
-                    if seen.insert(key) {
-                        queue.push_back(key);
-                    }
-                }
-                None => missing += 1,
-            }
-        }
-    }
-    Ok((seen, missing))
-}
-
 /// Whether the body is a solid body with faces whose every carried edge joins
 /// exactly two coedges, or one coedge that is its own radial partner on an
 /// edge collapsed to a point, apart from edges that have no carrier.
@@ -692,7 +534,7 @@ fn reach<'a>(
 fn closed(
     body: &cadmpeg_ir::topology::Body,
     geometry: &Topology,
-    reached: &HashSet<&str>,
+    reached: &ReachedIds<'_>,
 ) -> Result<(), Open> {
     let faces = || in_body(&geometry.faces, reached);
     if body.kind != BodyKind::Solid || faces().next().is_none() {
@@ -754,7 +596,7 @@ fn collapsed_to_a_point(edge: &cadmpeg_ir::topology::Edge, degenerate: &HashSet<
 /// The records of `records` that the body reaches.
 fn in_body<'a, T: EntitySchema>(
     records: &'a [T],
-    reached: &'a HashSet<&str>,
+    reached: &'a ReachedIds<'_>,
 ) -> impl Iterator<Item = &'a T> {
     records
         .iter()
@@ -763,7 +605,7 @@ fn in_body<'a, T: EntitySchema>(
 
 /// Whether each carrier that the body reaches has solved geometry of a known
 /// shape, of its own or as the cache of the construction that produces it.
-fn solved(geometry: &Topology, reached: &HashSet<&str>) -> bool {
+fn solved(geometry: &Topology, reached: &ReachedIds<'_>) -> bool {
     in_body(&geometry.surfaces, reached).all(|surface| {
         surface
             .geometry
@@ -789,13 +631,12 @@ fn measure(
     measure_indexed(ctx, geometry, &index, body)
 }
 
-fn measure_indexed(
+fn measure_indexed<'a>(
     ctx: &DecodeContext<'_>,
-    geometry: &Topology,
-    index: &BodyIndex<'_>,
+    geometry: &'a Topology,
+    index: &BodyIndex<'a>,
     body: &str,
 ) -> Result<Result<Option<Extent>, Unbuilt>, CodecError> {
-    let (reached, missing) = reach(ctx, index, body)?;
     let Some(root) = geometry
         .bodies
         .iter()
@@ -803,10 +644,11 @@ fn measure_indexed(
     else {
         return Ok(Ok(None));
     };
+    let reached = index.reach(UsedRecord::Body(&root.id));
     if !solved(geometry, &reached) {
         return Ok(Err(Unbuilt::Unsolved));
     }
-    if missing != 0 || in_body(&geometry.bodies, &reached).count() != 1 {
+    if !is_self_contained(ctx, geometry, &reached)? {
         return Ok(Err(Unbuilt::NotClosed(Open::Reference)));
     }
     if let Err(open) = closed(root, geometry, &reached) {

@@ -11,6 +11,7 @@ pub(crate) mod hsf;
 pub(crate) mod models;
 pub(crate) mod solidworks;
 
+use cadmpeg_test_support::zip_fixture::deflate_stored_block;
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry, DEFLATE};
 
 /// The stream version of the re-saved files.
@@ -101,14 +102,14 @@ pub(crate) fn emodel_of(version: &str, body: &[u8]) -> Vec<u8> {
     emodel_with(version, &records, &zlib_stored(body), &[0])
 }
 
-/// `plain` as one final stored DEFLATE block (RFC 1951 section 3.2.4).
-pub(crate) fn deflate_stored_block(plain: &[u8]) -> Vec<u8> {
-    let len = u16::try_from(plain.len()).unwrap();
-    let mut block = vec![0x01];
-    block.extend_from_slice(&len.to_le_bytes());
-    block.extend_from_slice(&(!len).to_le_bytes());
-    block.extend_from_slice(plain);
-    block
+/// The fixed 92-byte archive prefix that precedes some eDrawings ZIP packages.
+pub(crate) fn prefixed(archive: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(92 + archive.len());
+    out.extend_from_slice(b"[\x01\x00\x00\x00\xbe\r2008+ archive");
+    out.extend_from_slice(&[0_u8; 68]);
+    out.extend_from_slice(&0x7fff_ffff_u32.to_le_bytes());
+    out.extend_from_slice(archive);
+    out
 }
 
 /// A part package: `eModel` first, then the members of an `.eprt`.
@@ -164,14 +165,4 @@ pub(crate) fn deflated_part_package(body: &[u8]) -> Vec<u8> {
         RawEntry::compressed("eModel", DEFLATE, &deflate_stored_block(&member), &member),
         RawEntry::stored("scene.xml", b"<SceneData/>"),
     ])
-}
-
-/// A ZIP archive of stored members, in the given order.
-pub(crate) fn zip_of(members: &[(&str, &[u8])]) -> Vec<u8> {
-    archive(
-        &members
-            .iter()
-            .map(|(name, bytes)| RawEntry::stored(name, bytes))
-            .collect::<Vec<_>>(),
-    )
 }

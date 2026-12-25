@@ -3,7 +3,11 @@
 
 const EPS_SCALAR_ROUND_TRIP: f64 = 1.0e-12;
 
-use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
+use crate::test_support::feature_of;
+use crate::test_support::native_arena;
+use crate::test_support::test_archive::{
+    archive, archive_entries, assert_valid_document, decode_document,
+};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -169,6 +173,7 @@ fn transfers_revolution_fillet_and_chamfer_semantics() {
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::options::{Boolean, BooleanOp as DesignBoolean};
     use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -264,7 +269,14 @@ fn transfers_revolution_fillet_and_chamfer_semantics() {
         panic!("chamfer set")
     };
     assert!(matches!(set.size, Some(ChamferSize::DistanceAngle { .. })));
-    assert_eq!(set.flip, Some(Dimension::Literal(true)));
+    // The base has no shape, so the face of the first size is not known.
+    assert_eq!(set.flip, None);
+    assert_eq!(
+        chamfer
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("fcstd:FlipDirection")),
+        Some(&NativeOption::Bool(Dimension::Literal(true)))
+    );
     let Operation::Chamfer(chamfer) = &feature("LegacyChamfer").definition.operation else {
         panic!("legacy chamfer")
     };
@@ -327,7 +339,6 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
         )
     }
 
-    use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::ops::dressup::FilletSet;
     use cadmpeg_ir::design::selection::Picks;
@@ -361,7 +372,13 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
         let [set] = chamfer.sets.as_slice() else {
             panic!("chamfer set")
         };
-        assert_eq!(set.flip, Some(Dimension::Literal(flip_direction)));
+        assert_eq!(set.flip, None);
+        assert_eq!(
+            chamfer
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("fcstd:FlipDirection")),
+            flip_direction
+        );
         assert_eq!(matches!(set.edges.picks, Picks::Rule { .. }), all_edges);
         if !all_edges {
             assert!(matches!(set.edges.picks, Picks::Named(_)));
@@ -422,18 +439,22 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
                 assert!(
                     matches!(definition(&result, "Chamfer"), Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Chamfer")
                 );
-                assert_eq!(
-                    crate::test_support::non_component_losses(result.report()).len(),
-                    2
+                crate::test_support::assert_native_feature_losses(
+                    &result,
+                    &["Fillet", "Chamfer"],
+                    "feature.native-kind-retained",
+                    false,
                 );
             } else {
                 assert_fillet(definition(&result, "Fillet"), true);
                 assert!(
                     matches!(definition(&result, "Chamfer"), Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Chamfer")
                 );
-                assert_eq!(
-                    crate::test_support::non_component_losses(result.report()).len(),
-                    1
+                crate::test_support::assert_native_feature_losses(
+                    &result,
+                    &["Chamfer"],
+                    "feature.native-kind-retained",
+                    false,
                 );
             }
             assert_valid_document(result.ir());
@@ -479,10 +500,13 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
         let [set] = chamfer.sets.as_slice() else {
             panic!("set")
         };
-        let Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) = set.flip else {
-            panic!("flip")
-        };
-        value
+        match &set.flip {
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => *value,
+            None => chamfer
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("fcstd:FlipDirection")),
+            other => panic!("{other:?}"),
+        }
     }
 
     for (program_version, chamfer_type, expected) in [
@@ -500,7 +524,11 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
             .expect("versioned chamfer");
         assert_eq!(flip_direction(&result), expected);
         assert_valid_document(result.ir());
-        assert!(crate::test_support::non_component_losses(result.report()).is_empty());
+        // Without a shape, the face of the first of two sizes is not known.
+        assert_eq!(
+            crate::test_support::non_component_losses(result.report()).len(),
+            usize::from(chamfer_type != 0)
+        );
         if program_version.is_some() {
             let conflicting = document(program_version, chamfer_type)
                 .replace("<Document ", "<Document programVersion=\"2.0\" ");
@@ -1188,19 +1216,8 @@ fn retains_vendor_qualified_primitive_like_types_as_native_objects() {
   <Property name="Height" type="App::PropertyLength"><Float value="30"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("vendor primitive-like object");
-    let objects = result
-        .ir()
-        .native
-        .namespace_any("fcstd")
-        .expect("native namespace")
-        .arena_as::<crate::native::ObjectRecord>("objects")
-        .expect("objects");
+    let result = decode_document(document).expect("vendor primitive-like object");
+    let objects = native_arena::<crate::native::ObjectRecord>(result.ir(), "objects");
     assert!(objects
         .iter()
         .any(|object| object.type_name == "Part::VendorBox" && object.data.is_some()));
@@ -1290,9 +1307,18 @@ fn transfers_parametric_part_helix_and_spiral_construction() {
     let CurveDefinition::Helix(helix) = &curve.definition else {
         panic!("unexpected branch")
     };
-    assert!(
-        matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchHeight { pitch: Some(Dimension::Literal(pitch)), height: Some(Dimension::Literal(height)) }), taper: Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(Dimension::Parameter(_))) } if pitch.get() == 4.0 && height.get() == 20.0)
-    );
+    assert!(matches!(
+        &helix.shape,
+        HelixShape::Helix {
+            law: Some(HelixLaw::PitchHeight {
+                pitch: Some(Dimension::Parameter(_)),
+                height: Some(Dimension::Parameter(_))
+            }),
+            taper: Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(
+                Dimension::Parameter(_)
+            ))
+        }
+    ));
     assert!(matches!(
         &helix.start,
         Some(cadmpeg_ir::design::ops::swept::HelixStart::Radius {
@@ -1302,9 +1328,15 @@ fn transfers_parametric_part_helix_and_spiral_construction() {
             ..
         })
     ));
-    assert!(
-        matches!(&spiral.shape, HelixShape::Spiral { law: Some(SpiralLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }) } if pitch.get() == 2.0 && turns.get() == 3.5)
-    );
+    assert!(matches!(
+        &spiral.shape,
+        HelixShape::Spiral {
+            law: Some(SpiralLaw::PitchTurns {
+                pitch: Some(Dimension::Parameter(_)),
+                turns: Some(Dimension::Parameter(_))
+            })
+        }
+    ));
     assert!(matches!(
         &spiral.start,
         Some(cadmpeg_ir::design::ops::swept::HelixStart::Radius {
@@ -1317,7 +1349,11 @@ fn transfers_parametric_part_helix_and_spiral_construction() {
     for (owner, name, expected) in [
         ("Helix", "Angle", 12_f64.to_radians()),
         ("Helix", "Radius", 3.0),
+        ("Helix", "Pitch", 4.0),
+        ("Helix", "Height", 20.0),
         ("Spiral", "Radius", 5.0),
+        ("Spiral", "Growth", 2.0),
+        ("Spiral", "Rotations", 3.5),
     ] {
         assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_SCALAR_ROUND_TRIP)), "{owner}.{name}");
     }
@@ -1459,14 +1495,22 @@ fn transfers_complete_additive_and_outside_subtractive_helices() {
             ..
         })
     ));
+    let stored = |id: &cadmpeg_ir::design::ids::ParameterId| {
+        let parameters = &result.ir().design.parameters;
+        let parameter = parameters.iter().find(|p| p.id == *id).unwrap();
+        match parameter.value {
+            Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => value.get(),
+            _ => panic!("{parameter:?}"),
+        }
+    };
     assert!(
-        matches!(&spring.helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }), .. } if pitch.get() == 4.0 && turns.get() == 2.5)
+        matches!(&spring.helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Parameter(pitch)), turns: Some(Dimension::Parameter(turns)) }), .. } if stored(pitch) == 4.0 && stored(turns) == 2.5)
     );
     assert!(
         matches!(spring.source_settings.get("fcstd:Tolerance"), Some(NativeOption::Real(Dimension::Literal(value))) if value.get() == 0.25)
     );
     assert!(
-        matches!(&cut.helix.shape, HelixShape::Spiral { law: Some(SpiralLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }) } if pitch.get() == 2.0 && turns.get() == 3.0)
+        matches!(&cut.helix.shape, HelixShape::Spiral { law: Some(SpiralLaw::PitchTurns { pitch: Some(Dimension::Parameter(pitch)), turns: Some(Dimension::Parameter(turns)) }) } if stored(pitch) == 2.0 && stored(turns) == 3.0)
     );
     assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }
@@ -1919,4 +1963,5 @@ fn distinguishes_absent_and_malformed_helix_carriers() {
     }
 }
 
+mod edge_sets;
 mod remaining;

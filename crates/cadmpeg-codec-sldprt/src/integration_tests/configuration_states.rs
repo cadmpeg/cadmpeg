@@ -2,6 +2,7 @@
 //! The current geometry of a part holds the active configuration's bodies;
 //! the bodies another configuration stores are its evaluation's.
 
+use crate::test_support::native::configuration_read;
 use std::collections::BTreeSet;
 
 use super::{assert_valid, decode};
@@ -48,35 +49,6 @@ fn two_configurations_of(mut source: Vec<u8>) -> Vec<u8> {
 
 fn ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> BTreeSet<&'a str> {
     ids.into_iter().collect()
-}
-
-fn configuration_read(
-    ir: &cadmpeg_ir::CadIr,
-) -> Vec<crate::design_read::configurations::Configuration> {
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
-    let mut configurations =
-        crate::design_read::configurations::read(&native.feature_histories).unwrap();
-    let active = ir.design.scopes[0].active_configuration.as_ref().unwrap();
-    let current = configurations
-        .iter_mut()
-        .find(|configuration| &configuration.id == active)
-        .unwrap();
-    current.active = true;
-    current.bodies = Some(
-        ir.geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap(),
-    );
-    configurations
 }
 
 #[test]
@@ -305,12 +277,6 @@ fn a_part_written_without_its_source_holds_the_active_configuration_alone() {
         .map(|configuration| &configuration.id)
         .filter(|id| Some(*id) != active.as_ref())
         .map(ToString::to_string)
-        .chain(
-            ir.design
-                .evaluations
-                .iter()
-                .map(|evaluation| evaluation.id.to_string()),
-        )
     {
         assert!(
             losses.iter().any(|loss| {
@@ -320,6 +286,14 @@ fn a_part_written_without_its_source_holds_the_active_configuration_alone() {
             "{id}: {losses:#?}"
         );
     }
+    assert!(!ir.design.evaluations.is_empty());
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted"
+                && loss.message.contains("`design.evaluations`")
+        }),
+        "{losses:#?}"
+    );
 }
 
 /// The two configurations of [`two_configurations`], with the partition of
@@ -427,7 +401,7 @@ fn an_edit_beside_a_coarser_configuration_patches_the_active_partition() {
     let mut partitions = outer_header();
     partitions.extend(make_block(0x20, "Contents/Config-0-Partition", &first));
     partitions.extend(make_block(0x21, "Contents/Config-1-Partition", &second));
-    let mut result = decode(two_configurations_of(partitions));
+    let mut result = decode(native_envelope_fixture(&two_configurations_of(partitions)));
     assert_eq!(
         Some(result.ir().tolerances.linear),
         cadmpeg_parasolid::precision::linear_precision(1.0e-6)

@@ -105,12 +105,9 @@ fn dropped_ids(message: &str) -> Vec<String> {
 }
 
 fn unreadable_messages(result: &cadmpeg_ir::DecodeResult) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == "decode/record.unreadable")
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged(&result.report().losses, "decode/record.unreadable")
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 
@@ -136,6 +133,16 @@ fn an_unreadable_shape_entry_drops_only_the_properties_that_need_it() {
         };
         let baseline_objects = objects(baseline.ir());
         let baseline_properties = properties(baseline.ir());
+        let mut by_entry = std::collections::HashMap::new();
+        for property in &baseline_properties {
+            if let Some(entry) = payload_root_file(property) {
+                by_entry
+                    .entry(entry)
+                    .or_insert_with(BTreeSet::new)
+                    .insert(property.id.clone());
+            }
+        }
+        let empty = BTreeSet::new();
         let entries = shape_entries(&original);
         let next = std::sync::atomic::AtomicUsize::new(0);
         cases += std::thread::scope(|scope| {
@@ -146,13 +153,7 @@ fn an_unreadable_shape_entry_drops_only_the_properties_that_need_it() {
                         while let Some((entry, payload)) =
                             entries.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                         {
-                            let needing = baseline_properties
-                                .iter()
-                                .filter(|property| {
-                                    payload_root_file(property).as_deref() == Some(entry.as_str())
-                                })
-                                .map(|property| property.id.clone())
-                                .collect::<BTreeSet<_>>();
+                            let needing = by_entry.get(entry).unwrap_or(&empty);
                             let mut changed = original.clone();
                             changed[*payload] ^= 0xff;
                             let context = format!("{fixture} {entry}");
@@ -168,7 +169,7 @@ fn an_unreadable_shape_entry_drops_only_the_properties_that_need_it() {
                                 "{context}: {message}"
                             );
                             assert_eq!(
-                                dropped_ids(message).into_iter().collect::<BTreeSet<_>>(),
+                                &dropped_ids(message).into_iter().collect::<BTreeSet<_>>(),
                                 needing,
                                 "{context}"
                             );

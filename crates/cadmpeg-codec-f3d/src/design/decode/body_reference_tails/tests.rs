@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::test_support::body_reference_tail_fixture::{
-    archive, frame, frame_with_context, metadata,
+    archive, frame, frame_with_context, metadata, metadata_of, recipe_frame,
 };
 
 #[test]
@@ -86,6 +86,49 @@ fn a_context_uuid_without_its_closing_brace_leaves_the_tail_untyped() {
         let (bytes, frame) = frame_with_context(false, 8, 0, context);
         let root = View::over_retained(&bytes);
         assert!(prefix(root.child(frame.start, frame.member_end).unwrap(), frame, 0).is_none());
+    }
+}
+
+#[test]
+fn a_recipe_selection_names_its_body_node_in_the_versions_whose_layout_is_known() {
+    let node = Some(u64::MAX);
+    for (version, zeros, flag, nested, expected) in [
+        (1, 9, 0, 20, None),
+        (2, 10, 0, 20, node),
+        (2, 10, 1, 20, node),
+        (2, 10, 2, 20, None),
+        (2, 11, 0, 20, None),
+        (2, 10, 0, 19, None),
+        (3, 11, 0, 20, node),
+        (3, 11, 1, 20, node),
+        (3, 11, 2, 20, None),
+        (3, 10, 0, 20, None),
+        (3, 11, 0, 19, None),
+        (3, 11, 0, 21, None),
+        (4, 11, 0, 20, None),
+    ] {
+        let (bytes, frame) = recipe_frame(zeros, flag, nested);
+        let source = archive(&bytes, &metadata_of(RECIPE_SELECTION_GUID, frame, version));
+        crate::test_support::zip_fixture::with_scan(&source, |scan| {
+            let meta = scan
+                .parsed_metastream("FusionAssetName[Active]/Design1/MetaStream.dat")
+                .unwrap();
+            let frames = std::collections::HashMap::from([(frame.entity_id, frame)]);
+            let visited = |selects: fn(&SegmentTypeData) -> bool| {
+                let mut found = Vec::new();
+                let root = View::over_retained(&bytes);
+                for_each_selection(root, &meta, &frames, selects, |_, stored, nodes| {
+                    found.extend(nodes.iter().map(|node| (*node, stored)));
+                });
+                found
+            };
+            assert_eq!(
+                visited(is_recipe_selection_type).first().copied(),
+                expected.map(|node| (node, flag == 1)),
+                "version {version}, {zeros} zero bytes, flag {flag}, nested {nested}"
+            );
+            assert!(visited(is_selection_type).is_empty());
+        });
     }
 }
 

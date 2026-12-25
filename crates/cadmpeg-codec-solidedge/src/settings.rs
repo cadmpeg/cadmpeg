@@ -2,6 +2,8 @@
 //! Document settings: the typed property sets of `PSMcluster0` and the
 //! document unit system they select (`docs/formats/solidedge.md` §2).
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::report::loss::LossNote;
@@ -18,6 +20,9 @@ const MIN_RECORD_LEN: usize = 24;
 /// The largest name field a record stores, in bytes.
 // resource-cap: MAX_NAME_BYTES = 1
 const MAX_NAME_BYTES: usize = 512;
+/// The largest UTF-16LE string value field a record stores, in bytes.
+// resource-cap: MAX_STRING_BYTES = 1
+const MAX_STRING_BYTES: usize = 4096;
 
 /// The record naming the document length unit.
 const LENGTH_PROPERTY: &str = "DefaultDistancePrimary";
@@ -27,12 +32,14 @@ const ANGLE_PROPERTY: &str = "DefaultAnglePrimary";
 const UNITS_SET_INDEX: u32 = 2;
 
 /// One property value.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     /// Types 1, 2 and 6: a little-endian `u32`.
     Word(u32),
     /// Type 4: a little-endian IEEE 754 binary64.
     Real(f64),
+    /// Type 5: a length-prefixed, NUL-padded UTF-16LE string.
+    Text(String),
 }
 
 /// One named property record.
@@ -56,7 +63,7 @@ impl PropertySet {
             .find(|property| property.name == name)
             .and_then(|property| match property.value {
                 Value::Word(word) => Some(word),
-                Value::Real(_) => None,
+                Value::Real(_) | Value::Text(_) => None,
             })
     }
 }
@@ -108,33 +115,66 @@ fn walk(ctx: &DecodeContext<'_>, bytes: &[u8], start: usize) -> Option<(Property
     Some((PropertySet { index, properties }, at))
 }
 
-/// One record: `u32` name byte count `n`, `n` bytes of NUL-terminated
-/// UTF-16LE name, `u32` identifier, `u32` flag, `u32` type, and the value.
+/// One record: `u32` name byte count `n`, `n` bytes of UTF-16LE name
+/// filled with NUL, `u32` identifier, `u32` flag, `u32` type, and the value.
 fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property, usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     if !(4..=MAX_NAME_BYTES).contains(&length) || length % 2 != 0 {
         return None;
     }
     let start = at.checked_add(4)?;
-    let raw = bytes.get(start..start.checked_add(length)?)?;
-    if raw[length - 2..] != [0, 0] {
-        return None;
-    }
-    let name = ctx
-        .utf16le_text(raw, length / 2 - 1, false, "Solid Edge property name")
-        .ok()?;
-    if name.is_empty() || name.chars().any(char::is_control) {
-        return None;
-    }
+    let name = nul_padded_utf16(ctx, bytes, start, length, false, "Solid Edge property name")?;
     let fields = start + length;
     let kind = View::u32_le_at(bytes, fields + 8)?;
     let value_at = fields + 12;
     let (value, width) = match kind {
         1 | 2 | 6 => (Value::Word(View::u32_le_at(bytes, value_at)?), 4),
         4 => (Value::Real(View::f64_le_at(bytes, value_at)?), 8),
+        5 => {
+            let text_bytes = usize::try_from(View::u32_le_at(bytes, value_at)?).ok()?;
+            let text_at = value_at.checked_add(4)?;
+            let (text, width) = if text_bytes == 0 {
+                (String::new(), 4)
+            } else {
+                if text_bytes > MAX_STRING_BYTES || text_bytes % 2 != 0 {
+                    return None;
+                }
+                let text = nul_padded_utf16(
+                    ctx,
+                    bytes,
+                    text_at,
+                    text_bytes,
+                    true,
+                    "Solid Edge property string value",
+                )?;
+                (text, 4_usize.checked_add(text_bytes)?)
+            };
+            (Value::Text(text), width)
+        }
         _ => return None,
     };
     Some((Property { name, value }, value_at + width))
+}
+
+/// Reads a `length`-byte UTF-16LE field filled with trailing NUL code units.
+fn nul_padded_utf16(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    start: usize,
+    length: usize,
+    allow_empty: bool,
+    label: &'static str,
+) -> Option<String> {
+    let raw = bytes.get(start..start.checked_add(length)?)?;
+    let units = raw.chunks_exact(2).position(|unit| unit == [0, 0])?;
+    if raw[units * 2..].iter().any(|byte| *byte != 0) {
+        return None;
+    }
+    let text = ctx.utf16le_text(raw, units, false, label).ok()?;
+    if (!allow_empty && text.is_empty()) || text.chars().any(char::is_control) {
+        return None;
+    }
+    Some(text)
 }
 
 /// The document unit system the property sets select, with a loss for each
@@ -164,7 +204,8 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
         .find(|set| set.index == UNITS_SET_INDEX && set.word(LENGTH_PROPERTY).is_some())
     else {
         losses.push(SolidEdgeLossCode::UnitsUnread.note(format!(
-            "no {CLUSTER_STREAM} property set with index {UNITS_SET_INDEX} stores {LENGTH_PROPERTY}; the document unit system is not transferred"
+            "{}; the document unit system is not transferred",
+            absent_length_unit(sets)
         )));
         return None;
     };
@@ -186,6 +227,30 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
         mass: None,
         time: None,
     })
+}
+
+/// What `sets` lack where the units set stores no length unit code.
+fn absent_length_unit(sets: &[PropertySet]) -> String {
+    if sets.iter().any(|set| set.index == UNITS_SET_INDEX) {
+        return format!(
+            "the {CLUSTER_STREAM} property set with index {UNITS_SET_INDEX} stores no {LENGTH_PROPERTY} code"
+        );
+    }
+    let others: BTreeSet<_> = sets
+        .iter()
+        .filter(|set| set.word(LENGTH_PROPERTY).is_some())
+        .map(|set| set.index)
+        .collect();
+    let absent =
+        format!("{CLUSTER_STREAM} has no complete property set with index {UNITS_SET_INDEX}");
+    if others.is_empty() {
+        return format!("{absent}, and no other complete set stores {LENGTH_PROPERTY}");
+    }
+    let others: Vec<_> = others.iter().map(u32::to_string).collect();
+    format!(
+        "{absent}; {LENGTH_PROPERTY} is stored at index {}",
+        others.join(", ")
+    )
 }
 
 fn resolve(

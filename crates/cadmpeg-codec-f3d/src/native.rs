@@ -3,9 +3,11 @@
 
 #![deny(clippy::disallowed_methods)]
 
+use cadmpeg_core::text::hex_value;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::{parallelism, Schedule};
 
 #[cfg(test)]
 thread_local! {
@@ -28,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use cadmpeg_ir::native::catalogue::{Catalogue, FamilyRow, Phase};
 
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmHistoricalTransition, AsmHistory,
 };
@@ -80,46 +83,9 @@ use cadmpeg_asm::brep::records::{
     TransformHints, VertexOwnership, WireTopology,
 };
 
-/// Fast non-cryptographic hasher for internal bounded ID lookup tables.
-#[derive(Default)]
-struct FastStrHasher(u64);
-
-impl std::hash::Hasher for FastStrHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        let mut h = self.0;
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            let word = u64::from_ne_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]);
-            // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-            h = (h.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-        let mut tail = 0_u64;
-        for (i, &b) in chunks.remainder().iter().enumerate() {
-            tail |= u64::from(b) << (i * 8);
-        }
-        if !chunks.remainder().is_empty() {
-            // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-            h = (h.rotate_left(5) ^ tail).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-        let mixed = h ^ cadmpeg_core::decode::u64_from_index(bytes.len());
-        // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-        self.0 = mixed.wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-
-type FastStrMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FastStrHasher>>;
-
-fn owner_indices<'a>(ids: impl ExactSizeIterator<Item = &'a str>) -> FastStrMap<&'a str, usize> {
+fn owner_indices<'a>(ids: impl ExactSizeIterator<Item = &'a str>) -> FastMap<&'a str, usize> {
     let mut indexed =
-        FastStrMap::with_capacity_and_hasher(ids.len(), std::hash::BuildHasherDefault::default());
+        FastMap::with_capacity_and_hasher(ids.len(), std::hash::BuildHasherDefault::default());
     for (ordinal, id) in ids.enumerate() {
         indexed.insert(id, ordinal);
     }
@@ -428,22 +394,9 @@ fn push_hex_bytes(out: &mut String, raw: &[u8]) {
     }
 }
 
+/// Take a canonical JSON integer of `T` from the head of `input`.
 #[inline]
-fn take_json_u64(input: &str) -> Option<(u64, &str)> {
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == 0 || (i > 1 && bytes[0] == b'0') {
-        return None;
-    }
-    let val = input[..i].parse::<u64>().ok()?;
-    Some((val, &input[i..]))
-}
-
-#[inline]
-fn take_json_i64(input: &str) -> Option<(i64, &str)> {
+fn take_json_integer<T: std::str::FromStr>(input: &str) -> Option<(T, &str)> {
     let bytes = input.as_bytes();
     let mut i = 0;
     if bytes.first() == Some(&b'-') {
@@ -457,7 +410,7 @@ fn take_json_i64(input: &str) -> Option<(i64, &str)> {
     if digit_len == 0 || (digit_len > 1 && bytes[digits_start] == b'0') {
         return None;
     }
-    let val = input[..i].parse::<i64>().ok()?;
+    let val = input[..i].parse::<T>().ok()?;
     Some((val, &input[i..]))
 }
 
@@ -470,25 +423,25 @@ fn try_parse_canonical_asm_entity_change(
     let rest = json.strip_prefix("{\"id\":\"")?;
     let (id, rest) = take_unescaped_json_str(rest)?;
     let rest = rest.strip_prefix(",\"byte_offset\":")?;
-    let (byte_offset, rest) = take_json_u64(rest)?;
+    let (byte_offset, rest) = take_json_integer::<u64>(rest)?;
     let rest = rest.strip_prefix(",\"kind\":\"")?;
     let (kind, rest) = if let Some(rest) = rest.strip_prefix("insert\",\"new_ref\":") {
-        let (new, rest) = take_json_i64(rest)?;
+        let (new, rest) = take_json_integer::<i64>(rest)?;
         (
             crate::history_records::AsmEntityChangeKind::Insert { new },
             rest,
         )
     } else if let Some(rest) = rest.strip_prefix("delete\",\"old_ref\":") {
-        let (old, rest) = take_json_i64(rest)?;
+        let (old, rest) = take_json_integer::<i64>(rest)?;
         (
             crate::history_records::AsmEntityChangeKind::Delete { old },
             rest,
         )
     } else {
         let rest = rest.strip_prefix("update\",\"new_ref\":")?;
-        let (new, rest) = take_json_i64(rest)?;
+        let (new, rest) = take_json_integer::<i64>(rest)?;
         let rest = rest.strip_prefix(",\"old_ref\":")?;
-        let (old, rest) = take_json_i64(rest)?;
+        let (old, rest) = take_json_integer::<i64>(rest)?;
         (
             crate::history_records::AsmEntityChangeKind::Update { old, new },
             rest,
@@ -507,16 +460,6 @@ fn try_parse_canonical_asm_entity_change(
     })
 }
 
-#[inline]
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 /// Fast canonical parser for framed `asm_history_records` records emitted by
 /// `emit_asm_history_records`. Returns `None` on opaque records or any
 /// non-canonical form so `NativeRecord::to_typed_fast` falls back to `serde_json`.
@@ -526,14 +469,14 @@ fn try_parse_canonical_asm_history_record(
     let rest = json.strip_prefix("{\"id\":\"")?;
     let (id, rest) = take_unescaped_json_str(rest)?;
     let rest = rest.strip_prefix(",\"byte_offset\":")?;
-    let (byte_offset, mut rest) = take_json_u64(rest)?;
+    let (byte_offset, mut rest) = take_json_integer::<u64>(rest)?;
     let mut entity_references = Vec::new();
     if let Some(mut arr) = rest.strip_prefix(",\"entity_references\":[") {
         if let Some(after) = arr.strip_prefix(']') {
             rest = after;
         } else {
             loop {
-                let (val, after) = take_json_i64(arr)?;
+                let (val, after) = take_json_integer::<i64>(arr)?;
                 entity_references.push(val);
                 if let Some(next) = after.strip_prefix(',') {
                     arr = next;
@@ -545,7 +488,7 @@ fn try_parse_canonical_asm_history_record(
         }
     }
     let rest = rest.strip_prefix(",\"index\":")?;
-    let (index, rest) = take_json_u64(rest)?;
+    let (index, rest) = take_json_integer::<u64>(rest)?;
     let rest = rest.strip_prefix(",\"name\":\"")?;
     let (name, rest) = take_unescaped_json_str(rest)?;
     let rest = rest.strip_prefix(",\"parent\":\"")?;
@@ -558,10 +501,10 @@ fn try_parse_canonical_asm_history_record(
     }
     let mut raw_bytes = Vec::new();
     for pair in hex_bytes.chunks_exact(2) {
-        raw_bytes.push((hex_nibble(pair[0])? << 4) | hex_nibble(pair[1])?);
+        raw_bytes.push((hex_value(pair[0])? << 4) | hex_value(pair[1])?);
     }
     let revision_id = if let Some(after) = rest.strip_prefix(",\"revision_id\":") {
-        let (rev, after) = take_json_i64(after)?;
+        let (rev, after) = take_json_integer::<i64>(after)?;
         rest = after;
         Some(rev)
     } else {
@@ -625,7 +568,7 @@ fn emit_asm_delta_states_inner(
         .flat_map(crate::history_records::AsmHistory::states)
         .map(map_state)
         .collect::<Vec<_>>();
-    namespace.set_arena_par(ctx, arena, &states)
+    namespace.set_arena_forked(ctx, Schedule::at_once(parallelism()), arena, &states, 1)
 }
 
 fn emit_asm_delta_states(
@@ -831,9 +774,8 @@ fn emit_asm_history_records(
     Ok(())
 }
 
-/// Batch short records so workers do not contend for the ordered stream
-/// on each row. Admit the whole trace or replay from the first row, which
-/// also preserves the original ordinal on conversion errors.
+/// Store `rows` on workers: many rows in batches, few rows one by one, since
+/// some families hold few but large rows.
 fn store_rows<T: Serialize + Sync>(
     namespace: &mut cadmpeg_ir::NativeNamespace,
     ctx: &DecodeContext<'_>,
@@ -841,26 +783,8 @@ fn store_rows<T: Serialize + Sync>(
     rows: &[T],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
     const BATCH: usize = 256;
-    let workers = cadmpeg_core::parallelism();
-    if workers < 2 || rows.len() < 2 * BATCH {
-        return namespace.set_arena_par(ctx, name, rows);
-    }
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let local = ctx.checkpoint().resume(&arena);
-    let chunks = rows.chunks(BATCH).collect::<Vec<_>>();
-    let batches = local.fork_prefix(workers, &chunks, |decode, chunk| {
-        cadmpeg_ir::native::arena_from(
-            decode,
-            chunk.iter().map(Ok::<_, cadmpeg_ir::NativeConvertError>),
-        )
-        .ok()
-    });
-    if batches.len() == chunks.len() && ctx.accept_trace(&local.take_trace()) {
-        let records = batches.into_iter().flatten().collect();
-        return namespace.set_arena_records(name, records);
-    }
-    drop(batches);
-    namespace.set_arena(ctx, name, rows)
+    let batch = if rows.len() < 2 * BATCH { 1 } else { BATCH };
+    namespace.set_arena_forked(ctx, Schedule::at_once(parallelism()), name, rows, batch)
 }
 
 const F3D_FAMILIES: &[F3dFamilyRow] = &[
@@ -2432,6 +2356,7 @@ impl F3dNative {
             namespace,
             None,
             Self::is_namespace_compacted(namespace),
+            false,
         )
     }
 
@@ -2444,7 +2369,46 @@ impl F3dNative {
         namespace: &cadmpeg_ir::NativeNamespace,
         skip_pipe_admit: bool,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
-        Self::load_impl(ctx, namespace, None, skip_pipe_admit)
+        Self::load_impl(ctx, namespace, None, skip_pipe_admit, false)
+    }
+
+    /// Arenas read by surviving validation groups when a compacted namespace is
+    /// validated with an inline retained source image.
+    pub(crate) fn is_compacted_validation_arena(name: &str) -> bool {
+        matches!(
+            name,
+            "asm_histories"
+                | "construction_recipes"
+                | "design_configurations"
+                | "design_dimension_locus_groups"
+                | "design_dimension_locus_pairs"
+                | "design_dimension_null_locus_pairs"
+                | "design_entity_headers"
+                | "design_face_source_groups"
+                | "design_intent_failures"
+                | "design_parameter_companions"
+                | "design_parameter_owners"
+                | "design_parameter_scopes"
+                | "design_parameters"
+                | "design_record_headers"
+                | "design_sketch_placements"
+                | "design_types"
+                | "persistent_design_links"
+                | "persistent_subentity_tags"
+                | "sketch_curve_identities"
+                | "sketch_points"
+                | "sketch_relations"
+                | "sketch_surfaces"
+        )
+    }
+
+    /// Load only the arenas read by surviving validation groups on a
+    /// source-image-compacted namespace.
+    pub(crate) fn load_for_compacted_validation(
+        ctx: &DecodeContext<'_>,
+        namespace: &cadmpeg_ir::NativeNamespace,
+    ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
+        Self::load_impl(ctx, namespace, None, true, true)
     }
 
     pub(crate) fn load_fragment(
@@ -2457,6 +2421,7 @@ impl F3dNative {
             namespace,
             Some(&mut skipped),
             Self::is_namespace_compacted(namespace),
+            false,
         )?;
         Ok((native, skipped))
     }
@@ -2486,98 +2451,115 @@ impl F3dNative {
         namespace: &cadmpeg_ir::NativeNamespace,
         mut skipped: Option<&mut Vec<String>>,
         skip_pipe_admit: bool,
+        compacted_only: bool,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
-        let mut native = Self::load_non_history_arenas(ctx, namespace, skipped.as_deref_mut())?;
+        let mut native =
+            Self::load_non_history_arenas(ctx, namespace, skipped.as_deref_mut(), compacted_only)?;
         let states: Vec<crate::history_records::AsmDeltaState> =
             Self::read_arena(ctx, namespace, "asm_delta_states", skipped.as_deref_mut())?;
-        let boards: Vec<crate::history_records::AsmBulletinBoard> = Self::read_arena(
-            ctx,
-            namespace,
-            "asm_bulletin_boards",
-            skipped.as_deref_mut(),
-        )?;
-        let changes: Vec<crate::history_records::AsmEntityChange> = {
-            let mut records = Vec::new();
-            for record in namespace.arena_iter_as_for_decode_fast(
-                ctx,
-                "asm_entity_changes",
-                try_parse_canonical_asm_entity_change,
-            ) {
-                match record {
-                    Ok(record) => records.push(record),
-                    Err(error) if ctx.resource_refusal().is_some() => return Err(error),
-                    Err(error) => match skipped.as_deref_mut() {
-                        Some(skipped) => skipped.push(format!("asm_entity_changes: {error}")),
-                        None => return Err(error),
-                    },
-                }
-            }
-            records
+        let has_arena = |target: &str| {
+            namespace
+                .arenas()
+                .iter()
+                .any(|(name, records)| name.as_str() == target && !records.is_empty())
         };
-        let records: Vec<crate::history_records::AsmHistoryRecord> = {
-            let mut records = Vec::new();
-            for record in namespace.arena_iter_as_for_decode_fast(
+        let load_history_children = !compacted_only
+            || has_arena("asm_bulletin_boards")
+            || has_arena("asm_entity_changes")
+            || has_arena("asm_history_records");
+        let attached_states = if load_history_children {
+            let boards: Vec<crate::history_records::AsmBulletinBoard> = Self::read_arena(
                 ctx,
-                "asm_history_records",
-                try_parse_canonical_asm_history_record,
-            ) {
-                match record {
-                    Ok(record) => records.push(record),
-                    Err(error) if ctx.resource_refusal().is_some() => return Err(error),
-                    Err(error) => match skipped.as_deref_mut() {
-                        Some(skipped) => skipped.push(format!("asm_history_records: {error}")),
-                        None => return Err(error),
-                    },
+                namespace,
+                "asm_bulletin_boards",
+                skipped.as_deref_mut(),
+            )?;
+            let changes: Vec<crate::history_records::AsmEntityChange> = {
+                let mut records = Vec::new();
+                for record in namespace.arena_iter_as_for_decode_fast(
+                    ctx,
+                    "asm_entity_changes",
+                    try_parse_canonical_asm_entity_change,
+                ) {
+                    match record {
+                        Ok(record) => records.push(record),
+                        Err(error) if ctx.resource_refusal().is_some() => return Err(error),
+                        Err(error) => match skipped.as_deref_mut() {
+                            Some(skipped) => skipped.push(format!("asm_entity_changes: {error}")),
+                            None => return Err(error),
+                        },
+                    }
                 }
+                records
+            };
+            let records: Vec<crate::history_records::AsmHistoryRecord> = {
+                let mut records = Vec::new();
+                for record in namespace.arena_iter_as_for_decode_fast(
+                    ctx,
+                    "asm_history_records",
+                    try_parse_canonical_asm_history_record,
+                ) {
+                    match record {
+                        Ok(record) => records.push(record),
+                        Err(error) if ctx.resource_refusal().is_some() => return Err(error),
+                        Err(error) => match skipped.as_deref_mut() {
+                            Some(skipped) => skipped.push(format!("asm_history_records: {error}")),
+                            None => return Err(error),
+                        },
+                    }
+                }
+                records
+            };
+            let board_indices = owner_indices(boards.iter().map(|board| board.id.as_str()));
+            let changes_by_board = group_by_owner_map(
+                changes,
+                &board_indices,
+                boards.len(),
+                |change| &change.id,
+                |change| &change.parent,
+                skipped.as_deref_mut(),
+            )?;
+            let mut attached_boards = Vec::new();
+            for (mut board, mut changes) in boards.into_iter().zip(changes_by_board) {
+                // Grouping matched each parent to this board's id; share its text.
+                for change in &mut changes {
+                    change.parent = board.id.clone();
+                }
+                board.changes = changes;
+                attached_boards.push(board);
             }
-            records
+            let boards = attached_boards;
+            let state_indices = owner_indices(states.iter().map(|state| state.id.as_str()));
+            let boards_by_state = group_by_owner_map(
+                boards,
+                &state_indices,
+                states.len(),
+                |board| &board.id,
+                |board| &board.parent,
+                skipped.as_deref_mut(),
+            )?;
+            let records_by_state = group_by_owner_map(
+                records,
+                &state_indices,
+                states.len(),
+                |record| &record.id,
+                |record| &record.parent,
+                skipped.as_deref_mut(),
+            )?;
+            let mut attached_states = Vec::new();
+            for ((mut state, bulletin_boards), records) in states
+                .into_iter()
+                .zip(boards_by_state)
+                .zip(records_by_state)
+            {
+                state.bulletin_boards = bulletin_boards;
+                state.records = records;
+                attached_states.push(state);
+            }
+            attached_states
+        } else {
+            states
         };
-        let board_indices = owner_indices(boards.iter().map(|board| board.id.as_str()));
-        let changes_by_board = group_by_owner_map(
-            changes,
-            &board_indices,
-            boards.len(),
-            |change| &change.id,
-            |change| &change.parent,
-            skipped.as_deref_mut(),
-        )?;
-        let mut attached_boards = Vec::new();
-        for (mut board, mut changes) in boards.into_iter().zip(changes_by_board) {
-            // Grouping matched each parent to this board's id; share its text.
-            for change in &mut changes {
-                change.parent = board.id.clone();
-            }
-            board.changes = changes;
-            attached_boards.push(board);
-        }
-        let boards = attached_boards;
-        let state_indices = owner_indices(states.iter().map(|state| state.id.as_str()));
-        let boards_by_state = group_by_owner_map(
-            boards,
-            &state_indices,
-            states.len(),
-            |board| &board.id,
-            |board| &board.parent,
-            skipped.as_deref_mut(),
-        )?;
-        let records_by_state = group_by_owner_map(
-            records,
-            &state_indices,
-            states.len(),
-            |record| &record.id,
-            |record| &record.parent,
-            skipped.as_deref_mut(),
-        )?;
-        let mut attached_states = Vec::new();
-        for ((mut state, bulletin_boards), records) in states
-            .into_iter()
-            .zip(boards_by_state)
-            .zip(records_by_state)
-        {
-            state.bulletin_boards = bulletin_boards;
-            state.records = records;
-            attached_states.push(state);
-        }
         let states = attached_states;
         let history_indices = owner_indices(
             native
@@ -2617,6 +2599,7 @@ impl F3dNative {
         ctx: &DecodeContext<'_>,
         namespace: &cadmpeg_ir::NativeNamespace,
         mut skipped: Option<&mut Vec<String>>,
+        compacted_only: bool,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
         type Assign = Box<dyn FnOnce(&mut F3dNative) + Send>;
         type Reader = fn(
@@ -2654,27 +2637,32 @@ impl F3dNative {
         };
         macro_rules! fields {
             ($($field:ident),+ $(,)?) => {{
-                let readers: &[Reader] = &[$(
-                    |ctx, namespace, skipped| {
-                        let rows = Self::read_arena(ctx, namespace, stringify!($field), skipped)?;
-                        Ok(Box::new(move |native| native.$field = rows))
-                    }
+                let entries: &[(&str, Reader)] = &[$(
+                    (
+                        stringify!($field),
+                        |ctx, namespace, skipped| {
+                            let rows = Self::read_arena(ctx, namespace, stringify!($field), skipped)?;
+                            Ok(Box::new(move |native| native.$field = rows))
+                        },
+                    )
                 ),+];
-                let workers = cadmpeg_core::parallelism();
-                let mut done = 0;
-                if skipped.is_none() && workers > 1 {
-                    let results = ctx.fork_each(workers, readers, |local, read| {
-                        read(local, namespace, None).ok()
-                    });
-                    for result in results {
-                        if !ctx.commit_fork(&result) {
-                            break;
-                        }
-                        (result.value)(&mut native);
-                        done += 1;
-                    }
+                let readers: Vec<Reader> = entries
+                    .iter()
+                    .filter(|(name, _)| !compacted_only || Self::is_compacted_validation_arena(name))
+                    .map(|(_, read)| *read)
+                    .collect();
+                let on_forks = if skipped.is_none() {
+                    ctx.fork_prefix(parallelism(), &readers, |ctx, read| {
+                        read(ctx, namespace, None).ok()
+                    })
+                } else {
+                    Vec::new()
+                };
+                let rest = &readers[on_forks.len()..];
+                for set in on_forks {
+                    set(&mut native);
                 }
-                for read in &readers[done..] {
+                for read in rest {
                     read(ctx, namespace, skipped.as_deref_mut())?(&mut native);
                 }
             }};
@@ -2861,16 +2849,15 @@ impl F3dNative {
         Ok(())
     }
 
-    /// Source-backed arenas read directly by sidecarless `writer/generate`.
-    /// Retained verbatim on compacted decode so default-decoded IR keeps
-    /// byte-identical sidecarless synthesis without requiring `source_image`.
+    /// Source-backed arenas read directly by sidecarless `writer/generate` and
+    /// retained validation groups. Retained verbatim on compacted decode so
+    /// default-decoded IR keeps surviving validation checks intact without
+    /// requiring `source_image`.
     pub(crate) fn is_generate_retained_arena(name: &str) -> bool {
         matches!(
             name,
             "body_native_keys"
-                | "body_visibilities"
                 | "construction_recipes"
-                | "creation_timestamps"
                 | "design_body_members"
                 | "design_configurations"
                 | "design_entity_headers"
@@ -2881,19 +2868,31 @@ impl F3dNative {
                 | "design_parameters"
                 | "design_record_headers"
                 | "design_types"
+                | "persistent_design_links"
+                | "persistent_subentity_tags"
+                | "sketch_curve_identities"
+                | "sketch_points"
+                | "sketch_relations"
+                | "sketch_texts"
+        )
+    }
+
+    /// Source-backed arenas omitted only for standalone `.f3d` root scopes
+    /// (whose `FILE_SOURCE_IMAGE_ID` lets `writer/target` restore them on
+    /// demand). Multi-document `.f3z` members retain them because the
+    /// generator has no per-member source-image restore path.
+    pub(crate) fn is_standalone_only_source_backed(name: &str) -> bool {
+        matches!(
+            name,
+            "body_visibilities"
+                | "creation_timestamps"
                 | "edge_continuities"
                 | "edge_ownerships"
                 | "face_sidedness"
                 | "lost_edge_references"
                 | "mesh_surface_sentinels"
-                | "persistent_design_links"
                 | "persistent_references"
-                | "persistent_subentity_tags"
-                | "sketch_curve_identities"
                 | "sketch_curve_links"
-                | "sketch_points"
-                | "sketch_relations"
-                | "sketch_texts"
                 | "tolerant_coedge_parameters"
                 | "tolerant_edge_tails"
                 | "tolerant_vertex_tails"
@@ -2934,7 +2933,22 @@ impl F3dNative {
                 | "asm_entity_changes"
                 | "asm_history_records"
                 | "asm_face_boundaries"
+                | "body_visibilities"
+                | "creation_timestamps"
+                | "edge_continuities"
+                | "edge_ownerships"
                 | "face_native_keys"
+                | "face_sidedness"
+                | "lost_edge_references"
+                | "mesh_surface_sentinels"
+                | "persistent_references"
+                | "sketch_curve_links"
+                | "tolerant_coedge_parameters"
+                | "tolerant_edge_tails"
+                | "tolerant_vertex_tails"
+                | "transform_hints"
+                | "vertex_ownerships"
+                | "wire_topologies"
                 // ACT, patch-only, and unlinked design/sketch arenas.
                 | "act_component_links"
                 | "act_entities"
@@ -2975,12 +2989,15 @@ impl F3dNative {
     }
 
     /// Never-linked source-backed arenas still read by standalone
-    /// `joint_descent`, `scene`, or `tree` between `Session::finalize` and
-    /// `finish_standalone`.
+    /// `joint_descent`, `scene`, `tree`, or `design_v11::records::Records::load`
+    /// between `Session::finalize` and pre-state compaction.
     pub(crate) fn kept_until_standalone_compact(name: &str) -> bool {
         matches!(
             name,
-            "design_component_naming_spaces" | "display_poses" | "xref_designs"
+            "body_visibilities"
+                | "design_component_naming_spaces"
+                | "display_poses"
+                | "xref_designs"
         )
     }
 
@@ -2988,7 +3005,8 @@ impl F3dNative {
     /// `scene`, or `design_v11::records::Records::load` before
     /// `f3z::finalize_result` compacts them.
     pub(crate) fn kept_until_f3z_compact(name: &str) -> bool {
-        Self::kept_until_standalone_compact(name)
+        Self::is_standalone_only_source_backed(name)
+            || Self::kept_until_standalone_compact(name)
             || matches!(
                 name,
                 "design_body_bindings"
@@ -3014,7 +3032,20 @@ impl F3dNative {
     /// matching a document compacted against a retained `source_image`.
     pub(crate) fn is_namespace_compacted(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
         !namespace.arenas().iter().any(|(name, records)| {
-            !records.is_empty() && Self::is_never_linked_source_backed(name.as_str())
+            let arena_name = name.as_str();
+            if records.is_empty() || !Self::is_never_linked_source_backed(arena_name) {
+                return false;
+            }
+            if Self::is_standalone_only_source_backed(arena_name) {
+                records.iter().any(|record| {
+                    record
+                        .id()
+                        .strip_prefix("f3d:")
+                        .is_some_and(|rest| !rest.contains('@'))
+                })
+            } else {
+                true
+            }
         })
     }
 
@@ -3126,6 +3157,21 @@ impl F3dNative {
             display_poses,
             xref_designs,
             asm_face_boundaries,
+            body_visibilities,
+            creation_timestamps,
+            edge_continuities,
+            edge_ownerships,
+            face_sidedness,
+            lost_edge_references,
+            mesh_surface_sentinels,
+            persistent_references,
+            sketch_curve_links,
+            tolerant_coedge_parameters,
+            tolerant_edge_tails,
+            tolerant_vertex_tails,
+            transform_hints,
+            vertex_ownerships,
+            wire_topologies,
         );
         // Merge native_ref-filtered arenas in baseline order so retained rows
         // keep their values while omitted unlinked rows come back from baseline.

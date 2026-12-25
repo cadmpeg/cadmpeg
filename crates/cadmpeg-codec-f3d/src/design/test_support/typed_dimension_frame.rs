@@ -14,6 +14,7 @@ use crate::records::references::DesignClassTag;
 use crate::records::sketch_geometry::{
     SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
 };
+use crate::test_support::zip_fixture::manifest_archive;
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16, typed_local_reference};
 use cadmpeg_ir::math::Point2;
 
@@ -304,16 +305,7 @@ impl Frame {
     }
 
     pub(crate) fn archive(&self, bulk: &[u8]) -> Vec<u8> {
-        use std::io::{Cursor, Write};
-
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-        zip.start_file(STREAM, stored).unwrap();
-        zip.write_all(bulk).unwrap();
-        zip.start_file(META, stored).unwrap();
-        zip.write_all(&self.metastream()).unwrap();
-        zip.finish().unwrap().into_inner()
+        manifest_archive(&[(STREAM, bulk), (META, &self.metastream())])
     }
 
     /// The frames that `reader` decodes from the stream.
@@ -326,7 +318,12 @@ impl Frame {
     ) -> Vec<DesignDimensionAnnotationFrame> {
         let (bytes, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
-        let owners = [owner(owner_offset, dimension.record_index)];
+        let owners = [owner(
+            OWNER,
+            owner_offset,
+            dimension.record_index,
+            COMPANION,
+        )];
         let companions = [self.holder()];
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
@@ -361,7 +358,12 @@ impl Frame {
     pub(crate) fn losses(&self) -> Vec<cadmpeg_ir::report::loss::LossKind> {
         let (bytes, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
-        let owners = [owner(owner_offset, dimension.record_index)];
+        let owners = [owner(
+            OWNER,
+            owner_offset,
+            dimension.record_index,
+            COMPANION,
+        )];
         let companions = [self.holder()];
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
@@ -399,7 +401,12 @@ impl Frame {
         let (_, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         crate::native::F3dNative {
-            design_parameter_owners: vec![owner(owner_offset, dimension.record_index)],
+            design_parameter_owners: vec![owner(
+                OWNER,
+                owner_offset,
+                dimension.record_index,
+                COMPANION,
+            )],
             design_parameters: vec![dimension],
             design_parameter_companions: vec![self.holder()],
             sketch_points: vec![point(FIRST), point(SECOND)],
@@ -429,13 +436,18 @@ pub(crate) fn parameter(owner_offset: u64, kind: Kind) -> DesignParameter {
     .expect("located parameter")
 }
 
-pub(crate) fn owner(owner_offset: u64, parameter_record_index: u32) -> DesignParameterOwner {
+pub(crate) fn owner(
+    record_index: u32,
+    owner_offset: u64,
+    parameter_record_index: u32,
+    companion_record_index: u32,
+) -> DesignParameterOwner {
     DesignParameterOwner::from_parts(DesignParameterOwnerWire {
         id: crate::ids::native_design_parameter_owner_id(STREAM, owner_offset),
         byte_offset: owner_offset,
         frame_length: 104,
         class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
-        record_index: OWNER,
+        record_index,
         scope_record_index: 9,
         local_ordinal: 0,
         evaluated_value: cadmpeg_ir::scalar::FiniteReal::try_from(0.1).unwrap(),
@@ -443,8 +455,76 @@ pub(crate) fn owner(owner_offset: u64, parameter_record_index: u32) -> DesignPar
         parameter_record_index,
         owned_ordinal: 0,
         variant: Some(0),
-        companion_record_index: COMPANION,
+        companion_record_index,
     })
+    .unwrap()
+}
+
+/// A parameter owner in the 68-byte form, which stores no parameter scope.
+pub(crate) fn unscoped_owner(
+    record_index: u32,
+    owner_offset: u64,
+    parameter_record_index: u32,
+    companion_record_index: u32,
+) -> DesignParameterOwner {
+    DesignParameterOwner::from_parts(DesignParameterOwnerWire {
+        id: crate::ids::native_design_parameter_owner_id(STREAM, owner_offset),
+        byte_offset: owner_offset,
+        frame_length: 68,
+        class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
+        record_index,
+        scope_record_index: 0,
+        local_ordinal: 0,
+        evaluated_value: cadmpeg_ir::scalar::FiniteReal::try_from(0.1).unwrap(),
+        evaluated_value_offset: owner_offset + 100,
+        parameter_record_index,
+        owned_ordinal: 0,
+        variant: None,
+        companion_record_index,
+    })
+    .unwrap()
+}
+
+/// The annotation frame at `byte_offset`, with one null operand, that names
+/// `owner` as its governing owner and `sketch` as its sketch.
+pub(crate) fn annotation_of(
+    byte_offset: u64,
+    owner: u32,
+    sketch: u32,
+) -> DesignDimensionAnnotationFrame {
+    DesignDimensionAnnotationFrame::try_new(
+        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+            id: format!(
+                "{}:design-dimension-annotation-frame#{byte_offset}",
+                crate::ids::native_scope(STREAM)
+            ),
+            companion_record_index: None,
+            governing_companion_record_index: COMPANION,
+            byte_offset,
+            class_tag: "298".to_owned().try_into().unwrap(),
+            record_index: FRAME,
+            frame_length: 59,
+            operands: vec![
+                crate::records::dimensions::DesignDimensionAnnotationOperand {
+                    geometry_record_index: None,
+                    geometry_reference_offset: byte_offset + 25,
+                    role: 9,
+                    role_offset: byte_offset + 35,
+                },
+            ],
+            entity_genesis: None,
+            metadata_absent: true,
+            annotation_bytes: Vec::new(),
+            annotation_byte_offset: byte_offset + 40,
+            governing_owner_record_index: owner,
+            governing_owner_reference_offset: byte_offset + 41,
+            return_members: Vec::new(),
+            paired_class_tag: "287".to_owned().try_into().unwrap(),
+            paired_byte_offset: byte_offset + 59,
+            owner_reference: sketch,
+            owner_reference_offset: byte_offset + 79,
+        },
+    )
     .unwrap()
 }
 

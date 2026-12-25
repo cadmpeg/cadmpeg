@@ -10,6 +10,7 @@
 
 pub(super) mod dimensions;
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::design::construction::{
@@ -39,7 +40,7 @@ use super::parameters::{OwnedParameter, ParameterPlan};
 use cadmpeg_ir::design::units::UnitSymbol;
 
 /// The largest departure of a sketch normal from its origin plane's axis.
-const NORMAL_TOLERANCE: f64 = 1e-9;
+pub(super) const NORMAL_TOLERANCE: f64 = 1e-9;
 /// The largest component of a mapped source sketch axis across the Fusion
 /// sketch axis it lies along.
 const AXIS_TOLERANCE: f64 = 1e-9;
@@ -51,6 +52,8 @@ const MM_PER_CM: f64 = 10.0;
 const FULL_TURN: f64 = std::f64::consts::TAU;
 /// Why a sketch whose plane is parallel to no origin plane is not written.
 const TILTED: &str = "lies on a plane tilted from every origin plane";
+/// Why a point loses the role it holds in a curve.
+const OFF_ROLE: &str = "the point lies off that place of the curve, so the curve does not use it";
 /// The expression of a construction plane's `ExtraOffset` parameter (f3d.md
 /// §3.1, "Offset parameters").
 const EXTRA_OFFSET: &str = "0.00 mm";
@@ -497,13 +500,6 @@ impl SketchPlan<'_> {
         ordinal
     }
 
-    /// Whether `feature` is written as a `Sketch` item.
-    pub(super) fn writes(&self, feature: &FeatureId) -> bool {
-        self.items
-            .iter()
-            .any(|item| item.feature() == Some(feature))
-    }
-
     /// Why the sketch of the `Sketch` feature `feature` is not written.
     pub(super) fn why_unwritten(&self, feature: &Feature) -> Option<&str> {
         let FeatureOperation::Sketch(sketch) = &feature.definition.operation else {
@@ -627,7 +623,7 @@ impl<'a> SketchPlan<'a> {
             .iter()
             .find(|sketch| &sketch.id == id)
             .ok_or("has no sketch record")?;
-        if matches!(feature.suppressed, Some(Dimension::Literal(true))) {
+        if feature.is_suppressed() {
             return Err("is suppressed".into());
         }
         if let Some(reason) = dropped.get(id) {
@@ -719,7 +715,8 @@ fn placement<'a>(
     }
     let base = OriginPlane::along(normal).ok_or(TILTED)?;
     let offset = dot(origin, base.axes()[2]);
-    if matches!(picked, Some(Pick::Unread)) && offset.abs() <= tolerance {
+    let free = construction.inputs.is_empty() && construction.after.is_empty();
+    if (free || matches!(picked, Some(Pick::Unread))) && offset.abs() <= tolerance {
         return Ok((
             Placement::Origin(base),
             Frame::new(base.axes(), frame, origin),
@@ -747,24 +744,36 @@ enum Pick {
 /// `Coincident` pick of a principal plane, or of a datum that is one, or an
 /// unread selection.
 fn picked_plane(target: &CadIr, construction: &Construction<kinds::Frame>) -> Option<Pick> {
+    if let Some(plane) = coincident_origin_plane(&construction.inputs) {
+        return Some(Pick::Plane(plane));
+    }
     let [input] = construction.inputs.as_slice() else {
         return None;
     };
     match picks(input)? {
         Picks::Unread => Some(Pick::Unread),
         Picks::Named(members) => match members.as_slice() {
-            [picked] => match &picked.target {
-                PickTarget::Principal { entity, .. } => OriginPlane::of(*entity).map(Pick::Plane),
-                PickTarget::Datum {
-                    feature,
-                    part: None,
-                } => datum_plane(target, feature).map(Pick::Plane),
-                _ => None,
-            },
+            [Picked {
+                target:
+                    PickTarget::Datum {
+                        feature,
+                        part: None,
+                    },
+                ..
+            }] => datum_plane(target, feature).map(Pick::Plane),
             _ => None,
         },
         Picks::Rule { .. } => None,
     }
+}
+
+/// The origin plane that the one input of a plane or frame coincides with.
+fn coincident_origin_plane(inputs: &[ConstructionInput]) -> Option<OriginPlane> {
+    let [input] = inputs else {
+        return None;
+    };
+    picks(input)?;
+    OriginPlane::of(input.principal()?.0)
 }
 
 fn picks(input: &ConstructionInput) -> Option<&Picks<cadmpeg_ir::design::selection::Ordered>> {
@@ -778,8 +787,7 @@ fn picks(input: &ConstructionInput) -> Option<&Picks<cadmpeg_ir::design::selecti
     }
 }
 
-/// The origin plane a datum plane feature states as one `Whole` `Coincident`
-/// pick of a principal plane.
+/// The origin plane that a datum plane feature coincides with.
 fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<OriginPlane> {
     let datum = target.design.features.iter().find(|f| &f.id == feature)?;
     if datum.unstated.is_some() {
@@ -791,19 +799,7 @@ fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<OriginPlane> {
     let DatumElement::Plane(plane) = &datum.element else {
         return None;
     };
-    let [input] = plane.inputs.as_slice() else {
-        return None;
-    };
-    let Picks::Named(members) = picks(input)? else {
-        return None;
-    };
-    match members.as_slice() {
-        [picked] => match &picked.target {
-            PickTarget::Principal { entity, .. } => OriginPlane::of(*entity),
-            _ => None,
-        },
-        _ => None,
-    }
+    coincident_origin_plane(&plane.inputs)
 }
 
 /// The map from a source sketch's coordinates (mm) to Fusion's sketch
@@ -894,6 +890,14 @@ impl Notes {
     }
 }
 
+/// A written point that holds `role` in a curve of its sketch.
+struct RolePoint<'a> {
+    role: &'a DefiningRole,
+    entity: &'a SketchEntityId,
+    /// The index of the point among the planned points.
+    point: usize,
+}
+
 /// The names that `sketch` states, in the order the writer tries them for
 /// its one display name: the name of the sketch feature that is `feature`,
 /// unless the sketch is `kept` inside it, then the sketch's own name. The
@@ -975,11 +979,20 @@ impl<'a> PlannedSketch<'a> {
         let tolerance = target.tolerances.linear.get().max(MIN_LINEAR_TOLERANCE);
         let origin = frame.origin[0].hypot(frame.origin[1]) <= tolerance;
         let mut written = HashMap::<&SketchEntityId, Entity>::new();
+        let mut role_points = HashMap::<&SketchEntityId, Vec<RolePoint<'_>>>::new();
         for entity in &entities {
             if let Some(PlanarCurve::Point(point)) = written_curve(entity) {
                 let point = point.get();
-                written.insert(&entity.id, Entity::Point(planned.points.len()));
+                let index = planned.points.len();
+                written.insert(&entity.id, Entity::Point(index));
                 planned.points.push(frame.point(point.u, point.v));
+                for role in &entity.roles {
+                    role_points.entry(&role.of).or_default().push(RolePoint {
+                        role: &role.role,
+                        entity: &entity.id,
+                        point: index,
+                    });
+                }
             }
         }
         for entity in &entities {
@@ -992,16 +1005,19 @@ impl<'a> PlannedSketch<'a> {
             }
             match curve {
                 Some(PlanarCurve::Point(_)) => {}
-                Some(curve) => match planned.curve(curve, &entity.id, &entities, &written, frame) {
-                    Ok(geometry) => {
-                        written.insert(&entity.id, Entity::Curve(planned.curves.len()));
-                        planned.curves.push(PlannedCurve {
-                            geometry,
-                            construction: entity.construction == Some(true),
-                        });
+                Some(curve) => {
+                    let held = role_points.get(&entity.id).map_or(&[][..], Vec::as_slice);
+                    match planned.curve(curve, &entity.id, held, tolerance, frame, notes) {
+                        Ok(geometry) => {
+                            written.insert(&entity.id, Entity::Curve(planned.curves.len()));
+                            planned.curves.push(PlannedCurve {
+                                geometry,
+                                construction: entity.construction == Some(true),
+                            });
+                        }
+                        Err(reason) => notes.omit(entity.id.to_string(), reason),
                     }
-                    Err(reason) => notes.omit(entity.id.to_string(), reason),
-                },
+                }
                 None => {
                     notes.omit(
                         entity.id.to_string(),
@@ -1167,34 +1183,31 @@ impl<'a> PlannedSketch<'a> {
     }
 
     /// The geometry of `curve`, with the points that bound it: the written
-    /// points whose roles name it, else points added at its ends.
+    /// points that hold its roles where they lie within `tolerance` mm of its
+    /// ends and center, else points added there. Fusion states a curve and
+    /// the points that bound it apart, so they must agree.
     fn curve(
         &mut self,
         curve: &PlanarCurve,
         id: &SketchEntityId,
-        entities: &[&SketchEntity<Planar>],
-        written: &HashMap<&SketchEntityId, Entity>,
+        held: &[RolePoint<'_>],
+        tolerance: f64,
         frame: Frame,
+        notes: &mut Notes,
     ) -> Result<CurveGeometry, &'static str> {
-        let role_point = |role: DefiningRole| {
-            entities.iter().find_map(|entity| {
-                entity
-                    .roles
-                    .iter()
-                    .any(|r| &r.of == id && r.role == role)
-                    .then(|| written.get(&entity.id))
-                    .flatten()
-                    .and_then(|entity| match entity {
-                        Entity::Point(point) => Some(*point),
-                        Entity::Curve(_) | Entity::Origin => None,
-                    })
-            })
-        };
         let mut point = |role: DefiningRole, at: [f64; 2]| {
-            role_point(role).unwrap_or_else(|| {
-                self.points.push(at);
-                self.points.len() - 1
-            })
+            for holder in held.iter().filter(|holder| *holder.role == role) {
+                let [u, v] = self.points[holder.point];
+                if (u - at[0]).hypot(v - at[1]) * MM_PER_CM <= tolerance {
+                    return holder.point;
+                }
+                notes.omit(
+                    format!("{}'s role as the {role:?} of {id}", holder.entity),
+                    OFF_ROLE,
+                );
+            }
+            self.points.push(at);
+            self.points.len() - 1
         };
         match curve {
             PlanarCurve::Line { start, end } => {
@@ -1219,17 +1232,14 @@ impl<'a> PlannedSketch<'a> {
             } => {
                 let (center, radius) = (center.get(), radius.get());
                 let (start, end) = (start.get(), end.get());
-                let at = |angle: f64| {
-                    let (sin, cos) = angle.portable_sin_cos();
-                    frame.point(center.u + radius * cos, center.v + radius * sin)
-                };
+                let [from, to] = curve.ends().ok_or("an end of the arc is not finite")?;
                 let mut span = (end - start).rem_euclid(FULL_TURN);
                 if span == 0.0 {
                     span = FULL_TURN;
                 }
                 let center = point(DefiningRole::Center, frame.point(center.u, center.v));
-                let source_start = point(DefiningRole::Start, at(start));
-                let source_end = point(DefiningRole::End, at(end));
+                let source_start = point(DefiningRole::Start, frame.point(from.u, from.v));
+                let source_end = point(DefiningRole::End, frame.point(to.u, to.v));
                 // A reflection reverses the arc: its source end is Fusion's
                 // counterclockwise start.
                 let (first, start, end) = if frame.sense > 0.0 {
@@ -1398,12 +1408,4 @@ fn vector(vector: &cadmpeg_ir::math::Vector3) -> [f64; 3] {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }

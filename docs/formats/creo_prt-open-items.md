@@ -434,7 +434,7 @@ nonzero finite endpoints or complete cap charts are promoted.
 
 **Question.** Which complete grammars define `shrsrf_data` shared-reference fillets, `offset_type` values other than `0`, `tan_cond` values outside `{0, 3, 4}`, and non-orthogonal or unvalidated fillet spline instances?
 
-**Known.** `creo_prt.md` §3.2 defines the rolling-ball three-spline carrier equation (`pnt_spline`, `ctr_spline`, `tan_spline`, `par_v_0`, `par_v_1`) and decodes both named `srf_prim_ptr(fillet_srf)` prototypes and positional type-41 (`0x29`) rows with `offset_type = 0` and `tan_cond` in `{0, 3, 4}` into NURBS carriers (`crates/cadmpeg-codec-creo/src/surface/fillet.rs`). Scalar tokens use `0x00..=0xdf`, `0xe4..=0xe7` repeat runs, `0xea`/`0xec`/`0xed`/`0xee`, `0xa4 -> 0xbfc0`, and optional `0xfc <n>` count overrides (inheriting `n` from the preceding `fillet_srf` instance when omitted). Validation requires strictly increasing matching station parameters, nonzero radial length, and unit tangents perpendicular to the radial vectors. `shrsrf_data` shared-reference targets, nonzero `offset_type`, and other `tan_cond` values remain unresolved.
+**Known.** `creo_prt.md` §3.2 defines the rolling-ball three-spline carrier equation (`pnt_spline`, `ctr_spline`, `tan_spline`, `par_v_0`, `par_v_1`) and decodes both named `srf_prim_ptr(fillet_srf)` prototypes and positional type-41 (`0x29`) rows with `offset_type = 0` and `tan_cond` in `{0, 3, 4}` into NURBS carriers (`crates/cadmpeg-codec-creo/src/surface/fillet.rs`). Scalar tokens use `0x00..=0xdf`, the grouped lattice forms `0x19..=0x4a` of §9.1 (including form 3), `0xe4..=0xe7` repeat runs, `0xea`/`0xec`/`0xed`/`0xee`, `0xa4 -> 0xbfc0`, and optional `0xfc <n>` count overrides (inheriting `n` from the preceding `fillet_srf` instance when omitted). Validation requires strictly increasing matching station parameters, nonzero radial length, and unit tangents perpendicular to the radial vectors. `shrsrf_data` shared-reference targets, nonzero `offset_type`, and other `tan_cond` values remain unresolved.
 
 **Need.** Obtain controlled asymmetric examples for `shrsrf_data`, nonzero `offset_type`, and `tan_cond` outside `{0, 3, 4}` to establish their complete field framing, reference target ownership, and carrier equations.
 
@@ -624,10 +624,14 @@ unique constant-angle paths on both incident cone charts and agreeing solved
 vertices and midpoints. It also defines the sampled clamped cubic B-spline
 carrier for a parallel-axis circular cylinder and cone pair selected by a
 complete paired chart sample path with monotone cylinder angles and solved
-edge endpoints.
+edge endpoints, and for a placed NURBS or analytic face pair with a complete
+two-chart sample path, one monotone face parameter, and solved edge endpoints.
+The general carrier includes nonparallel cone and cylinder pairs and fillet
+boundary curves.
 
-**Need.** Establish carrier and branch selection for other cone chart paths
-and face pairs through independent chart and topology witnesses.
+**Need.** Establish carrier and branch selection for cone chart paths and face
+pairs without a complete paired sample path, a monotone face parameter, or
+solved edge endpoints.
 
 ### GS-38. Remaining type-26 positional row forms
 
@@ -1095,8 +1099,14 @@ angle value differs only in the `dim_type` `21` dimension. A partial angle also
 leaves the internal-centerline axis path unresolved when the section holds no
 unique `u=0` line, and the full-turn carrier axis rule does not apply to it.
 
+A one-sided partial angle transfers its magnitude with an unread axis. The end
+cap of the generated solid fixes the rotation sense geometrically; no rule
+reads that sense yet.
+
 **Need.** Identify the direction state and the side-value and reference
-owners before constructing a partial angular interval. Missing values do not
+owners before constructing a directed partial angular interval. Save one
+270-degree revolve, flip its direction, and save it again; compare the two
+feature rows. Missing values do not
 imply zero, a partial turn, or a full turn. Preserve the complete raw choice
 vectors.
 
@@ -1176,10 +1186,12 @@ class-200 entries and a source-less class-200 cylinder entry outside the defined
 four-entry circular forms?
 
 **Known.** `creo_prt.md` §6 defines the general cap-pair rule with unique
-source-less class-204 and class-203 entries and populated source identifiers on
-every remaining class-200 entry. The separate circular forms define exactly four
-entries. Placed cap planes and a materialized cylinder do not select the current
-source profile in a table outside those forms.
+source-less class-204 and class-203 entries and populated source identifiers
+on every remaining class-200 entry. The separate circular forms define exactly
+four entries. Placed cap planes and a materialized cylinder do not select the
+current source profile in a table outside those forms. In the two-cap table
+with one source-less class-200 cylinder entry, the decoder infers the circle
+profile by elimination and reports `creo/feature.sweep-profile-inferred`.
 
 **Need.** Define current profile selection and the source-profile and cap-use
 roles of all entries before deriving an operation span from the cap pair.
@@ -1250,13 +1262,15 @@ owned `dim_array` row of `dim_type` `209` stores a positive wall thickness in
 `dim_dat_ptr.value`. The row's `feat_id` binds the dimension to the feature.
 The feature's `geoms_affected` roster names the removed surfaces. A shell
 class-210 result surface can link directly to a preceding materialized
-surface. When all links join planar surfaces with opposite face senses,
-the oriented carrier frames and stored face senses define the preceding
-outward normals. Their common signed separation establishes
+surface. When a link joins planar surfaces with opposite face senses,
+the oriented carrier frame and stored face sense define the preceding
+outward normal. The common signed separation of the planar links establishes
 the wall side and its magnitude agrees with the wall dimension. The decoder
-records `feature.shell-direction-inferred` for this direction. A missing,
-conflicting, or nonplanar link leaves direction unread while the positive
-wall dimension remains typed.
+records `feature.shell-direction-inferred` for this direction. Links to
+curved surfaces and to surfaces without a placed carrier give no separation.
+A shell without a planar link, a link without a unique preceding or result
+surface, and a conflict between planar links leave direction unread while the
+positive wall dimension remains typed.
 
 **Need.** Save the same shell with each wall side while the positive wall
 thickness and removed-face references stay equal. Compare the class-928
@@ -1265,15 +1279,20 @@ linked source/result surfaces. Repeat with a curved wall to bind the control
 independently of planar offset reconstruction and to establish which source
 face sense belongs to the state before the shell.
 
-**Known (removed faces).** A class-928 row whose bytes carry no
-`geoms_affected` roster states no removed surface identifier. The shell then
-keeps its removed-face selection unread, although the open face of the result
-body is visible in the transferred geometry. Choosing the removed face from the
-result body is a selection by geometry and is not made.
+**Known (removed faces).** A class-928 row can store no `geoms_affected`
+roster. The shell's feature entity table then holds class-210 links from each
+result surface to its preceding surface, and a related-form class-214 entry
+with a non-surface entity whose related identifier names one unlinked preceding
+surface. The decoder reads one such entry as the removed face and records
+`feature.shell-removed-face-assumed`. The form that
+states two or more removed faces is not known, and neither is the form of a
+shell whose named or linked surfaces have a producer with another unlinked result
+surface.
 
-**Need (removed faces).** Save one shell of the same body with the removed face
-changed between saves, in a version whose row stores no `geoms_affected`
-roster. The changed bytes show which field holds the removed-face identifier.
+**Need (removed faces).** In a version whose row stores no `geoms_affected`
+roster, save one shell of a rectangular block with one removed face, then the
+same shell with two removed faces. Compare the class-214 entries of the shell's
+table and their related identifiers with the class-210 links.
 
 ### DE-46. Material side of a flat sheet wall
 
@@ -1310,6 +1329,11 @@ emits `feature.extrude-direction-unresolved` when a decoded extrusion leaves
 `direction` unset and `feature.extrude-start-unresolved` when it leaves
 `origin` unset. The source feature records remain native for the missing
 operand.
+
+When both caps lie on one side of the section plane, the start is unstated
+(`creo_prt.md` §6). The decoder then states a travel away from the section
+plane, and states no extent when the order of the class-204 and the class-203
+cap gives the opposite travel.
 
 **Need.** Save one extruded feature on a fixed sketch plane with direction
 reversed, then symmetric, then with a non-zero start offset, and compare the
@@ -1511,8 +1535,12 @@ Legacy `frst_geom_ptr` is separate from the quilt discriminator. Modern
 reference. In ND layouts, the `srf_array` row owner (`list_id`, `list_type`)
 assigns each visible face to its body (`creo_prt.md` §3 and §5); grouping
 considers admitted faces that are not active-datum rows without a visible row,
-keeps quilt-only or null-owned components native, and leaves mixed
-body/non-body visible ownership unresolved. An unmaterialized next target
+keeps quilt-only or null-owned components native, reports quilt-only and
+non-visible/active-datum components as non-body rather than unowned, and leaves
+mixed body/non-body visible ownership unresolved. A `qlt_array` entry with
+`data_type = 39` names a quilt `first_geom_ptr`; following `next_geom_ptr`
+over `srf_array` rows resolves that quilt's visible faces and keeps them native
+as a non-body component. An unmaterialized next target
 prevents a complete roster; equal opaque body-ID images alone do not establish
 a general multibody grammar.
 
@@ -1680,15 +1708,18 @@ restore incidence with stored vertices.
 that remain absent from the typed `crv_array` graph?
 
 **Known.** `crv_array` stores face and successor references independently for
-each side. A complete same-face successor cycle establishes a loop. The
-parameter-body boundary and six-reference suffix share one framing gate.
-The complete body production selects its curve carrier. Incomplete cycles
-retain their source references.
+each side. A complete same-face successor cycle establishes a loop. A null
+successor on a non-visible row can close from the unique same-face row whose
+stored parameter endpoint matches the exit endpoint. The parameter-body
+boundary and six-reference suffix share one framing gate. The complete body
+production selects its curve carrier. Incomplete or ambiguous cycles retain
+their source references.
 
 **Need.** Establish the complete prefix, parameter-body boundary, and topology
 suffix of each missing successor target in its owning namespace. Join those
 rows by their stored identities and prove complete same-face cycles before
-admitting the face.
+admitting the face. Complete non-visible parameter endpoints can prove an open
+chain's missing link when one same-face row starts at the exit endpoint.
 
 ### TP-4065. Visibility flag for non-visible surface carriers
 
@@ -2103,9 +2134,8 @@ after it do not transfer.
 ### AS-02. Other frame-slot tokens
 
 **Question.** What do the tokens that `creo_prt.md` §9.1 does not list store
-in a frame slot? These include lattice form 3, the `03` constant form,
-constant selectors other than `04`, `0f`, and `10`, and the tokens `a4`, `e9`,
-`eb`, and `ef`.
+in a frame slot? These include the `03` constant form, constant selectors
+other than `04`, `0c`, `0f`, and `10`, and the tokens `e9` and `ef`.
 
 **Known.** `creo_prt.md` §9.1 lists the defined frame-slot tokens.
 
@@ -2141,20 +2171,24 @@ part.
 
 **Need.** A row with another type transfers with an unresolved prototype.
 
-### AS-4065. Assembly component table outside `NeuAsmSld`
+### AS-06. Component `ConfigName` attribute and owner type
 
-**Question.** Which section and record grammar store component occurrences in a
-`#UGC:2 ASSEMBLY` container that contains no `NeuAsmSld` section?
+**Question.** Does a component-owned `ConfigName` attribute always name a
+family-table configuration of the referenced model, and which component owner
+types can carry it?
 
-**Known.** `crates/cadmpeg-codec-creo/src/decode/assembly.rs:40-46` searches
-only `NeuAsmSld` sections for the `members` component table. Early
-`#UGC:2 ASSEMBLY` containers carrying `#P_OBJECT`, `#END_OF_P_OBJECT`, and
-`#END_OF_UGC` contain no `NeuAsmSld` section, emit
-`assembly.member-table-unread`, and transfer zero component occurrences.
+**Known.** `creo_prt.md` ?9 defines the `ConfigName` row syntax and treats a
+row with `ref_type = 0x027b` as component-owned: the transfer records its
+text as the occurrence's named configuration, leaves the component name as the
+occurrence name, and charges `assembly.configuration-name-assumed`. A
+controlled save that changes only the selected configuration has not settled
+whether the text always selects a family-table configuration or whether other
+`ref_type` values can name a component.
 
-**Need.** Save a minimal two-part assembly in an early release without
-`NeuAsmSld` and move one component by a known translation to identify the
-section and record holding member names and transforms.
+**Need.** Save one assembly with a component switched between two known
+family-table configurations and one attribute named `ConfigName` owned by a
+non-component object; compare the attribute rows, `ref_id`, `ref_type`, and the
+resolved component, then switch the component back and save again.
 
 ### AS-4065A. Assembly component placement constraint records
 
@@ -2164,11 +2198,35 @@ containers, and how do their references name parent and child geometry?
 
 **Known.** The `NeuAsmSld.members` table transfers only each component's rigid
 frame (`e1`, `e2`, `e3`, `origin`); placement constraints are not decoded
-(`assembly.constraints-not-transferred`).
+(`assembly.constraints-not-transferred`). A legacy ASCII component feature
+stores its constraints in the object array `place_rec_ptr.place_instruction_ptrs`.
+Each element holds an integer `type`, a real `offset`, an integer `dim_id`, and
+the references `geometry1_id` and `geometry2_id`. `geometry1_id` identifies a
+surface of the assembly. A component can hold three elements that reference
+three assembly planes: the normal of each plane is parallel to one axis of the
+placed component, and the component origin lies on the three planes. The values
+of `type` have no defined meaning.
 
 **Need.** Save a two-part assembly with one mate changed at a time (coincident,
 distance with a known offset, angle with a known value, and fixed) and compare
 the assembly sections outside `NeuAsmSld.members`.
+
+### AS-4895. Legacy components that are not placed
+
+**Question.** What does a legacy ASCII component feature with
+`dat_ptr(comp_data).placed_flag = 0` state about its position and its use in the
+assembly?
+
+**Known.** `creo_prt.md` §9.2 defines a component with `placed_flag = 1`. A
+component with `placed_flag = 0` can store an identity `place_rec_ptr.local_sys`,
+one placement instruction of `type` 4050 with `geometry2_id = -1`, a nonnull
+`model_ptr.simpl_rep`, and an `alumni_info.moved_comp` object. The `bom_count`
+of its model in `P_object.depend` does not include it.
+
+**Need.** Save one assembly with a component that has no placement constraints,
+then move that component by a known translation and save again. Repeat with a
+component that a manufacturing step adds. Compare `placed_flag`, `local_sys`,
+the placement instructions, `moved_comp`, and `bom_count`.
 
 ### DE-41. Round edges that a later feature consumes
 
@@ -2217,3 +2275,11 @@ the assembly sections outside `NeuAsmSld.members`.
 **Known.** The decoder reads a `Hole` feature with its stored name, and its diameter, depth, head, bottom, and axis stay unread. The body holds no surface, edge, or datum cylinder that the feature owns. A hole feature of the same model that owns geometry reads fully.
 
 **Need.** A model with one hole, saved once as made, once with the hole feature suppressed, and once with the hole feature failed by deleting its placement reference, so that the changed bytes show which state the row stores.
+
+### DE-4494. World-coordinate signs in the other positional surface-row productions
+
+**Question.** Do the token walk of positional surface-row bodies and the round-envelope frames give eight-byte `2d` and `46` scalars the signs that `creo_prt.md` §2.3 states for plane and cylinder envelopes?
+
+**Known.** `creo_prt.md` §2.3 reads `2d` as positive and `46` as negative in the chart bounds, outline corners and local-system origin of positional plane and cylinder rows. The decoder's token walk over a positional surface row still reads `2d` as negative and `46` as positive, and some round-envelope frames take their corners from those tokens. Cone, torus, sphere, spline and fillet rows have no envelope that was checked against their surface.
+
+**Need.** One part with a rounded edge, a cone and a torus whose outlines span both sides of the origin in each axis, saved at two positions that differ by a translation along all three axes, so that each stored coordinate changes by a known signed amount.

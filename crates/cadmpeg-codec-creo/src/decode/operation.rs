@@ -54,8 +54,8 @@ pub(super) enum Operand<I> {
         entities: Vec<(FeatureId, u32)>,
         native: NonBlankString,
     },
-    /// Geometry ids in source order, of which the current geometry holds some
-    /// and no producer's result names the others.
+    /// Geometry ids in source order, of which the file names the entity of some
+    /// and no producer's result names every one.
     Partial {
         ids: Vec<u32>,
         native: NonBlankString,
@@ -79,6 +79,11 @@ impl<I> Operand<I> {
             }
             _ => Self::Native(native),
         }
+    }
+
+    /// Whether the operand names an entity by the source's record alone.
+    pub(super) fn is_native(&self) -> bool {
+        matches!(self, Self::Partial { .. } | Self::Native(_))
     }
 
     /// The features in whose results the operand names entities.
@@ -367,6 +372,9 @@ pub(super) enum Operation {
     Thicken(Thicken),
     Shell {
         removed: Faces,
+        /// Whether `removed` is the face that the shell's entity table
+        /// references, not the affected-geometry roster (DE-45).
+        removed_from_reference: bool,
         thickness: Option<PositiveLength>,
         side: Option<cadmpeg_ir::design::options::WallSide>,
     },

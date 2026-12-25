@@ -9,11 +9,12 @@ use cadmpeg_core::CodecError;
 use crate::layout::assembly_class_307_264_joint_origin_scope as class_307_joint_origin;
 
 use super::legacy_operand_paths::ASSEMBLY_MARKED_REFERENCE_LEN;
-use super::shared_frames::exact_indexed_header_at;
+use super::shared_frames::exact_record_frame;
 use super::shared_frames::exact_same_segment_record_reference;
+use super::shared_frames::identity_guid_pair;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
-use crate::design::decode::text::{fixed_guid_end, fixed_relaxed_guid_text, fixed_utf16_ascii_eq};
+use crate::design::decode::text::{fixed_guid_end, fixed_utf16_ascii_eq};
 use crate::layout::assembly_class_363_264_frame_360_child as class_363_child;
 use crate::layout::assembly_class_363_264_frame_360_leading as class_363_leading;
 use crate::layout::assembly_class_363_264_frame_363_carrier as class_363_carrier;
@@ -55,11 +56,11 @@ fn exact_class_363_operand_path(
     frame: &DesignAssemblyOperandFrame,
 ) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
     (|| {
-        let (carrier_at, carrier_paired_at) = exact_class_264_record_frame(
+        let (carrier_at, carrier_paired_at) = exact_record_frame(
             bytes,
             records,
             frame.reference_record_index,
-            "363",
+            ["363", "264"],
             class_363_carrier::LEN,
         )?;
         let leading_record_index = marked_record_reference(
@@ -71,11 +72,11 @@ fn exact_class_363_operand_path(
             carrier_at.checked_add(class_363_carrier::TERMINAL_REFERENCE)?,
         )?;
         let leading = exact_class_363_node_frame(bytes, records, scope, leading_record_index)?;
-        let (terminal_at, terminal_paired_at) = exact_class_264_record_frame(
+        let (terminal_at, terminal_paired_at) = exact_record_frame(
             bytes,
             records,
             terminal_record_index,
-            "386",
+            ["386", "264"],
             class_363_terminal::LEN,
         )?;
         let leading_identity_record_index = marked_record_reference(
@@ -210,11 +211,11 @@ fn exact_class_307_joint_origin(
     records: &IndexedRecordOffsets,
     frame: &DesignAssemblyOperandFrame,
 ) -> Option<DesignAssemblyOperandQualifier> {
-    let (start, paired_at) = exact_class_264_record_frame(
+    let (start, paired_at) = exact_record_frame(
         bytes,
         records,
         frame.reference_record_index,
-        "307",
+        ["307", "264"],
         class_307_joint_origin::LEN,
     )?;
     let identity_end = fixed_guid_end(
@@ -291,7 +292,7 @@ fn exact_class_363_identity_frame(
         ),
     ] {
         if let Some((start, _paired_at)) =
-            exact_class_264_record_frame(bytes, records, record_index, "388", frame_length)
+            exact_record_frame(bytes, records, record_index, ["388", "264"], frame_length)
         {
             return Some(CarrierFrame {
                 start,
@@ -299,11 +300,11 @@ fn exact_class_363_identity_frame(
             });
         }
     }
-    if let Some((start, _paired_at)) = exact_class_264_record_frame(
+    if let Some((start, _paired_at)) = exact_record_frame(
         bytes,
         records,
         record_index,
-        "388",
+        ["388", "264"],
         class_363_identity_short::LEN,
     ) {
         return Some(CarrierFrame {
@@ -311,19 +312,23 @@ fn exact_class_363_identity_frame(
             scope_reference: class_363_identity_short::SCOPE_REFERENCE,
         });
     }
-    if let Some((start, _paired_at)) =
-        exact_class_264_record_frame(bytes, records, record_index, "388", class_363_identity::LEN)
-    {
+    if let Some((start, _paired_at)) = exact_record_frame(
+        bytes,
+        records,
+        record_index,
+        ["388", "264"],
+        class_363_identity::LEN,
+    ) {
         return Some(CarrierFrame {
             start,
             scope_reference: class_363_identity::SCOPE_REFERENCE,
         });
     }
-    let (start, _paired_at) = exact_class_264_record_frame(
+    let (start, _paired_at) = exact_record_frame(
         bytes,
         records,
         record_index,
-        "388",
+        ["388", "264"],
         class_363_identity_extended::LEN,
     )?;
     Some(CarrierFrame {
@@ -338,26 +343,35 @@ fn exact_class_363_node_frame(
     scope: &DesignParameterScope,
     record_index: u32,
 ) -> Option<CarrierFrame> {
-    if let Some((start, _paired_at)) =
-        exact_class_264_record_frame(bytes, records, record_index, "360", class_363_leading::LEN)
-    {
+    if let Some((start, _paired_at)) = exact_record_frame(
+        bytes,
+        records,
+        record_index,
+        ["360", "264"],
+        class_363_leading::LEN,
+    ) {
         return Some(CarrierFrame {
             start,
             scope_reference: class_363_leading::SCOPE_REFERENCE,
         });
     }
-    let (start, _paired_at) =
-        exact_class_264_record_frame(bytes, records, record_index, "360", class_363_child::LEN)?;
+    let (start, _paired_at) = exact_record_frame(
+        bytes,
+        records,
+        record_index,
+        ["360", "264"],
+        class_363_child::LEN,
+    )?;
     let leading_record_index = marked_record_reference(
         bytes,
         start.checked_add(class_363_child::LEADING_REFERENCE)?,
     )?;
     // discarded-value: the leading record's frame is checked, not read; ? states the refusal
-    let _ = exact_class_264_record_frame(
+    let _ = exact_record_frame(
         bytes,
         records,
         leading_record_index,
-        "360",
+        ["360", "264"],
         class_363_leading::LEN,
     )?;
     if !scope
@@ -373,22 +387,6 @@ fn exact_class_363_node_frame(
     })
 }
 
-fn exact_class_264_record_frame(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    record_index: u32,
-    class_tag: &str,
-    frame_length: usize,
-) -> Option<(usize, usize)> {
-    let mut candidates = records.frames(record_index).filter(|(start, paired_at)| {
-        Some(*paired_at) == start.checked_add(frame_length)
-            && exact_indexed_header_at(bytes, *start, record_index).as_deref() == Some(class_tag)
-            && exact_indexed_header_at(bytes, *paired_at, record_index).as_deref() == Some("264")
-    });
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(candidate)
-}
-
 fn exact_class_363_identity_guids(
     bytes: &[u8],
     start: usize,
@@ -401,31 +399,12 @@ fn exact_class_363_identity_guids(
     )>,
     CodecError,
 > {
-    (|| {
-        let occurrence_at = start.checked_add(class_363_identity::OCCURRENCE_GUID)?;
-        let identity_at = start.checked_add(class_363_identity::COMPONENT_IDENTITY_GUID)?;
-        let (occurrence_guid, occurrence_end) = match fixed_relaxed_guid_text(bytes, occurrence_at)
-        {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        let (identity_guid, identity_end) = match fixed_relaxed_guid_text(bytes, identity_at) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        if occurrence_end != identity_at || identity_end != identity_at.checked_add(76)? {
-            return None;
-        }
-        Some(Ok((
-            occurrence_guid,
-            identity_guid,
-            u64::try_from(occurrence_at.checked_add(4)?).ok()?,
-            u64::try_from(identity_at.checked_add(4)?).ok()?,
-        )))
-    })()
-    .transpose()
+    identity_guid_pair(
+        bytes,
+        start,
+        class_363_identity::OCCURRENCE_GUID,
+        class_363_identity::COMPONENT_IDENTITY_GUID,
+    )
 }
 
 #[cfg(test)]
@@ -434,8 +413,8 @@ mod tests {
 
     use super::super::legacy_operand_paths::ASSEMBLY_MARKED_REFERENCE_LEN;
     use super::{
-        exact_class_264_record_frame, exact_class_307_joint_origin, exact_class_363_identity_frame,
-        exact_class_363_identity_guids, CarrierFrame,
+        exact_class_307_joint_origin, exact_class_363_identity_frame,
+        exact_class_363_identity_guids, exact_record_frame, CarrierFrame,
     };
     use crate::bytes::lp_utf16_bounded;
     use crate::layout::{
@@ -519,11 +498,11 @@ mod tests {
         };
 
         assert_eq!(
-            exact_class_264_record_frame(
+            exact_record_frame(
                 &bytes,
                 &records,
                 record_index,
-                "307",
+                ["307", "264"],
                 class_307_joint_origin::LEN,
             ),
             Some((0, class_307_joint_origin::LEN))

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::test_lookups::coedge_by_id;
+use crate::test_support::{
+    assert_resolution_bracket, code_count, decode, mentions, reported_count, reports_text,
+    source_tag,
+};
 use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodeArena;
@@ -80,30 +85,30 @@ fn decode_skips_a_boundary_over_its_endpoint_cluster_limit() {
     let cluster_limit = 16;
     let segment_count = cluster_limit / 2 + 1;
     let mut entities = Vec::new();
-    entities.push(OwnedTestEntity {
-        entity_type: 108,
-        form: 0,
-        label: "PLANE".into(),
-        status: "00010000",
-        parameters: "108,0,0,1,0,0,0,0,0,0;".into(),
-    });
+    entities.push(OwnedTestEntity::new(
+        108,
+        0,
+        "PLANE",
+        "00010000",
+        "108,0,0,1,0,0,0,0,0,0;",
+    ));
     let last = u32::try_from(segment_count - 1).expect("segment count fits a directory pointer");
     for index in 0..last {
-        entities.push(OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "EDGE".into(),
-            status: "00010000",
-            parameters: format!("110,{index},0,0,{},0,0;", index + 1),
-        });
+        entities.push(OwnedTestEntity::new(
+            110,
+            0,
+            "EDGE",
+            "00010000",
+            format!("110,{index},0,0,{},0,0;", index + 1),
+        ));
     }
-    entities.push(OwnedTestEntity {
-        entity_type: 110,
-        form: 0,
-        label: "EDGE".into(),
-        status: "00010000",
-        parameters: format!("110,{last},0,0,0,0,0;"),
-    });
+    entities.push(OwnedTestEntity::new(
+        110,
+        0,
+        "EDGE",
+        "00010000",
+        format!("110,{last},0,0,0,0,0;"),
+    ));
     let mut boundary = format!("141,0,1,1,{segment_count}");
     for index in 0..segment_count {
         let sequence =
@@ -114,20 +119,16 @@ fn decode_skips_a_boundary_over_its_endpoint_cluster_limit() {
     }
     boundary.push(';');
     let boundary_sequence = 3 + u32::try_from(segment_count).expect("count fits") * 2;
-    entities.push(OwnedTestEntity {
-        entity_type: 141,
-        form: 0,
-        label: "BOUNDARY".into(),
-        status: "00010000",
-        parameters: boundary,
-    });
-    entities.push(OwnedTestEntity {
-        entity_type: 143,
-        form: 0,
-        label: "BOUNDED".into(),
-        status: "00000000",
-        parameters: format!("143,0,1,1,{boundary_sequence};"),
-    });
+    entities.push(OwnedTestEntity::new(
+        141, 0, "BOUNDARY", "00010000", boundary,
+    ));
+    entities.push(OwnedTestEntity::new(
+        143,
+        0,
+        "BOUNDED",
+        "00000000",
+        format!("143,0,1,1,{boundary_sequence};"),
+    ));
 
     let decoded = crate::reader::decode_with_test_limits(
         &owned_test_file(&entities),
@@ -152,34 +153,16 @@ fn decode_skips_a_boundary_over_its_endpoint_cluster_limit() {
 #[test]
 fn decode_skips_a_trimmed_face_whose_linear_boundary_exceeds_the_pair_budget() {
     let entities = [
-        OwnedTestEntity {
-            entity_type: 108,
-            form: 0,
-            label: "PLANE".into(),
-            status: "00010000",
-            parameters: "108,0,0,1,0,0,0,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: "RING".into(),
-            status: "00010000",
-            parameters: closed_ring_linear_nurbs_parameters(9),
-        },
-        OwnedTestEntity {
-            entity_type: 142,
-            form: 0,
-            label: "ONSURF".into(),
-            status: "00010000",
-            parameters: "142,0,1,0,3,2;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: "TRIMMED".into(),
-            status: "00000000",
-            parameters: "144,1,1,0,5;".into(),
-        },
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        OwnedTestEntity::new(
+            126,
+            0,
+            "RING",
+            "00010000",
+            closed_ring_linear_nurbs_parameters(9),
+        ),
+        OwnedTestEntity::new(142, 0, "ONSURF", "00010000", "142,0,1,0,3,2;"),
+        OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,5;"),
     ];
 
     // The 9 ring points need 9² pairs, over the pass's 80.
@@ -217,14 +200,9 @@ fn decode_reports_a_pcurve_support_check_over_the_blend_limit() {
         }
     });
     for (preference, face_kept) in [(2, true), (3, false)] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(subrange_nurbs_surface_boundary_file_with_pcurve(
-                    preference, &pcurve,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(subrange_nurbs_surface_boundary_file_with_pcurve(
+            preference, &pcurve,
+        ));
         let losses = &result.report().losses;
         assert_eq!(
             result
@@ -248,13 +226,7 @@ fn decode_reports_a_pcurve_support_check_over_the_blend_limit() {
             IgesLossCode::BoundaryPcurveOutsideSupportDomain
         )));
         if face_kept {
-            let coedge = result
-                .ir()
-                .geometry
-                .coedges
-                .iter()
-                .find(|coedge| coedge.id.as_str() == "iges:model:coedge#D9:0:0")
-                .expect("trimmed boundary coedge");
+            let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D9:0:0");
             assert!(coedge.pcurves.is_empty());
         }
     }
@@ -272,14 +244,9 @@ fn decode_checks_a_pcurve_shared_by_many_faces_like_a_single_reference() {
     });
     let decode = |faces| {
         super::SUPPORT_BOUNDS_CHECKS.with(|checks| checks.set(0));
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(subrange_nurbs_surfaces_sharing_pcurve_file(
-                    2, &pcurve, faces,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(subrange_nurbs_surfaces_sharing_pcurve_file(
+            2, &pcurve, faces,
+        ));
         (
             result,
             super::SUPPORT_BOUNDS_CHECKS.with(std::cell::Cell::get),
@@ -291,12 +258,7 @@ fn decode_checks_a_pcurve_shared_by_many_faces_like_a_single_reference() {
             .report()
             .losses
             .iter()
-            .filter(|loss| {
-                loss.provenance
-                    .as_ref()
-                    .and_then(|provenance| provenance.tag.as_deref())
-                    == Some(tag.as_str())
-            })
+            .filter(|loss| source_tag(loss) == Some(tag.as_str()))
             .map(|loss| format!("{:?} {}", loss.code, loss.message))
             .collect::<Vec<_>>();
         messages.sort();
@@ -335,18 +297,21 @@ fn decode_checks_a_pcurve_shared_by_many_faces_like_a_single_reference() {
     }
 }
 
+/// A polynomial, non-periodic NURBS pcurve.
+fn nurbs_pcurve(degree: u32, knots: Vec<f64>, points: Vec<Point2>) -> PcurveGeometry {
+    PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(degree, knots, points, None, false)
+            .expect("valid test pcurve"),
+    }
+}
+
 #[test]
 fn pcurve_bounds_keep_a_wide_finite_knot_span() {
-    let geometry = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            1,
-            vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
-            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)],
-            None,
-            false,
-        )
-        .unwrap(),
-    };
+    let geometry = nurbs_pcurve(
+        1,
+        vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
+        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)],
+    );
     assert!(pcurve_within_declared_bounds(
         &geometry,
         [-f64::MAX, f64::MAX],
@@ -357,16 +322,11 @@ fn pcurve_bounds_keep_a_wide_finite_knot_span() {
 
 #[test]
 fn pcurve_bounds_use_the_active_nurbs_subrange() {
-    let geometry = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("valid test pcurve"),
-    };
+    let geometry = nurbs_pcurve(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+    );
     let bounds = Some([Some(0.2), Some(0.8), None, None]);
 
     assert!(pcurve_within_declared_bounds(
@@ -385,23 +345,18 @@ fn pcurve_bounds_use_the_active_nurbs_subrange() {
 
 #[test]
 fn pcurve_bounds_handle_a_full_multiplicity_internal_knot() {
-    let geometry = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0],
-            vec![
-                Point2::new(2.0, 0.0),
-                Point2::new(2.0, 0.0),
-                Point2::new(2.0, 0.0),
-                Point2::new(0.2, 0.0),
-                Point2::new(0.3, 0.0),
-                Point2::new(0.4, 0.0),
-            ],
-            None,
-            false,
-        )
-        .expect("valid test pcurve"),
-    };
+    let geometry = nurbs_pcurve(
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(2.0, 0.0),
+            Point2::new(2.0, 0.0),
+            Point2::new(2.0, 0.0),
+            Point2::new(0.2, 0.0),
+            Point2::new(0.3, 0.0),
+            Point2::new(0.4, 0.0),
+        ],
+    );
     let bounds = Some([Some(0.0), Some(1.0), None, None]);
 
     assert!(pcurve_within_declared_bounds(
@@ -420,16 +375,11 @@ fn pcurve_bounds_handle_a_full_multiplicity_internal_knot() {
 
 #[test]
 fn pcurve_bounds_keep_partial_domains_and_periodic_seams() {
-    let geometry = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(0.5, 0.3), Point2::new(0.5, 2.0)],
-            None,
-            false,
-        )
-        .expect("valid test pcurve"),
-    };
+    let geometry = nurbs_pcurve(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.5, 0.3), Point2::new(0.5, 2.0)],
+    );
 
     assert!(pcurve_within_declared_bounds(
         &geometry,
@@ -473,60 +423,43 @@ fn source_parameter_interval_must_reach_each_finite_support_bound() {
 
 #[test]
 fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(subrange_nurbs_surface_boundary_file(2)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(subrange_nurbs_surface_boundary_file(2));
     assert!(result
         .ir()
         .geometry
         .faces
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D9"));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == IgesLossCode::BoundaryPcurveOutsideSupportDomain.kind() }));
-    let coedge = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.id.as_str() == "iges:model:coedge#D9:0:0")
-        .expect("trimmed boundary coedge");
+    assert!(
+        code_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0
+    );
+    let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D9:0:0");
     assert!(coedge.pcurves.is_empty());
 }
 
 #[test]
 fn decode_rejects_an_out_of_domain_parameter_preferred_type_142() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(subrange_nurbs_surface_boundary_file(3)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(subrange_nurbs_surface_boundary_file(3));
     assert!(!result
         .ir()
         .geometry
         .faces
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D9"));
-    assert!(result.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::BoundaryPcurveOutsideSupportDomain)
-    }));
+    assert!(
+        reported_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0
+    );
 }
 
 #[test]
 fn decode_admits_pcurve_whose_source_intervals_reach_support_bounds() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(subrange_nurbs_surface_boundary_file_with_source_precision()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(subrange_nurbs_surface_boundary_file_with_source_precision());
 
     assert!(
         result
@@ -538,18 +471,14 @@ fn decode_admits_pcurve_whose_source_intervals_reach_support_bounds() {
         "losses={:#?}",
         result.report().losses
     );
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == IgesLossCode::BoundaryPcurveOutsideSupportDomain.kind() }));
-    let coedge = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.id.as_str() == "iges:model:coedge#D9:0:0")
-        .expect("trimmed boundary coedge");
+    assert_eq!(
+        code_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0
+    );
+    let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D9:0:0");
     assert_eq!(coedge.pcurves.len(), 1);
 }
 
@@ -858,34 +787,148 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     ));
 }
 
+/// The placement of the plane nests one level deeper than the session allows.
+#[test]
+fn mapped_pcurve_ends_keep_the_resource_refusal_of_the_surface() {
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_recursion_depth = 1;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let surface_id = SurfaceId::mint("test:model:surface#placed").expect("identity grammar");
+    let plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface {
+        id: surface_id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+            cadmpeg_ir::geometry::PlacedSurface::try_new(
+                Box::new(SolvedSurfaceGeometry::Plane(plane)),
+                cadmpeg_ir::transform::Transform::identity(),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    let line = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+        )
+        .unwrap(),
+    );
+    let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+    assert!(matches!(
+        super::mapped_pcurve_ends(&index, &surface_id, &(line, [0.0, 1.0]), &ctx),
+        Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+            if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
+    ));
+}
+
+/// The ends of a pcurve on a closed edge agree with both directions; a point
+/// inside it tells which one a `SENSE=2` collection takes.
+#[test]
+fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let curve_id = CurveId::mint("test:model:curve#circle").expect("identity grammar");
+    let surface_id = SurfaceId::mint("test:model:surface#plane").expect("identity grammar");
+    let (normal, u_axis) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface {
+        id: surface_id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                u_axis,
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: curve_id.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                u_axis,
+                2.0,
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    let vertex = VertexId::mint("test:model:vertex#seam").expect("identity grammar");
+    let edge = Edge {
+        id: EdgeId::mint("test:model:edge#circle").expect("identity grammar"),
+        carrier: cadmpeg_ir::topology::EdgeCarrier::new(
+            Some(curve_id),
+            Some([0.0, std::f64::consts::TAU]),
+        )
+        .unwrap(),
+        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
+        tolerance: None,
+    };
+    let seam = cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap();
+    let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+    for (v_axis, expected) in [
+        (1.0, super::PcurveDirection::ModelCurve),
+        (-1.0, super::PcurveDirection::Traversal),
+    ] {
+        let pcurve = PcurveGeometry::Circle(
+            cadmpeg_ir::geometry::pcurve::CirclePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(0.0, v_axis),
+                2.0,
+            )
+            .unwrap(),
+        );
+        let (_, _, _, direction) = super::select_boundary_edge_from_resolved(
+            vec![(&edge, seam, seam)],
+            &index,
+            super::BoundaryMatch {
+                surface_id: &surface_id,
+                pcurves: &[(pcurve, [0.0, std::f64::consts::TAU])],
+                sense: Sense::Reversed,
+                tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+                parameter_curves_authoritative: true,
+            },
+            &ctx,
+        )
+        .expect("the closed edge agrees with its pcurve");
+        assert_eq!(direction, expected, "v axis {v_axis}");
+    }
+}
+
 #[test]
 fn decode_commits_a_large_batch_of_trimmed_surfaces_without_quadratic_growth() {
     let trimmed_count = 1_000;
     let mut entities = Vec::with_capacity(trimmed_count + 1);
-    entities.push(OwnedTestEntity {
-        entity_type: 128,
-        form: 0,
-        label: "SURFACE".into(),
-        status: "00010000",
-        parameters:
-            "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;".into(),
-    });
+    entities.push(OwnedTestEntity::new(
+        128,
+        0,
+        "SURFACE",
+        "00010000",
+        "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;",
+    ));
     for index in 0..trimmed_count {
-        entities.push(OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: format!("TRIM{index}"),
-            status: "00000000",
-            parameters: "144,1,0,0,0;".into(),
-        });
+        entities.push(OwnedTestEntity::new(
+            144,
+            0,
+            format!("TRIM{index}"),
+            "00000000",
+            "144,1,0,0,0;",
+        ));
     }
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&entities));
 
     assert_eq!(result.ir().geometry.faces.len(), trimmed_count);
     assert!(
@@ -899,12 +942,7 @@ fn decode_commits_a_large_batch_of_trimmed_surfaces_without_quadratic_growth() {
 
 #[test]
 fn decode_classifies_explicit_outer_and_inner_trimmed_surface_loops() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_inner_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_plane_with_inner_loop_file());
     let face = result
         .ir()
         .geometry
@@ -944,12 +982,7 @@ fn decode_classifies_explicit_outer_and_inner_trimmed_surface_loops() {
 #[test]
 fn decode_preserves_parameter_domain_as_implicit_outer_boundary() {
     for parameters in ["144,1,0,0,0;", "144,1,0,0,;", "144,1,0,0;"] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(parameter_domain_trimmed_surface_file(parameters)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(parameter_domain_trimmed_surface_file(parameters));
         let face = result
             .ir()
             .geometry
@@ -986,38 +1019,12 @@ fn a_trimmed_cylinder_with_no_boundary_is_a_partial_face_with_no_loop() {
     // cylinder: the domain is unbounded along the axis, so the face states
     // no extent and is partial, with the loss naming it.
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "ORIGIN".into(),
-            status: "00010000",
-            parameters: "116,0,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 123,
-            form: 0,
-            label: "AXIS".into(),
-            status: "00010000",
-            parameters: "123,0,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 192,
-            form: 0,
-            label: "CYLINDER".into(),
-            status: "00010000",
-            parameters: "192,1,3,10;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: "DOMAIN".into(),
-            status: "00000000",
-            parameters: "144,5,0,0,0;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "ORIGIN", "00010000", "116,0,0,0,0;"),
+        OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
+        OwnedTestEntity::new(192, 0, "CYLINDER", "00010000", "192,1,3,10;"),
+        OwnedTestEntity::new(144, 0, "DOMAIN", "00000000", "144,5,0,0,0;"),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let face = result
         .ir()
         .geometry
@@ -1054,28 +1061,19 @@ fn a_trimmed_cylinder_with_no_boundary_is_a_partial_face_with_no_loop() {
 
 #[test]
 fn decode_rejects_a_nonzero_implicit_outer_boundary_pointer() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(parameter_domain_trimmed_surface_file("144,1,0,0,3;")),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("outer-boundary pointer is neither zero nor omitted")));
+    let result = decode(parameter_domain_trimmed_surface_file("144,1,0,0,3;"));
+    assert!(mentions(
+        result.report(),
+        "outer-boundary pointer is neither zero nor omitted"
+    ));
 }
 
 #[test]
 fn decode_retains_inner_boundaries_after_an_omitted_outer_pointer() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_boundaries(
-                "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
-                "144,1,0,1,,13;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_plane_with_boundaries(
+        "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        "144,1,0,1,,13;",
+    ));
     let face = result
         .ir()
         .geometry
@@ -1194,16 +1192,11 @@ fn linear_boundary_relationship_rejects_a_self_intersecting_outer_boundary() {
 
 #[test]
 fn decode_rejects_a_linear_type_144_inner_boundary_outside_the_outer() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_boundaries_and_inner(
-                "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
-                "106,1,5,0,0.75,0.25,1.25,0.25,1.25,0.75,0.75,0.75,0.75,0.25;",
-                "144,1,1,1,7,13;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_plane_with_boundaries_and_inner(
+        "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        "106,1,5,0,0.75,0.25,1.25,0.25,1.25,0.75,0.75,0.75,0.75,0.25;",
+        "144,1,1,1,7,13;",
+    ));
 
     assert!(!result
         .ir()
@@ -1211,46 +1204,31 @@ fn decode_rejects_a_linear_type_144_inner_boundary_outside_the_outer() {
         .faces
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D15"));
-    assert!(result.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss
-                .message
-                .contains("trimmed-surface boundary loops are not simple")
-    }));
+    assert!(reports_text(
+        result.report(),
+        IgesLossCode::GeometryNotProjected,
+        "trimmed-surface boundary loops are not simple"
+    ));
 }
 
 #[test]
 fn decode_rejects_a_trimmed_surface_pointer_to_a_non_type_142_entity() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_boundaries(
-                "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
-                "144,1,1,1,5,13;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_plane_with_boundaries(
+        "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        "144,1,1,1,5,13;",
+    ));
     assert!(!result
         .ir()
         .geometry
         .faces
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D15"));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)));
+    assert!(reported_count(result.report(), IgesLossCode::GeometryNotProjected) > 0);
 }
 
 #[test]
 fn decode_accepts_independent_boundary_entities() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(independent_boundary_entities_file(false)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(independent_boundary_entities_file(false));
     assert!(
         result.report().losses.is_empty(),
         "{:#?}",
@@ -1262,12 +1240,7 @@ fn decode_accepts_independent_boundary_entities() {
 fn decode_rejects_a_bounded_surface_pointer_to_a_non_type_141_entity() {
     let source = String::from_utf8(parametrically_bounded_plane_file()).unwrap();
     let source = source.replace("143,1,1,1,7;", "143,1,1,1,5;");
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(source.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(source.into_bytes());
     assert!(!result
         .ir()
         .geometry
@@ -1283,12 +1256,7 @@ fn decode_rejects_a_bounded_surface_pointer_to_a_non_type_141_entity() {
 
 #[test]
 fn decode_does_not_blame_a_boundary_for_its_owning_surface_failure() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(independent_boundary_entities_file(true)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(independent_boundary_entities_file(true));
     assert_eq!(
         result.report().losses.len(),
         1,
@@ -1318,34 +1286,22 @@ fn decode_brackets_curve_on_surface_carrier_agreement_at_the_global_resolution()
         let shifted_one = 1.0 + shift.parse::<f64>().unwrap();
         let shifted_outer =
             format!("106,1,5,0,{shift},0,{shifted_one},0,{shifted_one},1,{shift},1,{shift},0;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(trimmed_plane_with_inner_loop_and_outer_pcurve(
-                    &shifted_outer,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        assert_eq!(
-            result
-                .ir()
-                .geometry
-                .faces
-                .iter()
-                .any(|face| face.id.as_str() == "iges:model:face#D15"),
+        let result = decode(trimmed_plane_with_inner_loop_and_outer_pcurve(
+            &shifted_outer,
+        ));
+        let holds_carrier = result
+            .ir()
+            .geometry
+            .faces
+            .iter()
+            .any(|face| face.id.as_str() == "iges:model:face#D15");
+        assert_resolution_bracket(
+            &result,
+            holds_carrier,
+            "carriers disagree beyond the minimum resolution",
             decoded,
-            "{shift}"
+            shift,
         );
-        assert_eq!(
-            result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("carriers disagree beyond the minimum resolution")),
-            !decoded,
-            "{shift}"
-        );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
 
@@ -1359,9 +1315,7 @@ fn decode_uses_model_curve_when_type_142_prefers_it() {
         .position(|window| window == original)
         .expect("outer Type 142 record");
     bytes[start + original.len() - 2] = b'2';
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     let face = result
         .ir()
@@ -1393,12 +1347,7 @@ fn decode_uses_model_curve_when_type_142_prefers_it() {
 
 #[test]
 fn decode_preserves_ordered_type_141_pcurve_collections() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(multi_pcurve_boundary_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(multi_pcurve_boundary_file());
     let coedge = result
         .ir()
         .geometry
@@ -1461,17 +1410,9 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
         .position(|window| window == original)
         .expect("Type 141 record");
     bytes[start + 6] = b'1';
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
-    let coedge = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.id.as_str() == "iges:model:coedge#D11:0:0")
-        .expect("model-preferred boundary coedge");
+    let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D11:0:0");
     assert_eq!(coedge.pcurves.len(), 2);
     assert!(
         result.report().losses.is_empty(),
@@ -1486,43 +1427,26 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
 fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
     for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
         let shifted = format!("126,1,1,1,0,1,0,0,0,1,1,1,1,{shift},0,0,1,1,0,0,1,0,0,1;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(multi_pcurve_boundary_file_with_first_pcurve(&shifted)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        assert_eq!(
-            result
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .any(|body| body.id.as_str() == "iges:model:body#D11"),
+        let result = decode(multi_pcurve_boundary_file_with_first_pcurve(&shifted));
+        let holds_carrier = result
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .any(|body| body.id.as_str() == "iges:model:body#D11");
+        assert_resolution_bracket(
+            &result,
+            holds_carrier,
+            "curve-on-surface carriers disagree beyond the minimum resolution",
             decoded,
-            "{shift}"
+            shift,
         );
-        assert_eq!(
-            result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("curve-on-surface carriers disagree beyond the minimum resolution")),
-            !decoded,
-            "{shift}"
-        );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
 
 #[test]
 fn decode_preserves_two_uses_and_periodic_images_of_a_cylinder_seam() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_cylinder_seam_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_cylinder_seam_file());
     let loop_ = result
         .ir()
         .geometry
@@ -1580,19 +1504,8 @@ fn decode_preserves_two_uses_and_periodic_images_of_a_cylinder_seam() {
 
 #[test]
 fn decode_preserves_ordered_loop_pcurve_collection_and_isoparametric_flags() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_multi_pcurve_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let coedge = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.id.as_str() == "iges:model:coedge#D27:D23:0")
-        .unwrap();
+    let result = decode(explicit_multi_pcurve_loop_file());
+    let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D27:D23:0");
     assert_eq!(coedge.pcurves.len(), 2);
     assert_eq!(coedge.pcurves[0].isoparametric, Some(true));
     assert_eq!(coedge.pcurves[1].isoparametric, Some(false));
@@ -1623,32 +1536,20 @@ fn decode_preserves_ordered_loop_pcurve_collection_and_isoparametric_flags() {
 fn decode_brackets_explicit_loop_pcurve_agreement_at_the_global_resolution() {
     for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
         let shifted = format!("126,1,1,1,0,1,0,0,0,1,1,1,1,{shift},0,0,0.5,0,0,0,1,0,0,1;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(explicit_multi_pcurve_loop_file_with_first_pcurve(&shifted)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        assert_eq!(
-            result
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .any(|body| body.id.as_str() == "iges:model:body#D27"),
+        let result = decode(explicit_multi_pcurve_loop_file_with_first_pcurve(&shifted));
+        let holds_carrier = result
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .any(|body| body.id.as_str() == "iges:model:body#D27");
+        assert_resolution_bracket(
+            &result,
+            holds_carrier,
+            "loop edge-use pcurves disagree with the edge vertices",
             decoded,
-            "{shift}"
+            shift,
         );
-        assert_eq!(
-            result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("loop edge-use pcurves disagree with the edge vertices")),
-            !decoded,
-            "{shift}"
-        );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
 
@@ -1756,12 +1657,8 @@ fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface()
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
     let boundary = "106,1,5,0,0.2,0.2,0.2,0.8,0.8,0.8,0.8,0.2,0.2,0.2;";
-    let entity = |entity_type, form, label: &str, status, parameters: &str| OwnedTestEntity {
-        entity_type,
-        form,
-        label: label.into(),
-        status,
-        parameters: parameters.into(),
+    let entity = |entity_type, form, label: &str, status, parameters: &str| {
+        OwnedTestEntity::new(entity_type, form, label, status, parameters)
     };
     // The surface declares a 1001 by 1001 pole grid.
     let bytes = owned_test_file(&[
@@ -1778,9 +1675,7 @@ fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface()
         entity(144, 0, "TRIMMED", "00000000", "144,1,1,0,7;"),
     ]);
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     crate::test_support::assert_gives_up(result.report(), &[("entity", 1)]);
     let given_up = result

@@ -261,7 +261,7 @@ pub(crate) fn with_root_segment_in(archive: Vec<u8>, segment: &str, root: Vec<u8
     );
     let mut source = zip::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         zip.raw_copy_file(source.by_index_raw(index).unwrap())
             .unwrap();
@@ -286,13 +286,13 @@ pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations:
         &crate::design::parameters::Inputs {
             parameters: &native.design_parameters,
             owners: &native.design_parameter_owners,
+            companions: &native.design_parameter_companions,
             scopes,
             ordinals: ordinals.clone(),
             ..Default::default()
         },
         &mut Vec::new(),
-    )
-    .unwrap();
+    );
     let features = crate::design::features::read(
         scopes,
         &ordinals,
@@ -463,6 +463,7 @@ impl Natives {
             &crate::design::parameters::Inputs {
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
+                companions: &native.design_parameter_companions,
                 scopes: &native.design_parameter_scopes,
                 ordinals: crate::design::features::ordinals(
                     &native.design_parameter_scopes,
@@ -472,8 +473,7 @@ impl Natives {
                 presentation_frames: &native.design_dimension_presentation_frames,
             },
             &mut Vec::new(),
-        )
-        .unwrap();
+        );
         let mut ir = cadmpeg_ir::CadIr::empty();
         let archive = super::zip_fixture::f3d_with_configurations(
             &super::smbh_geometry_fixture::synthetic_geometry_smbh(),
@@ -485,8 +485,13 @@ impl Natives {
                     ctx,
                     scan,
                     &mut native,
-                    &crate::design::sketches::Sketches::default(),
-                    &parameters,
+                    &crate::history::owners::AttachInputs {
+                        sketches: &crate::design::sketches::Sketches::default(),
+                        parameters: &parameters,
+                        scope_histories: &std::collections::HashMap::new(),
+                        inactive_outputs: &std::collections::BTreeSet::new(),
+                        history_owners: &std::collections::HashMap::new(),
+                    },
                     &mut ir,
                     &mut Vec::new(),
                 )

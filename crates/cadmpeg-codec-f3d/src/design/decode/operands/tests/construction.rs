@@ -63,7 +63,7 @@ fn localized_edge_treatment_group_retention_is_language_independent() {
 }
 
 #[test]
-fn legacy_extrude_group_accepts_its_independent_empty_tail_record() {
+fn extrude_group_accepts_a_separate_tail_marker_record() {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#0",
         crate::records::feature::scope::DesignFeatureKind::Extrude,
@@ -82,6 +82,7 @@ fn legacy_extrude_group_accepts_its_independent_empty_tail_record() {
             side_extent_discriminators: [2, 0],
             side_extent_discriminator_offsets: [116, 268],
             extent: Some(DesignExtrudeExtent::OneSidedToFace),
+            distance_tail: None,
             direction_face_extend_offsets: [31, 35],
             direction_reversed: false,
             direction_reversed_offset: 39,
@@ -103,7 +104,6 @@ fn legacy_extrude_group_accepts_its_independent_empty_tail_record() {
     bytes.extend_from_slice(&[0; 2]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     push_marked_reference(&mut bytes, 131);
-    let role_offset = bytes.len();
     bytes.extend_from_slice(&DesignOperandRole::BODIES_A.raw().to_le_bytes());
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
@@ -140,37 +140,9 @@ fn legacy_extrude_group_accepts_its_independent_empty_tail_record() {
     assert_eq!(group.extrude_role(), Some(DesignExtrudeOperandRole::Bodies));
     assert_eq!(group.members()[0].value, 121);
 
-    let symmetric = crate::design::test_support::legacy_symmetric_extrude_scope(
-        scope.clone(),
-        [header.record_index, 121, 44, 45, 46],
-    );
-    assert!(matches!(
-        parse(&bytes, &symmetric),
-        ConstructionOperandGroupParse::Unclosed
-    ));
-    bytes[role_offset..role_offset + size_of::<u64>()]
-        .copy_from_slice(&DesignOperandRole::PROFILE.raw().to_le_bytes());
-    let group = parse(&bytes, &symmetric)
-        .complete()
-        .expect("independent profile marker");
-    assert_eq!(
-        group.extrude_role(),
-        Some(DesignExtrudeOperandRole::Profile)
-    );
-    assert_eq!(group.members()[0].value, 121);
-
-    let mut unrelated_member = symmetric.clone();
-    unrelated_member
-        .try_edit(|draft| *draft.reference_members.values_mut().nth(1).unwrap() = 122)
-        .unwrap();
-    assert!(matches!(
-        parse(&bytes, &unrelated_member),
-        ConstructionOperandGroupParse::Unclosed
-    ));
-
     bytes[marker_payload] = 1;
     assert!(matches!(
-        parse(&bytes, &symmetric),
+        parse(&bytes, &scope),
         ConstructionOperandGroupParse::Unclosed
     ));
 }
@@ -444,7 +416,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ))
     );
 
-    let face_start_to_face = |seventh_slot_record_index: Option<u32>| {
+    let face_start_to = |extent, first_side, seventh_slot_record_index: Option<u32>| {
         let mut scope = from_face_scope.clone();
         if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
             scope.payload_mut()
@@ -455,12 +427,12 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
                     operation: DesignExtrudeOperation::Cut,
                     operation_offset: 1028,
                     direction_face_extend_values: [1, 2],
-                    side_extent_discriminators: [2, 0],
+                    side_extent_discriminators: [first_side, 0],
                     side_extent_discriminator_offsets: [1077, 1090],
                     first_side_target_ordinal: None,
                     distance_tail: None,
                     opaque_distance_word: None,
-                    extent: DesignExtrudeExtent::OneSidedToFace,
+                    extent,
                     direction_face_extend_offsets: [1032, 1036],
                     direction_reversed: false,
                     direction_reversed_offset: 1040,
@@ -485,19 +457,27 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         );
         group.extrude_role()
     };
-    assert_eq!(
-        face_start_to_face(Some(start_face.record_index)),
-        Some(DesignExtrudeOperandRole::Faces(
-            DesignExtrudeFaceRole::Termination
-        ))
-    );
-    for seventh_slot_record_index in [None, Some(start_face.record_index + 1)] {
-        assert_eq!(
-            face_start_to_face(seventh_slot_record_index),
-            Some(DesignExtrudeOperandRole::Faces(
-                DesignExtrudeFaceRole::Start
-            ))
-        );
+    // The group of a through-all side is no start group.
+    for (extent, first_side) in [
+        (DesignExtrudeExtent::OneSidedToFace, 2),
+        (DesignExtrudeExtent::OneSidedThroughAll, 4),
+    ] {
+        for (seventh_slot_record_index, usage) in [
+            (
+                Some(start_face.record_index),
+                DesignExtrudeFaceRole::Termination,
+            ),
+            (None, DesignExtrudeFaceRole::Start),
+            (
+                Some(start_face.record_index + 1),
+                DesignExtrudeFaceRole::Start,
+            ),
+        ] {
+            assert_eq!(
+                face_start_to(extent, first_side, seventh_slot_record_index),
+                Some(DesignExtrudeOperandRole::Faces(usage))
+            );
+        }
     }
 
     let tail_at = 11 + 10 + 4 + 2 * 11;
@@ -874,6 +854,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         selector_offset: 0,
         token: "23".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference: 332,
         design_reference_offset: 0,
@@ -1213,10 +1194,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
                     settings_record_index: 301,
                 },
             );
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let mut stitch_group = remove_group;
@@ -1323,10 +1301,7 @@ fn legacy_move_body_groups_accept_a_set_closing_flag() {
             .try_edit(|draft| {
                 draft.reference_members =
                     crate::records::identity::ReferenceRun::unlocated(vec![group_record_index]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
+                draft.layout_fixture_frame();
             })
             .unwrap();
         let record = DesignRecordHeader {
@@ -1406,10 +1381,7 @@ fn remove_body_group_fixture(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![group_record_index]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let record = DesignRecordHeader {
@@ -1452,110 +1424,141 @@ fn a_remove_body_group_parses_any_role_and_refuses_truncation() {
     assert!(remove_body_group_fixture(&complete[..complete.len() - 11], 2181, 2180).is_none());
 }
 
-#[test]
-fn shell_group_accepts_independent_empty_tail_record() {
-    for role in [DesignOperandRole::BODIES_A, DesignOperandRole::ROLE_0X10] {
-        let scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:scope#0",
-            crate::records::feature::scope::DesignFeatureKind::Shell,
-            12,
-        );
-        let header = RecordFrame {
-            record_index: 100,
-            byte_offset: 0,
-            class_tag: "291".to_owned().try_into().unwrap(),
-        };
-        let mut bytes = Vec::new();
-        indexed_header(&mut bytes, *b"291", header.record_index);
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 121);
-        bytes.extend_from_slice(&[0; 2]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 131);
-        bytes.extend_from_slice(&role.raw().to_le_bytes());
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&0.0f64.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 180);
-        bytes.extend_from_slice(&[0; 2]);
-        push_marked_reference(&mut bytes, header.record_index + 1);
-        bytes.push(0);
-        push_marked_reference(&mut bytes, scope.record_index);
-        indexed_header(&mut bytes, *b"262", header.record_index);
-        indexed_header(&mut bytes, *b"256", 180);
-        bytes.extend_from_slice(&[0; 18]);
-        indexed_header(&mut bytes, *b"256", 181);
-
-        let group = super::super::construction_groups::parse_construction_operand_group_in_stream(
-            &bytes,
-            &scope,
-            0,
-            &header,
-            Some(&std::cell::OnceCell::new()),
-            None,
-        )
-        .complete()
-        .expect("shell independent empty marker");
-        assert_eq!(group.role(), role);
-        assert_eq!(group.members()[0].value, 121);
-    }
+/// An operand group record that ends in an independent empty record.
+fn independent_empty_tail_group(
+    header: &RecordFrame,
+    role: DesignOperandRole,
+    scope_record_index: u32,
+    [member, second]: [u32; 2],
+    gap: &[u8],
+    child_tag: [u8; 3],
+) -> Vec<u8> {
+    let class_tag = header
+        .class_tag
+        .as_str()
+        .as_bytes()
+        .try_into()
+        .expect("three-byte class tag");
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, class_tag, header.record_index);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    push_marked_reference(&mut bytes, member);
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    push_marked_reference(&mut bytes, second);
+    bytes.extend_from_slice(&role.raw().to_le_bytes());
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&0.0f64.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    push_marked_reference(&mut bytes, 180);
+    bytes.extend_from_slice(gap);
+    push_marked_reference(&mut bytes, header.record_index + 1);
+    bytes.push(0);
+    push_marked_reference(&mut bytes, scope_record_index);
+    indexed_header(&mut bytes, child_tag, header.record_index);
+    indexed_header(&mut bytes, *b"256", 180);
+    bytes.extend_from_slice(&[0; 18]);
+    indexed_header(&mut bytes, *b"256", 181);
+    bytes
 }
 
 #[test]
-fn a_move_body_group_accepts_an_independent_empty_tail_record() {
-    for (role, accepted) in [
-        (DesignOperandRole::BODIES_A, true),
-        (DesignOperandRole::ROLE_0X10, false),
+fn every_operand_group_accepts_a_separate_tail_marker() {
+    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    for (kind, role, flags, child_tag) in [
+        (
+            Kind::Shell,
+            DesignOperandRole::BODIES_A,
+            &[0; 2][..],
+            b"262",
+        ),
+        (
+            Kind::Shell,
+            DesignOperandRole::ROLE_0X10,
+            &[1, 0, 0][..],
+            b"271",
+        ),
+        (
+            Kind::Move,
+            DesignOperandRole::BODIES_A,
+            &[1, 0, 0][..],
+            b"260",
+        ),
+        (
+            Kind::Move,
+            DesignOperandRole::ROLE_0X10,
+            &[1, 0, 0][..],
+            b"260",
+        ),
+        (
+            Kind::Extrude,
+            DesignOperandRole::PROFILE,
+            &[1, 0, 0][..],
+            b"271",
+        ),
+        (
+            Kind::Extrude,
+            DesignOperandRole::ROLE_0X5,
+            &[1, 0, 0][..],
+            b"271",
+        ),
+        (
+            Kind::Fillet,
+            DesignOperandRole::BODIES_B,
+            &[1, 0, 0][..],
+            b"271",
+        ),
+        (
+            Kind::DeleteFace,
+            DesignOperandRole::ROLE_0X10,
+            &[1, 0, 0][..],
+            b"271",
+        ),
+        (
+            Kind::RemoveBody,
+            DesignOperandRole::BODIES_A,
+            &[1, 0, 0][..],
+            b"271",
+        ),
     ] {
-        let scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:scope#0",
-            crate::records::feature::scope::DesignFeatureKind::Move,
-            12,
-        );
+        let label = format!("{kind:?} {role:?}");
+        let scope = DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#0", kind, 12);
         let header = RecordFrame {
             record_index: 100,
             byte_offset: 0,
-            class_tag: "287".to_owned().try_into().unwrap(),
+            class_tag: "304".to_owned().try_into().unwrap(),
         };
-        let mut bytes = Vec::new();
-        indexed_header(&mut bytes, *b"287", header.record_index);
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 102);
-        bytes.extend_from_slice(&[0; 2]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 107);
-        bytes.extend_from_slice(&role.raw().to_le_bytes());
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&0.0f64.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 180);
-        bytes.extend_from_slice(&[1, 0, 0]);
-        push_marked_reference(&mut bytes, header.record_index + 1);
-        bytes.push(0);
-        push_marked_reference(&mut bytes, scope.record_index);
-        indexed_header(&mut bytes, *b"260", header.record_index);
-        indexed_header(&mut bytes, *b"256", 180);
-        bytes.extend_from_slice(&[0; 18]);
-        indexed_header(&mut bytes, *b"256", 181);
-
-        let group = super::super::construction_groups::parse_construction_operand_group_in_stream(
-            &bytes,
-            &scope,
-            0,
+        let bytes = independent_empty_tail_group(
             &header,
-            Some(&std::cell::OnceCell::new()),
-            None,
-        )
-        .complete();
-        assert_eq!(group.is_some(), accepted, "{role:?}");
-        if let Some(group) = group {
-            assert_eq!(group.role(), role);
-            assert_eq!(group.members()[0].value, 102);
-        }
+            role,
+            scope.record_index,
+            [102, 107],
+            flags,
+            *child_tag,
+        );
+        let parse = |bytes: &[u8]| {
+            super::super::construction_groups::parse_construction_operand_group_in_stream(
+                bytes,
+                &scope,
+                0,
+                &header,
+                Some(&std::cell::OnceCell::new()),
+                None,
+            )
+        };
+        let group = parse(&bytes).complete().expect(&label);
+        assert_eq!(group.role(), role, "{label}");
+        assert_eq!(group.members()[0].value, 102, "{label}");
+
+        let mut repeated = bytes.clone();
+        repeated.extend_from_slice(&[0; 18]);
+        indexed_header(&mut repeated, *b"256", 180);
+        assert!(
+            matches!(parse(&repeated), ConstructionOperandGroupParse::Unclosed),
+            "{label}: a marker index with two headers names no marker"
+        );
     }
 }
 

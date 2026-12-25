@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a design edit marks and refreshes in the process and PMI layers.
 
+use crate::test_support::bare_feature;
+use crate::test_support::driven_parameter;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -15,7 +17,7 @@ use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::expr::{parse, Expression, Neutral};
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::ids::{OperationId, ProcessParameterId, SetupId};
 use crate::design::options::{NativeOption, NativeOptions};
@@ -26,7 +28,7 @@ use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{Anchor, Picks, Selection};
 use crate::design::units::{Quantity, ValueKind};
-use crate::ids::ProductDefinitionId;
+use crate::ids::{BodyId, ProductDefinitionId};
 use crate::pmi::{
     FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
 };
@@ -35,7 +37,9 @@ use crate::process::operation::Operation;
 use crate::process::setup::Setup;
 use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
 use crate::process::toolpath::{Toolpath, ToolpathContent};
+use crate::products::{ProductDefinition, Storage};
 use crate::scalar::FiniteReal;
+use crate::topology::{Body, BodyKind};
 use crate::CadIr;
 
 fn id<T>(kind: &str, key: u32) -> T
@@ -96,42 +100,14 @@ fn length(key: u32, text: &str, refs: &[ParameterRef], value: f64) -> DesignPara
 
 fn blank_parameter(key: u32) -> DesignParameter {
     DesignParameter {
-        id: parameter_id(key),
-        scope: definition(),
-        owner: None,
-        position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
         kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        unit: None,
-        definition: ParameterDefinition::Driven,
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..driven_parameter(parameter_id(key), definition())
     }
 }
 
 fn native_feature(key: u32, operation: FeatureOperation) -> Feature {
-    Feature {
-        id: feature(key),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    }
+    bare_feature(feature(key), operation)
 }
 
 fn operation(key: u32, kind: &serde_json::Value) -> Operation {
@@ -311,10 +287,7 @@ fn state_status(document: &CadIr, key: u32) -> EvaluationStatus {
 fn literal(value: f64) -> super::super::Literal {
     super::super::Literal::Number {
         value: real(value),
-        unit: crate::design::units::Unit(vec![crate::design::units::UnitFactor {
-            symbol: crate::design::units::UnitSymbol::Mm,
-            power: std::num::NonZeroI8::new(1).unwrap(),
-        }]),
+        unit: crate::design::units::Unit::from(crate::design::units::UnitSymbol::Mm),
     }
 }
 
@@ -486,11 +459,15 @@ fn a_bound_pmi_dimension_loses_its_cached_fit_deviations() {
     );
 }
 
-#[test]
-fn switching_the_active_configuration_rebases_process_states() {
+fn configuration(key: u32) -> ConfigurationId {
+    id("configuration", key)
+}
+
+/// [`machined`] with configurations 1 (active) and 2, whose evaluation 2 holds
+/// `delta` at the position of the current state.
+fn machined_in_two_configurations(delta: StateDelta) -> CadIr {
     let mut document = machined();
     let scope = definition();
-    let configuration = |key: u32| -> ConfigurationId { id("configuration", key) };
     for key in [1, 2] {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
@@ -509,16 +486,22 @@ fn switching_the_active_configuration_rebases_process_states() {
     document.design.scopes[0].active_configuration = Some(configuration(1));
     document.design.evaluations.push(Evaluation {
         id: id("evaluation", 2),
-        scope: scope.clone(),
+        scope,
         configuration: Some(configuration(2)),
         of: Evaluated::State(after(2)),
         status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
-            delta: StateDelta::default(),
+            delta,
         }),
         native_ref: None,
     });
+    document
+}
+
+#[test]
+fn switching_the_active_configuration_rebases_process_states() {
+    let mut document = machined_in_two_configurations(StateDelta::default());
     let based = |base: StateBase| {
         Some(ProcessContent {
             base: ProcessBase::Design(base),
@@ -528,7 +511,7 @@ fn switching_the_active_configuration_rebases_process_states() {
     document.process.states[0].content = based(StateBase::Current(after(2)));
     document.process.states[1].content = based(StateBase::Evaluation(id("evaluation", 2)));
     document
-        .set_active_configuration(&scope, &configuration(2))
+        .set_active_configuration(&definition(), &configuration(2))
         .unwrap();
     let written = document
         .design
@@ -546,4 +529,60 @@ fn switching_the_active_configuration_rebases_process_states() {
         document.process.states[1].content,
         based(StateBase::Current(after(2)))
     );
+}
+
+#[test]
+fn a_configuration_switch_that_moves_a_body_keeps_its_owner_in_process_states() {
+    let body = || Body {
+        unstated: None,
+        id: id("body", 1),
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+    };
+    let holding = |owners: BTreeMap<BodyId, Option<ProductDefinitionId>>| {
+        let mut delta = StateDelta::default();
+        delta.records.bodies.push(body());
+        delta.owners = owners;
+        delta
+    };
+    let child: ProductDefinitionId = id("product-definition", 2);
+    let mut document = machined_in_two_configurations(holding(BTreeMap::from([(
+        id("body", 1),
+        Some(child.clone()),
+    )])));
+    document.geometry.bodies.push(body());
+    document.design.scopes[0].current[0].bodies = vec![id("body", 1)];
+    document.model.product_definitions = [definition(), child]
+        .map(|id| ProductDefinition::new(id, Storage::Embedded))
+        .into();
+    document.model.product_definitions[0].bodies = vec![id("body", 1)];
+    document.process.states[0].content = Some(ProcessContent {
+        base: ProcessBase::Design(StateBase::Empty),
+        delta: holding(BTreeMap::new()),
+    });
+    document.process.states[1].content = Some(ProcessContent {
+        base: ProcessBase::State(id("process-state", 1)),
+        delta: StateDelta::default(),
+    });
+
+    document
+        .set_active_configuration(&definition(), &configuration(2))
+        .unwrap();
+
+    assert_eq!(
+        document.model.product_definitions[1].bodies,
+        vec![id::<BodyId>("body", 1)]
+    );
+    let owners = |key: usize| {
+        let content = document.process.states[key].content.as_ref().unwrap();
+        content.delta.owners.clone()
+    };
+    assert_eq!(
+        owners(0),
+        BTreeMap::from([(id("body", 1), Some(definition()))])
+    );
+    assert_eq!(owners(1), BTreeMap::new());
 }

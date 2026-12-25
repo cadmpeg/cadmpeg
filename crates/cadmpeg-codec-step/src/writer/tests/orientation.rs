@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loop orientation of written STEP solids.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::exchange::export;
-use crate::StepCodec;
+use crate::test_support::exchange::{decode_source, written_step};
 
 /// Signed volume of a closed planar solid by the divergence theorem, and
 /// whether every loop runs counterclockwise about its face's oriented normal.
@@ -88,9 +85,7 @@ fn cube_round_trip_bounds_run_counterclockwise_about_outward_face_normals() {
     assert!((volume - 1000.0).abs() < EPS_CUBE_VOLUME, "{volume}");
 
     let output = export(&source);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written cube");
+    let decoded = decode_source(output);
     let (volume, ccw) = planar_solid_volume_and_ccw_loops(decoded.ir());
     assert!(ccw, "written cube bounds run counterclockwise");
     assert!((volume - 1000.0).abs() < EPS_CUBE_VOLUME, "{volume}");
@@ -99,8 +94,10 @@ fn cube_round_trip_bounds_run_counterclockwise_about_outward_face_normals() {
 #[test]
 fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-    use cadmpeg_ir::geometry::SurfaceGeometry;
-    use cadmpeg_ir::topology::Sense;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
     // `Pu × Pv` is +z; the reversed oriented normal is -z, the bottom face's
     // outward side.
     let mut source = unit_cube().expect("unit cube fixture is admitted");
@@ -123,12 +120,52 @@ fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
         .iter_mut()
         .find(|surface| surface.id == bottom)
         .expect("bottom surface");
-    surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(patch));
+    let patch = SolvedSurfaceGeometry::Nurbs(patch);
+    surface.geometry = SurfaceGeometry::Solved(patch.clone());
 
-    let output = export(&source);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written cube");
+    let mut on_a_part = source.clone();
+    let model = &mut on_a_part.geometry;
+    let support = SurfaceId::mint("test:model:surface#support").expect("identity grammar");
+    let construction =
+        ProceduralSurfaceId::mint("test:model:construction#part").expect("identity grammar");
+    for surface in &mut model.surfaces {
+        if surface.id == bottom {
+            surface.geometry = SurfaceGeometry::Procedural {
+                construction: construction.clone(),
+                cache: Some(patch.clone()),
+            };
+        }
+    }
+    model.surfaces.push(Surface {
+        id: support.clone(),
+        geometry: SurfaceGeometry::Solved(patch),
+        source_object: None,
+    });
+    let part = SubsetSurfaceConstruction::try_new(
+        support,
+        [[0.0, 1.0], [0.0, 1.0]],
+        Some(true),
+        Some(true),
+        None,
+    )
+    .expect("a part of the patch");
+    model.procedural_surfaces.push(ProceduralSurface::new(
+        construction,
+        ProceduralSurfaceDefinition::Subset(part),
+        None,
+    ));
+
+    assert_one_patch_faces_down(&source);
+    assert_one_patch_faces_down(&on_a_part);
+}
+
+/// Fail unless the written `source` has one face on a bilinear patch and that
+/// face has its outward side toward `-z`.
+#[track_caller]
+fn assert_one_patch_faces_down(source: &CadIr) {
+    use cadmpeg_ir::topology::Sense;
+    let output = export(source);
+    let decoded = decode_source(output);
     let geometry = &decoded.ir().geometry;
     let mut patches = 0;
     for face in &geometry.faces {
@@ -156,9 +193,8 @@ fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
 
 #[test]
 fn degenerate_torus_with_reversed_parameter_frame_flips_face_sense() {
-    use crate::export::write_step;
     use crate::loss::StepLossCode;
-    use crate::{StepSchema, StepWriteOptions};
+    use crate::StepSchema;
     use cadmpeg_ir::geometry::analytic::TorusSurface;
     use cadmpeg_ir::geometry::SurfaceGeometry;
 
@@ -193,15 +229,7 @@ fn degenerate_torus_with_reversed_parameter_frame_flips_face_sense() {
                 ),
             )
             .expect("degenerate torus construction");
-        let mut buf = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut buf,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .unwrap();
-        let text = String::from_utf8(buf).expect("STEP output is UTF-8");
+        let (text, report) = written_step(&ir, StepSchema::Ap214);
         let surface_id = text
             .lines()
             .find(|line| line.contains("DEGENERATE_TOROIDAL_SURFACE("))

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Structural grammar for legacy ASCII persistence records.
 
+use cadmpeg_core::decode::{extend_unique, unique_index};
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::CodecError;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
@@ -12,26 +14,125 @@ use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
 pub(crate) mod canonical;
+pub(crate) mod compressed;
 mod numeric_array;
 pub(crate) mod type_code;
 use type_code::LegacyTypeCode;
 
+/// The scalar of the one row `name` under `parent`.
+fn unique_scalar<'a, K, T>(rows: &'a [ValueRecord<K>], parent: usize, name: &str) -> Option<&'a T>
+where
+    K: LegacyCode<Payload = NumericPayload<T>>,
+{
+    let mut matches = rows
+        .iter()
+        .filter(|record| record.parent == Some(parent) && record.name == name);
+    let record = matches.next()?;
+    matches.next().is_none().then_some(())?;
+    record.payload.scalar()
+}
+
+/// Values by parent object and name; `None` marks a name that one parent
+/// repeats.
+pub(crate) type ValueIndex<'a, K> = HashMap<(usize, &'a str), Option<&'a ValueRecord<K>>>;
+
 pub(crate) fn value_index<'a, K: LegacyCode>(
     records: impl IntoIterator<Item = &'a ValueRecord<K>>,
-    index: &mut BTreeMap<(usize, &'a str), Option<&'a ValueRecord<K>>>,
-) {
-    for record in records {
-        if let Some(parent) = record.parent {
-            let key = (parent, record.name.as_str());
-            match index.entry(key) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(record));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
+) -> ValueIndex<'a, K> {
+    unique_index(
+        records
+            .into_iter()
+            .filter_map(|record| Some(((record.parent?, record.name.as_str()), record))),
+    )
+}
+
+/// Objects of one persistence graph by offset and by parent and name.
+pub(crate) struct ObjectTree<'a> {
+    by_offset: HashMap<usize, Option<&'a ObjectRecord>>,
+    children: BTreeMap<(Option<usize>, &'a str), Vec<&'a ObjectRecord>>,
+}
+
+impl<'a> ObjectTree<'a> {
+    /// Indexes `objects`. An offset that two objects share names neither.
+    pub(crate) fn new(objects: impl IntoIterator<Item = &'a ObjectRecord>) -> Self {
+        let mut by_offset = HashMap::new();
+        let mut children = BTreeMap::<_, Vec<_>>::new();
+        for object in objects {
+            extend_unique(&mut by_offset, [(object.offset, object)]);
+            children
+                .entry((object.parent, object.name.as_str()))
+                .or_default()
+                .push(object);
         }
+        Self {
+            by_offset,
+            children,
+        }
+    }
+
+    pub(crate) fn has_shared_offset(&self) -> bool {
+        self.by_offset.values().any(Option::is_none)
+    }
+
+    pub(crate) fn object(&self, offset: usize) -> Option<&'a ObjectRecord> {
+        self.by_offset.get(&offset).copied().flatten()
+    }
+
+    /// The objects `name` under `parent`; roots have no parent.
+    pub(crate) fn children<'s>(
+        &'s self,
+        parent: Option<usize>,
+        name: &'s str,
+    ) -> &'s [&'a ObjectRecord] {
+        self.children
+            .get(&(parent, name))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The one object `name` under `parent`.
+    pub(crate) fn child(&self, parent: Option<usize>, name: &str) -> Option<&'a ObjectRecord> {
+        match self.children(parent, name) {
+            [child] => Some(child),
+            _ => None,
+        }
+    }
+
+    /// The one child of `parent` whose name starts with `prefix`.
+    pub(crate) fn child_with_prefix(
+        &self,
+        parent: usize,
+        prefix: &str,
+    ) -> Option<&'a ObjectRecord> {
+        let parent = Some(parent);
+        let mut matches = self
+            .children
+            .range((parent, prefix)..)
+            .take_while(|((owner, name), _)| *owner == parent && name.starts_with(prefix))
+            .flat_map(|(_, children)| children.iter().copied());
+        let child = matches.next()?;
+        matches.next().is_none().then_some(child)
+    }
+
+    /// The elements of a complete object array, in source order. Each element
+    /// is a distinct child of the array with the name of the array.
+    pub(crate) fn elements(&self, array: &ObjectRecord) -> Option<Vec<&'a ObjectRecord>> {
+        let ObjectPayload::Array { elements, .. } = &array.payload else {
+            return None;
+        };
+        array.payload.is_complete().then_some(())?;
+        let mut offsets = BTreeSet::new();
+        let mut rows = Vec::new();
+        for element_id in elements {
+            let element = self.object(object_node_offset(element_id)?)?;
+            if element.parent != Some(array.offset)
+                || element.name != array.name
+                || !offsets.insert(element.offset)
+            {
+                return None;
+            }
+            rows.push(element);
+        }
+        Some(rows)
     }
 }
 
@@ -154,6 +255,14 @@ impl<T> NumericPayload<T> {
     /// Admits source runs whose count sum equals the extent product.
     pub(crate) fn array(dimensions: Vec<u32>, runs: Vec<NumericRun<T>>) -> Option<Self> {
         numeric_array::NumericArray::try_new(dimensions, runs).map(Self::Array)
+    }
+
+    /// The value, when the payload is one scalar.
+    pub(crate) fn scalar(&self) -> Option<&T> {
+        match self {
+            Self::Scalar { value } => Some(value),
+            Self::Array(_) | Self::Empty { .. } => None,
+        }
     }
 
     /// Number of logical scalar elements represented by this payload.
@@ -664,76 +773,27 @@ impl Persistence {
             .map(|&offset| value_record_id::<StringCode>(offset))
     }
 
-    /// Resolve one unambiguous native model identity from legacy string rows.
-    ///
-    /// A legacy persistence tree can carry `model_name` in more than one
-    /// object, including null placeholders on view records. Prefer a
-    /// non-empty value owned by a root `Solid` object. If that role is absent,
-    /// accept one distinct non-empty value across the remaining rows; distinct
-    /// identities remain unresolved.
-    pub(crate) fn model_name(&self) -> Option<(String, usize)> {
-        let mut root_solids = BTreeSet::new();
-        for object in self
+    /// The non-blank `model_name` texts in source order. Those of the root
+    /// `P_object` name the models that the file depends on; `dependencies`
+    /// selects them or all others.
+    fn model_names(&self, dependencies: bool) -> Vec<(&StringRecord, &str)> {
+        let roots = self
             .objects
             .iter()
-            .filter(|object| object.parent.is_none() && object.name.eq_ignore_ascii_case("solid"))
-        {
-            root_solids.insert(object.offset);
-        }
-        let mut all = None::<(&str, usize)>;
-        let mut all_conflict = false;
-        let mut preferred = None::<(&str, usize)>;
-        let mut preferred_conflict = false;
-        for record in self
-            .string_values
+            .filter(|object| object.parent.is_none())
+            .map(|object| (object.offset, object.name.as_str()))
+            .collect::<BTreeMap<_, _>>();
+        self.string_values
             .iter()
             .filter(|record| record.name == "model_name")
-        {
-            let StringPayload::Scalar {
-                value: StringValue::Utf8 { text },
-            } = &record.payload
-            else {
-                continue;
-            };
-            let text = text.trim();
-            if text.is_empty() {
-                continue;
-            }
-            match all {
-                None => all = Some((text, record.offset)),
-                Some((known, _)) if known != text => all_conflict = true,
-                Some(_) => {}
-            }
-            let is_root_solid = record
-                .parent
-                .as_ref()
-                .is_some_and(|parent| root_solids.contains(parent));
-            if is_root_solid {
-                match preferred {
-                    None => preferred = Some((text, record.offset)),
-                    Some((known, _)) if known != text => preferred_conflict = true,
-                    Some(_) => {}
-                }
-            }
-        }
-        let selected = if preferred.is_some() {
-            (!preferred_conflict).then_some(preferred).flatten()
-        } else {
-            (!all_conflict).then_some(all).flatten()
-        };
-        selected.map(|(text, offset)| (text.to_owned(), offset))
-    }
-
-    /// Return the first non-null source-order `model_name` row.
-    ///
-    /// This is a source-identity fallback for legacy sections that contain
-    /// several scoped model names. [`Self::model_name`] remains the resolver
-    /// for relation evaluation and withholds conflicting identities.
-    pub(crate) fn first_source_model_name(&self) -> Option<(String, usize)> {
-        let selected = self
-            .string_values
-            .iter()
-            .filter(|record| record.name == "model_name")
+            .filter(|record| {
+                let below_p_object = record.parent.is_some()
+                    && roots
+                        .range(..=record.offset)
+                        .next_back()
+                        .is_some_and(|(_, root)| *root == "P_object");
+                below_p_object == dependencies
+            })
             .filter_map(|record| {
                 let StringPayload::Scalar {
                     value: StringValue::Utf8 { text },
@@ -742,11 +802,67 @@ impl Persistence {
                     return None;
                 };
                 let text = text.trim();
-                (!text.is_empty() && !text.eq_ignore_ascii_case("NULL"))
-                    .then_some((text, record.offset))
+                (!text.is_empty()).then_some((record, text))
             })
-            .min_by_key(|(_, offset)| *offset);
-        selected.map(|(text, offset)| (text.to_owned(), offset))
+            .collect()
+    }
+
+    /// Resolve one unambiguous native model identity from legacy string rows.
+    ///
+    /// A legacy persistence tree can carry `model_name` in more than one
+    /// object, including null placeholders on view records. Prefer the value
+    /// that the root `Solid` or `Sld_BasicData` object owns. If that role is
+    /// absent, accept one distinct value across the remaining rows; distinct
+    /// identities remain unresolved.
+    pub(crate) fn model_name(&self) -> Option<(String, usize)> {
+        let model_roots = self
+            .objects
+            .iter()
+            .filter(|object| {
+                object.parent.is_none()
+                    && (object.name.eq_ignore_ascii_case("solid") || object.name == "Sld_BasicData")
+            })
+            .map(|object| object.offset)
+            .collect::<BTreeSet<_>>();
+        let names = self.model_names(false);
+        let owned = names
+            .iter()
+            .filter(|(record, _)| {
+                record
+                    .parent
+                    .is_some_and(|parent| model_roots.contains(&parent))
+            })
+            .copied()
+            .collect::<Vec<_>>();
+        let candidates = if owned.is_empty() { names } else { owned };
+        let (record, text) = candidates.first()?;
+        candidates
+            .iter()
+            .all(|(_, other)| other == text)
+            .then(|| ((*text).to_owned(), record.offset))
+    }
+
+    /// Return the first non-null source-order `model_name` row.
+    ///
+    /// This is a source-identity fallback for legacy sections that contain
+    /// several scoped model names. [`Self::model_name`] remains the resolver
+    /// for relation evaluation and withholds conflicting identities.
+    pub(crate) fn first_source_model_name(&self) -> Option<(String, usize)> {
+        self.model_names(false)
+            .into_iter()
+            .filter(|(_, text)| !text.eq_ignore_ascii_case("NULL"))
+            .min_by_key(|(record, _)| record.offset)
+            .map(|(record, text)| (text.to_owned(), record.offset))
+    }
+
+    /// The one model that the root `P_object` names, when it names no other.
+    pub(crate) fn sole_dependency_name(&self) -> Option<(String, usize)> {
+        let names = self.model_names(true);
+        let (record, text) = names.first()?;
+        names
+            .iter()
+            .all(|(_, other)| other == text)
+            .then(|| ((*text).to_owned(), record.offset))
     }
 
     /// Number of unique local attribute declarations across all scopes.
@@ -827,44 +943,20 @@ impl Persistence {
     }
 
     fn legacy_unit_array_system(&self) -> Option<PrincipalUnitSystem> {
-        let mut arrays = self.objects.iter().filter_map(|object| {
-            let ObjectPayload::Array { elements, .. } = &object.payload else {
-                return None;
-            };
-            (object.name == "unit_arr" && object.payload.is_complete())
-                .then_some((object, elements))
-        });
-        let (array, elements) = arrays.next()?;
+        let tree = ObjectTree::new(
+            self.objects
+                .iter()
+                .filter(|object| object.name == "unit_arr"),
+        );
+        let mut arrays = self
+            .objects
+            .iter()
+            .filter(|object| object.name == "unit_arr" && object.payload.is_complete());
+        let array = arrays.next()?;
         if arrays.next().is_some() {
             return None;
         }
-        if elements.is_empty() {
-            return None;
-        }
-        let mut element_ids = BTreeSet::new();
-        for element_id in elements {
-            if element_ids.contains(element_id) {
-                return None;
-            }
-            element_ids.insert(element_id);
-        }
-        let mut first = None;
-        for element_id in elements {
-            let offset = element_id
-                .strip_prefix("creo:legacy_ascii:object#")
-                .and_then(|digits| digits.parse::<usize>().ok());
-            let mut matches = self.objects.iter().filter(|object| {
-                Some(object.offset) == offset
-                    && object.parent == Some(array.offset)
-                    && object.name == "unit_arr"
-            });
-            let element = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
-            first.get_or_insert(element);
-        }
-        let first = first?;
+        let first = *tree.elements(array)?.first()?;
         let unit_type = self.unique_integer_scalar(first.offset, "unit_type")?;
         if unit_type != LEGACY_LENGTH_UNIT_TYPE
             || self
@@ -880,17 +972,7 @@ impl Persistence {
 
     /// The one integer scalar `name` of the object at `parent`.
     pub(crate) fn unique_integer_scalar(&self, parent: usize, name: &str) -> Option<i32> {
-        let mut matches = self
-            .integer_values
-            .rows
-            .iter()
-            .filter(|record| record.parent == Some(parent) && record.name == name);
-        let record = matches.next()?;
-        matches.next().is_none().then_some(())?;
-        match &record.payload {
-            NumericPayload::Scalar { value } => Some(*value),
-            NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-        }
+        unique_scalar(&self.integer_values.rows, parent, name).copied()
     }
 
     /// Whether `object` stores no field `name`, read or unread. A scope that
@@ -914,17 +996,7 @@ impl Persistence {
     }
 
     fn unique_real_scalar(&self, parent: usize, name: &str) -> Option<f64> {
-        let mut matches = self
-            .real_values
-            .rows
-            .iter()
-            .filter(|record| record.parent == Some(parent) && record.name == name);
-        let record = matches.next()?;
-        matches.next().is_none().then_some(())?;
-        match &record.payload {
-            NumericPayload::Scalar { value } => Some(value.value()),
-            NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-        }
+        unique_scalar(&self.real_values.rows, parent, name).map(|value| value.value())
     }
 
     fn unique_utf8_scalar<'a>(&'a self, parent: usize, name: &str) -> Option<&'a str> {
@@ -1029,13 +1101,7 @@ fn is_unsigned_integer(bytes: &[u8]) -> bool {
 
 fn signed_integer(bytes: &[u8]) -> Option<i32> {
     let text = std::str::from_utf8(bytes).ok()?;
-    if text.is_empty()
-        || !text
-            .strip_prefix('-')
-            .unwrap_or(text)
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
-    {
+    if !is_decimal_digits(text.strip_prefix('-').unwrap_or(text)) {
         return None;
     }
     text.parse().ok()
@@ -1043,7 +1109,7 @@ fn signed_integer(bytes: &[u8]) -> Option<i32> {
 
 fn unsigned_integer(bytes: &[u8]) -> Option<u32> {
     let text = std::str::from_utf8(bytes).ok()?;
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+    if !is_decimal_digits(text) {
         return None;
     }
     text.parse().ok()
@@ -1148,8 +1214,14 @@ pub(crate) fn serialized_object_node_id(offset: usize) -> SerializedOffsetId {
 }
 
 pub(crate) fn checked_object_node_id(offset: usize) -> String {
-    format!("creo:legacy_ascii:object#{offset}")
+    format!("{OBJECT_NODE_ID_PREFIX}{offset}")
 }
+
+fn object_node_offset(id: &str) -> Option<usize> {
+    id.strip_prefix(OBJECT_NODE_ID_PREFIX)?.parse().ok()
+}
+
+const OBJECT_NODE_ID_PREFIX: &str = "creo:legacy_ascii:object#";
 
 impl Scope {
     /// The unique declaration of `value`, a row of this scope.

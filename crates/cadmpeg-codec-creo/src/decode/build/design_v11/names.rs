@@ -7,6 +7,8 @@
 //! that feature and no role, since the file names no role; the id is an
 //! allocation and stays in the native name (§5.7).
 
+use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::geometry::InlineSurface;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -90,7 +92,7 @@ impl Names {
             else {
                 continue;
             };
-            if let Some(carrier) = curve.geometry.solved().and_then(witnesses::curve) {
+            if let Some(carrier) = curve.geometry.solved().and_then(InlineCurve::from_solved) {
                 self.witnesses.insert(
                     (NameKind::Edge, id),
                     Witness {
@@ -107,7 +109,11 @@ impl Names {
             let Some(surface) = ir.geometry.surfaces.iter().find(|s| s.id == face.surface) else {
                 continue;
             };
-            if let Some(carrier) = surface.geometry.solved().and_then(witnesses::surface) {
+            if let Some(carrier) = surface
+                .geometry
+                .solved()
+                .and_then(InlineSurface::from_solved)
+            {
                 self.witnesses.insert(
                     (NameKind::Face, id),
                     Witness {
@@ -174,13 +180,9 @@ impl Names {
             None => PickTarget::Native { within: None },
         };
         Picked {
-            target,
-            context: None,
             native: Some(native(id)),
-            domain: None,
             witness: self.witnesses.get(&(kind, id)).cloned(),
-            resolved: None,
-            resolution: None,
+            ..Picked::new(target)
         }
     }
 
@@ -226,5 +228,3 @@ impl Names {
 
 #[cfg(test)]
 mod tests;
-
-mod witnesses;

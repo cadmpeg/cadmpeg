@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::records::feature_node;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -110,15 +111,12 @@ fn dimension(subtype: &str, value: f64) -> PmiDimension {
 }
 
 fn named_feature(id: &str, name: &str) -> Node {
-    Node {
-        id: FeatureId::mint(id).expect("identity grammar"),
-        name: Some(name.into()),
-        suppressed: false,
-        native_ref: String::new(),
-        role: Role::Other,
-        references: Vec::new(),
-        repeats: None,
-    }
+    feature_node(
+        FeatureId::mint(id).expect("identity grammar"),
+        Some(name),
+        "",
+        Role::Other,
+    )
 }
 
 #[test]
@@ -283,6 +281,37 @@ fn a_bare_display_already_typed_as_a_length_takes_the_length_of_its_record() {
     let stated = ParameterValue::Length(Length::new(2.032).unwrap());
     let parameter = bare_keywords_length("0.08in", Some(stated.clone()), "Linear", 0.002);
     assert_eq!(parameter.value, Some(stated));
+}
+
+/// Zero shows a zero record in any unit of length. Beside another number the record is contradicted.
+#[test]
+fn a_zero_display_takes_the_zero_length_of_its_record() {
+    let read = |text: &str, metres: f64, unit| {
+        bare_keywords_length_in(text, None, "Linear", metres, unit, Some(2)).0
+    };
+    let zero = read("0", 0.0, Some(UnitSymbol::In));
+    assert_eq!(length_of(&zero), Some(0.0));
+    assert_eq!(length_of(&read("0", 0.0, None)), None);
+    assert_eq!(length_of(&read("0", 0.0254, Some(UnitSymbol::In))), None);
+    assert_eq!(length_of(&read("0.35", 0.0, Some(UnitSymbol::In))), None);
+}
+
+/// The number of a diameter or a radius stands between its modifier and its comment.
+#[test]
+fn a_noted_diameter_or_radius_takes_the_length_of_its_record() {
+    let read = |text: &str, subtype: &str, metres: f64| {
+        bare_keywords_length_in(text, None, subtype, metres, Some(UnitSymbol::In), Some(2)).0
+    };
+    let pinion = read("<MOD-DIAM>0.69(10t)", "Diameter", 0.017_449_8);
+    assert!((length_of(&pinion).unwrap() - 17.4498).abs() < 1e-9);
+    assert!(pinion.expression.starts_with("<MOD-DIAM>17.4498"));
+    let radius = read("R0.5", "Radial", 0.0127);
+    assert!((length_of(&radius).unwrap() - 12.7).abs() < 1e-9);
+    assert!(radius.expression.starts_with("R12.7"));
+    assert_eq!(
+        length_of(&read("<MOD-DIAM>0.7", "Diameter", 0.017_449_8)),
+        None
+    );
 }
 
 #[test]
@@ -627,6 +656,20 @@ fn fixture_payload(
     payload
 }
 
+/// [`fixture_payload`] of the 25 mm linear dimension `D1@Sketch1` with the
+/// identity `guid`.
+fn sketch_dimension_payload(guid: &str, reordered: bool, decoy: bool, malformed: bool) -> Vec<u8> {
+    fixture_payload(
+        "D1@Sketch1",
+        guid,
+        &[("Linear", 0.025)],
+        "25.000 mm",
+        reordered,
+        decoy,
+        malformed,
+    )
+}
+
 #[test]
 fn parses_array16_dim_items() {
     let items = vec![("Linear", 0.025); 16];
@@ -649,15 +692,8 @@ fn parses_array16_dim_items() {
 
 #[test]
 fn identical_dimension_fields_can_have_different_patch_positions() {
-    let payload = fixture_payload(
-        "D1@Sketch1",
-        "01234567-89ab-cdef-0123-456789abcdef",
-        &[("Linear", 0.025)],
-        "25.000 mm",
-        false,
-        false,
-        false,
-    );
+    let payload =
+        sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", false, false, false);
     let mut losses = Vec::new();
     let original = parse_payload(&payload, &mut losses);
     assert!(losses.is_empty(), "{losses:?}");
@@ -696,15 +732,8 @@ fn identical_dimension_fields_can_have_different_patch_positions() {
 
 #[test]
 fn parses_reordered_map_with_extra_key() {
-    let payload = fixture_payload(
-        "D1@Sketch1",
-        "01234567-89ab-cdef-0123-456789abcdef",
-        &[("Linear", 0.025)],
-        "25.000 mm",
-        true,
-        false,
-        false,
-    );
+    let payload =
+        sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", true, false, false);
     let mut losses = Vec::new();
     let records = parse_payload(&payload, &mut losses);
     assert!(losses.is_empty(), "{losses:?}");
@@ -714,15 +743,8 @@ fn parses_reordered_map_with_extra_key() {
 
 #[test]
 fn key_like_string_inside_value_does_not_steal_field_spans() {
-    let payload = fixture_payload(
-        "D1@Sketch1",
-        "01234567-89ab-cdef-0123-456789abcdef",
-        &[("Linear", 0.025)],
-        "25.000 mm",
-        false,
-        true,
-        false,
-    );
+    let payload =
+        sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", false, true, false);
     let mut losses = Vec::new();
     let records = parse_payload(&payload, &mut losses);
     assert!(losses.is_empty(), "{losses:?}");
@@ -738,15 +760,8 @@ fn key_like_string_inside_value_does_not_steal_field_spans() {
 
 #[test]
 fn invalid_utf8_auxiliary_string_does_not_drop_dimension() {
-    let mut payload = fixture_payload(
-        "D1@Sketch1",
-        "01234567-89ab-cdef-0123-456789abcdef",
-        &[("Linear", 0.025)],
-        "25.000 mm",
-        false,
-        false,
-        false,
-    );
+    let mut payload =
+        sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", false, false, false);
     let start = payload
         .windows(b"native-id".len())
         .position(|window| window == b"native-id")
@@ -765,15 +780,8 @@ fn invalid_utf8_auxiliary_string_does_not_drop_dimension() {
 
 #[test]
 fn malformed_pmi_map_emits_attributed_loss() {
-    let payload = fixture_payload(
-        "D1@Sketch1",
-        "01234567-89ab-cdef-0123-456789abcdef",
-        &[("Linear", 0.025)],
-        "25.000 mm",
-        false,
-        false,
-        true,
-    );
+    let payload =
+        sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", false, false, true);
     let mut losses = Vec::new();
     let records = parse_payload(&payload, &mut losses);
     assert!(records.is_empty());
@@ -794,15 +802,8 @@ fn malformed_pmi_map_emits_attributed_loss() {
 
 #[test]
 fn malformed_uppercase_pmi_guid_keeps_normalized_loss_text() {
-    let payload = fixture_payload(
-        "D1@Sketch1",
-        "ABCDEF01-89AB-CDEF-0123-456789ABCDEF",
-        &[("Linear", 0.025)],
-        "25.000 mm",
-        false,
-        false,
-        true,
-    );
+    let payload =
+        sketch_dimension_payload("ABCDEF01-89AB-CDEF-0123-456789ABCDEF", false, false, true);
     let mut losses = Vec::new();
     let records = parse_payload(&payload, &mut losses);
     assert!(records.is_empty());
@@ -835,15 +836,8 @@ fn assert_given_up(losses: &[cadmpeg_ir::report::loss::LossNote], guid: &str) {
 
 #[test]
 fn patch_payload_offsets_round_trip_through_reparse() {
-    let payload = fixture_payload(
-        "D1@Sketch1",
-        "01234567-89ab-cdef-0123-456789abcdef",
-        &[("Linear", 0.025)],
-        "25.000 mm",
-        false,
-        false,
-        false,
-    );
+    let payload =
+        sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", false, false, false);
     let mut losses = Vec::new();
     let records = parse_payload(&payload, &mut losses);
     assert!(losses.is_empty(), "{losses:?}");
@@ -1084,6 +1078,26 @@ fn multi_item_pmi_dimension_is_not_bound() {
     }));
 }
 
+/// Asserts that the decode of `source` names `count` semantic dimension
+/// records that bind no parameter.
+#[track_caller]
+fn assert_reports_unbound_dimensions(source: Vec<u8>, count: usize) {
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let message = format!(
+        "{count} semantic dimension record(s) are not bound to parameters; 0 parameter dimension(s) retain native subtypes."
+    );
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message == message),
+        "{message}"
+    );
+}
+
 #[test]
 fn decode_reports_unbound_pmi_semantic_dimension() {
     let mut source = sldprt_with_body(&triangle_body());
@@ -1093,14 +1107,7 @@ fn decode_reports_unbound_pmi_semantic_dimension() {
         &pmi_semantic_payload_for("D1@MissingFeature"),
     ));
 
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.message
-            == "1 semantic dimension record(s) are not bound to parameters; 0 parameter dimension(s) retain native subtypes."
-    }));
+    assert_reports_unbound_dimensions(source, 1);
 }
 
 #[test]
@@ -1179,13 +1186,7 @@ fn semantically_distinct_pmi_records_remain_unbound() {
         ));
     }
 
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.message
-            == "2 semantic dimension record(s) are not bound to parameters; 0 parameter dimension(s) retain native subtypes."
-    }));
+    assert_reports_unbound_dimensions(source, 2);
 }
 
 #[test]

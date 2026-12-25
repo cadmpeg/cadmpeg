@@ -6,10 +6,15 @@ use crate::test_support::archive_session::deflated_archive;
 use crate::test_support::{lp_ascii, streams_fixture::design_metastream_with_records};
 use crate::F3dCodec;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::scan::{ManualClock, ScanClock, ScanLimits, StopReason};
+use cadmpeg_core::scan::{DesignScan, ManualClock, ScanClock, ScanLimits, StopReason};
 
 const FIRST: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const SECOND: &str = "D1728651-3640-4CCF-8083-AF7703013978";
+
+/// Scan `bytes` under a clock that never cancels.
+fn scan_bytes(bytes: &[u8], limits: ScanLimits) -> DesignScan {
+    F3dCodec::scan_design(View::over_retained(bytes), limits, &ManualClock::default())
+}
 
 fn fixture(items: &[u64]) -> Vec<u8> {
     fixture_with(items, None, "Timeline")
@@ -61,11 +66,7 @@ fn fixture_with(items: &[u64], inline: Option<&str>, payload: &str) -> Vec<u8> {
 
 #[test]
 fn scan_f3d_source_order_and_complete_table() {
-    let scan = F3dCodec::scan_design(
-        View::over_retained(&fixture(&[102, 101])),
-        ScanLimits::default(),
-        &ManualClock::default(),
-    );
+    let scan = scan_bytes(&fixture(&[102, 101]), ScanLimits::default());
     assert_eq!(scan.stop_reason, None);
     let census = scan.census.unwrap();
     assert!(census.complete);
@@ -84,13 +85,12 @@ fn scan_f3d_source_order_and_complete_table() {
 
 #[test]
 fn scan_f3d_oversized_table_keeps_a_bounded_prefix() {
-    let scan = F3dCodec::scan_design(
-        View::over_retained(&fixture(&[102, 101])),
+    let scan = scan_bytes(
+        &fixture(&[102, 101]),
         ScanLimits {
             feature_count: 1,
             ..ScanLimits::default()
         },
-        &ManualClock::default(),
     );
     assert_eq!(scan.stop_reason, Some(StopReason::FeatureCount));
     let census = scan.census.unwrap();
@@ -102,13 +102,12 @@ fn scan_f3d_oversized_table_keeps_a_bounded_prefix() {
 #[test]
 fn scan_f3d_expansion_bomb_is_bounded() {
     let source = deflated_archive("", &[("Design1/MetaStream.dat", &[0; 16384])]);
-    let scan = F3dCodec::scan_design(
-        View::over_retained(&source),
+    let scan = scan_bytes(
+        &source,
         ScanLimits {
             expanded_bytes: 100,
             ..ScanLimits::default()
         },
-        &ManualClock::default(),
     );
     assert_eq!(scan.stop_reason, Some(StopReason::ExpandedBytes));
     assert!(scan.census.is_none());
@@ -116,13 +115,12 @@ fn scan_f3d_expansion_bomb_is_bounded() {
 
 #[test]
 fn scan_f3d_self_reference_respects_nesting_depth() {
-    let scan = F3dCodec::scan_design(
-        View::over_retained(&fixture(&[35])),
+    let scan = scan_bytes(
+        &fixture(&[35]),
         ScanLimits {
             nesting_depth: 1,
             ..ScanLimits::default()
         },
-        &ManualClock::default(),
     );
     assert_eq!(scan.stop_reason, Some(StopReason::NestingDepth));
     assert!(!scan.census.unwrap().complete);
@@ -133,13 +131,12 @@ fn scan_f3z_nested_document_respects_depth() {
     let member = fixture(&[102, 101]);
     for name in ["member.f3d", "member.F3D"] {
         let outer = deflated_archive(name, &[(name, &member)]);
-        let scan = F3dCodec::scan_design(
-            View::over_retained(&outer),
+        let scan = scan_bytes(
+            &outer,
             ScanLimits {
                 nesting_depth: 1,
                 ..ScanLimits::default()
             },
-            &ManualClock::default(),
         );
         assert_eq!(scan.stop_reason, Some(StopReason::NestingDepth));
     }
@@ -147,11 +144,7 @@ fn scan_f3z_nested_document_respects_depth() {
 
 #[test]
 fn scan_f3d_truncated_header_is_a_partial_result() {
-    let scan = F3dCodec::scan_design(
-        View::over_retained(b"PK\x03\x04"),
-        ScanLimits::default(),
-        &ManualClock::default(),
-    );
+    let scan = scan_bytes(b"PK\x03\x04", ScanLimits::default());
     assert!(matches!(scan.stop_reason, Some(StopReason::Truncated(_))));
     assert!(scan.census.is_none());
 }
@@ -183,11 +176,7 @@ fn scan_f3d_cancels_during_reader_steps() {
 #[test]
 fn scan_f3d_public_feature_fixture_without_a_timeline_stays_unknown() {
     let source = include_bytes!("../../tests/golden/fixtures/design_base_feature.f3d");
-    let scan = F3dCodec::scan_design(
-        View::over_retained(source),
-        ScanLimits::default(),
-        &ManualClock::default(),
-    );
+    let scan = scan_bytes(source, ScanLimits::default());
     assert!(matches!(scan.stop_reason, Some(StopReason::Unsupported(_))));
     assert!(scan.census.is_none());
 }
@@ -196,13 +185,12 @@ fn scan_f3d_public_feature_fixture_without_a_timeline_stays_unknown() {
 fn scan_f3z_self_reference_uses_the_active_document_depth() {
     let member = fixture(&[35]);
     let outer = deflated_archive("member.f3d", &[("member.f3d", &member)]);
-    let scan = F3dCodec::scan_design(
-        View::over_retained(&outer),
+    let scan = scan_bytes(
+        &outer,
         ScanLimits {
             nesting_depth: 2,
             ..ScanLimits::default()
         },
-        &ManualClock::default(),
     );
     assert_eq!(scan.stop_reason, Some(StopReason::NestingDepth));
     assert!(!scan.census.unwrap().complete);
@@ -230,11 +218,7 @@ fn zstd_fixture() -> Vec<u8> {
 
 #[test]
 fn scan_f3d_zstd_timeline_has_a_complete_source_order_census() {
-    let scan = F3dCodec::scan_design(
-        View::over_retained(&zstd_fixture()),
-        ScanLimits::default(),
-        &ManualClock::default(),
-    );
+    let scan = scan_bytes(&zstd_fixture(), ScanLimits::default());
     assert_eq!(scan.stop_reason, None);
     let census = scan.census.expect("timeline census");
     assert!(census.complete);
@@ -250,13 +234,12 @@ fn scan_f3d_zstd_timeline_has_a_complete_source_order_census() {
 
 #[test]
 fn scan_f3d_zstd_expansion_limit_preserves_an_unstarted_census() {
-    let scan = F3dCodec::scan_design(
-        View::over_retained(&zstd_fixture()),
+    let scan = scan_bytes(
+        &zstd_fixture(),
         ScanLimits {
             expanded_bytes: 100,
             ..ScanLimits::default()
         },
-        &ManualClock::default(),
     );
     assert_eq!(scan.stop_reason, Some(StopReason::ExpandedBytes));
     assert!(scan.census.is_none());
@@ -274,11 +257,7 @@ fn scan_f3z_child_without_a_census_keeps_the_aggregate_incomplete() {
         ],
     );
     let source = deflated_archive("", &[("a.f3d", &first), ("b.f3d", &second)]);
-    let scan = F3dCodec::scan_design(
-        View::over_retained(&source),
-        ScanLimits::default(),
-        &ManualClock::default(),
-    );
+    let scan = scan_bytes(&source, ScanLimits::default());
     assert!(matches!(scan.stop_reason, Some(StopReason::Malformed(_))));
     let census = scan.census.expect("first child's admitted rows");
     assert!(!census.complete);
@@ -298,7 +277,7 @@ fn assert_decoder_and_scan_leave_timeline_unread(bytes: &[u8]) {
 
     let mut input = zip::ZipArchive::new(Cursor::new(bytes)).expect("timeline archive");
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut output, options);
     for name in ["Design1/MetaStream.dat", "Design1/BulkStream.dat"] {
         let mut member = Vec::new();
@@ -323,11 +302,7 @@ fn assert_decoder_and_scan_leave_timeline_unread(bytes: &[u8]) {
         panic!("one given-up timeline record: {losses:?}");
     };
     assert!(cadmpeg_ir::unknown::part::gives_up(&loss.code), "{loss:?}");
-    let scan = F3dCodec::scan_design(
-        View::over_retained(bytes),
-        ScanLimits::default(),
-        &ManualClock::default(),
-    );
+    let scan = scan_bytes(bytes, ScanLimits::default());
     assert!(matches!(scan.stop_reason, Some(StopReason::Malformed(_))));
     assert!(scan
         .census
@@ -353,10 +328,9 @@ fn scan_f3d_repeated_reference_matches_decoder_unread_record() {
 
 #[test]
 fn scan_f3d_registered_inline_guid_preserves_kind() {
-    let scan = F3dCodec::scan_design(
-        View::over_retained(&fixture_with(&[101], Some(FIRST), "Timeline")),
+    let scan = scan_bytes(
+        &fixture_with(&[101], Some(FIRST), "Timeline"),
         ScanLimits::default(),
-        &ManualClock::default(),
     );
     assert_eq!(scan.stop_reason, None);
     let census = scan.census.expect("registered timeline");
@@ -367,13 +341,12 @@ fn scan_f3d_registered_inline_guid_preserves_kind() {
 #[test]
 fn scan_f3d_parser_input_is_admitted_before_payload_validation() {
     let bytes = fixture_with(&[101], None, &"a".repeat(1024 * 1024));
-    let scan = F3dCodec::scan_design(
-        View::over_retained(&bytes),
+    let scan = scan_bytes(
+        &bytes,
         ScanLimits {
             source_bytes: 64 * 1024,
             ..ScanLimits::default()
         },
-        &ManualClock::default(),
     );
     assert_eq!(scan.stop_reason, Some(StopReason::SourceBytes));
     assert!(scan.census.is_none());

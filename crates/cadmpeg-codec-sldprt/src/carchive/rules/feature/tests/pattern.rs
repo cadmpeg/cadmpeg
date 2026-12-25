@@ -3,6 +3,7 @@
 use super::*;
 use crate::carchive::reader::Trace;
 use crate::test_support::carchive::axis_tail;
+use crate::test_support::carchive::{read_with, read_with_classes};
 
 fn pattern_head(class: &str) -> Vec<u8> {
     let mut bytes = named_feature_object(false, false);
@@ -36,21 +37,19 @@ fn read_pattern_of_version<T>(
     version: Option<u32>,
     read: impl FnOnce(&mut Reader<'_>) -> T,
 ) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let known = HashMap::from([
         (1, Arc::<str>::from("moNodeName_c")),
         (2, Arc::<str>::from("suObList")),
     ]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 20, version);
-    reader.trace.push(Trace {
-        class: class.into(),
-        body: 0,
-        at: 100,
-    });
-    reader.open.push((class.into(), 100));
-    read(&mut reader)
+    read_with_classes(bytes, known, 20, version, |reader| {
+        reader.trace.push(Trace {
+            class: class.into(),
+            body: 0,
+            at: 100,
+        });
+        reader.open.push((class.into(), 100));
+        read(reader)
+    })
 }
 
 /// The bytes behind a pattern's third `suObList` in a stream below
@@ -184,6 +183,24 @@ fn mirror_patterns_read_the_seed_list() {
 }
 
 #[test]
+fn a_mirror_pattern_keeps_what_its_plane_names() {
+    use crate::carchive::reader::WalkedEntity;
+
+    let mut bytes = pattern_head("moMirrorPattern_c");
+    // A pointer to an earlier plane component.
+    bytes.extend(15_u16.to_le_bytes());
+    read_pattern(&bytes, "moMirrorPattern_c", |reader| {
+        reader.positions.insert(15, 1);
+        reader.entities.insert(1, Some(WalkedEntity::Datum(5)));
+        super::super::pattern::featpattern(reader).unwrap();
+        let [mirror] = &reader.mirrors[..] else {
+            panic!("one mirror")
+        };
+        assert_eq!(mirror.plane, WalkedEntity::Datum(5));
+    });
+}
+
+#[test]
 fn stopped_circular_patterns_remove_only_their_seed_list() {
     for class in ["moLPattern_c", "moCirPattern_c", "moMirrorPattern_c"] {
         let bytes = pattern_head(class);
@@ -198,6 +215,8 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
                     body_sources: None,
                     axis_line: false,
                     axis_reference: None,
+                    axis_entity: None,
+                    directions: [None, None],
                     body_carrier: None,
                     mirror_plane: None,
                     reverse: None,
@@ -528,46 +547,66 @@ fn body_pattern_block_with(flags: &[u8], words: [u32; 2], footer: &str) -> Vec<u
     bytes
 }
 
+/// The body selector of a pattern and of a mirror takes as many identifiers
+/// as every other body selector, so more than sixty-four.
+#[test]
+fn a_pattern_and_a_mirror_take_a_selector_of_sixty_five_bodies() {
+    let ids: Vec<u32> = (1..=65).collect();
+    let mut selector = 65_u32.to_le_bytes().to_vec();
+    selector.extend(ids.iter().flat_map(|id| id.to_le_bytes()));
+    selector.extend([0; 12]);
+    let expected: Vec<V> = ids.into_iter().map(V::from).collect();
+    read_with(&selector, None, |reader| {
+        assert_eq!(
+            super::super::pattern::pattern_body_ids(reader).unwrap(),
+            expected
+        );
+        assert_eq!(reader.p, selector.len());
+    });
+    // Two null objects, the first with the selector of its body.
+    let mut helper = [0_u16, 2, 0].map(u16::to_le_bytes).concat();
+    helper.extend(&selector);
+    helper.extend([0; 2]);
+    read_with(&helper, None, |reader| {
+        super::super::matrixhelper(reader).expect("a helper");
+        assert_eq!(reader.p, helper.len());
+    });
+}
+
 #[test]
 fn a_body_pattern_reads_its_matrix_objects_before_the_fixed_block() {
     let bytes = body_pattern_block(1, "suObList");
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let block = super::super::pattern::pattern_body_block(&mut reader, 1)
-        .unwrap()
-        .unwrap();
-    assert_eq!(block.length, 228);
-    assert!(!block.flagged);
-    assert_eq!(block.helper_byte, Some(3));
-    assert_eq!(reader.counter, 4);
-    assert!(super::super::isclass(&reader, reader.p + block.length, &["suObList"]).unwrap());
+    read_with(&bytes, None, |reader| {
+        let block = super::super::pattern::pattern_body_block(reader, 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(block.length, 228);
+        assert!(!block.flagged);
+        assert_eq!(block.helper_byte, Some(3));
+        assert_eq!(reader.counter, 4);
+        assert!(super::super::isclass(reader, reader.p + block.length, &["suObList"]).unwrap());
+    });
 }
 
 #[test]
 fn a_body_pattern_roster_word_can_be_any_u32_and_its_helper_can_follow_u16_0_and_u32_1() {
     let bytes = body_pattern_block_with(&[0, 0, 1, 0, 0, 0], [0, 0x000c_247c], "suObList");
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let block = super::super::pattern::pattern_body_block(&mut reader, 1)
-        .unwrap()
-        .unwrap();
-    assert_eq!(block.length, 228);
-    assert_eq!(block.helper_byte, Some(3));
-    assert_eq!(block.body_ids, Some(vec![V::from(7_u32)]));
+    read_with(&bytes, None, |reader| {
+        let block = super::super::pattern::pattern_body_block(reader, 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(block.length, 228);
+        assert_eq!(block.helper_byte, Some(3));
+        assert_eq!(block.body_ids, Some(vec![V::from(7_u32)]));
+    });
 }
 
 #[test]
 fn a_circular_pattern_axis_reference_can_follow_without_its_u16_0() {
     let read = |bytes: &[u8]| {
-        let arena = DecodeArena::new();
-        let (ctx, _root) =
-            DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
-        let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-        super::super::pattern::cirpattern_axis_lead(&reader)
+        read_with(bytes, None, |reader| {
+            super::super::pattern::cirpattern_axis_lead(reader)
+        })
     };
     assert_eq!(read(&declaration("moLineRef_w")), 0);
     assert_eq!(
@@ -580,16 +619,14 @@ fn a_circular_pattern_axis_reference_can_follow_without_its_u16_0() {
 fn a_body_pattern_trial_restores_state_without_its_full_frame() {
     for (flag, footer) in [(0, "suObList"), (1, "moNodeName_c")] {
         let bytes = body_pattern_block(flag, footer);
-        let arena = DecodeArena::new();
-        let (ctx, _root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-        assert!(super::super::pattern::pattern_body_block(&mut reader, 1)
-            .unwrap()
-            .is_none());
-        assert_eq!(reader.p, 0);
-        assert_eq!(reader.counter, 0);
-        assert!(reader.known.is_empty());
+        read_with(&bytes, None, |reader| {
+            assert!(super::super::pattern::pattern_body_block(reader, 1)
+                .unwrap()
+                .is_none());
+            assert_eq!(reader.p, 0);
+            assert_eq!(reader.counter, 0);
+            assert!(reader.known.is_empty());
+        });
     }
 }
 
@@ -684,77 +721,69 @@ fn body_end_frame(width: u32, body_id: u32, named: bool) -> (Vec<u8>, usize) {
 #[test]
 fn a_body_pattern_end_reads_counted_native_rows_without_opening_numeric_tags() {
     let (bytes, end) = body_end_frame(1, 17, true);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let known = HashMap::from([
         (1, Arc::<str>::from("moNodeName_c")),
         (12, Arc::<str>::from("moProfileFeature_c")),
     ]);
-    let mut reader = Reader::new(&ctx, &bytes, 0, known, 20, Some(15000));
-    let native = super::super::pattern::pattern_body_end(&mut reader, &[V::from(17_u32)])
-        .unwrap()
-        .unwrap();
-    assert_eq!(native.rows, [(2, vec![0x800c]), (1, vec![0x800c])]);
-    assert_eq!(native.body_ids, [17]);
-    assert_eq!(reader.p, end);
-    assert_eq!(reader.counter, 20);
-    assert!(reader.trace.is_empty());
-    assert_eq!(reader.layout_assumptions.len(), 1);
+    read_with_classes(&bytes, known, 20, Some(15000), |reader| {
+        let native = super::super::pattern::pattern_body_end(reader, &[V::from(17_u32)])
+            .unwrap()
+            .unwrap();
+        assert_eq!(native.rows, [(2, vec![0x800c]), (1, vec![0x800c])]);
+        assert_eq!(native.body_ids, [17]);
+        assert_eq!(reader.p, end);
+        assert_eq!(reader.counter, 20);
+        assert!(reader.trace.is_empty());
+        assert_eq!(reader.layout_assumptions.len(), 1);
+    });
 }
 
 #[test]
 fn a_body_pattern_end_restores_state_without_matching_identifiers_rows_and_boundary() {
     for (width, body_id, named) in [(2, 17, true), (1, 18, true), (1, 17, false)] {
         let (bytes, _) = body_end_frame(width, body_id, named);
-        let arena = DecodeArena::new();
-        let (ctx, _root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
         let known = HashMap::from([
             (1, Arc::<str>::from("moNodeName_c")),
             (12, Arc::<str>::from("moProfileFeature_c")),
         ]);
-        let mut reader = Reader::new(&ctx, &bytes, 0, known.clone(), 20, Some(15000));
-        assert!(
-            super::super::pattern::pattern_body_end(&mut reader, &[V::from(17_u32)])
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(reader.p, 0);
-        assert_eq!(reader.counter, 20);
-        assert_eq!(*reader.known, known);
-        assert!(reader.layout_assumptions.is_empty());
+        read_with_classes(&bytes, known.clone(), 20, Some(15000), |reader| {
+            assert!(
+                super::super::pattern::pattern_body_end(reader, &[V::from(17_u32)])
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(reader.p, 0);
+            assert_eq!(reader.counter, 20);
+            assert_eq!(reader.known.clone().into_map(), known);
+            assert!(reader.layout_assumptions.is_empty());
+        });
     }
 }
 
 #[test]
 fn a_body_block_keeps_its_reading_when_its_identifiers_do_not_settle_an_end_roster() {
     let bytes = body_pattern_block(1, "suObList");
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let block = super::super::pattern::pattern_body_block(&mut reader, 2)
-        .unwrap()
-        .unwrap();
-    assert_eq!(block.length, 228);
-    assert!(block.body_ids.is_none());
+    read_with(&bytes, None, |reader| {
+        let block = super::super::pattern::pattern_body_block(reader, 2)
+            .unwrap()
+            .unwrap();
+        assert_eq!(block.length, 228);
+        assert!(block.body_ids.is_none());
+    });
 }
 
 #[test]
 fn an_empty_ordinary_pattern_end_does_not_become_a_body_identifier_end() {
     let bytes = [vec![1, 0, 0, 0, 0, 1, 0, 0], vec![0; 8]].concat();
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 20, Some(15000));
-    assert!(
-        super::super::pattern::pattern_body_end(&mut reader, &[V::from(17_u32)])
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(reader.p, 0);
-    assert!(reader.layout_assumptions.is_empty());
+    read_with_classes(&bytes, HashMap::new(), 20, Some(15000), |reader| {
+        assert!(
+            super::super::pattern::pattern_body_end(reader, &[V::from(17_u32)])
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(reader.p, 0);
+        assert!(reader.layout_assumptions.is_empty());
+    });
 }
 
 #[test]
@@ -789,29 +818,27 @@ fn a_body_pattern_notes_its_helper_byte_and_counted_end_with_its_seed_list() {
     let (end_bytes, end) = body_end_frame(1, 7, true);
     let end = bytes.len() + end;
     bytes.extend(end_bytes);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let known = HashMap::from([
         (1, Arc::<str>::from("moNodeName_c")),
         (2, Arc::<str>::from("suObList")),
         (12, Arc::<str>::from("moProfileFeature_c")),
     ]);
-    let mut reader = Reader::new(&ctx, &bytes, 0, known, 20, Some(9000));
-    reader.trace.push(Trace {
-        class: "moCirPattern_c".into(),
-        body: 0,
-        at: 100,
+    read_with_classes(&bytes, known, 20, Some(9000), |reader| {
+        reader.trace.push(Trace {
+            class: "moCirPattern_c".into(),
+            body: 0,
+            at: 100,
+        });
+        reader.open.push(("moCirPattern_c".into(), 100));
+        reader.objs.insert(7, "moCompSolidBody_c".into());
+        super::super::pattern::featpattern(reader).unwrap();
+        assert_eq!(reader.p, end);
+        let carrier = reader.pattern_seeds[0].body_carrier.as_ref().unwrap();
+        assert_eq!(carrier.helper_byte, 3);
+        let counted = carrier.end.as_ref().unwrap();
+        assert_eq!(counted.rows, [(2, vec![0x800c]), (1, vec![0x800c])]);
+        assert_eq!(counted.body_ids, [7]);
     });
-    reader.open.push(("moCirPattern_c".into(), 100));
-    reader.objs.insert(7, "moCompSolidBody_c".into());
-    super::super::pattern::featpattern(&mut reader).unwrap();
-    assert_eq!(reader.p, end);
-    let carrier = reader.pattern_seeds[0].body_carrier.as_ref().unwrap();
-    assert_eq!(carrier.helper_byte, 3);
-    let counted = carrier.end.as_ref().unwrap();
-    assert_eq!(counted.rows, [(2, vec![0x800c]), (1, vec![0x800c])]);
-    assert_eq!(counted.body_ids, [7]);
 }
 
 #[test]

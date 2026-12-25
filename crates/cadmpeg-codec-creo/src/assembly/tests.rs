@@ -2,7 +2,7 @@
 
 use cadmpeg_core::decode::View;
 
-use super::{frame_scalar, frame_slots, member_table, MemberKind, RowFault};
+use super::{config_names, frame_scalar, frame_slots, member_table, MemberKind, RowFault};
 use crate::test_support::members_table;
 
 fn scalar(bytes: &[u8]) -> Option<(f64, usize)> {
@@ -50,7 +50,26 @@ fn grouped_lattice_selects_lead_byte_and_form() {
     assert_eq!(scalar(&[0x2f, 0x71, 0x80]), Some((280.0, 3)));
     assert_eq!(scalar(&[0x48, 0x76, 0x30]), Some((-355.0, 3)));
     assert_eq!(scalar(&[0x31, 0x59, 0, 0, 0, 0, 0]), Some((100.0, 7)));
-    assert_eq!(scalar(&[0x2b, 0x59, 0, 0, 0, 0, 0, 0]), None);
+    assert_eq!(
+        bits(&[0x2b, 0x59, 0, 0, 0, 0, 0, 0]),
+        Some((0x3f59_0000_0000_0000, 4))
+    );
+    assert_eq!(
+        bits(&[0x1c, 0x12, 0x34, 0x56]),
+        Some((0x3c12_3456_0000_0000, 4))
+    );
+    assert_eq!(
+        bits(&[0x35, 0x12, 0x34, 0x56]),
+        Some((0xbc12_3456_0000_0000, 4))
+    );
+    assert_eq!(
+        bits(&[0xeb, 0xbb, 0x1c, 0x8e, 0xe8]),
+        Some((0xbb1c_8ee8_0000_0000, 5))
+    );
+    assert_eq!(
+        bits(&[0x01, 0x0c, 0x9b, 0x45]),
+        Some((0x3fb9_9999_9999_9b45, 4))
+    );
 }
 
 #[test]
@@ -64,7 +83,10 @@ fn dict_prefixes_select_two_lead_bytes() {
         Some((0xbfe6_a09e_664c_722c, 7))
     );
     assert_eq!(scalar(&[0x8f, 0, 0, 0, 0, 0, 0]), Some((2.5, 7)));
-    assert_eq!(scalar(&[0xa4, 0, 0, 0, 0, 0, 0]), None);
+    assert_eq!(
+        bits(&[0xa4, 0x01, 0x2b, 0x43, 0x44, 0xf8, 0x31]),
+        Some((0xbfc0_012b_4344_f831, 7))
+    );
 }
 
 #[test]
@@ -122,11 +144,10 @@ fn a_repeat_needs_a_preceding_slot_and_room() {
 #[test]
 fn a_slot_token_outside_the_slot_table_has_no_reading() {
     for token in [
-        &[0xa4, 0, 0, 0, 0, 0, 0][..],
-        &[0x1c, 0, 0],
-        &[0x00, 0x18, 0x02],
-        &[0xee, 0xb9, 0x3f, 0x00],
-        &[0xf0],
+        &[0x0c][..],
+        &[0x00, 0x18, 0x02][..],
+        &[0xee, 0xb9, 0x3f, 0x00][..],
+        &[0xf0][..],
     ] {
         let mut slots = [0.0; 1];
         assert_eq!(
@@ -154,7 +175,14 @@ fn table_rows_decode_in_source_order() {
     let rows = table
         .members
         .iter()
-        .map(|member| (member.id, member.kind, member.name.as_str(), member.frame))
+        .map(|member| {
+            (
+                member.id,
+                member.kind,
+                member.name.as_str(),
+                member.frame.expect("placed"),
+            )
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         rows,
@@ -183,6 +211,22 @@ fn table_rows_decode_in_source_order() {
         .members
         .iter()
         .all(|member| member.family_name == member.name));
+}
+
+#[test]
+fn config_names_attach_to_their_component_member_rows() {
+    let rows = b"\xe3ConfigName\0\xe2\x33CONFIG_A\0\x2a\x82\x7b\xe1\xe1\x00\xe3ConfigName\0\xe2\x33STALE\0\x2a\x02\xe1\xe1\x00\xe3ConfigName\0\xe2\x33CONFIG_B\0\x8a\x0f\x82\x7b\xe1\xe1\x00";
+    let names = config_names(rows);
+    assert_eq!(names.len(), 2);
+    assert_eq!(names.get(&0x2a).map(String::as_str), Some("CONFIG_A"));
+    assert_eq!(names.get(&0x0a0f).map(String::as_str), Some("CONFIG_B"));
+
+    let mut table = members_table();
+    table.extend_from_slice(rows);
+    let parsed = member_table(&table).expect("member table");
+    assert_eq!(parsed.members[0].config_name.as_deref(), Some("CONFIG_A"));
+    assert_eq!(parsed.members[1].config_name.as_deref(), Some("CONFIG_B"));
+    assert_eq!(parsed.members[2].config_name, None);
 }
 
 #[test]
@@ -285,12 +329,12 @@ fn saved_rows_without_tha_ref_or_element_repeat_read() {
     assert_eq!(parsed.stop, None);
     assert_eq!(parsed.members.len(), 2);
     assert_eq!(
-        parsed.members[0].frame,
+        parsed.members[0].frame.expect("placed"),
         [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
     );
     assert_eq!(parsed.members[1].id, 0x0a0f);
     assert_eq!(
-        parsed.members[1].frame,
+        parsed.members[1].frame.expect("placed"),
         [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 340.0, 408.0, 1.0]
     );
 }

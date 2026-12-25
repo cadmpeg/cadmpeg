@@ -35,9 +35,7 @@ use crate::decode::sketch_transfer::profiles::{
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use crate::feature::definitions::ScalarLane;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,16 +67,13 @@ fn saved_line_joins_through_order_table() {
         trim_entities: None,
         trim_vertices: None,
         order_table: Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+            offset: 8,
+            ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
                 external_id: 42,
                 internal_id: 3,
                 bitmask: 0,
                 offset: 10,
-            }],
-            offset: 8,
+            }])
         }),
         section_3d: None,
         dimensions: None,
@@ -160,14 +155,8 @@ fn saved_line_joins_through_order_table() {
         ],
     ));
     coordinate_definition.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-        declared_count: 1,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: (vec![segment.clone()])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
         offset: 38,
+        ..crate::test_support::segment_table(vec![segment.clone()])
     });
     assert_eq!(
         crate::decode::with_service_context(|ctx| resolved_section_points(
@@ -980,14 +969,8 @@ fn saved_line_joins_through_order_table() {
         .expect("test definition has an order table")
         .declared_count = 0;
     completed.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-        declared_count: 1,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: (vec![segment.clone()])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
         offset: 4,
+        ..crate::test_support::segment_table(vec![segment.clone()])
     });
     completed.trim_entities = Some(crate::feature::definitions::FeatureTrimEntityTable {
         declared_count: None,
@@ -1259,16 +1242,13 @@ fn saved_circle_defines_full_section_geometry_with_incomplete_segment_table() {
         trim_entities: None,
         trim_vertices: None,
         order_table: Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+            offset: 32,
+            ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
                 external_id: 13,
                 internal_id: 7,
                 bitmask: 0,
                 offset: 32,
-            }],
-            offset: 32,
+            }])
         }),
         section_3d: None,
         dimensions: None,
@@ -1375,14 +1355,10 @@ fn generated_saved_geometry_forms_closed_profiles() {
         ),
     ];
 
-    let profiles = crate::decode::with_service_context(|ctx| {
-        saved_profile_chains(
-            ctx,
-            &SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture"),
-            &geometries,
-        )
-    })
-    .expect("saved profile chains");
+    let profiles = saved_profile_chains(
+        &SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture"),
+        &geometries,
+    );
 
     assert_eq!(profiles.len(), 2);
     assert_eq!(
@@ -1428,14 +1404,13 @@ fn placed_extrusion_line_defines_plane() {
     let points = BTreeMap::from([(1, [2.0, 3.0]), (2, [6.0, 3.0])]);
     assert_eq!(
         extruded_segment_surface(&transform, &points, &segment),
-        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(10.0, 22.0, 33.0),
-                Vector3::new(0.0, 0.0, -1.0),
-                Vector3::new(0.0, 1.0, 0.0)
+        Some(SurfaceGeometry::Solved(
+            crate::test_support::plane_geometry(
+                [10.0, 22.0, 33.0],
+                [0.0, 0.0, -1.0],
+                [0.0, 1.0, 0.0]
             )
-            .expect("valid PlaneSurface fixture")
-        )))
+        ))
     );
     assert_eq!(
         placed_section_curve_geometry(&transform, &points, &segment),

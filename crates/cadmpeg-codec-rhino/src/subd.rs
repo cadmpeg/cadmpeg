@@ -10,15 +10,71 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::subd::SubdScheme;
 use cadmpeg_ir::subd::{
-    SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdSurface, SubdVertex, SubdVertexTag,
+    SubdCage, SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdFaceSide, SubdSurface, SubdVertex,
+    SubdVertexTag,
 };
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::chunks::{
-    chunk_at, verify_checksum, ArchiveVersion, BoundedReader, ChecksumStatus, FramingError,
+    chunk_at, finish_anonymous_chunk, warn_unread_bytes, ArchiveVersion, BoundedReader,
+    FramingError,
 };
 use crate::objects::ClassUserdata;
 use crate::settings::MillimeterScale;
+
+/// `cage` with its vertices placed by `placement`. A placement that reverses
+/// orientation reverses the boundary of each face, so the front of a face
+/// stays on its side.
+pub(crate) fn placed(
+    cage: &SubdCage,
+    placement: Transform,
+) -> Result<SubdCage, cadmpeg_ir::subd::SubdError> {
+    let vertices = cage
+        .vertices()
+        .iter()
+        .map(|vertex| {
+            let point = placement.apply_point(vertex.point().get()).ok_or_else(|| {
+                cadmpeg_ir::subd::SubdError::EditRefused(
+                    "a cage vertex leaves the finite range under its placement".into(),
+                )
+            })?;
+            let mut vertex = vertex.clone();
+            vertex.set_point(point);
+            Ok(vertex)
+        })
+        .collect::<Result<_, _>>()?;
+    let faces = if placement.orientation().is_some_and(|sign| sign < 0.0) {
+        cage.faces()
+            .iter()
+            .map(turned_over)
+            .collect::<Result<_, _>>()?
+    } else {
+        cage.faces().to_vec()
+    };
+    SubdCage::new(
+        vertices,
+        cage.edges().to_vec(),
+        faces,
+        cage.symmetries().to_vec(),
+    )
+}
+
+/// `face` with its boundary in the opposite direction.
+fn turned_over(face: &SubdFace) -> Result<SubdFace, cadmpeg_ir::subd::SubdError> {
+    let turned = |side: &SubdFaceSide| SubdFaceSide {
+        edges: side
+            .edges
+            .iter()
+            .rev()
+            .map(|used| SubdEdgeUse {
+                edge: used.edge,
+                reversed: !used.reversed,
+            })
+            .collect(),
+    };
+    SubdFace::new(face.sides().iter().rev().map(turned).collect())
+}
 
 /// Canonical `ON_SubD` class UUID.
 pub(crate) const ON_SUBD: crate::wire::Uuid = crate::wire::Uuid::from_canonical([
@@ -279,7 +335,8 @@ pub(crate) fn decode(
                 &mut warnings,
             )?;
             let surface = materialize(level, scale, id)?;
-            finish_chunk_children(&mut reader, &chunk, child, &children, &mut warnings)?;
+            let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), &children)?;
+            finish_anonymous_chunk(&mut reader, &chunk, &child, &direct, "SubD", &mut warnings)?;
             finish_payload(&mut reader)?;
             Ok(Some(DecodedSubd {
                 surface,
@@ -377,17 +434,13 @@ fn read_proxy_sha1(
     parent: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<[u8; 20], SubdError> {
-    let chunk = anonymous_chunk(parent, archive, "SubD mesh proxy SHA-1")?;
-    let mut reader =
-        BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
-    if major != 1 || minor < 0 {
-        return Err(SubdError::UnsupportedVersion {
-            offset: chunk.body().start,
-            message: format!("unsupported SubD mesh proxy SHA-1 version {major}.{minor}"),
-        });
-    }
+    let (chunk, mut reader, _) = versioned_chunk(
+        parent,
+        archive,
+        "SubD mesh proxy SHA-1",
+        "SubD mesh proxy SHA-1",
+        0,
+    )?;
     let mut digest = [0_u8; 20];
     digest.copy_from_slice(reader.take(20)?);
     parent.skip(chunk.next_offset() - parent.position())?;
@@ -1339,17 +1392,13 @@ fn read_mapping_tag(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(), SubdError> {
-    let chunk = anonymous_chunk(parent, archive, "SubD texture mapping tag")?;
-    let mut reader =
-        BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
-    if major != 1 || minor < 0 {
-        return Err(SubdError::UnsupportedVersion {
-            offset: chunk.body().start,
-            message: format!("unsupported SubD mapping-tag version {major}.{minor}"),
-        });
-    }
+    let (chunk, mut reader, minor) = versioned_chunk(
+        parent,
+        archive,
+        "SubD texture mapping tag",
+        "SubD mapping-tag",
+        0,
+    )?;
     reader.take(16)?;
     reader.i32()?;
     read_finite_values(&mut reader, 16, "SubD mapping transform")?;
@@ -1400,17 +1449,8 @@ fn read_symmetry(
     enum_diagnostics: &mut Vec<SubdEnumDiagnostic>,
     warnings: &mut Diagnostics,
 ) -> Result<(), SubdError> {
-    let chunk = anonymous_chunk(parent, archive, "SubD symmetry")?;
-    let mut reader =
-        BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let version = reader.i32()?;
-    if major != 1 || version < 1 {
-        return Err(SubdError::UnsupportedVersion {
-            offset: chunk.body().start,
-            message: format!("unsupported SubD symmetry version {major}.{version}"),
-        });
-    }
+    let (chunk, mut reader, version) =
+        versioned_chunk(parent, archive, "SubD symmetry", "SubD symmetry", 1)?;
     let symmetry_type = match SubdSymmetry::parse(reader.u8()?) {
         SubdSymmetry::Absent => return finish_direct_chunk(parent, &chunk, reader, warnings),
         SubdSymmetry::Invalid(raw) => {
@@ -1422,19 +1462,13 @@ fn read_symmetry(
     reader.u32()?;
     reader.u32()?;
     reader.take(16)?;
-    let inner = anonymous_chunk(&reader, archive, "SubD symmetry transform")?;
-    let mut transform =
-        BoundedReader::new(reader.backing_bytes(), inner.body().start, inner.body().end)?;
-    let inner_major = transform.i32()?;
-    let inner_version = transform.i32()?;
-    if inner_major != 1 || inner_version < 0 {
-        return Err(SubdError::UnsupportedVersion {
-            offset: inner.body().start,
-            message: format!(
-                "unsupported SubD symmetry transform version {inner_major}.{inner_version}"
-            ),
-        });
-    }
+    let (inner, mut transform, inner_version) = versioned_chunk(
+        &reader,
+        archive,
+        "SubD symmetry transform",
+        "SubD symmetry transform",
+        0,
+    )?;
     match symmetry_type {
         SubdSymmetryType::Reflect => {
             read_finite_values(&mut transform, 4, "SubD reflection plane")?;
@@ -1480,17 +1514,13 @@ fn read_subd_hash(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(), SubdError> {
-    let chunk = anonymous_chunk(parent, archive, "SubD topology hash")?;
-    let mut reader =
-        BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
-    if major != 1 || minor < 1 {
-        return Err(SubdError::UnsupportedVersion {
-            offset: chunk.body().start,
-            message: format!("unsupported SubD topology-hash version {major}.{minor}"),
-        });
-    }
+    let (chunk, mut reader, _) = versioned_chunk(
+        parent,
+        archive,
+        "SubD topology hash",
+        "SubD topology-hash",
+        1,
+    )?;
     if !reader.bool()? {
         reader.u8()?;
         reader.u32()?;
@@ -1508,17 +1538,7 @@ fn read_sha1(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(), SubdError> {
-    let chunk = anonymous_chunk(parent, archive, "SHA-1 hash")?;
-    let mut reader =
-        BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
-    if major != 1 || minor < 0 {
-        return Err(SubdError::UnsupportedVersion {
-            offset: chunk.body().start,
-            message: format!("unsupported SHA-1 record version {major}.{minor}"),
-        });
-    }
+    let (chunk, mut reader, _) = versioned_chunk(parent, archive, "SHA-1 hash", "SHA-1 record", 0)?;
     reader.take(20)?;
     finish_direct_chunk(parent, &chunk, reader, warnings)
 }
@@ -1555,6 +1575,29 @@ fn anonymous_chunk(
     Ok(chunk)
 }
 
+/// Frames the anonymous chunk at the reader position and reads its version,
+/// which holds major 1 and a minor of at least `minimum`.
+fn versioned_chunk<'a>(
+    parent: &BoundedReader<'a>,
+    archive: ArchiveVersion,
+    chunk_label: &str,
+    version_label: &str,
+    minimum: i32,
+) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, i32), SubdError> {
+    let chunk = anonymous_chunk(parent, archive, chunk_label)?;
+    let mut reader =
+        BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
+    let major = reader.i32()?;
+    let minor = reader.i32()?;
+    if major != 1 || minor < minimum {
+        return Err(SubdError::UnsupportedVersion {
+            offset: chunk.body().start,
+            message: format!("unsupported {version_label} version {major}.{minor}"),
+        });
+    }
+    Ok((chunk, reader, minor))
+}
+
 fn consume_anonymous(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
@@ -1571,12 +1614,7 @@ fn finish_chunk(
     child: BoundedReader<'_>,
     warnings: &mut Diagnostics,
 ) -> Result<(), SubdError> {
-    let skipped = child.remaining();
-    if skipped != 0 {
-        warnings.push(format_args!(
-            "SubD anonymous chunk skipped {skipped} trailing bytes"
-        ));
-    }
+    warn_unread_bytes(&child, "SubD", warnings);
     parent.skip(chunk.next_offset() - parent.position())?;
     Ok(())
 }
@@ -1587,55 +1625,8 @@ fn finish_direct_chunk(
     child: BoundedReader<'_>,
     warnings: &mut Diagnostics,
 ) -> Result<(), SubdError> {
-    let skipped = child.remaining();
-    if skipped != 0 {
-        warnings.push(format_args!(
-            "SubD anonymous chunk skipped {skipped} trailing bytes"
-        ));
-    }
-    if matches!(
-        verify_checksum(parent.backing_bytes(), chunk)?,
-        ChecksumStatus::Mismatch { .. }
-    ) {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!(
-                "SubD anonymous CRC mismatch at offset {}",
-                chunk.header_start
-            ),
-        );
-    }
-    parent.skip(chunk.next_offset() - parent.position())?;
-    Ok(())
-}
-
-fn finish_chunk_children(
-    parent: &mut BoundedReader<'_>,
-    chunk: &crate::chunks::Chunk,
-    child: BoundedReader<'_>,
-    children: &[Range<usize>],
-    warnings: &mut Diagnostics,
-) -> Result<(), SubdError> {
-    let skipped = child.remaining();
-    if skipped != 0 {
-        warnings.push(format_args!(
-            "SubD anonymous chunk skipped {skipped} trailing bytes"
-        ));
-    }
-    let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), children)?;
-    if matches!(
-        crate::chunks::verify_checksum_ranges(parent.backing_bytes(), chunk, &direct)?,
-        ChecksumStatus::Mismatch { .. }
-    ) {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!(
-                "SubD anonymous CRC mismatch at offset {}",
-                chunk.header_start
-            ),
-        );
-    }
-    parent.skip(chunk.next_offset() - parent.position())?;
+    let body = std::iter::once(chunk.body());
+    finish_anonymous_chunk(parent, chunk, &child, body, "SubD", warnings)?;
     Ok(())
 }
 

@@ -4,7 +4,7 @@
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::topology::{Face, FaceBoundary, LoopBoundary, PcurveUse, Sense};
 
-use super::records::pcurve_nurbs;
+use super::records::{pcurve_nurbs, use_range};
 use super::text::{real, tuple};
 use super::Writer;
 use crate::brep::nurbs::Nurbs;
@@ -17,10 +17,7 @@ fn use_curve(
     edge_range: Option<[f64; 2]>,
 ) -> Option<Nurbs<2>> {
     let pcurve = index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
-    let range = use_
-        .parameter_range
-        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-        .or(edge_range);
+    let range = use_range(use_, &pcurve.geometry, edge_range);
     pcurve_nurbs(&pcurve.geometry, range)
 }
 
@@ -68,7 +65,7 @@ pub(super) fn trim_loops_of(index: &ModelIndex<'_>, face: &Face) -> Option<Vec<V
     (!loops.is_empty()).then_some(loops)
 }
 
-impl Writer<'_> {
+impl Writer<'_, '_> {
     /// The loops of `face` as closed chains of parameter-space curves, the
     /// outer loop first: counterclockwise when outer and clockwise when
     /// inner. `None` when the face does not classify its loops, or when a

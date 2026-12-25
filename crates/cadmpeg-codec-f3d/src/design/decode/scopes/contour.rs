@@ -1,7 +1,6 @@
 use super::parameter_scope::ParameterScopeSources;
-use super::sheet_metal_rule::{
-    linked_settings_rule, local, rule_values, typed, Types, SETTINGS_GUID,
-};
+use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed};
+use crate::design::decode::meta::StreamTypes;
 use crate::ids::native_stream;
 use crate::layout::{
     sheet_metal_contour_compact_carrier as carrier_layout,
@@ -15,6 +14,7 @@ use crate::records::feature::sheet_metal::contour::{
     DesignContourFlangeOperation, DesignContourRule, DesignContourTravel,
 };
 use crate::records::identity::Located;
+use crate::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -22,12 +22,20 @@ use cadmpeg_ir::units::NonzeroVector3;
 
 const CONTOUR_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const CARRIER_GUID: &str = "CAA55628-037B-4D01-9C74-26118F70B63E";
+const OWNER_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 const EPS_DIRECTION_SQUARED_NORM: f64 = 1.0e-9;
+
+fn unit_vector(value: Vector3) -> Option<NonzeroVector3> {
+    if (value.dot(value) - 1.0).abs() > EPS_DIRECTION_SQUARED_NORM {
+        return None;
+    }
+    NonzeroVector3::new(value)
+}
 
 fn slot(
     frame: View<'_>,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     guid: &str,
     versions: &[u32],
 ) -> Option<(Located<u32>, usize)> {
@@ -55,11 +63,14 @@ fn slot(
     result
 }
 
+/// Whether owner record `index` holds the parameter `kind` by assumption, or
+/// `None` where it holds another parameter or is no owner.
 fn distance_owner(
     scope: &DesignParameterScope,
     sources: &ParameterScopeSources<'_>,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
+    kind: &str,
 ) -> Option<bool> {
     let stream = native_stream(&scope.id);
     let mut definitions = sources
@@ -71,7 +82,7 @@ fn distance_owner(
         .peekable();
     if definitions.peek().is_some() {
         return definitions
-            .all(|parameter| parameter.source_kind() == "AlongDistance")
+            .all(|parameter| parameter.source_kind() == kind)
             .then_some(false);
     }
     if sources.parameter_owners.iter().any(|owner| {
@@ -86,15 +97,15 @@ fn distance_owner(
         return Some(false);
     }
     types
-        .get(&u64::from(index))
-        .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case("D91D429C-1BB5-4640-B49F-69AF14F463E9"))
+        .get(u64::from(index))
+        .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(OWNER_GUID))
         .then_some(true)
 }
 
 fn travel(
     frame: View<'_>,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
     end: u64,
 ) -> Option<DesignContourTravel> {
@@ -117,27 +128,29 @@ fn travel(
         {
             continue;
         }
-        let Some(owner_role_assumed) = distance_owner(scope, sources, types, owner.value) else {
+        let Some(owner_role_assumed) =
+            distance_owner(scope, sources, types, owner.value, "AlongDistance")
+        else {
             continue;
         };
         let offset = at.checked_sub(vector_layout::OWNER_REFERENCE_PREFIX)?;
         let mut vector = frame;
         vector.seek(offset)?;
         let value = Vector3::new(vector.f64_le()?, vector.f64_le()?, vector.f64_le()?);
-        if vector.u8()? != 0 || (value.dot(value) - 1.0).abs() > EPS_DIRECTION_SQUARED_NORM {
+        if vector.u8()? != 0 {
             continue;
         }
-        let Some(value) = NonzeroVector3::new(value) else {
+        let Some(value) = unit_vector(value) else {
             continue;
         };
         if result
             .replace(DesignContourTravel {
                 owner,
                 owner_role_assumed,
-                direction: Located {
+                direction: Some(Located {
                     value,
                     offset: u64_from_index(offset),
-                },
+                }),
             })
             .is_some()
         {
@@ -147,17 +160,44 @@ fn travel(
     result
 }
 
+/// The rule that the settings record `index` of `scope` names.
+fn linked_rule(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    types: &StreamTypes<'_>,
+    index: u32,
+    scope: &DesignParameterScope,
+    sources: &ParameterScopeSources<'_>,
+) -> Option<DesignContourRule> {
+    let (record_index, reference_assumed) =
+        linked_settings_rule(bytes, records, types, index, scope, CONTOUR_GUID, sources)?;
+    let values = rule_values(bytes, records, types, record_index)?;
+    Some(DesignContourRule {
+        record_index,
+        reference_assumed,
+        values_assumed: values.assumed,
+        bend_radius: values.bend_radius,
+        thickness: values.thickness?,
+        k_factor: values.k_factor,
+    })
+}
+
 fn operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
 ) -> Option<DesignContourFlangeOperation> {
-    if scope.kind() != DesignFeatureKind::ContourFlange
-        || ![3, 4, 6]
-            .into_iter()
-            .any(|version| typed(types, scope.record_index, CONTOUR_GUID, version))
+    if scope.kind() != DesignFeatureKind::ContourFlange {
+        return None;
+    }
+    if typed(types, scope.record_index, CONTOUR_GUID, current::VERSION) {
+        return current::operation(bytes, records, scope, types, sources);
+    }
+    if ![3, 4, 6]
+        .into_iter()
+        .any(|version| typed(types, scope.record_index, CONTOUR_GUID, version))
     {
         return None;
     }
@@ -226,28 +266,7 @@ fn operation(
     );
     let rule = settings
         .as_ref()
-        .and_then(|settings| {
-            linked_settings_rule(
-                bytes,
-                records,
-                types,
-                settings.value,
-                scope,
-                CONTOUR_GUID,
-                sources,
-            )
-        })
-        .and_then(|(record_index, reference_assumed)| {
-            let values = rule_values(bytes, records, types, record_index)?;
-            Some(DesignContourRule {
-                record_index,
-                reference_assumed,
-                values_assumed: values.assumed,
-                bend_radius: values.bend_radius,
-                thickness: values.thickness?,
-                k_factor: values.k_factor,
-            })
-        });
+        .and_then(|settings| linked_rule(bytes, records, types, settings.value, scope, sources));
     Some(DesignContourFlangeOperation {
         operation,
         carrier,
@@ -256,13 +275,14 @@ fn operation(
         inline_thickness,
         travel,
         rule,
+        current: None,
     })
 }
 
 pub(super) fn bind(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
     scopes: &mut [DesignParameterScope],
 ) {
@@ -276,6 +296,8 @@ pub(super) fn bind(
         }
     }
 }
+
+mod current;
 
 #[cfg(test)]
 mod tests;

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attachment-frame transfer unit tests.
 
-use crate::test_support::test_archive::{archive, assert_valid_document};
+use crate::test_support::test_archive::{
+    archive, assert_malformed_document, assert_valid_document,
+};
 use crate::FcstdCodec;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -54,6 +56,20 @@ fn attachment_map_mode_invalid_index_is_malformed() {
 
 #[test]
 fn retains_support_attachment_and_distinct_offset_frame() {
+    let list = r#"type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Support" sub="Face1"/></LinkSubList>"#;
+    let one = r#"type="App::PropertyLinkSub"><LinkSub value="Support" count="1"><Sub value="Face1"/></LinkSub>"#;
+    let [current, former] = super::SUPPORT_NAMES;
+    for (name, value) in [(current, list), (former, list), (former, one)] {
+        assert_support_attachment_and_offset_frame(&format!(
+            "<Property name=\"{name}\" {value}</Property>"
+        ));
+    }
+}
+
+/// A sketch keeps the support that the property `support` states and its two
+/// frames.
+#[track_caller]
+fn assert_support_attachment_and_offset_frame(support: &str) {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
  <Object type="PartDesign::Feature" name="Support" id="1"/>
@@ -63,15 +79,16 @@ fn retains_support_attachment_and_distinct_offset_frame() {
  <Object name="Support"><Properties Count="0"/></Object>
  <Object name="Sketch"><Properties Count="5">
   <Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
-  <Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Support" sub="Face1"/></LinkSubList></Property>
+  {support}
   <Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/></Property>
   <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
   <Property name="AttachmentOffset" type="App::PropertyPlacement"><PropertyPlacement Px="2" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
  </Properties></Object>
-</ObjectData></Document>"#;
+</ObjectData></Document>"#
+        .replace("{support}", support);
     let result = FcstdCodec
         .decode(
-            &mut Cursor::new(archive(document)),
+            &mut Cursor::new(archive(&document)),
             &DecodeOptions::default(),
         )
         .expect("attachment");
@@ -135,15 +152,7 @@ fn rejects_ambiguous_attachment_carriers() {
 <ObjectData Count="1"><Object name="Sketch"><Properties Count="1">{property}</Properties></Object></ObjectData>
 </Document>"#
         );
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(&document)),
-                &DecodeOptions::default(),
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(&document);
     }
 }
 
@@ -160,15 +169,7 @@ fn rejects_noncanonical_map_mode_value_grammar() {
 <ObjectData Count="1"><Object name="Sketch"><Properties Count="1">{property}</Properties></Object></ObjectData>
 </Document>"#
         );
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(&document)),
-                &DecodeOptions::default(),
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(&document);
     }
 }
 

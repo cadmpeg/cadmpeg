@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Material class-userdata retention contracts.
 
-use super::{assert_valid, decode};
+use super::{assert_retained_table_record, assert_valid, decode, document_with_table_record};
 use crate::chunks::ArchiveVersion;
-use crate::test_support::test_archive as support;
 use crate::test_support::test_dump::{
-    anonymous_chunk, class_userdata_v2_with_direct_payload, crc_chunk, long_chunk,
-    minimal_document, nested_crc_chunk, object_record_with_payload, short_chunk, table,
-    utf16_bytes, POINT_CLASS,
+    anonymous_chunk, class_userdata_v2_with_direct_payload, class_wrapper_with_userdata, crc_chunk,
+    nested_crc_chunk, utf16_bytes,
 };
 
 /// A V5 document with one material record of packed class-data `version`
@@ -75,38 +73,10 @@ fn material_with_future_pbr_userdata(version: u8) -> (Vec<u8>, Vec<u8>) {
         0,
         &future_pbr_payload,
     );
-    let mut uuid_body = material_class.to_vec();
-    uuid_body.extend(crc32fast::hash(&material_class).to_le_bytes());
-    let class_uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(archive, 0x0002_fffc, &material_class_data);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let material_class_wrapper = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, userdata, class_end].concat(),
-    );
+    let material_class_wrapper =
+        class_wrapper_with_userdata(archive, material_class, &material_class_data, &userdata);
     let material_record = nested_crc_chunk(archive, 0x2000_8040, &material_class_wrapper);
-    let valid_point = object_record_with_payload(
-        archive,
-        1,
-        POINT_CLASS,
-        &support::point_payload([4.0, 5.0, 6.0]),
-    );
-    let mut units_body = 100_i32.to_le_bytes().to_vec();
-    units_body.extend(2_i32.to_le_bytes());
-    units_body.extend(0.01_f64.to_le_bytes());
-    units_body.extend(0.1_f64.to_le_bytes());
-    units_body.extend(0.001_f64.to_le_bytes());
-    let units = crc_chunk(archive, 0x2000_8031, &units_body);
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[units]),
-            table(archive, 0x1000_0010, std::slice::from_ref(&material_record)),
-            table(archive, 0x1000_0013, &[valid_point]),
-        ],
-    );
+    let bytes = document_with_table_record(archive, 0x1000_0010, &material_record);
     (bytes, material_record)
 }
 
@@ -125,21 +95,44 @@ fn registered_material_userdata_future_payload_is_retained_by_table_owner() {
         Some("steel".to_owned())
     );
     assert!(materials[0].field("physically_based").is_none());
-    let retained = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .find(|(id, _)| {
-            id.as_str()
-                .starts_with("rhino:opaque:record#10000010-20008040-")
-        })
-        .map(|(_, record)| record)
-        .expect("future material userdata record is retained");
-    assert_eq!(retained.data(), Some(material_record.as_slice()));
+    assert_retained_table_record(
+        &result,
+        "rhino:opaque:record#10000010-20008040-",
+        &material_record,
+        "future material userdata record is retained",
+    );
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("physically based material userdata")
             && loss.message.contains("could not be transferred")
     }));
+    assert_valid(&result);
+}
+
+#[test]
+fn materials_that_share_a_uuid_both_stay_under_their_own_identity() {
+    let (_, material_record) = material_with_future_pbr_userdata(0x20);
+    let result = decode(document_with_table_record(
+        ArchiveVersion::V5,
+        0x1000_0010,
+        &[material_record.as_slice(), &material_record].concat(),
+    ));
+
+    let materials = &result.ir().native.namespace_any("rhino").unwrap().arenas()["materials"];
+    assert_eq!(materials.len(), 2);
+    assert_ne!(materials[0].id(), materials[1].id());
+    assert_eq!(
+        materials[0].field("source_uuid"),
+        materials[1].field("source_uuid")
+    );
+    let losses = &result.report().losses;
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.message.contains("2 material source identities"))
+            .count(),
+        1,
+        "{losses:#?}"
+    );
     assert_valid(&result);
 }
 

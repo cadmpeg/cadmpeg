@@ -7,11 +7,11 @@ use crate::families::b5::graph::typed_face_records_from_records;
 use crate::families::b5::graph::typed_loop_records_from_records;
 use crate::families::b5::graph::vertex_refs::B5VertexRef;
 use crate::families::b5::graph::{
-    canonical_point, canonical_surface_id, counted_references, distance_squared,
-    edge_pcurve_parameter_values, edge_support_pcurve_references, face_surface_references,
-    incidence_vertex_coordinates, loop_chain_closes, loop_metadata as parse_loop_metadata,
-    loop_references, loop_references_and_metadata, parameter_incidence, parse_face_record,
-    parse_loop, pcurve_parameter_domain, sphere_great_circle_point, B5FaceRecord, B5IncidenceLane,
+    canonical_surface_id, counted_references, distance_squared, edge_pcurve_parameter_values,
+    edge_support_pcurve_references, face_surface_references, incidence_vertex_coordinates,
+    interval_end, loop_chain_closes, loop_metadata as parse_loop_metadata, loop_references,
+    loop_references_and_metadata, parameter_incidence, parse_face_record, parse_loop,
+    pcurve_parameter_domain, sphere_great_circle_point, B5FaceRecord, B5IncidenceLane,
     B5LogicalVertex, B5Loop, B5LoopMetadata, B5LoopMetadataExtension, B5OpaquePcurve,
     B5ParameterIncidence, B5Pcurve, B5PcurveContext, B5PcurveParameterization, B5Record,
     B5SphereGreatCirclePcurve, B5Surface, B5VertexIncidenceLink,
@@ -52,18 +52,18 @@ fn endpoint_parameter_duplicates_require_the_same_arc_and_local_parameter() {
         ),
     ]);
     assert_eq!(
-        edge_pcurve_parameter_values(&edge_incidences, &incidences, 3, 2),
+        edge_pcurve_parameter_values(&BTreeMap::new(), &edge_incidences, &incidences, 3, 2),
         Some([start, end])
     );
     incidences.get_mut(&20).expect("start incidence").lanes[1].control = 7;
     assert_eq!(
-        edge_pcurve_parameter_values(&edge_incidences, &incidences, 3, 2),
+        edge_pcurve_parameter_values(&BTreeMap::new(), &edge_incidences, &incidences, 3, 2),
         None
     );
     incidences.get_mut(&20).expect("start incidence").lanes[1] = lane;
     incidences.get_mut(&20).expect("start incidence").lanes[1].parameter = end;
     assert_eq!(
-        edge_pcurve_parameter_values(&edge_incidences, &incidences, 3, 2),
+        edge_pcurve_parameter_values(&BTreeMap::new(), &edge_incidences, &incidences, 3, 2),
         None
     );
 }
@@ -96,7 +96,12 @@ fn lift_parameter_incidence(
     geometry: &B5PcurveContext<'_>,
 ) -> Option<cadmpeg_ir::units::FinitePoint3> {
     crate::test_support::with_service_context(|ctx| {
-        super::super::lift_parameter_incidence(ctx, pcurve_id, parameter, geometry)
+        let lane = B5IncidenceLane {
+            curve: pcurve_id,
+            parameter,
+            control: 1,
+        };
+        super::super::lift_parameter_incidence(ctx, &lane, geometry)
     })
     .expect("lift parameter incidence")
 }
@@ -106,10 +111,11 @@ fn bind_edge_vertices(
     geometry: &B5PcurveContext<'_>,
     points: &[cadmpeg_ir::units::FinitePoint3],
 ) -> BTreeMap<u32, [usize; 2]> {
-    crate::test_support::with_service_context(|ctx| {
-        super::super::bind_edge_vertices(ctx, loops, geometry, points)
+    let endpoints = crate::test_support::with_service_context(|ctx| {
+        super::super::member_endpoints(ctx, loops, geometry)
     })
-    .expect("bind edge vertices")
+    .expect("lift the member endpoints");
+    super::super::bind_edge_vertices(loops, &endpoints, points)
 }
 
 fn bind_native_vertices(
@@ -119,27 +125,24 @@ fn bind_native_vertices(
     geometric_edges: &BTreeMap<u32, [usize; 2]>,
     native_coordinates: &BTreeMap<u32, cadmpeg_ir::units::FinitePoint3>,
     points: &[cadmpeg_ir::units::FinitePoint3],
-) -> super::super::BoundNativeVertices {
-    crate::test_support::with_service_context(|ctx| {
-        super::super::bind_native_vertices(
-            ctx,
-            loops,
-            geometry,
-            native_edges,
-            geometric_edges,
-            native_coordinates,
-            points,
-        )
+) -> super::super::BoundVertices {
+    let endpoints = crate::test_support::with_service_context(|ctx| {
+        super::super::member_endpoints(ctx, loops, geometry)
     })
-    .expect("bind native vertices")
-}
-
-fn point_index(points: &[cadmpeg_ir::units::FinitePoint3]) -> HashMap<[i64; 3], Vec<usize>> {
-    super::super::point_index(points).expect("compute the point index")
+    .expect("lift the member endpoints");
+    super::super::bind_native_vertices(
+        loops,
+        &endpoints,
+        native_edges,
+        geometric_edges,
+        native_coordinates,
+        points.to_vec(),
+    )
 }
 
 use super::super::merge_pcurve_candidate;
 use super::super::merge_surface_candidate;
+use super::super::SurfaceMerge;
 
 fn resolve_surface_aliases(
     records: &[B5Record],
@@ -434,7 +437,7 @@ fn pcurve_requires_one_complete_clamped_bezier_frame() {
         object_id: 2,
         payload,
     };
-    let parse_pcurve = |record: &B5Record| super::super::parse_pcurve(record);
+    let parse_pcurve = |record: &B5Record| super::super::spline_pcurve::parse(record);
     assert_eq!(
         parse_pcurve(&record(payload.clone()))
             .expect("complete class-21 pcurve")
@@ -454,7 +457,7 @@ fn pcurve_requires_one_complete_clamped_bezier_frame() {
         );
     }
     let mut wrong_family = record(payload.clone());
-    wrong_family.family = 0xa8;
+    wrong_family.family = 0xa5;
     assert!(parse_pcurve(&wrong_family).is_none());
 
     for (offset, value) in [(6, 0), (7, 0), (8, 0x0d), (9, 0x08), (26, 0x0d)] {
@@ -488,8 +491,8 @@ fn pcurve_requires_one_complete_clamped_bezier_frame() {
 }
 
 #[test]
-fn class21_pcurve_rebases_nonzero_origin_to_zero_based_stations() {
-    let parse_pcurve = |record: &B5Record| super::super::parse_pcurve(record);
+fn class21_pcurve_reads_arc_local_stations_from_its_first_knot() {
+    let parse_pcurve = |record: &B5Record| super::super::spline_pcurve::parse(record);
     let payload = crate::test_support::test_b5::b5_linear_pcurve_payload_with_knots(
         7,
         [10.0, 20.0],
@@ -507,9 +510,7 @@ fn class21_pcurve_rebases_nonzero_origin_to_zero_based_stations() {
 
     assert_eq!(
         pcurve.parameterization,
-        B5PcurveParameterization::Translated {
-            native_origin: crate::test_support::test_b5::finite(10.0),
-        }
+        B5PcurveParameterization::Arcs { origin: 0 }
     );
     assert_eq!(
         pcurve.distinct_knots,
@@ -521,16 +522,16 @@ fn class21_pcurve_rebases_nonzero_origin_to_zero_based_stations() {
     );
     assert_eq!(
         pcurve_parameter_domain(&pcurve),
-        Some(crate::test_support::test_b5::finite_pair([0.0, 10.0]))
+        Some(crate::test_support::test_b5::finite_pair([10.0, 20.0]))
     );
     assert_eq!(
         pcurve_nurbs_knots(&pcurve),
         Some(crate::test_support::test_b5::finite_lane(&[
-            0.0, 0.0, 10.0, 10.0
+            10.0, 10.0, 20.0, 20.0
         ]))
     );
-    assert_eq!(evaluate_pcurve(&pcurve, 0.0), Some([0.0, 0.0]));
-    assert_eq!(evaluate_pcurve(&pcurve, 10.0), Some([1.0, 0.0]));
+    assert_eq!(evaluate_pcurve(&pcurve, 10.0), Some([0.0, 0.0]));
+    assert_eq!(evaluate_pcurve(&pcurve, 20.0), Some([1.0, 0.0]));
 
     let pcurves = BTreeMap::from([(2, pcurve)]);
     let surfaces = BTreeMap::from([(
@@ -552,6 +553,8 @@ fn class21_pcurve_rebases_nonzero_origin_to_zero_based_stations() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -590,26 +593,20 @@ fn surface_candidate_merge_refines_opaque_wrappers_and_rejects_exact_conflicts()
     };
     let mut surfaces = BTreeMap::from([(1, unknown)]);
     let mut conflicts = HashSet::new();
-    assert!(merge_surface_candidate(
-        &mut surfaces,
-        &mut conflicts,
-        1,
-        plane.clone(),
-    ));
+    assert_eq!(
+        merge_surface_candidate(&mut surfaces, &mut conflicts, 1, plane.clone()),
+        SurfaceMerge::Stored
+    );
     assert_eq!(surfaces.get(&1), Some(&plane));
 
-    assert!(!merge_surface_candidate(
-        &mut surfaces,
-        &mut conflicts,
-        1,
-        cylinder,
-    ));
-    assert!(!merge_surface_candidate(
-        &mut surfaces,
-        &mut conflicts,
-        1,
-        plane,
-    ));
+    assert_eq!(
+        merge_surface_candidate(&mut surfaces, &mut conflicts, 1, cylinder),
+        SurfaceMerge::Conflict
+    );
+    assert_eq!(
+        merge_surface_candidate(&mut surfaces, &mut conflicts, 1, plane),
+        SurfaceMerge::Conflict
+    );
     assert!(!surfaces.contains_key(&1));
     assert!(conflicts.contains(&1));
 }
@@ -707,6 +704,120 @@ fn surface_alias_closes_after_its_terminal_construction_resolves() {
         &mut conflicts,
     ));
     assert_eq!(surfaces.get(&1), Some(&plane));
+}
+
+#[test]
+fn surface_alias_chain_and_offset_support_chain_memoize_each_record() {
+    const LEN: u32 = 4_000;
+    let mut records = (1..=LEN)
+        .map(|object_id| {
+            let mut payload = vec![0x81, 0x38];
+            payload.extend_from_slice(&(object_id - 1).to_le_bytes()[..3]);
+            B5Record {
+                offset: 0,
+                family: 0xb5,
+                class: 0x2e,
+                object_id,
+                payload,
+            }
+        })
+        .collect::<Vec<_>>();
+    // A second disjoint cycle must not block the chain or loop.
+    records.push(B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x2e,
+        object_id: 10_000,
+        payload: vec![0x81, 0x38, 0x11, 0x27, 0x00],
+    });
+    records.push(B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x2e,
+        object_id: 10_001,
+        payload: vec![0x81, 0x38, 0x10, 0x27, 0x00],
+    });
+    let by_id = records
+        .iter()
+        .map(|record| (record.object_id, record))
+        .collect::<HashMap<_, _>>();
+    let plane = B5Surface::Plane {
+        origin: crate::test_support::test_b5::point([0.0; 3]),
+        frame: crate::test_support::test_b5::plane_frame([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        direction_v: crate::test_support::test_b5::exact_unit([0.0, 1.0, 0.0]),
+        u_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
+        v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
+    };
+    let mut surfaces = BTreeMap::from([(0, plane.clone())]);
+    let mut conflicts = HashSet::new();
+    assert!(resolve_surface_aliases(
+        &records,
+        &by_id,
+        &mut surfaces,
+        &mut conflicts,
+    ));
+    assert_eq!(surfaces.get(&LEN), Some(&plane));
+    assert_eq!(surfaces.get(&1), Some(&plane));
+    assert!(!surfaces.contains_key(&10_000));
+    assert!(!resolve_surface_aliases(
+        &records,
+        &by_id,
+        &mut surfaces,
+        &mut conflicts,
+    ));
+
+    let mut offsets = HashMap::new();
+    let offset_records = (1..=LEN)
+        .map(|object_id| {
+            let mut payload = vec![0x82, 0x82, 0x38];
+            payload.extend_from_slice(&(object_id - 1).to_le_bytes()[..3]);
+            payload.extend_from_slice(&0.5_f64.to_le_bytes());
+            payload.push(0x01);
+            for value in [0.0_f64, 1.0, 0.0, 1.0] {
+                payload.extend_from_slice(&value.to_le_bytes());
+            }
+            B5Record {
+                offset: 0,
+                family: 0xb5,
+                class: 0x30,
+                object_id,
+                payload,
+            }
+        })
+        .collect::<Vec<_>>();
+    let offset_by_id = offset_records
+        .iter()
+        .map(|record| (record.object_id, record))
+        .collect::<HashMap<_, _>>();
+    assert_eq!(
+        super::super::first_offset_support(
+            LEN,
+            crate::test_support::test_b5::finite(1.0),
+            &offset_by_id,
+            &mut offsets,
+        ),
+        Some((0, crate::test_support::test_b5::finite(2_001.0)))
+    );
+    assert_eq!(offsets.len(), usize::try_from(LEN + 1).expect("len"));
+
+    let aliases = (1..=LEN)
+        .map(|object_id| (object_id, object_id - 1))
+        .chain([(10_000, 10_001), (10_001, 10_000)])
+        .collect::<BTreeMap<_, _>>();
+    let mut canonical = HashMap::new();
+    assert_eq!(
+        super::super::canonical_surface_id_cached(&aliases, LEN, &mut canonical),
+        Some(0)
+    );
+    assert_eq!(
+        super::super::canonical_surface_id_cached(&aliases, 1, &mut canonical),
+        Some(0)
+    );
+    assert_eq!(
+        super::super::canonical_surface_id_cached(&aliases, 10_000, &mut canonical),
+        None
+    );
+    assert_eq!(canonical.len(), usize::try_from(LEN + 3).expect("len"));
 }
 
 #[test]
@@ -822,6 +933,11 @@ fn targeted_surface_resolution_stops_a_deep_offset_chain_at_its_own_bound() {
             let next = (object_id + 1).to_le_bytes();
             let mut payload = vec![0x82, 0x18, next[0], next[1], 0x18, next[0], next[1]];
             payload.extend_from_slice(&(-0.5f64).to_le_bytes());
+            // A cylinder carrier and the four parameter bounds.
+            payload.push(0x05);
+            for bound in [0.0f64, 1.0, 0.0, 1.0] {
+                payload.extend_from_slice(&bound.to_le_bytes());
+            }
             (
                 u32::from(object_id),
                 Some(B5Record {
@@ -1101,6 +1217,8 @@ fn opaque_pcurve_occurrences_defer_endpoint_binding_to_native_edges() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -1129,6 +1247,7 @@ fn sphere_great_circle_pcurve_binds_endpoint_rows() {
             chart_scale: crate::test_support::test_b5::positive(chart_scale),
             slope: crate::test_support::test_b5::finite(0.0),
             phase: crate::test_support::test_b5::finite(0.0),
+            reflected: None,
         }),
     };
     let loop_ = B5Loop {
@@ -1161,6 +1280,8 @@ fn sphere_great_circle_pcurve_binds_endpoint_rows() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -1211,6 +1332,8 @@ fn sphere_great_circle_pcurve_binds_endpoint_rows() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -1280,6 +1403,8 @@ fn native_vertex_identity_retains_finite_separated_lifts_with_tolerance() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -1364,23 +1489,27 @@ fn native_vertex_binding_accepts_an_edge_with_no_loops() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
     let native = BTreeMap::from([(7, [11, 12])]);
     let geometric = BTreeMap::from([(7, [0, 0])]);
-    assert!(crate::test_support::with_service_context(|ctx| {
-        super::super::bind_native_vertices(
-            ctx,
-            &loops,
-            &geometry,
-            &native,
-            &geometric,
-            &BTreeMap::new(),
-            &[point],
-        )
-    })
-    .is_ok());
+    let bound = bind_native_vertices(
+        &loops,
+        &geometry,
+        &native,
+        &geometric,
+        &BTreeMap::new(),
+        &[point],
+    );
+    assert_eq!(bound.vertices.len(), 2);
+    assert!(bound.tolerances.is_empty());
+    assert_eq!(
+        bound.edges,
+        BTreeMap::from([(7, [B5VertexRef::Logical(0), B5VertexRef::Logical(1)])])
+    );
 }
 
 #[test]
@@ -1429,12 +1558,10 @@ fn surface_candidate_merge_admits_a_first_plane() {
         v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
     };
 
-    assert!(super::super::merge_surface_candidate(
-        &mut BTreeMap::new(),
-        &mut HashSet::new(),
-        1,
-        plane
-    ));
+    assert_eq!(
+        merge_surface_candidate(&mut BTreeMap::new(), &mut HashSet::new(), 1, plane),
+        SurfaceMerge::Stored
+    );
 }
 
 #[test]
@@ -1506,13 +1633,163 @@ fn face_reference_slots_after_the_carrier_require_loops() {
     let surfaces = BTreeMap::from([(10, plane.clone()), (11, plane)]);
     let aliases = BTreeMap::from([(11, 10)]);
 
-    assert!(parse_face(&record, &loops, &surfaces, &aliases).is_none());
-    assert!(parse_face(&record, &loops, &surfaces, &BTreeMap::new()).is_none());
+    assert!(parse_face(&record, &loops, &surfaces, &mut HashMap::new(), &aliases).is_none());
+    assert!(parse_face(
+        &record,
+        &loops,
+        &surfaces,
+        &mut HashMap::new(),
+        &BTreeMap::new()
+    )
+    .is_none());
 
     record.references = vec![10, 20];
-    let face = parse_face(&record, &loops, &surfaces, &aliases).expect("one carrier and loop");
+    let face = parse_face(&record, &loops, &surfaces, &mut HashMap::new(), &aliases)
+        .expect("one carrier and loop");
     assert_eq!(face.surface, 10);
     assert_eq!(face.loops, vec![20]);
     loops.get_mut(&20).expect("owned loop").surface = 11;
-    assert!(parse_face(&record, &loops, &surfaces, &aliases).is_none());
+    assert!(parse_face(&record, &loops, &surfaces, &mut HashMap::new(), &aliases).is_none());
+}
+
+/// A plane chamfer over `carrier`. Its supports and pcurves are absent, so the
+/// construction is refused and only the surface is taken.
+fn plane_chamfer(object_id: u32, carrier: u32) -> B5Record {
+    let mut payload = vec![0x85];
+    for reference in [carrier, 6, 7, 8, 9] {
+        payload.extend_from_slice(&crate::test_support::test_b5::b5_object_ref(reference));
+    }
+    payload.extend_from_slice(&[0x09, 0x01, 0x01, 0x03, 0x05, 0x11]);
+    for value in [0.5, std::f64::consts::FRAC_PI_4] {
+        payload.extend_from_slice(&f64::to_le_bytes(value));
+    }
+    B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x3b,
+        object_id,
+        payload,
+    }
+}
+
+fn plane_record(object_id: u32) -> B5Record {
+    B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x27,
+        object_id,
+        payload: crate::test_support::test_b5::b5_plane_payload([0.0; 3]),
+    }
+}
+
+#[test]
+fn a_chain_of_surfaces_past_the_pass_bound_keeps_the_resolved_ones_and_says_so() {
+    const BOUND: u32 = 256;
+    const PLANE: u32 = 1000;
+    let chain = |length: u32| {
+        let mut records = (0..length)
+            .map(|step| plane_chamfer(PLANE + length - step, PLANE + length - step - 1))
+            .collect::<Vec<_>>();
+        records.push(plane_record(PLANE));
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let graph = crate::test_support::with_service_context(|ctx| {
+            super::super::parse_from_records(
+                ctx,
+                &[],
+                &records,
+                &[],
+                super::super::B5GraphScope::Carriers,
+                &mut refusal,
+            )
+        })
+        .expect("parse the records")
+        .expect("carrier graph");
+        (graph.surfaces, refusal.take_notes())
+    };
+
+    let (surfaces, notes) = chain(BOUND - 1);
+    assert_eq!(
+        surfaces.get(&(PLANE + BOUND - 1)),
+        surfaces.get(&PLANE),
+        "each step of a chain within the bound resolves"
+    );
+    assert!(notes.is_empty());
+
+    let (surfaces, notes) = chain(BOUND + 1);
+    assert_eq!(surfaces.get(&(PLANE + BOUND)), surfaces.get(&PLANE));
+    assert_eq!(surfaces.get(&(PLANE + BOUND + 1)), None);
+    let [note] = notes.as_slice() else {
+        panic!("one bounded population");
+    };
+    assert_eq!(
+        note.code,
+        crate::loss::CatiaLossCode::TopologyObjectStreamWorkSliceExhausted.kind()
+    );
+    assert!(note.message.contains("256 passes"));
+}
+
+#[test]
+fn a_surface_with_a_refused_construction_still_reaches_an_earlier_record() {
+    let records = [plane_chamfer(20, 10), plane_chamfer(10, 1), plane_record(1)];
+    let graph = crate::test_support::with_service_context(|ctx| {
+        super::super::parse_from_records(
+            ctx,
+            &[],
+            &records,
+            &[],
+            super::super::B5GraphScope::Carriers,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("parse the records")
+    .expect("carrier graph");
+    assert!(graph.surfaces.contains_key(&1));
+    assert_eq!(graph.surfaces.get(&10), graph.surfaces.get(&1));
+    assert_eq!(graph.surfaces.get(&20), graph.surfaces.get(&1));
+}
+
+#[test]
+fn two_offsets_that_name_one_cache_both_take_it() {
+    let record = |class, object_id, payload| B5Record {
+        offset: 0,
+        family: 0xb5,
+        class,
+        object_id,
+        payload,
+    };
+    let mut cache = vec![0x81, 0x83];
+    for value in [-0.5f64, -2.0, -4.0, 3.0, 5.0] {
+        cache.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut offset = vec![0x82, 0x82, 0x83];
+    offset.extend_from_slice(&(-0.5f64).to_le_bytes());
+    offset.push(0x01);
+    for value in [-2.0f64, 3.0, -4.0, 5.0] {
+        offset.extend_from_slice(&value.to_le_bytes());
+    }
+    let records = [
+        record(
+            0x27,
+            3,
+            crate::test_support::test_b5::b5_plane_payload([0.0; 3]),
+        ),
+        record(0x31, 2, cache),
+        record(0x30, 8, offset.clone()),
+        record(0x30, 9, offset),
+    ];
+    let graph = crate::test_support::with_service_context(|ctx| {
+        super::super::parse_from_records(
+            ctx,
+            &[],
+            &records,
+            &[],
+            super::super::B5GraphScope::Carriers,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("parse the records")
+    .expect("carrier graph");
+    for offset in [8, 9] {
+        assert!(graph.offset_surfaces.contains_key(&offset), "{offset}");
+    }
 }

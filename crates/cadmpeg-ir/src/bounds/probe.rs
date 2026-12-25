@@ -17,6 +17,7 @@
 use std::cell::{Cell, RefCell};
 
 use cadmpeg_core::decode::{DecodeContext, DepthGuard, ResourceLimit};
+use cadmpeg_core::parallelism::Schedule;
 use serde::ser::{self, Error as _, Serialize};
 
 use super::{Bound, Level, Measured, Places, FOLLOWED, KEYED, MAX_DOCUMENT_DEPTH};
@@ -71,7 +72,6 @@ pub(crate) fn probe_arena_chunks<T: Serialize + Sync>(
     workers: usize,
     chunk_size: usize,
 ) -> Option<usize> {
-    type ProbeChunkResult = (Vec<(usize, Bound)>, Option<usize>);
     let run = PROBE_RUN.with(Cell::get)?;
     if run.depth_at_arena != 2 || workers <= 1 {
         return None;
@@ -80,53 +80,20 @@ pub(crate) fn probe_arena_chunks<T: Serialize + Sync>(
         Some(limit) => Some(limit.checked_sub(run.local_depth_at_arena)?),
         None => None,
     };
-    let chunks: Vec<(usize, &[T])> = records
-        .chunks(chunk_size)
-        .enumerate()
-        .map(|(idx, chunk)| (idx * chunk_size, chunk))
-        .collect();
-    if chunks.len() < 2 {
+    if records.len() <= chunk_size {
         return None;
     }
-    let next_chunk = std::sync::atomic::AtomicUsize::new(0);
-    let all_done = std::sync::Mutex::new(Vec::new());
+    let chunks: Vec<&[T]> = records.chunks(chunk_size).collect();
     let floats = run.floats;
-    let worker = || {
-        let mut out = Vec::new();
-        loop {
-            let slot = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(&(base_idx, chunk)) = chunks.get(slot) else {
-                break;
-            };
-            let res = probe_chunk(chunk, base_idx, floats, remaining_headroom);
-            out.push((slot, res));
-        }
-        if !out.is_empty() {
-            all_done
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .append(&mut out);
-        }
-    };
-    cadmpeg_core::parallelism::join_pool(workers.min(chunks.len()) - 1, &worker, worker);
-    let mut results: Vec<Option<ProbeChunkResult>> =
-        std::iter::repeat_with(|| None).take(chunks.len()).collect();
-    for (slot, res) in all_done
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-    {
-        results[slot] = Some(res);
-    }
+    let results = Schedule::at_once(workers).map(chunks.len(), |at| {
+        probe_chunk(chunks[at], at * chunk_size, floats, remaining_headroom)
+    });
 
     let mut findings = Vec::new();
     let mut first_error_start = records.len();
-    for (slot, res) in results.into_iter().enumerate() {
-        let Some((chunk_findings, err_offset)) = res else {
-            first_error_start = chunks[slot].0;
-            break;
-        };
+    for (at, (chunk_findings, err_offset)) in results.into_iter().enumerate() {
         if err_offset.is_some() {
-            first_error_start = chunks[slot].0;
+            first_error_start = at * chunk_size;
             break;
         }
         findings.extend(chunk_findings);
@@ -692,10 +659,7 @@ impl ser::Serializer for &mut Probe<'_, '_> {
         _: &'static str,
         value: &T,
     ) -> Result<(), Self::Error> {
-        self.push_level()?;
-        let res = value.serialize(&mut *self);
-        self.pop_levels(1);
-        res
+        self.serialize_some(value)
     }
     fn serialize_newtype_variant<T: ?Sized + Serialize>(
         self,
@@ -892,6 +856,13 @@ struct Key<'a, 'c, 'i> {
 }
 
 impl Key<'_, '_, '_> {
+    /// Refuses a value that is not a string, one level below the map.
+    fn refuse<T>(self) -> Result<T, serde_json::Error> {
+        self.probe.push_level()?;
+        self.probe.pop_levels(1);
+        Err(key_must_be_a_string())
+    }
+
     fn text(self, text: impl FnOnce() -> String) -> Result<(), serde_json::Error> {
         self.probe.push_level()?;
         if self.keyed {
@@ -966,29 +937,19 @@ impl ser::Serializer for Key<'_, '_, '_> {
         self.text(|| value.to_owned())
     }
     fn serialize_bytes(self, _: &[u8]) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_none(self) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_some<T: ?Sized + Serialize>(self, _: &T) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit(self) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit_struct(self, _: &'static str) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit_variant(
         self,
@@ -1017,28 +978,20 @@ impl ser::Serializer for Key<'_, '_, '_> {
         _: &'static str,
         _: &T,
     ) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple_struct(
         self,
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleStruct, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple_variant(
         self,
@@ -1047,23 +1000,17 @@ impl ser::Serializer for Key<'_, '_, '_> {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_struct(
         self,
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeStruct, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_struct_variant(
         self,
@@ -1072,9 +1019,7 @@ impl ser::Serializer for Key<'_, '_, '_> {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn collect_str<T: ?Sized + std::fmt::Display>(self, value: &T) -> Result<(), Self::Error> {
         self.text(|| value.to_string())
@@ -1246,10 +1191,7 @@ impl ser::Serializer for &mut LocalProbe {
         _: &'static str,
         value: &T,
     ) -> Result<(), Self::Error> {
-        self.push_level()?;
-        let res = value.serialize(&mut *self);
-        self.pop_levels(1);
-        res
+        self.serialize_some(value)
     }
     fn serialize_newtype_variant<T: ?Sized + Serialize>(
         self,
@@ -1311,18 +1253,12 @@ impl ser::Serializer for &mut LocalProbe {
     }
     fn serialize_struct_variant(
         self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        len: usize,
     ) -> Result<Self, Self::Error> {
-        self.push_level()?;
-        if let Err(err) = self.push_level() {
-            self.pop_levels(1);
-            return Err(err);
-        }
-        self.begin(2, false, 2);
-        Ok(self)
+        self.serialize_tuple_variant(name, variant_index, variant, len)
     }
     fn collect_str<T: ?Sized + std::fmt::Display>(self, _: &T) -> Result<(), Self::Error> {
         self.scalar()
@@ -1428,6 +1364,14 @@ struct LocalKey<'a> {
     probe: &'a mut LocalProbe,
 }
 
+impl LocalKey<'_> {
+    /// Refuses a value that is not a string.
+    fn refuse<T>(self) -> Result<T, serde_json::Error> {
+        self.probe.scalar()?;
+        Err(key_must_be_a_string())
+    }
+}
+
 impl ser::Serializer for LocalKey<'_> {
     type Ok = ();
     type Error = serde_json::Error;
@@ -1487,24 +1431,19 @@ impl ser::Serializer for LocalKey<'_> {
         self.probe.scalar()
     }
     fn serialize_bytes(self, _: &[u8]) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_none(self) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_some<T: ?Sized + Serialize>(self, _: &T) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit(self) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit_struct(self, _: &'static str) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit_variant(
         self,
@@ -1532,24 +1471,20 @@ impl ser::Serializer for LocalKey<'_> {
         _: &'static str,
         _: &T,
     ) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple_struct(
         self,
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleStruct, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple_variant(
         self,
@@ -1558,20 +1493,17 @@ impl ser::Serializer for LocalKey<'_> {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_struct(
         self,
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeStruct, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_struct_variant(
         self,
@@ -1580,8 +1512,7 @@ impl ser::Serializer for LocalKey<'_> {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn collect_str<T: ?Sized + std::fmt::Display>(self, _: &T) -> Result<(), Self::Error> {
         self.probe.scalar()

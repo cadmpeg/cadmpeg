@@ -5,16 +5,8 @@ use super::*;
 /// A wide discriminator-6 owned dimension parameter with the given wide
 /// expression trailer.
 fn wide_owned(trailer: [u8; 11]) -> Vec<u8> {
-    let mut frame = parameter_record(
-        Some(0xee),
-        "40.00 mm",
-        "Linear Dimension-2",
-        Some("mm"),
-        "d1",
-        4.0,
-    );
-    frame[22..30].copy_from_slice(&6u64.to_le_bytes());
-    frame.splice(22..22, [0; 4]);
+    let mut frame = owned_dimension_record();
+    widen_discriminator(&mut frame, 6);
     let expression_end = 50 + 4 + 2 * "40.00 mm".len();
     frame.splice(expression_end..expression_end + 9, trailer);
     frame
@@ -24,8 +16,7 @@ fn wide_owned(trailer: [u8; 11]) -> Vec<u8> {
 /// trailer.
 fn wide_document(trailer: [u8; 11]) -> Vec<u8> {
     let mut frame = parameter_record(None, "12 mm", "User Parameter", Some("mm"), "uf", 1.2);
-    frame[22..30].copy_from_slice(&6u64.to_le_bytes());
-    frame.splice(22..22, [0; 4]);
+    widen_discriminator(&mut frame, 6);
     let expression_end = 40 + 4 + 2 * "12 mm".len();
     frame.splice(expression_end..expression_end + 9, trailer);
     frame
@@ -55,29 +46,62 @@ fn wide_expression_trailer_states_the_driven_and_favorite_flags() {
     // Reserved bytes, other flag values, and an owned parameter with the
     // document flag match no grammar.
     for refused in [
-        [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0],
         [0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0],
         [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0],
         [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
     ] {
         assert_eq!(read(refused), None, "{refused:?}");
     }
 }
 
+#[test]
+fn the_first_flag_of_the_wide_trailer_stays_uninterpreted() {
+    for (trailer, uninterpreted, detached) in [
+        ([0; 11], false, false),
+        ([0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0], false, false),
+        ([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0], true, false),
+        ([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0], false, true),
+    ] {
+        let parsed = super::super::parse_design_parameter(&wide_owned(trailer))
+            .expect("no decode error")
+            .expect("wide owned parameter");
+        assert_eq!(
+            parsed.trailer_flags.uninterpreted, uninterpreted,
+            "{trailer:?}"
+        );
+        assert_eq!(parsed.trailer_flags.detached, detached, "{trailer:?}");
+        assert!(!parsed.trailer_flags.assumed_driven, "{trailer:?}");
+        assert_eq!(parsed.flags.driven, trailer[6] == 1, "{trailer:?}");
+        assert_eq!(parsed.flags.favorite, trailer[8] == 1, "{trailer:?}");
+    }
+}
+
+#[test]
+fn a_wide_parameter_without_the_document_flag_can_have_the_null_owner() {
+    for (trailer, kind) in [
+        ([0; 11], DesignParameterKind::Feature),
+        (
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+            DesignParameterKind::Feature,
+        ),
+        ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], DesignParameterKind::User),
+    ] {
+        let parameter = parse_design_parameter_record(&wide_document(trailer))
+            .unwrap_or_else(|| panic!("null-owner parameter, {trailer:?}"));
+        assert_eq!(parameter.owner_record_index(), None, "{trailer:?}");
+        assert_eq!(parameter.kind(), kind, "{trailer:?}");
+        assert_eq!(parameter.name(), "uf", "{trailer:?}");
+    }
+}
+
 /// A wide owned dimension parameter with family discriminator `discriminator`
 /// and the given expression trailer bytes.
 fn wide_owned_with(discriminator: u64, trailer: &[u8]) -> Vec<u8> {
-    let mut frame = parameter_record(
-        Some(0xee),
-        "40.00 mm",
-        "Linear Dimension-2",
-        Some("mm"),
-        "d1",
-        4.0,
-    );
-    frame[22..30].copy_from_slice(&discriminator.to_le_bytes());
-    frame.splice(22..22, [0; 4]);
+    let mut frame = owned_dimension_record();
+    widen_discriminator(&mut frame, discriminator);
     let expression_end = 50 + 4 + 2 * "40.00 mm".len();
     frame.splice(expression_end..expression_end + 9, trailer.iter().copied());
     frame
@@ -118,7 +142,7 @@ fn wide_frame_with_discriminator_2_reads_the_wide_trailer() {
     // Reserved bytes and the document flag of an owned parameter match no
     // grammar.
     for refused in [
-        [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
         [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
         [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
     ] {
@@ -239,8 +263,7 @@ fn wide_text(owner: Option<u32>, trailer: [u8; 11], text: &str) -> Vec<u8> {
         "User Parameter"
     };
     let mut frame = parameter_record(owner, "'AB'", kind, Some("Text"), "tp", 0.0);
-    frame[22..30].copy_from_slice(&6u64.to_le_bytes());
-    frame.splice(22..22, [0; 4]);
+    widen_discriminator(&mut frame, 6);
     let expression_end = if owner.is_some() { 50 } else { 40 } + 4 + 2 * "'AB'".len();
     frame.splice(expression_end..expression_end + 9, trailer);
     let text_at = expression_end + 11 + 4 + 2 * kind.len();
@@ -459,4 +482,56 @@ fn document_flag_selects_a_document_parameter_whatever_its_source_kind() {
         ))
         .is_none());
     }
+}
+
+/// Each trailer form that has the fourth flag byte, with that byte set.
+fn fourth_flag_frames(owner: Option<u32>, kind: &str) -> Vec<Vec<u8>> {
+    let mut wide = parameter_record(owner, "1", kind, None, "d4", 1.0);
+    widen_discriminator(&mut wide, 6);
+    let expression_end = if owner.is_some() { 50 } else { 40 } + 4 + 2;
+    wide.splice(
+        expression_end..expression_end + 9,
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+    );
+    let mut frames = vec![
+        discriminated(owner, kind, &[0, 0, 0, 0, 0, 0, 0, 1, 0]),
+        discriminated(owner, kind, &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
+        wide,
+    ];
+    if let Some(owner) = owner {
+        let mut compact = compact_owned_parameter_record(owner, 3, "1", kind, None, "d4", 1.0);
+        compact[41 + 4 + 2 + 3] = 1;
+        frames.push(compact);
+    }
+    frames
+}
+
+/// The fourth flag states that no record holds the parameter. It has that
+/// meaning only where the owner is null or the type table has no such record.
+#[test]
+fn the_fourth_flag_states_a_parameter_that_no_record_holds() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let kind = "Angular Dimension-2";
+    // The type table registers record 19 only.
+    for (owner, detached) in [(None, true), (Some(0x5d), true), (Some(19), false)] {
+        for bulk in fourth_flag_frames(owner, kind) {
+            let archive = design_stream_archive(stream, &bulk, &parameter_type_metadata());
+            let decoded = with_scan(&archive, decode_parameters).unwrap();
+            let [parameter] = decoded.parameters.as_slice() else {
+                panic!(
+                    "one parameter of owner {owner:?}: {:?}",
+                    decoded.unparsed.len()
+                );
+            };
+            assert_eq!(parameter.owner_record_index(), owner);
+            assert_eq!(parameter.flags().detached, detached, "{owner:?}");
+            assert_eq!(decoded.trailer_flags.is_empty(), detached, "{owner:?}");
+            assert!(decoded.null_owners.is_empty(), "{owner:?}");
+        }
+    }
+    let document = discriminated(None, "User Parameter", &[0, 0, 0, 0, 0, 0, 0, 0, 1, 1]);
+    let archive = design_stream_archive(stream, &document, &parameter_type_metadata());
+    let decoded = with_scan(&archive, decode_parameters).unwrap();
+    assert!(!decoded.parameters[0].flags().detached);
+    assert_eq!(decoded.trailer_flags.len(), 1);
 }

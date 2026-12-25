@@ -21,19 +21,17 @@
 use std::cell::OnceCell;
 use std::f64::consts::PI;
 
-use super::super::dimensions::{from_cache, Bound};
 use super::super::frames::{self, held_by, relative, Placement};
 use super::super::matching::StateTopology;
-use super::super::parameters::cache_in;
 use super::super::records::DesignRecords;
-use super::super::walk::ConstructionView;
 use super::super::warning;
+use super::dimension_value;
 use crate::design::configuration::DesignConfiguration;
 use crate::design::construction::{
-    AnyConstruction, AxisValue, ConstructionInput, CurveValue, FrameValue, InputReference,
-    PlaneValue, PostStep, Relation, ScalarDimension, Subject,
+    AnyConstruction, AxisValue, ConstructionInput, ConstructionView, CurveValue, FrameValue,
+    InputReference, PlaneValue, PostStep, Relation, ScalarDimension, Subject,
 };
-use crate::design::dimension::Dimension;
+use crate::design::dimension::{Bound, Dimension};
 use crate::design::refs::EntityRef;
 use crate::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
@@ -93,14 +91,10 @@ pub(in crate::validate::design) fn check_construction<'a>(
     at: &str,
     findings: &mut Vec<Finding>,
 ) {
-    let after = match construction {
-        ConstructionView::Point(c) => &c.after,
-        ConstructionView::Direction(c) => &c.after,
-        ConstructionView::Axis(c) => &c.after,
-        ConstructionView::Plane(c) => &c.after,
-        ConstructionView::Frame(c) => &c.after,
-        ConstructionView::Curve(_) => return,
-    };
+    if matches!(construction, ConstructionView::Curve(_)) {
+        return;
+    }
+    let after = construction.after();
     if after.iter().any(|step| !matches!(step, PostStep::Flip(_))) {
         return;
     }
@@ -337,12 +331,7 @@ fn incidence(subject: Locus, reference: Locus) -> Option<Residuals> {
 
 impl Reader<'_, '_> {
     fn value<T: Bound + Clone>(&self, dimension: &Dimension<T>) -> Option<T> {
-        let (parameter, negated) = match dimension {
-            Dimension::Literal(value) => return Some(value.clone()),
-            Dimension::Parameter(parameter) => (parameter, false),
-            Dimension::Negated(parameter) => (parameter, true),
-        };
-        from_cache(cache_in(self.index, &self.chain, parameter)?, negated)
+        dimension_value(self.index, &self.chain, dimension)
     }
 
     /// The references of an input, each read as a locus.
@@ -360,7 +349,9 @@ impl Reader<'_, '_> {
                         PickTarget::Principal {
                             entity,
                             container: None,
-                        } => placed(relative(self.frame?, None)?, principal_locus(*entity)),
+                        } if pick.context.is_none() => {
+                            placed(relative(self.frame?, None)?, principal_locus(*entity))
+                        }
                         _ if self.configuration.is_none()
                             && matches!(selection.at, Anchor::Current) =>
                         {
@@ -377,13 +368,8 @@ impl Reader<'_, '_> {
     }
 
     fn built(&self, built: &AnyConstruction) -> Option<Locus> {
-        let view = match built {
-            AnyConstruction::Point(c) => ConstructionView::Point(c),
-            AnyConstruction::Direction(c) => ConstructionView::Direction(c),
-            AnyConstruction::Axis(c) => ConstructionView::Axis(c),
-            AnyConstruction::Plane(c) => ConstructionView::Plane(c),
-            AnyConstruction::Frame(c) => ConstructionView::Frame(c),
-            AnyConstruction::Curve(c) => {
+        let view = match built.view() {
+            ConstructionView::Curve(c) => {
                 let value = match self.configuration {
                     None => c.resolved.as_ref(),
                     Some(configuration) => c
@@ -403,6 +389,7 @@ impl Reader<'_, '_> {
                     }
                 };
             }
+            view => view,
         };
         Some(match value_of(view, self.configuration)? {
             Value::Point(point) => Locus::Point(point),
@@ -487,13 +474,15 @@ impl Reader<'_, '_> {
                 let [reference] = self.references(input)?[..] else {
                     return None;
                 };
-                angle(
-                    direction(subject)?
-                        .dot(direction(reference)?)
-                        .abs()
-                        .min(1.0)
-                        .portable_asin(),
-                )
+                let (first, second) = (direction(subject)?, direction(reference)?);
+                let planar = |locus: Locus| matches!(locus, Locus::Plane(..) | Locus::Frame(..));
+                let linear = |locus: Locus| matches!(locus, Locus::Line(..) | Locus::Direction(_));
+                // A plane perpendicular to a line has its normal along it.
+                if (planar(subject) && linear(reference)) || (linear(subject) && planar(reference))
+                {
+                    return angle(skew(first, second));
+                }
+                angle(first.dot(second).abs().min(1.0).portable_asin())
             }
             Relation::Offset => {
                 let [reference] = self.references(input)?[..] else {

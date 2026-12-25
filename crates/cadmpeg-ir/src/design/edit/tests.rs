@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The resolvers and edit helpers on small documents.
 
+use crate::test_support::bare_feature;
+use crate::test_support::driven_parameter;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -9,7 +11,7 @@ use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 
 use super::eval::{check_types, ExpressionSite, Type};
-use super::wire::{positions, retarget};
+use super::wire::retarget;
 use super::{evaluate, EditError, EvalError, Literal, ParameterDrivers, Value};
 use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DesignConfiguration, FeatureStateOverride,
@@ -37,7 +39,7 @@ use crate::design::parameter::{
 use crate::design::refs::{ConfigurationRef, EntityRef, Evaluated, Member, Position};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
-use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use crate::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::pmi::LimitsAndFits;
 use crate::scalar::{FiniteReal, Length};
@@ -51,6 +53,7 @@ mod contract;
 mod created_occurrences;
 mod dependencies;
 mod held_errors;
+mod installed_states;
 mod product_members;
 mod rollback;
 mod symmetric_span;
@@ -85,10 +88,7 @@ fn real(value: f64) -> FiniteReal {
 }
 
 fn mm() -> Unit {
-    Unit(vec![UnitFactor {
-        symbol: UnitSymbol::Mm,
-        power: std::num::NonZeroI8::new(1).unwrap(),
-    }])
+    Unit::from(UnitSymbol::Mm)
 }
 
 fn reference(key: u32) -> ParameterRef {
@@ -107,6 +107,11 @@ fn value_of(text: &str) -> Result<Value, EvalError> {
     evaluate(&node, &mut |_| None)
 }
 
+fn type_of(text: &str) -> Result<Type, String> {
+    let node: Node<ParameterRef> = parse(text, &[], &[]).unwrap();
+    check_types(&node, ExpressionSite::Parameter, &|_| Ok(Type::Unknown))
+}
+
 fn number(text: &str) -> (f64, Quantity) {
     match value_of(text).unwrap() {
         Value::Number { value, quantity } => (value.get(), quantity),
@@ -115,22 +120,7 @@ fn number(text: &str) -> (f64, Quantity) {
 }
 
 fn operation(key: u32, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: feature(key),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(feature(key), operation)
 }
 
 fn unresolved(key: u32) -> Feature {
@@ -160,22 +150,11 @@ fn parameter(
     value: Option<ParameterValue>,
 ) -> DesignParameter {
     DesignParameter {
-        id: parameter_id(key),
-        scope: definition_id(),
-        owner: None,
-        position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
         kind: Some(kind),
-        unit: None,
         definition,
         value,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..driven_parameter(parameter_id(key), definition_id())
     }
 }
 
@@ -421,6 +400,48 @@ fn operators_check_their_operands() {
 }
 
 #[test]
+fn two_booleans_compare_only_for_equality() {
+    for (text, value) in [
+        ("true == false", false),
+        ("true != false", true),
+        ("(1[mm] < 2[mm]) == true", true),
+    ] {
+        assert_eq!(value_of(text), Ok(Value::Boolean(value)), "{text}");
+        assert_eq!(type_of(text), Ok(Type::Boolean), "{text}");
+    }
+    for text in ["true < false", "true == 1", "true == \"true\""] {
+        assert!(matches!(value_of(text), Err(EvalError::Type(_))), "{text}");
+        assert!(type_of(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_power_takes_each_whole_exponent_and_an_exact_root() {
+    for (text, expected) in [
+        ("100^0.5", 10.0),
+        ("(-3)^(100^0.5)", 59_049.0),
+        ("(-1)^4294967296", 1.0),
+        ("(-2)^(-3)", -0.125),
+        ("0^0", 1.0),
+    ] {
+        let Ok(Value::Number { value, quantity }) = value_of(text) else {
+            panic!("{text} has a value");
+        };
+        assert_eq!(
+            (value.get(), quantity),
+            (expected, Quantity::REAL),
+            "{text}"
+        );
+    }
+    for text in ["0^(-1)", "(-2)^0.5", "10^400"] {
+        assert!(
+            matches!(value_of(text), Err(EvalError::Domain(_))),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn a_deep_tree_evaluates_on_a_small_thread() {
     let mut node: Node<ParameterRef> = parse("1[mm]", &[], &[]).unwrap();
     for _ in 0..100_000 {
@@ -616,6 +637,27 @@ fn stateless_features_follow_their_configuration() {
     assert_eq!(document.is_stateless(&feature(3), None), Ok(false));
     assert_eq!(
         document.is_stateless(&feature(9), None),
+        Err(EditError::UnknownFeature(feature(9)))
+    );
+}
+
+#[test]
+fn the_last_state_change_skips_the_features_that_are_stateless() {
+    let mut document = timeline();
+    let features = [feature(1), feature(2), feature(3)];
+    let last = |document: &CadIr, count: usize| {
+        document
+            .last_state_change(features[..count].iter(), None)
+            .unwrap()
+            .cloned()
+    };
+    assert_eq!(last(&document, 3), Some(feature(3)));
+    assert_eq!(last(&document, 2), Some(feature(2)));
+    assert_eq!(last(&document, 1), None);
+    document.design.features[2].suppressed = Some(Dimension::Literal(true));
+    assert_eq!(last(&document, 3), Some(feature(2)));
+    assert_eq!(
+        document.last_state_change([&feature(9)].into_iter(), None),
         Err(EditError::UnknownFeature(feature(9)))
     );
 }
@@ -997,10 +1039,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
             &parameter_id(1),
             Literal::Number {
                 value: real(2.0),
-                unit: Unit(vec![UnitFactor {
-                    symbol: UnitSymbol::Cm,
-                    power: std::num::NonZeroI8::new(1).unwrap(),
-                }]),
+                unit: Unit::from(UnitSymbol::Cm),
             },
         )
         .unwrap();

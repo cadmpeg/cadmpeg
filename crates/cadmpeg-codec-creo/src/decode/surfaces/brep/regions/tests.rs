@@ -3,10 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
@@ -16,7 +14,8 @@ use crate::topology::HalfEdgeId;
 
 use super::super::NativeCurveEvidence;
 use super::{
-    arcs_cross, outer_region, partition, segment_arc_crosses, simple_polygon, CircularArc,
+    arcs_cross, group_planar_polygons, outer_region, partition, segment_arc_crosses,
+    simple_polygon, CircularArc,
 };
 
 #[test]
@@ -117,13 +116,10 @@ fn disjoint_planar_regions_keep_each_hole_with_its_outer_ring() {
             .iter()
             .map(|binding| (binding.half_edge, binding))
             .collect();
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
+        let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
         ));
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
@@ -211,13 +207,10 @@ fn bounded_arc_must_bulge_outside_and_follow_its_source_interval() {
             })
             .collect(),
     );
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
+    let plane = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let mut curves = Vec::new();
     curves.push(Curve {
@@ -410,13 +403,10 @@ fn major_arc_outer_cycle_contains_a_hole_outside_its_chord_polygon() {
             .iter()
             .map(|binding| (binding.half_edge, binding))
             .collect();
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
+        let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
         ));
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
@@ -552,13 +542,10 @@ fn disjoint_arc_regions_use_arc_bounds_not_full_circle_bounds() {
         crate::test_support::closed_loop(NonZeroU32::new(1), (1..=4).map(half_edge).collect()),
         crate::test_support::closed_loop(NonZeroU32::new(1), (5..=8).map(half_edge).collect()),
     ];
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
@@ -601,4 +588,41 @@ fn major_arc_intersections_follow_the_stored_interval() {
     };
     assert!(segment_arc_crosses([-2.0, 0.0], [-0.5, 0.0], &arc));
     assert!(!segment_arc_crosses([0.5, -0.5], [1.0, -1.0], &arc));
+}
+
+#[test]
+fn nested_same_winding_planar_loop_becomes_its_own_region() {
+    let square = |min: f64, max: f64, counter_clockwise: bool| {
+        let mut points = vec![[min, min], [max, min], [max, max], [min, max]];
+        if !counter_clockwise {
+            points.reverse();
+        }
+        points
+    };
+    let outer = square(0.0, 10.0, true);
+    let hole = square(3.0, 7.0, false);
+    let island = square(4.0, 6.0, true);
+    let nested = vec![outer.clone(), hole.clone(), island];
+    assert!(group_planar_polygons(&nested, false).is_none());
+    assert_eq!(
+        group_planar_polygons(&nested, true),
+        Some(vec![vec![0, 1], vec![2]])
+    );
+    assert!(group_planar_polygons(&[outer.clone(), hole], true).is_none());
+    assert!(group_planar_polygons(&[outer.clone(), square(3.0, 7.0, true)], true).is_none());
+    let touching_hole = vec![[0.0, 0.0], [2.0, 4.0], [4.0, 2.0]];
+    assert!(group_planar_polygons(&[outer.clone(), touching_hole.clone()], false).is_none());
+    assert!(group_planar_polygons(&[outer.clone(), touching_hole], true).is_none());
+    let disjoint = vec![outer.clone(), square(20.0, 30.0, true)];
+    assert_eq!(
+        group_planar_polygons(&disjoint, false),
+        Some(vec![vec![0], vec![1]])
+    );
+    assert!(group_planar_polygons(&disjoint, true).is_none());
+    let touching = vec![outer, square(10.0, 20.0, true)];
+    assert_eq!(
+        group_planar_polygons(&touching, false),
+        Some(vec![vec![0], vec![1]])
+    );
+    assert!(group_planar_polygons(&touching, true).is_none());
 }

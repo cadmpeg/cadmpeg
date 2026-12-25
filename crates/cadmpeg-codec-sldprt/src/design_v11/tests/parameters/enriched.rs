@@ -3,6 +3,8 @@
 //! what a CADIR write of them keeps.
 
 use super::*;
+use crate::test_support::design;
+use crate::test_support::history::with_history;
 
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
@@ -51,7 +53,7 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
     assert_eq!(
         parameter.owner,
         Some(ParameterOwner::Feature(
-            feature_named(&ir, "Sketch1").id.clone()
+            design::feature(&ir, "Sketch1").id.clone()
         ))
     );
     assert_eq!(
@@ -72,10 +74,7 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
     let Expression::Neutral(Neutral(Node::Number { value, unit })) = expression else {
         panic!("a one-literal expression: {expression:#?}");
     };
-    let [factor] = unit.0.as_slice() else {
-        panic!("a literal with one unit: {unit:#?}");
-    };
-    let (quantity, scale) = crate::design_v11::parameters::canonical(factor.symbol).unwrap();
+    let (scale, quantity) = unit.canonical().unwrap();
     assert_eq!(quantity, Quantity::LENGTH);
     assert!(
         (value.get() * scale - 25.0).abs() < EPS_VALUE,
@@ -125,12 +124,7 @@ fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
                 .is_some_and(|name| name.as_str() == "D1")
         })
         .expect("the design states the dimension");
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     assert!(native
         .feature_input_lanes
         .iter()
@@ -156,12 +150,7 @@ fn a_feature_only_the_reading_holds_leaves_each_parameter_its_own_record_text() 
         </Keywords>"#,
         &[],
     ));
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let histories = native.feature_histories.clone();
     let mut read = histories.clone();
     let boss = read[0]

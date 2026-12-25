@@ -7,6 +7,46 @@ use crate::math::sum::scaled_ratio_products;
 use crate::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_core::convert::f64_from_index;
 
+/// The B-splines of one axis that are not zero at a parameter. They blend
+/// stored rows, which can hold a pole of weight zero that a neutral spline
+/// refuses.
+pub struct SpanBasis {
+    first: usize,
+    values: decode::SupportValues<f64>,
+}
+
+impl SpanBasis {
+    /// The basis over `count` rows at `t`. The first and the last span hold
+    /// outside the domain. `None` where `knots` does not support `count` rows
+    /// or a value leaves the finite range.
+    #[must_use]
+    pub fn at(knots: &[f64], count: usize, t: f64) -> Option<Self> {
+        let degree = knots.len().checked_sub(count.checked_add(1)?)?;
+        let span = bspline_span_hinted(knots, degree, count, t, None)?;
+        let scratch = decode::Scratch::new(EvaluationAdmission::Standard);
+        Some(Self {
+            first: span - degree,
+            values: bspline_basis(&scratch, knots, degree, span, t)?,
+        })
+    }
+
+    /// The sum of the rows, each times its value here. `None` where `row` has
+    /// none of them.
+    pub fn blend<const D: usize>(
+        &self,
+        row: impl Fn(usize) -> Option<[f64; D]>,
+    ) -> Option<[f64; D]> {
+        let mut sum = [0.0; D];
+        for (offset, value) in self.values.iter().enumerate() {
+            let row = row(self.first + offset)?;
+            for (sum, coordinate) in sum.iter_mut().zip(row) {
+                *sum += value * coordinate;
+            }
+        }
+        Some(sum)
+    }
+}
+
 /// Knot span index of `t` for a clamped B-spline basis, or `None` when the
 /// knot vector cannot support `count` poles of the given degree.
 pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
@@ -58,8 +98,9 @@ pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
     Ok(Some(lo))
 }
 
-/// [`bspline_span`] without charges, counting in `steps` the steps of its
-/// search.
+/// The knot span that holds `t`, without charges, counting in `steps` the
+/// steps of its search.
+#[inline]
 pub(super) fn bspline_span_counting(
     knots: &[f64],
     degree: usize,
@@ -325,18 +366,17 @@ fn nan_quotient(scratch: &decode::Scratch<'_, '_>, lanes: Option<[FiniteReal; 3]
     Some(quotient.map_or(f64::NAN, FiniteReal::get))
 }
 
-pub(super) fn bspline_basis_derivative(
+/// The derivative basis of `degree` at `span`, over the level one degree
+/// below it that `lower_level` forms.
+fn differentiated_basis(
     scratch: &decode::Scratch<'_, '_>,
     knots: &[f64],
     degree: usize,
     span: usize,
-    t: f64,
+    lower_level: impl FnOnce() -> Option<decode::SupportValues<f64>>,
 ) -> Option<decode::SupportValues<f64>> {
-    if degree == 0 {
-        return scratch.support_values(std::iter::once(Some(0.0)));
-    }
     let degree_real = f64_from_index(degree)?;
-    let lower = bspline_basis(scratch, knots, degree - 1, span, t)?;
+    let lower = lower_level()?;
     if let Some(values) = finite_derivative_level(scratch, knots, degree, span, &lower) {
         return Some(values);
     }
@@ -382,6 +422,21 @@ pub(super) fn bspline_basis_derivative(
         };
         Some(left - right)
     }))
+}
+
+pub(super) fn bspline_basis_derivative(
+    scratch: &decode::Scratch<'_, '_>,
+    knots: &[f64],
+    degree: usize,
+    span: usize,
+    t: f64,
+) -> Option<decode::SupportValues<f64>> {
+    if degree == 0 {
+        return scratch.support_values(std::iter::once(Some(0.0)));
+    }
+    differentiated_basis(scratch, knots, degree, span, || {
+        bspline_basis(scratch, knots, degree - 1, span, t)
+    })
 }
 
 /// One derivative level over `lower`, the level below it, as
@@ -450,53 +505,9 @@ pub(super) fn bspline_basis_second_derivative(
             len: degree + 1,
         });
     }
-    let degree_real = f64_from_index(degree)?;
-    let lower = bspline_basis_derivative(scratch, knots, degree - 1, span, t)?;
-    if let Some(values) = finite_derivative_level(scratch, knots, degree, span, &lower) {
-        return Some(values);
-    }
-    let lower_start = span - (degree - 1);
-    scratch.support_values((0..degree.checked_add(1)?).map(|local| {
-        let index = span - degree + local;
-        let lower_at = |global: usize| {
-            global
-                .checked_sub(lower_start)
-                .and_then(|at| lower.get(at))
-                .copied()
-                .unwrap_or(0.0)
-        };
-        let left_denominator = knots[index + degree] - knots[index];
-        let right_denominator = knots[index + degree + 1] - knots[index + 1];
-        let left = if left_denominator == 0.0 {
-            0.0
-        } else if left_denominator.is_finite() {
-            degree_real * lower_at(index) / left_denominator
-        } else {
-            nan_quotient(
-                scratch,
-                FiniteReal::array([
-                    degree_real * lower_at(index),
-                    knots[index + degree],
-                    knots[index],
-                ]),
-            )?
-        };
-        let right = if right_denominator == 0.0 {
-            0.0
-        } else if right_denominator.is_finite() {
-            degree_real * lower_at(index + 1) / right_denominator
-        } else {
-            nan_quotient(
-                scratch,
-                FiniteReal::array([
-                    degree_real * lower_at(index + 1),
-                    knots[index + degree + 1],
-                    knots[index + 1],
-                ]),
-            )?
-        };
-        Some(left - right)
-    }))
+    differentiated_basis(scratch, knots, degree, span, || {
+        bspline_basis_derivative(scratch, knots, degree - 1, span, t)
+    })
 }
 
 /// Basis derivatives with respect to a local coordinate whose unit is the
@@ -581,6 +592,44 @@ fn bspline_basis_scaled_derivative_level(
             degree_real * (left * lower_at(lower, index) - right * lower_at(lower, index + 1));
         derivative.is_finite().then_some(derivative)
     }))
+}
+
+/// Replace the basis one degree below `DEGREE` with the derivative
+/// basis over the sliced knot window `[span - DEGREE ..= span + DEGREE + 1]`.
+/// `level` holds `DEGREE` values on entry and `DEGREE + 1` on return. `None`
+/// when a knot difference is not finite, with `level` partly replaced.
+///
+/// # Panics
+///
+/// Panics when `window` has fewer than `2 * DEGREE + 2` values or `level` has
+/// fewer than `DEGREE + 1`.
+#[inline]
+pub fn differentiate_window_const<const DEGREE: usize>(
+    window: &[f64],
+    level: &mut [f64],
+) -> Option<()> {
+    let degree_real = f64_from_index(DEGREE)?;
+    if !(window[DEGREE] - window[0]).is_finite()
+        || !(window[2 * DEGREE + 1] - window[DEGREE + 1]).is_finite()
+    {
+        return None;
+    }
+    let mut left = 0.0;
+    for local in 0..DEGREE {
+        let denominator = window[DEGREE + 1 + local] - window[local + 1];
+        if !denominator.is_finite() {
+            return None;
+        }
+        let right = if denominator == 0.0 {
+            0.0
+        } else {
+            degree_real * level[local] / denominator
+        };
+        level[local] = left - right;
+        left = right;
+    }
+    level[DEGREE] = left;
+    Some(())
 }
 
 #[cfg(test)]

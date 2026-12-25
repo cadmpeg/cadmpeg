@@ -1,30 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::{PmDcUnitDimension, ReadParameter};
+use crate::design_v11::tests::section_features::{
+    enumeration, family_node, list, lookup, names_sketch_entities, project_one_feature, prop_mut,
+    property_at, reference, set_enum,
+};
 use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
-use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
+use crate::pmdc::PmDcReference;
+use cadmpeg_ir::design::options::{BooleanOp, Targets};
+use cadmpeg_ir::design::selection::{Anchor, Picks};
 
 #[test]
 fn partial_projection_keeps_options_and_other_native_families() {
-    use crate::feature::node::{Node, NodeKind, Nodes};
+    use crate::feature::node::{NodeKind, Nodes};
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     for other_family in ["Fillet", "Coil", "Sweep"] {
         let (source, properties) = loft_fixture();
-        let node = Node {
-            id: crate::feature::history_feature_id(&source.identity).expect("feature id"),
-            record: source.id(),
-            ordinal: 0,
-            name: None,
-            suppressed: Some(false),
-            placed: true,
-            below_end: false,
-            flat_pattern: false,
-            holder: crate::feature::history::WorkGeometryHolder::User,
-            inputs: Vec::new(),
-            shown: None,
-            kind: NodeKind::Feature("Loft".to_owned()),
-        };
+        let node = family_node(&source, "Loft");
         let mut other = node.clone();
         other.id = cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#other")
             .expect("feature id");
@@ -106,11 +100,8 @@ fn parameter_slots_preserve_bindings_and_unit_dimensions() {
     let mut read = ReadParameter {
         id: id.clone(),
         owner: None,
-        source_ordinal: 1,
-        closure_ordinal: 1,
         name: "synthetic".to_owned(),
-        expression: "1".to_owned(),
-        dependencies: Vec::new(),
+        formula: crate::test_support::formula("1", &[]),
         dimension: PmDcUnitDimension::Length,
         number: None,
         symbol: None,
@@ -132,22 +123,6 @@ fn parameter_slots_preserve_bindings_and_unit_dimensions() {
     );
 }
 
-fn reference(ordinal: u32) -> PmDcReference {
-    PmDcReference::from_packed(0x8000_0000 | (ordinal + 1))
-}
-
-fn list(ordinals: &[u32]) -> PmDcReferenceList {
-    PmDcReferenceList::new(
-        2,
-        Some(PmDcListMetadata::U32([
-            u32::try_from(ordinals.len()).expect("small list"),
-            0,
-        ])),
-        ordinals.iter().map(|ordinal| reference(*ordinal)).collect(),
-    )
-    .expect("list")
-}
-
 fn section_kind(entity: u32) -> PmDcFeaturePropertyKind {
     PmDcFeaturePropertyKind::LoftSection {
         entity_link: reference(entity),
@@ -164,18 +139,6 @@ fn boolean(value: bool) -> PmDcFeaturePropertyKind {
     PmDcFeaturePropertyKind::Boolean {
         name: String::new(),
         name_value: 0,
-        value,
-    }
-}
-
-fn enumeration(
-    family: crate::feature::PmDcFeatureEnumFamily,
-    type_value: i16,
-    value: u16,
-) -> PmDcFeaturePropertyKind {
-    PmDcFeaturePropertyKind::Enumeration {
-        family,
-        type_value,
         value,
     }
 }
@@ -226,36 +189,6 @@ fn loft_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
         test_feature(20, 14, &[(0, 0), (1, 1), (2, 2), (9, 3), (10, 4), (13, 5)]),
         properties,
     )
-}
-
-fn property_at(properties: &[PmDcFeatureProperty], ordinal: u32) -> Option<&PmDcFeatureProperty> {
-    properties
-        .iter()
-        .find(|record| record.identity.record_ordinal == ordinal)
-}
-
-fn prop_mut(properties: &mut [PmDcFeatureProperty], ordinal: u32) -> &mut PmDcFeatureProperty {
-    properties
-        .iter_mut()
-        .find(|record| record.identity.record_ordinal == ordinal)
-        .expect("property ordinal")
-}
-
-fn set_enum(
-    properties: &mut [PmDcFeatureProperty],
-    ordinal: u32,
-    family: crate::feature::PmDcFeatureEnumFamily,
-    type_value: i16,
-    value: u16,
-) {
-    prop_mut(properties, ordinal)
-        .edit(|record| record.kind = enumeration(family, type_value, value));
-}
-
-fn lookup<'a>(
-    properties: &'a [PmDcFeatureProperty],
-) -> impl Fn(u32) -> Option<&'a PmDcFeatureProperty> {
-    move |ordinal| property_at(properties, ordinal)
 }
 
 #[test]
@@ -327,6 +260,22 @@ fn loft_join_and_cut_map_to_their_booleans() {
             .boolean,
         Boolean::Apply {
             op: BooleanOp::Cut,
+            targets: Some(Targets::unread(Anchor::Input))
+        }
+    );
+    set_enum(
+        &mut properties,
+        1,
+        crate::feature::PmDcFeatureEnumFamily::PartOperation,
+        5,
+        4,
+    );
+    assert_eq!(
+        loft_sections(&source, lookup(&properties))
+            .expect("intersect")
+            .boolean,
+        Boolean::Apply {
+            op: BooleanOp::Intersect,
             targets: Some(Targets::unread(Anchor::Input))
         }
     );
@@ -469,9 +418,6 @@ fn loft_closed_loop_and_point_map_slots_are_retained() {
 
 #[test]
 fn loft_point_map_members_decode_and_project_as_retained_options() {
-    use crate::feature::node::{Node, NodeKind, Nodes};
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-
     let (_, mut properties) = loft_fixture();
     properties.push(test_property(
         30,
@@ -530,53 +476,9 @@ fn loft_point_map_members_decode_and_project_as_retained_options() {
         }
     });
 
-    let node = Node {
-        id: crate::feature::history_feature_id(&source.identity).expect("feature id"),
-        record: source.id(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        placed: true,
-        below_end: false,
-        flat_pattern: false,
-        holder: crate::feature::history::WorkGeometryHolder::User,
-        inputs: Vec::new(),
-        shown: None,
-        kind: NodeKind::Feature("Loft".to_owned()),
-    };
-    let nodes = [node.clone()];
-    let reads = crate::design_v11::Reads {
-        nodes: Nodes {
-            nodes: &nodes,
-            operations: &crate::feature::operation::NO_OPERATIONS,
-        },
-        ..crate::design_v11::Reads::EMPTY
-    };
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let mut ir = crate::test_support::root_part_ir();
-    let mut losses = Vec::new();
-    crate::design_v11::project_history(&ctx, &mut ir, reads, false, &mut losses).expect("history");
-    let mut inventory = FeatureInventory::default();
-    inventory.features.push(source);
-    inventory.properties.extend(properties);
-    project(
-        &ctx,
-        &mut ir,
-        &inventory,
-        &[],
-        reads,
-        &std::collections::BTreeMap::new(),
-        &mut losses,
-    )
-    .expect("partial projection");
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == node.id)
-        .expect("part feature");
+    let (feature, losses) = project_one_feature(project, "Loft", source, properties, |_| {
+        std::collections::BTreeMap::new()
+    });
     let FeatureOperation::Loft(loft) = &feature.definition.operation else {
         panic!("typed partial feature")
     };
@@ -682,8 +584,6 @@ fn loft_refuses_changed_section_scalars_and_extra_slots() {
 
 #[test]
 fn partial_projection_emits_guides_spine_and_retained_control_losses() {
-    use crate::feature::node::{Node, NodeKind, Nodes};
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     let (_, mut properties) = loft_fixture();
     properties.push(test_property(
         20,
@@ -713,53 +613,9 @@ fn partial_projection_emits_guides_spine_and_retained_control_losses() {
             (13, 5),
         ],
     );
-    let node = Node {
-        id: crate::feature::history_feature_id(&source.identity).expect("feature id"),
-        record: source.id(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        placed: true,
-        below_end: false,
-        flat_pattern: false,
-        holder: crate::feature::history::WorkGeometryHolder::User,
-        inputs: Vec::new(),
-        shown: None,
-        kind: NodeKind::Feature("Loft".to_owned()),
-    };
-    let nodes = [node.clone()];
-    let reads = crate::design_v11::Reads {
-        nodes: Nodes {
-            nodes: &nodes,
-            operations: &crate::feature::operation::NO_OPERATIONS,
-        },
-        ..crate::design_v11::Reads::EMPTY
-    };
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let mut ir = crate::test_support::root_part_ir();
-    let mut losses = Vec::new();
-    crate::design_v11::project_history(&ctx, &mut ir, reads, false, &mut losses).expect("history");
-    let mut inventory = FeatureInventory::default();
-    inventory.features.push(source);
-    inventory.properties.extend(properties);
-    project(
-        &ctx,
-        &mut ir,
-        &inventory,
-        &[],
-        reads,
-        &std::collections::BTreeMap::new(),
-        &mut losses,
-    )
-    .expect("partial projection");
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == node.id)
-        .expect("part feature");
+    let (feature, losses) = project_one_feature(project, "Loft", source, properties, |_| {
+        std::collections::BTreeMap::new()
+    });
     let FeatureOperation::Loft(loft) = &feature.definition.operation else {
         panic!("typed partial feature")
     };
@@ -791,11 +647,8 @@ fn partial_projection_emits_guides_spine_and_retained_control_losses() {
 #[test]
 fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
     use crate::feature::maps::ProfileRead;
-    use crate::feature::node::{Node, NodeKind, Nodes};
     use crate::feature::operation::PathRead;
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-    use cadmpeg_ir::design::selection::PickTarget;
 
     let (_, mut properties) = loft_fixture();
     // One centre-line entry under construction value 1.
@@ -821,94 +674,43 @@ fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
         14,
         &[(0, 0), (1, 1), (2, 2), (7, 20), (9, 3), (10, 4), (13, 5)],
     );
-    let node = Node {
-        id: crate::feature::history_feature_id(&source.identity).expect("feature id"),
-        record: source.id(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        placed: true,
-        below_end: false,
-        flat_pattern: false,
-        holder: crate::feature::history::WorkGeometryHolder::User,
-        inputs: Vec::new(),
-        shown: None,
-        kind: NodeKind::Feature("Loft".to_owned()),
-    };
-    let nodes = [node.clone()];
-    let reads = crate::design_v11::Reads {
-        nodes: Nodes {
-            nodes: &nodes,
-            operations: &crate::feature::operation::NO_OPERATIONS,
-        },
-        ..crate::design_v11::Reads::EMPTY
-    };
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let mut ir = crate::test_support::root_part_ir();
-    let mut losses = Vec::new();
-    crate::design_v11::project_history(&ctx, &mut ir, reads, false, &mut losses).expect("history");
-    let mut inventory = FeatureInventory::default();
-    inventory.features.push(source);
-    inventory.properties.extend(properties);
-    let sketch = SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
-    let curve = SketchEntityId::mint("inventor:design:sketch-entity#synthetic").expect("curve");
-    let mut resolved = std::collections::BTreeMap::new();
-    for ordinal in [6, 7] {
-        let record = property_at(&inventory.properties, ordinal).expect("section record");
+    let (feature, losses) = project_one_feature(project, "Loft", source, properties, |inventory| {
+        let sketch = SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
+        let curve = SketchEntityId::mint("inventor:design:sketch-entity#synthetic").expect("curve");
+        let mut resolved = std::collections::BTreeMap::new();
+        for ordinal in [6, 7] {
+            let record = property_at(&inventory.properties, ordinal).expect("section record");
+            resolved.insert(
+                record.id(),
+                ResolvedSelection::Profile(ProfileRead::Entities {
+                    sketch: sketch.clone(),
+                    entities: vec![curve.clone()],
+                }),
+            );
+        }
+        let centre = property_at(&inventory.properties, 21).expect("centre-line record");
         resolved.insert(
-            record.id(),
-            ResolvedSelection::Profile(ProfileRead::Entities {
-                sketch: sketch.clone(),
-                entities: vec![curve.clone()],
+            centre.id(),
+            ResolvedSelection::Path(PathRead::Curves {
+                curves: vec![curve.clone()],
             }),
         );
-    }
-    let centre = property_at(&inventory.properties, 21).expect("centre-line record");
-    resolved.insert(
-        centre.id(),
-        ResolvedSelection::Path(PathRead::Curves {
-            curves: vec![curve.clone()],
-        }),
-    );
-    project(
-        &ctx,
-        &mut ir,
-        &inventory,
-        &[],
-        reads,
-        &resolved,
-        &mut losses,
-    )
-    .expect("partial projection");
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == node.id)
-        .expect("part feature");
+        resolved
+    });
     let FeatureOperation::Loft(loft) = &feature.definition.operation else {
         panic!("typed partial feature")
-    };
-    let named_curve = |selection: &OrderedSelection| match &selection.picks {
-        Picks::Named(members) => members
-            .as_slice()
-            .iter()
-            .all(|pick| matches!(&pick.target, PickTarget::SketchEntity(_))),
-        _ => false,
     };
     assert_eq!(loft.sections.len(), 2);
     for section in &loft.sections {
         let SectionForm::Profile(profile) = &section.form else {
             panic!("profile section")
         };
-        assert!(named_curve(profile));
+        assert!(names_sketch_entities(profile));
     }
     let Some(Spine::Centerline { path, .. }) = &loft.spine else {
         panic!("centre-line spine")
     };
-    assert!(named_curve(path));
+    assert!(names_sketch_entities(path));
     let codes = losses
         .iter()
         .map(|note| note.code.local_code())

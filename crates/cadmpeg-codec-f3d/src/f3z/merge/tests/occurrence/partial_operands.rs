@@ -2,6 +2,7 @@ use super::standalone_joint_model;
 use crate::decode::joint_descent::{rebind_joints, JointRebind, JointRows};
 use crate::f3z::merge::OccurrenceScope;
 use crate::records::feature::scope_joint::Operand;
+use crate::tree::operand_keys::KeyedChildren;
 use cadmpeg_ir::schema::rewrite::typed::TextReplacements;
 
 #[test]
@@ -16,7 +17,7 @@ fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
             );
         }
         let decoded = joints.clone();
-        let children = std::collections::BTreeMap::new();
+        let children = KeyedChildren::new();
         let mut losses = Vec::new();
         rebind_joints(
             &mut JointRows {
@@ -26,6 +27,34 @@ fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
             &children,
             &children,
             &std::collections::BTreeSet::new(),
+            mode,
+            &mut losses,
+        );
+        assert_eq!(joints, decoded);
+        assert!(losses.is_empty());
+    }
+}
+
+#[test]
+fn native_connectors_of_a_complete_scope_keep_their_joint() {
+    let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
+    for mode in [JointRebind::CompleteScopes, JointRebind::All] {
+        let (model, mut joints, _) = standalone_joint_model(Vec::new());
+        for (connector, record) in joints[0].connectors.iter_mut().zip([10, 20]) {
+            connector.operand =
+                Operand::native_connector("f3d:scope#standalone".to_owned(), record);
+        }
+        let decoded = joints.clone();
+        let children = KeyedChildren::new();
+        let mut losses = Vec::new();
+        rebind_joints(
+            &mut JointRows {
+                occurrences: &model.occurrences,
+                joints: &mut joints,
+            },
+            &children,
+            &children,
+            &complete,
             mode,
             &mut losses,
         );

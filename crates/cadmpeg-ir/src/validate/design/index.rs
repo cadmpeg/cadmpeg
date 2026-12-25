@@ -5,22 +5,24 @@
 //! in its container chain, and on every feature those depend on through
 //! their definitions' references (D26). A feature's references are the
 //! features its definition, its sketches, and its parameters pick, and the
-//! features the names it picks by mention.
+//! features the names it picks by mention, and the features of a state outside
+//! its own container chain that a selection is pinned to.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::design::container::{Container, Rollback};
+use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::sketch::{Planar, SketchEntity, Spatial};
 use crate::design::refs::{Member, Position};
-use crate::design::selection::{NativeOwner, OccurrencePath, PickTarget, StepRef};
+use crate::design::selection::{Anchor, NativeOwner, OccurrencePath, PickTarget, StepRef};
 use crate::ids::ProductDefinitionId;
+use cadmpeg_core::graph::keyed_cycles;
 
 use super::names::mentioned_features;
-use super::records::{entering_at, members, DesignRecords, MemberKey, PositionKey};
+use super::records::{entering_at, DesignRecords, MemberKey, PositionKey};
 use super::{Held, Holder};
 
 /// A state whose dependencies a rule reads.
@@ -71,7 +73,7 @@ impl<'a> DesignIndex<'a> {
         let design = &records.ir.design;
         let mut places = BTreeMap::new();
         for container in &design.containers {
-            for (index, member) in members(container).into_iter().enumerate() {
+            for (index, member) in container.members().into_iter().enumerate() {
                 places
                     .entry(MemberKey::of(member))
                     .or_insert((container, index));
@@ -129,6 +131,9 @@ impl<'a> DesignIndex<'a> {
             };
             let mut found = BTreeSet::new();
             for selection in &record.selections {
+                if let Anchor::Pinned(position) = selection.at {
+                    found.extend(self.pinned_features(feature, position));
+                }
                 for pick in selection.picks() {
                     if let Some(target) = self.target_feature(&pick.target) {
                         if !self.names_own_sketch(record.holder, &pick.target) {
@@ -150,7 +155,8 @@ impl<'a> DesignIndex<'a> {
 
     /// Each set of features that depend on each other in a cycle.
     pub(super) fn dependency_cycles(&self) -> Vec<Vec<&'a str>> {
-        crate::validate::cycles::cycles(&self.dependencies)
+        let graph = self.dependencies.iter();
+        keyed_cycles(graph.map(|(&feature, needed)| (feature, needed.iter().copied()))).sets
     }
 
     /// The container holding a member and the member's index.
@@ -267,6 +273,33 @@ impl<'a> DesignIndex<'a> {
             })
     }
 
+    /// The features of a state that a selection of `feature` is pinned to,
+    /// where the state's container is none of the containers that hold the
+    /// feature. A state of one of those is in the feature's own order.
+    fn pinned_features(&self, feature: &str, position: &'a Position) -> HashSet<&'a str> {
+        let container = match position {
+            Position::Start(container) | Position::After(Member::Container(container)) => {
+                Some(container.as_str())
+            }
+            Position::After(Member::Feature(member)) => self
+                .place(MemberKey::Feature(member.as_str()))
+                .map(|(container, _)| container.id().as_str()),
+        };
+        let mut holder = self.place(MemberKey::Feature(feature));
+        for _ in 0..=self.records.containers.len() {
+            let Some((held_by, _)) = holder else {
+                break;
+            };
+            let held_by = held_by.id().as_str();
+            if container == Some(held_by) {
+                return HashSet::new();
+            }
+            holder = self.place(MemberKey::Container(held_by));
+        }
+        self.listed_features(StateAt::Position(position))
+            .unwrap_or_default()
+    }
+
     /// The features a state depends on (§5.3), or `None` where a member the
     /// state names is in no container, or a container it depends on states no
     /// order.
@@ -281,6 +314,11 @@ impl<'a> DesignIndex<'a> {
     }
 
     fn compute_state_features(&self, at: StateAt<'a>) -> Option<HashSet<&'a str>> {
+        self.listed_features(at).map(|found| self.closure(found))
+    }
+
+    /// The features at or before a state in its container chain.
+    fn listed_features(&self, at: StateAt<'a>) -> Option<HashSet<&'a str>> {
         let mut found = HashSet::new();
         let (container, upto) = match at {
             StateAt::Entering(feature) => {
@@ -299,7 +337,7 @@ impl<'a> DesignIndex<'a> {
                 }
                 let Some((container, index)) = self.place(key) else {
                     let root = matches!(key, MemberKey::Container(id) if self.records.roots.contains_key(id));
-                    return root.then(|| self.closure(found));
+                    return root.then_some(found);
                 };
                 if let (Container::Unordered { .. }, MemberKey::Feature(feature)) = (container, key)
                 {
@@ -309,7 +347,7 @@ impl<'a> DesignIndex<'a> {
             }
         };
         self.add_chain(container, upto, &mut found)?;
-        Some(self.closure(found))
+        Some(found)
     }
 
     /// The one spelling of the state entering a feature of an ordered
@@ -321,36 +359,6 @@ impl<'a> DesignIndex<'a> {
             return None;
         };
         Some(entering_at(id.as_str(), members.get(..index)?))
-    }
-
-    /// The position whose state a position names (§5.3): for
-    /// `After(Container(c))` of an ordered container `c`, the position at
-    /// `c`'s rollback, which has no state of its own, and the position itself
-    /// where that rollback is unstated; any other position is itself. `None`
-    /// where a rollback names no member of its container.
-    pub(super) fn rollback_position<'p>(
-        &self,
-        mut position: PositionKey<'p>,
-    ) -> Option<PositionKey<'p>>
-    where
-        'a: 'p,
-    {
-        for _ in 0..=self.records.containers.len() {
-            let PositionKey::After(MemberKey::Container(id)) = position else {
-                return Some(position);
-            };
-            let Some(container @ Container::Ordered { .. }) =
-                self.records.containers.get(id).copied()
-            else {
-                return Some(position);
-            };
-            let at = DesignRecords::rollback_position(container)?;
-            if at == position {
-                return Some(at);
-            }
-            position = at;
-        }
-        None
     }
 
     /// The features the current geometry of a scope depends on: the union
@@ -437,17 +445,8 @@ impl<'a> DesignIndex<'a> {
             }
             match container {
                 Container::Unstated { .. } => return None,
-                Container::Ordered {
-                    members, rollback, ..
-                } => {
-                    let end = match rollback {
-                        None | Some(Rollback::End) => members.len(),
-                        Some(Rollback::Before(at)) => members
-                            .iter()
-                            .position(|member| member == at)
-                            .unwrap_or(members.len()),
-                    };
-                    for member in &members[..end] {
+                Container::Ordered { members, .. } => {
+                    for member in container.built().unwrap_or(members) {
                         match member {
                             Member::Feature(feature) => {
                                 found.insert(feature.as_str());

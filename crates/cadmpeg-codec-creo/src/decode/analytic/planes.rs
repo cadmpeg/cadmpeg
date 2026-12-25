@@ -43,62 +43,9 @@ const EPS_FC05_TANGENT_RESIDUAL: f64 = 1.0e-9;
 const EPS_FC05_CAP_AXIS: f64 = 1.0e-9;
 
 pub(in crate::decode) fn point_on_carrier(point: [f64; 3], carrier: CarrierEquation) -> bool {
-    match carrier {
-        CarrierEquation::Plane(plane) => {
-            let residual = dot(plane.normal, point) - dot(plane.normal, plane.origin);
-            residual.abs() <= EPS_ON_CARRIER
-        }
-        CarrierEquation::Cylinder(cylinder) => {
-            let Some(axis) = normalize(cylinder.axis) else {
-                return false;
-            };
-            let relative = std::array::from_fn(|index| point[index] - cylinder.origin[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            (radial[0].hypot(radial[1]).hypot(radial[2]) - cylinder.radius).abs()
-                <= EPS_ON_CARRIER * cylinder.radius
-        }
-        CarrierEquation::Cone(cone) => {
-            let (Some(axis), Some(x_axis)) =
-                (normalize(cone.axis()), normalize(cone.ref_direction()))
-            else {
-                return false;
-            };
-            if dot(axis, x_axis).abs() > EPS_ORTHO {
-                return false;
-            }
-            let y_axis = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(axis)
-                    .cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-            );
-            let relative = std::array::from_fn(|index| point[index] - cone.origin()[index]);
-            let axial = dot(relative, axis);
-            let radius = cone.radius() + axial * cone.half_angle().tan();
-            let radial_x = dot(relative, x_axis);
-            let radial_y = dot(relative, y_axis) / cone.ratio();
-            (radial_x.hypot(radial_y) - radius.abs()).abs() <= EPS_ON_CARRIER * radius.abs()
-        }
-        CarrierEquation::Sphere(sphere) => {
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - sphere.center[index]);
-            (relative[0].hypot(relative[1]).hypot(relative[2]) - sphere.radius).abs()
-                <= EPS_ON_CARRIER * sphere.radius
-        }
-        CarrierEquation::Torus(torus) => {
-            let Some(axis) = normalize(torus.axis) else {
-                return false;
-            };
-            let relative = std::array::from_fn(|index| point[index] - torus.center[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            let tube_distance =
-                (radial[0].hypot(radial[1]).hypot(radial[2]) - torus.major_radius).hypot(axial);
-            (tube_distance - torus.minor_radius).abs()
-                <= EPS_ON_CARRIER * torus.minor_radius.max(torus.major_radius)
-        }
-    }
+    carrier
+        .distance_and_radius(point)
+        .is_some_and(|(distance, radius)| distance.abs() <= EPS_ON_CARRIER * radius.unwrap_or(1.0))
 }
 
 fn tangent_sphere_point(first: SphereEquation, second: SphereEquation) -> Option<[f64; 3]> {
@@ -716,6 +663,49 @@ struct PlaneBranchConstraint {
     endpoint_sets: [[[f64; 2]; 2]; 2],
 }
 
+/// The two-chart pcurve endpoints of every stored binding, canonicalized to
+/// their faces.
+fn canonical_face_pcurve_endpoints<'a>(
+    scan: &'a ContainerScan,
+) -> impl Iterator<Item = ([Option<NonZeroU32>; 2], [[[f64; 2]; 2]; 2])> + 'a {
+    let stored = scan.curves.pcurves.iter().map(|pcurve| {
+        (
+            pcurve.faces,
+            pcurve.face_0_endpoints,
+            pcurve.face_1_endpoints,
+        )
+    });
+    let bound = scan.curves.bound_prototype_pcurves.iter().map(|pcurve| {
+        (
+            pcurve.faces,
+            pcurve.face_0_endpoints,
+            pcurve.face_1_endpoints,
+        )
+    });
+    // A sampled path is already in the charts of the emitted carriers.
+    let sampled = scan.curves.legacy_two_chart_paths().filter_map(|pcurve| {
+        let (first, last) = (pcurve.samples.first()?, pcurve.samples.last()?);
+        Some((
+            pcurve.faces.map(NonZeroU32::new),
+            [[first[0], last[0]], [first[1], last[1]]],
+        ))
+    });
+    stored
+        .chain(bound)
+        .map(|(faces, face_0_endpoints, face_1_endpoints)| {
+            (
+                faces,
+                super::pcurves::canonicalized_pcurve_endpoints(
+                    scan,
+                    faces,
+                    face_0_endpoints,
+                    face_1_endpoints,
+                ),
+            )
+        })
+        .chain(sampled)
+}
+
 fn stored_frame_branch_constraints(
     scan: &ContainerScan,
     domains: &BTreeMap<u32, Vec<PlaneCandidate>>,
@@ -750,42 +740,8 @@ fn stored_frame_branch_constraints(
         }
         Ok(())
     };
-    for pcurve in &scan.curves.pcurves {
-        add(
-            pcurve.faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                pcurve.faces,
-                pcurve.face_0_endpoints,
-                pcurve.face_1_endpoints,
-            ),
-        )?;
-    }
-    for pcurve in &scan.curves.bound_prototype_pcurves {
-        add(
-            pcurve.faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                pcurve.faces,
-                pcurve.face_0_endpoints,
-                pcurve.face_1_endpoints,
-            ),
-        )?;
-    }
-    for pcurve in scan.curves.legacy_two_chart_paths() {
-        let faces = pcurve.faces.map(NonZeroU32::new);
-        let (Some(first), Some(last)) = (pcurve.samples.first(), pcurve.samples.last()) else {
-            continue;
-        };
-        add(
-            faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                faces,
-                [first[0], last[0]],
-                [first[1], last[1]],
-            ),
-        )?;
+    for (faces, endpoint_sets) in canonical_face_pcurve_endpoints(scan) {
+        add(faces, endpoint_sets)?;
     }
     Ok(constraints)
 }
@@ -1204,42 +1160,8 @@ fn select_stored_frame_carrier_pcurve_branches(
         }
         Ok(())
     };
-    for pcurve in &scan.curves.pcurves {
-        apply(
-            pcurve.faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                pcurve.faces,
-                pcurve.face_0_endpoints,
-                pcurve.face_1_endpoints,
-            ),
-        )?;
-    }
-    for pcurve in &scan.curves.bound_prototype_pcurves {
-        apply(
-            pcurve.faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                pcurve.faces,
-                pcurve.face_0_endpoints,
-                pcurve.face_1_endpoints,
-            ),
-        )?;
-    }
-    for pcurve in scan.curves.legacy_two_chart_paths() {
-        let faces = pcurve.faces.map(NonZeroU32::new);
-        let (Some(first), Some(last)) = (pcurve.samples.first(), pcurve.samples.last()) else {
-            continue;
-        };
-        apply(
-            faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                faces,
-                [first[0], last[0]],
-                [first[1], last[1]],
-            ),
-        )?;
+    for (faces, endpoint_sets) in canonical_face_pcurve_endpoints(scan) {
+        apply(faces, endpoint_sets)?;
     }
     Ok(())
 }

@@ -3,6 +3,7 @@ use crate::layout::{
     move_face_typed_marker_one_prologue as typed_one,
     move_face_typed_marker_zero_prologue as typed_zero,
 };
+use crate::test_support::typed_local_reference;
 use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
 use std::io::{Cursor, Write};
 
@@ -77,11 +78,7 @@ impl Default for MoveFaceFixture {
 
 /// A 51-byte inline-typed local reference.
 fn push_typed_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(guid.as_bytes());
-    bytes.extend_from_slice(&[0, 0]);
+    typed_local_reference(bytes, u64::from(target), guid);
 }
 
 impl MoveFaceFixture {
@@ -206,7 +203,7 @@ impl MoveFaceFixture {
             super::push_reference_u64(&mut bytes, 17);
         }
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         super::manifest_fixture::write_synthetic_manifests(&mut zip, options);
         zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", options)
             .unwrap();

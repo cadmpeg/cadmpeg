@@ -1,24 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::indexing_slicing)]
 
+mod recorded_container;
+
 use std::collections::BTreeSet;
 
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::records::xref::{XrefOperationPose, XrefPlacementSource};
+use crate::records::xref::XrefOperationPose;
 use crate::test_support::local_reference;
-use crate::xref_compose::operation_pose::{bind_source_roots, project};
+use crate::xref_compose::operation_pose::{bind, bind_source_roots, project, RootComponent};
 use cadmpeg_ir::products::Occurrence;
 
-fn frame(prefix: usize, explicit: bool) -> Vec<u8> {
+/// An operation table through its placement path, with `prefix` zero bytes
+/// before the path count.
+fn table_head(prefix: usize, path: &[u64]) -> Vec<u8> {
     let mut body = 3_u32.to_le_bytes().to_vec();
     body.extend(b"318");
     body.extend(20_u64.to_le_bytes());
     body.extend(0_u32.to_le_bytes());
     body.extend(std::iter::repeat_n(0, prefix));
     body.extend(0_u32.to_le_bytes());
-    body.extend(1_u32.to_le_bytes());
-    body.extend(local_reference(10));
+    body.extend(u32::try_from(path.len()).unwrap().to_le_bytes());
+    for placement in path {
+        body.extend(local_reference(*placement));
+    }
+    body
+}
+
+fn frame(prefix: usize, explicit: bool) -> Vec<u8> {
+    let mut body = table_head(prefix, &[10]);
     body.extend(local_reference(3));
     body.extend(0_u32.to_le_bytes());
     body.extend(1_u32.to_le_bytes());
@@ -39,16 +50,7 @@ fn frame(prefix: usize, explicit: bool) -> Vec<u8> {
 /// with `ordinals` values after its count, and two entries, the last with an
 /// explicit matrix.
 fn path_ordinal_frame(path: &[u64], count: u32, ordinals: &[u32]) -> Vec<u8> {
-    let mut body = 3_u32.to_le_bytes().to_vec();
-    body.extend(b"318");
-    body.extend(20_u64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend([0; 6]);
-    body.extend(0_u32.to_le_bytes());
-    body.extend(u32::try_from(path.len()).unwrap().to_le_bytes());
-    for placement in path {
-        body.extend(local_reference(*placement));
-    }
+    let mut body = table_head(6, path);
     body.push(2);
     body.extend(count.to_le_bytes());
     for ordinal in ordinals {
@@ -143,6 +145,202 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
         assert!(table.poses.is_empty());
         assert_eq!(table.native, 1);
     }
+}
+
+fn cross_segment_reference() -> Vec<u8> {
+    let mut reference = vec![1];
+    reference.extend(8_u64.to_le_bytes());
+    reference.extend([0, 1]);
+    reference.extend(1_u32.to_le_bytes());
+    reference
+}
+
+#[test]
+fn version_4_table_can_store_a_cross_segment_reference_after_its_ordinals() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let plain = path_ordinal_frame(&[12, 10], 2, &[1, 2]);
+    let component_at = 15 + 4 + 6 + 4 + 4 + 2 * local_reference(10).len() + 5 + 8;
+    let component = local_reference(3);
+    assert_eq!(
+        plain[component_at..component_at + component.len()],
+        component
+    );
+    let crossing = cross_segment_reference();
+    let mut body = plain.clone();
+    body.splice(component_at..component_at, crossing.iter().copied());
+    let mut read = parse(&body).unwrap();
+    assert!(read.crosses_segment);
+    read.crosses_segment = false;
+    assert_eq!(Some(read), parse(&plain));
+    let mut table = OperationTables::default();
+    register(&ctx, &mut table, "Design/BulkStream.dat", &body, Some(4)).unwrap();
+    assert_eq!((table.native, table.poses.len()), (0, 1));
+    for end in 0..body.len() {
+        assert!(parse(&body[..end]).is_none(), "truncated at {end}");
+    }
+    // The component reference stays local, and one such reference is read.
+    let mut without = body.clone();
+    without.drain(component_at + crossing.len()..component_at + crossing.len() + component.len());
+    assert!(parse(&without).is_none());
+    let mut twice = body;
+    twice.splice(component_at..component_at, crossing.iter().copied());
+    assert!(parse(&twice).is_none());
+    // A table without the path-ordinal field stores no such reference.
+    let mut unmarked = frame(6, true);
+    let component_at = 15 + 4 + 6 + 4 + 4 + local_reference(10).len();
+    unmarked.splice(component_at..component_at, crossing);
+    assert!(parse(&unmarked).is_none());
+}
+
+/// The table of the root instance: an empty path and no entries, with the
+/// path-ordinal field and a cross-segment reference in version 4.
+fn empty_frame(version: u32) -> Vec<u8> {
+    let mut body = 3_u32.to_le_bytes().to_vec();
+    body.extend(b"318");
+    body.extend(20_u64.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    body.extend(std::iter::repeat_n(0, if version == 0 { 2 } else { 6 }));
+    body.extend(0_u32.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    if version == 4 {
+        body.push(2);
+        body.extend(0_u32.to_le_bytes());
+        body.push(1);
+        body.extend(8_u64.to_le_bytes());
+        body.extend([0, 1]);
+        body.extend(1_u32.to_le_bytes());
+    }
+    body.extend(local_reference(3));
+    body.extend(u32::MAX.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    body
+}
+
+#[test]
+fn a_table_without_entries_states_no_pose_and_no_loss() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    for version in 0..=4 {
+        let body = empty_frame(version);
+        let mut table = OperationTables::default();
+        register(
+            &ctx,
+            &mut table,
+            "Design/BulkStream.dat",
+            &body,
+            Some(version),
+        )
+        .unwrap();
+        assert!(table.poses.is_empty());
+        assert_eq!(table.native, 0, "version {version}");
+        assert!(parse(&body).is_none());
+        // A cursor that names an entry of an empty run stays native.
+        let mut named = body.clone();
+        let cursor_at = named.len() - 8;
+        named[cursor_at..cursor_at + 4].copy_from_slice(&0_u32.to_le_bytes());
+        register(
+            &ctx,
+            &mut table,
+            "Design/BulkStream.dat",
+            &named,
+            Some(version),
+        )
+        .unwrap();
+        assert_eq!(table.native, 1, "version {version}");
+    }
+}
+
+#[test]
+fn a_table_that_names_an_occurrence_and_has_no_entries_stays_native() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let entryless = |body: Vec<u8>, component_at: usize| {
+        let mut body = body;
+        body.truncate(component_at + local_reference(3).len());
+        body.extend(u32::MAX.to_le_bytes());
+        body.extend(0_u32.to_le_bytes());
+        body
+    };
+    let one = local_reference(10).len();
+    for (version, body, component_at) in [
+        (0, frame(2, true), 15 + 4 + 2 + 4 + 4 + one),
+        (1, frame(6, true), 15 + 4 + 6 + 4 + 4 + one),
+        (4, frame(6, true), 15 + 4 + 6 + 4 + 4 + one),
+        (
+            4,
+            path_ordinal_frame(&[12, 10], 2, &[1, 2]),
+            15 + 4 + 6 + 4 + 4 + 2 * one + 5 + 8,
+        ),
+    ] {
+        let read = |body: &[u8]| {
+            let mut table = OperationTables::default();
+            register(
+                &ctx,
+                &mut table,
+                "Design/BulkStream.dat",
+                body,
+                Some(version),
+            )
+            .unwrap();
+            (table.poses.len(), table.native)
+        };
+        assert_eq!(read(&body), (1, 0), "version {version}");
+        assert_eq!(
+            read(&entryless(body, component_at)),
+            (0, 1),
+            "version {version}"
+        );
+    }
+}
+
+#[test]
+fn a_version_4_table_that_fits_neither_layout_stays_native() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let native = |body: &[u8]| {
+        let mut table = OperationTables::default();
+        register(&ctx, &mut table, "Design/BulkStream.dat", body, Some(4)).unwrap();
+        let untargeted = direct_table_targets([(4, body)]).is_empty();
+        (table.poses.len(), table.native, untargeted) == (0, 1, true)
+    };
+    for body in [
+        frame(6, true),
+        path_ordinal_frame(&[10], 1, &[1]),
+        path_ordinal_frame(&[12, 10], 2, &[1, 2]),
+    ] {
+        assert!(!native(&body));
+        for length in 15..body.len() {
+            assert!(native(&body[..length]), "cut at {length}");
+        }
+        for extra in 1..=16 {
+            let mut longer = body.clone();
+            longer.resize(body.len() + extra, 0);
+            assert!(native(&longer), "{extra} bytes too long");
+        }
+    }
+    // Bytes between the path and the component reference that are not the
+    // path-ordinal field.
+    let component_at = 15 + 4 + 6 + 4 + 4 + local_reference(10).len();
+    for inserted in [
+        &[0][..],
+        &[2],
+        &[2, 1, 0, 0, 0],
+        &[3, 1, 0, 0, 0, 1, 0, 0, 0],
+    ] {
+        let mut body = frame(6, true);
+        body.splice(component_at..component_at, inserted.iter().copied());
+        assert!(native(&body), "{inserted:?}");
+    }
+}
+
+#[test]
+fn version_4_table_can_omit_the_path_ordinal_field() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let body = frame(6, true);
+    let mut table = OperationTables::default();
+    register(&ctx, &mut table, "Design/BulkStream.dat", &body, Some(4)).unwrap();
+    assert_eq!(table.native, 0);
+    let pose = table.poses.into_values().next().unwrap().unwrap();
+    assert_eq!(pose.path_ordinal, None);
+    assert_eq!(pose.matrix[0][3], 1.0);
+    assert_eq!(direct_table_targets([(4, body.as_slice())]), [10].into());
 }
 
 #[test]
@@ -276,28 +474,7 @@ fn version_4_partial_outer_binding_keeps_every_instance_on_its_stored_pose() {
 }
 
 fn reference() -> XrefReference {
-    XrefReference {
-        id: "f3d:xref:reference#0-occurrence-0".into(),
-        ordinal: 0,
-        occurrence_ordinal: 0,
-        placement_source: Some(XrefPlacementSource {
-            frame_bytes: Vec::new().into(),
-            occurrence_guid: None,
-            stream: "f3d:Design/BulkStream.dat".into(),
-            carrier_record_index: 10,
-            owner: None,
-        }),
-        from: "root.f3d".to_owned().try_into().unwrap(),
-        relative_path: "part.f3d".to_owned().try_into().unwrap(),
-        neutron_role: "role".to_owned().try_into().unwrap(),
-        neutron_data: String::new(),
-        transform: None,
-        current_pose: None,
-        operation_pose: None,
-        contained_poses: Vec::new(),
-        owned_poses: Vec::new(),
-        hidden_contained: Vec::new(),
-    }
+    crate::test_support::placed_xref_reference(0, "f3d:Design/BulkStream.dat", 10)
 }
 
 #[test]
@@ -402,6 +579,9 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
                 path_record_indices: vec![10],
                 path_ordinal: None,
                 table_version: Some(1),
+                record: None,
+                overruled: false,
+                container_unconfirmed: false,
             },
         )]),
     )
@@ -557,7 +737,7 @@ fn operation_pose_cannot_move_a_carrier_selected_descendant() {
 fn operation_pose_registration_refuses_other_versions_and_duplicate_targets() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stream = "Design/BulkStream.dat";
-    for version in [None, Some(4), Some(5)] {
+    for version in [None, Some(0), Some(5)] {
         let mut table = OperationTables::default();
         register(&ctx, &mut table, stream, &frame(6, true), version).unwrap();
         assert!(table.poses.is_empty());
@@ -631,7 +811,7 @@ fn operation_pose_reads_typed_local_tables_without_a_redirections_entry() {
     use std::io::{Cursor, Write};
     for version in [0, 3, 4] {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, options);
         let mut body = frame(2, true);
         body[4..7].copy_from_slice(if version == 0 { b"256" } else { b"bad" });
@@ -690,6 +870,129 @@ fn operation_pose_requires_the_selected_source_root_frame() {
 }
 
 #[test]
+fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+    let stream = "Design/BulkStream.dat";
+    let mut own_rows = IDENTITY_ROWS;
+    own_rows[0][3] = 6.0;
+    let below = Some(12);
+    // The owner chains of own paths, whether an own path names the placement
+    // alone, the owner that holds occurrence 10, the entity that its placement
+    // states, whether it stands at the pose of its own path, the path of the
+    // one table, and whether the table poses it.
+    for (chains, alone, holder, stated, posed, path, applies) in [
+        (&[][..], false, below, None, false, &[10][..], false),
+        (&[13], false, below, None, false, &[10], false),
+        (&[13], false, below, None, false, &[12, 10], true),
+        (&[12], false, below, None, false, &[12, 10], false),
+        (&[12], false, below, None, false, &[10], false),
+        (&[], true, below, None, false, &[10], false),
+        (&[], true, below, None, false, &[12, 10], true),
+        // At the document root. Entity 50 is the root component.
+        (&[], true, None, Some(50), false, &[10], false),
+        (&[12], false, None, Some(50), true, &[10], true),
+        (&[12], false, None, Some(51), true, &[10], false),
+        (&[12], false, None, None, true, &[10], false),
+        // No path is selected among these, and the placement matrix stays.
+        (&[12], true, None, None, false, &[10], true),
+        (&[12], true, None, None, true, &[10], true),
+        (&[12, 13], false, None, Some(51), false, &[10], true),
+    ] {
+        let case = format!("{chains:?} {alone} {holder:?} {stated:?} {posed} {path:?}");
+        let (mut ir, _) = model();
+        ir.model.occurrences.truncate(1);
+        let mut inner = reference();
+        inner.placement_source.as_mut().unwrap().owner =
+            stated.map(|target| crate::records::xref::XrefLocalOwner {
+                target,
+                type_guid: None,
+            });
+        inner.owned_poses = chains
+            .iter()
+            .map(|&owner| {
+                crate::test_support::own_path_fixture::own_pose(
+                    40,
+                    "role",
+                    10,
+                    &[owner, 10],
+                    own_rows,
+                )
+            })
+            .collect();
+        inner.current_pose = alone.then(|| crate::records::xref::XrefCurrentPose {
+            carrier_record_index: 41,
+            frame_bytes: Vec::new().into(),
+            transform: None,
+            superseded: false,
+        });
+        let mut records = vec![inner];
+        if let Some(record) = holder {
+            let mut outer = reference();
+            outer.id = "f3d:xref:reference#1-occurrence-0".into();
+            outer
+                .placement_source
+                .as_mut()
+                .unwrap()
+                .carrier_record_index = record;
+            let mut occurrence = ir.model.occurrences[0].clone();
+            occurrence.id = "f3d:model:occurrence#outer".try_into().unwrap();
+            occurrence.native_ref = cadmpeg_ir::native::native_record_id(&outer.id);
+            ir.model.occurrences.push(occurrence);
+            records.push(outer);
+        }
+        let parents = [holder.map(|_| 1), None];
+        ir.model.product_definitions =
+            crate::tree::owned_by(&mut ir.model.occurrences, &parents[..records.len()]);
+        if posed {
+            ir.model.occurrences[0].transform =
+                Some(crate::design::components::neutral_transform(own_rows).unwrap());
+        }
+        ir.native
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(&ctx, "xref_references", &records)
+            .unwrap();
+        let ordinals = (1..).take(path.len()).collect::<Vec<u32>>();
+        let body = path_ordinal_frame(path, u32::try_from(path.len()).unwrap(), &ordinals);
+        let mut table = OperationTables::default();
+        register(&ctx, &mut table, stream, &body, Some(4)).unwrap();
+        assert_eq!(table.native, 0, "{case}");
+        let roots = BTreeMap::from([(
+            crate::ids::native_scope(stream),
+            RootComponent {
+                record: 3,
+                entity: 50,
+            },
+        )]);
+        let mut losses = Vec::new();
+        let namespace = ir.native.own(token).unwrap();
+        let bound = bind(
+            &ctx,
+            namespace,
+            &ir.model,
+            table,
+            &roots,
+            (&[], &BTreeMap::new()),
+            &mut losses,
+        )
+        .unwrap();
+        assert_eq!(bound.contains_key(&records[0].id), applies, "{case}");
+        let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+        // The path of the table omits the containing occurrence.
+        let refused = if holder.is_some() && path == [10] {
+            F3dLossCode::OperationPoseSuperseded.kind()
+        } else {
+            F3dLossCode::OperationPoseNative.kind()
+        };
+        assert_eq!(
+            codes,
+            if applies { Vec::new() } else { vec![&refused] },
+            "{case}"
+        );
+    }
+}
+
+#[test]
 fn operation_pose_does_not_claim_a_solved_world_pose() {
     let (mut ir, poses) = model();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -707,6 +1010,7 @@ fn operation_pose_does_not_claim_a_solved_world_pose() {
         carrier_record_index: definition.carrier_record_index,
         frame_bytes: definition.frame_bytes,
         transform: definition.transform,
+        superseded: false,
     });
     assert!(!crate::xref::current_pose_matches(&refs[0]));
 }
@@ -828,21 +1132,17 @@ fn direct_table_targets_follow_the_zero_run_of_each_version() {
         direct_table_targets([(4, four.as_slice())]),
         std::collections::HashSet::from([10])
     );
-    assert!(direct_table_targets([(4, six.as_slice()), (3, four.as_slice())]).is_empty());
+    // Version 4 can omit the path-ordinal field, which no earlier version stores.
+    assert_eq!(
+        direct_table_targets([(4, six.as_slice())]),
+        std::collections::HashSet::from([10])
+    );
+    assert!(direct_table_targets([(3, four.as_slice())]).is_empty());
     assert!(direct_table_targets([(0, six.as_slice()), (5, six.as_slice())]).is_empty());
 }
 
 fn multi_path_frame(prefix: usize, path: &[u64], x_cm: f64, removed_tail: bool) -> Vec<u8> {
-    let mut body = 3_u32.to_le_bytes().to_vec();
-    body.extend(b"318");
-    body.extend(20_u64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend(std::iter::repeat_n(0, prefix));
-    body.extend(0_u32.to_le_bytes());
-    body.extend(u32::try_from(path.len()).unwrap().to_le_bytes());
-    for placement in path {
-        body.extend(local_reference(*placement));
-    }
+    let mut body = table_head(prefix, path);
     body.extend(local_reference(3));
     body.extend(0_u32.to_le_bytes());
     body.extend(1_u32.to_le_bytes());
@@ -969,23 +1269,15 @@ fn entry_frame(
     final_flags: [u8; 2],
     world: [[f64; 4]; 4],
 ) -> Vec<u8> {
-    let mut body = 3_u32.to_le_bytes().to_vec();
-    body.extend(b"318");
-    body.extend(20_u64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend(std::iter::repeat_n(0, if version == 0 { 2 } else { 6 }));
-    body.extend(0_u32.to_le_bytes());
+    let mut body = table_head(if version == 0 { 2 } else { 6 }, path);
     let count = u32::try_from(path.len()).unwrap();
-    body.extend(count.to_le_bytes());
-    for placement in path {
-        body.extend(local_reference(*placement));
-    }
     if version == 4 {
         body.push(2);
         body.extend(count.to_le_bytes());
         for ordinal in 1..=count {
             body.extend(ordinal.to_le_bytes());
         }
+        body.extend(cross_segment_reference());
     }
     body.extend(local_reference(3));
     body.extend((entries - 1).to_le_bytes());
@@ -1155,7 +1447,7 @@ fn a_nested_pose_that_the_stored_placement_does_not_confirm_charges_an_unsettled
     ];
     let mut stored = IDENTITY_ROWS;
     stored[1][3] = 3.0;
-    for (version, charged) in [(0, 1), (1, 0), (2, 0), (3, 1), (4, 1)] {
+    for (version, charged) in [(0, 1), (1, 0), (2, 0), (3, 1), (4, 0)] {
         let (placed, losses) = project_chain(&moved, version, TURNED_30);
         assert_rows(placed[1], shifted(0.0, 30.0, 0.0));
         assert_eq!(frame_assumed(&losses), charged, "version {version}");
@@ -1193,7 +1485,12 @@ fn an_unsettled_table_form_keeps_its_losses() {
         (2, 2, 1, [1, 0], true, true),
         (2, 2, 2, [0, 0], true, true),
         (3, 2, 2, [1, 0], true, true),
-        (4, 2, 2, [1, 0], false, true),
+        (4, 2, 2, [1, 0], false, false),
+        (4, 2, 1, [1, 0], false, false),
+        (4, 3, 1, [1, 0], false, false),
+        (4, 3, 2, [1, 0], false, true),
+        (4, 4, 1, [1, 0], false, true),
+        (4, 2, 2, [0, 0], false, true),
     ] {
         // The stored placement (0, 5, 0) of the last occurrence differs from the one
         // that the pose gives.
@@ -1219,6 +1516,24 @@ fn an_unsettled_table_form_keeps_its_losses() {
             "{form:?}"
         );
     }
+}
+
+#[test]
+fn a_version_4_table_without_a_cross_segment_reference_has_no_settled_form() {
+    let path = [12, 10];
+    let mut pose = model().1.into_values().next().unwrap();
+    pose.table_version = Some(4);
+    pose.frame = entry_frame(4, &path, 2, [1, 0], TURNED_30);
+    assert!(pose.has_settled_form());
+    let reference = cross_segment_reference();
+    let at = pose
+        .frame
+        .windows(reference.len())
+        .position(|bytes| bytes == reference)
+        .unwrap();
+    pose.frame.drain(at..at + reference.len());
+    assert!(parse(&pose.frame).is_some());
+    assert!(!pose.has_settled_form());
 }
 
 #[test]

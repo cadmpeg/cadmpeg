@@ -10,6 +10,7 @@ use super::{
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::curves::GeometryError;
 use crate::settings::MillimeterScale;
+use crate::test_support::test_dump::anonymous_chunk;
 use crate::test_support::test_dump::{crc_chunk, long_chunk, push_f64, push_i32};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -78,17 +79,15 @@ fn revolution_nurbs(
     transposed: bool,
     offset: usize,
 ) -> Result<cadmpeg_ir::geometry::nurbs::NurbsSurface, GeometryError> {
-    with_test_context(|ctx| {
-        super::revolution_nurbs(
-            ctx,
-            profile,
-            origin,
-            axis,
-            super::RevolutionIntervals { angle, parameter },
-            transposed,
-            offset,
-        )
-    })
+    super::revolution_nurbs(
+        profile,
+        origin,
+        cadmpeg_ir::units::UnitVector3::new(axis).expect("unit axis"),
+        cadmpeg_ir::geometry::nurbs::arc::RationalArc::circular(angle, parameter)
+            .expect("increasing intervals"),
+        transposed,
+        offset,
+    )
 }
 
 fn read_revolution(
@@ -111,6 +110,14 @@ fn read_sum(
     with_test_context(|ctx| super::read_sum(ctx, data, reader, scale, archive, depth))
 }
 
+/// Appends the knot count and each knot.
+fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
+    push_i32(bytes, i32::try_from(knots.len()).expect("test count"));
+    for knot in knots {
+        push_f64(bytes, *knot);
+    }
+}
+
 fn curve_payload(version: u8, rational: bool, knots: &[f64]) -> Vec<u8> {
     let mut bytes = vec![version];
     push_i32(&mut bytes, 3);
@@ -120,10 +127,7 @@ fn curve_payload(version: u8, rational: bool, knots: &[f64]) -> Vec<u8> {
     push_i32(&mut bytes, 0);
     push_i32(&mut bytes, 0);
     bytes.extend([0; 48]);
-    push_i32(&mut bytes, i32::try_from(knots.len()).expect("test count"));
-    for knot in knots {
-        push_f64(&mut bytes, *knot);
-    }
+    push_knots(&mut bytes, knots);
     push_i32(&mut bytes, 6);
     for index in 0..6 {
         push_f64(&mut bytes, f64::from(index));
@@ -149,13 +153,7 @@ fn curve_2d_payload(rational: bool) -> Vec<u8> {
     push_i32(&mut bytes, 0);
     bytes.extend([0; 48]);
     let knots = [0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0];
-    push_i32(
-        &mut bytes,
-        i32::try_from(knots.len()).expect("fixture value fits i32"),
-    );
-    for knot in knots {
-        push_f64(&mut bytes, knot);
-    }
+    push_knots(&mut bytes, &knots);
     push_i32(&mut bytes, 6);
     for index in 0..6 {
         push_f64(&mut bytes, f64::from(index));
@@ -186,20 +184,8 @@ pub(crate) fn surface_payload(
     push_i32(&mut bytes, 0);
     push_i32(&mut bytes, 0);
     bytes.extend([0; 48]);
-    push_i32(
-        &mut bytes,
-        i32::try_from(u_knots.len()).expect("test count"),
-    );
-    for knot in u_knots {
-        push_f64(&mut bytes, *knot);
-    }
-    push_i32(
-        &mut bytes,
-        i32::try_from(v_knots.len()).expect("test count"),
-    );
-    for knot in v_knots {
-        push_f64(&mut bytes, *knot);
-    }
+    push_knots(&mut bytes, u_knots);
+    push_knots(&mut bytes, v_knots);
     push_i32(&mut bytes, u_count * v_count);
     for i in 0..u_count {
         for j in 0..v_count {
@@ -226,21 +212,9 @@ fn surface_2d_payload(rational: bool) -> Vec<u8> {
     push_i32(&mut bytes, 0);
     bytes.extend([0; 48]);
     let u_knots = [10.0, 11.0, 12.0];
-    push_i32(
-        &mut bytes,
-        i32::try_from(u_knots.len()).expect("fixture value fits i32"),
-    );
-    for knot in u_knots {
-        push_f64(&mut bytes, knot);
-    }
+    push_knots(&mut bytes, &u_knots);
     let v_knots = [20.0, 21.0];
-    push_i32(
-        &mut bytes,
-        i32::try_from(v_knots.len()).expect("fixture value fits i32"),
-    );
-    for knot in v_knots {
-        push_f64(&mut bytes, knot);
-    }
+    push_knots(&mut bytes, &v_knots);
     push_i32(&mut bytes, 6);
     for i in 0..3 {
         for j in 0..2 {
@@ -317,13 +291,6 @@ fn revolution_prefix(version: u8) -> Vec<u8> {
     bytes
 }
 
-fn anonymous(minor: i32, body: &[u8]) -> Vec<u8> {
-    let mut payload = 1_i32.to_le_bytes().to_vec();
-    payload.extend(minor.to_le_bytes());
-    payload.extend(body);
-    crc_chunk(ArchiveVersion::V5, 0x4000_8000, &payload)
-}
-
 pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     let carrier = crc_chunk(
         ArchiveVersion::V5,
@@ -336,7 +303,7 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     clipping.push(1);
     let mut viewports = 1_i32.to_le_bytes().to_vec();
     viewports.extend([0x33; 16]);
-    clipping.extend(anonymous(0, &viewports));
+    clipping.extend(anonymous_chunk(ArchiveVersion::V5, 0, &viewports));
     clipping.extend(2.5_f64.to_le_bytes());
     clipping.push(1);
     clipping.push(if item_order_valid { 10 } else { 13 });
@@ -357,7 +324,7 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     }
     clipping.push(0);
     clipping.extend([0xaa, 0xbb]);
-    let clipping = anonymous(5, &clipping);
+    let clipping = anonymous_chunk(ArchiveVersion::V5, 5, &clipping);
     let mut outer = 1_i32.to_le_bytes().to_vec();
     outer.extend(2_i32.to_le_bytes());
     outer.extend(carrier);
@@ -1170,8 +1137,7 @@ fn revolution_major_versions_decode_child_and_scale_coordinates_once() {
             children,
             axis_origin,
             axis_direction,
-            angular_interval,
-            parameter_interval,
+            turn,
             transposed,
         } = definition
         else {
@@ -1181,14 +1147,11 @@ fn revolution_major_versions_decode_child_and_scale_coordinates_once() {
         assert!((axis_origin.get().x - 25.4).abs() < 1.0e-12);
         assert!((axis_origin.get().y - 50.8).abs() < 1.0e-12);
         assert!((axis_origin.get().z - 76.2).abs() < 1.0e-12);
-        assert_eq!(
-            axis_direction.map(|direction| *direction.as_raw()),
-            Some(Vector3::new(0.0, 0.0, 1.0))
-        );
-        assert_eq!(angular_interval, [0.25, 1.25]);
+        assert_eq!(*axis_direction.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(turn.range(), [0.25, 1.25]);
         assert!(!transposed);
         assert_eq!(
-            parameter_interval,
+            turn.domain(),
             if version == 0x10 {
                 [0.25, 1.25]
             } else {
@@ -1201,12 +1164,12 @@ fn revolution_major_versions_decode_child_and_scale_coordinates_once() {
             panic!("expected NURBS child");
         };
         assert_eq!(child.control_points()[0].x, 2.0 * 25.4);
-        assert_eq!(geometry.u_knots()[2], parameter_interval[0]);
+        assert_eq!(geometry.u_knots()[2], turn.domain()[0]);
     }
 }
 
 #[test]
-fn revolution_subnormal_axis_defers_unit_refusal_to_payload_admission() {
+fn revolution_refuses_an_axis_without_a_unit_direction() {
     let mut bytes = valid_revolution_payload(0x20);
     let smallest = f64::from_bits(1);
     for (index, value) in [0.0, 0.0, 0.0, 2.0 * smallest, smallest, 0.0]
@@ -1217,32 +1180,15 @@ fn revolution_subnormal_axis_defers_unit_refusal_to_payload_admission() {
         bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
     let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("revolution frame");
-    let decoded = read_revolution(
+    let error = read_revolution(
         &bytes,
         &mut reader,
         MillimeterScale::IDENTITY,
         ArchiveVersion::V5,
         0,
     )
-    .expect("finite nonzero source axis");
-    let DecodedSurface::Procedural { definition, .. } = decoded else {
-        panic!("expected procedural revolution");
-    };
-    let super::DecodedProceduralSurface::Revolution { axis_direction, .. } = &definition else {
-        panic!("expected revolution fields");
-    };
-    assert!(axis_direction.is_none());
-    let error = definition
-        .into_definition(
-            |_, _, _| {
-                Ok::<_, String>(
-                    cadmpeg_ir::ids::CurveId::mint("rhino:test:curve#subnormal-axis")
-                        .expect("identity grammar"),
-                )
-            },
-            |error| error.to_string(),
-        )
-        .expect_err("unit axis required by procedural payload");
+    .expect_err("the direction of a subnormal axis has no unit form")
+    .to_string();
     assert!(error.contains(
         "revolution axis_origin and axis_direction must be finite, with unit axis_direction"
     ));

@@ -9,8 +9,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::{body as body_ops, dressup as new};
-use cadmpeg_ir::design::options::{Boolean, SheetOutput, Solidify, Thickness};
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::design::options::{Boolean, NativeOption, SheetOutput, Solidify, Thickness};
+use cadmpeg_ir::scalar::{Length, PositiveLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
@@ -18,20 +18,9 @@ use crate::feature::operation::operands::{
     ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleEnd, HoleHead, UnreadChamfer,
 };
 
-use super::super::{selections, swept, Projected};
+use crate::feature::operation::DraftHold;
 
-fn controls() -> new::BlendControls {
-    new::BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
-}
+use super::super::{selections, swept, Projected};
 
 /// A wall whose side the record does not state.
 fn wall(thickness: PositiveLength) -> Thickness {
@@ -49,7 +38,29 @@ pub(super) fn fillet(sets: &[FilletSet]) -> Projected<FeatureOperation> {
                 Ok(new::FilletSet::Edges {
                     edges: selections::edges(&set.edges)?,
                     section: new::FilletSection {
-                        size: Some(new::FilletSize::Radius(Dimension::Literal(set.radius))),
+                        size: Some(if set.stations.is_empty() {
+                            new::FilletSize::Radius(Dimension::Literal(set.radius))
+                        } else {
+                            let mut points = Vec::new();
+                            for (point, radius, _) in &set.stations {
+                                points.push(new::ValueStation {
+                                    at: new::StationAt::Point(Construction::<kinds::Point> {
+                                        resolved: Some(*point),
+                                        inputs: Vec::new(),
+                                        after: Vec::new(),
+                                        solution: None,
+                                        mode: None,
+                                        resolved_in: BTreeMap::default(),
+                                    }),
+                                    value: Some(Dimension::Literal(*radius)),
+                                });
+                            }
+                            new::FilletSize::Variable(new::Stations {
+                                points,
+                                law: None,
+                                chain_start: None,
+                            })
+                        }),
                         profile: None,
                         weight: None,
                     },
@@ -58,7 +69,7 @@ pub(super) fn fillet(sets: &[FilletSet]) -> Projected<FeatureOperation> {
                 })
             })
             .collect::<Projected<_>>()?,
-        controls: controls(),
+        controls: new::BlendControls::default(),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })))
@@ -127,8 +138,55 @@ pub(super) fn chamfer(
             flip,
             measure: None,
         }],
-        controls: controls(),
+        controls: new::BlendControls::default(),
         native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+    })))
+}
+
+pub(super) fn draft(
+    faces: &FaceRead,
+    hold: &DraftHold,
+    pull: UnitVector3,
+    angle: SlopeAngle,
+) -> Projected<FeatureOperation> {
+    let (mut fixed, mut neutral, mut native_options) = (None, None, BTreeMap::default());
+    match hold {
+        DraftHold::Edges(edges) => {
+            fixed = Some(selections::set(selections::edges(edges)?)?);
+        }
+        DraftHold::Plane(target) => {
+            neutral = Some(swept::plane(
+                target.plane,
+                target.native.as_str(),
+                Some(target.source),
+            )?);
+        }
+        DraftHold::Face { native } => {
+            let native = NonBlankString::new(native).ok_or("a native selection is blank")?;
+            native_options.insert(
+                cadmpeg_ir::codec_name!("inventor:held_face"),
+                NativeOption::Text(Dimension::Literal(native)),
+            );
+            native_options.insert(
+                cadmpeg_ir::codec_name!("inventor:draft_mode"),
+                NativeOption::Integer(Dimension::Literal(i64::from(
+                    crate::feature::face_draft::MODEL_FACE_MODE,
+                ))),
+            );
+        }
+    }
+    Ok(FeatureOperation::Draft(Box::new(new::Draft {
+        sets: vec![new::DraftSet {
+            faces: Some(selections::faces(faces)?),
+            fixed,
+            angle: Some(new::DraftAngle::One(Dimension::Literal(angle))),
+        }],
+        pull: Some(swept::direction(NonzeroVector3::from(pull))?),
+        neutral,
+        parting: None,
+        steps: None,
+        native_options,
         source_settings: BTreeMap::default(),
     })))
 }
@@ -194,6 +252,7 @@ pub(super) fn thicken(
             },
             None => wall(thickness),
         }),
+        join: None,
         boolean: Some(if controls.is_some_and(|c| c.1 == 1) {
             cadmpeg_ir::design::options::Boolean::NewBody
         } else {

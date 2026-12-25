@@ -8,7 +8,7 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::decode::{DecodeContext, View};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
@@ -22,7 +22,6 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use crate::analytic::signed_reference_frame;
 use crate::layout::a9_03_frame as a9_03;
 use crate::layout::zero_entity_edge_stride_5e1a as edge_5e1a;
 use crate::layout::zero_entity_pcurve_2171 as pcurve_2171;
@@ -393,7 +392,7 @@ pub(crate) struct ZeroEntityRecordIdentity {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct ZeroEntityRecord {
+pub(crate) struct ZeroEntityRecord {
     pos: usize,
     end: usize,
     tag: [u8; 2],
@@ -482,16 +481,23 @@ fn zero_entity_face_roster_logical_end(data: &[u8], record: usize) -> Option<usi
         .then_some(end)
 }
 
-fn zero_entity_records_in_range(data: &[u8], range: Range<usize>) -> Vec<ZeroEntityRecord> {
+/// Frame every complete record whose extent stays inside `range`.
+pub(crate) fn zero_entity_records_in_range(
+    data: &[u8],
+    range: Range<usize>,
+) -> Vec<ZeroEntityRecord> {
     if data.get(range.clone()).is_none() {
         return Vec::new();
     }
     let mut records = Vec::new();
     let mut position = range.start;
-    while position + a9_03::LEN <= range.end {
-        if data[position + a9_03::FAMILY..position + a9_03::TAG_HI] != [0xa9, 0x03] {
-            position += 1;
-            continue;
+    while let Some(skipped) = data
+        .get(position + a9_03::FAMILY..range.end)
+        .and_then(|rest| memchr::memmem::find(rest, &[0xa9, 0x03]))
+    {
+        position += skipped;
+        if position + a9_03::LEN > range.end {
+            break;
         }
         let tag = [
             data[position + a9_03::TAG_HI],
@@ -662,18 +668,16 @@ fn zero_entity_nurbs_knot_lane(
 
 /// Inventory every complete framed record in the one-based global namespace.
 pub(crate) fn zero_entity_record_inventory(data: &[u8]) -> Vec<ZeroEntityRecordIdentity> {
-    zero_entity_record_inventory_in_range(data, 0..data.len())
+    zero_entity_record_inventory_from_records(&zero_entity_records_in_range(data, 0..data.len()))
 }
 
-/// Inventory complete framed records whose extents stay inside `range`.
-pub(crate) fn zero_entity_record_inventory_in_range(
-    data: &[u8],
-    range: Range<usize>,
+/// Identify each framed record in `records`.
+pub(crate) fn zero_entity_record_inventory_from_records(
+    records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityRecordIdentity> {
-    let records = zero_entity_records_in_range(data, range);
     let mut output = Vec::new();
 
-    for record in records {
+    for &record in records {
         output.push(ZeroEntityRecordIdentity {
             pos: record.pos,
             end: record.end,
@@ -688,33 +692,32 @@ pub(crate) fn zero_entity_record_inventory_in_range(
 #[cfg(test)]
 #[must_use]
 fn zero_entity_ownership_root(data: &[u8]) -> Option<ZeroEntityOwnershipRoot> {
-    zero_entity_ownership_root_in_range(data, 0..data.len())
+    zero_entity_ownership_root_from_records(data, &zero_entity_records(data))
 }
 
 /// Decode every complete ownership hierarchy in the zero-entity stream.
 #[cfg(test)]
 #[must_use]
 fn zero_entity_ownership_roots(data: &[u8]) -> Vec<ZeroEntityOwnershipRoot> {
-    zero_entity_ownership_roots_in_range(data, 0..data.len())
+    zero_entity_ownership_roots_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode ownership roots whose records stay inside `range`.
-pub(super) fn zero_entity_ownership_root_in_range(
+/// Decode ownership roots from the framed `records`.
+pub(super) fn zero_entity_ownership_root_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
 ) -> Option<ZeroEntityOwnershipRoot> {
-    let roots = zero_entity_ownership_roots_in_range(data, range);
+    let roots = zero_entity_ownership_roots_from_records(data, records);
     (roots.len() == 1)
         .then(|| roots.into_iter().next())
         .flatten()
 }
 
-/// Decode every ownership root whose records stay inside `range`.
-pub(crate) fn zero_entity_ownership_roots_in_range(
+/// Decode every ownership root from the framed `records`.
+pub(crate) fn zero_entity_ownership_roots_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityOwnershipRoot> {
-    let records = zero_entity_records_in_range(data, range);
     let mut roots = Vec::new();
     for window in records.windows(3) {
         let candidate = (|| {
@@ -782,18 +785,21 @@ pub(crate) fn zero_entity_ownership_roots_in_range(
 /// the decoder walks framed records.
 #[cfg(test)]
 fn zero_entity_surfaces(data: &[u8]) -> Vec<ZeroEntitySurface> {
-    zero_entity_surfaces_in_range(data, 0..data.len(), &mut crate::nurbs::LaneRefusals::new())
+    zero_entity_surfaces_from_records(
+        data,
+        &zero_entity_records(data),
+        &mut crate::nurbs::LaneRefusals::new(),
+    )
 }
 
-/// Decode surface carriers whose records stay inside `range`.
-pub(super) fn zero_entity_surfaces_in_range(
+/// Decode surface carriers from the framed `records`.
+pub(super) fn zero_entity_surfaces_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Vec<ZeroEntitySurface> {
-    let records = zero_entity_records_in_range(data, range);
     let mut surfaces = Vec::new();
-    for record in records {
+    for &record in records {
         if let Some(geometry) = zero_entity_surface_at(data, record.pos, refusal) {
             surfaces.push(ZeroEntitySurface {
                 pos: record.pos,
@@ -809,24 +815,23 @@ pub(super) fn zero_entity_surfaces_in_range(
 #[must_use]
 fn zero_entity_support_runs(data: &[u8]) -> Vec<ZeroEntitySupportRun> {
     crate::test_support::with_service_context(|ctx| {
-        zero_entity_support_runs_in_range(
+        zero_entity_support_runs_from_records(
             ctx,
             data,
-            0..data.len(),
+            &zero_entity_records(data),
             &mut crate::nurbs::LaneRefusals::new(),
         )
     })
     .expect("compute the zero entity support runs in range")
 }
 
-/// Decode support runs whose complete record population stays inside `range`.
-pub(crate) fn zero_entity_support_runs_in_range(
+/// Decode support runs from the framed `records`.
+pub(crate) fn zero_entity_support_runs_from_records(
     ctx: &DecodeContext<'_>,
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<ZeroEntitySupportRun>, CodecError> {
-    let records = zero_entity_records_in_range(data, range);
     let mut runs = Vec::new();
     let mut index = 0usize;
     while index + 1 < records.len() {
@@ -920,8 +925,8 @@ pub(crate) fn zero_entity_support_runs_in_range(
         }
         index = next.max(index + 1);
     }
-    let mut faces = zero_entity_faces_from_records(data, &records);
-    let loops = zero_entity_loops_from_records(data, &records);
+    let mut faces = zero_entity_faces_from_records(data, records);
+    let loops = zero_entity_loops_from_records(data, records);
     let mut flattened_terminals = Vec::new();
     let mut face_terminals = Vec::new();
 
@@ -1006,11 +1011,10 @@ pub(crate) fn zero_entity_support_runs_in_range(
 /// names no record.
 pub(crate) fn drop_supports_with_refused_carriers(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
     ids: impl Fn(&ZeroEntitySupportOccurrence) -> Result<Vec<cadmpeg_ir::ids::Identity>, CodecError>,
 ) -> Result<(), CodecError> {
-    let records = zero_entity_records_in_range(data, range);
     for (index, carrier) in records.iter().enumerate() {
         if !refusal.holds(ZERO_ENTITY_NURBS_SURFACE_PART, carrier.pos) {
             continue;
@@ -1143,9 +1147,12 @@ pub(crate) fn oriented_closed_model_endpoints(
         .then_some(complete)
 }
 
-/// The record ordinal of each zero-entity face record in `range`.
-pub(crate) fn zero_entity_face_ordinals_in_range(data: &[u8], range: Range<usize>) -> Vec<u32> {
-    zero_entity_faces_from_records(data, &zero_entity_records_in_range(data, range))
+/// The record ordinal of each zero-entity face record in `records`.
+pub(crate) fn zero_entity_face_ordinals_from_records(
+    data: &[u8],
+    records: &[ZeroEntityRecord],
+) -> Vec<u32> {
+    zero_entity_faces_from_records(data, records)
         .iter()
         .map(|face| face.record_ordinal)
         .collect()
@@ -1428,7 +1435,15 @@ fn zero_entity_support_pcurve(
             None,
             427,
         ),
-        [0x21, 0xd6] => (&[67, 75, 83][..], 91, &[3, 2, 3][..], 106, 5, None, 186),
+        [0x21, 0xd6] => (
+            &[67, 75, 83][..],
+            91,
+            &[3, 2, 3][..],
+            106,
+            5,
+            Some(186),
+            226,
+        ),
         [0x21, 0xe8] => (
             &[67, 75, 83, 91, 99][..],
             107,
@@ -1504,37 +1519,39 @@ fn zero_entity_support_pcurve(
     Some(PcurveGeometry::Nurbs { nurbs })
 }
 
+/// The factors from the native chart of a carrier to its neutral parameters.
+/// The support records store cylindrical and toroidal coordinates as arc
+/// lengths and conical latitude as slant length; IR analytic surfaces use
+/// angles and axial distance respectively.
+fn zero_entity_chart_scale(surface: &SurfaceGeometry) -> Option<[f64; 2]> {
+    let SurfaceGeometry::Solved(surface) = surface else {
+        return None;
+    };
+    let scale = match surface {
+        SolvedSurfaceGeometry::Cylinder(cylinder) => [cylinder.radius().get().recip(), 1.0],
+        SolvedSurfaceGeometry::Cone(cone) => [1.0, cone.half_angle().get().cos()],
+        SolvedSurfaceGeometry::Torus(torus) => [
+            torus.major_radius().get().recip(),
+            torus.minor_radius().get().recip(),
+        ],
+        SolvedSurfaceGeometry::Plane(_) | SolvedSurfaceGeometry::Nurbs(_) => [1.0, 1.0],
+        _ => return None,
+    };
+    scale
+        .iter()
+        .all(|factor| factor.is_finite() && *factor != 0.0)
+        .then_some(scale)
+}
+
 /// Convert a zero-entity support pcurve from the carrier's native chart into
-/// the neutral IR chart.  The support records store cylindrical and toroidal
-/// coordinates as arc lengths and conical latitude as slant length; IR
-/// analytic surfaces use angles and axial distance respectively.
+/// the neutral IR chart.
 pub(super) fn zero_entity_neutral_pcurve(
     surface: &SurfaceGeometry,
     pcurve: &PcurveGeometry,
     record: &dyn std::fmt::Display,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<PcurveGeometry> {
-    let (u_scale, v_scale) = match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let radius = cylinder_surface.radius().get();
-            (radius.recip(), 1.0)
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-            let half_angle = cone_surface.half_angle().get();
-            (1.0, half_angle.cos())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            (major_radius.recip(), minor_radius.recip())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => (1.0, 1.0),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => (1.0, 1.0),
-        _ => return None,
-    };
-    if !u_scale.is_finite() || !v_scale.is_finite() || u_scale == 0.0 || v_scale == 0.0 {
-        return None;
-    }
+    let [u_scale, v_scale] = zero_entity_chart_scale(surface)?;
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
@@ -1580,6 +1597,8 @@ pub(super) fn zero_entity_neutral_pcurve(
     .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
 }
 
+/// The model curve of a support pcurve that lies in a plane or keeps one
+/// parameter constant, with its parameters at the two stored endpoints.
 fn zero_entity_model_curve(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -1588,304 +1607,70 @@ fn zero_entity_model_curve(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<(CurveGeometry, [FiniteReal; 2])>, CodecError> {
-    (|| -> Option<Result<(CurveGeometry, [FiniteReal; 2]), CodecError>> {
-        let PcurveGeometry::Nurbs { nurbs } = pcurve else {
-            return None;
-        };
-        if nurbs.periodic() {
-            return None;
-        }
-        let pole_point = |index: usize| match nurbs.pole_rows() {
-            cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points } => {
-                points.get(index).copied()
-            }
-            cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
-                points.get(index).map(|pole| pole.point)
-            }
-        };
-        let constant_coordinate = |dimension: usize| {
-            let point = pole_point(0)?;
-            let value = if dimension == 0 { point.u } else { point.v };
-            (0..nurbs.pole_rows().count())
-                .all(|index| {
-                    pole_point(index).is_some_and(|point| {
-                        if dimension == 0 {
-                            point.u == value
-                        } else {
-                            point.v == value
-                        }
-                    })
-                })
-                .then_some(value)
-        };
-        let (curve, parameters) = match surface {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-                let origin = plane_surface.origin().get();
-                let normal = plane_surface.frame().axis().as_raw();
-                let u_axis = plane_surface.frame().reference().as_raw();
-                let v_axis = normal.cross(*u_axis);
-                let degree_index = usize::try_from(nurbs.degree()).ok()?;
-                let parameters = [
-                    *nurbs.knots().get(degree_index)?,
-                    *nurbs
-                        .knots()
-                        .get(nurbs.knots().len().checked_sub(degree_index + 1)?)?,
-                ];
-                let lifted = zero_entity_lift_pcurve(
-                    nurbs,
-                    |point| {
-                        Point3::new(
-                            origin.x + point.u * u_axis.x + point.v * v_axis.x,
-                            origin.y + point.u * u_axis.y + point.v * v_axis.y,
-                            origin.z + point.u * u_axis.z + point.v * v_axis.z,
-                        )
-                    },
-                    refusal,
-                    record,
-                )?;
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted)),
-                    parameters,
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))
-                if { constant_coordinate(0).is_some() } =>
-            {
-                let point =
-                    match zero_entity_surface_point(ctx, surface, [constant_coordinate(0)?, 0.0]) {
-                        Ok(Some(point)) => point,
-                        Ok(None) => return None,
-                        Err(limit) => return Some(Err(limit.into())),
-                    };
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                        cadmpeg_ir::geometry::analytic::LineCurve::new(
-                            point,
-                            *cylinder_surface.frame().axis(),
-                        ),
-                    )),
-                    uv_endpoints.map(|uv| uv[1]),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))
-                if { constant_coordinate(1).is_some() } =>
-            {
-                let origin = cylinder_surface.origin().get();
-                let axis = cylinder_surface.frame().axis().as_raw();
-                let radius = cylinder_surface.radius().get();
-                let height = constant_coordinate(1)?;
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                                origin.x + height * axis.x,
-                                origin.y + height * axis.y,
-                                origin.z + height * axis.z,
-                            ))?,
-                            *cylinder_surface.frame(),
-                            cylinder_surface.radius(),
-                        ),
-                    )),
-                    uv_endpoints.map(|uv| uv[0] / radius),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))
-                if {
-                    (cone_surface.ratio().get() == 1.0) && (constant_coordinate(0).is_some())
-                } =>
-            {
-                let axis = cone_surface.frame().axis().as_raw();
-                let ref_direction = cone_surface.frame().reference().as_raw();
-                let half_angle = cone_surface.half_angle().get();
-                let angle = constant_coordinate(0)?;
-                let transverse = axis.cross(*ref_direction);
-                let radial = cadmpeg_ir::math::Vector3::new(
-                    angle.cos() * ref_direction.x + angle.sin() * transverse.x,
-                    angle.cos() * ref_direction.y + angle.sin() * transverse.y,
-                    angle.cos() * ref_direction.z + angle.sin() * transverse.z,
-                );
-                let point = match zero_entity_surface_point(ctx, surface, [angle, 0.0]) {
-                    Ok(Some(point)) => point,
-                    Ok(None) => return None,
-                    Err(limit) => return Some(Err(limit.into())),
-                };
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                            point.get(),
-                            cadmpeg_ir::math::Vector3::new(
-                                half_angle.cos() * axis.x + half_angle.sin() * radial.x,
-                                half_angle.cos() * axis.y + half_angle.sin() * radial.y,
-                                half_angle.cos() * axis.z + half_angle.sin() * radial.z,
-                            ),
-                        )
-                        .ok()?,
-                    )),
-                    uv_endpoints.map(|uv| uv[1]),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))
-                if {
-                    (cone_surface.ratio().get() == 1.0) && (constant_coordinate(1).is_some())
-                } =>
-            {
-                let origin = cone_surface.origin().get();
-                let axis = cone_surface.frame().axis().as_raw();
-                let radius = cone_surface.radius().get();
-                let half_angle = cone_surface.half_angle().get();
-                let slant = constant_coordinate(1)?;
-                let circle_radius = radius + slant * half_angle.sin();
-                (circle_radius.is_finite() && circle_radius != 0.0).then_some(())?;
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                                origin.x + slant * half_angle.cos() * axis.x,
-                                origin.y + slant * half_angle.cos() * axis.y,
-                                origin.z + slant * half_angle.cos() * axis.z,
-                            ))?,
-                            signed_reference_frame(*cone_surface.frame(), circle_radius),
-                            cadmpeg_ir::scalar::PositiveLength::new(circle_radius.abs())?,
-                        ),
-                    )),
-                    uv_endpoints.map(|uv| uv[0]),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-                if { constant_coordinate(0).is_some() } =>
-            {
-                let center = torus_surface.center().get();
-                let axis = torus_surface.frame().axis().as_raw();
-                let ref_direction = torus_surface.frame().reference().as_raw();
-                let major_radius = torus_surface.major_radius().get();
-                let minor_radius = torus_surface.minor_radius().get();
-                let angle = constant_coordinate(0)? / major_radius;
-                let transverse = axis.cross(*ref_direction);
-                let radial = cadmpeg_ir::math::Vector3::new(
-                    angle.cos() * ref_direction.x + angle.sin() * transverse.x,
-                    angle.cos() * ref_direction.y + angle.sin() * transverse.y,
-                    angle.cos() * ref_direction.z + angle.sin() * transverse.z,
-                );
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                            Point3::new(
-                                center.x + major_radius * radial.x,
-                                center.y + major_radius * radial.y,
-                                center.z + major_radius * radial.z,
-                            ),
-                            radial.cross(*axis),
-                            radial,
-                            minor_radius,
-                        )
-                        .ok()?,
-                    )),
-                    uv_endpoints.map(|uv| uv[1] / minor_radius),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-                if { constant_coordinate(1).is_some() } =>
-            {
-                let center = torus_surface.center().get();
-                let axis = torus_surface.frame().axis().as_raw();
-                let major_radius = torus_surface.major_radius().get();
-                let minor_radius = torus_surface.minor_radius().get();
-                let angle = constant_coordinate(1)? / minor_radius;
-                let circle_radius = major_radius + minor_radius * angle.cos();
-                (circle_radius.is_finite() && circle_radius != 0.0).then_some(())?;
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                                center.x + minor_radius * angle.sin() * axis.x,
-                                center.y + minor_radius * angle.sin() * axis.y,
-                                center.z + minor_radius * angle.sin() * axis.z,
-                            ))?,
-                            signed_reference_frame(*torus_surface.frame(), circle_radius),
-                            cadmpeg_ir::scalar::PositiveLength::new(circle_radius.abs())?,
-                        ),
-                    )),
-                    uv_endpoints.map(|uv| uv[0] / major_radius),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
-                if constant_coordinate(0).is_some() =>
-            {
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                        match cadmpeg_ir::eval::nurbs_surface_isocurve(
-                            ctx,
-                            surface,
-                            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U,
-                            constant_coordinate(0)?,
-                        ) {
-                            Ok(Some(curve)) => curve,
-                            Ok(None) => return None,
-                            Err(error) => return Some(Err(error.into())),
-                        },
-                    )),
-                    uv_endpoints.map(|uv| uv[1]),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
-                if constant_coordinate(1).is_some() =>
-            {
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                        match cadmpeg_ir::eval::nurbs_surface_isocurve(
-                            ctx,
-                            surface,
-                            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::V,
-                            constant_coordinate(1)?,
-                        ) {
-                            Ok(Some(curve)) => curve,
-                            Ok(None) => return None,
-                            Err(error) => return Some(Err(error.into())),
-                        },
-                    )),
-                    uv_endpoints.map(|uv| uv[0]),
-                ))
-            }
-            _ => None,
-        }?;
-        Some(Ok((
-            curve,
-            [
-                FiniteReal::new(parameters[0])?,
-                FiniteReal::new(parameters[1])?,
-            ],
-        )))
-    })()
-    .transpose()
-}
-
-fn zero_entity_lift_pcurve(
-    nurbs: &PcurveNurbs,
-    mut lift: impl FnMut(Point2) -> Point3,
-    refusal: &mut crate::nurbs::LaneRefusals,
-    record: &dyn std::fmt::Display,
-) -> Option<NurbsCurve> {
-    let mut points = Vec::new();
-
-    let weights = match nurbs.pole_rows() {
-        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points: source } => {
-            points.extend(source.iter().map(|point| lift(point.get())));
-            None
-        }
-        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points: source } => {
-            points.extend(source.iter().map(|pole| lift(pole.point.get())));
-            let mut weights = Vec::new();
-
-            weights.extend(source.iter().map(|pole| pole.weight));
-            Some(weights)
-        }
+    let (
+        Some([u_scale, v_scale]),
+        SurfaceGeometry::Solved(solved),
+        PcurveGeometry::Nurbs { nurbs },
+    ) = (zero_entity_chart_scale(surface), surface, pcurve)
+    else {
+        return Ok(None);
     };
-    let knots = nurbs.knots().clone();
-    crate::nurbs::note_refusal(
-        NurbsCurve::from_checked_lanes(nurbs.degree(), knots, points, weights, nurbs.periodic()),
-        refusal,
-        format_args!("zero-entity planar edge curve lifted from its pcurve: {record}"),
-    )
+    if nurbs.periodic() {
+        return Ok(None);
+    }
+    if let SolvedSurfaceGeometry::Plane(plane) = solved {
+        return Ok((|| {
+            let degree = usize::try_from(nurbs.degree()).ok()?;
+            let knots = nurbs.knots();
+            let last = knots.len().checked_sub(degree.checked_add(1)?)?;
+            let parameters = [
+                FiniteReal::new(*knots.get(degree)?)?,
+                FiniteReal::new(*knots.get(last)?)?,
+            ];
+            let lifted = crate::nurbs::note_refusal(
+                nurbs.lift(|uv| plane.point(uv)),
+                refusal,
+                format_args!("zero-entity planar edge curve lifted from its pcurve: {record}"),
+            )?;
+            Some((
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted)),
+                parameters,
+            ))
+        })());
+    }
+    let poles = nurbs.pole_rows();
+    let constant = |coordinate: fn(Point2) -> f64| {
+        let value = coordinate(poles.point_at(0)?.get());
+        (1..poles.count())
+            .all(|index| {
+                poles
+                    .point_at(index)
+                    .is_some_and(|pole| coordinate(pole.get()) == value)
+            })
+            .then_some(value)
+    };
+    let (fixed, at, varying) = if let Some(u) = constant(|uv| uv.u) {
+        (
+            SurfaceParameterAxis::U,
+            u * u_scale,
+            uv_endpoints.map(|uv| uv[1] * v_scale),
+        )
+    } else if let Some(v) = constant(|uv| uv.v) {
+        (
+            SurfaceParameterAxis::V,
+            v * v_scale,
+            uv_endpoints.map(|uv| uv[0] * u_scale),
+        )
+    } else {
+        return Ok(None);
+    };
+    let Some(curve) = cadmpeg_ir::eval::surface_isocurve(ctx, solved, fixed, at, 0.0)? else {
+        return Ok(None);
+    };
+    let [start, end] = varying.map(|t| FiniteReal::new(curve.parameter(t)));
+    Ok(start
+        .zip(end)
+        .map(|(start, end)| (CurveGeometry::Solved(curve.geometry), [start, end])))
 }
 
 fn zero_entity_model_curve_construction(
@@ -1972,113 +1757,31 @@ fn zero_entity_surface_point(
     geometry: &SurfaceGeometry,
     [u, v]: [f64; 2],
 ) -> Result<Option<FinitePoint3>, cadmpeg_core::decode::ResourceLimit> {
-    let point = match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            let u_axis = plane_surface.frame().reference().as_raw();
-            let v_axis = normal.cross(*u_axis);
-            Point3::new(
-                origin.x + u * u_axis.x + v * v_axis.x,
-                origin.y + u * u_axis.y + v * v_axis.y,
-                origin.z + u * u_axis.z + v * v_axis.z,
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            let radius = cylinder_surface.radius().get();
-            let angle = u / radius;
-            let transverse = axis.cross(*ref_direction);
-            Point3::new(
-                origin.x
-                    + radius * (angle.cos() * ref_direction.x + angle.sin() * transverse.x)
-                    + v * axis.x,
-                origin.y
-                    + radius * (angle.cos() * ref_direction.y + angle.sin() * transverse.y)
-                    + v * axis.y,
-                origin.z
-                    + radius * (angle.cos() * ref_direction.z + angle.sin() * transverse.z)
-                    + v * axis.z,
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))
-            if {
-                let ratio = cone_surface.ratio().get();
-                ratio == 1.0
-            } =>
-        {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            let radius = cone_surface.radius().get();
-            let half_angle = cone_surface.half_angle().get();
-            let transverse = axis.cross(*ref_direction);
-            let axial = v * half_angle.cos();
-            let radial = radius + v * half_angle.sin();
-            Point3::new(
-                origin.x
-                    + radial * (u.cos() * ref_direction.x + u.sin() * transverse.x)
-                    + axial * axis.x,
-                origin.y
-                    + radial * (u.cos() * ref_direction.y + u.sin() * transverse.y)
-                    + axial * axis.y,
-                origin.z
-                    + radial * (u.cos() * ref_direction.z + u.sin() * transverse.z)
-                    + axial * axis.z,
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            let major_angle = u / major_radius;
-            let minor_angle = v / minor_radius;
-            let transverse = axis.cross(*ref_direction);
-            let radial = major_radius + minor_radius * minor_angle.cos();
-            Point3::new(
-                center.x
-                    + radial
-                        * (major_angle.cos() * ref_direction.x + major_angle.sin() * transverse.x)
-                    + minor_radius * minor_angle.sin() * axis.x,
-                center.y
-                    + radial
-                        * (major_angle.cos() * ref_direction.y + major_angle.sin() * transverse.y)
-                    + minor_radius * minor_angle.sin() * axis.y,
-                center.z
-                    + radial
-                        * (major_angle.cos() * ref_direction.z + major_angle.sin() * transverse.z)
-                    + minor_radius * minor_angle.sin() * axis.z,
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
-            return cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, u, v),
-            )?);
-        }
-        _ => return Ok(None),
+    let Some([u_scale, v_scale]) = zero_entity_chart_scale(geometry) else {
+        return Ok(None);
     };
-    Ok(FinitePoint3::new(point))
+    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
+        ctx,
+        geometry,
+        u * u_scale,
+        v * v_scale,
+    ))
 }
 
 /// Decode complete `5e1a` allocation tuples.
 #[cfg(test)]
 #[must_use]
 fn zero_entity_edge_strides(data: &[u8]) -> Vec<ZeroEntityEdgeStride> {
-    zero_entity_edge_strides_in_range(data, 0..data.len())
+    zero_entity_edge_strides_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode edge strides whose records stay inside `range`.
-pub(crate) fn zero_entity_edge_strides_in_range(
+/// Decode edge strides from the framed `records`.
+pub(crate) fn zero_entity_edge_strides_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityEdgeStride> {
-    let records = zero_entity_records_in_range(data, range);
     let mut output = Vec::new();
-    for record in records {
+    for &record in records {
         let parsed = (|| {
             if record.tag != [0x5e, 0x1a]
                 || tagged_u32(data, record.pos + edge_5e1a::TAGGED_ONE_PREFIX) != Some(1)
@@ -2118,15 +1821,14 @@ pub(crate) fn zero_entity_edge_strides_in_range(
 #[cfg(test)]
 #[must_use]
 fn zero_entity_oriented_use_pairs(data: &[u8]) -> Vec<ZeroEntityOrientedUsePair> {
-    zero_entity_oriented_use_pairs_in_range(data, 0..data.len())
+    zero_entity_oriented_use_pairs_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode oriented-use pairs whose records stay inside `range`.
-pub(crate) fn zero_entity_oriented_use_pairs_in_range(
+/// Decode oriented-use pairs from the framed `records`.
+pub(crate) fn zero_entity_oriented_use_pairs_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityOrientedUsePair> {
-    let records = zero_entity_records_in_range(data, range);
     let mut output = Vec::new();
     for records in records.windows(3) {
         let parsed = (|| {
@@ -2186,15 +1888,14 @@ pub(crate) fn zero_entity_oriented_use_pairs_in_range(
 #[cfg(test)]
 #[must_use]
 fn zero_entity_vertex_incidences(data: &[u8]) -> Vec<ZeroEntityVertexIncidence> {
-    zero_entity_vertex_incidences_in_range(data, 0..data.len())
+    zero_entity_vertex_incidences_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode vertex incidences whose records stay inside `range`.
-pub(crate) fn zero_entity_vertex_incidences_in_range(
+/// Decode vertex incidences from the framed `records`.
+pub(crate) fn zero_entity_vertex_incidences_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityVertexIncidence> {
-    let records = zero_entity_records_in_range(data, range);
     let mut output = Vec::new();
     for records in records.windows(2) {
         let parsed = (|| {
@@ -2410,8 +2111,7 @@ fn zero_entity_cylinder(payload: &[u8]) -> Option<SurfaceGeometry> {
 
 fn zero_entity_cone(payload: &[u8]) -> Option<SurfaceGeometry> {
     let mut c = crate::wire::cursor::Cursor::new_at(payload, 8)?;
-    let (geometry, _, _) = crate::analytic::cone_ozra(&mut c)?;
-    Some(geometry)
+    crate::analytic::cone_ozra(&mut c).map(|(geometry, _, _)| geometry)
 }
 
 fn zero_entity_torus(payload: &[u8]) -> Option<SurfaceGeometry> {
@@ -2692,7 +2392,7 @@ mod tests {
                 16,
                 false,
             ),
-            0xd6 => (&[0.0, 0.5, 1.0], &[3, 2, 3], 5, false),
+            0xd6 => (&[0.0, 0.5, 1.0], &[3, 2, 3], 5, true),
             0xe8 => (&[0.0, 0.25, 0.5, 0.75, 1.0], &[4, 1, 1, 1, 4], 7, false),
             _ => panic!("unexpected branch"),
         };
@@ -2806,7 +2506,7 @@ mod tests {
             (0x91, 3, 4, false),
             (0x99, 2, 3, true),
             (0x9f, 3, 16, false),
-            (0xd6, 2, 5, false),
+            (0xd6, 2, 5, true),
             (0xe8, 3, 7, false),
         ] {
             let bytes = support_pcurve_record(tag);
@@ -2853,6 +2553,38 @@ mod tests {
                 &mut crate::nurbs::LaneRefusals::new()
             )
             .is_none());
+        }
+    }
+
+    #[test]
+    fn a_support_arc_of_two_spans_keeps_its_radius() {
+        let mut bytes = support_pcurve_record(0xd6);
+        let doubles = |bytes: &mut [u8], at: usize, values: &[f64]| {
+            for (slot, value) in bytes[at..].chunks_exact_mut(8).zip(values) {
+                slot.copy_from_slice(&value.to_le_bytes());
+            }
+        };
+        let corner = std::f64::consts::FRAC_1_SQRT_2;
+        let poles = [2.0, 0.0, 2.0, 2.0, 0.0, 2.0, -2.0, 2.0, -2.0, 0.0];
+        doubles(&mut bytes, 106, &poles);
+        doubles(&mut bytes, 186, &[1.0, corner, 1.0, corner, 1.0]);
+        let records = zero_entity_records(&bytes);
+        let [record] = records.as_slice() else {
+            panic!("one support record")
+        };
+        let support =
+            zero_entity_support_occurrence(&bytes, *record, &mut crate::nurbs::LaneRefusals::new())
+                .expect("a support");
+        let pcurve = support.pcurve.expect("a pcurve");
+        for step in 0..=8 {
+            let point = cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &pcurve,
+                f64::from(step) / 8.0,
+            )
+            .expect("a point")
+            .get();
+            assert!((point.u.hypot(point.v) - 2.0).abs() < 1.0e-12, "{point:?}");
         }
     }
 
@@ -3172,6 +2904,15 @@ mod tests {
             matches!(zero_entity_cone(&cone), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
                 if { cone_surface.radius().get() == 2_000_000.0 })
         );
+
+        cone[112..120].copy_from_slice(&0.0_f64.to_le_bytes());
+        assert!(
+            matches!(zero_entity_cone(&cone), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
+                if { cone_surface.radius().get() == 0.0 })
+        );
+
+        cone[112..120].copy_from_slice(&(-1.0_f64).to_le_bytes());
+        assert!(zero_entity_cone(&cone).is_none());
 
         let mut torus = vec![0_u8; 120];
         torus[32..40].copy_from_slice(&1.0_f64.to_le_bytes());

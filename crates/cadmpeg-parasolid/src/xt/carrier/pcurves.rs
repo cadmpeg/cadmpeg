@@ -10,8 +10,8 @@ use super::blend::{
     blend_surface_parameters_for_fit_with_grid_and_budget,
     blend_surface_point_inner_with_index_and_budget, closest_spine_parameter_with_index_and_budget,
     decoded_surface_point_inner_with_budget, decoded_surface_point_with_geometry_and_budget,
-    spine_contact_pcurve_with_index, BlendContactSeedCache, BlendParameterGrid,
-    BoundaryInverseTarget, CircularBlendDefinition,
+    direct_or_model_surface_point, spine_contact_pcurve_with_index, BlendContactSeedCache,
+    BlendParameterGrid, BoundaryInverseTarget, CircularBlendDefinition,
 };
 use super::geometry_work::projections::Projections;
 #[cfg(any(test, feature = "test-support"))]
@@ -21,7 +21,6 @@ use super::nurbs_fit::fit_nurbs_surface_parameter;
 use super::offset::{
     offset_surface_parameters_with_tolerance_with_index_and_budget,
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
-    surface_parameter_periods_with_index, unwrap_periodic_lane,
 };
 use super::support_uv::{
     attempt_in_order_conflict_aware, attempt_in_order_conflict_aware_with_speculation,
@@ -36,21 +35,20 @@ use crate::xt::topology::{Graph, Node};
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::analytic_surface_parameters;
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
-use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::nurbs_curve_speed_bound;
 use cadmpeg_ir::eval::nurbs_surface_isocurve;
 use cadmpeg_ir::eval::nurbs_surface_parameter_within_nonnegative_tolerance_with_budget;
 use cadmpeg_ir::eval::pcurve_tangent;
-use cadmpeg_ir::eval::surface_second_partials;
-use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::{
     intersection_curves::TolerantIntersectionParameterization,
     nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis},
-    pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, PolarNurbsPoles, PolarPcurveNurbs},
+    pcurve::{PcurveGeometry, PcurveNurbs},
     procedural_curves::ProceduralCurveDefinition,
+    revolved::RevolvedForm,
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
 };
@@ -581,8 +579,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
     let vertex_points = vertex_point_positions(ir);
     let replacements = {
         struct TolerantTask<'a> {
-            procedural_id: &'a ProceduralCurveId,
-            edge_id: &'a EdgeId,
+            procedural_index: usize,
+            edge_index: usize,
             edge_reversed: bool,
             owner: &'a CurveId,
             supports: [&'a SurfaceId; 2],
@@ -599,7 +597,13 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let owners = ir.geometry.procedural_curve_owners();
         let mut tasks = Vec::new();
-        for procedural in ir.geometry.procedural_curves.iter().skip(procedural_start) {
+        for (procedural_index, procedural) in ir
+            .geometry
+            .procedural_curves
+            .iter()
+            .enumerate()
+            .skip(procedural_start)
+        {
             let Some(owner) = owners.get(procedural.id.as_str()) else {
                 continue;
             };
@@ -633,16 +637,11 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 edge.end().and_then(|vertex| vertex_points.get(vertex)),
             ) {
                 (Some(start), Some(end)) => {
-                    let forward = Point3::distance(*start, endpoints[0].get())
-                        <= endpoint_tolerance
-                        && Point3::distance(*end, endpoints[1].get()) <= endpoint_tolerance;
-                    let reversed = Point3::distance(*start, endpoints[1].get())
-                        <= endpoint_tolerance
-                        && Point3::distance(*end, endpoints[0].get()) <= endpoint_tolerance;
-                    match (forward, reversed) {
-                        (true, false) => false,
-                        (false, true) => true,
-                        (true, true) if edge.start() == edge.end() => false,
+                    let images = [endpoints[0].get(), endpoints[1].get()];
+                    match EndMisses::new(images, [*start, *end]).within(endpoint_tolerance) {
+                        Some(EndOrder::Along) => false,
+                        Some(EndOrder::Against) => true,
+                        Some(EndOrder::Either) if edge.start() == edge.end() => false,
                         _ => continue,
                     }
                 }
@@ -708,8 +707,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 continue;
             };
             tasks.push(TolerantTask {
-                procedural_id: &procedural.id,
-                edge_id: &edge.id,
+                procedural_index,
+                edge_index: *edge_index,
                 edge_reversed,
                 owner,
                 supports: [&supports[0], &supports[1]],
@@ -821,8 +820,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 };
 
                 replacements.push((
-                    task.procedural_id.clone(),
-                    task.edge_id.clone(),
+                    task.procedural_index,
+                    task.edge_index,
                     task.edge_reversed,
                     parameterization,
                 ));
@@ -831,13 +830,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         replacements
     };
 
-    for (procedural_id, edge_id, edge_reversed, parameterization) in replacements {
-        let Some(procedural) = ir
-            .geometry
-            .procedural_curves
-            .iter_mut()
-            .find(|procedural| procedural.id == procedural_id)
-        else {
+    for (procedural_index, edge_index, edge_reversed, parameterization) in replacements {
+        let Some(procedural) = ir.geometry.procedural_curves.get_mut(procedural_index) else {
             continue;
         };
         let range = procedural.edit_definition(|definition| {
@@ -858,7 +852,7 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         let Some(range) = range else {
             continue;
         };
-        if let Some(edge) = ir.geometry.edges.iter_mut().find(|edge| edge.id == edge_id) {
+        if let Some(edge) = ir.geometry.edges.get_mut(edge_index) {
             if edge_reversed {
                 if let Some(ends) = edge.ends.as_mut() {
                     std::mem::swap(&mut ends.start, &mut ends.end);
@@ -944,15 +938,11 @@ fn orient_tolerant_intersection_pcurve_with_index_and_budget(
     let (Some(first), Some(second)) = (evaluate(range[0])?, evaluate(range[1])?) else {
         return Ok(None);
     };
-    let forward = Point3::distance(first, endpoints[0]) <= tolerance
-        && Point3::distance(second, endpoints[1]) <= tolerance;
-    let reversed = Point3::distance(first, endpoints[1]) <= tolerance
-        && Point3::distance(second, endpoints[0]) <= tolerance;
-    match (forward, reversed) {
-        (true, false) => Ok(Some(pcurve.clone())),
-        (false, true) => reverse_pcurve_over_range(ctx, pcurve, range),
-        (true, true) => {
-            let Some(reversed) = reverse_pcurve_over_range(ctx, pcurve, range)? else {
+    match EndMisses::new([first, second], endpoints).within(tolerance) {
+        Some(EndOrder::Along) => Ok(Some(pcurve.clone())),
+        Some(EndOrder::Against) => Ok(reversed_over_range(pcurve, range)),
+        Some(EndOrder::Either) => {
+            let Some(reversed) = reversed_over_range(pcurve, range) else {
                 return Ok(None);
             };
             // The two reflections agree on the endpoints, so the tangent of
@@ -1045,343 +1035,12 @@ fn orient_tolerant_intersection_pcurve_with_index_and_budget(
     }
 }
 
-/// Copy pole rows in reverse order.
-fn reversed_pole_rows<T: Copy>(rows: &[T]) -> Vec<T> {
-    rows.iter().rev().copied().collect()
-}
-
-fn reflected_pcurve_knots(
-    knots: &cadmpeg_ir::geometry::nurbs::KnotVector,
-    lower: FiniteReal,
-    upper: FiniteReal,
-) -> Option<Vec<f64>> {
-    knots
-        .finite_knots()
-        .rev()
-        .map(|knot| cadmpeg_ir::math::reflect_parameter(knot, lower, upper).map(FiniteReal::get))
-        .collect()
-}
-
-/// Reverse a pcurve over `[start, end]`. `Ok(None)` states a pcurve family the
-/// reversal cannot carry; `Err` states a resource or carrier refusal.
-fn reverse_pcurve_over_range(
-    ctx: &DecodeContext<'_>,
-    pcurve: &PcurveGeometry,
-    [start, end]: [f64; 2],
-) -> Result<Option<PcurveGeometry>, cadmpeg_core::CodecError> {
-    let _depth = ctx.enter_nested("nx pcurve reversal")?;
-    let reflection = start + end;
-    let (Some(lower), Some(upper)) = (FiniteReal::new(start), FiniteReal::new(end)) else {
-        return Ok(None);
-    };
+/// The pcurve traversed the other way over a range that is not empty.
+fn reversed_over_range(pcurve: &PcurveGeometry, [start, end]: [f64; 2]) -> Option<PcurveGeometry> {
     if start >= end {
-        return Ok(None);
+        return None;
     }
-    match pcurve {
-        PcurveGeometry::PolarNurbs { nurbs } => {
-            let Some(reversed_knots) = reflected_pcurve_knots(nurbs.knots(), lower, upper) else {
-                return Ok(None);
-            };
-            let poles = match nurbs.pole_rows() {
-                PolarNurbsPoles::Polynomial { poles } => PolarNurbsPoles::Polynomial {
-                    poles: reversed_pole_rows(poles),
-                },
-                PolarNurbsPoles::Rational { poles } => PolarNurbsPoles::Rational {
-                    poles: reversed_pole_rows(poles),
-                },
-            };
-            let reversed =
-                PolarPcurveNurbs::new(nurbs.degree(), reversed_knots, poles, nurbs.periodic())?;
-            Ok(Some(PcurveGeometry::PolarNurbs { nurbs: reversed }))
-        }
-        PcurveGeometry::Nurbs { nurbs } => {
-            let Some(reversed_knots) = reflected_pcurve_knots(nurbs.knots(), lower, upper) else {
-                return Ok(None);
-            };
-            let poles = match nurbs.pole_rows() {
-                PcurveNurbsPoles::Polynomial { points } => PcurveNurbsPoles::Polynomial {
-                    points: reversed_pole_rows(points),
-                },
-                PcurveNurbsPoles::Rational { points } => PcurveNurbsPoles::Rational {
-                    points: reversed_pole_rows(points),
-                },
-            };
-            let reversed =
-                PcurveNurbs::new(nurbs.degree(), reversed_knots, poles, nurbs.periodic())?;
-            Ok(Some(PcurveGeometry::Nurbs { nurbs: reversed }))
-        }
-        PcurveGeometry::Trimmed(trimmed_pcurve) => {
-            let parameter_range = trimmed_pcurve.parameter_range();
-            let same_sense = trimmed_pcurve.same_sense();
-            let Some(basis) = reverse_pcurve_over_range(ctx, trimmed_pcurve.basis(), [start, end])?
-            else {
-                return Ok(None);
-            };
-
-            Ok(cadmpeg_ir::geometry::pcurve::TrimmedPcurve::try_new(
-                parameter_range.endpoints(),
-                same_sense,
-                Box::new(basis),
-            )
-            .ok()
-            .map(PcurveGeometry::Trimmed))
-        }
-        PcurveGeometry::Transformed(placed) => {
-            let Some(reversed) = reverse_pcurve_over_range(ctx, placed.basis(), [start, end])?
-            else {
-                return Ok(None);
-            };
-
-            Ok(cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(
-                Box::new(reversed),
-                *placed.transform(),
-            )
-            .ok()
-            .map(PcurveGeometry::Transformed))
-        }
-        PcurveGeometry::Offset(offset_pcurve) => {
-            let distance = offset_pcurve.distance().get();
-            let Some(basis) = reverse_pcurve_over_range(ctx, offset_pcurve.basis(), [start, end])?
-            else {
-                return Ok(None);
-            };
-
-            Ok(
-                cadmpeg_ir::geometry::pcurve::OffsetPcurve::try_new(-distance, Box::new(basis))
-                    .ok()
-                    .map(PcurveGeometry::Offset),
-            )
-        }
-        PcurveGeometry::Parabola(_)
-            if reflection != 0.0 && start.is_finite() && end.is_finite() && start < end =>
-        {
-            let (Ok(first), Ok(last), Ok(tangent)) = (
-                cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-                    ctx, pcurve, end,
-                ))?,
-                cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-                    ctx, pcurve, start,
-                ))?,
-                cadmpeg_ir::eval::decode::outer_refusal(pcurve_tangent(ctx, pcurve, end))?,
-            ) else {
-                return Ok(None);
-            };
-            let derivative = Point2::new(-tangent.u, -tangent.v);
-            let half_span = end * 0.5 - start * 0.5;
-            let Some(middle) = FinitePoint2::new(Point2::new(
-                first.u + half_span * derivative.u,
-                first.v + half_span * derivative.v,
-            )) else {
-                return Ok(None);
-            };
-            let reversed = PcurveNurbs::from_lanes(
-                2,
-                vec![start, start, start, end, end, end],
-                vec![first, middle, last],
-                None,
-                false,
-            )?;
-            Ok(Some(PcurveGeometry::Nurbs { nurbs: reversed }))
-        }
-        _ => Ok(reverse_analytic_pcurve_over_range(pcurve, [start, end])),
-    }
-}
-
-/// Reverse a pcurve whose family states its reflection in closed form. `None`
-/// states a family the reflection does not carry over `[start, end]`; no
-/// analytic family builds a lane the carrier can refuse.
-fn reverse_analytic_pcurve_over_range(
-    pcurve: &PcurveGeometry,
-    [start, end]: [f64; 2],
-) -> Option<PcurveGeometry> {
-    if let PcurveGeometry::Line(line) = pcurve {
-        let origin = line.origin().as_raw();
-        let direction = line.direction().as_raw();
-        let reflected = cadmpeg_ir::transform::Transform::affine([
-            [direction.u, direction.u, 0.0, origin.u],
-            [direction.v, direction.v, 0.0, origin.v],
-            [0.0; 4],
-        ])?
-        .apply_point(Point3::new(start, end, 0.0))?;
-        return Some(PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(reflected.x, reflected.y),
-                Point2::new(-direction.u, -direction.v),
-            )
-            .ok()?,
-        ));
-    }
-    let finite_reflection = FiniteReal::new(start + end)?;
-    let reflection = finite_reflection.get();
-    let combine = |first: Point2, first_scale: f64, second: Point2, second_scale: f64| {
-        let value = Point2::new(
-            first_scale * first.u + second_scale * second.u,
-            first_scale * first.v + second_scale * second.v,
-        );
-        value.is_finite().then_some(value)
-    };
-    let reverse_hyperbolic = |cosine: FinitePoint2, sine: FinitePoint2| {
-        let component = |cosine, sine| {
-            let (cosine_sinh, cosine_cosh) =
-                cadmpeg_ir::math::scaled_sinh_cosh(cosine, finite_reflection).ok()?;
-            let (cosine_sinh, cosine_cosh) = (cosine_sinh.get(), cosine_cosh.get());
-            let (sine_sinh, sine_cosh) =
-                cadmpeg_ir::math::scaled_sinh_cosh(sine, finite_reflection).ok()?;
-            let (sine_sinh, sine_cosh) = (sine_sinh.get(), sine_cosh.get());
-            Some((cosine_cosh + sine_sinh, -cosine_sinh - sine_cosh))
-        };
-        let [cosine_u, cosine_v] = cosine.coordinates();
-        let [sine_u, sine_v] = sine.coordinates();
-        let (cosine_u, sine_u) = component(cosine_u, sine_u)?;
-        let (cosine_v, sine_v) = component(cosine_v, sine_v)?;
-        Some((Point2::new(cosine_u, cosine_v), Point2::new(sine_u, sine_v)))
-    };
-    match pcurve {
-        PcurveGeometry::PolarHarmonic(polar_harmonic_pcurve) => {
-            let radial_center = polar_harmonic_pcurve.radial_center();
-            let radial_cos = polar_harmonic_pcurve.radial_cos();
-            let radial_sin = polar_harmonic_pcurve.radial_sin();
-            let axial_origin = polar_harmonic_pcurve.axial_origin();
-            let axial_cos = polar_harmonic_pcurve.axial_cos().get();
-            let axial_sin = polar_harmonic_pcurve.axial_sin().get();
-            let cosine = reflection.cos();
-            let sine = reflection.sin();
-            Some(PcurveGeometry::PolarHarmonic(
-                cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
-                    radial_center.get(),
-                    Point2::new(
-                        cosine * radial_cos.u + sine * radial_sin.u,
-                        cosine * radial_cos.v + sine * radial_sin.v,
-                    ),
-                    Point2::new(
-                        sine * radial_cos.u - cosine * radial_sin.u,
-                        sine * radial_cos.v - cosine * radial_sin.v,
-                    ),
-                    axial_origin.get(),
-                    cosine * axial_cos + sine * axial_sin,
-                    sine * axial_cos - cosine * axial_sin,
-                )
-                .ok()?,
-            ))
-        }
-        PcurveGeometry::Harmonic(harmonic_pcurve) => {
-            let center = harmonic_pcurve.center();
-            let source_cosine = harmonic_pcurve.cosine();
-            let source_sine = harmonic_pcurve.sine();
-            let cosine = reflection.cos();
-            let sine = reflection.sin();
-            Some(PcurveGeometry::Harmonic(
-                cadmpeg_ir::geometry::pcurve::HarmonicPcurve::try_new(
-                    center.get(),
-                    combine(source_cosine.get(), cosine, source_sine.get(), sine)?,
-                    combine(source_cosine.get(), sine, source_sine.get(), -cosine)?,
-                )
-                .ok()?,
-            ))
-        }
-        PcurveGeometry::Hyperbolic(hyperbolic_pcurve) => {
-            let center = hyperbolic_pcurve.center().get();
-            let (cosine, sine) =
-                reverse_hyperbolic(*hyperbolic_pcurve.cosine(), *hyperbolic_pcurve.sine())?;
-            Some(PcurveGeometry::Hyperbolic(
-                cadmpeg_ir::geometry::pcurve::HyperbolicPcurve::try_new(center, cosine, sine)
-                    .ok()?,
-            ))
-        }
-        PcurveGeometry::SphericalGreatCircle(spherical_great_circle_pcurve) => {
-            spherical_great_circle_pcurve
-                .reflected(reflection)
-                .map(PcurveGeometry::SphericalGreatCircle)
-        }
-        PcurveGeometry::Circle(circle_pcurve) => {
-            let center = circle_pcurve.center();
-            let x_axis = circle_pcurve.x_axis();
-            let y_axis = circle_pcurve.y_axis();
-            let radius = circle_pcurve.radius();
-            let cosine = reflection.cos();
-            let sine = reflection.sin();
-            let reversed_x = Point2::new(
-                cosine * x_axis.u + sine * y_axis.u,
-                cosine * x_axis.v + sine * y_axis.v,
-            );
-            let reversed_y = Point2::new(
-                sine * x_axis.u - cosine * y_axis.u,
-                sine * x_axis.v - cosine * y_axis.v,
-            );
-            [reversed_x.u, reversed_x.v, reversed_y.u, reversed_y.v]
-                .into_iter()
-                .all(f64::is_finite)
-                .then_some(PcurveGeometry::Circle(
-                    cadmpeg_ir::geometry::pcurve::CirclePcurve::try_new(
-                        center.get(),
-                        reversed_x,
-                        reversed_y,
-                        radius.get(),
-                    )
-                    .ok()?,
-                ))
-        }
-        PcurveGeometry::Ellipse(ellipse_pcurve) if { reflection == 0.0 } => Some(
-            PcurveGeometry::Ellipse(ellipse_pcurve.reversed_about_zero()),
-        ),
-        PcurveGeometry::Ellipse(ellipse_pcurve) => {
-            let center = ellipse_pcurve.center();
-            let x_axis = ellipse_pcurve.x_axis();
-            let y_axis = ellipse_pcurve.y_axis();
-            let major_radius = ellipse_pcurve.major_radius();
-            let minor_radius = ellipse_pcurve.minor_radius();
-            let cosine = reflection.cos();
-            let sine = reflection.sin();
-            Some(PcurveGeometry::Harmonic(
-                cadmpeg_ir::geometry::pcurve::HarmonicPcurve::try_new(
-                    center.get(),
-                    combine(
-                        x_axis.get(),
-                        major_radius.get() * cosine,
-                        y_axis.get(),
-                        minor_radius.get() * sine,
-                    )?,
-                    combine(
-                        x_axis.get(),
-                        major_radius.get() * sine,
-                        y_axis.get(),
-                        -minor_radius.get() * cosine,
-                    )?,
-                )
-                .ok()?,
-            ))
-        }
-        PcurveGeometry::Parabola(parabola_pcurve) if { reflection == 0.0 } => Some(
-            PcurveGeometry::Parabola(parabola_pcurve.reversed_about_zero()),
-        ),
-        PcurveGeometry::Hyperbola(hyperbola_pcurve) if { reflection == 0.0 } => Some(
-            PcurveGeometry::Hyperbola(hyperbola_pcurve.reversed_about_zero()),
-        ),
-        PcurveGeometry::Hyperbola(hyperbola_pcurve) => {
-            let center = hyperbola_pcurve.center().get();
-            let x_axis = hyperbola_pcurve.x_axis();
-            let y_axis = hyperbola_pcurve.y_axis();
-            let major_radius = hyperbola_pcurve.major_radius().get();
-            let minor_radius = hyperbola_pcurve.minor_radius().get();
-            // The scaled axes are raw products, admitted where they are
-            // formed.
-            let (cosine, sine) = reverse_hyperbolic(
-                FinitePoint2::new(Point2::new(
-                    x_axis.u * major_radius,
-                    x_axis.v * major_radius,
-                ))?,
-                FinitePoint2::new(Point2::new(
-                    y_axis.u * minor_radius,
-                    y_axis.v * minor_radius,
-                ))?,
-            )?;
-            Some(PcurveGeometry::Hyperbolic(
-                cadmpeg_ir::geometry::pcurve::HyperbolicPcurve::try_new(center, cosine, sine)
-                    .ok()?,
-            ))
-        }
-        _ => None,
-    }
+    pcurve.reversed_in_range([FiniteReal::new(start)?, FiniteReal::new(end)?])
 }
 
 /// Session-backes test entry point for opposite-chart pcurve completion.
@@ -3032,14 +2691,8 @@ fn exact_boundary_pcurve_with_index(
     let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
         return Ok(None);
     };
-    if let Some(candidate) = exact_analytic_isocurve_pcurve_with_index_and_budget(
-        index,
-        curve,
-        surface,
-        range,
-        tolerance,
-        geometry_budget,
-    )? {
+    if let Some(candidate) = exact_analytic_isocurve_pcurve(index, curve, surface, range, tolerance)
+    {
         return Ok(Some(candidate));
     }
     let Some(curve_carrier) = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex) else {
@@ -3468,196 +3121,47 @@ fn exact_boundary_curve_breaks(
     Some(breaks)
 }
 
-fn exact_analytic_isocurve_pcurve_with_index_and_budget(
+/// The line in the chart of a surface of revolution that a circle or an ellipse
+/// follows over `range`, where the whole conic stays within `tolerance` of the
+/// surface points of the line. The parameters are principal at `range[0]`.
+fn exact_analytic_isocurve_pcurve(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     curve: &CurveId,
     surface: &SurfaceId,
     range: [f64; 2],
     tolerance: f64,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<PcurveGeometry>, cadmpeg_core::decode::ResourceLimit> {
-    (|| -> Option<Result<PcurveGeometry, cadmpeg_core::decode::ResourceLimit>> {
-        const SAMPLE_INTERVALS: usize = 8;
-
-        let curve_carrier = (index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex))?;
-        let curve_speed = match curve_carrier.geometry.solved()? {
-            SolvedCurveGeometry::Circle(circle_curve) => {
-                let radius = circle_curve.radius().get();
-                radius.abs()
-            }
-            SolvedCurveGeometry::Ellipse(ellipse_curve) => {
-                let major_radius = ellipse_curve.major_radius().get();
-                let minor_radius = ellipse_curve.minor_radius().get();
-                major_radius.abs().max(minor_radius.abs())
-            }
-            _ => return None,
-        };
-        let surface_carrier = (index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex))?;
-        matches!(
-            surface_carrier.geometry.solved(),
-            Some(
-                SolvedSurfaceGeometry::Cylinder(_)
-                    | SolvedSurfaceGeometry::Cone(_)
-                    | SolvedSurfaceGeometry::Sphere(_)
-                    | SolvedSurfaceGeometry::Torus(_)
-            )
-        )
-        .then_some(())?;
-        let periods = surface_parameter_periods_with_index(index, surface);
-        let mut samples = Vec::new();
-        for index in 0..=SAMPLE_INTERVALS {
-            let parameter = finite_parameter_sample(range, index, SAMPLE_INTERVALS)?;
-            let point = match finite_or_refusal(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                    .within_work_slice(geometry_budget, |admission| {
-                        cadmpeg_ir::eval::decode::curve_point(
-                            admission,
-                            &curve_carrier.geometry,
-                            parameter,
-                        )
-                    }),
-            ) {
-                Ok(Some(point)) => point,
-                Ok(None) => return None,
-                Err(limit) => return Some(Err(limit)),
-            };
-            samples.push(Point2::from(analytic_surface_parameters(
-                &surface_carrier.geometry,
-                point.get(),
-            )?));
+) -> Option<PcurveGeometry> {
+    let curve = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let curve = curve.geometry.solved()?;
+    let surface = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let surface = surface.geometry.solved()?;
+    let form = RevolvedForm::of(surface)?;
+    let (image, extent) = match curve {
+        SolvedCurveGeometry::Circle(circle) => {
+            (form.image(curve, range[0])?, circle.radius().get())
         }
-        unwrap_periodic_lane(periods, &mut samples);
-        let parameter_span = range[1] - range[0];
-        let first = *samples.first()?;
-        let last = *samples.last()?;
-        let mut direction = Point2::new(
-            (last.u - first.u) / parameter_span,
-            (last.v - first.v) / parameter_span,
-        );
-        let angular_tolerance = (tolerance / curve_speed.max(tolerance))
-            .max(EPS_PCURVES_EXACT_ANALYTIC_ISOCURVE_PCURVE_E10);
-        let u_constant = samples
-            .iter()
-            .all(|uv| (uv.u - first.u).abs() <= angular_tolerance);
-        let v_constant = samples
-            .iter()
-            .all(|uv| (uv.v - first.v).abs() <= angular_tolerance);
-        match (u_constant, v_constant) {
-            (true, false) => direction.u = 0.0,
-            (false, true) => direction.v = 0.0,
-            _ => return None,
-        }
-        let varying_scale = if direction.u == 0.0 {
-            &mut direction.v
-        } else {
-            &mut direction.u
-        };
-        (((*varying_scale).abs() - 1.0).abs() <= angular_tolerance).then_some(())?;
-        *varying_scale = varying_scale.signum();
-        let candidate = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(
-                    first.u - direction.u * range[0],
-                    first.v - direction.v * range[0],
-                ),
-                direction,
-            )
-            .ok()?,
-        );
-        let parameter = range[0];
-        let uv = match finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-            geometry_budget.ctx,
-            &candidate,
-            parameter,
-        )) {
-            Ok(Some(uv)) => uv,
-            Ok(None) => return None,
-            Err(limit) => return Some(Err(limit)),
-        };
-        if !geometry_budget.charge() {
+        SolvedCurveGeometry::Ellipse(ellipse) => (
+            form.ellipse_parallel(ellipse, range[0])?,
+            ellipse
+                .major_radius()
+                .get()
+                .max(ellipse.minor_radius().get()),
+        ),
+        _ => return None,
+    };
+    let PcurveGeometry::Line(line) = &image.pcurve else {
+        return None;
+    };
+    // The chart of a sphere ends at the poles.
+    if matches!(surface, SolvedSurfaceGeometry::Sphere(_)) {
+        let reach = std::f64::consts::FRAC_PI_2
+            + (tolerance / extent).max(EPS_PCURVES_EXACT_ANALYTIC_ISOCURVE_PCURVE_E10);
+        let latitude = |at: f64| line.direction().as_raw().v.mul_add(at, line.origin().v);
+        if range.into_iter().any(|at| latitude(at).abs() > reach) {
             return None;
         }
-        let surface_jet = match finite_or_refusal(surface_second_partials(
-            geometry_budget.ctx,
-            &surface_carrier.geometry,
-            uv.u,
-            uv.v,
-        )) {
-            Ok(Some(jet)) => jet.into_raw(),
-            Ok(None) => return None,
-            Err(limit) => return Some(Err(limit)),
-        };
-        let curve_position = match finite_or_refusal(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                .within_work_slice(geometry_budget, |admission| {
-                    cadmpeg_ir::eval::decode::curve_point(
-                        admission,
-                        &curve_carrier.geometry,
-                        parameter,
-                    )
-                }),
-        ) {
-            Ok(Some(point)) => point,
-            Ok(None) => return None,
-            Err(limit) => return Some(Err(limit)),
-        };
-        let curve_tangent = match finite_or_refusal(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                .within_work_slice(geometry_budget, |admission| {
-                    cadmpeg_ir::eval::decode::curve_tangent(
-                        admission,
-                        &curve_carrier.geometry,
-                        parameter,
-                    )
-                }),
-        ) {
-            Ok(Some(tangent)) => tangent,
-            Ok(None) => return None,
-            Err(limit) => return Some(Err(limit)),
-        };
-        let curve_acceleration = match finite_or_refusal(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                .within_work_slice(geometry_budget, |admission| {
-                    cadmpeg_ir::eval::curve_second_derivative(
-                        admission,
-                        &curve_carrier.geometry,
-                        parameter,
-                    )
-                }),
-        ) {
-            Ok(Some(acceleration)) => acceleration,
-            Ok(None) => return None,
-            Err(limit) => return Some(Err(limit)),
-        };
-        let surface_tangent = Vector3::new(
-            direction.u * surface_jet.du.x + direction.v * surface_jet.dv.x,
-            direction.u * surface_jet.du.y + direction.v * surface_jet.dv.y,
-            direction.u * surface_jet.du.z + direction.v * surface_jet.dv.z,
-        );
-        let surface_acceleration = Vector3::new(
-            direction.u * direction.u * surface_jet.duu.x
-                + 2.0 * direction.u * direction.v * surface_jet.duv.x
-                + direction.v * direction.v * surface_jet.dvv.x,
-            direction.u * direction.u * surface_jet.duu.y
-                + 2.0 * direction.u * direction.v * surface_jet.duv.y
-                + direction.v * direction.v * surface_jet.dvv.y,
-            direction.u * direction.u * surface_jet.duu.z
-                + 2.0 * direction.u * direction.v * surface_jet.duv.z
-                + direction.v * direction.v * surface_jet.dvv.z,
-        );
-        let vector_error = |first: Vector3, second: Vector3| {
-            ((first.x - second.x).powi(2)
-                + (first.y - second.y).powi(2)
-                + (first.z - second.z).powi(2))
-            .sqrt()
-        };
-        (Point3::distance(curve_position.get(), surface_jet.point) <= tolerance
-            && vector_error(curve_tangent.get(), surface_tangent) <= tolerance
-            && vector_error(curve_acceleration.get(), surface_acceleration) <= tolerance)
-            .then_some(())?;
-        Some(Ok(candidate))
-    })()
-    .transpose()
+    }
+    (image.departure.of_circle(extent) <= tolerance).then_some(image.pcurve)
 }
 
 fn coincident_pcurve_pair_with_index(
@@ -4413,36 +3917,9 @@ fn decoded_solved_surface_point_with_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
-        return Ok(None);
-    }
-    let evaluated =
-        match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-            .within_work_slice(geometry_budget, |admission| {
-                cadmpeg_ir::eval::decode::surface_point_solved(admission, geometry, u, v)
-            }) {
-            Err(EvaluationFailure::NoValue) => {
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                    .within_work_slice(geometry_budget, |admission| {
-                        model_surface_point_by_id(admission, index, surface, u, v)
-                    })
-            }
-            direct => direct,
-        };
-    match evaluated {
-        Ok(point) => Ok(Some(point.get())),
-        Err(EvaluationFailure::NonFinite(point)) => Ok(Some(point)),
-        Err(EvaluationFailure::WorkExhausted) => Ok(None),
-        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
-        Err(EvaluationFailure::NoValue) => blend_surface_point_inner_with_index_and_budget(
-            index,
-            surface,
-            u,
-            v,
-            depth + 1,
-            geometry_budget,
-        ),
-    }
+    direct_or_model_surface_point(index, surface, u, v, depth, geometry_budget, |admission| {
+        cadmpeg_ir::eval::decode::surface_point_solved(admission, geometry, u, v)
+    })
 }
 
 struct TransferredPcurveFit<'inputs, 'a> {
@@ -5202,15 +4679,10 @@ fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
         return Ok(None);
     };
     match carrier.geometry.solved() {
-        Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => fit_nurbs_surface_parameter(
-            geometry_budget.ctx,
-            nurbs,
-            point,
-            seed,
-            tolerance,
-            geometry_budget,
-        )
-        .map(|parameter| parameter.map(FinitePoint2::get)),
+        Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+            fit_nurbs_surface_parameter(surface, nurbs, point, seed, tolerance, geometry_budget)
+                .map(|parameter| parameter.map(FinitePoint2::get))
+        }
         None => {
             if let Some(parameters) =
                 super::revolution::axis_revolution_surface_parameters_with_index_and_budget(
@@ -5838,10 +5310,9 @@ pub(super) fn pcurve_matches_edge_endpoint_contract(
         .into_iter()
         .flatten()
         .fold(0.0_f64, f64::max);
-    (Point3::distance(coincident_surface[0], edge_endpoints[0]) <= allowance
-        && Point3::distance(coincident_surface[1], edge_endpoints[1]) <= allowance)
-        || (Point3::distance(coincident_surface[0], edge_endpoints[1]) <= allowance
-            && Point3::distance(coincident_surface[1], edge_endpoints[0]) <= allowance)
+    EndMisses::new(coincident_surface, edge_endpoints)
+        .within(allowance)
+        .is_some()
 }
 
 /// The result of evaluating a pcurve's ends through its support surface
@@ -6022,7 +5493,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
     solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<DeferredFinAttachment, cadmpeg_core::CodecError> {
     use crate::xt::carrier::blend::rail_inputs;
-    use crate::xt::emitted::replay_solves::CompactInputKey;
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
     use cadmpeg_ir::index::FastBuildHasher;
     use std::collections::HashMap;
 

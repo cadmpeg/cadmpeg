@@ -15,23 +15,18 @@ use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::serde_erase::json as json_wire;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 
-use cadmpeg_test_support::wire;
-
-use super::super::{
-    mesh_attribute_channels, mesh_texture_asset, mesh_texture_assignments,
-    report_design_projection_gaps,
-};
+use super::super::{mesh_texture_asset, mesh_texture_assignments, report_design_projection_gaps};
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
 use crate::records::feature::scope::DesignParameterScope;
 const TRANSFERRED_DESIGN: DecodeTransfer = DecodeTransfer::at(DecodeDepth::Design, true);
 
 fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("test decode context");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        &[0],
+        &cadmpeg_core::decode::DecodePolicy::default(),
+        run,
+    )
 }
 
 fn report_gaps(report: &mut cadmpeg_ir::codec::DecodeBody, native: &F3dNative) {
@@ -262,42 +257,12 @@ fn mesh_texture_ids_resolve_through_design_table_order() {
 }
 
 #[test]
-fn indexed_mesh_channels_project_default_and_override_selectors() {
-    let attribute = crate::paramesh::MeshAttribute {
-        role: 4,
-        resource_guid: None,
-        authored_name: None,
-        groups: crate::paramesh::UniqueFaceGroups::default(),
-        elements: crate::paramesh::MeshElements::Float {
-            width: crate::paramesh::FloatWidth::Quad,
-            values: (0..80).collect(),
-        },
-        addressing: crate::paramesh::MeshAttributeAddressing::Corner(vec![0, 2]),
-    };
-    let mut unresolved = std::collections::BTreeMap::new();
-    let channels = {
-        mesh_attribute_channels(&[attribute], 3, &[[0, 1, 2]], &mut unresolved)
-            .expect("mesh attribute budget")
-    };
-
-    assert!(unresolved.is_empty());
-    assert_eq!(channels.len(), 1);
-    assert!(matches!(
-        wire::field::<cadmpeg_ir::tessellation::ChannelAddressing>(&channels[0], "addressing"),
-        cadmpeg_ir::tessellation::ChannelAddressing::Corner { .. }
-    ));
-    assert_eq!(channels[0].count(), 5);
-    assert_eq!(channels[0].indices(), [3, 1, 4]);
-    assert_eq!(channels[0].data(), (0..80).collect::<Vec<_>>());
-}
-
-#[test]
 fn mesh_texture_bytes_refuse_one_byte_below_their_retained_ceiling() {
     use std::io::{Cursor, Write};
 
     const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/a.png";
     const DATA: &[u8] = b"PNG texture";
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(ENTRY, stored).unwrap();
@@ -378,31 +343,7 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
             .count(),
         1
     );
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 430;
-            draft.paired_byte_offset = 430;
-            draft.reference_count_offset = 235;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                41, 44, 48, 51, 60, 63, 66, 69, 72,
-            ]);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-            draft.payload = crate::records::feature::scope::DesignScopePayload::Emboss(Some(
-                json_wire::from_value(cadmpeg_core::json!({
-                    "control_words": [7, 9], "native_pair": [17, 23],
-                    "depth_owner": {"value": 60, "offset": 29},
-                    "auxiliary_group": {"value": 72, "offset": 40},
-                    "horizontal_owner": {"value": 63, "offset": 51},
-                    "rotation_owner": {"value": 69, "offset": 82},
-                    "face_group": {"value": 48, "offset": 93},
-                    "vertical_owner": {"value": 66, "offset": 104},
-                    "profile_group": {"value": 41, "offset": 119}
-                }))
-                .unwrap(),
-            ));
-        })
-        .unwrap();
+    crate::test_support::read_emboss_construction(&mut scope, [7, 9]);
     native.design_parameter_scopes = vec![scope];
     let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
     report_gaps(&mut report, &native);
@@ -460,6 +401,34 @@ fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind()));
+}
+
+/// A paste object is stated by the `Base Feature` scope that it owns when that
+/// scope names the source of each copy.
+#[test]
+fn a_paste_object_whose_owned_scope_names_its_sources_has_no_scope_loss() {
+    use crate::design::feature_project::paste_copy::tests::paste_scope;
+    let uninterpreted = |sources: &[u64], object_record: u32| {
+        let owned = paste_scope(sources, &[30]);
+        let stream = crate::ids::native_stream(&owned.id).unwrap();
+        let object = DesignParameterScope::empty(
+            &format!("{stream}:design-parameter-scope#90"),
+            crate::records::feature::scope::DesignFeatureKind::CopyPasteBodies,
+            object_record,
+        );
+        let mut native = F3dNative::default();
+        native.design_parameter_scopes.extend([owned, object]);
+        let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
+        report_gaps(&mut report, &native);
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind())
+    };
+    // The owned scope of the fixture names object 9.
+    assert!(!uninterpreted(&[20], 9));
+    assert!(uninterpreted(&[], 9));
+    assert!(uninterpreted(&[20], 10));
 }
 
 #[test]
@@ -528,18 +497,14 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
     use crate::test_support::reverse_normal::{linked, timeline};
     const LINK: &str = "180f14e0-154e-434b-acff-8bfbd101803c";
     const OTHER_LINK: &str = "2a6b1c7d-0e3f-4a5b-9c8d-7e6f5a4b3c2d";
-    const ORDERED_LINK: &str = "3c7d2e8f-1a4b-4c6d-8e9f-0a1b2c3d4e5f";
     let mut native = F3dNative::default();
     native.design_parameter_scopes = vec![
         linked(100, Some(LINK)),
         linked(200, Some(LINK)),
         linked(250, Some(LINK)),
         linked(400, Some(OTHER_LINK)),
-        linked(500, Some(ORDERED_LINK)),
-        linked(550, Some(ORDERED_LINK)),
-        linked(600, Some(ORDERED_LINK)),
     ];
-    native.design_feature_timelines = vec![timeline(&[100, 200, 500])];
+    native.design_feature_timelines = vec![timeline(&[100, 200])];
     let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
 
     report_gaps(&mut report, &native);
@@ -566,11 +531,102 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
             native.design_parameter_scopes[3].id
         )]
     );
-    assert_eq!(
-        messages(F3dLossCode::FeatureReverseNormalLinkOrderAssumed),
-        [5, 6].map(|at| format!(
-            "Reverse Normal scope {} with link {ORDERED_LINK} takes its timeline position by record order among the linked scopes of its timeline item.",
-            native.design_parameter_scopes[at].id
-        ))
-    );
+}
+
+/// The count over the features cannot see a scope that no timeline positions.
+#[test]
+fn an_emboss_scope_without_a_timeline_position_is_uninterpreted() {
+    use crate::records::feature::scope::DesignFeatureKind;
+    use crate::test_support::reverse_normal::{timeline, STREAM};
+    let mut native = F3dNative::default();
+    native.design_parameter_scopes = [100, 200]
+        .map(|record_index| {
+            DesignParameterScope::empty(
+                &format!("{STREAM}:design-parameter-scope#{record_index}"),
+                DesignFeatureKind::Emboss,
+                record_index,
+            )
+        })
+        .to_vec();
+    for (timelines, unpositioned) in [
+        (vec![timeline(&[100, 200])], None),
+        (vec![timeline(&[100])], Some("1 native feature scope(s)")),
+        (vec![timeline(&[300])], Some("2 native feature scope(s)")),
+    ] {
+        native.design_feature_timelines = timelines;
+        let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
+        report_gaps(&mut report, &native);
+        let counted = report
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind())
+            .map(|loss| loss.message.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(counted.len(), usize::from(unpositioned.is_some()));
+        assert!(counted
+            .iter()
+            .zip(unpositioned)
+            .all(|(message, start)| message.starts_with(start)));
+    }
+}
+
+#[test]
+fn an_emboss_is_interpreted_when_its_profile_face_and_depth_are_stated() {
+    let sketch = cadmpeg_core::json!({"kind": "sketch", "value": "f3d:model:sketch#1"});
+    let unnamed = cadmpeg_core::json!({"kind": "native", "value": {}});
+    let resolved = cadmpeg_core::json!([{"kind": "face", "value": "f3d:brep:entity#1"}]);
+    let named = |target: &serde_json::Value| cadmpeg_core::json!({"kind": "named", "value": [{"target": target}]});
+    let face = cadmpeg_core::json!({
+        "kind": "named",
+        "value": [{"target": unnamed, "resolved": resolved}]
+    });
+    let unread = cadmpeg_core::json!({"kind": "unread"});
+    let empty = cadmpeg_core::json!({"kind": "named", "value": []});
+    let sunk = cadmpeg_core::json!({"kind": "engrave", "value": {"depth": {
+        "kind": "negated", "value": "f3d:model:parameter#1"
+    }}});
+    let unread_depth = cadmpeg_core::json!({"kind": "native", "value": "f3d:wrap_unresolved"});
+    for (label, profile, face, effect, stated) in [
+        ("stated", named(&sketch), face.clone(), &sunk, true),
+        ("unread profile", unread.clone(), face.clone(), &sunk, false),
+        (
+            "unnamed profile",
+            named(&unnamed),
+            face.clone(),
+            &sunk,
+            false,
+        ),
+        ("empty profile", empty.clone(), face.clone(), &sunk, false),
+        ("unread face", named(&sketch), unread, &sunk, false),
+        ("empty face", named(&sketch), empty, &sunk, false),
+        (
+            "unresolved face",
+            named(&sketch),
+            named(&unnamed),
+            &sunk,
+            false,
+        ),
+        ("unread depth", named(&sketch), face, &unread_depth, false),
+    ] {
+        let feature = json_wire::from_value(cadmpeg_core::json!({
+            "id": "f3d:model:feature#1",
+            "native_ref": "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+            "definition": {"operation": {"kind": "emboss", "value": {
+                "profile": {"at": {"kind": "input"}, "picks": profile},
+                "face": {"at": {"kind": "input"}, "picks": face},
+                "effect": effect,
+                "native_options": {},
+                "source_settings": {}
+            }}}
+        }))
+        .expect("emboss feature");
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        ir.design.features.push(feature);
+        let mut losses = Vec::new();
+        crate::decode::report_unstated_embosses(&ir, &mut losses);
+        let counted = losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind());
+        assert_eq!(counted, !stated, "{label}");
+    }
 }

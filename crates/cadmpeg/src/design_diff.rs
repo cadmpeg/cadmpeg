@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
 
+use cadmpeg_ir::design::expr::format_unit;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Unit, ValueKind};
 use cadmpeg_ir::CadIr;
@@ -27,7 +28,7 @@ use serde_json::Value;
 
 use crate::application::refusal::ApplicationError;
 use crate::design_projection::{
-    expression_text, family_label, project, unit_quantity, unit_text, value_json, value_text,
+    expression_text, family_label, project, unit_quantity, value_json, value_text, DesignIndex,
 };
 
 /// Relative tolerance for two finite parameter caches.
@@ -492,10 +493,11 @@ impl Keyed for ResolvedFeature {
 
 fn resolve_document(ir: &CadIr) -> Result<Vec<ResolvedScope>, anyhow::Error> {
     let dependencies = ir.design_dependencies()?;
+    let index = DesignIndex::new(ir);
     let mut scopes = Vec::new();
     for scope in &ir.design.scopes {
         let projection = project(
-            ir,
+            &index,
             &dependencies,
             &scope.definition,
             scope.active_configuration.as_ref(),
@@ -868,7 +870,7 @@ fn match_parameter(
         parameter.value.as_ref().map(|value| {
             let text = value_text(value, parameter.unit.as_ref());
             match (&parameter.unit, value) {
-                (Some(unit), ParameterValue::Number(_)) => format!("{text} {}", unit_text(unit)),
+                (Some(unit), ParameterValue::Number(_)) => format!("{text} {}", format_unit(unit)),
                 _ => text,
             }
         })
@@ -883,8 +885,8 @@ fn match_parameter(
             .value
             .as_ref()
             .map_or(Value::Null, |value| value_json(value, right.unit.as_ref())),
-        a_unit: left.unit.as_ref().map(unit_text),
-        b_unit: right.unit.as_ref().map(unit_text),
+        a_unit: left.unit.as_ref().map(format_unit),
+        b_unit: right.unit.as_ref().map(format_unit),
         a_text: shown(left),
         b_text: shown(right),
         a_expr: left.expression.clone(),
@@ -1145,7 +1147,6 @@ fn kinds_agree(left: &ResolvedParameter, right: &ResolvedParameter) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
-    use std::num::NonZeroI8;
     use std::path::Path;
 
     use cadmpeg_core::serde_erase::json::to_value;
@@ -1168,7 +1169,7 @@ mod tests {
     };
     use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::design::scope::DesignScope;
-    use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+    use cadmpeg_ir::design::units::{Unit, UnitSymbol, ValueKind};
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::{CadIr, ProductDefinition, Storage};
@@ -2124,22 +2125,14 @@ mod tests {
         expression: Expression,
     ) -> DesignParameter {
         DesignParameter {
-            id: parameter_id(side, key),
-            scope: definition_id(side, "part"),
-            owner: None,
-            position: None,
-            name: Some(NonBlankString::new(name).unwrap()),
-            kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
             unit: Some(unit),
-            definition: ParameterDefinition::Expression(expression),
-            value: Some(ParameterValue::Number(real(cache))),
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+            ..cadmpeg_test_support::design::length_parameter(
+                parameter_id(side, key),
+                definition_id(side, "part"),
+                name,
+                ParameterDefinition::Expression(expression),
+                Some(cache),
+            )
         }
     }
 
@@ -2232,24 +2225,15 @@ mod tests {
     }
 
     fn millimeters() -> Unit {
-        Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: NonZeroI8::new(1).unwrap(),
-        }])
+        Unit::from(UnitSymbol::Mm)
     }
 
     fn metres() -> Unit {
-        Unit(vec![UnitFactor {
-            symbol: UnitSymbol::M,
-            power: NonZeroI8::new(1).unwrap(),
-        }])
+        Unit::from(UnitSymbol::M)
     }
 
     fn degrees() -> Unit {
-        Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Deg,
-            power: NonZeroI8::new(1).unwrap(),
-        }])
+        Unit::from(UnitSymbol::Deg)
     }
 
     fn real(value: f64) -> FiniteReal {

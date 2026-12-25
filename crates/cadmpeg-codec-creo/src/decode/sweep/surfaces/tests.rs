@@ -4,9 +4,16 @@ use super::{
     push_saved_spline_loss, transfer_saved_spline_curves, unique_feature_surface_row,
     JoinedLaneRecords,
 };
-use crate::decode::tests::surface_row;
+use crate::test_support::cylinder_geometry;
+use crate::test_support::feature_entity_table;
+use crate::test_support::model_surface;
+use crate::test_support::plane_geometry;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::surface_row;
+use crate::test_support::table_entry;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_test_support::losses::charged_kind;
 
 #[test]
 fn saved_spline_loss_joins_lane_records() {
@@ -58,7 +65,7 @@ fn revolved_nurbs_surface_sweeps_the_directrix_through_nine_columns() {
 
 #[test]
 fn generated_surface_binding_requires_one_matching_row() {
-    let row = surface_row(31, 7, crate::surface::SurfaceKind::Plane);
+    let row = surface_row(31, crate::surface::SurfaceKind::Plane, 7, 0);
     assert!(unique_feature_surface_row(
         std::slice::from_ref(&row),
         31,
@@ -99,15 +106,7 @@ fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
         trim_entities: None,
         trim_vertices: None,
         order_table: None,
-        section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            sketch_plane_entity_id: None,
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
-            offset: 0,
-        }),
+        section_3d: Some(crate::test_support::blank_section()),
         dimensions: None,
         relations: None,
         saved_section: Some(crate::feature::definitions::FeatureSavedSection {
@@ -238,18 +237,14 @@ fn saved_spline_extrusion_transfers_one_surface() {
         panic!("saved spline");
     };
     spline.parameters.as_mut().expect("parameters").value = vec![0.0, 1.0];
-    definition.order_table = Some(crate::feature::definitions::FeatureOrderTable {
-        declared_count: 1,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![crate::feature::definitions::FeatureOrderRow {
+    definition.order_table = Some(crate::test_support::order_table(vec![
+        crate::feature::definitions::FeatureOrderRow {
             external_id: 7,
             internal_id: 1,
             bitmask: 0,
             offset: 0,
-        }],
-        offset: 0,
-    });
+        },
+    ]));
     scan.features.definitions.push(definition);
     scan.features.section_transforms.push(
         crate::placement::FeatureSectionTransform::new(
@@ -272,29 +267,17 @@ fn saved_spline_extrusion_transfers_one_surface() {
     });
     scan.surfaces.rows.push(surface_row(
         20,
-        40,
         crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
+        40,
+        0,
     ));
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            40,
-            29,
-            vec![crate::feature::entity::FeatureEntityTableEntry {
-                entity_id: 20,
-                payload: crate::feature::entity::entry_payload(200, Some(7), None, None),
-                prefixed: false,
-                offset: 0,
-                end_offset: 0,
-            }],
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([20]),
+        feature_entity_table(40, 29, vec![table_entry(20, 200, Some(7))]).with_surface_ids([20]),
     );
     for (id, z) in [(21, -1.0), (22, 1.0)] {
         scan.surfaces
             .rows
-            .push(surface_row(id, 40, crate::surface::SurfaceKind::Plane));
+            .push(surface_row(id, crate::surface::SurfaceKind::Plane, 40, 0));
         scan.planes.outlines.push(crate::surface::OutlinePlane {
             surface_id: id,
             origin: [0.0, 0.0, z],
@@ -373,18 +356,7 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
                 geometry: cylinder.clone(),
                 source_object: None,
             },
-            cadmpeg_ir::geometry::Surface {
-                id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#8").expect("surface"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0., 0., 0.),
-                        Vector3::new(0., 0., 1.),
-                        Vector3::new(1., 0., 0.),
-                    )
-                    .expect("plane"),
-                )),
-                source_object: None,
-            },
+            model_surface(8, plane_geometry([0., 0., 0.], [0., 0., 1.], [1., 0., 0.])),
         ];
         let path = crate::curve::TwoChartPcurveSamples {
             curve_id: 9,
@@ -536,14 +508,13 @@ fn hole_circle_intervals_require_owned_paired_samples() {
             feature_id: 3,
             reversed: false,
             offset_in_payload: 0,
-            frame: crate::surface::PositionalCylinderFrame::new(
+            frame: positional_cylinder_frame(
                 [1., -2., 0.],
                 [0., 0., 1.],
                 [1., 0., 0.],
                 4.,
                 Some(4.),
-            )
-            .expect("bounded cylinder frame"),
+            ),
         });
     scan.curves
         .two_chart_pcurves
@@ -645,19 +616,17 @@ fn hole_circle_intervals_require_owned_paired_samples() {
         ));
         let frame = scan.planes.datum_cylinders[0].frame;
         let shifted_pi = f64::from_bits(std::f64::consts::PI.to_bits() + 2);
-        let mut generator = super::HoleGeneratorProof {
-            curve_id: 9,
-            offset: 13,
-            frames: [frame; 2],
-            bounds: [
-                [[0., std::f64::consts::PI], [0., 4.]],
-                [[std::f64::consts::PI, std::f64::consts::TAU], [0., 4.]],
-            ],
-            paths: [[[std::f64::consts::PI, 0.], [shifted_pi, 4.]]; 2],
-        };
+        let mut patches = [
+            [0., std::f64::consts::PI],
+            [std::f64::consts::PI, std::f64::consts::TAU],
+        ]
+        .map(|angular| super::CylinderPatch {
+            frame,
+            bounds: [angular, [0., 4.]],
+        });
+        let mut paths = [[[std::f64::consts::PI, 0.], [shifted_pi, 4.]]; 2];
         let points = [[-3., -2., 0.], [-3., -2., 4.]];
-        let line = generator
-            .geometry(points)
+        let line = super::hole_generator((9, 13), &patches, paths, points)
             .expect("shared boundary generator");
         assert!(matches!(
             line,
@@ -674,18 +643,17 @@ fn hole_circle_intervals_require_owned_paired_samples() {
                 .zip(expected)
                 .all(|(a, b)| (a - b).abs() < 1.0e-12));
         }
-        generator.bounds[1][0] = [0., std::f64::consts::TAU];
-        let loss = generator
-            .geometry(points)
+        patches[1].bounds[0] = [0., std::f64::consts::TAU];
+        let loss = super::hole_generator((9, 13), &patches, paths, points)
             .expect_err("full cylinder domain refusal");
         assert_eq!(
             loss.code,
             crate::loss::CreoLossCode::HoleGeneratorUnresolved.kind()
         );
         assert!(loss.message.contains("Hole curve 9 at byte 13"));
-        generator.bounds[1][0] = [std::f64::consts::PI, std::f64::consts::TAU];
-        generator.paths[1][1][0] += std::f64::consts::TAU;
-        assert!(generator.geometry(points).is_err());
+        patches[1].bounds[0] = [std::f64::consts::PI, std::f64::consts::TAU];
+        paths[1][1][0] += std::f64::consts::TAU;
+        assert!(super::hole_generator((9, 13), &patches, paths, points).is_err());
         Ok(())
     })
     .expect("sampled hole interval proof");
@@ -696,9 +664,6 @@ fn hole_circle_intervals_require_owned_paired_samples() {
 fn sampled_circle_fixture(
     samples: Vec<[[f64; 2]; 2]>,
 ) -> (crate::container::ContainerScan<'static>, CadIr) {
-    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::math::{Point3, Vector3};
     let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("sampled", &[]));
     scan.features.rows.push(crate::feature::rows::FeatureRow {
         feature_id: 3,
@@ -766,31 +731,11 @@ fn sampled_circle_fixture(
     .collect();
     let mut ir = CadIr::empty();
     ir.geometry.surfaces = vec![
-        Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#7").expect("surface"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                CylinderSurface::try_new(
-                    Point3::new(0., 0., 0.),
-                    Vector3::new(0., 0., 1.),
-                    Vector3::new(1., 0., 0.),
-                    3.,
-                )
-                .expect("cylinder"),
-            )),
-            source_object: None,
-        },
-        Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#8").expect("surface"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                PlaneSurface::try_new(
-                    Point3::new(0., 0., 0.),
-                    Vector3::new(0., 0., 1.),
-                    Vector3::new(1., 0., 0.),
-                )
-                .expect("plane"),
-            )),
-            source_object: None,
-        },
+        model_surface(
+            7,
+            cylinder_geometry([0., 0., 0.], [0., 0., 1.], [1., 0., 0.], 3.),
+        ),
+        model_surface(8, plane_geometry([0., 0., 0.], [0., 0., 1.], [1., 0., 0.])),
     ];
     (scan, ir)
 }
@@ -825,11 +770,7 @@ fn charged_messages(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     code: crate::loss::CreoLossCode,
 ) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    charged_kind(losses, &code.kind())
 }
 
 #[test]
@@ -928,14 +869,8 @@ fn envelope_replay_scan(
     });
     scan.surfaces.rows = rows
         .iter()
-        .map(|(id, offset)| crate::surface::SurfaceRow {
-            id: *id,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 3,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: base + offset,
+        .map(|(id, offset)| {
+            surface_row(*id, crate::surface::SurfaceKind::Cylinder, 3, base + offset)
         })
         .collect();
     scan.surfaces.prototype_records = prototypes
@@ -966,24 +901,8 @@ fn envelope_replay_scan(
     scan
 }
 
-fn first_instance_cylinder(id: u32) -> cadmpeg_ir::geometry::Surface {
-    use cadmpeg_ir::geometry::analytic::CylinderSurface;
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::math::{Point3, Vector3};
-    Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint(format!("creo:visibgeom:surface#{id}"))
-            .expect("surface"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0., 0., 0.),
-                Vector3::new(0., 0., 1.),
-                Vector3::new(1., 0., 0.),
-                3.,
-            )
-            .expect("cylinder"),
-        )),
-        source_object: None,
-    }
+fn first_instance_cylinder_geometry() -> cadmpeg_ir::geometry::SolvedSurfaceGeometry {
+    cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 3.0)
 }
 
 fn run_envelope_replays(
@@ -1010,7 +929,9 @@ fn run_envelope_replays(
 fn a_matching_angular_envelope_replays_the_first_instance_carrier_and_charges_the_summary() {
     let scan = envelope_replay_scan(&[(7, 10), (8, 30)], &[20]);
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(first_instance_cylinder(7));
+    ir.geometry
+        .surfaces
+        .push(model_surface(7, first_instance_cylinder_geometry()));
     let (transferred, losses) = run_envelope_replays(&scan, &mut ir);
     assert_eq!(transferred, 1);
     assert_eq!(ir.geometry.surfaces.len(), 2);
@@ -1054,9 +975,10 @@ fn an_envelope_replay_without_a_resolved_first_instance_stays_native() {
 fn an_envelope_replay_with_two_qualifying_prototypes_stays_native() {
     let scan = envelope_replay_scan(&[(6, 5), (7, 10), (8, 30)], &[8, 20]);
     let mut ir = CadIr::empty();
-    ir.geometry
-        .surfaces
-        .extend([first_instance_cylinder(6), first_instance_cylinder(7)]);
+    ir.geometry.surfaces.extend([
+        model_surface(6, first_instance_cylinder_geometry()),
+        model_surface(7, first_instance_cylinder_geometry()),
+    ]);
     let (transferred, losses) = run_envelope_replays(&scan, &mut ir);
     assert_eq!(transferred, 0);
     assert_eq!(ir.geometry.surfaces.len(), 2);

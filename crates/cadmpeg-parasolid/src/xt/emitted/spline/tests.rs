@@ -2,10 +2,12 @@
 //! Emitted NURBS reader tests.
 
 use super::{
-    curve_descriptor, curve_descriptor_link, scan_arrays, scan_curve_descriptors, unique_knots,
-    unique_surface_knot_span, Arrays, CurveDescriptor,
+    array_spans, curve_descriptor, curve_descriptor_link, curve_patch_plan, f64_values,
+    scan_arrays, scan_curve_descriptors, u16_values, unique_knot_span, unique_knots, Arrays,
+    CurveDescriptor,
 };
-use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
 /// A `00 86` record with attribute 10, node identifier 90 and `fields`
@@ -92,40 +94,26 @@ fn a_b_curve_without_a_sense_byte_never_reads_its_node_identifier() {
 }
 
 #[test]
-fn spline_arrays_materialize_each_identity_once() {
+fn spline_array_spans_locate_every_array_of_a_referenced_attribute() {
+    let values = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
     let mut bytes = Vec::new();
-    for index in 0..128 {
-        let values = if index == 0 { [1.0; 8] } else { [2.0; 8] };
-        bytes.extend(crate::test_support::parasolid::f64_array(0x2d, 12, &values));
+    for values in &values {
+        bytes.extend(crate::test_support::parasolid::f64_array(0x2d, 12, values));
         bytes.extend(crate::test_support::parasolid::u16_array(13, &[3; 8]));
+        bytes.extend(crate::test_support::parasolid::f64_array(0x2d, 14, values));
     }
-    let arrays = scan_arrays(&bytes, None, None);
-    assert_eq!(arrays.f64s[&12], [1.0; 8]);
-    assert_eq!(arrays.u16s[&13], [3; 8]);
-}
-
-#[test]
-fn spline_arrays_materialize_only_referenced_attributes() {
-    let mut bytes = crate::test_support::parasolid::f64_array(0x2d, 12, &[1.0, 2.0, 3.0]);
-    let unrelated_values = vec![4.0; 4096];
-    bytes.extend(crate::test_support::parasolid::f64_array(
-        0x2d,
-        13,
-        &unrelated_values,
-    ));
-    let attributes = std::collections::HashSet::from([12]);
-    let arrays = scan_arrays(&bytes, Some(&attributes), None);
-    assert_eq!(arrays.f64s[&12], [1.0, 2.0, 3.0]);
-    assert!(!arrays.f64s.contains_key(&13));
-}
-
-#[test]
-fn parasolid_scalar_array_values_decode() {
-    let bytes = crate::test_support::parasolid::f64_array(0x2d, 12, &[0.0, 1.0, 2.0]);
-    assert_eq!(
-        scan_arrays(&bytes, None, None).f64s.get(&12).map(Vec::len),
-        Some(3)
-    );
+    let arrays = scan_arrays(&bytes, &std::collections::HashSet::from([12, 13]));
+    let poles: Vec<_> = array_spans(&arrays, 0x2d, 12)
+        .into_iter()
+        .map(|span| f64_values(&bytes, span).unwrap())
+        .collect();
+    assert_eq!(poles, values);
+    let multiplicities: Vec<_> = array_spans(&arrays, 0x7f, 13)
+        .into_iter()
+        .map(|span| u16_values(&bytes, span).unwrap())
+        .collect();
+    assert_eq!(multiplicities, [[3; 8]; 2]);
+    assert!(array_spans(&arrays, 0x2d, 14).is_empty());
 }
 
 #[test]
@@ -174,9 +162,62 @@ fn a_pole_whose_weighted_coordinate_overflows_declines_the_patch() {
 #[test]
 fn missing_surface_knot_arrays_decline_the_patch() {
     assert_eq!(
-        unique_surface_knot_span(&[], &Arrays::default(), (2, 3), 1, &[0.0], &[1]),
+        unique_knot_span(&[], &Arrays::default(), (2, 3), 1, &[0.0], &[1]),
         None
     );
+}
+
+/// A second array with the pole attribute of the curve comes first and holds
+/// the poles of another curve.
+#[test]
+fn a_curve_patch_goes_into_the_pole_array_that_holds_the_curve() {
+    let curve = |height: f64, end: f64| {
+        NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, end, end, end],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(500.0, height, 0.0),
+                Point3::new(1000.0, 0.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap()
+    };
+    let carrier = crate::test_support::parasolid::nurbs_curve_carrier(10, 40);
+    let descriptors = scan_curve_descriptors(&carrier, CurveDescriptor::spatial);
+    let control_attr = u16::try_from(descriptors[&40].control_attr).unwrap();
+    let mut bytes = crate::test_support::parasolid::f64_array(0x2d, control_attr, &[7.0; 9]);
+    let wrapper = bytes.len();
+    bytes.extend(carrier);
+    let writes = curve_patch_plan(
+        &bytes,
+        wrapper,
+        &curve(1000.0, 1.0),
+        &curve(2000.0, 3.0),
+        0.001,
+    )
+    .expect("the arrays that hold the curve");
+    let stored = |write: &super::ArrayWrite| {
+        f64_values(
+            &bytes,
+            super::ArraySpan {
+                start: write.start,
+                count: write.values.len(),
+            },
+        )
+    };
+    let [poles, knots] = writes.as_slice() else {
+        panic!("one pole write and one knot write: {writes:?}")
+    };
+    assert_eq!(
+        stored(poles),
+        Some(vec![0.0, 0.0, 0.0, 0.5, 1.0, 0.0, 1.0, 0.0, 0.0])
+    );
+    assert_eq!(poles.values, [0.0, 0.0, 0.0, 0.5, 2.0, 0.0, 1.0, 0.0, 0.0]);
+    assert_eq!(stored(knots), Some(vec![0.0, 1.0]));
+    assert_eq!(knots.values, [0.0, 3.0]);
 }
 
 fn pointer(out: &mut Vec<u8>, value: u32) {

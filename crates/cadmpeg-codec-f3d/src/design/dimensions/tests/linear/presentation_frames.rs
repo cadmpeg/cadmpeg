@@ -1,39 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::presentation_frame;
 use super::{
     parameter_record, parse_design_parameter_record, Point2, SketchConstraintDefinition,
     SketchEntity, SketchEntityId, SketchGeometry, SketchId,
 };
 use crate::design::dimensions::{frame_readings, governing_presentation_definition};
-use crate::records::dimensions::{
-    DesignDimensionPresentationFrame, DesignDimensionPresentationOperand,
-};
+use crate::records::dimensions::DesignDimensionPresentationFrame;
 
 fn frame(id: &str, operands: [u32; 2]) -> DesignDimensionPresentationFrame {
     DesignDimensionPresentationFrame {
-        id: format!("stream:presentation#{id}"),
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("289".to_owned()).unwrap(),
-        record_index: 0,
-        frame_length: 0,
-        operands: operands
-            .into_iter()
-            .map(|record_index| DesignDimensionPresentationOperand {
-                geometry_record_index: std::num::NonZeroU32::new(record_index).unwrap(),
-                geometry_reference_offset: 0,
-                role: 0,
-                role_offset: 0,
-            })
-            .collect(),
-        presentation_bytes: Vec::new().into(),
-        presentation_byte_offset: 0,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("291".to_owned())
-            .unwrap(),
-        paired_byte_offset: 0,
-        owner_reference: 0,
-        owner_reference_offset: 0,
         governing_owner_record_index: 7,
-        governing_parameter_record_index: 0,
-        governing_companion_record_index: 0,
+        ..presentation_frame(format!("stream:presentation#{id}"), operands)
     }
 }
 
@@ -84,8 +61,7 @@ fn owner_with_several_frames_takes_the_one_that_measures_its_parameter() {
             frames.iter().copied(),
             "stream",
             &projected,
-            &parameter,
-            &parameter_id,
+            super::super::driving(&parameter, &parameter_id),
             1.0e-6,
         )
     };
@@ -93,8 +69,8 @@ fn owner_with_several_frames_takes_the_one_that_measures_its_parameter() {
         assert!(matches!(
             resolve(&frames),
             Some(SketchConstraintDefinition::VerticalDistance { first, second, .. })
-                if first == crate::design::sketches::SketchLocus::Entity(entities[0].id().clone())
-                    && second == crate::design::sketches::SketchLocus::Entity(entities[1].id().clone())
+                if first == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(entities[0].id().clone())
+                    && second == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(entities[1].id().clone())
         ));
     }
     assert!(resolve(&[&stale]).is_none());
@@ -132,8 +108,8 @@ fn presentation_frame_with_the_driven_text_style_states_its_parameter_driven() {
             .is_some_and(|reading| reading.driven)
     };
     let index = parameter.record_index;
-    let mut genesis = vec![1, 1, 0, 0, 0];
-    genesis.resize(57, 0);
+    let mut genesis = Vec::new();
+    crate::design::test_support::push_genesis_block(&mut genesis, 2);
     for properties in [&[0][..], &[1, 0, 0, 0, 0][..], &genesis[..]] {
         assert!(driven(properties, 1, 1, index), "{properties:?}");
         assert!(!driven(properties, 0, 1, index), "{properties:?}");

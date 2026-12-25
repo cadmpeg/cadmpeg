@@ -17,6 +17,8 @@ pub(crate) enum SolidcraftLossCode {
     /// The container marker or the document format tag selects no declared
     /// dialect row.
     SourceDialectUnverified,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// The ZIP central directory was unreadable and members were recovered
     /// from local headers.
     ContainerDirectoryRecovered,
@@ -76,17 +78,31 @@ pub(crate) enum SolidcraftLossCode {
     SketchPlaneUnresolved,
     /// A sketch constraint has no neutral family.
     SketchConstraintNative,
+    /// A field of a native feature or relation is too long, or has no value
+    /// form, for a native option.
+    NativeValueOmitted,
     /// A joint has no neutral form.
     AssemblyJointUnresolved,
-    /// A placement of a component the document does not hold, or one that
-    /// makes a component contain itself, is not placed.
+    /// A joint names an occurrence inside a component that is placed several
+    /// times, and is stated on the first placement.
+    AssemblyJointCopyAssumed,
+    /// A limit of a joint is no range of two numbers.
+    AssemblyJointLimitsUnread,
+    /// A placement of or in a component the document does not hold, or one
+    /// that makes a component contain itself, is not placed.
     AssemblyOccurrenceUnplaced,
+    /// The transform of an occurrence is absent or does not read, so the
+    /// occurrence states no placement.
+    AssemblyPlacementUnread,
     /// Joint links and motion studies were retained without decoding.
     AssemblyLinksUndecoded,
     /// A change the design lists as pending and the decoder does not read.
     PendingChangeUnread,
     /// A split piece named a side that was read from its saved witness point.
     SplitSideInferred,
+    /// A look's opacity is outside the closed unit interval, so the look is
+    /// read as opaque.
+    LookOpacityUnread,
     /// The writer replaced an unsupported result or history prefix with STEP.
     WriterHistoryStepFallback,
     /// A text parameter has no numeric value, so the writer omits it.
@@ -103,12 +119,21 @@ pub(crate) enum SolidcraftLossCode {
     WriterProductMarkerOmitted,
     /// Occurrence transforms retain only the final captured position.
     WriterPositionHistoryBaked,
+    /// A mirror keeps the stored plane, because its source names the plane by a record that the writer cannot follow.
+    WriterMirrorPlaneBaked,
+    /// A suppressed occurrence, or an occurrence inside an omitted component, is left out.
+    WriterSuppressedOccurrenceOmitted,
+    /// A component that only suppressed occurrences reach is left out with its bodies and features.
+    WriterSuppressedComponentOmitted,
+    /// A `Joint` or `Place` feature that uses an omitted occurrence is left out.
+    WriterSuppressedOccurrenceFeatureOmitted,
 }
 
 impl SolidcraftLossCode {
     #[cfg(test)]
     const ALL: &'static [SolidcraftLossCode] = &[
         Self::SourceDialectUnverified,
+        Self::HeaderControlsOmitted,
         Self::ContainerDirectoryRecovered,
         Self::BlobReferenceMalformed,
         Self::BlobMissing,
@@ -136,11 +161,16 @@ impl SolidcraftLossCode {
         Self::SketchCurveUntyped,
         Self::SketchPlaneUnresolved,
         Self::SketchConstraintNative,
+        Self::NativeValueOmitted,
         Self::AssemblyJointUnresolved,
+        Self::AssemblyJointCopyAssumed,
+        Self::AssemblyJointLimitsUnread,
         Self::AssemblyOccurrenceUnplaced,
+        Self::AssemblyPlacementUnread,
         Self::AssemblyLinksUndecoded,
         Self::PendingChangeUnread,
         Self::SplitSideInferred,
+        Self::LookOpacityUnread,
         Self::WriterHistoryStepFallback,
         Self::WriterTextParameterOmitted,
         Self::WriterSpreadsheetLayoutOmitted,
@@ -149,12 +179,17 @@ impl SolidcraftLossCode {
         Self::WriterAssemblyMarkerOmitted,
         Self::WriterProductMarkerOmitted,
         Self::WriterPositionHistoryBaked,
+        Self::WriterMirrorPlaneBaked,
+        Self::WriterSuppressedOccurrenceOmitted,
+        Self::WriterSuppressedComponentOmitted,
+        Self::WriterSuppressedOccurrenceFeatureOmitted,
     ];
 
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
             Self::SourceDialectUnverified => "source.dialect-unverified",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::BlobReferenceMalformed => "container.blob-reference-malformed",
             Self::BlobMissing => "container.blob-missing",
@@ -182,11 +217,16 @@ impl SolidcraftLossCode {
             Self::SketchCurveUntyped => "history.sketch-curve-untyped",
             Self::SketchPlaneUnresolved => "history.sketch-plane-unresolved",
             Self::SketchConstraintNative => "history.sketch-constraint-native",
+            Self::NativeValueOmitted => "history.native-value-omitted",
             Self::AssemblyJointUnresolved => "assembly.joint-unresolved",
+            Self::AssemblyJointCopyAssumed => "assembly.joint-copy-assumed",
+            Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
             Self::AssemblyOccurrenceUnplaced => "assembly.occurrence-unplaced",
+            Self::AssemblyPlacementUnread => "assembly.placement-unread",
             Self::AssemblyLinksUndecoded => "assembly.links-undecoded",
             Self::PendingChangeUnread => "document.pending-change-unread",
             Self::SplitSideInferred => "history.split-side-inferred",
+            Self::LookOpacityUnread => "appearance.opacity-unread",
             Self::WriterHistoryStepFallback => "writer.history-step-fallback",
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
             Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
@@ -195,6 +235,12 @@ impl SolidcraftLossCode {
             Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
             Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
             Self::WriterPositionHistoryBaked => "writer.position-history-baked",
+            Self::WriterMirrorPlaneBaked => "writer.mirror-plane-baked",
+            Self::WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
+            Self::WriterSuppressedComponentOmitted => "writer.suppressed-component-omitted",
+            Self::WriterSuppressedOccurrenceFeatureOmitted => {
+                "writer.suppressed-occurrence-feature-omitted"
+            }
         }
     }
 
@@ -213,6 +259,7 @@ impl SolidcraftLossCode {
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted => Severity::Info,
             Self::SourceDialectUnverified
+            | Self::HeaderControlsOmitted
             | Self::ContainerDirectoryRecovered
             | Self::BlobReferenceMalformed
             | Self::BlobMissing
@@ -233,13 +280,22 @@ impl SolidcraftLossCode {
             | Self::SketchCurveUntyped
             | Self::SketchPlaneUnresolved
             | Self::SketchConstraintNative
+            | Self::NativeValueOmitted
             | Self::AssemblyJointUnresolved
+            | Self::AssemblyJointCopyAssumed
+            | Self::AssemblyJointLimitsUnread
             | Self::AssemblyOccurrenceUnplaced
+            | Self::AssemblyPlacementUnread
             | Self::AssemblyLinksUndecoded
             | Self::PendingChangeUnread
+            | Self::LookOpacityUnread
             | Self::WriterHistoryStepFallback
             | Self::WriterSketchTextOmitted
             | Self::WriterPositionHistoryBaked
+            | Self::WriterMirrorPlaneBaked
+            | Self::WriterSuppressedOccurrenceOmitted
+            | Self::WriterSuppressedComponentOmitted
+            | Self::WriterSuppressedOccurrenceFeatureOmitted
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -260,13 +316,22 @@ impl SolidcraftLossCode {
             | Self::SketchCurveUntyped
             | Self::SketchPlaneUnresolved
             | Self::SketchConstraintNative
+            | Self::NativeValueOmitted
             | Self::SplitSideInferred
             | Self::WriterHistoryStepFallback
             | Self::WriterPresentationFeatureOmitted
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted
-            | Self::WriterPositionHistoryBaked => LossTaxonomy::FeatureHistoryRetained,
-            Self::AssemblyJointUnresolved | Self::AssemblyOccurrenceUnplaced => {
+            | Self::WriterPositionHistoryBaked
+            | Self::WriterMirrorPlaneBaked => LossTaxonomy::FeatureHistoryRetained,
+            Self::AssemblyJointUnresolved
+            | Self::AssemblyJointCopyAssumed
+            | Self::AssemblyJointLimitsUnread
+            | Self::AssemblyOccurrenceUnplaced
+            | Self::AssemblyPlacementUnread
+            | Self::WriterSuppressedOccurrenceOmitted
+            | Self::WriterSuppressedComponentOmitted
+            | Self::WriterSuppressedOccurrenceFeatureOmitted => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
             Self::AssemblyLinksUndecoded
@@ -285,9 +350,10 @@ impl SolidcraftLossCode {
             Self::CurveApproximated | Self::BlendReduced | Self::SweepReduced => {
                 LossTaxonomy::ProceduralReduced
             }
-            Self::WriterSketchTextOmitted | Self::WriterSpreadsheetLayoutOmitted => {
-                LossTaxonomy::MetadataNotTransferred
-            }
+            Self::LookOpacityUnread
+            | Self::WriterSketchTextOmitted
+            | Self::HeaderControlsOmitted
+            | Self::WriterSpreadsheetLayoutOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
             Self::ModelCacheAbsent => LossTaxonomy::MissingGeometryStream,
@@ -309,8 +375,6 @@ impl SolidcraftLossCode {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::SolidcraftLossCode;
 
     #[test]
@@ -343,6 +407,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "source.dialect-unverified",
+                "metadata.header-controls-omitted",
                 "container.directory-recovered",
                 "container.blob-reference-malformed",
                 "container.blob-missing",
@@ -370,11 +435,16 @@ mod tests {
                 "history.sketch-curve-untyped",
                 "history.sketch-plane-unresolved",
                 "history.sketch-constraint-native",
+                "history.native-value-omitted",
                 "assembly.joint-unresolved",
+                "assembly.joint-copy-assumed",
+                "assembly.joint-limits-unread",
                 "assembly.occurrence-unplaced",
+                "assembly.placement-unread",
                 "assembly.links-undecoded",
                 "document.pending-change-unread",
                 "history.split-side-inferred",
+                "appearance.opacity-unread",
                 "writer.history-step-fallback",
                 "writer.text-parameter-omitted",
                 "writer.spreadsheet-layout-omitted",
@@ -383,24 +453,20 @@ mod tests {
                 "writer.assembly-marker-omitted",
                 "writer.product-marker-omitted",
                 "writer.position-history-baked",
+                "writer.mirror-plane-baked",
+                "writer.suppressed-occurrence-omitted",
+                "writer.suppressed-component-omitted",
+                "writer.suppressed-occurrence-feature-omitted",
             ]
         );
     }
 
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in SolidcraftLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            SolidcraftLossCode::ALL.iter().map(|code| code.code()),
+            u8::is_ascii_lowercase,
+        );
     }
 
     #[test]

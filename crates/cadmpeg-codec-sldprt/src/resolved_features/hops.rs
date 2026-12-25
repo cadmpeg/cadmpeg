@@ -27,7 +27,7 @@ const VECTOR_TRAILER: [u8; 4] = [0; 4];
 
 /// The classes of a hop that wraps no other: the class, its code in a
 /// `FACE_ID_2001` list (§5), and its own words.
-const CLASSES: [(&str, u32, usize); 10] = [
+const CLASSES: [(&str, u32, usize); 20] = [
     ("moFromSktEntSurfIdRep_c", 74, 1),
     ("moFromSktEnt3IntSurfIdRep_c", 83, 3),
     ("moEndFaceSurfIdRep_c", 40, 2),
@@ -38,6 +38,16 @@ const CLASSES: [(&str, u32, usize); 10] = [
     ("moSweepSideSurfIdRep_c", 46, 2),
     ("moSimpleSurfIdRep_c", 77, 1),
     ("moThinOffsetSurfIdRep_c", 78, 1),
+    ("moBendEndSurfIdRep_c", 39, 2),
+    ("moRadiateSurfIdRep_c", 44, 2),
+    ("moThinClosingSurfIdRep_c", 47, 2),
+    ("moUnBendSurfIdRep_c", 48, 2),
+    ("moDraftSurfIdRep_c", 70, 1),
+    ("moFaceBlendSurfIdRep_c", 71, 1),
+    ("moSideFace3IntSurfIdRep_c", 82, 3),
+    ("moMoldPartingGeomSurfIdRep_c", 86, 2),
+    ("moNetSideSurfIdRep_c", 100, 2),
+    ("moPenetratedFace3IntSurfIdRep_c", 101, 3),
 ];
 
 /// What [`selection_hops`] reads of the reference vectors of a lane.
@@ -53,6 +63,110 @@ pub(crate) struct SelectionHops<'c> {
     /// order settle, by its map index (the tag with bit 15 clear). A
     /// contradicted tag is not listed.
     pub(crate) classes: HashMap<u16, &'c str>,
+}
+
+/// The classes of a hop that wraps the hop of a face it copies or offsets: the class, its code
+/// in a `FACE_ID_2001` list (§5), and its own words, which stand before the wrapped hop there and
+/// after it in a lane. A word that the lane leaves out is `0`.
+const WRAPPING_CLASSES: [(&str, u32, usize); 10] = [
+    ("moDerivedSurfIdRep_c", code::DERIVED, 1),
+    ("moPLineSurfIdRep_c", code::SPLIT_LINE, 1),
+    ("moMirPatternSurfIdRep_c", code::MIRROR_PATTERN, 0),
+    ("moMirPatternSurfIdRep2_c", code::MIRROR_PATTERN_2, 1),
+    ("moIndirectSurfIdRep_c", code::INDIRECT, 0),
+    ("moLPatternSurfIdRep_c", code::LINEAR_PATTERN, 2),
+    ("moCirPatternSurfIdRep_c", code::CIRCULAR_PATTERN, 1),
+    ("moCirPatternSurfIdRep2_c", code::CIRCULAR_PATTERN_2, 2),
+    ("moShellSurfIdRep_c", code::SHELL, 0),
+    ("moCopySurfIdRep_c", code::COPY, 1),
+];
+
+/// The codes of the wrapping classes in a `FACE_ID_2001` list.
+pub(crate) mod code {
+    pub(crate) const CIRCULAR_PATTERN: u32 = 52;
+    pub(crate) const COPY: u32 = 53;
+    pub(crate) const DERIVED: u32 = 55;
+    pub(crate) const INDIRECT: u32 = 56;
+    pub(crate) const LINEAR_PATTERN: u32 = 57;
+    pub(crate) const MIRROR_PATTERN: u32 = 59;
+    pub(crate) const SPLIT_LINE: u32 = 62;
+    pub(crate) const SHELL: u32 = 65;
+    pub(crate) const CIRCULAR_PATTERN_2: u32 = 124;
+    pub(crate) const MIRROR_PATTERN_2: u32 = 132;
+}
+
+/// Whether the wrapping class `class` has a code.
+pub(crate) fn listed_class(class: &str) -> bool {
+    WRAPPING_CLASSES.iter().any(|(name, _, _)| *name == class)
+}
+
+/// The own words of the wrapping class whose code is `code`.
+pub(crate) fn wrapper_words(code: u32) -> Option<usize> {
+    let mut classes = WRAPPING_CLASSES.iter();
+    classes
+        .find(|(_, known, _)| *known == code)
+        .map(|(_, _, words)| *words)
+}
+
+/// A `FACE_ID_2001` list of a wrapping class.
+pub(crate) struct Wrapped<'a> {
+    pub(crate) code: u32,
+    /// The source id of the feature that made the face.
+    pub(crate) producer: u32,
+    /// The own words of the hop.
+    pub(crate) words: &'a [u32],
+    /// The list of the face that the hop copies or offsets.
+    pub(crate) inner: &'a [u32],
+}
+
+/// The parts of `list`, whose first hop is of a wrapping class.
+pub(crate) fn split_wrapped(list: &[u32]) -> Option<Wrapped<'_>> {
+    let &[code, producer, _, 0, ref fields @ ..] = list else {
+        return None;
+    };
+    let (words, inner) = fields.split_at_checked(wrapper_words(code)?)?;
+    Some(Wrapped {
+        code,
+        producer,
+        words,
+        inner,
+    })
+}
+
+/// The instance that the own words `words` of a circular pattern's hop of the
+/// class `code` name: positive on the first arm, negative on the second, which
+/// turns against it. `None` for a hop of another class.
+pub(crate) fn circular_instance(code: u32, words: &[u32]) -> Option<i32> {
+    match (code, words) {
+        (code::CIRCULAR_PATTERN, &[first]) | (code::CIRCULAR_PATTERN_2, &[first, 0]) => {
+            i32::try_from(first).ok()
+        }
+        (code::CIRCULAR_PATTERN_2, &[0, second]) => Some(-i32::try_from(second).ok()?),
+        _ => None,
+    }
+}
+
+/// The `FACE_ID_2001` list of a hop of `class` that wraps the hop of the list `inner` and
+/// writes `words` after it.
+pub(crate) fn wrapper_list(
+    class: &str,
+    producer: u32,
+    timestamp: u32,
+    words: &[u32],
+    inner: &[u32],
+) -> Option<Vec<u32>> {
+    let &(_, code, own) = WRAPPING_CLASSES
+        .iter()
+        .find(|(name, _, _)| *name == class)?;
+    let written = words.len().min(own);
+    if words[written..].iter().any(|word| *word != 0) {
+        return None;
+    }
+    let mut list = vec![code, producer, timestamp, 0];
+    list.extend_from_slice(&words[..written]);
+    list.resize(list.len() + own - written, 0);
+    list.extend_from_slice(inner);
+    Some(list)
 }
 
 /// The own words one identity class writes (`sldprt.md` §2.3).

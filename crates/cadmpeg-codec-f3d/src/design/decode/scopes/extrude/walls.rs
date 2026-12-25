@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The thin-wall block of a current reference-aware Extrude (§3.1).
 
+use super::super::shared_frames::MARKED_REFERENCE_LEN;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
 use super::super::shared_frames::marked_record_reference;
@@ -12,8 +13,7 @@ use crate::records::feature::extrude::{
     DesignExtrudeMeasurement, DesignExtrudePrologue, DesignExtrudeWall, DesignExtrudeWallLocation,
     DesignExtrudeWalls,
 };
-
-const MARKED_REFERENCE_LEN: usize = 11;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 
 /// A nullable slot at `at`: the record index it names and the offset after it.
 fn nullable_slot(bytes: &[u8], at: usize, members: &[u32]) -> Option<(Option<u32>, usize)> {
@@ -67,6 +67,38 @@ fn second_side_extent(
     }
 }
 
+/// The last type version of the Extrude scope without a thin-wall block.
+const LAST_VERSION_WITHOUT_WALLS: u32 = 6;
+
+/// Whether the scope of `prologue` stores a thin-wall block. In a scope of
+/// `typed` references, and in a scope of a type version up to 6, the
+/// profile-group count follows the word that ends the distance tail.
+/// `version` is absent where the type table does not register the scope.
+pub(crate) fn stores_wall_block(
+    prologue: &DesignExtrudePrologue,
+    typed: bool,
+    version: Option<u32>,
+) -> bool {
+    !typed
+        && version.is_none_or(|version| version > LAST_VERSION_WITHOUT_WALLS)
+        && matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
+}
+
+/// Read no thin-wall block in an Extrude `scope` whose type `version` stores
+/// none.
+pub(in crate::design::decode::scopes) fn withhold_absent_walls(
+    scope: &mut DesignParameterScope,
+    version: Option<u32>,
+) {
+    let typed = scope.has_typed_references();
+    if let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() {
+        let stored = extrude
+            .extrude_prologue
+            .is_some_and(|prologue| stores_wall_block(&prologue, typed, version));
+        extrude.extrude_walls = extrude.extrude_walls.filter(|_| stored);
+    }
+}
+
 /// The thin-wall block of a current reference-aware Extrude: the prefix and
 /// the control word after the second-side extent, which are zero in a one-sided
 /// or face-target form, the nullable side-two taper slot, a zero byte, the
@@ -82,7 +114,6 @@ pub(crate) fn exact_extrude_walls(
         side_extent_discriminators: [first_side, _],
         side_extent_discriminator_offsets: [first_at, second_at],
         first_side_target_ordinal: None,
-        opaque_distance_word: None,
         ..
     } = prologue
     else {

@@ -43,11 +43,41 @@ impl Parameter {
         }
     }
 
+    /// The length the parameter stores.
+    pub(crate) fn length(&self) -> Option<Length> {
+        match self.value {
+            Some(ParameterValue::Length(length)) => Some(length),
+            _ => None,
+        }
+    }
+
+    /// The angle the parameter stores.
+    pub(crate) fn angle(&self) -> Option<Angle> {
+        match self.value {
+            Some(ParameterValue::Angle(angle)) => Some(angle),
+            _ => None,
+        }
+    }
+
+    /// The radius that a radius or a diameter dimension states, where it is
+    /// positive.
+    pub(crate) fn radius(&self) -> Option<f64> {
+        let value = self.length()?.get();
+        let radius = match self.display? {
+            DimensionDisplay::Radius => value,
+            DimensionDisplay::Diameter => value * 0.5,
+        };
+        (radius > 0.0).then_some(radius)
+    }
+
     /// The value the parameter stores, where it is one of `quantity`.
-    pub(crate) fn stored(&self, quantity: Quantity) -> Option<&ParameterValue> {
-        self.value
-            .as_ref()
-            .filter(|_| self.quantity() == Some(quantity))
+    pub(crate) fn stored(&self, quantity: Quantity) -> Option<FiniteReal> {
+        match (self.value.as_ref()?, quantity) {
+            (ParameterValue::Length(length), Quantity::LENGTH) => FiniteReal::new(length.get()),
+            (ParameterValue::Angle(angle), Quantity::ANGLE) => FiniteReal::new(angle.get()),
+            (ParameterValue::Real(real), Quantity::REAL) => Some(*real),
+            _ => None,
+        }
     }
 }
 

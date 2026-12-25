@@ -65,7 +65,7 @@ impl PartIndices {
         let Some(instances) = self.of_part.get(part) else {
             return (1, 1);
         };
-        let Some(position) = instances.iter().position(|item| *item == instance) else {
+        let Some(position) = instances.binary_search(&instance).ok() else {
             return (1, 1);
         };
         let previous = position

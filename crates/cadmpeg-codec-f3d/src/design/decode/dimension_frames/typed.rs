@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read dimension frames whose references are 51-byte typed local references.
 
+use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 
@@ -51,15 +52,13 @@ fn is_source_kind_instance(source_kind: &str, kind: &str) -> bool {
     source_kind
         .strip_prefix(kind)
         .and_then(|rest| rest.strip_prefix('-'))
-        .is_some_and(|instance| {
-            !instance.is_empty() && instance.bytes().all(|byte| byte.is_ascii_digit())
-        })
+        .is_some_and(is_decimal_digits)
 }
 
 /// What a frame of one stream is checked against.
 struct StreamContext<'a> {
     /// Type GUID of each registered record.
-    record_types: HashMap<u64, (&'a str, u32)>,
+    record_types: crate::design::decode::meta::StreamTypes<'a>,
     /// Type GUID of each class tag.
     class_types: HashMap<u32, &'a str>,
     null_locus: NullLocus,
@@ -87,8 +86,8 @@ impl IntervalHeaders {
 impl StreamContext<'_> {
     fn record_type(&self, record_index: u32) -> Option<&str> {
         self.record_types
-            .get(&u64::from(record_index))
-            .map(|(type_guid, _)| *type_guid)
+            .get(u64::from(record_index))
+            .map(|(type_guid, _)| type_guid)
     }
 
     /// The typed reference at `at` when its type GUID is the type of its

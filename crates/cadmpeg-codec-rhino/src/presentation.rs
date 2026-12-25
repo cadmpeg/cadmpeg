@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino appearance, grouping, and lighting presentation records.
 
+use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
@@ -18,16 +20,15 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, direct_checksum_ranges, verify_checksum_ranges, ArchiveVersion,
-    BoundedReader, ChecksumStatus, FramingError,
+    checked_count_bytes, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader,
+    FramingError,
 };
 use crate::container::{give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan};
-use crate::instances::hex;
 use crate::loss::RhinoLossCode;
 use crate::objects::{
     apply_attribute_userdata, parse_attribute_userdata, parse_attributes, parse_class_wrapper,
     parse_class_wrapper_with_userdata, parse_user_string_list, AttributeUserdataDescriptor,
-    ClassUserdata, ObjectAttributes, UserdataDescriptor, USER_STRING_LIST,
+    ClassDescriptor, ClassUserdata, ObjectAttributes, UserdataDescriptor, USER_STRING_LIST,
 };
 use crate::settings::{self, MillimeterScale, StandardUnit, UnitBinding};
 use crate::wire::{read_finite, scaled_coordinate, uuid, Uuid};
@@ -1316,14 +1317,8 @@ fn object_attributes_presentation(
         offset: source_offset,
         uuid: source_uuid,
     } = source;
-    let rendering = match rendering_attributes(
-        data,
-        attributes.rendering_range.clone(),
-        archive,
-        settings::RenderingAttributesKind::Object,
-    ) {
+    let rendering = match rendering_attributes(attributes.rendering.as_ref()) {
         Ok(rendering) => rendering,
-        Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
         Err(error) => {
             push_presentation_loss( losses, RhinoLossCode::PresentationRecordDropped, format_args!(
                 "object rendering attributes at offset {source_offset} could not be transferred: {error}"
@@ -1727,18 +1722,27 @@ fn classify_rdk_material_payload(
     ))
 }
 
+/// The class userdata that holds an RDK material instance.
+fn rdk_material_records(
+    userdata: &[UserdataDescriptor],
+) -> impl DoubleEndedIterator<Item = &ClassUserdata> {
+    userdata
+        .iter()
+        .filter_map(UserdataDescriptor::known)
+        .filter(|value| {
+            value.class_uuid == RDK_CLASS
+                && value.item_uuid == RDK_USERDATA
+                && (value.application_uuid.is_none()
+                    || value.application_uuid == Some(RDK_APPLICATION))
+        })
+}
+
 fn legacy_rdk_material_instance_id(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     userdata: &[UserdataDescriptor],
 ) -> Result<Option<Uuid>, CodecError> {
-    for value in userdata.iter().filter_map(UserdataDescriptor::known).rev() {
-        if value.class_uuid != RDK_CLASS
-            || value.item_uuid != RDK_USERDATA
-            || (value.application_uuid.is_some() && value.application_uuid != Some(RDK_APPLICATION))
-        {
-            continue;
-        }
+    for value in rdk_material_records(userdata).rev() {
         match parse_legacy_rdk_material_instance_id(ctx, data, value.payload_range.clone()) {
             Ok(Some(instance)) => return Ok(Some(instance)),
             Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
@@ -1753,13 +1757,7 @@ fn rdk_material_userdata_requires_opaque(
     data: &[u8],
     userdata: &[UserdataDescriptor],
 ) -> Result<bool, CodecError> {
-    for value in userdata.iter().filter_map(UserdataDescriptor::known) {
-        if value.class_uuid != RDK_CLASS
-            || value.item_uuid != RDK_USERDATA
-            || (value.application_uuid.is_some() && value.application_uuid != Some(RDK_APPLICATION))
-        {
-            continue;
-        }
+    for value in rdk_material_records(userdata) {
         match classify_rdk_material_payload(ctx, data, value.payload_range.clone()) {
             Ok(RdkMaterialPayload::Compatibility(_)) => {}
             Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
@@ -1810,13 +1808,7 @@ fn class_data(
     expected: Uuid,
 ) -> Result<Range<usize>, FramingError> {
     let class = parse_class_wrapper(data, record.body(), archive, &mut Diagnostics::new())?;
-    if class.class_uuid != expected {
-        return Err(FramingError::structural(
-            record.range.start,
-            "table record has the wrong class",
-        ));
-    }
-    Ok(class.class_data_range)
+    expect_class(class, record, expected)
 }
 
 fn class_data_prefix(
@@ -1832,6 +1824,15 @@ fn class_data_prefix(
         archive,
         &mut Diagnostics::new(),
     )?;
+    expect_class(class, record, expected)
+}
+
+/// The class data range of `class`, which must be of the `expected` class.
+fn expect_class(
+    class: ClassDescriptor,
+    record: &Record,
+    expected: Uuid,
+) -> Result<Range<usize>, FramingError> {
     if class.class_uuid != expected {
         return Err(FramingError::structural(
             record.range.start,
@@ -1960,15 +1961,10 @@ fn parse_light_record_attributes(
     if let Some(item) = attributes_chunk.as_ref() {
         let child = attributes
             .as_ref()
-            .and_then(|value| value.rendering_range.clone());
-        let direct = direct_checksum_ranges(&item.body(), child.as_slice())?;
-        if let ChecksumStatus::Mismatch { expected, actual } =
-            verify_checksum_ranges(data, item, &direct)?
-        {
-            warnings.push_coded(RhinoLossCode::IntegrityFailure, format_args!(
-                "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-                item.header_start, item.typecode
-            ));
+            .and_then(|value| value.rendering.as_ref())
+            .map(|value| value.range.clone());
+        if let Some(note) = direct_checksum_note(data, item, child.as_slice())? {
+            warnings.push_coded(RhinoLossCode::IntegrityFailure, note);
         }
     }
     let Some(attributes) = attributes.as_mut() else {
@@ -2027,13 +2023,7 @@ fn class_data_with_userdata(
 ) -> Result<(Range<usize>, Vec<UserdataDescriptor>), FramingError> {
     let (class, userdata) =
         parse_class_wrapper_with_userdata(data, record.body(), archive, &mut Diagnostics::new())?;
-    if class.class_uuid != expected {
-        return Err(FramingError::structural(
-            record.range.start,
-            "table record has the wrong class",
-        ));
-    }
-    Ok((class.class_data_range, userdata))
+    Ok((expect_class(class, record, expected)?, userdata))
 }
 
 /// The value of `value`, or `None` with the cause and the text of its
@@ -2149,8 +2139,8 @@ fn parse_texture(
             referenced_byte_count: value.content_hash.byte_count,
             hash_time: value.content_hash.hash_time,
             content_time: value.content_hash.content_time,
-            name_sha1: hex(&value.content_hash.name_sha1),
-            content_sha1: hex(&value.content_hash.content_sha1),
+            name_sha1: lower_hex(&value.content_hash.name_sha1),
+            content_sha1: lower_hex(&value.content_hash.content_sha1),
             path_status: value.path_status,
             embedded_file_uuid: value.embedded_file_id.map(|id| format!("{id}")),
         })
@@ -2649,35 +2639,41 @@ fn parse_group(
     })
 }
 
-/// Makes source identities unique when the archive repeats a group UUID or
-/// archive index. The serialized identity remains in `source_uuid` and
-/// `archive_index`; the suffix identifies the particular source record.
-fn disambiguate_group_ids(groups: &mut [GroupRecord]) -> usize {
-    let mut counts = HashMap::<&str, usize>::new();
-
-    for group in groups.iter() {
-        if let Some(count) = counts.get_mut(group.id.as_str()) {
-            *count += 1;
-        } else {
-            counts.insert(group.id.as_str(), 1);
-        }
+/// Makes the record identities of one table unique where the archive repeats a
+/// UUID or archive index. Every record that shares its identity gets the
+/// offset and position of its own record as a suffix, because no one of them
+/// owns the shared key; its `source_uuid` and `archive_index` keep that key.
+/// `rows` holds the identity and source offset of each record in table order.
+fn separate_repeated_ids(
+    losses: &mut Vec<LossNote>,
+    kind: &str,
+    mut rows: Vec<(&mut String, u64)>,
+) {
+    let ids = unique_index(rows.iter().map(|(id, _)| (id.as_str(), ())));
+    let repeated = rows
+        .iter()
+        .map(|(id, _)| ids.get(id.as_str()) == Some(&None))
+        .collect::<Vec<_>>();
+    drop(ids);
+    let mut separated = 0_usize;
+    for (order, ((id, source_offset), _)) in rows
+        .iter_mut()
+        .zip(repeated)
+        .enumerate()
+        .filter(|(_, (_, repeated))| *repeated)
+    {
+        **id = format!("{id}-source-offset-{source_offset:016x}-record-{order:06}");
+        separated += 1;
     }
-    let mut duplicate_indices = Vec::new();
-    for (order, group) in groups.iter().enumerate() {
-        if counts.get(group.id.as_str()).copied() != Some(1) {
-            duplicate_indices.push(order);
-        }
-    }
-    drop(counts);
-    let changed = duplicate_indices.len();
-    for order in duplicate_indices {
-        let group = &mut groups[order];
-        group.id = format!(
-            "{}-source-offset-{:016x}-record-{order:06}",
-            group.id, group.source_offset
+    if separated != 0 {
+        push_presentation_loss(
+            losses,
+            RhinoLossCode::DuplicateRecordResolved,
+            format_args!(
+                "{separated} {kind} source identities were disambiguated by source offset"
+            ),
         );
     }
-    changed
 }
 
 fn parse_light(
@@ -2775,42 +2771,14 @@ fn parse_light(
     })
 }
 
-fn push_light(
-    lights: &mut Vec<LightRecord>,
-    indexes: &mut HashMap<Uuid, usize>,
-    mut light: LightRecord,
-) -> Result<(), CodecError> {
-    let source_id = parse_uuid_text(&light.source_uuid)
-        .ok_or_else(|| CodecError::malformed("light source UUID is invalid"))?;
-    if !source_id.is_nil() {
-        if let std::collections::hash_map::Entry::Vacant(e) = indexes.entry(source_id) {
-            e.insert(lights.len());
-        } else {
-            light.id = format!("{}-offset-{}", light.id, light.source_offset);
-        }
-    }
-
-    lights.push(light);
-    Ok(())
-}
-
 fn segments(reader: &mut BoundedReader<'_>) -> Result<Vec<SourceLinetypeSegment>, FramingError> {
-    let count = reader.i32()?;
-    let bytes = crate::chunks::checked_count_bytes(
-        count,
-        12,
-        reader.remaining(),
-        1 << 16,
-        reader.position(),
-    )?;
     let mut values = Vec::new();
-    for _ in 0..bytes / 12 {
-        let length = read_finite(reader, "linetype segment length")?;
+    settings::read_linetype_segments(reader, |length, segment_type| {
         values.push(SourceLinetypeSegment {
             length,
-            segment_type: reader.u32()?,
+            segment_type,
         });
-    }
+    })?;
     Ok(values)
 }
 
@@ -2823,12 +2791,8 @@ fn parse_linetype(
     source_offset: usize,
 ) -> Result<LinetypeRecord, PatternTransferError> {
     let (mut reader, version) = anonymous(data, range, archive)?;
-    let mut cap = 0;
-    let mut join = 0;
-    let mut width = FiniteReal::ONE;
-    let mut width_units = 0;
+    let mut style = settings::LinetypeStyle::default();
     let mut taper = Vec::new();
-    let mut always = false;
     let (component, values) = if version.0 == 1 && version.1 >= 0 {
         let index = reader.i32()?;
         let name = crate::settings::utf16_retained(ctx, &mut reader, "Rhino legacy linetype name")?;
@@ -2849,56 +2813,19 @@ fn parse_linetype(
     } else if version.0 == 2 && version.1 >= 0 {
         let component = component(ctx, data, &mut reader, archive)?;
         let values = segments(&mut reader)?;
-        let mut item = if version.1 >= 1 { reader.u8()? } else { 0 };
-        if item == 1 {
-            cap = reader.u8()?;
-            item = reader.u8()?;
-        }
-        if item == 2 {
-            join = reader.u8()?;
-            item = reader.u8()?;
-        }
-        if version.1 >= 2 {
-            if item == 3 {
-                width = read_finite(&mut reader, "linetype width")?;
-                item = reader.u8()?;
+        let mut finite = true;
+        style = settings::read_linetype_style(&mut reader, version.1, |[first, second]| {
+            match (FiniteReal::new(first), FiniteReal::new(second)) {
+                (Some(first), Some(second)) => taper.push([first, second]),
+                _ => finite = false,
             }
-            if item == 4 {
-                width_units = reader.u8()?;
-                item = reader.u8()?;
-            }
-            if item == 5 {
-                let count = reader.i32()?;
-                let bytes = crate::chunks::checked_count_bytes(
-                    count,
-                    16,
-                    reader.remaining(),
-                    1 << 16,
-                    reader.position(),
-                )?;
-
-                let mut invalid = false;
-                for _ in 0..bytes / 16 {
-                    let first = reader.f64()?;
-                    let second = reader.f64()?;
-                    match (FiniteReal::new(first), FiniteReal::new(second)) {
-                        (Some(first), Some(second)) if !invalid => taper.push([first, second]),
-                        _ => invalid = true,
-                    }
-                }
-                if invalid {
-                    return Err(FramingError::structural(
-                        reader.position(),
-                        "linetype taper is not finite",
-                    )
-                    .into());
-                }
-                item = reader.u8()?;
-            }
-        }
-        if version.1 >= 3 && item == 6 {
-            always = reader.bool()?;
-            let _next_item = reader.u8()?;
+        })?;
+        if !finite {
+            return Err(FramingError::structural(
+                reader.position(),
+                "linetype taper is not finite",
+            )
+            .into());
         }
         (component, values)
     } else {
@@ -2913,7 +2840,7 @@ fn parse_linetype(
     reader.skip_remaining()?;
     let mut segments = Vec::new();
     for segment in values {
-        let length_millimeters = if always {
+        let length_millimeters = if style.always_model_distance {
             let scale = pattern_document_scale(binding)?;
             scaled_coordinate(segment.length.get(), scale).map_err(|unscaled| {
                 unscaled.charge(FramingError::structural(
@@ -2941,12 +2868,12 @@ fn parse_linetype(
         source_uuid: (!id.is_nil()).then(|| format!("{id}")),
         name: component.name,
         segments,
-        line_cap: cap,
-        line_join: join,
-        width,
-        width_units,
+        line_cap: style.line_cap,
+        line_join: style.line_join,
+        width: style.width,
+        width_units: style.width_units,
         taper_points: taper,
-        always_model_distance: always,
+        always_model_distance: style.always_model_distance,
     })
 }
 
@@ -3205,7 +3132,7 @@ fn named_child(
     Ok(cadmpeg_core::json!({
         "offset": offset,
         "byte_len": chunk.next_offset() - offset,
-        "sha256": hex(&cadmpeg_ir::hash::sha256(&data[offset..chunk.next_offset()])),
+        "sha256": lower_hex(&cadmpeg_ir::hash::sha256(&data[offset..chunk.next_offset()])),
     }))
 }
 
@@ -3753,16 +3680,20 @@ fn xform(reader: &mut BoundedReader<'_>) -> Result<[[FiniteReal; 4]; 4], Framing
     for value in rows.iter_mut().flatten() {
         *value = reader.f64()?;
     }
+    finite_rows(rows)
+        .ok_or_else(|| FramingError::structural(offset, "texture transform is not finite"))
+}
+
+fn finite_rows(rows: [[f64; 4]; 4]) -> Option<[[FiniteReal; 4]; 4]> {
     let mut admitted = [[FiniteReal::ZERO; 4]; 4];
     for (target, value) in admitted
         .iter_mut()
         .flatten()
         .zip(rows.into_iter().flatten())
     {
-        *target = FiniteReal::new(value)
-            .ok_or_else(|| FramingError::structural(offset, "texture transform is not finite"))?;
+        *target = FiniteReal::new(value)?;
     }
-    Ok(admitted)
+    Some(admitted)
 }
 
 fn parse_embedded_image(
@@ -3858,7 +3789,7 @@ fn parse_embedded_image(
         uncompressed_byte_len,
         buffer_offset: cadmpeg_core::decode::u64_from_index(buffer_offset),
         buffer_byte_len: cadmpeg_core::decode::u64_from_index(buffer_end - buffer_offset),
-        buffer_sha256: hex(&cadmpeg_ir::hash::sha256(&data[buffer_offset..buffer_end])),
+        buffer_sha256: lower_hex(&cadmpeg_ir::hash::sha256(&data[buffer_offset..buffer_end])),
     })
 }
 
@@ -4006,7 +3937,7 @@ fn parse_windows_bitmap(
         important_colors,
         pixel_buffer_offset: cadmpeg_core::decode::u64_from_index(pixel_buffer_offset),
         pixel_buffer_byte_len: cadmpeg_core::decode::u64_from_index(buffer.len()),
-        pixel_buffer_sha256: hex(&cadmpeg_ir::hash::sha256(buffer)),
+        pixel_buffer_sha256: lower_hex(&cadmpeg_ir::hash::sha256(buffer)),
     })
 }
 
@@ -4093,217 +4024,48 @@ fn parse_texture_mapping(
     })
 }
 
-fn parse_rendering_mapping_channel(
-    data: &[u8],
-    start: usize,
-    end: usize,
-    archive: ArchiveVersion,
-    retain_uuid: bool,
-) -> Result<(RenderingMappingChannel, usize), FramingError> {
-    let chunk = chunk_at(data, start, end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            start,
-            "rendering mapping channel is not an anonymous long chunk",
-        ));
-    }
-    let mut value = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    if value.i32()? != 1 {
-        return Err(FramingError::unsupported(
-            value.position() - 4,
-            "rendering mapping channel version is unsupported",
-        ));
-    }
-    let minor = value.i32()?;
-    if minor < 0 {
-        return Err(FramingError::unsupported(
-            value.position() - 4,
-            "rendering mapping channel minor version is negative",
-        ));
-    }
-    let mapping_channel_id = value.i32()?;
-    let mapping_uuid = uuid(&mut value)?;
-    let object_transform = if minor >= 1 {
-        Some(xform(&mut value)?)
-    } else {
-        None
-    };
-    value.skip_remaining()?;
-    Ok((
-        RenderingMappingChannel {
-            mapping_channel_id,
-            mapping_uuid: if retain_uuid {
-                format!("{mapping_uuid}")
-            } else {
-                String::new()
-            },
-            object_transform,
-        },
-        chunk.next_offset(),
-    ))
-}
-
 fn rendering_attributes(
-    data: &[u8],
-    range: Option<Range<usize>>,
-    archive: ArchiveVersion,
-    kind: settings::RenderingAttributesKind,
+    rendering: Option<&settings::RenderingAttributes>,
 ) -> Result<RenderingAttributesPresentation, FramingError> {
-    let Some(range) = range else {
+    let Some(rendering) = rendering else {
         return Ok(RenderingAttributesPresentation::default());
     };
-    (|| {
-        let (mut reader, version) = anonymous(data, range, archive)?;
-        if version.0 != 1
-            || version.1 < 0
-            || (matches!(kind, settings::RenderingAttributesKind::Object) && version.1 < 1)
-        {
-            return Err(FramingError::unsupported(
-                reader.position(),
-                "rendering-attributes version is unsupported",
-            ));
-        }
-        let material_count = checked_count_bytes(
-            reader.i32()?,
-            1,
-            reader.remaining(),
-            1 << 16,
-            reader.position() - 4,
-        )?;
-        let mut presentation = RenderingAttributesPresentation {
-            materials: Vec::new(),
-            ..RenderingAttributesPresentation::default()
-        };
-        for _ in 0..material_count {
-            let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-            let parsed = (|| {
-                let mut value = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-                if value.i32()? != 1 {
-                    return Err(FramingError::unsupported(
-                        value.position(),
-                        "rendering-material version is unsupported",
-                    ));
-                }
-                let minor = value.i32()?;
-                if minor < 0 {
-                    return Err(FramingError::unsupported(
-                        value.position() - 4,
-                        "rendering material minor version is negative",
-                    ));
-                }
-                let plugin = uuid(&mut value)?;
-                let plugin_uuid = format!("{plugin}");
-                let front = uuid(&mut value)?;
-                let front_material_uuid = format!("{front}");
-                let obsolete_mapping_count = checked_count_bytes(
-                    value.i32()?,
-                    1,
-                    value.remaining(),
-                    1 << 16,
-                    value.position() - 4,
-                )?;
-                for _ in 0..obsolete_mapping_count {
-                    let (_, next_offset) = parse_rendering_mapping_channel(
-                        data,
-                        value.position(),
-                        value.end(),
-                        archive,
-                        false,
-                    )?;
-                    value.skip(next_offset - value.position())?;
-                }
-                let back_face = if minor >= 1 {
-                    let id = uuid(&mut value)?;
-                    let source = value.u8()?;
-                    value.skip(3)?;
-                    Some(RenderingMaterialBackFace {
-                        back_material_uuid: (!id.is_nil()).then(|| format!("{id}")),
+    let values = rendering.values.as_ref().map_err(Clone::clone)?;
+    Ok(RenderingAttributesPresentation {
+        materials: values
+            .materials
+            .iter()
+            .map(|material| RenderingMaterialReference {
+                plugin_uuid: material.plugin.to_string(),
+                front_material_uuid: material.front.to_string(),
+                back_face: RenderingMaterialBackFaceSlot(material.back_face.map(
+                    |(back, source)| RenderingMaterialBackFace {
+                        back_material_uuid: (!back.is_nil()).then(|| back.to_string()),
                         material_source: source,
+                    },
+                )),
+            })
+            .collect(),
+        mappings: values
+            .mappings
+            .iter()
+            .map(|mapping| RenderingMappingReference {
+                plugin_uuid: mapping.plugin.to_string(),
+                channels: mapping
+                    .channels
+                    .iter()
+                    .map(|channel| RenderingMappingChannel {
+                        mapping_channel_id: channel.mapping_channel_id,
+                        mapping_uuid: channel.mapping.to_string(),
+                        object_transform: channel.object_transform.and_then(finite_rows),
                     })
-                } else {
-                    None
-                };
-                value.skip_remaining()?;
-                Ok(RenderingMaterialReference {
-                    plugin_uuid,
-                    front_material_uuid,
-                    back_face: RenderingMaterialBackFaceSlot(back_face),
-                })
-            })();
-            presentation.materials.push(parsed?);
-            reader.skip(chunk.next_offset() - reader.position())?;
-        }
-        if matches!(kind, settings::RenderingAttributesKind::Object) {
-            let mapping_count = checked_count_bytes(
-                reader.i32()?,
-                1,
-                reader.remaining(),
-                1 << 16,
-                reader.position() - 4,
-            )?;
-            presentation.mappings = Vec::new();
-            for _ in 0..mapping_count {
-                let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-                let mut value = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-                if value.i32()? != 1 {
-                    return Err(FramingError::unsupported(
-                        value.position() - 4,
-                        "rendering mapping version is unsupported",
-                    ));
-                }
-                let minor = value.i32()?;
-                if minor < 0 {
-                    return Err(FramingError::unsupported(
-                        value.position() - 4,
-                        "rendering mapping minor version is negative",
-                    ));
-                }
-                let plugin = uuid(&mut value)?;
-                let plugin_uuid = format!("{plugin}");
-                let channel_count = checked_count_bytes(
-                    value.i32()?,
-                    1,
-                    value.remaining(),
-                    1 << 16,
-                    value.position() - 4,
-                )?;
-                let mut channels = Vec::new();
-                for _ in 0..channel_count {
-                    let (channel, next_offset) = parse_rendering_mapping_channel(
-                        data,
-                        value.position(),
-                        value.end(),
-                        archive,
-                        true,
-                    )?;
-                    channels.push(channel);
-                    value.skip(next_offset - value.position())?;
-                }
-                value.skip_remaining()?;
-                presentation.mappings.push(RenderingMappingReference {
-                    plugin_uuid,
-                    channels,
-                });
-                reader.skip(chunk.next_offset() - reader.position())?;
-            }
-        }
-        if matches!(kind, settings::RenderingAttributesKind::Object) && version.1 >= 2 {
-            if !reader.bool()? {
-                presentation.casts_shadows = Some(false);
-            }
-            if !reader.bool()? {
-                presentation.receives_shadows = Some(false);
-            }
-        }
-        if matches!(kind, settings::RenderingAttributesKind::Object)
-            && version.1 >= 3
-            && reader.bool()?
-        {
-            presentation.advanced_texture_preview = Some(true);
-        }
-        reader.skip_remaining()?;
-        Ok(presentation)
-    })()
+                    .collect(),
+            })
+            .collect(),
+        casts_shadows: values.casts_shadows,
+        receives_shadows: values.receives_shadows,
+        advanced_texture_preview: values.advanced_texture_preview,
+    })
 }
 
 fn parse_font(
@@ -4573,8 +4335,6 @@ pub(crate) fn install(
     let mut groups = Vec::new();
     let mut materials = Vec::new();
     let mut lights = Vec::new();
-    let mut light_indexes = HashMap::new();
-
     let mut linetypes = Vec::new();
     let mut hatch_patterns = Vec::new();
     let mut dimension_styles = Vec::new();
@@ -4755,7 +4515,7 @@ pub(crate) fn install(
                                 push_opaque_record(&mut opaque_records, table.typecode, record);
                             }
                         }
-                        push_light(&mut lights, &mut light_indexes, light)?;
+                        lights.push(light);
                         parsed = true;
                     }
                 }
@@ -5078,7 +4838,7 @@ pub(crate) fn install(
                     object.range.start,
                     Some(source_order),
                 ) {
-                    Ok(light) => push_light(&mut lights, &mut light_indexes, light)?,
+                    Ok(light) => lights.push(light),
                     Err(FramingError::Resource(limit)) => {
                         return Err(CodecError::ResourceLimit(limit));
                     }
@@ -5157,14 +4917,8 @@ pub(crate) fn install(
         }
     }
     for layer in &scan.metadata.layers {
-        let rendering = match rendering_attributes(
-            scan.data,
-            layer.rendering_range.clone(),
-            scan.archive,
-            settings::RenderingAttributesKind::Layer,
-        ) {
+        let rendering = match rendering_attributes(layer.rendering.as_ref()) {
             Ok(rendering) => rendering,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
             Err(error) => {
                 push_presentation_loss(
                     &mut losses,
@@ -5231,12 +4985,29 @@ pub(crate) fn install(
             );
         }
     }
-    let disambiguated_group_count = disambiguate_group_ids(&mut groups);
-    if disambiguated_group_count != 0 {
-        push_presentation_loss( &mut losses, RhinoLossCode::DuplicateRecordResolved, format_args!(
-            "{disambiguated_group_count} group source identities were disambiguated by source offset"
-        ));
+    macro_rules! separate_repeated_ids {
+        ($($kind:literal: $records:ident),* $(,)?) => {$(
+            separate_repeated_ids(
+                &mut losses,
+                $kind,
+                $records
+                    .iter_mut()
+                    .map(|record| (&mut record.id, record.source_offset))
+                    .collect(),
+            );
+        )*};
     }
+    separate_repeated_ids!(
+        "group": groups,
+        "material": materials,
+        "light": lights,
+        "linetype": linetypes,
+        "hatch pattern": hatch_patterns,
+        "dimension style": dimension_styles,
+        "embedded image": images,
+        "texture mapping": texture_mappings,
+        "text style": text_styles,
+    );
     for group in &mut groups {
         group.links = if group_index_counts.get(&group.archive_index) == Some(&1) {
             group_members

@@ -2,7 +2,7 @@ use super::{
     bitmap, chamfer, config, contact, ctx, endspec, favhandle, feature, idrep, macrofeature,
     refdim, refs, sheetmetal, sketch, RuleFn,
 };
-use crate::carchive::reader::{Reader, Res, Stop, V};
+use crate::carchive::reader::{Reader, Res, V};
 
 /// The rule for objects of `class`.
 pub(crate) fn rule(class: &str) -> Option<RuleFn> {
@@ -267,7 +267,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moCopySurfIdRep_c" => |r| idrep::rep(r),
         "moMoldPartingLine_c" => |r| feature::surfacefeature(r),
         "moMoldShutOffSrf_c" => |r| feature::framedfeature(r),
-        "moSweepRefSurface_c" => |r| feature::framedfeature(r),
+        "moSweepRefSurface_c" => |r| feature::surfacesweep(r),
         "moBlendRefSurface_c" => |r| feature::framedfeature(r),
         "moBlendRefSurfIdKeeper_c" => |r| feature::blendkeeper(r),
         "moSewRefSurface_c" => |r| feature::framedfeature(r),
@@ -480,7 +480,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moRevolvSurfData_c" => |r| feature::revolvsurfdata(r),
         "moExtruRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
         "moExtendRefSurfIdKeeper_c" => |r| feature::extendkeeper(r),
-        "moExtendRefSurfaceData_c" => |r| feature::extenddata(r),
+        "moExtendRefSurfaceData_c" => |r| feature::surface_extension::extenddata(r),
         "moRevolvRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
         "moOffsetRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
         "moSweepRefSurfIdKeeper_c" => |r| feature::surfidkeeper(r),
@@ -564,7 +564,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moTempAxisRef_w" => |r| sketch::tempaxis(r),
         "moTrimRefSurface_c" | "moUnTrimRefSurf_c" => |r| feature::framedfeature(r),
         "moUnTrimRefSurfIdKeeper_c" => |r| feature::extendkeeper(r),
-        "moUnTrimRefSurfData_c" => |r| feature::extenddata(r),
+        "moUnTrimRefSurfData_c" => |r| feature::surface_extension::extenddata(r),
         "moSurfCut_c" => |r| feature::framedfeature(r),
         "moReplaceFace_c" => |r| feature::framedfeature(r),
         "moTrimWireExtEdgeIdRep_c" => |r| idrep::rep(r),
@@ -583,7 +583,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moUnitsTable_c" => |r| config::units_table(r),
         "moVelocityUnits_c" => |r| config::unit(r),
         "moVertexRef_c" => |r| refs::vertexref(r),
-        "moWeldmentFeature_c" => |r| feature::weldmentfeature(r),
+        "moWeldmentFeature_c" => |r| either(r, feature::weldment, feature::framedfeature),
         "moVisualProperties_c" => |r| config::visual_body(r),
         "moVolumeUnits_c" => |r| config::unit(r),
         "moWireContact_c" => |r| sketch::wirecontact(r),
@@ -689,13 +689,8 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
 /// The value of `first` at the reader's position, or, where `first` refuses
 /// the bytes, the value of `second` read from the same position.
 fn either(r: &mut Reader<'_>, first: RuleFn, second: RuleFn) -> Res<V> {
-    let snapshot = r.snapshot();
-    match first(r) {
-        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
-        Err(_) => {
-            r.restore(snapshot);
-            second(r)
-        }
-        ok => ok,
+    match r.attempt(first)? {
+        Ok(value) => Ok(value),
+        Err(_) => second(r),
     }
 }

@@ -1,8 +1,8 @@
-use crate::carchive::reader::Reader;
 use crate::carchive::rules::feature::{
-    block, fillet_end_len, geo_frame, head_end_len, short_block_behind, zero_block_end,
+    block, combine_end, fillet_end_len, geo_frame, head_end_len, short_block_behind, zero_block_end,
 };
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -36,20 +36,12 @@ fn zero_block(word: u32, lead: usize, tail: usize) -> Vec<u8> {
 /// The length of the zero block at the start of `bytes` and the u32 it states, in a file of
 /// `version`.
 fn zero_block_end_at(bytes: &[u8], version: Option<u32>) -> Option<(usize, u32)> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
-    zero_block_end(&reader)
+    read_with(bytes, version, |reader| zero_block_end(reader))
 }
 
 /// The length of the fillet end block at the start of `bytes`.
 fn end_len(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    fillet_end_len(&reader)
+    read_with(bytes, None, |reader| fillet_end_len(reader))
 }
 
 #[test]
@@ -141,11 +133,7 @@ fn head_end(lead: usize, rest: usize) -> Vec<u8> {
 
 /// The length of the end with the zero lead at the start of `bytes`.
 fn head_end_bytes(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(5000));
-    head_end_len(&reader)
+    read_with(bytes, Some(5000), |reader| head_end_len(reader))
 }
 
 #[test]
@@ -193,13 +181,11 @@ fn short_block(lead: usize) -> Vec<u8> {
 /// The reader's position after `short_block_behind` at position `at` of `bytes`, with whether it
 /// found a block.
 fn short_block_end(bytes: &[u8], at: usize) -> (bool, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    reader.p = at;
-    let found = short_block_behind(&mut reader);
-    (found, reader.p)
+    read_with(bytes, None, |reader| {
+        reader.p = at;
+        let found = short_block_behind(reader);
+        (found, reader.p)
+    })
 }
 
 #[test]
@@ -241,11 +227,9 @@ fn geometry_trailer(zeros: usize, after: &[u8]) -> Vec<u8> {
 
 /// The reader's position after `geo_frame` over `bytes`, or `None` where it refuses.
 fn geometry_end(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    geo_frame(&mut reader, 700).ok().map(|()| reader.p)
+    read_with(bytes, None, |reader| {
+        geo_frame(reader, 700).ok().map(|()| reader.p)
+    })
 }
 
 #[test]
@@ -285,11 +269,9 @@ fn hop_list_trailer(after: &[u8]) -> Vec<u8> {
 /// The reader's position after `geo_frame` over `bytes` as a part of `swVersion` 10000, or `None` where it
 /// refuses.
 fn hop_list_end(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, trailer_classes(), 20, Some(10000));
-    geo_frame(&mut reader, 700).ok().map(|()| reader.p)
+    read_with_classes(bytes, trailer_classes(), 20, Some(10000), |reader| {
+        geo_frame(reader, 700).ok().map(|()| reader.p)
+    })
 }
 
 #[test]
@@ -331,13 +313,11 @@ fn block_then_lead_and_object(end: usize) -> (Vec<u8>, usize) {
 /// The reader position after `block` reads the block of `class` at the start of `bytes` in a
 /// file of `version`, with `object_class` at class index 1.
 fn block_end(bytes: &[u8], class: &str, version: u32, object_class: &str) -> usize {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, Arc::from(object_class))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(version));
-    block(&mut reader, class, false).expect("the block reads");
-    reader.p
+    read_with_classes(bytes, known, 2, Some(version), |reader| {
+        block(reader, class, false).expect("the block reads");
+        reader.p
+    })
 }
 
 #[test]
@@ -376,4 +356,18 @@ fn the_children_of_a_hole_wizard_block_end_at_its_block_tail() {
         crate::carchive::rules::feature::block_owner("moHoleWzd_c").as_deref(),
         Some("moHoleWzd_c")
     );
+}
+
+/// The closing word of a combine, which an optional zero byte and the next object follow.
+#[test]
+fn a_combine_keeps_its_closing_word_before_the_next_object() {
+    let read = |lead: &[u8]| {
+        read_with(&[lead, OBJECT].concat(), None, |reader| {
+            (combine_end(reader), reader.combine_words.clone())
+        })
+    };
+    assert_eq!(read(&[0, 0, 0, 0]), (true, vec![(0, 0)]));
+    assert_eq!(read(&[1, 0, 0, 0]), (true, vec![(0, 1)]));
+    assert_eq!(read(&[1, 0, 0, 0, 0]), (true, vec![(0, 1)]));
+    assert_eq!(read(&[2, 0, 0, 0]), (false, vec![]));
 }

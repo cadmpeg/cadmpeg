@@ -13,6 +13,24 @@ pub(crate) fn local_system_lanes(slots: [f64; 12]) -> [[f64; 3]; 4] {
     [[ax, ay, az], [bx, by, bz], [cx, cy, cz], [ox, oy, oz]]
 }
 
+/// Componentwise agreement within `tolerance`, relative to the largest
+/// magnitude of the two points.
+pub(crate) fn points_agree_within<const N: usize>(
+    first: [f64; N],
+    second: [f64; N],
+    tolerance: f64,
+) -> bool {
+    let scale = first
+        .into_iter()
+        .chain(second)
+        .map(f64::abs)
+        .fold(1.0, f64::max);
+    first
+        .into_iter()
+        .zip(second)
+        .all(|(first, second)| (first - second).abs() <= tolerance * scale)
+}
+
 pub(crate) fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
     Vector3::from(left).dot(Vector3::from(right))
 }
@@ -41,7 +59,12 @@ pub(crate) fn unit_length(direction: UnitVector3) -> [f64; 3] {
 }
 
 pub(crate) fn normalize(vector: [f64; 3]) -> Option<[f64; 3]> {
-    normalize_with_length(vector).map(|(unit, _)| (*unit.as_raw()).into())
+    unit_direction(vector).map(|unit| (*unit.as_raw()).into())
+}
+
+/// The admitted direction of a stored vector that [`normalize`] accepts.
+pub(crate) fn unit_direction(vector: [f64; 3]) -> Option<UnitVector3> {
+    normalize_with_length(vector).map(|(unit, _)| unit)
 }
 
 pub(crate) fn normalize_with_length(vector: [f64; 3]) -> Option<(UnitVector3, f64)> {

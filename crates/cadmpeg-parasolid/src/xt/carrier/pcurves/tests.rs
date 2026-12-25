@@ -509,6 +509,7 @@ fn a_deferred_fin_pcurve_check_takes_its_own_slice_of_an_exhausted_budget() {
     assert_eq!(ir.geometry.coedges[0].pcurves.len(), 1);
 }
 
+mod analytic_isocurves;
 mod reversal;
 mod serialized_intersections;
 
@@ -735,7 +736,7 @@ fn exact_boundary_pair_matches_serial_refusal_when_geometry_budget_exhausts() {
         range: [0.0, std::f64::consts::TAU],
         tolerance: NonNegativeReal::new(1.0e-5).unwrap(),
     };
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &[],
         |policy| policy.limits.max_entities = 0,
         |ctx| {

@@ -10,7 +10,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::strictness::Strictness;
@@ -33,12 +33,7 @@ fn plan(ir: &CadIr) -> (ExportReport, Value) {
 }
 
 fn stale_losses(report: &ExportReport) -> Vec<&str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "evaluation.stale")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&report.losses, "evaluation.stale")
 }
 
 fn geometry_only(status: EvaluationStatus) -> (CadIr, String) {
@@ -108,10 +103,7 @@ fn live_features_omit_evaluation_stale_after_set_dimension() {
             &depth_id,
             Literal::Number {
                 value: FiniteReal::new(12.0).unwrap(),
-                unit: Unit(vec![UnitFactor {
-                    symbol: UnitSymbol::Mm,
-                    power: std::num::NonZeroI8::new(1).unwrap(),
-                }]),
+                unit: Unit::from(UnitSymbol::Mm),
             },
         )
         .unwrap();

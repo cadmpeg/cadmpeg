@@ -1611,8 +1611,8 @@ pub(crate) struct SketchCurveIdentity {
         deserialize_with = "deserialize_construction"
     )]
     pub(crate) construction: Option<bool>,
-    /// Whether the third pad byte after two point references of a planar
-    /// line that stores a unit auxiliary normal marks the line as fixed.
+    /// The fixed byte of the sketch-curve base members, for a circular curve
+    /// or a line that stores a unit auxiliary normal.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1695,6 +1695,19 @@ pub(crate) struct SketchDerivationResolvedSource {
     pub(crate) entity_kind: SketchDerivationEntityKind,
     /// The ASM historical slot uniquely matched in the entering state.
     pub(crate) slot: i64,
+    /// Whether the selection does not settle the matched history and state.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) history_assumed: bool,
+}
+
+/// One B-rep entity that the solved results of a sketch derivation select.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SketchDerivationAssumedSource {
+    pub(crate) source: SketchDerivationResolvedSource,
+    /// The occurrence placement records of the compact locators of the group.
+    /// The comparison holds only where each one places its component without a
+    /// transform.
+    pub(crate) occurrence_records: Vec<u32>,
 }
 
 /// One sketch derivation record: a projection, inclusion or intersection of
@@ -1747,6 +1760,17 @@ pub(crate) struct SketchDerivation {
     /// referenced component's B-rep history.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) sibling_occurrence_records: Vec<u32>,
+    /// The entity that the solved results select where the source selection
+    /// group names no single entity. No stored record states it.
+    #[serde(skip)]
+    pub(crate) assumed_source: Option<SketchDerivationAssumedSource>,
+}
+
+impl SketchDerivation {
+    /// Whether the record projects its source onto the sketch plane.
+    pub(crate) fn projects_onto_sketch_plane(&self) -> bool {
+        self.projected && matches!(self.kind, 1 | 3)
+    }
 }
 
 /// One persistent tensor-product surface owned by a spatial Fusion sketch.
@@ -3302,25 +3326,16 @@ mod tests {
 
     #[test]
     fn sketch_point_native_retained_limit_refuses_before_clone() {
-        #[derive(serde::Serialize)]
-        struct NestedRecord<'a> {
-            id: &'static str,
-            value: &'a SketchPoint,
-        }
         let point: SketchPoint = json::from_value(native_point_wire(&json!({
             "kind": "version11", "padded_paired_reference": false,
             "companion_prefix_present_zero": false
         })))
         .unwrap();
-        let record = NestedRecord {
-            id: "f3d:native:sketch-point#0",
-            value: &point,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:sketch-point#0",
+            &point,
             "sketch_points",
-            || super::SKETCH_POINT_CLONE_COUNT.with(|count| count.set(0)),
-            || super::SKETCH_POINT_CLONE_COUNT.with(std::cell::Cell::get),
+            &super::SKETCH_POINT_CLONE_COUNT,
         );
     }
 
@@ -3335,21 +3350,12 @@ mod tests {
 
     #[test]
     fn sketch_text_native_retained_limit_refuses_before_clone() {
-        #[derive(serde::Serialize)]
-        struct NestedRecord<'a> {
-            id: &'static str,
-            value: &'a SketchText,
-        }
         let text: SketchText = json::from_value(native_text_wire(true)).unwrap();
-        let record = NestedRecord {
-            id: "f3d:native:sketch-text#0",
-            value: &text,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:sketch-text#0",
+            &text,
             "sketch_texts",
-            || super::SKETCH_TEXT_CLONE_COUNT.with(|count| count.set(0)),
-            || super::SKETCH_TEXT_CLONE_COUNT.with(std::cell::Cell::get),
+            &super::SKETCH_TEXT_CLONE_COUNT,
         );
     }
 
@@ -3403,22 +3409,13 @@ mod tests {
 
     #[test]
     fn sketch_curve_geometry_native_retained_limit_refuses_before_clone() {
-        #[derive(serde::Serialize)]
-        struct NestedRecord<'a> {
-            id: &'static str,
-            value: &'a SketchCurveGeometry,
-        }
         let geometry: SketchCurveGeometry =
             json::from_value(native_nurbs_wire(&[1.0, 2.0])).unwrap();
-        let record = NestedRecord {
-            id: "f3d:native:sketch-curve#0",
-            value: &geometry,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:sketch-curve#0",
+            &geometry,
             "sketch_curves",
-            || super::SKETCH_CURVE_GEOMETRY_CLONE_COUNT.with(|count| count.set(0)),
-            || super::SKETCH_CURVE_GEOMETRY_CLONE_COUNT.with(std::cell::Cell::get),
+            &super::SKETCH_CURVE_GEOMETRY_CLONE_COUNT,
         );
     }
 
@@ -3512,21 +3509,12 @@ mod tests {
 
     #[test]
     fn sketch_surface_native_retained_limit_refuses_before_clone() {
-        #[derive(serde::Serialize)]
-        struct NestedRecord<'a> {
-            id: &'static str,
-            value: &'a SketchSurface,
-        }
         let surface: SketchSurface = json::from_value(native_surface_wire()).unwrap();
-        let record = NestedRecord {
-            id: "f3d:native:sketch-surface#0",
-            value: &surface,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:sketch-surface#0",
+            &surface,
             "sketch_surfaces",
-            || super::SKETCH_SURFACE_CLONE_COUNT.with(|count| count.set(0)),
-            || super::SKETCH_SURFACE_CLONE_COUNT.with(std::cell::Cell::get),
+            &super::SKETCH_SURFACE_CLONE_COUNT,
         );
     }
 

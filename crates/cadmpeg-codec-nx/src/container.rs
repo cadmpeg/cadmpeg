@@ -29,6 +29,7 @@ use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSn
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::layout::directory_entry as dir_entry;
 use crate::layout::directory_file_payload as file_payload;
@@ -41,6 +42,7 @@ use crate::layout::segment_stream_wrapper_c0_45 as wrapper_c0_45;
 use crate::layout::segment_stream_wrapper_c0_57 as wrapper_c0_57;
 use crate::layout::splmsstr_header as splmsstr;
 use crate::layout::ug_part_segment_index_row as index_row;
+use crate::loss::NxLossCode;
 
 /// The eight-byte signature used to identify an SPLMSSTR container.
 pub(crate) const MAGIC: &[u8; 8] = &splmsstr::MAGIC_VALUE;
@@ -151,6 +153,14 @@ impl DirEntry {
             DirEntryBody::Directory => None,
             DirEntryBody::File { offset, len } => Some((offset, len)),
         }
+    }
+
+    /// A file entry's start offset and bytes, when its span lies within `data`.
+    pub(crate) fn payload_in<'a>(&self, data: &'a [u8]) -> Option<(u64, &'a [u8])> {
+        let (offset, len) = self.file_span()?;
+        let start = usize::try_from(offset).ok()?;
+        let end = start.checked_add(usize::try_from(len).ok()?)?;
+        Some((offset, data.get(start..end)?))
     }
 
     /// Classify this entry by its canonical storage path.
@@ -270,6 +280,17 @@ impl Region {
 }
 
 impl<'a> Container<'a> {
+    /// One loss for each deviation of the compound file of a legacy part.
+    pub(crate) fn deviation_losses(&self) -> impl Iterator<Item = LossNote> + '_ {
+        let deviations: &[String] = match &self.layout {
+            ContainerLayout::LegacyCfb { deviations, .. } => deviations,
+            ContainerLayout::Modern { .. } => &[],
+        };
+        deviations
+            .iter()
+            .map(|deviation| NxLossCode::ContainerNoncanonical.note(deviation.clone()))
+    }
+
     /// An empty container that carries only externally supplied streams.
     #[cfg(test)]
     pub(crate) fn empty() -> Self {
@@ -355,9 +376,7 @@ impl<'a> Container<'a> {
             .entries
             .iter()
             .find(|entry| entry.name == "/Root/UG_PART/UG_PART" && entry.file_span().is_some())?;
-        let (offset, size) = entry.file_span()?;
-        let (offset, size) = (usize::try_from(offset).ok()?, usize::try_from(size).ok()?);
-        let payload = self.data.get(offset..offset.checked_add(size)?)?;
+        let (_, payload) = entry.payload_in(&self.data)?;
         let row_one = payload.get(index_row::LEN..index_row::LEN * 2)?;
         let type_code = View::u32_le_at(row_one, index_row::TYPE_CODE)?;
         let subtype_code = View::u32_le_at(row_one, index_row::SUBTYPE_CODE)?;
@@ -388,11 +407,8 @@ impl<'a> Container<'a> {
     ) -> impl Iterator<Item = SegmentStreamWrapper> + '_ {
         let source = (|| {
             let (entry, index) = self.segment_index()?;
-            let (entry_offset, entry_size) = entry.file_span()?;
+            let (entry_offset, payload) = entry.payload_in(&self.data)?;
             let entry_start = usize::try_from(entry_offset).ok()?;
-            let entry_size = usize::try_from(entry_size).ok()?;
-            let entry_end = entry_start.checked_add(entry_size)?;
-            let payload = self.data.get(entry_start..entry_end)?;
             Some((index, payload, entry_start))
         })();
         source
@@ -657,12 +673,7 @@ impl<'a> Container<'a> {
         self.entries
             .iter()
             .filter(|entry| entry.name.contains("ExternalReferences"))
-            .filter_map(|entry| {
-                let (offset, size) = entry.file_span()?;
-                let offset = usize::try_from(offset).ok()?;
-                let end = offset.checked_add(usize::try_from(size).ok()?)?;
-                Some((entry, self.data.get(offset..end)?))
-            })
+            .filter_map(|entry| Some((entry, entry.payload_in(&self.data)?.1)))
             .collect()
     }
 
@@ -751,9 +762,7 @@ impl<'a> Container<'a> {
             let entry_index = self.entries.iter().position(|entry| {
                 entry.name == "/Root/FastLoad/RMFastLoad" && entry.file_span().is_some()
             })?;
-            let (offset, size) = self.entries[entry_index].file_span()?;
-            let (offset, size) = (usize::try_from(offset).ok()?, usize::try_from(size).ok()?);
-            let bytes = self.data.get(offset..offset.checked_add(size)?)?;
+            let (_, bytes) = self.entries[entry_index].payload_in(&self.data)?;
             let registry_offset = find(bytes, REGISTRY_MARKER)?;
             let search_start = registry_offset.checked_add(REGISTRY_MARKER.len())?;
             Some((entry_index, bytes, registry_offset, search_start))
@@ -1075,7 +1084,7 @@ pub(crate) fn parse_extref_reference_pairs(
 }
 
 /// Layout-specific facts of a parsed NX container.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ContainerLayout {
     /// Modern SPLMSSTR framing and its footer metadata.
     Modern {
@@ -1091,6 +1100,8 @@ pub(crate) enum ContainerLayout {
     LegacyCfb {
         /// Version byte in the UGII payload.
         version: u8,
+        /// One message for each deviation of the compound file.
+        deviations: Vec<String>,
     },
 }
 
@@ -1105,8 +1116,8 @@ pub(crate) struct Footer {
 
 impl ContainerLayout {
     /// Version byte selected by this container's grammar.
-    pub(crate) fn version(self) -> u8 {
-        match self {
+    pub(crate) fn version(&self) -> u8 {
+        match *self {
             Self::Modern { version, .. } | Self::LegacyCfb { version, .. } => version,
         }
     }
@@ -1205,16 +1216,7 @@ fn parse_framed_section_cache<'bytes>(
     let mut sections = Vec::new();
     let mut layouts = Vec::new();
     for (entry_index, entry) in entries.iter().enumerate() {
-        let Some((offset, size)) = entry.file_span() else {
-            continue;
-        };
-        let (Ok(offset), Ok(size)) = (usize::try_from(offset), usize::try_from(size)) else {
-            continue;
-        };
-        let Some(end) = offset.checked_add(size) else {
-            continue;
-        };
-        let Some(payload) = bytes.get(offset..end) else {
+        let Some((_, payload)) = entry.payload_in(bytes) else {
             continue;
         };
         let parsed = crate::om::sections(payload)?;
@@ -1253,16 +1255,7 @@ fn parse_indexed_section_cache<'bytes>(
     let mut bounded_entries = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for (entry_index, entry) in entries.iter().enumerate() {
-        let Some((offset, size)) = entry.file_span() else {
-            continue;
-        };
-        let (Ok(offset), Ok(size)) = (usize::try_from(offset), usize::try_from(size)) else {
-            continue;
-        };
-        let Some(end) = offset.checked_add(size) else {
-            continue;
-        };
-        let Some(payload) = bytes.get(offset..end) else {
+        let Some((offset, payload)) = entry.payload_in(bytes) else {
             continue;
         };
         let budget = WorkBudget::new(crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK);
@@ -1315,12 +1308,7 @@ pub(crate) fn looks_like_legacy_nx(
     let CompoundPrefixProbe::DirectoryEvidence { paths, .. } = probe else {
         return Ok(false);
     };
-    for path in &paths {
-        if path.eq_ignore_ascii_case("UG_PART/UG_PART") {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(paths.has("UG_PART/UG_PART"))
 }
 
 fn u24_le(d: &[u8], at: usize) -> u32 {
@@ -1474,7 +1462,6 @@ pub(crate) fn scan_legacy<'a>(
     root: View<'a>,
 ) -> Result<(Container<'a>, View<'a>), CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    snapshot.require_canonical()?;
     let part = snapshot
         .stream("UG_PART/UG_PART")
         .ok_or_else(|| CodecError::WrongFormat("missing legacy UG_PART/UG_PART stream".into()))?;
@@ -1498,6 +1485,10 @@ pub(crate) fn scan_legacy<'a>(
         let CompoundEntry::Stream(stream) = entry else {
             continue;
         };
+        if stream.id() != part_id && stream.chain_error().is_some() {
+            stream_spans.insert(stream.id(), (logical_offset, 0));
+            continue;
+        }
         let view = if stream.id() == part_id {
             part_view
         } else {
@@ -1532,7 +1523,10 @@ pub(crate) fn scan_legacy<'a>(
     let version = payload_prefix[legacy_ugii_payload_prefix::VERSION];
     let mut container = Container {
         data: SourceImage::Borrowed(logical_data),
-        layout: ContainerLayout::LegacyCfb { version },
+        layout: ContainerLayout::LegacyCfb {
+            version,
+            deviations: snapshot.deviation_notes(|_| false).collect(),
+        },
         entries,
         fastload_table: None,
         indexed_section_layouts: OnceLock::new(),

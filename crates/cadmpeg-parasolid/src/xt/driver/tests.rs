@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Host-contract tests of the shared XT decode driver.
 
+use crate::test_support::with_decode_context;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::ids::BodyId;
@@ -58,7 +59,10 @@ impl FixedLayout for FixtureLayout {
 }
 
 /// A host that selects nothing and refuses every phase after selection.
-struct EmptyHost;
+#[derive(Default)]
+struct EmptyHost {
+    admitted_entities: u64,
+}
 
 impl XtHostHooks for EmptyHost {
     fn select_streams(
@@ -74,12 +78,8 @@ impl XtHostHooks for EmptyHost {
         Err(unexpected("source_meta"))
     }
 
-    fn admit_entities(
-        &mut self,
-        _ctx: &DecodeContext<'_>,
-        _ir: &cadmpeg_ir::CadIr,
-    ) -> Result<(), CodecError> {
-        Err(unexpected("admit_entities"))
+    fn admitted_entities(&mut self) -> (&mut u64, &'static str) {
+        (&mut self.admitted_entities, "admit fixture entities")
     }
 
     fn extract_native(
@@ -123,15 +123,6 @@ fn unexpected(phase: &str) -> CodecError {
     CodecError::malformed(format_args!(
         "host hook {phase} ran without an emitted carrier"
     ))
-}
-
-/// A service-policy decode context over empty root bytes.
-fn with_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty test input fits the service policy");
-    f(&ctx)
 }
 
 fn empty_stream() -> XtStream<'static> {
@@ -246,7 +237,7 @@ const TEST_PROFILES: crate::xt::identity::XtProfiles<'static> =
 fn decode_returns_none_without_a_carrier() {
     with_decode_context(|ctx| {
         let streams = [empty_stream()];
-        let mut hooks = EmptyHost;
+        let mut hooks = EmptyHost::default();
         let mut host = XtHost {
             profiles: TEST_PROFILES,
             stream_base: 0,
@@ -637,6 +628,7 @@ fn blend_boundary_decode(
         given_up: Vec::new(),
         parts: None,
         chart_edges: BTreeMap::new(),
+        bounded_charts: BTreeMap::new(),
         completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
         blend_boundaries: super::BlendBoundaries(vec![super::PendingBlendBoundary {
             surface: Some(surface),

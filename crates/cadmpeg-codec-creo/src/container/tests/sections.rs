@@ -51,7 +51,8 @@ fn one_legacy_toc_section() -> Vec<u8> {
 #[test]
 fn legacy_toc_section_succeeds_under_service_policy() {
     let data = one_legacy_toc_section();
-    let sections = super::super::legacy_toc_sections(&data, 0);
+    let sections =
+        super::super::legacy_sections(&data, super::super::legacy_directory_rows(&data, 0));
     assert_eq!(sections.len(), 1);
     assert_eq!(sections[0].section.raw_name, "BasicData");
 }
@@ -226,8 +227,7 @@ fn expanded_section_record_succeeds_under_service_policy() {
 #[test]
 fn native_model_name_succeeds_under_service_policy() {
     let data = b"#BasicData\nmodel_name\0widget\0";
-    let section = super::super::Section::scan("BasicData".to_string(), 0, data.len(), None, data)
-        .expect("bounded native name section");
+    let section = super::whole_section("BasicData", data);
     let name =
         super::super::native_model_name(std::slice::from_ref(&section)).expect("one native name");
     assert_eq!(name.0, "widget");
@@ -278,7 +278,8 @@ fn complete_legacy_directory_admits_more_than_4096_entries() {
         bytes.extend_from_slice(b"#BasicData\nabc");
     }
     {
-        let sections = super::super::legacy_toc_sections(&bytes, 0);
+        let sections =
+            super::super::legacy_sections(&bytes, super::super::legacy_directory_rows(&bytes, 0));
         assert_eq!(sections.len(), count);
     };
 }

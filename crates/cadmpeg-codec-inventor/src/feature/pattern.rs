@@ -2,10 +2,9 @@
 //! Rectangular-pattern operands and bounded neutral projection.
 
 use super::{
-    charge_history_feature, f64_triple, history, history_feature_id, length_reference,
-    resolve_property, result::FeatureResult, result_from_collection, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex,
-    WORK_AXIS_TYPE,
+    charge_history_feature, history, history_feature_id, length_reference, resolve_property,
+    result::FeatureResult, result_from_collection, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex, WORK_AXIS_TYPE,
 };
 use crate::layout::{
     pm_dc_content_header as header, pm_dc_content_header_v28 as header_v28,
@@ -16,7 +15,8 @@ use crate::layout::{
     pm_dc_pattern_suppression_pair as suppression_pair,
     pm_dc_pattern_suppression_prefix as suppression,
 };
-use crate::pmdc::{content_header, state_content_header, Cursor};
+use crate::pmdc::{content_header, state_content_header};
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -56,7 +56,7 @@ pub(crate) struct Operands {
     lengths: HashMap<(String, u32), u64>,
     /// The parameter each count integer variable is bound to, by segment token
     /// and the ordinal of the count record.
-    count_bindings: HashMap<(String, u32), Option<crate::pmdc::PmDcReference>>,
+    pub(super) count_bindings: HashMap<(String, u32), Option<crate::pmdc::PmDcReference>>,
 }
 
 #[derive(Debug, Clone, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -332,54 +332,18 @@ fn parse(
     source: View<'_>,
     version: u8,
 ) -> Result<Operand, CodecError> {
+    if type_id == SUPPRESSION_TYPE {
+        return Ok(Operand::Suppression {
+            pairs: super::circpat::read_suppression(ctx, source, version)?,
+        });
+    }
     let mut cursor = Cursor::new(source);
-    if matches!(type_id, SUPPRESSION_TYPE | SELECTION_CONTROL_TYPE) {
+    if type_id == SELECTION_CONTROL_TYPE {
         content_header(&mut cursor, version)?;
     } else {
         state_content_header(&mut cursor, version)?;
     }
     let operand = match type_id {
-        SUPPRESSION_TYPE => {
-            if [
-                cursor.u16("suppression marker")?,
-                cursor.u16("suppression marker")?,
-            ] != [suppression::MARKER_VALUE, suppression::MARKER_KIND_VALUE]
-            {
-                return Err(CodecError::malformed(
-                    "Inventor pattern suppression marker is invalid",
-                ));
-            }
-            let count = cursor.u32("suppression count")?;
-            if count != 0 && cursor.u32_array::<2>("suppression metadata")? != [0, 0] {
-                return Err(CodecError::malformed(
-                    "Inventor pattern suppression metadata is invalid",
-                ));
-            }
-            let count = cadmpeg_core::decode::bounded_count(
-                u64::from(count),
-                suppression_pair::LEN,
-                cursor.remaining(),
-            )
-            .ok_or_else(|| {
-                CodecError::malformed("Inventor pattern suppression count exceeds payload")
-            })?;
-            let mut pairs =
-                ctx.alloc_filled_bounded(count, [0; 2], "read Inventor pattern suppressions")?;
-            for pair in &mut pairs {
-                *pair = cursor.u32_array("suppressed instance coordinates")?;
-            }
-            cursor.finish("pattern suppressions")?;
-            let mut distinct = HashSet::new();
-            if pairs
-                .iter()
-                .any(|pair| pair.contains(&0) || *pair == [1, 1] || !distinct.insert(*pair))
-            {
-                return Err(CodecError::malformed(
-                    "Inventor pattern suppression coordinates are invalid",
-                ));
-            }
-            return Ok(Operand::Suppression { pairs });
-        }
         SELECTION_CONTROL_TYPE => {
             if cursor.remaining() != selection_control::LEN {
                 return Err(CodecError::malformed(
@@ -438,14 +402,14 @@ fn parse(
                 {
                     return Ok(Operand::Unresolved);
                 }
-                let origin = f64_triple(&mut cursor, "pattern line origin")?;
-                let span = f64_triple(&mut cursor, "pattern line span")?;
+                let origin = cursor.f64_array::<3>("pattern line origin")?;
+                let span = cursor.f64_array::<3>("pattern line span")?;
                 entries.push((
                     Vector3::new(origin[0].get(), origin[1].get(), origin[2].get()),
                     Vector3::new(span[0].get(), span[1].get(), span[2].get()),
                 ));
             }
-            f64_triple(&mut cursor, "pattern line selection point")?;
+            cursor.f64_array::<3>("pattern line selection point")?;
             if cursor.u8("pattern line state")? != cached_edge::LINE_STATE_VALUE {
                 if chain {
                     return Ok(Operand::Unresolved);
@@ -757,28 +721,27 @@ fn axis(
         direction,
         spacing,
         count,
-        count_parameter: count_parameter(source, base + axis, count, index, operands),
+        count_parameter: slot(source, base + axis)
+            .and_then(crate::pmdc::PmDcReference::record_ordinal)
+            .and_then(|ordinal| count_parameter(source, ordinal, count, index, operands)),
         symmetric: false,
         whole_length,
     })
 }
 
-/// The parameter that drives the count in `slot_number`, when the record binds
-/// one to a dimensionless parameter whose value is that count.
-fn count_parameter(
+/// The parameter that drives the count in the integer variable at `ordinal`,
+/// when a record binds it to a dimensionless parameter whose value is that
+/// count.
+pub(super) fn count_parameter(
     source: &PmDcPatternFeature,
-    slot_number: usize,
+    ordinal: u32,
     count: u32,
     index: &ProjectionIndex<'_>,
     operands: &Operands,
 ) -> Option<cadmpeg_ir::design::ids::ParameterId> {
     let token = source.identity.segment_token.as_str();
-    let ordinal = slot(source, slot_number)?.record_ordinal()?;
     let parameter = operands.count_parameter(token, ordinal)?;
-    let record = index
-        .parameters
-        .get(&(token, parameter.record_ordinal()?))
-        .and_then(Option::as_ref)?;
+    let record = index.parameter(token, parameter.record_ordinal()?)?;
     let bound = index.parameter_values.get(record.id().as_str())?;
     match bound {
         crate::design::ParameterValue::Real(value) if value.get() == f64::from(count) => {}
@@ -998,32 +961,49 @@ fn fixed_extensions(source: &PmDcPatternFeature, count: u32) -> bool {
             .all(|(index, value)| *value == if index == 5 { count } else { 0 })
 }
 
-fn seed_kind(
+/// The seeds of a pattern placed at `placement`: its participants, when there
+/// is one and they are distinct features of the model history that stand
+/// before the pattern.
+pub(super) fn feature_seeds(
+    source: &PmDcPatternFeature,
+    history: &history::History,
+    placement: history::HistoryPlacement,
+) -> Option<Result<Vec<super::operation::Seed>, CodecError>> {
+    let mut seeds = Vec::new();
+    let mut distinct = HashSet::new();
+    for reference in source.participants.references() {
+        let ordinal = reference.record_ordinal()?;
+        if !history.seed(ordinal, placement)?.model_history || !distinct.insert(ordinal) {
+            return None;
+        }
+        let mut identity = source.identity.clone();
+        identity.record_ordinal = ordinal;
+        match history_feature_id(&identity) {
+            Ok(id) => seeds.push(super::operation::Seed::Feature(id)),
+            Err(error) => return Some(Err(error)),
+        }
+    }
+    (!seeds.is_empty()).then_some(Ok(seeds))
+}
+
+/// Whether the record that `reference` names is a feature record of a kind
+/// that a pattern can repeat.
+fn is_seed_record(
     source: &PmDcPatternFeature,
     reference: crate::pmdc::PmDcReference,
     operands: &Operands,
-) -> Option<&'static str> {
-    let key = (
-        source.identity.segment_token.as_str().to_owned(),
-        reference.record_ordinal()?,
-    );
-    match *operands.raw.get(&key)?.as_ref()? {
-        super::FEATURE_TYPE => Some("feature"),
-        super::RECTANGULAR_PATTERN_FEATURE_TYPE | super::MIRROR_FEATURE_TYPE => {
-            Some("pattern-feature")
-        }
-        _ => None,
-    }
-}
-
-fn seed_placement_is_admitted(
-    seed_ordinal: u64,
-    pattern_ordinal: u64,
-    seed_model_history: bool,
-    pattern_model_history: bool,
-    seed_is_sketch: bool,
 ) -> bool {
-    seed_model_history && pattern_model_history && !seed_is_sketch && seed_ordinal < pattern_ordinal
+    reference.record_ordinal().is_some_and(|ordinal| {
+        let key = (source.identity.segment_token.as_str().to_owned(), ordinal);
+        operands
+            .raw
+            .get(&key)
+            .copied()
+            .flatten()
+            .is_some_and(|type_id| {
+                type_id == super::FEATURE_TYPE || super::PATTERN_FEATURE_TYPES.contains(&type_id)
+            })
+    })
 }
 
 fn body_seed(
@@ -1066,37 +1046,22 @@ pub(super) fn project(
         return None;
     }
     let bodies_mode = bool_at(source, 6, index)?;
-    let mut seeds = Vec::new();
-    if bodies_mode {
-        seeds.push(super::operation::Seed::Bodies(body_seed(source, index)?));
-    }
-    let mut distinct = HashSet::new();
-    for reference in source.participants.references() {
-        seed_kind(source, *reference, operands)?;
-        let ordinal = reference.record_ordinal()?;
-        let seed = history.placement(ordinal)?;
-        if !distinct.insert(ordinal)
-            || !seed_placement_is_admitted(
-                seed.ordinal,
-                placement.ordinal,
-                seed.model_history,
-                placement.model_history,
-                seed.kind == history::HistoryNodeKind::Sketch,
-            )
+    let seeds = if bodies_mode {
+        vec![super::operation::Seed::Bodies(body_seed(source, index)?)]
+    } else {
+        if !source
+            .participants
+            .references()
+            .iter()
+            .all(|reference| is_seed_record(source, *reference, operands))
         {
             return None;
         }
-        let mut identity = source.identity.clone();
-        identity.record_ordinal = ordinal;
-        let id = match history_feature_id(&identity) {
-            Ok(id) => id,
+        match feature_seeds(source, history, placement)? {
+            Ok(seeds) => seeds,
             Err(error) => return Some(Err(error)),
-        };
-        seeds.push(super::operation::Seed::Feature(id));
-    }
-    if seeds.is_empty() {
-        return None;
-    }
+        }
+    };
     let collection = property_at(source, if bodies_mode { 10 } else { 9 }, index)?;
     let result = match result_from_collection(ctx, &source.identity, collection, index)? {
         Ok(result) => result,

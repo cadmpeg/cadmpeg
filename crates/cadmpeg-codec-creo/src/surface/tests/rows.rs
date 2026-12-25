@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::assert_field;
 use super::cross_section_parameter_records;
 use super::named_prototype_records;
 use super::parameter_records;
@@ -32,6 +33,7 @@ use crate::surface::SurfaceNamedValue;
 use crate::surface::SurfacePrototypeFamily;
 use crate::surface::SurfaceRow;
 use crate::surface::TabulatedCylinderFrame;
+use crate::test_support::surface_row;
 
 #[test]
 fn unknown_prototype_family_keeps_its_name() {
@@ -60,42 +62,32 @@ fn contour_surface_frames_without_rows_yield_no_records() {
     assert!(records.is_empty());
 }
 
+/// The `count` slots of `body`, read with an empty scalar cache.
+fn declared_slots(body: &[u8], count: usize) -> Option<Vec<Option<f64>>> {
+    crate::surface::scalar_slots(
+        body,
+        count,
+        &scalar::ScalarCache::default(),
+        &mut ScalarBodyRefusal::default(),
+    )
+}
+
 #[test]
 fn scalar_body_slots_decode_one_unit_token() {
     let body = [0xe4];
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &body,
-            1,
-            &scalar::ScalarCache::default(),
-            &mut ScalarBodyRefusal::default(),
-        ),
-        Some(vec![Some(1.0)])
-    );
+    assert_eq!(declared_slots(&body, 1), Some(vec![Some(1.0)]));
 }
 
 #[test]
 fn scalar_body_invalid_token_is_refused() {
     let body = [0xff];
-    assert!(crate::surface::scalar_slots(
-        &body,
-        1,
-        &scalar::ScalarCache::default(),
-        &mut ScalarBodyRefusal::default(),
-    )
-    .is_none());
+    assert!(declared_slots(&body, 1).is_none());
 }
 
 #[test]
 fn scalar_body_trailing_token_is_refused() {
     let body = [0xe4, 0xff];
-    assert!(crate::surface::scalar_slots(
-        &body,
-        1,
-        &scalar::ScalarCache::default(),
-        &mut ScalarBodyRefusal::default(),
-    )
-    .is_none());
+    assert!(declared_slots(&body, 1).is_none());
 }
 
 #[test]
@@ -584,15 +576,7 @@ fn rejects_duplicate_surface_ids() {
 
 #[test]
 fn unique_surface_projection_excludes_every_collided_identity() {
-    let row = |id, offset| SurfaceRow {
-        id,
-        kind: SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset,
-    };
+    let row = |id, offset| surface_row(id, SurfaceKind::Plane, 4, offset);
     let rows = [row(7, 10), row(8, 20), row(7, 30)];
 
     assert_eq!(
@@ -670,6 +654,19 @@ fn prototype_close_gap_keeps_a_positional_row_before_the_next_named_header() {
     let decoded = rows(payload);
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0].id, 7);
+}
+
+#[test]
+fn prototype_scalar_body_of_unknown_length_ends_at_its_compound_close() {
+    // `local_sys` declares twelve slots and stores fewer that decode, so its
+    // slots do not state where it ends. The rows after its close are the
+    // frame's, up to the next named field.
+    let payload = b"srf_array\0\xf8\x02srf_prim_ptr(plane)\0\xe3\
+        \xe0\x02local_sys\0\xf9\x04\x03\x18\xe4\xf1\xf7\x0f\xe3\
+        \x07\x22\x04\x01\x00\x09\xe3\x09\x22\x04\x01\x00\x00\
+        \xe0\x01topol_ref_data\0\x00";
+    let ids: Vec<u32> = rows(payload).iter().map(|row| row.id).collect();
+    assert_eq!(ids, [7, 9]);
 }
 
 #[test]
@@ -843,9 +840,10 @@ fn retains_named_spline_point_and_tangent_arrays() {
         records[0].family,
         SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Splsrf)
     );
-    assert_eq!(
-        records[0].field("i_points").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarArray({
+    assert_field(
+        &records[0],
+        "i_points",
+        SurfaceNamedValue::ScalarArray({
             let mut array = crate::surface::arrays::DimensionedScalars::empty(2, 2)
                 .expect("valid scalar array");
             array
@@ -857,125 +855,78 @@ fn retains_named_spline_point_and_tangent_arrays() {
                 ])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
-    assert_eq!(
-        records[0].field("end_u_tangts").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarArray({
+    assert_field(
+        &records[0],
+        "end_u_tangts",
+        SurfaceNamedValue::ScalarArray({
             let mut array = crate::surface::arrays::DimensionedScalars::empty(1, 2)
                 .expect("valid scalar array");
             array
                 .fill_tokens(vec![(Some(0.0), vec![0x0f]), (Some(1.0), vec![0xe4])])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
-    assert_eq!(
-        records[0].field("u_params").map(|field| &field.value),
-        Some(&SurfaceNamedValue::CountedScalarArray({
+    assert_field(
+        &records[0],
+        "u_params",
+        SurfaceNamedValue::CountedScalarArray({
             let mut array =
                 crate::surface::arrays::CountedScalars::empty(2).expect("valid scalar array");
             array
                 .fill_tokens(vec![(Some(0.0), vec![0x0f]), (Some(1.0), vec![0xe4])])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
+}
+
+/// The first record holds `name` as a counted array of `len` zeros.
+#[track_caller]
+fn assert_counted_zero_array(
+    records: &[crate::surface::SurfacePrototypeRecord],
+    name: &str,
+    len: usize,
+) {
+    let Some(SurfaceNamedValue::CountedScalarArray(array)) =
+        records[0].field(name).map(|field| &field.value)
+    else {
+        panic!("{name} must decode as a counted array");
+    };
+    assert_eq!(array.values(), vec![Some(0.0); len]);
 }
 
 #[test]
 fn u_params_decode_as_counted_zero_arrays() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
     let payload = b"srf_prim_ptr(splsrf)\0\xe0\x02u_params\0\xf8\x04\x0f\x0f\x0f\x0f\xe3";
-    let arena = DecodeArena::new();
-    let service = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &service)
-        .expect("small prototype payload is admitted");
-    let records = crate::surface::named_prototype_records(
-        &ctx,
-        payload,
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("parse the named prototype records");
-    let Some(SurfaceNamedValue::CountedScalarArray(array)) =
-        records[0].field("u_params").map(|field| &field.value)
-    else {
-        panic!("u_params must decode as a counted array");
-    };
-    assert_eq!(array.values(), &[Some(0.0); 4]);
+    let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
+    assert_counted_zero_array(&records, "u_params", 4);
 }
 
 #[test]
 fn v_params_decode_as_counted_zero_arrays() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
     let payload = b"srf_prim_ptr(splsrf)\0\xe0\x02v_params\0\xf8\x04\x0f\x0f\x0f\x0f\xe3";
-    let arena = DecodeArena::new();
-    let service = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &service)
-        .expect("small prototype payload is admitted");
-    let records = crate::surface::named_prototype_records(
-        &ctx,
-        payload,
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("parse the named prototype records");
-    let Some(SurfaceNamedValue::CountedScalarArray(array)) =
-        records[0].field("v_params").map(|field| &field.value)
-    else {
-        panic!("v_params must decode as a counted array");
-    };
-    assert_eq!(array.values(), &[Some(0.0); 4]);
+    let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
+    assert_counted_zero_array(&records, "v_params", 4);
 }
 
 #[test]
 fn params_decode_as_counted_zero_arrays() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
     let payload = b"srf_prim_ptr(tab_cyl)\0\xe0\x02params\0\xf8\x03\xe6\xe3";
-    let arena = DecodeArena::new();
-    let service = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &service)
-        .expect("small prototype payload is admitted");
-    let records = crate::surface::named_prototype_records(
-        &ctx,
-        payload,
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("parse the named prototype records");
-    let Some(SurfaceNamedValue::CountedScalarArray(array)) =
-        records[0].field("params").map(|field| &field.value)
-    else {
-        panic!("params must decode as a counted array");
-    };
-    assert_eq!(array.values(), &[Some(0.0); 3]);
+    let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
+    assert_counted_zero_array(&records, "params", 3);
 }
 
 #[test]
 fn counted_surface_arrays_decode_both_parameter_arrays() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
     let payload = b"srf_prim_ptr(splsrf)\0\
         \xe0\x02u_params\0\xf8\x02\x0f\x0f\
         \xe0\x02v_params\0\xf8\x02\x0f\x0f\xe3";
-    let arena = DecodeArena::new();
-    let service = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &service)
-        .expect("small prototype payload is admitted");
-    let records = crate::surface::named_prototype_records(
-        &ctx,
-        payload,
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("parse the named prototype records");
+    let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
     for name in ["u_params", "v_params"] {
-        let Some(SurfaceNamedValue::CountedScalarArray(array)) =
-            records[0].field(name).map(|field| &field.value)
-        else {
-            panic!("{name} must decode as a counted array");
-        };
-        assert_eq!(array.values(), &[Some(0.0); 2]);
+        assert_counted_zero_array(&records, name, 2);
     }
 }
 
@@ -1078,9 +1029,10 @@ fn tabulated_cylinder_parameters_end_the_tangent_field() {
         records[0].field("end_tangts").map(|field| &field.value),
         Some(SurfaceNamedValue::ScalarArray(array)) if array.values().len() == 6
     ));
-    assert_eq!(
-        records[0].field("params").map(|field| &field.value),
-        Some(&SurfaceNamedValue::CountedScalarArray({
+    assert_field(
+        &records[0],
+        "params",
+        SurfaceNamedValue::CountedScalarArray({
             let mut array =
                 crate::surface::arrays::CountedScalars::empty(3).expect("valid scalar array");
             array
@@ -1091,7 +1043,7 @@ fn tabulated_cylinder_parameters_end_the_tangent_field() {
                 ])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
 }
 
@@ -1316,55 +1268,19 @@ fn tabulated_cylinder_frame_rejects_nonfinite_coordinates() {
 /// the slot it refuses at is the one the byte stands in.
 #[test]
 fn an_undefined_prefix_in_a_scalar_body_refuses_the_complete_body() {
-    let cache = scalar::ScalarCache::default();
-
     // `0xe4` is one and `0x0f` is zero; `0x00` defines no scalar form.
     assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f, 0x0f],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
+        declared_slots(&[0xe4, 0x0f, 0x0f], 3),
         Some(vec![Some(1.0), Some(0.0), Some(0.0)])
     );
     // The same body with the undefined byte at slot 0, slot 1 and slot 2.
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0x00, 0x0f, 0x0f],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x00, 0x0f],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f, 0x00],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
+    assert_eq!(declared_slots(&[0x00, 0x0f, 0x0f], 3), None);
+    assert_eq!(declared_slots(&[0xe4, 0x00, 0x0f], 3), None);
+    assert_eq!(declared_slots(&[0xe4, 0x0f, 0x00], 3), None);
     // The first two slots decode, so the refusal is at slot 2 and not earlier:
     // a two-slot declaration over the same two prefixes decodes.
     assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f],
-            2,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
+        declared_slots(&[0xe4, 0x0f], 2),
         Some(vec![Some(1.0), Some(0.0)])
     );
 }
@@ -1375,44 +1291,13 @@ fn an_undefined_prefix_in_a_scalar_body_refuses_the_complete_body() {
 /// read as trailing absent slots.
 #[test]
 fn a_scalar_body_shorter_than_its_declared_count_is_refused() {
-    let cache = scalar::ScalarCache::default();
-
     assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f],
-            2,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
+        declared_slots(&[0xe4, 0x0f], 2),
         Some(vec![Some(1.0), Some(0.0)])
     );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[],
-            1,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[],
-            0,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        Some(Vec::new())
-    );
+    assert_eq!(declared_slots(&[0xe4, 0x0f], 3), None);
+    assert_eq!(declared_slots(&[], 1), None);
+    assert_eq!(declared_slots(&[], 0), Some(Vec::new()));
 }
 
 /// The format states no rule for a byte left in a bounded scalar body after
@@ -1420,35 +1305,12 @@ fn a_scalar_body_shorter_than_its_declared_count_is_refused() {
 /// for the byte.
 #[test]
 fn a_scalar_body_longer_than_its_declared_count_is_refused() {
-    let cache = scalar::ScalarCache::default();
-
     assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f, 0x0f],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
+        declared_slots(&[0xe4, 0x0f, 0x0f], 3),
         Some(vec![Some(1.0), Some(0.0), Some(0.0)])
     );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f, 0x0f],
-            2,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4],
-            0,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
+    assert_eq!(declared_slots(&[0xe4, 0x0f, 0x0f], 2), None);
+    assert_eq!(declared_slots(&[0xe4], 0), None);
 }
 
 /// A refused bounded scalar body is recorded by name. The note states the
@@ -1673,15 +1535,7 @@ fn terminal_six_scalar_frame_does_not_select_a_plane_production() {
             .collect::<Vec<_>>(),
         coordinates.map(Some)
     );
-    let row = SurfaceRow {
-        id: record.surface_id,
-        kind: SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = surface_row(record.surface_id, SurfaceKind::Plane, 4, 0);
     assert!(crate::surface::positional_frame_planes(&[record], &[row]).is_empty());
 }
 

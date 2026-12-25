@@ -7,11 +7,11 @@ use crate::feature::operation::BodyBoolean;
 use crate::design::PmDcParameter;
 use crate::feature::history_views::StateLimit;
 use crate::feature::{
-    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily,
+    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::{type_id_string, PmDcReference};
 
+use super::projection::zero_control;
 use super::{FACE_LOOP_PARTICIPANT_TYPE, LOFT_MODE_TYPE, SECTION_CONDITION_TYPE, SECTION_TYPE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +170,9 @@ fn pair_face_loop(
     }
 }
 
+/// The part-operation code of a surface loft, which makes a new sheet body.
+const SURFACE_LOFT_OPERATION: u16 = 5;
+
 fn admit<'a>(
     source: &PmDcFeature,
     form: Form,
@@ -186,16 +189,12 @@ fn admit<'a>(
     {
         return Err(NativeReason::Controls);
     }
-    let op = match property(slots[1]).ok_or(NativeReason::Slot(1))?.kind {
-        PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value,
-        } => match (form, value) {
-            (Form::Solid, 1) | (Form::Surface, 5) => BodyBoolean::NewBody,
-            (Form::Solid, 3) => BodyBoolean::Join,
-            _ => return Err(NativeReason::Slot(1)),
-        },
+    let code = property(slots[1])
+        .and_then(PmDcFeatureProperty::part_operation)
+        .ok_or(NativeReason::Slot(1))?;
+    let op = match (form, BodyBoolean::from_code(code)) {
+        (Form::Solid, Some(op @ (BodyBoolean::NewBody | BodyBoolean::Join))) => op,
+        (Form::Surface, None) if code == SURFACE_LOFT_OPERATION => BodyBoolean::NewBody,
         _ => return Err(NativeReason::Slot(1)),
     };
     for slot in [2, 9] {
@@ -209,23 +208,15 @@ fn admit<'a>(
     if !zero_control(
         property(slots[10]).ok_or(NativeReason::Slot(10))?,
         LOFT_MODE_TYPE,
+        2,
     ) {
         return Err(NativeReason::Slot(10));
     }
     match form {
         Form::Solid => {
-            let PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::ObjectCollection,
-                items: result,
-            } = &property(slots[13])
-                .ok_or(NativeReason::ResultCollection)?
-                .kind
-            else {
-                return Err(NativeReason::ResultCollection);
-            };
-            if result.references().len() != 1 {
-                return Err(NativeReason::ResultCollection);
-            }
+            property(slots[13])
+                .and_then(PmDcFeatureProperty::sole_result)
+                .ok_or(NativeReason::ResultCollection)?;
         }
         Form::Surface => {
             if !matches!(
@@ -238,13 +229,9 @@ fn admit<'a>(
             }
         }
     }
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::LoftSections,
-        items,
-    } = &property(slots[0]).ok_or(NativeReason::SectionList)?.kind
-    else {
-        return Err(NativeReason::SectionList);
-    };
+    let items = property(slots[0])
+        .and_then(|list| list.listed(PmDcFeatureReferenceFamily::LoftSections))
+        .ok_or(NativeReason::SectionList)?;
     let [first, last] = items.references() else {
         return Err(NativeReason::SectionList);
     };
@@ -292,6 +279,7 @@ fn admit<'a>(
         if !zero_control(
             property(condition).ok_or(NativeReason::SectionCondition)?,
             SECTION_CONDITION_TYPE,
+            2,
         ) {
             return Err(NativeReason::SectionCondition);
         }
@@ -324,18 +312,6 @@ fn admit<'a>(
         }
     }
     Ok((admitted, op))
-}
-
-fn zero_control(property: &PmDcFeatureProperty, type_id: [u8; 16]) -> bool {
-    property.identity.type_id.as_str() == type_id_string(type_id)
-        && matches!(
-            property.kind,
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Auxiliary,
-                type_value: 2,
-                value: 0,
-            }
-        )
 }
 
 /// Whether the second participant of a surface-loft label is the face-loop

@@ -13,53 +13,64 @@ use super::{
 use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::endspec::fromendspec;
 use crate::carchive::rules::favhandle::favhandle;
+use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::read_whole;
 use crate::test_support::carchive::{
     chooser_with_unheld_reference, counted_profile_chains, flange_display, inline_declaration,
     name_body, named_feature_object, put_empty_cstring, put_f64s, put_u32, read_object,
     reader_over, revolve_mark, with_display_reader, AFTER_NAMED_OBJECT, NODE_NAME,
 };
+use crate::test_support::carchive::{read_with, read_with_classes};
+use axis_tail::assert_axis_tail;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 const LIST: &[u8] = b"\xff\xff\x01\x00\x08\x00suObList";
 
+/// The prefix of a dimension handle in a file from 13000: 42 bytes, sixteen `ff` bytes, 20 bytes, the optional version
+/// word, 14 bytes, a zero byte, i32 `-1` and six zero bytes.
+fn handle_prefix(with_version: Option<u32>) -> Vec<u8> {
+    let mut bytes = vec![0x05; 42];
+    bytes.extend([0xff; 16]);
+    bytes.extend([0; 20]);
+    if let Some(version) = with_version {
+        bytes.extend(version.to_le_bytes());
+    }
+    bytes.extend([0; 14]);
+    bytes.extend([0x00, 0xff, 0xff, 0xff, 0xff]);
+    bytes.extend([0; 6]);
+    bytes
+}
+
 #[test]
 fn a_chooser_identifies_an_unheld_face_reference_from_its_header() {
     let bytes = chooser_with_unheld_reference();
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 20, Some(15000));
-    let value = super::perbody(&mut reader).unwrap();
-    assert!(matches!(value, V::List(ref entries) if entries.len() == 1));
-    assert_eq!(reader.p, bytes.len());
-    assert_eq!(
-        reader.known.get(&300).map(AsRef::as_ref),
-        Some("moFaceRef_c")
-    );
-    assert_eq!(reader.layout_assumptions.len(), 1);
+    read_with_classes(&bytes, HashMap::new(), 20, Some(15000), |reader| {
+        let value = super::perbody(reader).unwrap();
+        assert!(matches!(value, V::List(ref entries) if entries.len() == 1));
+        assert_eq!(reader.p, bytes.len());
+        assert_eq!(
+            reader.known.get(&300).map(AsRef::as_ref),
+            Some("moFaceRef_c")
+        );
+        assert_eq!(reader.layout_assumptions.len(), 1);
+    });
 }
 
 #[test]
 fn a_chooser_keeps_an_unheld_tag_unknown_without_the_identity_header() {
     let mut bytes = chooser_with_unheld_reference();
     bytes[4 + crate::layout::identity_reference_header::MARKER] = 0;
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 20, Some(15000));
-    assert!(super::perbody(&mut reader).is_err());
-    assert!(!reader.known.contains_key(&300));
-    assert!(reader.layout_assumptions.is_empty());
+    read_with_classes(&bytes, HashMap::new(), 20, Some(15000), |reader| {
+        assert!(super::perbody(reader).is_err());
+        assert!(!reader.known.contains_key(&300));
+        assert!(reader.layout_assumptions.is_empty());
+    });
 }
 
 fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    read(&reader)
+    read_with(bytes, None, |reader| read(reader))
 }
 
 #[test]
@@ -112,12 +123,10 @@ fn a_line_axis_tail_whose_length_starts_like_a_class_tag_is_read() {
     let next = bytes.len();
     bytes.extend(inline_declaration("moDisplayDim_c"));
     let known = HashMap::from([(1, Arc::from("moDisplayDim_c"))]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, known, 2, Some(20000));
-    lineaxis(&mut reader).expect("the line axis reads");
-    assert_eq!(reader.p, next);
+    read_with_classes(&bytes, known, 2, Some(20000), |reader| {
+        lineaxis(reader).expect("the line axis reads");
+        assert_eq!(reader.p, next);
+    });
 }
 
 #[test]
@@ -139,25 +148,15 @@ fn a_full_handle_block_tail_after_a_version_and_zeros_is_read_whole() {
     bytes.push(0);
     let end = bytes.len();
     bytes.extend([0xaa; 4]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, start, HashMap::new(), 0, None);
-    assert_eq!(
-        axistail(&mut reader),
-        Ok(V::List(tail.map(V::from).to_vec()))
-    );
-    assert_eq!(reader.p, end);
+    assert_axis_tail(&bytes, start, tail, end);
 }
 
 /// The scale tail read from the start of `bytes`, and the position after it.
 fn read_scale_tail(bytes: &[u8]) -> (Result<(), crate::carchive::reader::Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    let result = scaled_bodies(&mut reader);
-    (result, reader.p)
+    read_with(bytes, None, |reader| {
+        let result = scaled_bodies(reader);
+        (result, reader.p)
+    })
 }
 
 #[test]
@@ -248,24 +247,22 @@ fn scale_tail_bytes(factors: [f64; 3]) -> Vec<u8> {
 #[test]
 fn a_scale_tail_records_its_three_factors_under_the_feature_name() {
     let bytes = scale_tail_bytes([2.0, 0.5, 25.4]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let read = scale_tail(&mut reader, Some("Scale1")).expect("tail");
-    assert_eq!(read, vec![V::from(2.0), V::from(0.5), V::from(25.4)]);
-    assert_eq!(reader.p, bytes.len());
-    assert_eq!(
-        reader.scale_tails,
-        vec![crate::carchive::reader::ScaleTail {
-            name: Some("Scale1".into()),
-            scale: crate::carchive::reader::Scale {
-                factors: [2.0, 0.5, 25.4],
-                center: crate::carchive::reader::ScaleCenter::Centroid,
-                bodies: None,
-            },
-        }]
-    );
+    read_with(&bytes, None, |reader| {
+        let read = scale_tail(reader, Some("Scale1")).expect("tail");
+        assert_eq!(read, vec![V::from(2.0), V::from(0.5), V::from(25.4)]);
+        assert_eq!(reader.p, bytes.len());
+        assert_eq!(
+            reader.scale_tails,
+            vec![crate::carchive::reader::ScaleTail {
+                name: Some("Scale1".into()),
+                scale: crate::carchive::reader::Scale {
+                    factors: [2.0, 0.5, 25.4],
+                    center: crate::carchive::reader::ScaleCenter::Centroid,
+                    bodies: None,
+                },
+            }]
+        );
+    });
 }
 
 /// The bytes of a scale after its mark record: center word `center` and
@@ -300,17 +297,15 @@ fn the_center_of_a_scale_tail_follows_its_center_word_not_its_body_count() {
         (0, 2, ScaleCenter::Centroid),
     ] {
         let bytes = scale_tail_of_bodies(center, bodies);
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-        let read = scale_tail(&mut reader, Some("Scale1")).expect("tail");
-        assert_eq!(read, vec![V::from(2.5); 3]);
-        assert_eq!(reader.p, bytes.len(), "{center} {bodies}");
-        assert_eq!(
-            reader.scale_tails[0].scale.center, expected,
-            "{center} {bodies}"
-        );
+        read_with(&bytes, None, |reader| {
+            let read = scale_tail(reader, Some("Scale1")).expect("tail");
+            assert_eq!(read, vec![V::from(2.5); 3]);
+            assert_eq!(reader.p, bytes.len(), "{center} {bodies}");
+            assert_eq!(
+                reader.scale_tails[0].scale.center, expected,
+                "{center} {bodies}"
+            );
+        });
     }
 }
 
@@ -318,24 +313,20 @@ fn the_center_of_a_scale_tail_follows_its_center_word_not_its_body_count() {
 fn a_scale_tail_with_another_center_word_records_nothing() {
     let mut bytes = scale_tail_bytes([2.0; 3]);
     bytes[4 + 24] = 2;
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    assert!(scale_tail(&mut reader, Some("Scale1")).is_err());
-    assert!(reader.scale_tails.is_empty());
+    read_with(&bytes, None, |reader| {
+        assert!(scale_tail(reader, Some("Scale1")).is_err());
+        assert!(reader.scale_tails.is_empty());
+    });
 }
 
 #[test]
 fn a_scale_tail_with_nonzero_bytes_after_its_factors_records_nothing() {
     let mut bytes = scale_tail_bytes([2.0; 3]);
     bytes[4 + 24 + 4] = 1;
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    assert!(scale_tail(&mut reader, Some("Scale1")).is_err());
-    assert!(reader.scale_tails.is_empty());
+    read_with(&bytes, None, |reader| {
+        assert!(scale_tail(reader, Some("Scale1")).is_err());
+        assert!(reader.scale_tails.is_empty());
+    });
 }
 
 /// A cut-list folder tail whose word at +8 is `word`.
@@ -406,26 +397,19 @@ fn weldment_feature(zero: u32, one: u32) -> Vec<u8> {
 }
 
 fn read_weldment(bytes: &[u8]) -> Result<usize, String> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    weldment(&mut reader)
-        .map(|_| reader.p)
-        .map_err(|error| format!("{error:?}"))
+    read_with(bytes, None, |reader| {
+        weldment(reader)
+            .map(|_| reader.p)
+            .map_err(|error| format!("{error:?}"))
+    })
 }
 
 #[test]
 fn a_weldment_feature_reads_u32_zero_and_u32_one_of_its_own() {
     let mut bytes = WELDMENT.to_vec();
     bytes.extend(weldment_feature(0, 1));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let feature = reader.ptr(None).expect("weldment feature");
+    let feature = read_whole(&bytes, |reader| reader.ptr(None).expect("weldment feature"));
     assert_eq!(feature.obj_class(), Some("moWeldmentFeature_c"));
-    assert_eq!(reader.p, bytes.len());
 }
 
 #[test]
@@ -492,14 +476,12 @@ fn a_per_body_box_ends_before_an_in_place_mark_record() {
     let head = per_body_box_head();
     let mut bytes = head.clone();
     bytes.extend_from_slice(&inplace_mark_record_head());
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    let value = super::bbox(&mut reader).expect("per-body box");
-    assert!(!value.get("more").truthy());
-    assert_eq!(reader.p, head.len());
-    assert_eq!(super::inplace_pmark_at(&reader, reader.p), Ok(true));
+    read_with(&bytes, None, |reader| {
+        let value = super::bbox(reader).expect("per-body box");
+        assert!(!value.get("more").truthy());
+        assert_eq!(reader.p, head.len());
+        assert_eq!(super::inplace_pmark_at(reader, reader.p), Ok(true));
+    });
 }
 
 #[test]
@@ -543,13 +525,11 @@ fn a_box_with_a_descending_index_list_reads_to_its_tail() {
     }
     let end = bytes.len();
     bytes.extend_from_slice(&inline_declaration("moX_c"));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    let value = super::bbox(&mut reader).expect("index-list box");
-    assert_eq!(value.get("id").as_int(), Some(0x16b2));
-    assert_eq!(reader.p, end);
+    read_with(&bytes, None, |reader| {
+        let value = super::bbox(reader).expect("index-list box");
+        assert_eq!(value.get("id").as_int(), Some(0x16b2));
+        assert_eq!(reader.p, end);
+    });
 }
 
 /// The first of a feature block's fixed bytes.
@@ -584,12 +564,10 @@ fn a_motion_motor_ends_before_its_parent_block_zero_run() {
     put_empty_cstring(&mut bytes);
     let end = bytes.len();
     put_block_tail(&mut bytes);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    super::motion_feature(&mut reader).expect("motion motor");
-    assert_eq!(reader.p, end);
+    read_with(&bytes, None, |reader| {
+        super::motion_feature(reader).expect("motion motor");
+        assert_eq!(reader.p, end);
+    });
 }
 
 #[test]
@@ -645,13 +623,11 @@ fn a_feature_reference_wrapper_can_close_with_a_u32_before_the_next_object() {
     put_u32(&mut bytes, 0x187d);
     let end = bytes.len();
     bytes.extend_from_slice(&inline_declaration("moX_c"));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    let value = super::featrefwrapper(&mut reader).expect("wrapper");
-    assert_eq!(value.get("word").as_int(), Some(0x187d));
-    assert_eq!(reader.p, end);
+    read_with(&bytes, None, |reader| {
+        let value = super::featrefwrapper(reader).expect("wrapper");
+        assert_eq!(value.get("word").as_int(), Some(0x187d));
+        assert_eq!(reader.p, end);
+    });
 }
 
 #[test]
@@ -678,12 +654,10 @@ fn a_detail_folder_view_ends_before_its_holding_block_zero_run() {
     bytes.extend_from_slice(&[0; 43]);
     let end = bytes.len();
     put_block_tail(&mut bytes);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    super::nonefolder(&mut reader, "moDetailFolder_c").expect("detail folder");
-    assert_eq!(reader.p, end);
+    read_with(&bytes, None, |reader| {
+        super::nonefolder(reader, "moDetailFolder_c").expect("detail folder");
+        assert_eq!(reader.p, end);
+    });
 }
 
 #[test]
@@ -692,12 +666,10 @@ fn a_plane_flag_tail_ends_before_the_next_object() {
     put_u32(&mut bytes, 1);
     bytes.extend_from_slice(&[0; 6]);
     bytes.extend_from_slice(&inline_declaration("moProfileFeature_c"));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = reader_over(&ctx, &bytes);
-    assert!(super::ref_plane::byref_flag_tail_at(&reader, 0));
-    assert!(!super::ref_plane::byref_flag_tail_at(&reader, 2));
+    read_with(&bytes, None, |reader| {
+        assert!(super::ref_plane::byref_flag_tail_at(reader, 0));
+        assert!(!super::ref_plane::byref_flag_tail_at(reader, 2));
+    });
 }
 
 /// A faceless in-place mark record's lead: u16 `0`, the flag word, twelve zero bytes and the two
@@ -718,15 +690,13 @@ fn bare_pmark_lead(pairs: &[(u32, u32)]) -> Vec<u8> {
 /// Reads a faceless in-place mark record from `bytes` and checks that it ends before the
 /// `moEndSpec_c` declaration at `end`.
 fn read_bare_pmark(bytes: &[u8], end: usize) -> super::V {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, bytes);
-    assert_eq!(super::inplace_pmark_at(&reader, 0), Ok(true));
-    assert_eq!(super::inplace_bare_pmark_end(&reader, 0), Some(end));
-    let value = super::inplace_pmark(&mut reader).expect("mark record");
-    assert_eq!(reader.p, end);
-    value
+    read_with(bytes, None, |reader| {
+        assert_eq!(super::inplace_pmark_at(reader, 0), Ok(true));
+        assert_eq!(super::inplace_bare_pmark_end(reader, 0), Some(end));
+        let value = super::inplace_pmark(reader).expect("mark record");
+        assert_eq!(reader.p, end);
+        value
+    })
 }
 
 #[test]
@@ -804,16 +774,14 @@ fn fillet_values_before_the_ff_block_keep_their_bytes() {
     put_f64s(&mut bytes, &[0.5]);
     let values = bytes.len();
     bytes.extend_from_slice(&[0xff; 8]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    let parts = super::fillet_values_before_ff(&mut reader).expect("values");
-    assert_eq!(
-        parts,
-        super::V::List(vec![super::V::Bytes(bytes[..values].to_vec())])
-    );
-    assert_eq!(reader.p, values);
+    read_with(&bytes, None, |reader| {
+        let parts = super::fillet_values_before_ff(reader).expect("values");
+        assert_eq!(
+            parts,
+            super::V::List(vec![super::V::Bytes(bytes[..values].to_vec())])
+        );
+        assert_eq!(reader.p, values);
+    });
 }
 
 #[test]
@@ -824,14 +792,12 @@ fn a_counted_reference_list_needs_earlier_objects() {
     }
     let end = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    reader.counter = 6;
-    assert_eq!(super::reference_list_end(&reader, 0), Some(end));
-    reader.counter = 5;
-    assert_eq!(super::reference_list_end(&reader, 0), None);
+    read_with(&bytes, None, |reader| {
+        reader.counter = 6;
+        assert_eq!(super::reference_list_end(reader, 0), Some(end));
+        reader.counter = 5;
+        assert_eq!(super::reference_list_end(reader, 0), None);
+    });
 }
 
 #[test]
@@ -844,12 +810,10 @@ fn a_pair_of_view_frames_ends_after_its_second_scale() {
     put_f64s(&mut bytes, &[1.0]);
     let end = bytes.len();
     bytes.extend_from_slice(&[0; 8]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = reader_over(&ctx, &bytes);
-    assert_eq!(super::view_frames_end(&reader, 0), Some(end));
-    assert_eq!(super::view_frames_end(&reader, 1), None);
+    read_with(&bytes, None, |reader| {
+        assert_eq!(super::view_frames_end(reader, 0), Some(end));
+        assert_eq!(super::view_frames_end(reader, 1), None);
+    });
 }
 
 #[test]
@@ -862,17 +826,15 @@ fn a_mark_record_lists_short_and_long_back_references_after_its_guids() {
     bytes.extend_from_slice(&[0; 4]);
     let end = bytes.len();
     bytes.extend_from_slice(&[1, 0]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    reader.counter = 0x9000;
-    assert_eq!(
-        super::pmark_guid_refs_at(&reader, 0),
-        Some((vec![0x71db, 0x857a], end))
-    );
-    reader.counter = 0x8000;
-    assert_eq!(super::pmark_guid_refs_at(&reader, 0), None);
+    read_with(&bytes, None, |reader| {
+        reader.counter = 0x9000;
+        assert_eq!(
+            super::pmark_guid_refs_at(reader, 0),
+            Some((vec![0x71db, 0x857a], end))
+        );
+        reader.counter = 0x8000;
+        assert_eq!(super::pmark_guid_refs_at(reader, 0), None);
+    });
 }
 
 #[test]
@@ -880,12 +842,10 @@ fn a_block_tail_lead_can_hold_a_small_word_between_zero_words() {
     let mut bytes = vec![0; 4];
     put_u32(&mut bytes, 1);
     bytes.extend_from_slice(&[0; 4]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = reader_over(&ctx, &bytes);
-    assert!(super::word_lead_at(&reader, 0));
-    assert!(!super::word_lead_at(&reader, 4));
+    read_with(&bytes, None, |reader| {
+        assert!(super::word_lead_at(reader, 0));
+        assert!(!super::word_lead_at(reader, 4));
+    });
 }
 
 #[test]
@@ -926,14 +886,12 @@ fn a_cut_list_tail_holds_u32_zero_or_one_after_its_zero_bytes() {
 /// Reads the named feature object in `bytes` as a file of `version` and
 /// returns its name and the offset the read ended at.
 fn read_named_feature(bytes: &[u8], version: Option<u32>) -> Result<(String, usize), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, version);
-    let object = feature(&mut reader, "moFtrFolder_c")?;
-    let name = object.get("name").as_str().expect("a name").to_owned();
-    Ok((name, reader.p))
+    read_with_classes(bytes, known, 2, version, |reader| {
+        let object = feature(reader, "moFtrFolder_c")?;
+        let name = object.get("name").as_str().expect("a name").to_owned();
+        Ok((name, reader.p))
+    })
 }
 
 #[test]
@@ -1285,12 +1243,10 @@ fn from_end_start(stamp: [u8; 16], flag: bool) -> Vec<u8> {
 
 /// The offset a `moFromEndSpec_c` read of `bytes` as a file of `version` returns, and where the read ended.
 fn read_from_end(bytes: &[u8], version: u32) -> Result<(V, usize), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    let offset = fromendspec(&mut reader)?;
-    Ok((offset, reader.p))
+    read_with(bytes, Some(version), |reader| {
+        let offset = fromendspec(reader)?;
+        Ok((offset, reader.p))
+    })
 }
 
 #[test]
@@ -1332,12 +1288,10 @@ fn sheet_flag_words(flag: u32, zero: u32) -> Vec<u8> {
 }
 
 fn read_sheet_flags(bytes: &[u8]) -> Result<usize, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    sheet_metal_flags(&mut reader)?;
-    Ok(reader.p)
+    read_with(bytes, None, |reader| {
+        sheet_metal_flags(reader)?;
+        Ok(reader.p)
+    })
 }
 
 #[test]
@@ -1465,14 +1419,6 @@ fn a_bend_block_with_a_wrong_head_or_flange_block_has_no_later_form() {
     assert_eq!(with_reader(&odd, |r| bend_displays_at(r, 0)), Ok(None));
 }
 
-/// A class declaration of `name`.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend(u16::try_from(name.len()).expect("length").to_le_bytes());
-    bytes.extend(name.as_bytes());
-    bytes
-}
-
 /// A name `CString` of `name`, the eight bytes after it and the object identifier `id`.
 fn name_and_id(name: &str, id: u32) -> Vec<u8> {
     let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(name.len()).expect("length")];
@@ -1491,11 +1437,7 @@ fn node_name_known() -> HashMap<u32, Arc<str>> {
 }
 
 fn with_known_reader<T>(bytes: &[u8], read: impl FnOnce(&Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, node_name_known(), 0, None);
-    read(&reader)
+    read_with_classes(bytes, node_name_known(), 0, None, |reader| read(reader))
 }
 
 #[test]
@@ -1754,11 +1696,9 @@ fn plane_by_references(tail: &[u8]) -> Vec<u8> {
 
 /// The position after the plane by references in `bytes`, read through its class declaration.
 fn read_plane_by_references(bytes: &[u8]) -> Result<usize, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, node_name_known(), 0, None);
-    reader.ptr(None).map(|_| reader.p)
+    read_with_classes(bytes, node_name_known(), 0, None, |reader| {
+        reader.ptr(None).map(|_| reader.p)
+    })
 }
 
 #[test]
@@ -1800,13 +1740,11 @@ fn short_extrusion_block(lead: usize) -> Vec<u8> {
 /// The reader's position after `short_block_behind` at position `at` of `bytes`, with whether it
 /// found a block.
 fn short_block_end(bytes: &[u8], at: usize) -> (bool, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    reader.p = at;
-    let found = short_block_behind(&mut reader);
-    (found, reader.p)
+    read_with(bytes, None, |reader| {
+        reader.p = at;
+        let found = short_block_behind(reader);
+        (found, reader.p)
+    })
 }
 
 #[test]
@@ -1879,6 +1817,7 @@ mod shell;
 mod spatial_dimension_handle;
 mod spatial_profile;
 mod suppression_flag;
+mod surface_extension;
 mod sweep_sources;
 mod thread_end;
 mod two_reference_point;
@@ -1901,13 +1840,11 @@ fn detail_folder_with_tail(tail: &[u8]) -> Vec<u8> {
 }
 
 fn read_detail_folder(bytes: &[u8]) -> Result<usize, String> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    nonefolder(&mut reader, "moDetailFolder_c")
-        .map(|_| reader.p)
-        .map_err(|error| format!("{error:?}"))
+    read_with(bytes, None, |reader| {
+        nonefolder(reader, "moDetailFolder_c")
+            .map(|_| reader.p)
+            .map_err(|error| format!("{error:?}"))
+    })
 }
 
 #[test]
@@ -1963,38 +1900,32 @@ fn an_extrusion_block_can_follow_four_zero_bytes() {
 #[test]
 fn a_referenced_profile_can_count_its_chains_before_the_sketch_tail() {
     let bytes = counted_profile_chains(3, 3);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(15000));
-    assert!(super::counted_profile_tail(&mut reader).unwrap());
-    assert_eq!(reader.p, bytes.len());
-    assert_eq!(reader.layout_assumptions.len(), 1);
+    read_with(&bytes, Some(15000), |reader| {
+        assert!(super::counted_profile_tail(reader).unwrap());
+        assert_eq!(reader.p, bytes.len());
+        assert_eq!(reader.layout_assumptions.len(), 1);
+    });
 }
 
 #[test]
 fn a_profile_count_trial_restores_the_reader_when_the_tail_does_not_fit() {
     for (count, actual) in [(3, 2), (2, 3)] {
         let bytes = counted_profile_chains(count, actual);
-        let arena = DecodeArena::new();
-        let (ctx, _root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(15000));
-        assert!(!super::counted_profile_tail(&mut reader).unwrap());
-        assert_eq!(reader.p, 0);
-        assert!(reader.known.is_empty());
-        assert!(reader.layout_assumptions.is_empty());
+        read_with(&bytes, Some(15000), |reader| {
+            assert!(!super::counted_profile_tail(reader).unwrap());
+            assert_eq!(reader.p, 0);
+            assert!(reader.known.is_empty());
+            assert!(reader.layout_assumptions.is_empty());
+        });
     }
 }
 
 #[test]
 fn equal_words_without_a_following_chain_do_not_start_a_profile_trial() {
     let bytes = [3_u32.to_le_bytes(); 2].concat();
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(15000));
-    assert!(!super::counted_profile_tail(&mut reader).unwrap());
-    assert_eq!(reader.p, 0);
-    assert!(reader.known.is_empty());
+    read_with(&bytes, Some(15000), |reader| {
+        assert!(!super::counted_profile_tail(reader).unwrap());
+        assert_eq!(reader.p, 0);
+        assert!(reader.known.is_empty());
+    });
 }

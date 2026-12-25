@@ -1,4 +1,4 @@
-use super::{lane_added_source, FeatureSources};
+use super::{FeatureIndex, SourcedFeature};
 use crate::records::{
     Feature, FeatureInputComponentPathEntry, FeatureInputLane, FeatureInputName,
     FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind, FeatureSource, ObjectId,
@@ -8,35 +8,19 @@ use crate::resolved_features::component_paths::{
     surface_selection_producer_features,
 };
 use crate::resolved_features::scalars::FeatureObjectNames;
-use crate::resolved_features::selections::enrich_feature_object_sources;
-use std::collections::BTreeMap;
+use crate::test_support::history::bare_feature;
+use crate::test_support::history::bare_lane;
 
 fn feature(name: &str, source_id: Option<FeatureSource>, ordinal: u32) -> Feature {
     Feature {
-        id: name.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id,
         ordinal,
-        name: name.into(),
-        kind: "Feature".into(),
-        input_class: None,
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(name)
     }
 }
 
 fn lane(names: &[(&str, Option<u32>)]) -> FeatureInputLane {
     FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
         names: names
             .iter()
             .map(|(name, source)| FeatureInputName {
@@ -48,11 +32,6 @@ fn lane(names: &[(&str, Option<u32>)]) -> FeatureInputLane {
                 value: (*name).into(),
             })
             .collect(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
         surface_selections: vec![FeatureInputSurfaceSelection {
             id: "selection".into(),
             parent: "lane".into(),
@@ -66,9 +45,7 @@ fn lane(names: &[(&str, Option<u32>)]) -> FeatureInputLane {
             terminal_feature_ref: None,
             components: Vec::new(),
         }],
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     }
 }
 
@@ -83,134 +60,99 @@ fn component(source: u32) -> FeatureInputComponentPathEntry {
 }
 
 #[test]
-fn lane_sources_match_single_lane_enrichment_and_selection_resolution() {
-    let sources = [
-        None,
-        Some(FeatureSource::Reserved),
-        FeatureSource::from_value(42),
+fn a_path_names_features_by_stated_and_by_lane_sources() {
+    let features = [
+        feature("producer", None, 3),
+        feature("consumer", FeatureSource::from_value(88), 2),
+        feature("future", FeatureSource::from_value(99), 1),
     ];
-    let paths = [
-        vec![],
-        vec![component(42)],
-        vec![component(88), component(42), component(99)],
-    ];
-    let lanes = [
-        lane(&[]),
-        lane(&[("producer", Some(42)), ("consumer", Some(88))]),
-        lane(&[("producer", Some(99)), ("consumer", Some(42))]),
-        lane(&[("producer", Some(42)), ("producer", Some(99))]),
-        lane(&[("producer", None), ("consumer", Some(88))]),
-    ];
-    for producer_source in sources {
-        for consumer_source in sources {
-            let features = [
-                feature("producer", producer_source, 3),
-                feature("consumer", consumer_source, 2),
-                feature("future", FeatureSource::from_value(99), 1),
-            ];
-            for lane in &lanes {
-                let view = FeatureSources::for_lane(&features, lane);
-                let mut enriched = features.clone();
-                enrich_feature_object_sources(&mut enriched, std::slice::from_ref(lane));
-                for ((original, resolved), expected) in
-                    features.iter().zip(view.iter()).zip(&enriched)
-                {
-                    assert!(std::ptr::eq(original, resolved.feature));
-                    assert_eq!(resolved.source, expected.source_id);
-                }
-                let enriched = FeatureSources::new(&enriched);
-                for path in &paths {
-                    assert_eq!(
-                        component_path_input_features(path, &view, "consumer"),
-                        component_path_input_features(path, &enriched, "consumer")
-                    );
-                    assert_eq!(
-                        component_path_terminal_feature(path, view.iter()),
-                        component_path_terminal_feature(path, enriched.iter())
-                    );
-                    for terminal in [None, Some("explicit")] {
-                        assert_eq!(
-                            surface_selection_producer_features(path, terminal, &view),
-                            surface_selection_producer_features(path, terminal, &enriched)
-                        );
-                    }
-                }
-            }
-        }
-    }
+    let path = [component(88), component(42), component(99), component(7)];
+    let named = lane(&[("producer", Some(42)), ("consumer", Some(7))]);
+    let index = FeatureIndex::for_lane(&features, &named);
+    assert_eq!(
+        component_path_input_features(&path, &index, "consumer"),
+        ["producer"]
+    );
+    assert_eq!(
+        surface_selection_producer_features(&path, Some("explicit"), &index),
+        ["consumer", "producer", "future", "explicit"]
+    );
+    assert_eq!(
+        component_path_terminal_feature(&path, &index).as_deref(),
+        Some("future")
+    );
+
+    let index = FeatureIndex::for_lane(&features, &lane(&[]));
+    assert!(component_path_input_features(&path, &index, "consumer").is_empty());
+    assert_eq!(
+        surface_selection_producer_features(&path, None, &index),
+        ["consumer", "future"]
+    );
 }
 
 #[test]
-fn lane_source_rule_preserves_identity_and_requires_a_unique_named_object() {
+fn a_lane_source_that_another_feature_states_is_ambiguous() {
+    let features = [
+        feature("producer", None, 0),
+        feature("other", FeatureSource::from_value(42), 1),
+    ];
     let named = lane(&[("producer", Some(42))]);
-    let named = FeatureObjectNames::new(&named.names);
+    let path = [component(42)];
+    let index = FeatureIndex::for_lane(&features, &named);
+    assert_eq!(component_path_terminal_feature(&path, &index), None);
+    let index = FeatureIndex::new(&features);
     assert_eq!(
-        lane_added_source(&feature("producer", None, 0), &named),
+        component_path_terminal_feature(&path, &index).as_deref(),
+        Some("other")
+    );
+}
+
+#[test]
+fn a_lane_source_preserves_identity_and_requires_a_unique_named_object() {
+    let source = |stated, names: &[(&str, Option<u32>)]| {
+        let lane = lane(names);
+        let names = FeatureObjectNames::new(&lane.names);
+        SourcedFeature::in_lane(&feature("producer", stated, 0), &names).source
+    };
+    assert_eq!(
+        source(None, &[("producer", Some(42))]),
         FeatureSource::from_value(42)
     );
-    for source in [Some(FeatureSource::Reserved), FeatureSource::from_value(99)] {
-        assert_eq!(
-            lane_added_source(&feature("producer", source, 0), &named),
-            None
-        );
+    for stated in [Some(FeatureSource::Reserved), FeatureSource::from_value(99)] {
+        assert_eq!(source(stated, &[("producer", Some(42))]), stated);
     }
     for names in [
-        vec![],
-        vec![("producer", None)],
-        vec![("producer", Some(42)), ("producer", Some(42))],
+        &[][..],
+        &[("producer", None)],
+        &[("producer", Some(42)), ("producer", Some(42))],
+        &[("producer", Some(42)), ("producer", Some(99))],
     ] {
-        let lane = lane(&names);
-        assert_eq!(
-            lane_added_source(
-                &feature("producer", None, 0),
-                &FeatureObjectNames::new(&lane.names)
-            ),
-            None
-        );
+        assert_eq!(source(None, names), None);
     }
 }
 
 #[test]
-fn multi_lane_sources_require_agreement_among_lanes_with_an_identity() {
-    for candidates in [
-        vec![],
-        vec![None],
-        vec![Some(42)],
-        vec![Some(42), None],
-        vec![Some(42), Some(42)],
-        vec![Some(42), Some(99)],
-    ] {
-        let lanes: Vec<_> = candidates
-            .iter()
-            .map(|source| lane(&[("producer", *source)]))
-            .collect();
-        let mut features = [
-            feature("producer", None, 0),
-            feature("producer", Some(FeatureSource::Reserved), 0),
-            feature("producer", FeatureSource::from_value(99), 0),
-        ];
-        enrich_feature_object_sources(&mut features, &lanes);
-        let expected = if candidates.contains(&Some(42)) && !candidates.contains(&Some(99)) {
-            FeatureSource::from_value(42)
-        } else {
-            None
-        };
-        assert_eq!(features[0].source_id, expected);
-        assert_eq!(features[1].source_id, Some(FeatureSource::Reserved));
-        assert_eq!(features[2].source_id, FeatureSource::from_value(99));
-    }
-}
-
-#[test]
-fn lane_sources_keep_records_with_duplicate_ids_distinct() {
+fn records_with_duplicate_ids_keep_their_own_lane_sources() {
     let mut features = [feature("first", None, 0), feature("second", None, 1)];
     features[1].id = features[0].id.clone();
     let lane = lane(&[("first", Some(42)), ("second", Some(88))]);
-    let view = FeatureSources::for_lane(&features, &lane);
-    assert_eq!(
-        view.iter()
-            .map(super::SourcedFeature::source_value)
-            .collect::<Vec<_>>(),
-        [Some(42), Some(88)]
-    );
+    let index = FeatureIndex::for_lane(&features, &lane);
+    for (source, feature) in [(42, &features[0]), (88, &features[1])] {
+        let named = index.unique_by_source(source).unwrap();
+        assert!(std::ptr::eq(named.feature, feature));
+    }
+}
+
+#[test]
+fn a_layer_index_names_no_feature() {
+    let mut layer = feature("layer", FeatureSource::from_value(42), 1);
+    layer.xml_tag = crate::records::LAYER_XML_TAG.into();
+    let features = [feature("producer", FeatureSource::from_value(42), 0), layer];
+    for index in [
+        FeatureIndex::new(&features),
+        FeatureIndex::for_lane(&features, &lane(&[])),
+    ] {
+        let named = index.unique_by_source(42).unwrap();
+        assert!(std::ptr::eq(named.feature, &raw const features[0]));
+    }
 }

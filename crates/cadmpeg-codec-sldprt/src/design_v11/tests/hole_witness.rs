@@ -41,6 +41,8 @@ struct Case<'a> {
     selected: Option<Selected>,
     /// The helper kind of the point record at sketch (0, 0).
     helper: Option<crate::design_read::sketches::Helper>,
+    /// Whether a line runs from the point at sketch (0, 0) to a fourth point.
+    line: bool,
 }
 
 /// What the decoder reads of the hole of a case.
@@ -154,12 +156,7 @@ fn seen(case: &Case<'_>) -> Seen {
             });
         }
     }
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let records = native.feature_histories[0].features.clone();
     let record = |name: &str| records.iter().find(|record| record.name == name).unwrap();
     if case.selected.is_some() {
@@ -220,10 +217,23 @@ fn seen(case: &Case<'_>) -> Seen {
         profiles: SketchProfiles::default(),
         native_ref: None,
     });
-    for (key, [u, v]) in [[10.0, 0.0], [0.0, 0.0], [0.0, 20.0]]
-        .into_iter()
-        .enumerate()
-    {
+    let points = [[10.0, 0.0], [0.0, 0.0], [0.0, 20.0], [30.0, 0.0]];
+    let points = &points[..if case.line { 4 } else { 3 }];
+    let native_point = |key: usize| format!("sldprt:native:marker#{key}");
+    if case.line {
+        let mut line = SketchEntity::new(
+            SketchEntityId::mint("synthetic:test:sketch-entity#line").unwrap(),
+            id.clone(),
+            SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                start: Point2::new(0.0, 0.0),
+                end: Point2::new(30.0, 0.0),
+            })
+            .unwrap(),
+        );
+        line.endpoint_refs = vec![native_point(1), native_point(3)];
+        read.sketch_entities.push(line);
+    }
+    for (key, &[u, v]) in points.iter().enumerate() {
         let mut entity = SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:sketch-entity#{key}")).unwrap(),
             id.clone(),
@@ -232,6 +242,7 @@ fn seen(case: &Case<'_>) -> Seen {
             })
             .unwrap(),
         );
+        entity.native_ref = Some(native_point(key));
         if [u, v] == [0.0, 0.0] {
             entity.helper = case.helper;
         }
@@ -281,16 +292,27 @@ fn whole_sketch(positions: &HolePositions) -> bool {
 // The convex cylinder through sketch (0, 0) is a boss, no bore.
 const TWO_OF_THREE: &[[f64; 2]] = &[[0.0, 10.0], [-20.0, 0.0]];
 
+/// Asserts that the hole of `case` keeps its whole sketch as positions, and
+/// whether it is noted for points with no face and whether it is unsure.
+#[track_caller]
+fn assert_whole_sketch(case: &Case<'_>, witnessed: bool, unsure: bool) {
+    let seen = seen(case);
+    assert!(whole_sketch(&seen.hole.positions));
+    assert_eq!(seen.witnessed, witnessed);
+    assert_eq!(seen.unread.contains(UNSURE), unsure);
+}
+
 #[test]
 fn points_with_no_face_of_the_last_hole_stay_positions_and_are_noted() {
-    let seen = seen(&Case {
-        drilled: TWO_OF_THREE,
-        own: true,
-        ..Case::default()
-    });
-    assert!(whole_sketch(&seen.hole.positions));
-    assert!(seen.witnessed);
-    assert!(!seen.unread.contains(UNSURE));
+    assert_whole_sketch(
+        &Case {
+            drilled: TWO_OF_THREE,
+            own: true,
+            ..Case::default()
+        },
+        true,
+        false,
+    );
 }
 
 /// A helper point record and a point record of type 8 are no positions of
@@ -320,15 +342,16 @@ fn a_helper_point_with_no_face_of_the_hole_is_no_position() {
 
 #[test]
 fn a_later_body_feature_leaves_a_partly_drilled_sketch_unsure() {
-    let seen = seen(&Case {
-        drilled: TWO_OF_THREE,
-        own: true,
-        later: Some("moICE_c"),
-        ..Case::default()
-    });
-    assert!(whole_sketch(&seen.hole.positions));
-    assert!(!seen.witnessed);
-    assert!(seen.unread.contains(UNSURE));
+    assert_whole_sketch(
+        &Case {
+            drilled: TWO_OF_THREE,
+            own: true,
+            later: Some("moICE_c"),
+            ..Case::default()
+        },
+        false,
+        true,
+    );
 }
 
 #[test]
@@ -348,26 +371,28 @@ fn a_later_feature_that_changes_no_body_or_is_rolled_back_keeps_the_hole_last() 
 
 #[test]
 fn concave_cylinders_without_the_identity_of_the_hole_leave_it_unsure() {
-    let seen = seen(&Case {
-        drilled: TWO_OF_THREE,
-        ..Case::default()
-    });
-    assert!(whole_sketch(&seen.hole.positions));
-    assert!(!seen.witnessed);
-    assert!(seen.unread.contains(UNSURE));
+    assert_whole_sketch(
+        &Case {
+            drilled: TWO_OF_THREE,
+            ..Case::default()
+        },
+        false,
+        true,
+    );
 }
 
 #[test]
 fn a_sketch_of_another_configuration_is_not_tested_against_the_solid() {
-    let seen = seen(&Case {
-        drilled: TWO_OF_THREE,
-        own: true,
-        configuration: Some("1"),
-        ..Case::default()
-    });
-    assert!(whole_sketch(&seen.hole.positions));
-    assert!(!seen.witnessed);
-    assert!(!seen.unread.contains(UNSURE));
+    assert_whole_sketch(
+        &Case {
+            drilled: TWO_OF_THREE,
+            own: true,
+            configuration: Some("1"),
+            ..Case::default()
+        },
+        false,
+        false,
+    );
 }
 
 #[test]
@@ -399,4 +424,31 @@ fn a_selected_face_starts_the_hole_only_where_it_is_a_parallel_plane() {
     });
     assert!(cylinder.hole.start.is_none());
     assert!(cylinder.unread.contains("the start face of a hole"));
+}
+
+/// Where the own faces of the hole pass through each point that no curve uses
+/// and through no other point, those points are its positions. A later feature
+/// does not change that. Another drilled set leaves the sketch as it is.
+#[test]
+fn the_free_points_that_the_hole_drills_are_its_positions() {
+    for (drilled, free) in [(TWO_OF_THREE, true), (&TWO_OF_THREE[..1], false)] {
+        let seen = seen(&Case {
+            drilled,
+            own: true,
+            later: Some("moICE_c"),
+            line: true,
+            ..Case::default()
+        });
+        assert_eq!(whole_sketch(&seen.hole.positions), !free);
+        assert_eq!(seen.witnessed, free);
+        assert_eq!(seen.unread.contains(UNSURE), !free);
+        let HolePositions::Points { points, centers } = &seen.hole.positions else {
+            panic!("points")
+        };
+        assert_eq!(centers.is_none(), free);
+        let Picks::Named(picks) = &points.picks else {
+            panic!("named points")
+        };
+        assert_eq!(picks.as_slice().len(), if free { 2 } else { 1 });
+    }
 }

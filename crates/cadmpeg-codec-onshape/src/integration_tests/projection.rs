@@ -12,37 +12,8 @@ use crate::test_support::fixture;
 use crate::test_support::projection::{
     base_fixture, changed, changed_fixture, selected, variable, with_variables,
 };
+use crate::test_support::regions::compact;
 use crate::test_support::review::parameter;
-
-// A deliberately simple literal encoder, independent of the fixture generator's
-// dictionary/reference encoder. Only synthetic records pass through this helper.
-pub(super) fn compact(value: &Value) -> String {
-    match value {
-        Value::String(s) => format!("S{:x}${s}", s.len()),
-        Value::Number(n) => {
-            let n = n.as_i64().unwrap();
-            if n < 0 {
-                format!("D-{:x}", n.unsigned_abs())
-            } else {
-                format!("D{n:x}")
-            }
-        }
-        Value::Bool(b) => if *b { "T" } else { "F" }.to_owned(),
-        Value::Array(a) => format!(
-            "A{:x}{}",
-            a.len(),
-            a.iter().map(compact).collect::<String>()
-        ),
-        Value::Object(o) => format!(
-            "M{:x}{}",
-            o.len(),
-            o.iter()
-                .map(|(k, v)| compact(&json!(k)) + &compact(v))
-                .collect::<String>()
-        ),
-        Value::Null => panic!("unsupported synthetic compact value"),
-    }
-}
 
 pub(super) fn replace_query(query: &mut Value, value: &Value) {
     query["queryString"] = json!(format!(
@@ -879,6 +850,73 @@ fn a_midpoint_between_arc_ends_keeps_its_carrier() {
     assert!((start.u - 3.0).abs() < 1e-9);
     assert!((end.u + 3.0).abs() < 1e-9);
     assert!(start.v.abs() < 1e-9 && end.v.abs() < 1e-9);
+}
+
+#[test]
+fn mirrored_curves_and_a_line_centered_on_the_origin_are_symmetric() {
+    let line = |name: &str, point: [f64; 2], direction: [f64; 2]| {
+        json!({"btType":"BTMSketchCurveSegment-155","entityId":name,
+            "startPointId":format!("{name}.start"),"endPointId":format!("{name}.end"),
+            "startParam":-0.001,"endParam":0.001,
+            "geometry":{"btType":"BTCurveGeometryLine-117","pntX":point[0],"pntY":point[1],
+                "dirX":direction[0],"dirY":direction[1]}})
+    };
+    let constraint = |kind: &str, name: &str, operands: Value| json!({"constraintType":kind,"entityId":name,"parameters":operands});
+    let symmetric = |origin: &str| {
+        let bytes = changed(|response| {
+            response["features"][0]["entities"]
+                .as_array_mut()
+                .unwrap()
+                .extend([
+                    line("axis", [0.0, 0.0], [1.0, 0.0]),
+                    line("above", [0.0, 0.002], [1.0, 0.0]),
+                    line("below", [0.0, -0.002], [1.0, 0.0]),
+                ]);
+            let mirror = |name: &str, first: &str, second: &str| {
+                let operands = json!([
+                    {"parameterId":"localFirst","value":first},
+                    {"parameterId":"localSecond","value":second},
+                    {"parameterId":"localMirror","value":"axis"}]);
+                constraint("MIRROR", name, operands)
+            };
+            let centered = json!([
+                {"parameterId":"externalEntity1","queries":[{"deterministicIds":[origin]}]},
+                {"parameterId":"localEntity2","value":"axis"}]);
+            response["features"][0]["constraints"] = json!([
+                mirror("curves", "above", "below"),
+                mirror("starts", "above.start", "below.start"),
+                constraint("MIDPOINT", "centered", centered),
+            ]);
+        });
+        let (model, report) = super::bundle::read(&bytes).unwrap();
+        let mut about: Vec<Value> = model
+            .ir
+            .design
+            .sketch_constraints
+            .iter()
+            .filter(|c| matches!(c.relation, SketchRelation::Symmetric { .. }))
+            .map(|c| json::to_value(&c.relation).unwrap()["value"]["about"]["kind"].clone())
+            .collect();
+        about.sort_by_key(Value::to_string);
+        (
+            about,
+            report
+                .losses()
+                .iter()
+                .any(|l| l.code.as_deref() == Some("onshape/sketch.constraint-not-supported")),
+        )
+    };
+    assert_eq!(
+        symmetric("IB"),
+        (
+            vec![json!("entity"), json!("entity"), json!("frame")],
+            false
+        )
+    );
+    assert_eq!(
+        symmetric("KHxB"),
+        (vec![json!("entity"), json!("entity")], true)
+    );
 }
 
 #[test]

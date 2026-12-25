@@ -248,12 +248,8 @@ impl SourceUnitCarriers {
         if let (Some(scale), SurfaceGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut surface.geometry)
         {
-            crate::decode::build::units::scale_surface_geometry(ctx, geometry, scale).map_err(
-                |error| match error {
-                    CodecError::Malformed(message) => CodecError::NotImplemented(message),
-                    other => other,
-                },
-            )?;
+            crate::decode::build::units::scale_surface_geometry(ctx, geometry, scale)
+                .map_err(Self::unrepresentable_length)?;
         }
         self.surfaces.insert(source_id, source_geometry);
         ir.geometry.surfaces.push(surface);
@@ -274,12 +270,8 @@ impl SourceUnitCarriers {
         if let (Some(scale), SurfaceGeometry::Solved(solved)) =
             (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_surface_geometry(ctx, solved, scale).map_err(
-                |error| match error {
-                    CodecError::Malformed(message) => CodecError::NotImplemented(message),
-                    other => other,
-                },
-            )?;
+            crate::decode::build::units::scale_surface_geometry(ctx, solved, scale)
+                .map_err(Self::unrepresentable_length)?;
         }
         self.surfaces.insert(source_id, source_geometry);
         surface.geometry = geometry;
@@ -298,12 +290,8 @@ impl SourceUnitCarriers {
         if let (Some(scale), CurveGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut curve.geometry)
         {
-            crate::decode::build::units::scale_curve_geometry(ctx, geometry, scale).map_err(
-                |error| match error {
-                    CodecError::Malformed(message) => CodecError::NotImplemented(message),
-                    other => other,
-                },
-            )?;
+            crate::decode::build::units::scale_curve_geometry(ctx, geometry, scale)
+                .map_err(Self::unrepresentable_length)?;
         }
         self.curves.insert(source_id, source_geometry);
         ir.geometry.curves.push(curve);
@@ -325,12 +313,8 @@ impl SourceUnitCarriers {
         let source_geometry = geometry.clone();
         if let (Some(scale), CurveGeometry::Solved(solved)) = (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_curve_geometry(ctx, solved, scale).map_err(
-                |error| match error {
-                    CodecError::Malformed(message) => CodecError::NotImplemented(message),
-                    other => other,
-                },
-            )?;
+            crate::decode::build::units::scale_curve_geometry(ctx, solved, scale)
+                .map_err(Self::unrepresentable_length)?;
         }
         self.curves.insert(source_id, source_geometry);
         curve.geometry = geometry;
@@ -634,101 +618,110 @@ mod tests {
         ParameterInterval, Point, Sense, Vertex,
     };
     use cadmpeg_ir::transform::Transform;
+    use cadmpeg_test_support::assembly::translation;
 
-    #[test]
-    fn replacement_curve_records_source_geometry() {
-        let mut curve = Curve {
+    fn unknown_id(record: &str) -> cadmpeg_ir::ids::UnknownId {
+        cadmpeg_ir::ids::UnknownId::mint(record).expect("identity grammar")
+    }
+
+    /// A curve of unknown geometry, optionally tied to an unknown record.
+    fn unknown_curve(id: &str, record: Option<&str>) -> Curve {
+        Curve {
             parameter_range: None,
-            id: CurveId::mint("creo:test:replacement-curve#1").expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+            id: CurveId::mint(id).expect("identity grammar"),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+                record: record.map(unknown_id),
+            }),
             source_object: None,
-        };
+        }
+    }
+
+    /// A surface of unknown geometry, optionally tied to an unknown record.
+    fn unknown_surface(id: &str, record: Option<&str>) -> Surface {
+        Surface {
+            id: SurfaceId::mint(id).expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                record: record.map(unknown_id),
+            }),
+            source_object: None,
+        }
+    }
+
+    #[track_caller]
+    fn assert_replacement_records_curve(curve: &mut Curve) {
         let geometry = curve.geometry.clone();
         let mut carriers = SourceUnitCarriers::default();
         crate::decode::with_service_context(|ctx| {
-            carriers.replace_curve_geometry(ctx, &mut curve, geometry.clone())
+            carriers.replace_curve_geometry(ctx, curve, geometry.clone())
         })
         .expect("replace the curve geometry");
-        assert_eq!(carriers.curve_geometry(&curve), &geometry);
+        assert_eq!(carriers.curve_geometry(curve), &geometry);
     }
 
-    #[test]
-    fn replacement_curve_records_source_geometry_with_unknown_record() {
-        let id = CurveId::mint("creo:test:replacement-curve#1")
-            .expect("valid test setup or admitted service result");
-        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-            record: Some(
-                cadmpeg_ir::ids::UnknownId::mint("creo:test:unknown#1")
-                    .expect("valid test setup or admitted service result"),
-            ),
-        });
-        let mut curve = Curve {
-            parameter_range: None,
-            id,
-            geometry: geometry.clone(),
-            source_object: None,
-        };
-        let mut carriers = SourceUnitCarriers::default();
-        crate::decode::with_service_context(|ctx| {
-            carriers.replace_curve_geometry(ctx, &mut curve, geometry.clone())
-        })
-        .expect("valid test setup or admitted service result");
-        assert_eq!(carriers.curve_geometry(&curve), &geometry);
-    }
-
-    #[test]
-    fn replacement_surface_records_source_geometry() {
-        let mut surface = Surface {
-            id: SurfaceId::mint("creo:test:replacement-surface#1").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        };
+    #[track_caller]
+    fn assert_replacement_records_surface(surface: &mut Surface) {
         let geometry = surface.geometry.clone();
         let mut carriers = SourceUnitCarriers::default();
         crate::decode::with_service_context(|ctx| {
-            carriers.replace_surface_geometry(ctx, &mut surface, geometry.clone())
+            carriers.replace_surface_geometry(ctx, surface, geometry.clone())
         })
         .expect("replace the surface geometry");
-        assert_eq!(carriers.surface_geometry(&surface), &geometry);
+        assert_eq!(carriers.surface_geometry(surface), &geometry);
     }
 
-    #[test]
-    fn replacement_surface_records_source_geometry_with_unknown_record() {
-        let id = SurfaceId::mint("creo:test:replacement-surface#1")
-            .expect("valid test setup or admitted service result");
-        let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-            record: Some(
-                cadmpeg_ir::ids::UnknownId::mint("creo:test:unknown#1")
-                    .expect("valid test setup or admitted service result"),
-            ),
-        });
-        let mut surface = Surface {
-            id,
-            geometry: geometry.clone(),
-            source_object: None,
-        };
-        let mut carriers = SourceUnitCarriers::default();
-        crate::decode::with_service_context(|ctx| {
-            carriers.replace_surface_geometry(ctx, &mut surface, geometry.clone())
-        })
-        .expect("valid test setup or admitted service result");
-        assert_eq!(carriers.surface_geometry(&surface), &geometry);
-    }
-
-    #[test]
-    fn source_curve_admission_pushes_curve_and_records_source_geometry() {
-        let curve = Curve {
-            parameter_range: None,
-            id: CurveId::mint("creo:test:source-curve#1").expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        };
+    #[track_caller]
+    fn admitted_curve(curve: &Curve) -> (CadIr, SourceUnitCarriers) {
         let mut ir = CadIr::empty();
         let mut carriers = SourceUnitCarriers::default();
         crate::decode::with_service_context(|ctx| {
             carriers.admit_curve(ctx, &mut ir, curve.clone())
         })
         .expect("admit the curve");
+        (ir, carriers)
+    }
+
+    #[track_caller]
+    fn admitted_surface(surface: &Surface) -> (CadIr, SourceUnitCarriers) {
+        let mut ir = CadIr::empty();
+        let mut carriers = SourceUnitCarriers::default();
+        crate::decode::with_service_context(|ctx| {
+            carriers.admit_surface(ctx, &mut ir, surface.clone())
+        })
+        .expect("admit the surface");
+        (ir, carriers)
+    }
+
+    #[test]
+    fn replacement_curve_records_source_geometry() {
+        let mut curve = unknown_curve("creo:test:replacement-curve#1", None);
+        assert_replacement_records_curve(&mut curve);
+    }
+
+    #[test]
+    fn replacement_curve_records_source_geometry_with_unknown_record() {
+        let mut curve = unknown_curve("creo:test:replacement-curve#1", Some("creo:test:unknown#1"));
+        assert_replacement_records_curve(&mut curve);
+    }
+
+    #[test]
+    fn replacement_surface_records_source_geometry() {
+        let mut surface = unknown_surface("creo:test:replacement-surface#1", None);
+        assert_replacement_records_surface(&mut surface);
+    }
+
+    #[test]
+    fn replacement_surface_records_source_geometry_with_unknown_record() {
+        let mut surface = unknown_surface(
+            "creo:test:replacement-surface#1",
+            Some("creo:test:unknown#1"),
+        );
+        assert_replacement_records_surface(&mut surface);
+    }
+
+    #[test]
+    fn source_curve_admission_pushes_curve_and_records_source_geometry() {
+        let curve = unknown_curve("creo:test:source-curve#1", None);
+        let (ir, carriers) = admitted_curve(&curve);
         assert_eq!(ir.geometry.curves, vec![curve]);
         assert_eq!(
             carriers.curve_geometry(&ir.geometry.curves[0]),
@@ -738,42 +731,18 @@ mod tests {
 
     #[test]
     fn source_curve_admission_records_source_geometry_with_unknown_record() {
-        let id = CurveId::mint("creo:test:source-curve#1")
-            .expect("valid test setup or admitted service result");
-        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-            record: Some(
-                cadmpeg_ir::ids::UnknownId::mint("creo:test:unknown#1")
-                    .expect("valid test setup or admitted service result"),
-            ),
-        });
-        let curve = Curve {
-            parameter_range: None,
-            id,
-            geometry: geometry.clone(),
-            source_object: None,
-        };
-        let mut carriers = SourceUnitCarriers::default();
-        let mut ir = CadIr::empty();
-        crate::decode::with_service_context(|ctx| {
-            carriers.admit_curve(ctx, &mut ir, curve.clone())
-        })
-        .expect("valid test setup or admitted service result");
-        assert_eq!(carriers.curve_geometry(&ir.geometry.curves[0]), &geometry);
+        let curve = unknown_curve("creo:test:source-curve#1", Some("creo:test:unknown#1"));
+        let (ir, carriers) = admitted_curve(&curve);
+        assert_eq!(
+            carriers.curve_geometry(&ir.geometry.curves[0]),
+            &curve.geometry
+        );
     }
 
     #[test]
     fn source_surface_admission_pushes_surface_and_records_source_geometry() {
-        let surface = Surface {
-            id: SurfaceId::mint("creo:test:source-surface#1").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        };
-        let mut ir = CadIr::empty();
-        let mut carriers = SourceUnitCarriers::default();
-        crate::decode::with_service_context(|ctx| {
-            carriers.admit_surface(ctx, &mut ir, surface.clone())
-        })
-        .expect("admit the surface");
+        let surface = unknown_surface("creo:test:source-surface#1", None);
+        let (ir, carriers) = admitted_surface(&surface);
         assert_eq!(ir.geometry.surfaces, vec![surface]);
         assert_eq!(
             carriers.surface_geometry(&ir.geometry.surfaces[0]),
@@ -783,28 +752,11 @@ mod tests {
 
     #[test]
     fn source_surface_admission_records_source_geometry_with_unknown_record() {
-        let id = SurfaceId::mint("creo:test:source-surface#1")
-            .expect("valid test setup or admitted service result");
-        let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-            record: Some(
-                cadmpeg_ir::ids::UnknownId::mint("creo:test:unknown#1")
-                    .expect("valid test setup or admitted service result"),
-            ),
-        });
-        let surface = Surface {
-            id,
-            geometry: geometry.clone(),
-            source_object: None,
-        };
-        let mut carriers = SourceUnitCarriers::default();
-        let mut ir = CadIr::empty();
-        crate::decode::with_service_context(|ctx| {
-            carriers.admit_surface(ctx, &mut ir, surface.clone())
-        })
-        .expect("valid test setup or admitted service result");
+        let surface = unknown_surface("creo:test:source-surface#1", Some("creo:test:unknown#1"));
+        let (ir, carriers) = admitted_surface(&surface);
         assert_eq!(
             carriers.surface_geometry(&ir.geometry.surfaces[0]),
-            &geometry
+            &surface.geometry
         );
     }
 
@@ -934,6 +886,7 @@ mod tests {
             }),
             Operation::Shell {
                 removed: Faces::Unread,
+                removed_from_reference: false,
                 thickness: Some(length(unit)),
                 side: Some(cadmpeg_ir::design::options::WallSide::Inside),
             },
@@ -1003,15 +956,6 @@ mod tests {
         assert!(carriers.parameters().is_empty());
     }
 
-    fn translated_product_transform(x: f64) -> Transform {
-        Transform::affine([
-            [1.0, 0.0, 0.0, x],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .expect("finite source translation")
-    }
-
     fn source_occurrence(transform: Transform) -> Occurrence {
         Occurrence {
             id: cadmpeg_ir::ids::OccurrenceId::mint("creo:test:occurrence#0")
@@ -1040,7 +984,7 @@ mod tests {
                     id: cadmpeg_ir::ids::BodyId::mint("creo:test:body#0")
                         .expect("identity grammar"),
                     kind: BodyKind::Solid,
-                    transform: Some(translated_product_transform(1.0)),
+                    transform: Some(translation(1.0, 0.0, 0.0)),
                     name: None,
                     color: None,
                     visible: None,
@@ -1049,13 +993,8 @@ mod tests {
             )
         }
         .expect("body admission");
-        {
-            carriers.admit_occurrence(
-                &mut ir,
-                source_occurrence(translated_product_transform(2.0)),
-            )
-        }
-        .expect("occurrence admission");
+        { carriers.admit_occurrence(&mut ir, source_occurrence(translation(2.0, 0.0, 0.0))) }
+            .expect("occurrence admission");
         assert_eq!(
             ir.geometry.bodies[0]
                 .transform
@@ -1077,10 +1016,7 @@ mod tests {
         let mut ir = CadIr::empty();
         let carriers = SourceUnitCarriers::new(PositiveReal::new(1000.0));
         let error = {
-            carriers.admit_occurrence(
-                &mut ir,
-                source_occurrence(translated_product_transform(f64::MAX)),
-            )
+            carriers.admit_occurrence(&mut ir, source_occurrence(translation(f64::MAX, 0.0, 0.0)))
         }
         .expect_err("a non-finite translation has no transform");
         assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
@@ -1143,13 +1079,10 @@ mod tests {
         let surface_id = SurfaceId::mint("creo:visibgeom:surface#1").expect("identity grammar");
         let surface = Surface {
             id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid plane fixture"),
+            geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
             )),
             source_object: None,
         };
@@ -1590,62 +1523,63 @@ mod tests {
         };
     }
 
+    /// A line pcurve on surface 1.
+    fn surface_one_line_pcurve(
+        origin: [f64; 2],
+        direction: [f64; 2],
+    ) -> cadmpeg_ir::geometry::pcurve::Pcurve {
+        cadmpeg_ir::geometry::pcurve::Pcurve {
+            id: cadmpeg_ir::ids::PcurveId::mint("creo:visibgeom:pcurve#1")
+                .expect("identity grammar"),
+            geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
+                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+                    cadmpeg_ir::math::Point2::new(origin[0], origin[1]),
+                    cadmpeg_ir::math::Point2::new(direction[0], direction[1]),
+                )
+                .expect("finite source pcurve"),
+            ),
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(None, None, None),
+        }
+    }
+
+    /// Admits a line pcurve on the XY plane at 25.4 millimetres per source unit.
+    #[track_caller]
+    fn admit_inch_plane_pcurve(
+        origin: [f64; 2],
+        direction: [f64; 2],
+    ) -> (CadIr, Result<(), CodecError>) {
+        let mut ir = CadIr::empty();
+        let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        let surface = crate::test_support::xy_plane_surface(1);
+        let surface_id = surface.id.clone();
+        crate::decode::with_service_context(|ctx| {
+            source_carriers.admit_surface(ctx, &mut ir, surface)
+        })
+        .expect("surface admission");
+        let result = crate::decode::with_service_context(|ctx| {
+            source_carriers.admit_pcurve(
+                ctx,
+                &mut ir,
+                surface_one_line_pcurve(origin, direction),
+                &surface_id,
+            )
+        });
+        (ir, result)
+    }
+
     #[test]
     fn plane_pcurve_coordinates_are_in_millimeters_at_admission() {
-        crate::decode::with_service_context(|ctx| {
-            let mut ir = CadIr::empty();
-            let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-            let surface_id = SurfaceId::mint("creo:visibgeom:surface#1").expect("identity grammar");
-            crate::decode::with_service_context(|ctx| {
-                source_carriers.admit_surface(
-                    ctx,
-                    &mut ir,
-                    Surface {
-                        id: surface_id.clone(),
-                        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                                Point3::new(0.0, 0.0, 0.0),
-                                Vector3::new(0.0, 0.0, 1.0),
-                                Vector3::new(1.0, 0.0, 0.0),
-                            )
-                            .expect("source plane"),
-                        )),
-                        source_object: None,
-                    },
-                )
-            })
-            .expect("surface admission");
-            source_carriers
-                .admit_pcurve(
-                    ctx,
-                    &mut ir,
-                    cadmpeg_ir::geometry::pcurve::Pcurve {
-                        id: cadmpeg_ir::ids::PcurveId::mint("creo:visibgeom:pcurve#1")
-                            .expect("identity grammar"),
-                        geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
-                            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                                cadmpeg_ir::math::Point2::new(1.0, 2.0),
-                                cadmpeg_ir::math::Point2::new(1.0, 0.0),
-                            )
-                            .expect("source pcurve"),
-                        ),
-                        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
-                            None, None, None,
-                        ),
-                    },
-                    &surface_id,
-                )
-                .expect("pcurve admission");
-            let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line) =
-                &ir.geometry.pcurves[0].geometry
-            else {
-                panic!("pcurve changed family");
-            };
-            assert_eq!(
-                line.origin().get(),
-                cadmpeg_ir::math::Point2::new(25.4, 50.8)
-            );
-        });
+        let (ir, result) = admit_inch_plane_pcurve([1.0, 2.0], [1.0, 0.0]);
+        result.expect("pcurve admission");
+        let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line) =
+            &ir.geometry.pcurves[0].geometry
+        else {
+            panic!("pcurve changed family");
+        };
+        assert_eq!(
+            line.origin().get(),
+            cadmpeg_ir::math::Point2::new(25.4, 50.8)
+        );
     }
 
     #[test]
@@ -1657,20 +1591,7 @@ mod tests {
                 .admit_pcurve(
                     ctx,
                     &mut ir,
-                    cadmpeg_ir::geometry::pcurve::Pcurve {
-                        id: cadmpeg_ir::ids::PcurveId::mint("creo:visibgeom:pcurve#1")
-                            .expect("identity grammar"),
-                        geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
-                            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                                cadmpeg_ir::math::Point2::new(1.0, 2.0),
-                                cadmpeg_ir::math::Point2::new(1.0, 0.0),
-                            )
-                            .expect("source pcurve"),
-                        ),
-                        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
-                            None, None, None,
-                        ),
-                    },
+                    surface_one_line_pcurve([1.0, 2.0], [1.0, 0.0]),
                     &SurfaceId::mint("creo:visibgeom:surface#1").expect("identity grammar"),
                 )
                 .expect_err("pcurve has no owning surface");
@@ -1681,53 +1602,10 @@ mod tests {
 
     #[test]
     fn plane_pcurve_coordinate_overflow_refuses_at_admission() {
-        crate::decode::with_service_context(|ctx| {
-            let mut ir = CadIr::empty();
-            let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-            let surface_id = SurfaceId::mint("creo:visibgeom:surface#1").expect("identity grammar");
-            crate::decode::with_service_context(|ctx| {
-                source_carriers.admit_surface(
-                    ctx,
-                    &mut ir,
-                    Surface {
-                        id: surface_id.clone(),
-                        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                                Point3::new(0.0, 0.0, 0.0),
-                                Vector3::new(0.0, 0.0, 1.0),
-                                Vector3::new(1.0, 0.0, 0.0),
-                            )
-                            .expect("source plane"),
-                        )),
-                        source_object: None,
-                    },
-                )
-            })
-            .expect("surface admission");
-            let error = source_carriers
-                .admit_pcurve(
-                    ctx,
-                    &mut ir,
-                    cadmpeg_ir::geometry::pcurve::Pcurve {
-                        id: cadmpeg_ir::ids::PcurveId::mint("creo:visibgeom:pcurve#1")
-                            .expect("identity grammar"),
-                        geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
-                            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                                cadmpeg_ir::math::Point2::new(f64::MAX, 0.0),
-                                cadmpeg_ir::math::Point2::new(0.0, 1.0),
-                            )
-                            .expect("finite source pcurve"),
-                        ),
-                        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
-                            None, None, None,
-                        ),
-                    },
-                    &surface_id,
-                )
-                .expect_err("scaled pcurve coordinate overflows");
-            assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-            assert!(ir.geometry.pcurves.is_empty());
-        });
+        let (ir, result) = admit_inch_plane_pcurve([f64::MAX, 0.0], [0.0, 1.0]);
+        let error = result.expect_err("scaled pcurve coordinate overflows");
+        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(ir.geometry.pcurves.is_empty());
     }
 
     mod pcurve_work;

@@ -20,18 +20,21 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace};
+use cadmpeg_core::decode::{
+    u64_from_index, DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace, Rollback,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, FieldName};
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::evaluation::{
-    ChainBack, Evaluation, EvaluationStatus, HeldState, StateBase,
+    BaseChain, Evaluation, EvaluationStatus, HeldChain, HeldState, StateBase,
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
+use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ProductDefinitionId};
@@ -43,12 +46,11 @@ use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
-use super::{
-    admit_state, resolved_stateless, stateless, take_state, topology_ids, topology_len, Reach,
-    Scope,
-};
+use super::{resolved_stateless, take_state, topology_ids, topology_len, Reach, Scope};
 use crate::brep::attrib::NativeIdentity;
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
+use crate::design_v11::break_corner::{carriers, prove, Carrier, JoinedCorners};
+use crate::design_v11::edge_flange::length_of;
 use crate::design_v11::names::{Names, Persistent};
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
@@ -73,6 +75,8 @@ pub(in crate::design_v11) struct Latest<'a> {
     pub(in crate::design_v11) evaluations: &'a mut [Evaluation],
     /// The sketch geometry the caps of each extrusion are read against.
     pub(in crate::design_v11) caps: Option<&'a Caps<'a>>,
+    /// The operation that each break corner states from its records.
+    pub(in crate::design_v11) corner_breaks: &'a BTreeMap<FeatureId, FeatureOperation>,
 }
 
 #[derive(Default)]
@@ -85,12 +89,31 @@ pub(in crate::design_v11) struct Between {
     /// Generated-identity blend edge picks whose geometry is unavailable in
     /// the resolved input state, by feature.
     pub(in crate::design_v11) blend_unavailable: Vec<BlendUnavailable>,
+    /// The stored states beside each break corner.
+    corner_solids: Vec<CornerSolid>,
+    /// What the states beside each break corner that stays native do not
+    /// state.
+    pub(in crate::design_v11) corners_unproven: BTreeMap<FeatureId, &'static str>,
     /// The extrusions whose caps give their profile regions.
     pub(in crate::design_v11) regions: Vec<Regions>,
     /// Hole starts whose input state carries the start list on at least one
     /// face. The later pass names a start only from the faces the current
     /// body still holds on the placement sketch's plane.
     pub(in crate::design_v11) hole_start_carriers: Vec<HoleStartCarriers>,
+}
+
+/// A stored state beside a break corner.
+struct CornerSolid {
+    feature: FeatureId,
+    side: CornerSide,
+}
+
+enum CornerSide {
+    /// The state that the feature reads, and the paths of the `resolved`
+    /// fields that are derived in it.
+    Before(JoinedCorners, Evaluated, Vec<FieldName>),
+    /// The surfaces of the state that the feature leaves.
+    After(Vec<Carrier>),
 }
 
 pub(in crate::design_v11) struct HoleStartCarriers {
@@ -124,10 +147,61 @@ pub(in crate::design_v11) struct BlendUnavailable {
     pub(in crate::design_v11) reasons: Vec<&'static str>,
 }
 
-/// Operations, blend edges, and hole starts read from one stored state.
-type ResolvedFromState = (Vec<Resolved>, Vec<BlendUnavailable>, Vec<HoleStartCarriers>);
+/// Operations, blend edges, hole starts, and break corners read from one
+/// stored state.
+#[derive(Default)]
+struct ResolvedFromState {
+    resolved: Vec<Resolved>,
+    blend_unavailable: Vec<BlendUnavailable>,
+    hole_start_carriers: Vec<HoleStartCarriers>,
+    corner_solids: Vec<CornerSolid>,
+}
 
 impl Between {
+    /// State each break corner of `stated` whose shape the states beside it
+    /// prove. `current` holds the surfaces of the current state, which stands
+    /// for a state after the feature that is not stored. `parameters` hold the
+    /// sizes.
+    fn prove_corners(
+        &mut self,
+        stated: &BTreeMap<FeatureId, FeatureOperation>,
+        current: Option<&[Carrier]>,
+        parameters: &[DesignParameter],
+    ) {
+        for feature in stated.keys() {
+            let mut before = None;
+            let mut after = None;
+            for solid in &self.corner_solids {
+                match &solid.side {
+                    _ if &solid.feature != feature => {}
+                    CornerSide::Before(joined, at, derived) => before = Some((joined, at, derived)),
+                    CornerSide::After(carriers) => after = Some(carriers.as_slice()),
+                }
+            }
+            let joined = before.map(|(joined, ..)| joined);
+            let proven = prove(joined, after.or(current), |id| length_of(parameters, id));
+            match (proven, before) {
+                (Ok(operation), Some((_, at, derived))) => {
+                    let mut derived = derived.clone();
+                    derived.push(cadmpeg_ir::field_name!(
+                        "definition.operation.value.kind.value.shape"
+                    ));
+                    self.resolved.push(Resolved {
+                        feature: feature.clone(),
+                        operation,
+                        at: at.clone(),
+                        derived,
+                    });
+                }
+                (Err(reason), _) => {
+                    self.corners_unproven.insert(feature.clone(), reason);
+                }
+                (Ok(_), None) => {}
+            }
+        }
+        self.corner_solids.clear();
+    }
+
     /// Keep the resolved picks that read a state of the configuration `active`
     /// alone, and mark what the decoder derived of them. `others` are the
     /// states of the part beside those between features.
@@ -200,16 +274,18 @@ pub(in crate::design_v11) fn apply_plane_starts(
 }
 
 /// State the radius law of each variable fillet whose blend in `geometry`
-/// proves it, and mark it in `annotations` as derived. `makers` holds the
-/// position in `features` of the feature that made each face.
+/// proves it, and mark it in `annotations` as derived. `parameters` states the
+/// radii, and `makers` holds the position in `features` of the feature that made
+/// each face.
 pub(in crate::design_v11) fn apply_radius_laws(
     features: &mut [Feature],
+    parameters: &[DesignParameter],
     makers: &HashMap<&FaceId, usize>,
     geometry: &Topology,
     annotations: &mut Annotations,
 ) -> Result<(), CodecError> {
-    let stated =
-        radius_law::apply(features, makers, geometry).map_err(CodecError::ResourceLimit)?;
+    let stated = radius_law::apply(features, parameters, makers, geometry)
+        .map_err(CodecError::ResourceLimit)?;
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
     for (feature, field) in stated {
         builder.derived_field(&feature, field);
@@ -225,15 +301,21 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
     unavailable: &[BlendUnavailable],
 ) -> Option<LossNote> {
     use cadmpeg_ir::design::ops::dressup::FilletSet;
-    use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks};
+    use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, SelectionRule};
 
     fn missing_edges<O: MemberOrder>(picks: &Picks<O>) -> usize {
-        let Picks::Named(members) = picks else {
-            return 0;
+        let explicit = match picks {
+            Picks::Named(members) => vec![members.as_slice()],
+            Picks::Rule { terms, .. } => terms
+                .iter()
+                .filter(|term| matches!(term.rule, SelectionRule::Explicit))
+                .map(|term| term.seeds.as_slice())
+                .collect(),
+            Picks::Unread => return 0,
         };
-        members
-            .as_slice()
-            .iter()
+        explicit
+            .into_iter()
+            .flatten()
             .filter(|pick| {
                 matches!(pick.target, PickTarget::Entity(_))
                     && !pick
@@ -397,6 +479,7 @@ pub(in crate::design_v11) fn states(
         features: scope.features,
         solves: sources.solves,
         caps: latest.caps,
+        corner_breaks: latest.corner_breaks,
     };
     let mut between = Between::default();
     let mut output = Output {
@@ -416,6 +499,7 @@ pub(in crate::design_v11) fn states(
         let joined = joined(&active_index, active.stored, sources.lanes)?;
         Some((active, joined))
     });
+    let mut current_carriers = None;
     if let Some((Active { section, stored }, joined)) = active {
         let has_current = !scope.current.is_empty();
         let end = End {
@@ -442,6 +526,9 @@ pub(in crate::design_v11) fn states(
         };
         let unread = reader.site(&site, stored, &end, joined, &mut output)?;
         output.losses.extend(unread.note(end.configuration));
+        if has_current && !latest.corner_breaks.is_empty() {
+            current_carriers = Some(carriers(&end.held.state(ctx)?));
+        }
     }
 
     let timeline = name_order::Timeline::new(scope.features);
@@ -526,6 +613,11 @@ pub(in crate::design_v11) fn states(
             .losses
             .extend(timeline.project(evaluation, &mut output.between.evaluations[start..]));
     }
+    between.prove_corners(
+        latest.corner_breaks,
+        current_carriers.as_deref(),
+        &scope.resolver.design.parameters,
+    );
     between.settle(scope.active, latest.evaluations);
     between.records += between
         .evaluations
@@ -751,6 +843,8 @@ struct Reader<'a, 'c> {
     features: &'a [Feature],
     solves: &'a ReplaySolves,
     caps: Option<&'a Caps<'a>>,
+    /// The operation that each break corner states from its records.
+    corner_breaks: &'a BTreeMap<FeatureId, FeatureOperation>,
 }
 
 impl Reader<'_, '_> {
@@ -876,6 +970,9 @@ impl Reader<'_, '_> {
             + Sync,
         output: &mut Output<'_>,
     ) -> Result<(), CodecError> {
+        let read = |ctx: &DecodeContext<'_>, written: Written, mark: u32, prefix: &Prefix| {
+            read_uncharged(ctx, |ctx| read(ctx, written, mark, prefix))
+        };
         let scout = match line.replay(primary) {
             Ok(scout) => scout,
             Err(error) => {
@@ -943,7 +1040,11 @@ impl Reader<'_, '_> {
         output: &mut Output<'_>,
     ) -> Result<(), CodecError> {
         let mut changed = end.held.has_bodies() == initial_empty;
-        let mut depth = u64::from(matches!(end.base, StateBase::Evaluation(_)));
+        let bases = BaseChain::new(
+            end.base.clone(),
+            u64::from(matches!(end.base, StateBase::Evaluation(_))),
+            &self.ctx.policy().limits,
+        );
         let mut chain = None;
         let mut identities = Cow::Borrowed(&[][..]);
         let mut generated = None;
@@ -1019,27 +1120,25 @@ impl Reader<'_, '_> {
                         continue;
                     }
                 };
-                admit_state(self.ctx, depth)?;
                 let chain = match &mut chain {
                     Some(chain) => chain,
                     None => {
                         identities = end.held.identities(self.names);
-                        chain.insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?))
+                        chain.insert(HeldChain::new(bases.clone(), end.held.state(self.ctx)?))
                     }
                 };
-                let content = chain.push(id.clone(), state.held);
+                let content = chain.push(id.clone(), state.held)?;
                 identities = Cow::Owned(state_identities(&identities, state.faces));
                 annotate_losses(&id, mark, state.losses, output.losses)?;
                 changed = false;
                 generated = None;
                 (content, state.annotations)
             } else {
-                admit_state(self.ctx, depth)?;
                 let chain = match &mut chain {
                     Some(chain) => chain,
                     None => {
                         identities = end.held.identities(self.names);
-                        chain.insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?))
+                        chain.insert(HeldChain::new(bases.clone(), end.held.state(self.ctx)?))
                     }
                 };
                 let generated = generated
@@ -1054,12 +1153,14 @@ impl Reader<'_, '_> {
                         clear.extend(entities);
                     }
                 }
-                (chain.push_shared(id.clone(), clear), Annotations::default())
+                (
+                    chain.push_shared(id.clone(), clear)?,
+                    Annotations::default(),
+                )
             };
 
             if let Some(chain) = &chain {
-                let (resolved, unavailable, start_carriers) =
-                    self.resolve_state(end, &feature, chain.state(), &identities)?;
+                let found = self.resolve_state(end, &feature, chain.state(), &identities)?;
                 if end.status == EvaluationStatus::Current {
                     let held = self.features.iter().find(|held| held.id == feature);
                     if let Some((caps, held)) = self.caps.zip(held) {
@@ -1077,9 +1178,16 @@ impl Reader<'_, '_> {
                         }
                     }
                 }
-                output.between.resolved.extend(resolved);
-                output.between.blend_unavailable.extend(unavailable);
-                output.between.hole_start_carriers.extend(start_carriers);
+                output.between.resolved.extend(found.resolved);
+                output
+                    .between
+                    .blend_unavailable
+                    .extend(found.blend_unavailable);
+                output
+                    .between
+                    .hole_start_carriers
+                    .extend(found.hole_start_carriers);
+                output.between.corner_solids.extend(found.corner_solids);
             }
             let mut held = HashSet::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
             topology_ids(&content.delta.records, |record| {
@@ -1090,8 +1198,10 @@ impl Reader<'_, '_> {
                 .annotations
                 .append(annotations.in_delta(&id, |record| held.contains(record)))
                 .map_err(CodecError::from)?;
-            output.between.records +=
-                topology_len(&content.delta.records) + content.delta.removed.len();
+            self.ctx.charge_entities(
+                u64_from_index(topology_len(&content.delta.records) + content.delta.removed.len()),
+                "admit SLDPRT stored state records",
+            )?;
             output.between.evaluations.push(Evaluation {
                 id,
                 scope: self.definition.clone(),
@@ -1101,7 +1211,6 @@ impl Reader<'_, '_> {
                 content: Some(content),
                 native_ref: None,
             });
-            depth += 1;
         }
         joined.refuse("the replay does not reach their mark");
         Ok(())
@@ -1119,7 +1228,7 @@ impl Reader<'_, '_> {
     ) -> Vec<Resolved> {
         self.resolve_state(end, feature, state, identities)
             .unwrap()
-            .0
+            .resolved
     }
 
     /// The features after `feature` up to and including the first that is not
@@ -1134,20 +1243,42 @@ impl Reader<'_, '_> {
         state: &HeldState,
         identities: &[NativeIdentity<FaceId>],
     ) -> Result<ResolvedFromState, CodecError> {
+        let mut found = ResolvedFromState::default();
         if end.status != EvaluationStatus::Current || matches!(end.base, StateBase::Evaluation(_)) {
-            return Ok((Vec::new(), Vec::new(), Vec::new()));
+            return Ok(found);
         }
         let Some(index) = self.features.iter().position(|held| &held.id == feature) else {
-            return Ok((Vec::new(), Vec::new(), Vec::new()));
+            return Ok(found);
         };
-        let mut found = Vec::new();
-        let mut unavailable = Vec::new();
-        let mut start_carriers = Vec::new();
         let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
+        found.corner_solids.extend(self.broken_corner(index, state));
         for next in self.features.iter().skip(index).skip(1) {
-            let resolution =
-                resolved::resolve_operation(&next.definition.operation, state, identities)
-                    .map_err(CodecError::ResourceLimit)?;
+            let corners = self
+                .corner_breaks
+                .get(&next.id)
+                .filter(|_| !next.is_stateless());
+            let resolution = resolved::resolve_operation(
+                corners.unwrap_or(&next.definition.operation),
+                state,
+                identities,
+            )
+            .map_err(CodecError::ResourceLimit)?;
+            if corners.is_some() {
+                if let (Some((operation, derived)), false) =
+                    (resolution.resolved, resolution.corners.is_empty())
+                {
+                    let joined = JoinedCorners {
+                        operation,
+                        corners: resolution.corners,
+                        before: carriers(state),
+                    };
+                    found.corner_solids.push(CornerSolid {
+                        feature: next.id.clone(),
+                        side: CornerSide::Before(joined, at, derived),
+                    });
+                }
+                break;
+            }
             let recorded = {
                 let operation = resolution
                     .resolved
@@ -1160,14 +1291,14 @@ impl Reader<'_, '_> {
                 }
             };
             if let Some(faces) = recorded {
-                start_carriers.push(HoleStartCarriers {
+                found.hole_start_carriers.push(HoleStartCarriers {
                     feature: next.id.clone(),
                     faces,
                     at: at.clone(),
                 });
             }
             if let Some((operation, derived)) = resolution.resolved {
-                found.push(Resolved {
+                found.resolved.push(Resolved {
                     feature: next.id.clone(),
                     operation,
                     at: at.clone(),
@@ -1175,17 +1306,34 @@ impl Reader<'_, '_> {
                 });
             }
             if !resolution.blend_unavailable.is_empty() {
-                unavailable.push(BlendUnavailable {
+                found.blend_unavailable.push(BlendUnavailable {
                     feature: next.id.clone(),
                     at: at.clone(),
                     reasons: resolution.blend_unavailable,
                 });
             }
-            if !super::stateless(next) {
+            if !next.is_stateless() {
                 break;
             }
         }
-        Ok((found, unavailable, start_carriers))
+        Ok(found)
+    }
+
+    /// The surfaces that the break corner at `index`, or before stateless
+    /// features that end there, leaves in `state`.
+    fn broken_corner(&self, index: usize, state: &HeldState) -> Option<CornerSolid> {
+        let feature = self
+            .features
+            .get(..=index)?
+            .iter()
+            .rev()
+            .find(|feature| !feature.is_stateless())?;
+        self.corner_breaks
+            .contains_key(&feature.id)
+            .then(|| CornerSolid {
+                feature: feature.id.clone(),
+                side: CornerSide::After(carriers(state)),
+            })
     }
 }
 
@@ -1244,6 +1392,29 @@ struct Read {
 }
 
 type ReadResult = Result<Result<Read, String>, CodecError>;
+
+/// Runs `read`, the read of one stored state, under the limits of `ctx`, and gives its charges back:
+/// the records it reads leave with it, but for the delta that the replay loop keeps and admits.
+fn read_uncharged(
+    ctx: &DecodeContext<'_>,
+    read: impl FnOnce(&DecodeContext<'_>) -> Result<ReadResult, TransmitError>,
+) -> Result<ReadResult, TransmitError> {
+    let arena = DecodeArena::new();
+    let mut refusal = None;
+    let rolled_back = ctx.try_transaction(&arena, |task| {
+        let result = Box::new(read(task));
+        refusal = task.resource_refusal();
+        Err::<std::convert::Infallible, _>(result)
+    });
+    match rolled_back {
+        Ok(never) => match never {},
+        Err(Rollback::Failed(result)) => *result,
+        Err(Rollback::Unfit) => Ok(Err(refusal.map_or_else(
+            || CodecError::malformed("the read of a stored state did not commit"),
+            CodecError::ResourceLimit,
+        ))),
+    }
+}
 
 fn read_state_written(
     ctx: &DecodeContext<'_>,
@@ -1500,7 +1671,9 @@ impl Ahead<'_, '_, '_> {
         };
         self.issue(ctx);
         let (result, trace) = outcome?;
-        ctx.accept_trace(&trace).then_some(result)
+        // The budget at which the worker was refused can be older than that of `ctx`.
+        let refused = matches!(result, Err(CodecError::ResourceLimit(_)));
+        (!refused && ctx.accept_trace(&trace)).then_some(result)
     }
 
     /// Write the states the loop is predicted to read while active/queued decodes stay below

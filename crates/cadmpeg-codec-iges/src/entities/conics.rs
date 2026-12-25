@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic-arc classification and bounded neutral projection.
 
-use super::curve_conversion::angularly_equal;
-use super::geometry::{resolve_transform, source_object, WireProjectionOutcome};
+use super::curve_conversion::arc_range;
+use super::free_edge::{FreeEdge, FreeSpan};
+use super::geometry::{admit, entry_transform, WireProjectionOutcome};
 use super::{push_geometry_loss, push_geometry_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -12,13 +13,9 @@ use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::EdgeId;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::{Edge, Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeSet;
@@ -27,96 +24,6 @@ const EPS_CONIC_DEGENERATE: f64 = 1.0e-10;
 const EPS_CONIC_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 const CONIC_STANDARD_POSITION_RELATIVE_EPSILON: f64 = EPS_CONIC_EXACT_GEOMETRY;
-
-fn admit_conic<T>(
-    result: Result<T, &str>,
-    entry: &DirectoryEntry,
-    losses: &mut Vec<LossNote>,
-) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
-        Err(message) => {
-            push_geometry_loss(losses, entry, Cause::Undecoded, format_args!("{message}"));
-            None
-        }
-    }
-}
-
-/// The bounded span one conic carrier is projected over.
-#[derive(Clone, Copy)]
-struct BoundedSpan {
-    start: FinitePoint3,
-    end: FinitePoint3,
-    parameter_range: [f64; 2],
-    tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
-}
-
-fn add_bounded_curve(
-    ir: &mut CadIr,
-    entry: &DirectoryEntry,
-    geometry: CurveGeometry,
-    span: BoundedSpan,
-    sequences: &mut super::geometry::SourceSequences,
-    ctx: &DecodeContext<'_>,
-) -> Result<EdgeId, cadmpeg_core::CodecError> {
-    let BoundedSpan {
-        start,
-        end,
-        parameter_range,
-        tolerance,
-    } = span;
-    let stem = crate::ids::Stem::directory(entry.sequence);
-    let start_point = crate::ids::point(&stem.tail(crate::ids::Word::Start));
-    sequences.record_point(&start_point, &stem);
-    let end_point = crate::ids::point(&stem.tail(crate::ids::Word::End));
-    sequences.record_point(&end_point, &stem);
-    let start_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::Start));
-    let end_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::End));
-    let curve = crate::ids::curve(&stem);
-    let edge = crate::ids::edge(&stem);
-
-    ctx.charge_entities(2, "iges_geometry_conics")?;
-    ir.geometry.points.extend([
-        Point::new(start_point.clone(), start, None),
-        Point::new(end_point.clone(), end, None),
-    ]);
-
-    ctx.charge_entities(2, "iges_geometry_conics")?;
-    ir.geometry.vertices.extend([
-        Vertex {
-            id: start_vertex.clone(),
-            point: start_point,
-            tolerance,
-        },
-        Vertex {
-            id: end_vertex.clone(),
-            point: end_point,
-            tolerance,
-        },
-    ]);
-    sequences.record_curve(&curve, entry.sequence);
-
-    ctx.charge_entities(1, "iges_geometry_conics")?;
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry,
-        source_object: Some(source_object(entry)?),
-    });
-
-    ctx.charge_entities(1, "iges_geometry_conics")?;
-    ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some(parameter_range))
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            start_vertex,
-            end_vertex,
-        )),
-        tolerance,
-    });
-    Ok(edge)
-}
 
 fn endpoint_agrees_with_coefficient_carrier(
     endpoint: Point3,
@@ -196,13 +103,12 @@ pub(super) fn project(
             );
             continue;
         }
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,
@@ -332,46 +238,15 @@ pub(super) fn project(
             if radius_x <= 0.0 || radius_y <= 0.0 {
                 None
             } else {
-                let radius_x = radius_x * factor * scale_x;
-                let radius_y = radius_y * factor * scale_y;
-                let (major_direction, minor_direction, major_radius, minor_radius) =
-                    if radius_x < radius_y {
-                        (basis_y, basis_x.reversed(), radius_y, radius_x)
-                    } else {
-                        (basis_x, basis_y, radius_x, radius_y)
-                    };
-                let parameter = |point: Point3| {
-                    let delta = point.vector_from(plane_origin.get());
-                    (delta.dot(*minor_direction.as_raw()) / minor_radius)
-                        .atan2(delta.dot(*major_direction.as_raw()) / major_radius)
-                        .rem_euclid(std::f64::consts::TAU)
-                };
-                let raw_start_parameter = parameter(start);
-                let raw_end_parameter = parameter(end);
-                let mut sweep =
-                    (raw_end_parameter - raw_start_parameter).rem_euclid(std::f64::consts::TAU);
-                if angularly_equal(sweep, 0.0) {
-                    sweep = std::f64::consts::TAU;
-                }
-                let start_parameter = if angularly_equal(raw_start_parameter, std::f64::consts::TAU)
-                {
-                    0.0
-                } else {
-                    raw_start_parameter
-                };
-                let Some(payload) = admit_conic(
-                    axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
-                        .ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")
-                        .and_then(|frame| {
-                            let major_radius = PositiveLength::new(major_radius)
-                                .ok_or("EllipseCurve.major_radius must be positive and finite")?;
-                            let minor_radius = PositiveLength::new(minor_radius)
-                                .ok_or("EllipseCurve.minor_radius must be positive and finite")?;
-                            cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_parts(
-                                plane_origin,
-                                frame,
-                                major_radius,
-                                minor_radius,
+                let Some((payload, _)) = admit(
+                    axis.ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")
+                        .and_then(|axis| {
+                            // The end points give the parameters.
+                            cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_semiaxes(
+                                plane_origin.get(),
+                                *axis.as_raw(),
+                                *basis_x.as_raw(),
+                                [radius_x * factor * scale_x, radius_y * factor * scale_y],
                             )
                         }),
                     entry,
@@ -379,10 +254,21 @@ pub(super) fn project(
                 ) else {
                     continue;
                 };
-                (sweep > 0.0).then_some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(payload)),
-                    [start_parameter, start_parameter + sweep],
-                ))
+                let major_direction = *payload.frame().reference();
+                let minor_direction = payload.frame().binormal();
+                let [major_radius, minor_radius] =
+                    [payload.major_radius().get(), payload.minor_radius().get()];
+                let parameter = |point: Point3| {
+                    let delta = point.vector_from(plane_origin.get());
+                    (delta.dot(*minor_direction.as_raw()) / minor_radius)
+                        .atan2(delta.dot(*major_direction.as_raw()) / major_radius)
+                };
+                arc_range([parameter(start), parameter(end)]).map(|range| {
+                    (
+                        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(payload)),
+                        range,
+                    )
+                })
             }
         } else if zero(coeff_e)
             && coeff_a != 0.0
@@ -443,7 +329,7 @@ pub(super) fn project(
                     start_parameter = parameter(start, axis_raw);
                     end_parameter = parameter(end, axis_raw);
                 }
-                let Some(payload) = admit_conic(
+                let Some(payload) = admit(
                     axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
                         .ok_or("HyperbolaCurve.axis/major_direction must form an orthonormal frame")
                         .and_then(|frame| {
@@ -517,7 +403,7 @@ pub(super) fn project(
                 start_parameter = -start_parameter;
                 end_parameter = -end_parameter;
             }
-            let Some(payload) = admit_conic(
+            let Some(payload) = admit(
                 axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
                     .ok_or("ParabolaCurve.axis/major_direction must form an orthonormal frame")
                     .and_then(|frame| {
@@ -587,7 +473,7 @@ pub(super) fn project(
                 start_parameter = -start_parameter;
                 end_parameter = -end_parameter;
             }
-            let Some(payload) = admit_conic(
+            let Some(payload) = admit(
                 axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
                     .ok_or("ParabolaCurve.axis/major_direction must form an orthonormal frame")
                     .and_then(|frame| {
@@ -672,20 +558,19 @@ pub(super) fn project(
         } else {
             None
         };
-        let edge = match add_bounded_curve(
-            ir,
+        let staged = match FreeEdge::stage(
+            ctx,
+            "iges_geometry_conics",
             entry,
             geometry,
-            BoundedSpan {
+            FreeSpan {
                 start: start_position,
-                end: end_position,
-                parameter_range,
+                end: Some(end_position),
+                parameter_range: Some(parameter_range),
                 tolerance,
             },
-            sequences,
-            ctx,
         ) {
-            Ok(edge) => edge,
+            Ok(staged) => staged,
             Err(error) => {
                 let message = super::non_resource_error(error)?;
                 push_geometry_loss(
@@ -698,7 +583,7 @@ pub(super) fn project(
             }
         };
 
-        wire_edges.push(edge);
+        wire_edges.push(staged.push(ir, sequences));
         decoded.insert(entry.sequence);
     }
 

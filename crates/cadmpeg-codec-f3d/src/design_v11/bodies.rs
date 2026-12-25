@@ -2,7 +2,7 @@
 //! Operations on whole bodies and on selected faces in the v11 design layer
 //! (§6.4, §6.5).
 
-use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{
@@ -21,7 +21,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::body::{construction, Source, MM_PER_CM};
+use super::body::{Source, MM_PER_CM};
 use crate::design::feature_project::move_owners::move_parameter_owners;
 use crate::loss::F3dLossCode;
 use crate::records::feature::align::DesignAlignEnvelope;
@@ -90,6 +90,9 @@ pub(super) fn thicken(
     FeatureOperation::Thicken(Box::new(Thicken {
         faces,
         thickness,
+        join: stored
+            .and_then(|stored| stored.rounded_corners)
+            .map(super::body::offset_join),
         boolean,
         native_options,
         source_settings: NativeOptions::new(),
@@ -391,14 +394,9 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
         let [x, y, z] = center.value.map(FiniteReal::get);
         FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
     });
-    let reference = super::body::input(
-        source.records([stored.center_record_index], "the center"),
-        Some((
-            cadmpeg_ir::design::construction::Subject::Whole,
-            cadmpeg_ir::design::construction::Relation::Coincident,
-        )),
-    );
-    let center: Construction<_> = construction(vec![reference], resolved);
+    let reference =
+        ConstructionInput::coincident(source.records([stored.center_record_index], "the center"));
+    let center: Construction<_> = Construction::new(vec![reference], resolved);
     transform_bodies(
         bodies,
         Transformation {

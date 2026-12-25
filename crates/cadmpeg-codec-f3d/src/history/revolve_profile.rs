@@ -13,7 +13,9 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use crate::design::feature_project::revolve::runs_against_plane;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::revolutions::Revolution;
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory};
+use crate::history_records::face_points::FacePoints;
+use crate::history_records::keyed_rows::KeyedRows;
+use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 
 /// Two outward normals that differ by less than this agree.
 const EPS_SAME_NORMAL: f64 = 1.0e-9;
@@ -72,70 +74,24 @@ fn against(
     tolerances: (f64, f64),
 ) -> Option<bool> {
     let mut normal: Option<Vector3> = None;
+    let face_points = FacePoints::new(topology);
+    let samples = KeyedRows::new(&topology.edge_samples);
     let mut points = Vec::new();
     for slot in slots {
-        let outward = super::extrude_start_offset::historical_outward(topology, *slot)?.unit()?;
+        let outward = topology.outward_normal(*slot)?.unit()?;
         match normal {
             None => normal = Some(outward),
             Some(held) if 1.0 - held.dot(outward) <= EPS_SAME_NORMAL => {}
             Some(_) => return None,
         }
-        points.extend(face_points(topology, *slot));
+        points.extend(face_points.stated(*slot));
+        face_points.visit_edges(*slot, |edge| {
+            let sample = edge.and_then(|edge| samples.first(edge));
+            points.extend(sample.map(|sample| sample.interior));
+            Some(())
+        });
     }
     runs_against_plane(axis, normal?, points, reversed, tolerances)
-}
-
-/// The vertices of the boundary of a face, and the interior sample of each of
-/// its edges.
-fn face_points(topology: &AsmHistoricalTopology, face: i64) -> Vec<Point3> {
-    let members = |rows: &'_ [AsmHistoricalRelation], owner: i64| -> Vec<i64> {
-        rows.iter()
-            .filter(|row| row.owner_ref == owner)
-            .flat_map(|row| row.member_refs.iter().copied())
-            .collect()
-    };
-    let position = |vertex: i64| {
-        let point = topology
-            .vertex_points
-            .iter()
-            .find(|binding| binding.entity == vertex)?
-            .carrier;
-        topology
-            .point_positions
-            .iter()
-            .find(|held| held.point == point)
-            .map(|held| held.position)
-    };
-    let mut points = Vec::new();
-    for face_loop in members(&topology.face_loops, face) {
-        for coedge in members(&topology.loop_coedges, face_loop) {
-            for row in topology
-                .coedge_topology
-                .iter()
-                .filter(|row| row.coedge == coedge)
-            {
-                for ends in topology
-                    .edge_vertices
-                    .iter()
-                    .filter(|ends| ends.edge == row.edge)
-                {
-                    points.extend(
-                        [ends.start_vertex, ends.end_vertex]
-                            .into_iter()
-                            .filter_map(position),
-                    );
-                }
-                points.extend(
-                    topology
-                        .edge_samples
-                        .iter()
-                        .filter(|sample| sample.edge == row.edge)
-                        .map(|sample| sample.interior),
-                );
-            }
-        }
-    }
-    points
 }
 
 #[cfg(test)]

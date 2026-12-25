@@ -2,6 +2,7 @@
 
 mod readback;
 
+use crate::test_support::decode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::path::Path;
@@ -550,28 +551,14 @@ fn numbered_color(level: u32) -> String {
 }
 
 /// The decode of `file` with the colour of its Type 314 changed after the
-/// decode to the red, green, and blue `edited` on the appearance and on the
-/// body and the face it colours.
+/// decode to the red, green, and blue `edited`.
 fn recolored(file: &str, [red, green, blue]: [f64; 3]) -> cadmpeg_ir::CadIr {
     let mut ir = IgesCodec
         .decode(&mut Cursor::new(file.as_bytes()), &DecodeOptions::default())
         .unwrap()
         .ir()
         .clone();
-    let edited = cadmpeg_ir::topology::Color::new(red, green, blue, 1.0);
-    let appearance = &mut ir.model.appearances[0];
-    let source = appearance.base_color;
-    appearance.base_color = edited;
-    for body in &mut ir.geometry.bodies {
-        if body.color == source {
-            body.color = edited;
-        }
-    }
-    for face in &mut ir.geometry.faces {
-        if face.color == source {
-            face.color = edited;
-        }
-    }
+    ir.model.appearances[0].base_color = cadmpeg_ir::topology::Color::new(red, green, blue, 1.0);
     ir
 }
 
@@ -693,11 +680,7 @@ fn an_edited_colour_definition_is_charged_for_its_colour_number() {
             && charges[0].contains("iges:presentation:color#D13 "),
         "{charges:#?}"
     );
-    let output = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone();
+    let output = decode(bytes).ir().clone();
     assert_eq!(fallback_numbers(&output), [Some(0)]);
 }
 
@@ -748,11 +731,7 @@ fn source_colour_percentages_are_written_unchanged() {
 fn an_edited_colour_is_written_as_the_shortest_percentages_that_read_back() {
     let ir = recolored(NAMED_BODY, [0.29, 0.57, 0.58]);
     let (bytes, _, _, _) = charges_naming(&ir, "iges:presentation:color#D13");
-    let output = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone();
+    let output = decode(bytes).ir().clone();
     assert_eq!(percents(&output), [[Some(29.0), Some(57.0), Some(58.0)]]);
 }
 
@@ -1092,11 +1071,7 @@ fn a_binding_that_states_its_source_object_is_written_with_its_target_and_colour
         drops.appearances,
         drops.bindings
     );
-    let output = IgesCodec
-        .decode(&mut Cursor::new(synthesis.bytes), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone();
+    let output = decode(synthesis.bytes).ir().clone();
     let named = output
         .model
         .appearances
@@ -1121,19 +1096,15 @@ fn a_binding_that_states_its_source_object_is_written_with_its_target_and_colour
 #[test]
 fn a_curve_endpoint_does_not_resolve_to_the_curve() {
     let file = crate::test_support::test_owned::owned_test_file(&[
-        crate::test_support::test_owned::OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "LINE".into(),
-            status: "00000000",
-            parameters: "110,0,0,0,1,0,0;".into(),
-        },
+        crate::test_support::test_owned::OwnedTestEntity::new(
+            110,
+            0,
+            "LINE",
+            "00000000",
+            "110,0,0,0,1,0,0;",
+        ),
     ]);
-    let ir = IgesCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone();
+    let ir = decode(file).ir().clone();
     let sources = Sources::new(
         cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
         &ir,

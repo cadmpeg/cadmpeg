@@ -1,33 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::parasolid::ParasolidOffsetSurfaceRecord;
-use crate::test_support::test_bytes::put_ref;
-use crate::test_support::test_deltas::trimmed_topology_partition_stream;
+use crate::test_support::assert_valid_ir;
+use crate::test_support::decode_prt;
+use crate::test_support::nx_arena;
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_prt::prt_with_streams;
-use crate::test_support::test_streams::blend_bound_charted_intersection_curve_stream;
-use crate::test_support::test_streams::blend_surface_topology_partition_stream;
-use crate::test_support::test_streams::charted_intersection_curve_topology_partition_stream;
-use crate::test_support::test_streams::deltas_intersection_curve_stream;
 use crate::test_support::test_streams::intersection_curve_topology_partition_stream;
-use crate::test_support::test_streams::offset_surface_topology_partition_stream;
 use crate::test_support::test_streams::surface_curve_topology_partition_stream;
-use crate::test_support::test_streams::topology_partition_stream;
-use crate::NxCodec;
+use crate::test_support::test_wire::assert_canonical_wire;
+use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::Codec;
-use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::geometry::blends::BlendCrossSection;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::report::loss::LossCategory;
+use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+use cadmpeg_parasolid::test_support::fixed_streams::blend_bound_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::blend_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::charted_intersection_curve_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::deltas_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::trimmed_topology_partition_stream;
 use cadmpeg_parasolid::xmt::XmtTarget;
 use cadmpeg_parasolid::xt::carrier::intersection::{
     BlendBoundFraming, ChartPointLayout, SupportUvFraming, TermUseFraming,
 };
-use std::io::Cursor;
 
 #[test]
 fn parasolid_attribute_definition_requires_declared_printable_name_and_field_record() {
@@ -76,10 +77,16 @@ fn parasolid_attribute_definition_requires_declared_printable_name_and_field_rec
     let truncated = &bytes[..bytes.len() - 1];
     assert!(cadmpeg_parasolid::xt::attribute::attribute_definitions(truncated).is_empty());
 
-    let mut duplicate_identifier = bytes.clone();
-    duplicate_identifier.splice(26..26, bytes[1..26].iter().copied());
+    // Two equal identifiers are copies of one record. Two names for one
+    // identity name no definition.
+    let mut repeated_identifier = bytes.clone();
+    repeated_identifier.splice(26..26, bytes[1..26].iter().copied());
+    let definitions = cadmpeg_parasolid::xt::attribute::attribute_definitions(&repeated_identifier);
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0].name.as_str(), "SDL/TYSA_DENSITY");
+    repeated_identifier[50] = b'Z';
     assert!(
-        cadmpeg_parasolid::xt::attribute::attribute_definitions(&duplicate_identifier).is_empty()
+        cadmpeg_parasolid::xt::attribute::attribute_definitions(&repeated_identifier).is_empty()
     );
 
     bytes[42] = 7;
@@ -138,10 +145,7 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
             stream[offset_record + 19] =
                 u8::try_from(discriminator).expect("fixture value fits u8");
             stream[offset_record + 20] = u8::from(true_offset);
-            let mut cur = Cursor::new(prt_with_partition(&stream));
-            let result = NxCodec
-                .decode(&mut cur, &DecodeOptions::default())
-                .expect("required invariant");
+            let result = decode_prt(prt_with_partition(&stream));
 
             let procedural = result
                 .ir()
@@ -165,15 +169,10 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
                 .expect("offset carrier");
             assert_ne!(owner, support);
             assert_eq!(&result.ir().geometry.faces[0].surface, owner);
-            let records = result
-                .ir()
-                .native
-                .namespace_any("nx")
-                .expect("required invariant")
-                .arena_as::<super::super::ParasolidOffsetSurfaceRecord>(
-                    "parasolid_offset_surface_records",
-                )
-                .expect("required invariant");
+            let records = nx_arena::<super::super::ParasolidOffsetSurfaceRecord>(
+                result.ir(),
+                "parasolid_offset_surface_records",
+            );
             assert_eq!(records.len(), 1);
             assert_eq!(char::from(records[0].discriminator), discriminator);
             assert_eq!(records[0].true_offset, true_offset);
@@ -197,9 +196,7 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
                 &carrier.geometry,
                 SurfaceGeometry::Procedural { construction, .. } if construction == &procedural.id
             ));
-            assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-                .expect("validate the neutral model")
-                .is_ok());
+            assert_valid_ir(result.ir());
         }
     }
 }
@@ -207,19 +204,13 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
 #[test]
 fn decode_resolves_surface_curve_to_its_basis_curve() {
     let stream = surface_curve_topology_partition_stream();
-    let mut cur = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .expect("required invariant");
+    let result = decode_prt(prt_with_partition(&stream));
 
     assert_eq!(result.ir().geometry.edges.len(), 1);
-    let records = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<super::super::ParasolidSurfaceCurveRecord>("parasolid_surface_curve_records")
-        .expect("required invariant");
+    let records = nx_arena::<super::super::ParasolidSurfaceCurveRecord>(
+        result.ir(),
+        "parasolid_surface_curve_records",
+    );
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].state.surface(), 6);
     assert_eq!(records[0].state.pcurve(), 9);
@@ -229,18 +220,13 @@ fn decode_resolves_surface_curve_to_its_basis_curve() {
         result.ir().geometry.edges[0].curve(),
         Some(&result.ir().geometry.curves[0].id)
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
 fn decode_emits_rolling_ball_blend_surface() {
     let stream = blend_surface_topology_partition_stream();
-    let mut cur = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .expect("required invariant");
+    let result = decode_prt(prt_with_partition(&stream));
 
     let procedural = result
         .ir()
@@ -269,13 +255,10 @@ fn decode_emits_rolling_ball_blend_surface() {
         .procedural_surface_owner(&procedural.id)
         .expect("blend carrier");
     assert_eq!(&result.ir().geometry.faces[0].surface, owner);
-    let records = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<super::super::ParasolidBlendSurfaceRecord>("parasolid_blend_surface_records")
-        .expect("required invariant");
+    let records = nx_arena::<super::super::ParasolidBlendSurfaceRecord>(
+        result.ir(),
+        "parasolid_blend_surface_records",
+    );
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].state.support_xmts(), [6, 6]);
     assert_eq!(records[0].state.spine_xmt(), 1);
@@ -295,18 +278,13 @@ fn decode_emits_rolling_ball_blend_surface() {
             .map(|association| association.object_id.as_str()),
         Some(records[0].id.as_str())
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
 fn decode_preserves_intersection_curve_as_connected_carrier() {
     let stream = intersection_curve_topology_partition_stream();
-    let mut cur = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .expect("required invariant");
+    let result = decode_prt(prt_with_partition(&stream));
 
     let edge_curve = result.ir().geometry.edges[0].curve().expect("edge curve");
     let curve = result
@@ -320,13 +298,10 @@ fn decode_preserves_intersection_curve_as_connected_carrier() {
         curve.geometry.solved_cache(),
         Some(SolvedCurveGeometry::Unknown { .. })
     ));
-    let records = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<super::super::ParasolidIntersectionRecord>("parasolid_intersection_records")
-        .expect("required invariant");
+    let records = nx_arena::<super::super::ParasolidIntersectionRecord>(
+        result.ir(),
+        "parasolid_intersection_records",
+    );
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].header_references[0], 1);
     assert_eq!(records[0].construction_references, [6, 6, 1, 1, 1, 1]);
@@ -349,9 +324,7 @@ fn decode_preserves_intersection_curve_as_connected_carrier() {
         loss.code.category() == LossCategory::Geometry
             && loss.message.starts_with("1 surface-intersection record(s)")
     }));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -359,44 +332,27 @@ fn decode_does_not_materialize_unanchored_delta_intersection_payload() {
     let mut partition = topology_partition_stream();
     for (tag, xmt, offset) in [(16, 8, 24), (17, 7, 18)] {
         let marker = [0, tag, 0, xmt];
-        let record = partition
-            .windows(marker.len())
-            .position(|window| window == marker)
-            .unwrap();
+        let record = find(&partition, &marker).unwrap();
         put_ref(&mut partition, record + offset, 12);
     }
     let deltas = deltas_intersection_curve_stream();
-    let mut cur = Cursor::new(prt_with_streams(&[&partition, &deltas]));
-    let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+    let result = decode_prt(prt_with_streams(&[&partition, &deltas]));
     assert!(result.ir().geometry.procedural_curves.is_empty());
-    let records = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .unwrap()
-        .arena_as::<super::super::ParasolidIntersectionRecord>("parasolid_intersection_records")
-        .unwrap();
+    let records = nx_arena::<super::super::ParasolidIntersectionRecord>(
+        result.ir(),
+        "parasolid_intersection_records",
+    );
     assert!(records.is_empty());
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .unwrap()
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
 fn decode_emits_charted_surface_intersection_construction() {
     let stream = charted_intersection_curve_topology_partition_stream();
-    let mut cur = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .expect("required invariant");
+    let result = decode_prt(prt_with_partition(&stream));
 
-    let terms = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<super::super::ParasolidTermUseRecord>("parasolid_term_use_records")
-        .expect("required invariant");
+    let terms =
+        nx_arena::<super::super::ParasolidTermUseRecord>(result.ir(), "parasolid_term_use_records");
     assert_eq!(terms.len(), 2);
     assert_eq!(terms[0].form.count(), 1);
     assert_eq!(json::to_value(terms[0].form).unwrap(), "L?");
@@ -405,13 +361,10 @@ fn decode_emits_charted_surface_intersection_construction() {
     assert!(terms
         .iter()
         .all(|term| matches!(term.framing, TermUseFraming::Direct)));
-    let support_uv = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<super::super::ParasolidSupportUvRecord>("parasolid_support_uv_records")
-        .expect("required invariant");
+    let support_uv = nx_arena::<super::super::ParasolidSupportUvRecord>(
+        result.ir(),
+        "parasolid_support_uv_records",
+    );
     assert_eq!(support_uv.len(), 1);
     assert_eq!(support_uv[0].values.count(), 4);
     assert_eq!(support_uv[0].values.marker(), 2);
@@ -425,13 +378,8 @@ fn decode_emits_charted_surface_intersection_construction() {
         [0.0, 0.0, 0.01, 0.0]
     );
     assert!(matches!(support_uv[0].framing, SupportUvFraming::Direct));
-    let charts = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<super::super::ParasolidChartRecord>("parasolid_chart_records")
-        .expect("required invariant");
+    let charts =
+        nx_arena::<super::super::ParasolidChartRecord>(result.ir(), "parasolid_chart_records");
     assert_eq!(charts.len(), 1);
     assert_eq!(charts[0].data.count(), 2);
     assert_eq!(charts[0].preamble.base_parameter(), 0.0);
@@ -502,26 +450,18 @@ fn decode_emits_charted_surface_intersection_construction() {
         loss.code.category() == LossCategory::Geometry
             && loss.message.contains("surface-intersection record(s)")
     }));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
 fn decode_resolves_intersection_second_support_through_blend_bound() {
     let stream = blend_bound_charted_intersection_curve_stream();
-    let mut cur = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .expect("required invariant");
+    let result = decode_prt(prt_with_partition(&stream));
 
-    let records = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<super::super::ParasolidBlendBoundRecord>("parasolid_blend_bound_records")
-        .expect("required invariant");
+    let records = nx_arena::<super::super::ParasolidBlendBoundRecord>(
+        result.ir(),
+        "parasolid_blend_bound_records",
+    );
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].state.header_references(), [1; 5]);
     assert!(records[0].state.sense());
@@ -546,37 +486,28 @@ fn decode_resolves_intersection_second_support_through_blend_bound() {
 
 #[test]
 fn decode_resolves_trimmed_edge_to_its_basis_curve_and_range() {
-    let mut cur = Cursor::new(prt_with_partition(&trimmed_topology_partition_stream()));
-    let result = NxCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .expect("required invariant");
+    let result = decode_prt(prt_with_partition(&trimmed_topology_partition_stream()));
     let edge = result.ir().geometry.edges.first().expect("edge");
     assert_eq!(edge.curve(), Some(&result.ir().geometry.curves[0].id));
     assert_eq!(
         edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.25, 0.75])
     );
-    let records = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<super::super::ParasolidTrimmedCurveRecord>("parasolid_trimmed_curve_records")
-        .expect("required invariant");
+    let records = nx_arena::<super::super::ParasolidTrimmedCurveRecord>(
+        result.ir(),
+        "parasolid_trimmed_curve_records",
+    );
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].state.basis(), 9);
     assert_eq!(records[0].state.points(), [[0.0; 3]; 2]);
     assert_eq!(records[0].state.parameters(), [0.000_25, 0.000_75]);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
 fn offset_surface_record_wire_retains_flags_and_checked_state() {
     let wire = r#"{"id":"offset","stream_ordinal":0,"xmt":2,"discriminator":"V","true_offset":false,"support_xmt":6,"distance":-0.0,"inflated_offset":8}"#;
-    let record: ParasolidOffsetSurfaceRecord = serde_json::from_str(wire).unwrap();
-    assert_eq!(json::to_string(&record).unwrap(), wire);
+    assert_canonical_wire::<ParasolidOffsetSurfaceRecord>(wire);
     let invalid = wire.replace("\"support_xmt\":6", "\"support_xmt\":1");
     assert!(serde_json::from_str::<ParasolidOffsetSurfaceRecord>(&invalid).is_err());
 }

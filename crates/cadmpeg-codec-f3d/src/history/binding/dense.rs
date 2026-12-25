@@ -49,6 +49,7 @@ impl DenseId for PartId {
 ///
 /// Slots in `0..direct_cap` map directly with zero hash lookups; sparse or
 /// negative synthetic slots fall back to an overflow table.
+#[derive(Default)]
 pub(super) struct SlotInterner {
     direct_cap: usize,
     overflow: FastMap<i64, SlotId>,
@@ -150,12 +151,7 @@ impl<Id: DenseId> MarkSet<Id> {
 
     #[inline]
     pub(super) fn clear(&mut self) {
-        if let Some(next) = self.gen.checked_add(1) {
-            self.gen = next;
-        } else {
-            self.marks.fill(0);
-            self.gen = 1;
-        }
+        cadmpeg_core::collections::next_epoch(&mut self.gen, &mut self.marks);
         self.items.clear();
     }
 

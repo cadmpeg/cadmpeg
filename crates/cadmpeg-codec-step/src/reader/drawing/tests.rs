@@ -7,7 +7,10 @@ use cadmpeg_ir::drawings::Drawing;
 use cadmpeg_ir::topology::Unstated;
 
 use crate::loss::StepLossCode;
+use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
+use crate::test_support::has_loss;
+use crate::test_support::retains_record;
 
 /// Millimetre and degree contexts of the sheet, the view, and the model.
 const UNITS: &str = "#900=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
@@ -31,29 +34,12 @@ fn definition(drawing: &Drawing) -> serde_json::Value {
     json::to_value(&drawing.definition).expect("definition")
 }
 
-fn retained(result: &DecodeResult, id: &str) -> bool {
-    result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str() == id)
-}
-
 /// The messages of the losses that name what a drawing does not state.
 fn unstated(result: &DecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == StepLossCode::DrawingFactUnstated.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
-
-fn assert_valid(result: &DecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    cadmpeg_test_support::losses::charged_kind(
+        &result.report().losses,
+        &StepLossCode::DrawingFactUnstated.kind(),
+    )
 }
 
 #[test]
@@ -104,7 +90,7 @@ fn a_drawing_revision_is_a_set_of_its_sheets() {
     }
     assert_eq!(result.ir().model.drawings.len(), 4);
     assert_eq!(unstated(&result), Vec::<&str>::new());
-    assert_valid(&result);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -160,9 +146,12 @@ fn a_sheet_places_its_views_from_the_lower_left_corner() {
     // The sheet is in no set, and states its revision.
     assert_eq!(sheet["revision"], "A");
     assert_eq!(unstated(&result), Vec::<&str>::new());
-    assert!(!retained(&result, "step:data:mapped_item#12"));
-    assert!(!retained(&result, "step:data:presentation_size#4"));
-    assert_valid(&result);
+    assert!(!retains_record(result.ir(), "step:data:mapped_item#12"));
+    assert!(!retains_record(
+        result.ir(),
+        "step:data:presentation_size#4"
+    ));
+    assert_valid(result.ir());
 }
 
 /// The position on a sheet of 297 by 210 mm, its corner at (100, 50), of a
@@ -184,7 +173,7 @@ fn placed_view(box_axis: &str, size: &str) -> (DecodeResult, serde_json::Value) 
 #20=DRAWING_SHEET_REVISION('Sheet',(#12),#903,'');"
     ));
     let sheet = definition(drawing(&result, "Sheet"));
-    assert_valid(&result);
+    assert_valid(result.ir());
     (result, sheet)
 }
 
@@ -208,7 +197,7 @@ fn a_position_is_from_the_corner_of_the_assigned_size() {
         unstated(&result),
         ["STEP drawing #20 DRAWING_SHEET_REVISION does not state size #5, position of item #12"]
     );
-    assert!(retained(&result, "step:data:mapped_item#12"));
+    assert!(retains_record(result.ir(), "step:data:mapped_item#12"));
     // With no size the sheet's own origin is the corner.
     let (_, sheet) = placed_view("(1.,0.)", "");
     assert_eq!(
@@ -224,7 +213,7 @@ fn a_size_of_a_view_is_named() {
         unstated(&result),
         ["STEP drawing #10 PRESENTATION_VIEW does not state size #5"]
     );
-    assert!(retained(&result, "step:data:presentation_size#5"));
+    assert!(retains_record(result.ir(), "step:data:presentation_size#5"));
 }
 
 #[test]
@@ -255,14 +244,14 @@ fn what_a_sheet_does_not_state_is_retained_and_named() {
         "step:data:drawing_sheet_revision#9",
         "step:data:drawing_sheet_revision_usage#12",
     ] {
-        assert!(retained(&result, id), "{id}");
+        assert!(retains_record(result.ir(), id), "{id}");
     }
     assert_eq!(drawing(&result, "Sheet").unstated, Some(Unstated::Members));
     assert_eq!(
         definition(drawing(&result, "Unread")),
         cadmpeg_core::json!({"kind": "native", "native_type": "DRAWING_SHEET_REVISION"})
     );
-    assert_valid(&result);
+    assert_valid(result.ir());
 }
 
 /// A view whose one camera is `camera`, at scale one to two, with the view
@@ -319,7 +308,7 @@ fn changed_camera_view(
     }
     let result = decode_inline(&source);
     let view = definition(drawing(&result, "View"));
-    assert_valid(&result);
+    assert_valid(result.ir());
     (result, view)
 }
 
@@ -349,9 +338,9 @@ fn a_camera_states_the_projection_of_its_view() {
         })
     );
     for id in ["step:data:camera_image#17", "step:data:view_volume#6"] {
-        assert!(retained(&result, id), "{id}");
+        assert!(retains_record(result.ir(), id), "{id}");
     }
-    assert_valid(&result);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -529,7 +518,7 @@ fn a_camera_clipped_by_one_plane_is_a_section() {
         let stated = "#13=DIRECTION('',(0.,1.,0.))";
         assert!(source.contains(stated));
         let result = decode_inline(&source.replace(stated, &format!("#13=DIRECTION('',{axis})")));
-        assert_valid(&result);
+        assert_valid(result.ir());
         result
     };
     // The clipping removes the side against the plane's axis, whether that
@@ -572,7 +561,7 @@ fn a_two_dimensional_camera_states_the_scale_alone() {
         assert_eq!(view["shows"].as_array().map(Vec::len), Some(1));
         assert!(view.get("direction").is_none());
         assert_eq!(unstated(&result), Vec::<&str>::new());
-        assert_valid(&result);
+        assert_valid(result.ir());
     }
 }
 
@@ -651,8 +640,38 @@ fn a_view_draws_segments_circles_and_arcs() {
         }})
     );
     assert_eq!(unstated(&result), Vec::<&str>::new());
-    assert!(!retained(&result, "step:data:polyline#16"));
-    assert_valid(&result);
+    assert!(!retains_record(result.ir(), "step:data:polyline#16"));
+    assert_valid(result.ir());
+}
+
+#[test]
+fn a_trim_of_one_turn_draws_the_complete_curve() {
+    let result = decode_inline(&format!(
+        "{UNITS}#1=CARTESIAN_POINT('',(0.,0.));
+#2=AXIS2_PLACEMENT_2D('',#1,$);
+#3=CIRCLE('',#2,4.);
+#4=TRIMMED_CURVE('',#3,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(6.283185307179586)),.T.,.PARAMETER.);
+#5=ANNOTATION_CURVE_OCCURRENCE('',(),#4);
+#6=TRIMMED_CURVE('',#3,(PARAMETER_VALUE(6.2831853072)),(PARAMETER_VALUE(0.)),.F.,.PARAMETER.);
+#7=ANNOTATION_CURVE_OCCURRENCE('',(),#6);
+#8=ELLIPSE('',#2,4.,3.);
+#9=CARTESIAN_POINT('',(4.,0.));
+#10=TRIMMED_CURVE('',#8,(#9),(#9),.T.,.CARTESIAN.);
+#11=ANNOTATION_CURVE_OCCURRENCE('',(),#10);
+#12=PRESENTATION_VIEW('View',(#5,#7,#11),#904);"
+    ));
+    let view = definition(drawing(&result, "View"));
+    let circle = cadmpeg_core::json!({"geometry": {
+        "kind": "circle", "center": [0.0, 0.0], "radius": 40.0
+    }});
+    let ellipse = cadmpeg_core::json!({"geometry": {
+        "kind": "ellipse", "center": [0.0, 0.0], "major": [1.0, 0.0], "radii": [40.0, 30.0]
+    }});
+    assert_eq!(
+        view["curves"],
+        cadmpeg_core::json!([circle.clone(), circle, ellipse])
+    );
+    assert_eq!(unstated(&result), Vec::<&str>::new());
 }
 
 #[test]
@@ -719,8 +738,8 @@ fn a_view_draws_ellipses_and_complete_nurbs_curves() {
         unstated(&result),
         ["STEP drawing #18 PRESENTATION_VIEW does not state curve #17"]
     );
-    assert!(retained(&result, "step:data:trimmed_curve#16"));
-    assert_valid(&result);
+    assert!(retains_record(result.ir(), "step:data:trimmed_curve#16"));
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -739,9 +758,9 @@ fn a_draughting_model_and_its_callouts_are_no_drawings() {
         "step:data:draughting_model#2",
         "step:data:draughting_model_item_association#5",
     ] {
-        assert!(retained(&result, id), "{id}");
+        assert!(retains_record(result.ir(), id), "{id}");
     }
-    assert_valid(&result);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -756,10 +775,11 @@ fn a_record_with_too_few_attributes_is_given_up() {
     for id in [2, 3, 4] {
         let text = format!("STEP drawing record #{id} has too few");
         assert!(
-            result.report().losses.iter().any(|loss| {
-                loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
-                    && loss.message.contains(&text)
-            }),
+            has_loss(
+                &result.report().losses,
+                cadmpeg_ir::unknown::part::record_unreadable_kind(),
+                &[&text]
+            ),
             "{id}"
         );
     }
@@ -786,7 +806,7 @@ fn a_camera_in_complex_instances_states_the_same_projection() {
         assert_eq!(view[member], expected[member], "{member}");
     }
     assert_eq!(unstated(&result), Vec::<&str>::new());
-    assert_valid(&result);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -809,7 +829,7 @@ fn what_gives_a_frame_or_a_size_as_an_item_states_no_more() {
         unstated(&result),
         ["STEP drawing #11 PRESENTATION_VIEW does not state item #6"]
     );
-    assert_valid(&result);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -834,11 +854,11 @@ fn a_relationship_lists_a_view_with_no_position() {
         );
         let record = "step:data:representation_relationship#3";
         assert_eq!(
-            retained(&result, record),
+            retains_record(result.ir(), record),
             states_more,
             "{name} {description}"
         );
-        assert_valid(&result);
+        assert_valid(result.ir());
     }
 }
 
@@ -861,11 +881,11 @@ fn a_relationship_does_not_list_a_mapped_view_again() {
         panic!("{items:?}")
     };
     assert_eq!(view["position"], cadmpeg_core::json!([0.0, 0.0]));
-    assert!(!retained(
-        &result,
+    assert!(!retains_record(
+        result.ir(),
         "step:data:representation_relationship#9"
     ));
-    assert_valid(&result);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -878,7 +898,7 @@ fn a_camera_with_an_assumed_origin_states_none() {
         assert!(view.get("origin").is_none(), "{view}");
         assert!(view.get("direction").is_some(), "{view}");
         assert_eq!(unstated(&result), Vec::<&str>::new());
-        assert_valid(&result);
+        assert_valid(result.ir());
     }
 }
 
@@ -902,12 +922,15 @@ fn a_view_draws_the_one_curve_of_a_set() {
             "kind": "line", "start": [0.0, 0.0], "end": [1.0, 1.0]
         }}])
     );
-    assert!(!retained(&result, "step:data:geometric_curve_set#4"));
+    assert!(!retains_record(
+        result.ir(),
+        "step:data:geometric_curve_set#4"
+    ));
     assert_eq!(
         unstated(&result),
         ["STEP drawing #10 PRESENTATION_VIEW does not state curve #9"]
     );
-    assert_valid(&result);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -932,5 +955,5 @@ fn a_curve_of_a_view_is_a_presentation_where_it_states_more() {
         cadmpeg_core::json!([{"entity": {"kind": "view_element", "view": view.id.as_str(),
             "element": {"kind": "curve", "value": 1}}}])
     );
-    assert_valid(&result);
+    assert_valid(result.ir());
 }

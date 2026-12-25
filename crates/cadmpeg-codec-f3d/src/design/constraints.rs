@@ -23,8 +23,9 @@ use crate::records::{
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::topology::Sense;
 use std::collections::{HashMap, HashSet};
 
 const EPS_CONSTRAINTS_EXACT_RECTANGULAR_PATTERN_E9: f64 = 1.0e-9;
@@ -559,7 +560,6 @@ fn exact_text_relation(
 ) -> Result<Option<crate::design::sketches::SketchConstraintDefinition>, CodecError> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
     use crate::records::sketch_relations::SketchPatternDefinition;
-    use cadmpeg_ir::transform::Transform;
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none() {
         return Ok(None);
@@ -647,15 +647,7 @@ fn exact_text_relation(
             }
             let mut glyphs = Vec::new();
             for source in glyph_transforms {
-                let source = source.rows();
-                if source[3] != [0.0, 0.0, 0.0, 1.0] {
-                    return Ok(None);
-                }
-                let mut rows = [source[0], source[1], source[2]];
-                for row in &mut rows {
-                    row[3] *= 10.0;
-                }
-                let Some(glyph) = Transform::affine(rows) else {
+                let Some(glyph) = super::components::neutral_affine(source.rows()) else {
                     return Ok(None);
                 };
                 glyphs.push(glyph);
@@ -836,6 +828,36 @@ fn rotated_sketch_geometry_matches(
         let delta = (first + angle - second).rem_euclid(std::f64::consts::TAU);
         scalar_close(delta, 0.0) || scalar_close(delta, std::f64::consts::TAU)
     };
+    mapped_sketch_geometry_matches(source, result, point_matches, angle_matches)
+}
+
+pub(crate) fn scalar_close(first: f64, second: f64) -> bool {
+    first.is_finite()
+        && second.is_finite()
+        && (first - second).abs()
+            <= EPS_CONSTRAINTS_SCALAR_CLOSE_E9 * (1.0 + first.abs().max(second.abs()))
+}
+
+fn translated_sketch_geometry_matches(
+    source: &crate::design::sketches::SketchGeometry,
+    result: &crate::design::sketches::SketchGeometry,
+    translation: Point2,
+) -> bool {
+    let point_matches = |first: Point2, second: Point2| {
+        scalar_close(first.u + translation.u, second.u)
+            && scalar_close(first.v + translation.v, second.v)
+    };
+    mapped_sketch_geometry_matches(source, result, point_matches, scalar_close)
+}
+
+/// Whether `result` is `source` under a map that `point_matches` and
+/// `angle_matches` recognize. Radii, NURBS knots and weights do not change.
+fn mapped_sketch_geometry_matches(
+    source: &crate::design::sketches::SketchGeometry,
+    result: &crate::design::sketches::SketchGeometry,
+    point_matches: impl Fn(Point2, Point2) -> bool,
+    angle_matches: impl Fn(f64, f64) -> bool,
+) -> bool {
     match (source, result) {
         (
             SketchGeometry::Curve(PlanarCurve::Point(first)),
@@ -877,129 +899,13 @@ fn rotated_sketch_geometry_matches(
         (
             SketchGeometry::Curve(PlanarCurve::Nurbs(first)),
             SketchGeometry::Curve(PlanarCurve::Nurbs(second)),
-        ) => {
-            first.degree() == second.degree()
-                && first.periodic() == second.periodic()
-                && equal_scalars(first.knots(), second.knots())
-                && nurbs_poles_match(first, second, point_matches)
-        }
-        _ => false,
-    }
-}
-
-pub(crate) fn scalar_close(first: f64, second: f64) -> bool {
-    first.is_finite()
-        && second.is_finite()
-        && (first - second).abs()
-            <= EPS_CONSTRAINTS_SCALAR_CLOSE_E9 * (1.0 + first.abs().max(second.abs()))
-}
-
-fn translated_sketch_geometry_matches(
-    source: &crate::design::sketches::SketchGeometry,
-    result: &crate::design::sketches::SketchGeometry,
-    translation: Point2,
-) -> bool {
-    let point_matches = |first: Point2, second: Point2| {
-        scalar_close(first.u + translation.u, second.u)
-            && scalar_close(first.v + translation.v, second.v)
-    };
-    match (source, result) {
-        (
-            SketchGeometry::Curve(PlanarCurve::Point(first)),
-            SketchGeometry::Curve(PlanarCurve::Point(second)),
-        ) => point_matches(first.get(), second.get()),
-        (
-            SketchGeometry::Curve(PlanarCurve::Line {
-                start: first_start,
-                end: first_end,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Line {
-                start: second_start,
-                end: second_end,
-            }),
-        ) => {
-            point_matches(first_start.get(), second_start.get())
-                && point_matches(first_end.get(), second_end.get())
-        }
-        (
-            SketchGeometry::Curve(PlanarCurve::Circle {
-                center: first_center,
-                radius: first_radius,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Circle {
-                center: second_center,
-                radius: second_radius,
-            }),
-        ) => {
-            point_matches(first_center.get(), second_center.get())
-                && scalar_close(first_radius.get(), second_radius.get())
-        }
-        (
-            SketchGeometry::Curve(PlanarCurve::Arc {
-                center: first_center,
-                radius: first_radius,
-                start: first_start,
-                end: first_end,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Arc {
-                center: second_center,
-                radius: second_radius,
-                start: second_start,
-                end: second_end,
-            }),
-        ) => {
-            point_matches(first_center.get(), second_center.get())
-                && scalar_close(first_radius.get(), second_radius.get())
-                && scalar_close(first_start.get(), second_start.get())
-                && scalar_close(first_end.get(), second_end.get())
-        }
-        (
-            SketchGeometry::Curve(PlanarCurve::Nurbs(first)),
-            SketchGeometry::Curve(PlanarCurve::Nurbs(second)),
-        ) => {
-            first.degree() == second.degree()
-                && first.periodic() == second.periodic()
-                && equal_scalars(first.knots(), second.knots())
-                && nurbs_poles_match(first, second, point_matches)
-        }
-        _ => false,
-    }
-}
-
-fn equal_scalars(first: &[f64], second: &[f64]) -> bool {
-    first.len() == second.len()
-        && first
-            .iter()
-            .zip(second)
-            .all(|(first, second)| scalar_close(*first, *second))
-}
-
-fn nurbs_poles_match(
-    first: &PcurveNurbs,
-    second: &PcurveNurbs,
-    point_matches: impl Fn(Point2, Point2) -> bool,
-) -> bool {
-    match (first.pole_rows(), second.pole_rows()) {
-        (
-            PcurveNurbsPoles::Polynomial { points: first },
-            PcurveNurbsPoles::Polynomial { points: second },
-        ) => {
-            first.len() == second.len()
-                && first
-                    .iter()
-                    .zip(second)
-                    .all(|(a, b)| point_matches(a.get(), b.get()))
-        }
-        (
-            PcurveNurbsPoles::Rational { points: first },
-            PcurveNurbsPoles::Rational { points: second },
-        ) => {
-            first.len() == second.len()
-                && first.iter().zip(second).all(|(a, b)| {
-                    point_matches(a.point.get(), b.point.get())
-                        && scalar_close(a.weight.get(), b.weight.get())
-                })
-        }
+        ) => first.is_same_curve(
+            second,
+            Sense::Forward,
+            ParameterRelation::Affine,
+            EPS_CONSTRAINTS_SCALAR_CLOSE_E9,
+            point_matches,
+        ),
         _ => false,
     }
 }
@@ -1135,9 +1041,12 @@ fn point_operands(
 /// for the points of the fixed form that project to a planar sketch entity of
 /// `entities`, or that state a Fixed relation of `spatial`, one for the other
 /// points of that form, and one for the points that set lane 3 and clear
-/// lane 5 outside it.
+/// lane 5 outside it. The last loss omits a point whose incident curves are
+/// all fixed curves of `curves`: those curves state the fixed state of the
+/// point.
 pub(crate) fn fixed_point_losses(
     points: &[SketchPoint],
+    curves: &[SketchCurveIdentity],
     entities: &[crate::design::sketches::SketchEntity],
     spatial: &[crate::design::sketches::SpatialSketchConstraint],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -1159,9 +1068,21 @@ pub(crate) fn fixed_point_losses(
         let projected = entity.is_some() || stated.contains(point.id.as_str());
         counts.entry(stream(point)).or_default()[usize::from(!projected)] += 1;
     }
+    let fixed_curves = curves
+        .iter()
+        .filter(|curve| curve.fixed == Some(true))
+        .filter_map(|curve| Some((native_stream(&curve.id)?, curve.record_index)))
+        .collect::<std::collections::BTreeSet<_>>();
+    let ends_fixed_curves = |point: &SketchPoint| {
+        let incident = &point.companion().incident_curves;
+        !incident.is_empty()
+            && incident
+                .iter()
+                .all(|&curve| fixed_curves.contains(&(stream(point), curve)))
+    };
     for point in points
         .iter()
-        .filter(|point| point.fixed_lane_outside_form())
+        .filter(|point| point.fixed_lane_outside_form() && !ends_fixed_curves(point))
     {
         counts.entry(stream(point)).or_default()[2] += 1;
     }
@@ -1179,7 +1100,7 @@ pub(crate) fn fixed_point_losses(
         }
         if outside != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note(format!(
-                "{outside} sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point; the reader emits no Fixed relation for them, and their native flags keep lane 3."
+                "{outside} sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point, and a curve that ends at each is not fixed or the point ends no curve; the reader emits no Fixed relation for them, and their native flags keep lane 3."
             )));
         }
     }

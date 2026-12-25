@@ -62,7 +62,7 @@ fn unreferenced_design_identity_keeps_components_local() {
     for retain_table in [false, true] {
         let base = f3d_with_smbh(&synthetic_geometry_smbh());
         let mut zip = zip::ZipWriter::new_append(Cursor::new(base)).unwrap();
-        let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         if retain_table {
             zip.start_file("RedirectionsStream.dat", options).unwrap();
             zip.write_all(&json::to_vec(&table).unwrap()).unwrap();
@@ -325,7 +325,7 @@ fn api_export_rewrite(
     use std::io::Read;
     let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let name = entry.name().unwrap().into_owned();
@@ -846,10 +846,10 @@ fn with_unreadable_entry(archive: &[u8], name: &str) -> Vec<u8> {
     use std::io::Read;
     let mut source = zip::ZipArchive::new(Cursor::new(archive.to_vec())).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let deflated = crate::zip_write::file_options(zip::CompressionMethod::Deflated);
+    let deflated = cadmpeg_container::member_options(zip::CompressionMethod::Deflated);
     zip.start_file(name, deflated).unwrap();
     zip.write_all(&[b'x'; 64]).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let entry_name = entry.name().unwrap().into_owned();
@@ -870,16 +870,21 @@ fn with_unreadable_entry(archive: &[u8], name: &str) -> Vec<u8> {
     bytes
 }
 
-#[test]
-fn f3z_unreadable_redirections_entry_does_not_resolve_by_lineage() {
-    let root = api_export_build_placed(
+/// A placed root whose child reference names a cache path that no member has.
+fn root_with_a_cached_child_path() -> Vec<u8> {
+    api_export_build_placed(
         true,
         None,
         None,
         false,
         "cache/original-child.f3d",
         lineage_placement(),
-    );
+    )
+}
+
+#[test]
+fn f3z_unreadable_redirections_entry_does_not_resolve_by_lineage() {
+    let root = root_with_a_cached_child_path();
     let root = with_unreadable_redirections(&root);
     let child = include_bytes!("../../tests/golden/fixtures/generated_unit_cube.f3d");
     let description = cadmpeg_core::json!({"designDescription":{"designGraphs":[{"designObjects":[
@@ -907,14 +912,7 @@ fn f3z_unreadable_redirections_entry_does_not_resolve_by_lineage() {
 fn f3z_lineage_candidate_with_an_unreadable_payload_keeps_the_ambiguity() {
     // Two listed members state the pair. One payload fails to inflate, so the
     // archive has two candidates and the reference keeps its path.
-    let root = api_export_build_placed(
-        true,
-        None,
-        None,
-        false,
-        "cache/original-child.f3d",
-        lineage_placement(),
-    );
+    let root = root_with_a_cached_child_path();
     let child = include_bytes!("../../tests/golden/fixtures/generated_unit_cube.f3d");
     let description = cadmpeg_core::json!({"designDescription":{"designGraphs":[{"designObjects":[
         {"relativePath":"child.f3d","lineage":CHILD_LINEAGE,"about":CHILD_VERSION},

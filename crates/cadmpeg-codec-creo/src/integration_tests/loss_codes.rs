@@ -3,6 +3,7 @@
 
 use crate::loss::CreoLossCode;
 use crate::test_support::build_prt;
+use crate::test_support::datum_plane_array;
 use crate::CreoCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -69,18 +70,7 @@ fn a_positional_reference_line_charges_its_carrier_summary() {
 
 #[test]
 fn a_datum_plane_row_charges_its_carrier_summary() {
-    let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    datum.extend([4, 0x22, 4, 1, 1, 0]);
-    datum.extend([0x0f; 4]);
-    for value in [2.0_f64, 0.0, 3.0, -2.0, 0.0, -3.0] {
-        if value == 0.0 {
-            datum.push(0x0f);
-        } else {
-            let mut bytes = value.to_be_bytes();
-            bytes[0] = if value.is_sign_negative() { 0x2d } else { 0x46 };
-            datum.extend(bytes);
-        }
-    }
+    let datum = datum_plane_array(4);
     let result = decode(build_prt("datum", &[("ActDatums", datum)]));
     assert_eq!(charged(&result, CreoLossCode::CarrierDatumPlanes), 1);
 }
@@ -193,4 +183,30 @@ fn a_datum_label_outside_the_label_grammar_is_counted_and_forms_no_datum() {
         item.definition,
         cadmpeg_ir::pmi::PmiDefinition::Datum { .. }
     )));
+}
+
+#[test]
+fn a_segment_with_one_unread_datum_label_has_no_datum_system_and_is_marked() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    let mut rows = composite_rows();
+    rows.push(text_row("PTC_GTOL_1_DTM_SEC_STRING", b"c"));
+    rows.push(text_row("PTC_GTOL_1_DTM_TERT_STRING", b"D"));
+    let result = tolerance_part(&rows);
+    assert_eq!(charged(&result, CreoLossCode::PmiDatumLabelUnresolved), 1);
+    let pmi = &result.ir().model.pmi;
+    assert!(!pmi
+        .iter()
+        .any(|item| matches!(item.definition, PmiDefinition::DatumSystem { .. })));
+    let marks: Vec<_> = pmi
+        .iter()
+        .filter_map(|item| match &item.definition {
+            PmiDefinition::GeometricTolerance { datum_system, .. } => {
+                Some((datum_system.is_some(), item.unstated))
+            }
+            _ => None,
+        })
+        .collect();
+    let marked = Some(cadmpeg_ir::topology::Unstated::Members);
+    assert_eq!(marks, [(false, marked), (false, None)]);
 }

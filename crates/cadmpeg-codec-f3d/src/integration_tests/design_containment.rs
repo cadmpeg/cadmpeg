@@ -322,7 +322,7 @@ fn an_unread_configuration_keeps_timeline_sketches_and_geometry() {
     assert!(!full.ir().design.features.is_empty());
     assert!(!full.ir().design.sketches.is_empty());
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     zip.start_file("FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.unread.dsgcfg", stored).unwrap();
     zip.write_all(b"[").unwrap();
     let source = zip.finish().unwrap().into_inner();
@@ -375,7 +375,7 @@ fn with_unread_primary_header() -> Vec<u8> {
         ],
     );
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     zip.start_file(
         "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
         stored,
@@ -556,13 +556,13 @@ fn an_unread_primary_header_is_a_loss_at_geometry_and_design_depth() {
 }
 
 fn unreadable_messages(result: &EditableDecodeResult) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
-        .map(|loss| loss.message.clone())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(
+        &result.report().losses,
+        &cadmpeg_ir::unknown::part::record_unreadable_kind(),
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 #[test]
@@ -664,7 +664,7 @@ fn with_failing_body_reference_tail_record() -> Vec<u8> {
     let meta = crate::test_support::body_reference_tail_fixture::metadata(frame, 1);
 
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     zip.start_file(
         "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
         stored,

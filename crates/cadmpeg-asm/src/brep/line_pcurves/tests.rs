@@ -72,17 +72,21 @@ fn knots_and_ranges(brep: &AsmBrep, uses: usize) -> (Vec<f64>, Vec<[f64; 2]>) {
 
 fn decoded_line_uses(knots: [f64; 2], reversed: bool, uses: &[LineUseFixture]) -> AsmBrep {
     let (records, bytes) = line_use_records(knots, reversed, uses);
+    decoded(&records, &bytes)
+}
+
+fn decoded(records: &[Record], bytes: &[u8]) -> AsmBrep {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &bytes,
+        bytes,
         &arena,
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("fixture is within the service input limit");
     decode_with_purpose(
         &ctx,
-        &records,
-        &bytes,
+        records,
+        bytes,
         "BREP.line-pcurve.smbh",
         FORMAT,
         DecodePurpose::Model,
@@ -281,6 +285,22 @@ fn a_symmetric_interval_takes_its_direction_from_the_vertices() {
         assert_eq!(knots, [-3.0, -3.0, 3.0, 3.0]);
         assert_eq!(ranges, [vertices]);
     }
+}
+
+#[test]
+fn a_line_pcurve_of_a_reversed_coedge_runs_from_the_end_of_the_edge() {
+    let (mut records, bytes) =
+        line_use_records([0.0, 1.0], true, &[tolerant([-3.0, -2.0], [2.0, 3.0])]);
+    let coedge = records
+        .iter_mut()
+        .find(|record| record.name == "tcoedge-coedge")
+        .expect("the fixture has one coedge");
+    let mut tokens = coedge.tokens.to_vec();
+    tokens[7] = Token::True;
+    coedge.tokens = tokens.into();
+    let (knots, ranges) = knots_and_ranges(&decoded(&records, &bytes), 1);
+    assert_eq!(knots, [0.0, 0.0, 3.0, 3.0]);
+    assert_eq!(ranges, [[3.0, 2.0]]);
 }
 
 #[test]

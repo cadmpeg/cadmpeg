@@ -7,10 +7,11 @@
 //! entities.
 
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
-use crate::math::Vector3;
+use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
+use crate::units::{FinitePoint3, UnitVector3};
 use analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -29,6 +30,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod blends;
+pub mod carrier_use;
 pub mod curve_offsets;
 pub mod deformable_surfaces;
 pub mod helix;
@@ -46,11 +48,17 @@ pub mod tsplines;
 pub mod variable_blends;
 
 pub mod analytic;
+pub mod isoline;
 pub mod nurbs;
+pub mod parallel;
 pub mod pcurve;
+#[doc(hidden)]
+pub mod periods;
 pub mod placement;
+pub mod revolved;
 pub mod sampled;
 pub mod scaling;
+pub mod section;
 
 /// Checked procedural curve payloads.
 pub mod curve_payloads;
@@ -196,6 +204,12 @@ pub enum SolvedSurfaceGeometry {
 }
 
 impl SolvedSurfaceGeometry {
+    /// Whether this is geometry, or the link to a native record that holds it.
+    /// A placed carrier states what its basis states.
+    pub(crate) fn is_stated(&self) -> bool {
+        !matches!(self.unplaced(), Self::Unknown { record: None })
+    }
+
     /// Placements enclosing the leaf of this carrier's inline basis chain.
     ///
     /// [`PlacedSurface`] stores its own depth, so this reads one field and
@@ -231,6 +245,24 @@ impl SolvedSurfaceGeometry {
             | Self::Polygonal(_)
             | Self::Unknown { .. } => None,
         }
+    }
+
+    /// A point and the direction of the axis that a cylinder, a cone or a
+    /// torus turns about.
+    #[must_use]
+    pub const fn revolution_axis(&self) -> Option<(FinitePoint3, UnitVector3)> {
+        let (origin, frame) = match self {
+            Self::Cylinder(cylinder) => (cylinder.origin(), cylinder.frame()),
+            Self::Cone(cone) => (cone.origin(), cone.frame()),
+            Self::Torus(torus) => (torus.center(), torus.frame()),
+            Self::Plane(_)
+            | Self::Sphere(_)
+            | Self::Nurbs(_)
+            | Self::Polygonal(_)
+            | Self::Transformed(_)
+            | Self::Unknown { .. } => return None,
+        };
+        Some((origin, *frame.axis()))
     }
 }
 
@@ -470,6 +502,16 @@ pub enum SolvedCurveGeometry {
 }
 
 impl SolvedCurveGeometry {
+    /// Whether this is geometry, or the link to a native record that holds it.
+    /// A placed carrier states what its basis states.
+    pub(crate) fn is_stated(&self) -> bool {
+        let mut geometry = self;
+        while let Self::Transformed(placed) = geometry {
+            geometry = placed.basis();
+        }
+        !matches!(geometry, Self::Unknown { record: None })
+    }
+
     /// Placements enclosing the leaf of this carrier's inline basis chain.
     ///
     /// [`PlacedCurve`] stores its own depth, so this reads one field and
@@ -512,6 +554,32 @@ impl SolvedCurveGeometry {
             | Self::Composite { .. }
             | Self::Polyline(_)
             | Self::Unknown { .. } => None,
+        }
+    }
+
+    /// The [closed traversal](Self::closed_traversal_range) of a curve that
+    /// repeats with it: a circle, an ellipse or a periodic NURBS curve, at any
+    /// placement.
+    #[must_use]
+    pub fn period(&self) -> Option<crate::topology::IncreasingParameterInterval> {
+        match self {
+            Self::Circle(_) | Self::Ellipse(_) => self.closed_traversal_range(),
+            Self::Nurbs(nurbs) if nurbs.periodic() => self.closed_traversal_range(),
+            Self::Transformed(placed) => placed.basis().period(),
+            _ => None,
+        }
+    }
+
+    /// The point of a degenerate curve, at any placement.
+    #[must_use]
+    pub fn single_point(&self) -> Option<Point3> {
+        match self {
+            Self::Degenerate(degenerate) => Some(degenerate.point().get()),
+            Self::Transformed(placed) => placed
+                .transform()
+                .apply_point(placed.basis().single_point()?)
+                .map(FinitePoint3::get),
+            _ => None,
         }
     }
 }
@@ -628,6 +696,30 @@ pub enum InlineCurve {
     },
 }
 
+impl InlineCurve {
+    /// The inline form of a solved curve. A degenerate, composite or unknown
+    /// curve has none.
+    #[must_use]
+    pub fn from_solved(curve: &SolvedCurveGeometry) -> Option<Self> {
+        match curve {
+            SolvedCurveGeometry::Line(c) => Some(Self::Line(*c)),
+            SolvedCurveGeometry::Circle(c) => Some(Self::Circle(*c)),
+            SolvedCurveGeometry::Ellipse(c) => Some(Self::Ellipse(*c)),
+            SolvedCurveGeometry::Parabola(c) => Some(Self::Parabola(*c)),
+            SolvedCurveGeometry::Hyperbola(c) => Some(Self::Hyperbola(*c)),
+            SolvedCurveGeometry::Nurbs(c) => Some(Self::Nurbs(c.clone())),
+            SolvedCurveGeometry::Polyline(c) => Some(Self::Polyline(c.clone())),
+            SolvedCurveGeometry::Transformed(placed) => Some(Self::Transformed {
+                basis: Box::new(Self::from_solved(placed.basis())?),
+                transform: *placed.transform(),
+            }),
+            SolvedCurveGeometry::Degenerate(_)
+            | SolvedCurveGeometry::Composite { .. }
+            | SolvedCurveGeometry::Unknown { .. } => None,
+        }
+    }
+}
+
 /// A surface carrier held outside a `Topology`: a leaf carrier, or an inline
 /// placement of one. It names no record.
 #[derive(
@@ -663,6 +755,27 @@ pub enum InlineSurface {
         /// Affine map from basis coordinates to model coordinates.
         transform: Transform,
     },
+}
+
+impl InlineSurface {
+    /// The inline form of a solved surface. An unknown surface has none.
+    #[must_use]
+    pub fn from_solved(surface: &SolvedSurfaceGeometry) -> Option<Self> {
+        match surface {
+            SolvedSurfaceGeometry::Plane(s) => Some(Self::Plane(*s)),
+            SolvedSurfaceGeometry::Cylinder(s) => Some(Self::Cylinder(*s)),
+            SolvedSurfaceGeometry::Cone(s) => Some(Self::Cone(*s)),
+            SolvedSurfaceGeometry::Sphere(s) => Some(Self::Sphere(*s)),
+            SolvedSurfaceGeometry::Torus(s) => Some(Self::Torus(*s)),
+            SolvedSurfaceGeometry::Nurbs(s) => Some(Self::Nurbs(s.clone())),
+            SolvedSurfaceGeometry::Polygonal(s) => Some(Self::Polygonal(s.clone())),
+            SolvedSurfaceGeometry::Transformed(placed) => Some(Self::Transformed {
+                basis: Box::new(Self::from_solved(placed.basis())?),
+                transform: *placed.transform(),
+            }),
+            SolvedSurfaceGeometry::Unknown { .. } => None,
+        }
+    }
 }
 
 /// The analytic, free-form, procedural, or opaque shape of a 3D curve carrier.
@@ -747,6 +860,12 @@ impl CurveGeometry {
             Self::Procedural { cache, .. } => cache.as_mut(),
             Self::Solved(_) => None,
         }
+    }
+
+    /// The solved cache, unless it links to a native record that is not read.
+    pub(crate) fn read_cache(&self) -> Option<&SolvedCurveGeometry> {
+        self.solved_cache()
+            .filter(|cache| !matches!(cache, SolvedCurveGeometry::Unknown { .. }))
     }
 
     /// Geometry that evaluates this carrier without following a construction.
@@ -845,25 +964,7 @@ pub fn derive_reference_direction(axis: Vector3) -> Vector3 {
     } else {
         return Vector3::new(1.0, 0.0, 0.0);
     };
-    let basis = if axis.x.abs() <= axis.y.abs() && axis.x.abs() <= axis.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if axis.y.abs() <= axis.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    let dot = axis.x * basis.x + axis.y * basis.y + axis.z * basis.z;
-    let projected = Vector3::new(
-        basis.x - dot * axis.x,
-        basis.y - dot * axis.y,
-        basis.z - dot * axis.z,
-    );
-    let projected_norm = projected.norm();
-    Vector3::new(
-        projected.x / projected_norm,
-        projected.y / projected_norm,
-        projected.z / projected_norm,
-    )
+    crate::units::reference::shared(axis)
 }
 
 /// A 3D curve carrier.
@@ -1014,6 +1115,27 @@ impl ProceduralSurface {
         self.record_bounds
     }
 
+    /// The interval of the surface parameter `u` that maps affinely onto the
+    /// directrix interval of an extrusion or a revolution.
+    ///
+    /// `None` for a construction that states a cache contract: its `u` is the
+    /// directrix parameter, and its record bounds trim the surface.
+    #[must_use]
+    pub fn directrix_carrier_interval(&self) -> Option<[FiniteReal; 2]> {
+        let revision_form = match &self.definition {
+            ProceduralSurfaceDefinition::Extrusion(extrusion) => extrusion.revision_form(),
+            ProceduralSurfaceDefinition::Revolution(revolution) => revolution.revision_form(),
+            _ => return None,
+        };
+        if revision_form.is_some() || self.definition.legacy_cache().is_some() {
+            return None;
+        }
+        let [Some(start), Some(end), _, _] = self.record_bounds?.finite_values() else {
+            return None;
+        };
+        Some([start, end])
+    }
+
     /// Borrow the neutral construction definition.
     #[must_use]
     pub fn definition(&self) -> &ProceduralSurfaceDefinition {
@@ -1069,6 +1191,25 @@ pub struct ProceduralCurve {
 }
 
 impl ProceduralCurve {
+    /// The sides of the support context that keep a native parameter curve
+    /// with no neutral surface.
+    pub fn unmapped_support_sides(&self) -> impl Iterator<Item = usize> + '_ {
+        use procedural_curves::ProceduralCurveDefinition as Definition;
+        let context = match self.definition() {
+            Definition::Intersection { context, .. } => Some(context),
+            Definition::SurfaceCurve { family, .. } => Some(family.context()),
+            Definition::SurfaceOffset(offset) => Some(offset.context()),
+            Definition::Deformable(deformable) => Some(deformable.context()),
+            Definition::Spring(spring) => Some(spring.support_context()),
+            _ => None,
+        };
+        context
+            .into_iter()
+            .flat_map(|context| context.sides().iter().enumerate())
+            .filter(|(_, support)| support.surface.is_none() && support.pcurve.is_some())
+            .map(|(side, _)| side)
+    }
+
     /// Build a procedural curve from its construction definition.
     pub fn new(id: ProceduralCurveId, definition: ProceduralCurveDefinition) -> Self {
         Self { id, definition }
@@ -1272,6 +1413,8 @@ cadmpeg_core::named_optional_field!(deserialize_record_bounds, RecordBounds, "re
 mod identity_rewrite;
 
 mod serialization;
+
+mod reversal;
 
 mod support_reversal;
 

@@ -234,6 +234,20 @@ pub(crate) enum TreeNodeRole {
     Tables,
 }
 
+/// Whether the classes `left` and `right` are of extrusions, each with a wall
+/// or without one, or of sketches, each planar or spatial.
+pub(crate) fn are_variants(left: &str, right: &str) -> bool {
+    let kind = |name| match name {
+        "moBossThin_c" | "moCutThin_c" => NativeClassKind::Extrusion,
+        _ => native_object_class(name),
+    };
+    let left = kind(left);
+    matches!(
+        left,
+        NativeClassKind::Extrusion | NativeClassKind::ProfileFeature
+    ) && left == kind(right)
+}
+
 /// Resolve a serialized class name through the format-wide object taxonomy.
 pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
     match name {
@@ -587,6 +601,20 @@ pub(crate) fn classify_type_token(kind: &str) -> Option<FeatureClass> {
     })
 }
 
+/// Whether `record` is a feature that makes a curve and no sketch.
+pub(crate) fn makes_curve(record: &Feature) -> bool {
+    record.input_class.as_deref() == Some("moRefCurve_c")
+        || matches!(
+            classify(record),
+            Some(
+                FeatureClass::Helix
+                    | FeatureClass::ProjectedCurve
+                    | FeatureClass::CompositeCurve
+                    | FeatureClass::EquationCurve
+            )
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::TreeNodeRole;
@@ -598,25 +626,15 @@ mod tests {
     use crate::records::FeatureInputClassRole;
     use crate::records::FeatureInputRelationFamily;
     use crate::records::FeatureSource;
-    use std::collections::BTreeMap;
+    use crate::test_support::history::bare_feature;
 
     fn feature(xml_tag: &str, name: &str, kind: &str, input_class: Option<&str>) -> Feature {
         Feature {
-            id: "feature".into(),
-            parent: "history".into(),
             xml_tag: xml_tag.into(),
-            tree_parent: None,
-            source_id: None,
-            ordinal: 0,
             name: name.into(),
             kind: kind.into(),
             input_class: input_class.map(str::to_owned),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature("feature")
         }
     }
 
@@ -1019,6 +1037,19 @@ mod tests {
                 FeatureInputClassRole::Native,
                 "missing role for {name}"
             );
+        }
+    }
+
+    #[test]
+    fn a_curve_feature_makes_a_curve_and_a_sketch_makes_none() {
+        for (class, curve) in [
+            ("moHelix_c", true),
+            ("moRefCurve_c", true),
+            ("moCompositeCurve_c", true),
+            ("moProfileFeature_c", false),
+        ] {
+            let record = crate::test_support::history::classed_feature("curve", 7, Some(class));
+            assert_eq!(super::makes_curve(&record), curve, "{class}");
         }
     }
 }

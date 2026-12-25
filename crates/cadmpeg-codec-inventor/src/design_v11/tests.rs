@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::feature::node::{Node, NodeKind, Nodes};
+use crate::test_support::design_node;
 use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
@@ -8,20 +9,14 @@ use cadmpeg_ir::design::ids::FeatureId;
 
 use super::*;
 
+pub(super) mod body_results;
+pub(super) mod section_features;
+
 fn feature(key: &str, ordinal: u64) -> Node {
     Node {
-        id: FeatureId::mint(format!("inventor:design:feature#{key}")).expect("id"),
         record: format!("inventor:pmdc:sketch#{key}"),
-        ordinal,
-        name: Some(key.to_owned()),
-        suppressed: Some(false),
-        placed: true,
-        below_end: false,
-        flat_pattern: false,
-        holder: crate::feature::history::WorkGeometryHolder::User,
-        inputs: Vec::new(),
-        shown: None,
         kind: NodeKind::Sketch,
+        ..design_node(key, ordinal)
     }
 }
 
@@ -625,6 +620,7 @@ fn resolved_feature_options_are_stated_on_the_design_feature() {
     fixture.ir.design.features[0].definition.operation =
         FeatureOperation::SheetMetal(Box::new(cadmpeg_ir::design::ops::sheet_metal::SheetMetal {
             kind: cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::Refold { bends: None },
+            allowance: None,
             native_options: std::collections::BTreeMap::new(),
             source_settings: std::collections::BTreeMap::new(),
         }));
@@ -663,7 +659,7 @@ fn resolved_feature_options_are_stated_on_the_design_feature() {
 }
 
 #[test]
-fn the_face_draft_form_states_an_unresolved_draft_and_other_forms_stay_native() {
+fn an_unread_face_draft_states_an_unresolved_draft() {
     let node = |family: String| {
         let mut node = feature("draft", 1);
         node.kind = NodeKind::Feature(family);

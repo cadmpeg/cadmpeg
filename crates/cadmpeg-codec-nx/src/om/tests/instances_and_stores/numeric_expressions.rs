@@ -1,9 +1,10 @@
 use crate::om::numeric_expressions;
 use crate::om::reference_value::{DirectReference, Tagged28};
 use crate::om::ExpressionUnit;
+use crate::test_support::test_om::global_variable_expressions;
 
 fn evaluate_constant_expression_for_test(text: &str) -> Option<cadmpeg_ir::scalar::FiniteReal> {
-    crate::om::evaluate_constant_expression(text)
+    crate::formula::constant(text)
 }
 
 fn expression_declaration_name_for_test(
@@ -38,14 +39,7 @@ fn counted_record_references_for_test(
 fn om_numeric_expression_types_only_canonical_parameter_names() {
     for name in ["p12foo", "p12_", "p4294967296_radius"] {
         let text = format!("(Number [mm]) {name}: 5; ");
-        let mut bytes = b"hostglobalvariables".to_vec();
-        bytes.extend_from_slice(&[
-            0x99,
-            0x04,
-            u8::try_from(text.len() + 2).expect("fixture value fits u8"),
-        ]);
-        bytes.extend_from_slice(text.as_bytes());
-        bytes.push(0);
+        let bytes = global_variable_expressions(&[text.as_bytes()]);
 
         let expressions = numeric_expressions(&bytes);
         assert_eq!(expressions.len(), 1);
@@ -60,14 +54,7 @@ fn om_numeric_expression_types_only_canonical_parameter_names() {
 #[test]
 fn om_numeric_expression_evaluates_constant_arithmetic_formula() {
     let text = b"(Number [mm]) p9: (193.94 - 6) / 2 + 1.5e1; ";
-    let mut bytes = b"hostglobalvariables".to_vec();
-    bytes.extend_from_slice(&[
-        0x99,
-        0x04,
-        u8::try_from(text.len() + 2).expect("fixture value fits u8"),
-    ]);
-    bytes.extend_from_slice(text);
-    bytes.push(0);
+    let bytes = global_variable_expressions(&[text]);
 
     let expressions = numeric_expressions(&bytes);
     assert_eq!(expressions.len(), 1);
@@ -87,16 +74,7 @@ fn om_numeric_expression_accepts_inches_and_terminal_comments() {
         b"(Number [in]) p2: p1 * 2; // Used By ...\n".as_slice(),
         b"(Number [custom/unit]) p3: 4; ".as_slice(),
     ];
-    let mut bytes = b"hostglobalvariables".to_vec();
-    for text in texts {
-        bytes.extend_from_slice(&[
-            0x99,
-            0x04,
-            u8::try_from(text.len() + 2).expect("fixture value fits u8"),
-        ]);
-        bytes.extend_from_slice(text);
-        bytes.push(0);
-    }
+    let bytes = global_variable_expressions(&texts);
 
     let expressions = numeric_expressions(&bytes);
 

@@ -22,20 +22,26 @@ pub(super) fn validate_edge_identity_operands<'a>(
     let records_by_index = &ctx.records_by_index;
     let scopes_by_index = &ctx.scopes_by_index;
     let operand_groups_by_index = &ctx.operand_groups_by_index;
-    let mut expected_edge_identity_operands = reload_native_arena(
-        ctx.decode,
-        ctx.token,
-        ctx.ir,
-        "design_edge_identity_operands",
+    let mut expected_edge_identity_operands = ctx.documents.bind(
+        reload_native_arena::<records::topology::edge_identity::DesignEdgeIdentityOperand>(
+            ctx.decode,
+            ctx.token,
+            ctx.ir,
+            "design_edge_identity_operands",
+        )?,
+        |operand| &operand.id,
+        |operands, histories| {
+            history::selection::bind_edge_identity_history(
+                operands,
+                &native.design_construction_operand_identities,
+                &native.design_parameter_scopes,
+                history::binding_histories::BindingHistories::Shared(histories),
+                scope_histories,
+                &HashSet::new(),
+            );
+            Ok::<_, CodecError>(())
+        },
     )?;
-    history::selection::bind_edge_identity_history(
-        &mut expected_edge_identity_operands,
-        &native.design_construction_operand_identities,
-        &native.design_parameter_scopes,
-        history::binding_histories::BindingHistories::Shared(&native.asm_histories),
-        scope_histories,
-        &HashSet::new(),
-    );
     history::selection::bind_edge_identity_bounded_face_rules(
         &mut expected_edge_identity_operands,
         expected_face_operands,
@@ -103,12 +109,20 @@ pub(super) fn validate_body_recipe_operands<'a>(
         &native.persistent_subentity_tags,
         &native.design_parameter_scopes,
     );
-    history::body_recipe_operands::bind_body_recipe_operand_history_candidates(
+    let mut losses = history::body_recipe_operands::bind_body_recipe_operand_history_candidates(
         &mut expected_operands,
         &native.construction_recipes,
         &native.design_parameter_scopes,
         history::binding_histories::BindingHistories::Shared(&native.asm_histories),
     )?;
+    history::combine_tools::bind_combine_tools(
+        &mut expected_operands,
+        &native.construction_recipes,
+        &native.design_parameter_scopes,
+        &native.design_component_naming_spaces,
+        &native.asm_histories,
+        &mut losses,
+    );
     let expected_operands = expected_operands
         .iter()
         .map(|operand| (operand.id.as_str(), operand))
@@ -475,6 +489,7 @@ pub(super) fn recipe_reference_frames_match(
                 && actual.selector_offset == expected.selector_offset
                 && actual.token == expected.token
                 && actual.token_integer == expected.token_integer
+                && actual.discriminator == expected.discriminator
                 && actual.token_offset == expected.token_offset
                 && actual.design_reference == expected.design_reference
                 && actual.design_reference_offset == expected.design_reference_offset

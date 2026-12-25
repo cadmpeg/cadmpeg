@@ -102,7 +102,6 @@ pub(crate) fn decode(
     ir: &mut CadIr,
     annotations: &mut Annotations,
 ) -> Result<Outcome, CodecError> {
-    let appearances = object.and_then(|object| object.get("appearances"));
     let mut looks = crate::look::Looks::new(object);
     let mut outcome = Outcome::default();
     let selected = match select(ctx, package, document) {
@@ -196,7 +195,6 @@ pub(crate) fn decode(
                     .or_default()
                     .push(id);
                 name_faces(&mut geometry, &body);
-                paint(&mut geometry, &body, appearances);
                 let faces: Vec<String> = geometry
                     .faces
                     .iter()
@@ -219,7 +217,9 @@ pub(crate) fn decode(
         }
     }
     let mut look_annotations = AnnotationBuilder::new();
-    looks.finish(ir, &mut look_annotations)?;
+    outcome
+        .losses
+        .extend(looks.finish(ctx, ir, &mut look_annotations)?);
     annotations.append(look_annotations.build())?;
     outcome.losses.extend(tally.notes());
     if !undecoded.is_empty() {
@@ -259,69 +259,12 @@ pub(crate) fn probe_body(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<(),
     .map(|_| ())
 }
 
-/// The colour of an appearance look: `color` as eight-bit red, green, and
-/// blue, and `opacity` in `[0, 1]`.
-fn look_color(look: &Value) -> Option<Color> {
-    let channels = look.get("color")?.as_array()?;
-    let [r, g, b] = channels.as_slice() else {
-        return None;
-    };
-    let channel = |value: &Value| Some(f64::from(u8::try_from(value.as_u64()?).ok()?) / 255.0);
-    let opacity = look.get("opacity").and_then(Value::as_f64).unwrap_or(1.0);
-    Color::new(channel(r)?, channel(g)?, channel(b)?, opacity)
-}
-
 /// Names each face of the body by its persistent name, which a rebuild of
 /// the design keeps.
 fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) {
     for (face, name) in geometry.faces.iter_mut().zip(&body.face_names) {
         if !name.is_empty() {
             face.name = Some(name.clone());
-        }
-    }
-}
-
-/// Applies the document's appearances to one body's records: the body's
-/// look by its name, and each face look whose persistent name is a face of
-/// the body.
-fn paint(geometry: &mut Topology, body: &ModelBody<'_>, appearances: Option<&Value>) {
-    let Some(appearances) = appearances else {
-        return;
-    };
-    if let Some(name) = &body.name {
-        let color = appearances
-            .get("bodies")
-            .and_then(|bodies| bodies.get(name))
-            .and_then(look_color);
-        if let (Some(color), Some(record)) = (color, geometry.bodies.first_mut()) {
-            record.color = Some(color);
-        }
-    }
-    let Some(looks) = appearances.get("faces").and_then(Value::as_array) else {
-        return;
-    };
-    let indices: BTreeMap<_, _> = body
-        .face_names
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(i, n)| (n.as_str(), i))
-        .collect();
-    for look in looks {
-        if look.get("body").and_then(Value::as_str) != body.name.as_deref() {
-            continue;
-        }
-        let (Some(name), Some(color)) = (
-            look.get("name").and_then(Value::as_str),
-            look.get("look").and_then(look_color),
-        ) else {
-            continue;
-        };
-        let Some(index) = indices.get(name).copied() else {
-            continue;
-        };
-        if let Some(face) = geometry.faces.get_mut(index) {
-            face.color = Some(color);
         }
     }
 }

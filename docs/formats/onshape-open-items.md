@@ -138,6 +138,11 @@ revolute assembly with a lower angular limit, then an upper angular limit,
 then an angular offset. Repeat with a slider's lower and upper travel limits.
 Compare feature parameters and evaluated connector frames after each change.
 
+Note: Limit rows are visible by mate type. The remaining limit question is
+which connector end owns the bound sign. Bounds use the first-to-second
+reading and charge `assembly.mate-limits-assumed`. No captured file establishes
+an enabled bound.
+
 Note: Nested frames use the part-local reading and charge
 `assembly.mate-frame-assumed`. Unresolved solved sense charges
 `assembly.mate-frame-unresolved`; a planar mate then retains its native
@@ -286,3 +291,39 @@ Known: Rollback body-detail responses store `origin` and `normal` for `PLANE`, a
 Need: Save a part with planar faces, cylinders, and circular edges rotated to align with each world axis, and compare rollback surface/curve records and exported STEP axis placements.
 
 Note: Rollback evaluations synthesize the reference direction as the axis crossed with world `+X` (or `+Y` when `|axis.x| >= 0.9`) and charge `history.evaluation-reference-direction-assumed`.
+
+## ONSHAPE-4408 — Hem fold placement for the outer alignment
+
+Question: Where does the fold of a `sheetMetalHem` with `hemAlignment` `OUTER` lie relative to the selected edge?
+
+Known: `sheetMetalHem` selects `edges` and stores `hemAlignment` with the value `OUTER` or `IN_PLACE`. No parameter of the feature states a fold offset from the selected edge.
+
+Need: Save one hem on the same edge with `hemAlignment` `OUTER` and `IN_PLACE` for each `hemType`. Compare the fold faces and the part extent in the final shape with the selected edge in the rollback state before the hem.
+
+Conflict: A placement at the selected edge can disagree with the final shape that Onshape stores.
+
+Note: The decoder reads the fold as starting at the selected edge and charges `sheet-metal.hem-placement-assumed`.
+
+## ONSHAPE-044 — Legacy symmetric extrusion cap evidence
+
+Known: The decoder reads the `depth` of an `endBound` SYMMETRIC extrude as the
+total distance between the caps. For `operationType` NEW, exactly two stored
+planes parallel to the sketch plane confirm or refuse this reading.
+
+Need: Save a part with a SYMMETRIC cut and a SYMMETRIC join, with the rollback
+state after each feature, and compare the cap distance with `depth`.
+
+Note: Without a confirming state the decoder charges
+`history.symmetric-depth-assumed` once for the feature.
+
+## ONSHAPE-4440 — Flange alignment face and height datum
+
+Question: Which face of a `sheetMetalFlange` does `flangeAlignment` `OUTER` or `INNER` keep on the selected edge, and from which point does `distance` run?
+
+Known: `sheetMetalFlange` stores `flangeAlignment` as `INNER`, `OUTER`, `MIDDLE`, or `BEND`, and `distance`, `bendAngle`, and a bend radius (`onshape.md`, `Sheet-metal controls`). No stored field names the face or the height datum.
+
+Need: Save one sheet with a right-angle flange, change only `flangeAlignment` between saves, and compare the positions of the inner and outer flange faces with the selected edge. Repeat with an acute and an obtuse `bendAngle` and compare `distance` with the flange end face.
+
+Conflict: The opposite face reading moves the flange by one sheet thickness.
+
+Note: The decoder reads `OUTER` as the outer face on the edge, `INNER` as the inner face on the edge, and `distance` at a right angle from the intersection of the outer faces. Each reading charges `sheet-metal.flange-placement-assumed`. Another angle states no height datum.

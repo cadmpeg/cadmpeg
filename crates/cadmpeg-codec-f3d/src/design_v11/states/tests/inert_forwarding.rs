@@ -28,37 +28,44 @@ fn set_op(design: &mut Design, name: &str, operation: FeatureOperation) {
         .operation = operation;
 }
 
-fn two_state_fixture() -> (Vec<Stored>, Vec<Result<HistoryRead, String>>) {
+fn three_state_fixture() -> (Vec<Stored>, Vec<Result<HistoryRead, String>>) {
     let stored = vec![Stored {
         name: "BREP.x",
-        states: &[1, 2],
+        states: &[1, 2, 3],
     }];
     let reads = vec![Ok(read(
-        2,
-        points(vec![point("p", 2.0)]),
-        vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
+        3,
+        points(vec![point("p", 3.0)]),
+        vec![
+            (want(2, &[]), Ok(records(points(vec![point("p", 2.0)])))),
+            (want(1, &[]), Ok(records(points(vec![point("p", 1.0)])))),
+        ],
     ))];
     (stored, reads)
+}
+
+/// The outcome of the items of `kinds` over the history of `fixture`, which
+/// charges no loss.
+#[track_caller]
+fn forwarded(
+    design: &Design,
+    kinds: Vec<Kind>,
+    (stored, reads): (Vec<Stored>, Vec<Result<HistoryRead, String>>),
+) -> Outcome {
+    let outcome = run_unconsumed(design, kinds, &stored, &reads);
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    outcome
 }
 
 #[test]
 fn rigid_group_before_current_feature_forwards_preceding_state_and_native_ref() {
     let design = design(&["a", "group", "b"], "b", Vec::new());
-    let (stored, reads) = two_state_fixture();
-    let outcome = run(
+    let outcome = forwarded(
         &design,
         vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
-        &stored,
-        &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
+        two_state_fixture(),
     );
-    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [group, a] = outcome.evaluations.as_slice() else {
-        panic!("expected group and a: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(group.of, after("group"));
-    assert_eq!(a.of, after("a"));
+    let [group, a] = evaluations_after(&outcome, ["group", "a"]);
     assert_eq!(
         content(group).0,
         &StateBase::Current(design.scope.at.clone())
@@ -73,20 +80,8 @@ fn rigid_group_before_current_feature_forwards_preceding_state_and_native_ref() 
 
 #[test]
 fn rigid_group_between_non_current_features_forwards_through_chain() {
-    let stored = vec![Stored {
-        name: "BREP.x",
-        states: &[1, 2, 3],
-    }];
-    let reads = vec![Ok(read(
-        3,
-        points(vec![point("p", 3.0)]),
-        vec![
-            (want(2, &[]), Ok(records(points(vec![point("p", 2.0)])))),
-            (want(1, &[]), Ok(records(points(vec![point("p", 1.0)])))),
-        ],
-    ))];
     let design = design(&["a", "group", "b", "c"], "c", Vec::new());
-    let outcome = run(
+    let outcome = forwarded(
         &design,
         vec![
             bound(0, 1, None),
@@ -94,19 +89,9 @@ fn rigid_group_between_non_current_features_forwards_through_chain() {
             bound(0, 2, Some(1)),
             bound(0, 3, Some(2)),
         ],
-        &stored,
-        &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
+        three_state_fixture(),
     );
-    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [b, group, a] = outcome.evaluations.as_slice() else {
-        panic!("expected b, group, and a: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(
-        [&b.of, &group.of, &a.of],
-        [&after("b"), &after("group"), &after("a")]
-    );
+    let [b, group, a] = evaluations_after(&outcome, ["b", "group", "a"]);
     assert_eq!(content(b).0, &StateBase::Current(design.scope.at.clone()));
     assert_eq!(content(group).0, &StateBase::Evaluation(b.id.clone()));
     assert_eq!(content(group).1.records.points.len(), 1);
@@ -130,8 +115,7 @@ fn consecutive_ground_canvas_motion_link_forward_in_descending_order() {
         native_inert("Canvas", Some(TimelineMarker::ReferenceImage)),
     );
     set_op(&mut design, "m", native_inert("MotionLink", None));
-    let (stored, reads) = two_state_fixture();
-    let outcome = run(
+    let outcome = forwarded(
         &design,
         vec![
             bound(0, 1, None),
@@ -140,19 +124,9 @@ fn consecutive_ground_canvas_motion_link_forward_in_descending_order() {
             Kind::NoState,
             bound(0, 2, Some(1)),
         ],
-        &stored,
-        &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
+        two_state_fixture(),
     );
-    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [m, c, g, a] = outcome.evaluations.as_slice() else {
-        panic!("expected m, c, g, and a: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(
-        [&m.of, &c.of, &g.of, &a.of],
-        [&after("m"), &after("c"), &after("g"), &after("a")]
-    );
+    let [m, c, g, a] = evaluations_after(&outcome, ["m", "c", "g", "a"]);
     assert_eq!(content(m).0, &StateBase::Current(design.scope.at.clone()));
     assert_eq!(content(m).1.records.points.len(), 1);
     assert_eq!(content(c).0, &StateBase::Evaluation(m.id.clone()));
@@ -197,8 +171,7 @@ fn suppressed_decal_and_leading_inert_items_emit_no_evaluation() {
             source_settings: BTreeMap::new(),
         })),
     );
-    let (stored, reads) = two_state_fixture();
-    let outcome = run(
+    let outcome = forwarded(
         &design,
         vec![
             Kind::NoState,
@@ -207,16 +180,9 @@ fn suppressed_decal_and_leading_inert_items_emit_no_evaluation() {
             Kind::NoState,
             bound(0, 2, Some(1)),
         ],
-        &stored,
-        &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
+        two_state_fixture(),
     );
-    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [a] = outcome.evaluations.as_slice() else {
-        panic!("expected only a: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(a.of, after("a"));
+    let [a] = evaluations_after(&outcome, ["a"]);
     assert_eq!(content(a).0, &StateBase::Current(design.scope.at.clone()));
 }
 
@@ -227,8 +193,7 @@ fn trailing_current_and_unresolved_inert_items_emit_no_evaluation() {
         "group_end",
         Vec::new(),
     );
-    let (stored, reads) = two_state_fixture();
-    let outcome = run(
+    let outcome = forwarded(
         &design,
         vec![
             bound(0, 1, None),
@@ -236,36 +201,21 @@ fn trailing_current_and_unresolved_inert_items_emit_no_evaluation() {
             bound(0, 2, Some(1)),
             Kind::NoState,
         ],
-        &stored,
-        &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
+        two_state_fixture(),
     );
-    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [b, a] = outcome.evaluations.as_slice() else {
-        panic!("expected only b and a: {:#?}", outcome.evaluations);
-    };
-    assert_eq!([&b.of, &a.of], [&after("b"), &after("a")]);
+    let [_, _] = evaluations_after(&outcome, ["b", "a"]);
 }
 
 #[test]
 fn coordinate_system_forwards_only_the_preceding_stored_state() {
     let mut design = design(&["a", "frame", "b"], "b", Vec::new());
     set_op(&mut design, "frame", native_inert("CoordinateSystem", None));
-    let (stored, reads) = two_state_fixture();
-    let outcome = run(
+    let outcome = forwarded(
         &design,
         vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
-        &stored,
-        &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
+        two_state_fixture(),
     );
-    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [frame, a] = outcome.evaluations.as_slice() else {
-        panic!("expected frame and a: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(frame.of, after("frame"));
+    let [frame, a] = evaluations_after(&outcome, ["frame", "a"]);
     assert_eq!(content(frame).1.records.points, vec![point("p", 1.0)]);
     assert_eq!(content(a).0, &StateBase::Evaluation(frame.id.clone()));
     assert!(content(a).1.records.points.is_empty());
@@ -277,24 +227,16 @@ fn coordinate_system_forwards_only_the_preceding_stored_state() {
 fn coordinate_system_bound_to_the_preceding_state_keeps_its_evaluation() {
     let mut design = design(&["a", "frame", "b"], "b", Vec::new());
     set_op(&mut design, "frame", native_inert("CoordinateSystem", None));
-    let (stored, reads) = two_state_fixture();
-    let outcome = run(
+    let outcome = forwarded(
         &design,
         vec![
             bound(0, 1, None),
             bound(0, 1, Some(1)),
             bound(0, 2, Some(1)),
         ],
-        &stored,
-        &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
+        two_state_fixture(),
     );
-    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [frame, a] = outcome.evaluations.as_slice() else {
-        panic!("expected frame and a: {:#?}", outcome.evaluations);
-    };
-    assert_eq!([&frame.of, &a.of], [&after("frame"), &after("a")]);
+    let [frame, a] = evaluations_after(&outcome, ["frame", "a"]);
     assert_eq!(content(frame).1.records.points, vec![point("p", 1.0)]);
     assert_eq!(content(a).0, &StateBase::Evaluation(frame.id.clone()));
     assert!(content(a).1.records.points.is_empty());
@@ -303,38 +245,48 @@ fn coordinate_system_bound_to_the_preceding_state_keeps_its_evaluation() {
 
 #[test]
 fn coordinate_system_bound_to_a_distinct_state_keeps_the_delta_of_that_state() {
-    let stored = vec![Stored {
-        name: "BREP.x",
-        states: &[1, 2, 3],
-    }];
-    let reads = vec![Ok(read(
-        3,
-        points(vec![point("p", 3.0)]),
-        vec![
-            (want(2, &[]), Ok(records(points(vec![point("p", 2.0)])))),
-            (want(1, &[]), Ok(records(points(vec![point("p", 1.0)])))),
-        ],
-    ))];
     let mut design = design(&["a", "frame", "b"], "b", Vec::new());
     set_op(&mut design, "frame", native_inert("CoordinateSystem", None));
-    let outcome = run(
+    let outcome = forwarded(
         &design,
         vec![
             bound(0, 1, None),
             bound(0, 2, Some(1)),
             bound(0, 3, Some(2)),
         ],
-        &stored,
-        &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
+        three_state_fixture(),
     );
-    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [frame, a] = outcome.evaluations.as_slice() else {
-        panic!("expected frame and a: {:#?}", outcome.evaluations);
-    };
-    assert_eq!([&frame.of, &a.of], [&after("frame"), &after("a")]);
+    let [frame, a] = evaluations_after(&outcome, ["frame", "a"]);
     assert_eq!(content(frame).1.records.points, vec![point("p", 2.0)]);
     assert_eq!(content(a).1.records.points, vec![point("p", 1.0)]);
     assert!(frame.native_ref.is_some() && a.native_ref.is_some());
+}
+
+#[test]
+fn a_forwarded_state_past_the_chain_ceiling_stops_the_walk() {
+    let design = design(&["a", "group", "b"], "b", Vec::new());
+    let (stored, reads) = two_state_fixture();
+    let under = |max_state_chain_depth| {
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_state_chain_depth = max_state_chain_depth;
+        run_under(
+            &policy,
+            &design,
+            vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
+            &stored,
+            &reads,
+            &[Consumed::default()],
+            &no_fidelity(),
+        )
+    };
+    evaluations_after(&under(2), ["group", "a"]);
+    let outcome = under(1);
+    assert!(outcome.evaluations.is_empty());
+    let [loss] = outcome.losses.as_slice() else {
+        panic!("one loss: {:#?}", outcome.losses);
+    };
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    assert!(loss
+        .message
+        .contains("the state chain ceiling 1 is reached"));
 }

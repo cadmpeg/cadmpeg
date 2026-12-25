@@ -4,16 +4,9 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_asm::sab::{Record, Token};
 
 use super::*;
-
-fn record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index,
-        name: name.to_owned(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
-}
+use crate::feature::history_states::stream_subtype_table;
+use crate::pmdc::PmDcReference;
+use cadmpeg_asm::test_support::sab::record;
 
 /// A schema-44 `INV_NMX_MATCHED_ATTRIB` attribute of qualifier `qualifier`
 /// that names the edge record `owner` for the pair (`source`, `key`).
@@ -147,16 +140,21 @@ fn point(index: usize) -> Record {
     record(index, "point", vec![Token::Ref(-1), Token::Long(-1)])
 }
 
-#[test]
-fn the_window_holds_the_records_that_reach_from_the_edge_within_the_depth() {
-    let archive = archive(vec![
+/// Edge 20 reaches vertices 21 and 22, their points 23 and 24, and curve 30.
+fn chained_edge_archive() -> HashMap<i64, Record> {
+    archive(vec![
         edge(20, &[-1, 21, -1, 22, -1, 30]),
         vertex(21, 23),
         vertex(22, 24),
         point(23),
         point(24),
         record(30, "straight", vec![Token::Ref(-1)]),
-    ]);
+    ])
+}
+
+#[test]
+fn the_window_holds_the_records_that_reach_from_the_edge_within_the_depth() {
+    let archive = chained_edge_archive();
     let versions = BTreeMap::from([(20, 0), (21, 1), (22, 2), (23, 3), (24, 4), (30, 5)]);
     let records = window(&archive, &versions, &[20]);
     let mut slots = records.keys().copied().collect::<Vec<_>>();
@@ -166,17 +164,82 @@ fn the_window_holds_the_records_that_reach_from_the_edge_within_the_depth() {
 
 #[test]
 fn the_window_skips_records_that_the_state_does_not_hold() {
-    let archive = archive(vec![
-        edge(20, &[-1, 21, -1, 22, -1, 30]),
-        vertex(21, 23),
-        vertex(22, 24),
-        point(23),
-        point(24),
-        record(30, "straight", vec![Token::Ref(-1)]),
-    ]);
+    let archive = chained_edge_archive();
     let versions = BTreeMap::from([(20, 0), (21, 1), (23, 3), (30, 5)]);
     let records = window(&archive, &versions, &[20]);
     let mut slots = records.keys().copied().collect::<Vec<_>>();
     slots.sort_unstable();
     assert_eq!(slots, vec![20, 21, 23, 30]);
+}
+
+/// A `{ref N}` of a state counts the definitions of the whole stream, also
+/// those of revisions that the state does not hold.
+#[test]
+fn a_spline_reference_of_a_state_counts_the_definitions_of_the_stream() {
+    use super::super::super::geometry::tests::quadratic_edge_records;
+    let mut records = quadratic_edge_records(2.0);
+    let mut defining = records.pop().expect("spline carrier");
+    defining.index = 40;
+    let mut other = quadratic_edge_records(-2.0).pop().expect("spline carrier");
+    other.index = 50;
+    records.push(record(
+        6,
+        "intcurve",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::False,
+            Token::SubtypeOpen,
+            Token::Ident("ref".into()),
+            Token::Long(0),
+            Token::SubtypeClose,
+        ],
+    ));
+    records.push(attribute(7, 1, 9, 29, 0));
+    // The revision that defines the spline comes first in the stream, and the
+    // state does not hold it.
+    let removed = i64::try_from(records.len()).expect("revision");
+    records.push(defining);
+    records.push(other);
+    let archive = records
+        .into_iter()
+        .enumerate()
+        .map(|(at, mut record)| {
+            let revision = i64::try_from(at).expect("revision");
+            record.offset = at;
+            (revision, record)
+        })
+        .collect::<HashMap<_, _>>();
+    let before = archive
+        .iter()
+        .filter(|(revision, _)| **revision != removed)
+        .map(|(revision, record)| (i64::try_from(record.index).expect("slot"), *revision))
+        .collect();
+    let selector = StoredSelector {
+        source: 9,
+        generators: vec![5],
+        secondary: Vec::new(),
+        key: 29,
+        body: PmDcReference::from_packed(1),
+        body_source: 1,
+        item: PmDcReference::from_packed(8),
+        context: PmDcReference::from_packed(1),
+    };
+    let edges = resolve(
+        &crate::native::test_ctx(),
+        Stream {
+            archive: &archive,
+            subtypes: &stream_subtype_table(&archive, None),
+        },
+        &attributes(&archive, 44),
+        &HashMap::from([(9, &selector)]),
+        &[9],
+        &before,
+        &BTreeMap::from([(1, None)]),
+    )
+    .expect("no resource refusal");
+    // The parameter midpoint of the curve with the middle pole (1, 2, 0.5).
+    let interior = edges[&9].geometry.interior.as_raw();
+    assert!((interior.y - 10.0).abs() < 1.0e-9, "{interior:?}");
 }

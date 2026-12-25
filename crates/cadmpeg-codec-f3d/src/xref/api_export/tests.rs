@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::test_support::manifest_fixture::{
-    api_indirect_reference_extension, api_reference_extension,
+    api_derived_reference_extension, api_indirect_reference_extension, api_reference_extension,
 };
 
 #[test]
@@ -41,6 +41,64 @@ fn manifest_reference_roles_select_named_document_identity() {
             );
         }
     });
+}
+
+const ROLE: &str = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+const ASSET: &str = "11111111-aaaa-4333-8444-555555555555";
+
+#[test]
+fn a_reference_of_a_derive_is_a_derived_reference_with_its_document() {
+    let derived = api_derived_reference_extension(&[(ROLE, "Source", "source.f3d", ASSET)]);
+    // A run of one direct reference before the derived one.
+    let mut mixed = api_reference_extension(&[(
+        "11111111-2222-4333-8444-555555555555",
+        "Target",
+        "target.f3d",
+    )]);
+    mixed[5..9].copy_from_slice(&2_u32.to_le_bytes());
+    mixed.extend_from_slice(&derived[prefix::LEN..]);
+    for (bytes, ordinal) in [(derived, 0_u32), (mixed, 1)] {
+        crate::test_support::with_decode_context(|ctx| {
+            let table = parse(ctx, View::over_retained(&bytes)).unwrap();
+            assert_eq!(table.references.len(), usize::try_from(ordinal).unwrap());
+            assert_eq!(table.derived_references.len(), 1);
+            let reference = &table.derived_references[0];
+            assert_eq!(reference.ordinal, ordinal);
+            assert_eq!(reference.relative_path.as_str(), "source.f3d");
+            assert_eq!(reference.neutron_role.as_str(), ROLE);
+            assert_eq!(table.derived_assets[&ordinal], ASSET);
+            assert_eq!(
+                table.documents["source.f3d"]
+                    .version
+                    .as_ref()
+                    .unwrap()
+                    .as_str(),
+                "urn:adsk.wipprod:fs.file:vf.Source?version=7"
+            );
+            assert!(table.identity_losses.is_empty());
+        });
+    }
+}
+
+#[test]
+fn a_derived_reference_requires_the_asset_guid_and_a_known_form() {
+    let run = |asset| api_derived_reference_extension(&[(ROLE, "Source", "source.f3d", asset)]);
+    let form = [4_u32, 4, 1, 0, 5]
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect::<Vec<_>>();
+    let mut unknown = run(ASSET);
+    let at = unknown
+        .windows(form.len())
+        .position(|window| window == form)
+        .unwrap();
+    unknown[at] = 3;
+    for bytes in [run("no GUID"), unknown] {
+        crate::test_support::with_decode_context(|ctx| {
+            let error = parse(ctx, View::over_retained(&bytes)).unwrap_err();
+            assert!(matches!(error.0, CodecError::Malformed(_)));
+        });
+    }
 }
 
 #[test]
@@ -205,16 +263,11 @@ fn without_classification(bytes: &mut Vec<u8>, count: u32) {
     bytes[at..at + 4].copy_from_slice(&count.to_le_bytes());
 }
 
-#[test]
-fn a_five_property_reference_stores_no_classification() {
-    let mut bytes = api_reference_extension(&[(
-        "11111111-2222-4333-8444-555555555555",
-        "Target",
-        "target.f3d",
-    )]);
-    without_classification(&mut bytes, 5);
+/// Assert that `bytes` parse to one reference, whose target document has its
+/// identity and version and charges no loss.
+fn assert_target_identity_without_loss(bytes: &[u8]) {
     crate::test_support::with_decode_context(|ctx| {
-        let table = parse(ctx, View::over_retained(&bytes)).unwrap();
+        let table = parse(ctx, View::over_retained(bytes)).unwrap();
         assert_eq!(table.references.len(), 1);
         let identity = &table.documents["target.f3d"];
         assert_eq!(
@@ -227,6 +280,17 @@ fn a_five_property_reference_stores_no_classification() {
         );
         assert!(table.identity_losses.is_empty());
     });
+}
+
+#[test]
+fn a_five_property_reference_stores_no_classification() {
+    let mut bytes = api_reference_extension(&[(
+        "11111111-2222-4333-8444-555555555555",
+        "Target",
+        "target.f3d",
+    )]);
+    without_classification(&mut bytes, 5);
+    assert_target_identity_without_loss(&bytes);
 }
 
 #[test]
@@ -256,20 +320,7 @@ fn an_indirect_link_reference_stores_no_linked_asset() {
             )],
             classified,
         );
-        crate::test_support::with_decode_context(|ctx| {
-            let table = parse(ctx, View::over_retained(&bytes)).unwrap();
-            assert_eq!(table.references.len(), 1);
-            let identity = &table.documents["target.f3d"];
-            assert_eq!(
-                identity.document_id.as_ref().unwrap().as_str(),
-                "urn:adsk.wipprod:dm.lineage:Target"
-            );
-            assert_eq!(
-                identity.version.as_ref().unwrap().as_str(),
-                "urn:adsk.wipprod:fs.file:vf.Target?version=7"
-            );
-            assert!(table.identity_losses.is_empty());
-        });
+        assert_target_identity_without_loss(&bytes);
     }
 }
 

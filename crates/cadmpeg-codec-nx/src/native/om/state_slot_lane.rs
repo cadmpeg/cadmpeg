@@ -88,47 +88,26 @@ impl TryFrom<Wire> for OmOperationStateSlotLane {
 #[cfg(test)]
 mod tests {
     use super::OmOperationStateSlotLane;
-    use cadmpeg_core::serde_erase::json;
+    use crate::test_support::test_wire::assert_borrowed_wire;
+    use crate::test_support::test_wire::assert_extent_bounds;
 
     #[test]
     fn wire_end_is_derived_from_slots_and_fixed_framing() {
         let json = r#"{"id":"lane","section_link":"section","ordinal":0,"slots":[],"source_entry":"om","source_offset":10,"end_offset":15}"#;
-        let lane: OmOperationStateSlotLane = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&lane).unwrap(), json);
-        assert_eq!(
-            json::to_vec(&lane).unwrap(),
-            json::to_vec(&super::Wire::from(lane.clone())).unwrap()
+        assert_borrowed_wire::<OmOperationStateSlotLane, super::Wire>(json);
+        assert_extent_bounds::<OmOperationStateSlotLane>(
+            json,
+            ("end_offset", 16),
+            &[("source_offset", u64::MAX - 5), ("end_offset", u64::MAX)],
+            &[("source_offset", u64::MAX - 4)],
         );
-        let wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        let mut mismatch = wire.clone();
-        mismatch["end_offset"] = 16.into();
-        assert!(json::from_value::<OmOperationStateSlotLane>(mismatch)
-            .unwrap_err()
-            .to_string()
-            .contains("end_offset"));
-        let mut boundary = wire.clone();
-        boundary["source_offset"] = (u64::MAX - 5).into();
-        boundary["end_offset"] = u64::MAX.into();
-        assert!(json::from_value::<OmOperationStateSlotLane>(boundary).is_ok());
-        let mut overflow = wire;
-        overflow["source_offset"] = (u64::MAX - 4).into();
-        assert!(json::from_value::<OmOperationStateSlotLane>(overflow)
-            .unwrap_err()
-            .to_string()
-            .contains("source_offset"));
     }
 
     #[test]
     fn slot_lane_native_limit_refuses_before_string_copy() {
         let json = r#"{"id":"nx:om:state-slot-lane#0","section_link":"section","ordinal":0,"slots":[{"ordinal":0,"object_index":5,"raw_object_index":"05"}],"source_entry":"om","source_offset":10,"end_offset":16}"#;
         let lane: OmOperationStateSlotLane = serde_json::from_str(json).unwrap();
-        assert_eq!(
-            json::to_vec(&lane).unwrap(),
-            json::to_vec(&super::Wire::from(lane.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &lane,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        crate::test_support::test_wire::assert_borrowed_matches_owned::<_, super::Wire>(&lane);
+        crate::test_support::test_wire::assert_native_limit_of_wire(&lane, json);
     }
 }

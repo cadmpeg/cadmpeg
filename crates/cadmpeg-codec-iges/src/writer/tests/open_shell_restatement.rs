@@ -2,10 +2,9 @@
 //! An open shell written for an IGES version that defines none, and an
 //! analytic face written outside a B-rep.
 
-use std::f64::consts::{FRAC_1_SQRT_2, TAU};
-
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use super::face_coedges;
+use super::pcurve_samples;
+use super::written;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::LoopId;
@@ -15,31 +14,26 @@ use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, Pc
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::appearance::shown_color;
+use cadmpeg_test_support::losses::charged;
 use cadmpeg_test_support::solids::{CYLINDER_HEIGHT, CYLINDER_RADIUS};
+use std::f64::consts::FRAC_1_SQRT_2;
+use std::f64::consts::TAU;
 
 use crate::test_support::decoded_with;
 use crate::test_support::test_closed_cylinder::solid_cylinder;
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
-fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
-    (losses, bytes)
-}
-
-fn charged<'a>(losses: &'a [LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+/// The losses and bytes of the write of `ir` at `version` with its body
+/// stretched by two along x.
+#[track_caller]
+fn written_stretched(mut ir: CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
+    ir.geometry.bodies[0].transform = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    written(&ir, version)
 }
 
 fn keyed(id: &str, key: &str) -> bool {
@@ -131,9 +125,16 @@ fn an_open_shell_before_5_3_writes_each_face_as_its_own_trimmed_surface() {
         let unjoined = charged(&losses, "iges/writer.open-shell-unjoined");
         assert_eq!(unjoined.len(), 1, "{losses:#?}");
         assert!(unjoined[0].contains(&body), "{unjoined:?}");
+        let trimmed_surfaces = String::from_utf8(bytes.clone())
+            .expect("an ASCII file")
+            .lines()
+            .filter(|line| line.starts_with("144,"))
+            .count();
+        assert_eq!(trimmed_surfaces, 2);
+        // The reader joins the two faces again along the rim that they share.
         let read = decoded_with(&bytes, &[]);
         assert_eq!(read.geometry.faces.len(), 2);
-        assert_eq!(read.geometry.bodies.len(), 2);
+        assert_eq!(read.geometry.bodies.len(), 1);
     }
 }
 
@@ -179,10 +180,10 @@ fn a_body_colour_that_unjoined_faces_replace_is_charged_once() {
 }
 
 /// A binding of the whole body to an appearance of the body colour that is
-/// charged for its visibility states no colour loss, so the body colour that
+/// charged for its precedence states no colour loss, so the body colour that
 /// the unjoined faces replace is charged.
 #[test]
-fn a_body_colour_whose_binding_is_charged_for_its_visibility_is_charged() {
+fn a_body_colour_whose_binding_is_charged_for_its_precedence_is_charged() {
     let mut ir = open_cylinder(isoparametric_side());
     let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
     let blue = cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0);
@@ -191,7 +192,9 @@ fn a_body_colour_whose_binding_is_charged_for_its_visibility_is_charged() {
         face.color = blue;
     }
     let body = ir.geometry.bodies[0].id.clone();
-    let binding = bind_the_body(&mut ir, red, Some(true));
+    let binding = bind_the_body(&mut ir, red, None);
+    ir.model.appearance_bindings[0].precedence =
+        Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer);
     let (losses, _) = written(&ir, IgesVersion::V5_0);
     let charges = charged(&losses, "iges/writer.body-color-not-represented");
     assert_eq!(charges.len(), 1, "{losses:#?}");
@@ -202,9 +205,31 @@ fn a_body_colour_whose_binding_is_charged_for_its_visibility_is_charged() {
     assert!(
         charged(&losses, "iges/writer.appearance-not-represented")
             .iter()
-            .any(|loss| loss.contains("visibility") && loss.contains(binding.as_str())),
+            .any(|loss| loss.contains("precedence") && loss.contains(binding.as_str())),
         "{losses:#?}"
     );
+}
+
+/// The entity of a body states the colour and the blank status that a binding
+/// alone states of the body.
+#[test]
+fn a_binding_alone_colours_and_blanks_its_body() {
+    let mut ir = open_cylinder(isoparametric_side());
+    let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
+    ir.geometry.bodies[0].color = None;
+    ir.geometry.bodies[0].visible = None;
+    let binding = bind_the_body(&mut ir, red, Some(false));
+    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
+    assert!(
+        charged(&losses, "iges/writer.appearance-not-represented")
+            .iter()
+            .all(|loss| !loss.contains(binding.as_str())),
+        "{losses:#?}"
+    );
+    let read = decoded_with(&bytes, &[]);
+    let display = cadmpeg_ir::display::DisplayIndex::of(&read);
+    assert_eq!(display.color(&read.geometry.bodies[0].id), red);
+    assert!(!display.is_shown(&read.geometry.bodies[0].id));
 }
 
 /// Before IGES 5.3 each face of an open sheet is written as a trimmed
@@ -251,7 +276,7 @@ fn a_translucent_appearance_is_charged_for_its_opacity() {
     );
     let read = decoded_with(&bytes, &[]);
     assert_eq!(
-        read.geometry.bodies[0].color,
+        shown_color(&read, &read.geometry.bodies[0].id),
         cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0)
     );
 }
@@ -428,46 +453,7 @@ fn curved_boundary_points(read: &CadIr) -> Vec<Point3> {
             }
         })
         .expect("a face reads back on a solved curved support");
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
-        .expect("an evaluation context");
-    let mut points = Vec::new();
-    for loop_id in face.loops.stated() {
-        let loop_ = geometry
-            .loops
-            .iter()
-            .find(|loop_| loop_.id == *loop_id)
-            .expect("the face loop reads back");
-        for coedge_id in loop_.coedges() {
-            let coedge = geometry
-                .coedges
-                .iter()
-                .find(|coedge| coedge.id == *coedge_id)
-                .expect("the loop coedge reads back");
-            for pcurve_use in &coedge.pcurves {
-                let pcurve = geometry
-                    .pcurves
-                    .iter()
-                    .find(|pcurve| pcurve.id == pcurve_use.pcurve)
-                    .expect("the parameter curve reads back");
-                let [start, end] = pcurve
-                    .parameter_range()
-                    .expect("a bounded parameter curve")
-                    .get();
-                for step in 0..=8 {
-                    let parameter = (f64::from(step) / 8.0).mul_add(end - start, start);
-                    let uv = cadmpeg_ir::eval::decode::pcurve_uv(&ctx, &pcurve.geometry, parameter)
-                        .expect("a parameter point")
-                        .get();
-                    points.push(
-                        cadmpeg_ir::eval::decode::surface_point_solved(&ctx, surface, uv.u, uv.v)
-                            .expect("a point on the support")
-                            .get(),
-                    );
-                }
-            }
-        }
-    }
+    let points = pcurve_samples(read, surface, &face_coedges(read, face), 8).0;
     assert!(
         !points.is_empty(),
         "the curved face boundary carries parameter curves"
@@ -527,13 +513,7 @@ fn a_cylinder_face_without_parameter_curves_writes_computed_ones() {
 
 #[test]
 fn a_cylinder_under_a_non_uniform_scale_writes_an_elliptic_rational_support() {
-    let mut ir = open_cylinder(isoparametric_side());
-    ir.geometry.bodies[0].transform = Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ]);
-    let (losses, bytes) = written(&ir, IgesVersion::V5_1);
+    let (losses, bytes) = written_stretched(open_cylinder(isoparametric_side()), IgesVersion::V5_1);
     assert!(
         charged(&losses, "iges/writer.face-omitted").is_empty(),
         "{losses:#?}"
@@ -553,13 +533,7 @@ fn a_cylinder_under_a_non_uniform_scale_writes_an_elliptic_rational_support() {
 
 #[test]
 fn a_solid_cylinder_under_a_non_uniform_scale_writes_an_elliptic_rational_support() {
-    let mut ir = solid_cylinder();
-    ir.geometry.bodies[0].transform = Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ]);
-    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
+    let (losses, bytes) = written_stretched(solid_cylinder(), IgesVersion::V5_3);
     assert!(
         charged(&losses, "iges/writer.body-omitted").is_empty(),
         "{losses:#?}"
@@ -628,13 +602,7 @@ fn seamless_cylinder() -> CadIr {
 
 #[test]
 fn a_seamless_cylinder_band_under_a_non_uniform_scale_writes_its_full_turn_face() {
-    let mut ir = seamless_cylinder();
-    ir.geometry.bodies[0].transform = Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ]);
-    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
+    let (losses, bytes) = written_stretched(seamless_cylinder(), IgesVersion::V5_3);
     for code in [
         "iges/writer.body-omitted",
         "iges/writer.face-omitted",
@@ -694,6 +662,48 @@ fn a_cylinder_face_with_a_slanted_parameter_curve_keeps_its_model_space_boundary
         .all(|coedge| coedge.pcurves.is_empty()));
 }
 
+fn assert_seam_keeps_both_curves(read: &CadIr) {
+    assert!(
+        read.geometry.loops.iter().any(|loop_| {
+            let uses = loop_
+                .coedges()
+                .iter()
+                .filter_map(|id| read.geometry.coedges.iter().find(|coedge| coedge.id == *id))
+                .collect::<Vec<_>>();
+            uses.iter().enumerate().any(|(index, first)| {
+                !first.pcurves.is_empty()
+                    && uses[index + 1..]
+                        .iter()
+                        .any(|second| first.edge == second.edge && !second.pcurves.is_empty())
+            })
+        }),
+        "the seam keeps both parameter-curve uses"
+    );
+}
+
+#[test]
+fn seam_pcurves_without_an_interval_run_with_their_edge() {
+    let [bottom, up, top, (down, ..)] = isoparametric_side();
+    let mut ir = open_cylinder([
+        bottom,
+        up,
+        top,
+        (down, [0.0, 0.0], [0.0, 1.0], CYLINDER_HEIGHT),
+    ]);
+    for pcurve in &mut ir.geometry.pcurves {
+        if pcurve.id.as_str().contains("side-seam") {
+            pcurve.metadata = PcurveMetadata::default();
+        }
+    }
+    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
+    for code in ["iges/writer.face-omitted", "iges/writer.pcurve-omitted"] {
+        assert!(charged(&losses, code).is_empty(), "{losses:#?}");
+    }
+    let read = decoded_with(&bytes, &[]);
+    assert_eq!(read.geometry.faces.len(), 2);
+    assert_seam_keeps_both_curves(&read);
+}
+
 #[test]
 fn inline_pcurves_with_use_intervals_preserve_a_seamed_cylinder() {
     use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
@@ -732,22 +742,7 @@ fn inline_pcurves_with_use_intervals_preserve_a_seamed_cylinder() {
     let read = decoded_with(&bytes, &[]);
     assert_eq!(read.geometry.faces.len(), 2);
     assert_eq!(read.geometry.bodies.len(), 1);
-    assert!(
-        read.geometry.loops.iter().any(|loop_| {
-            let uses = loop_
-                .coedges()
-                .iter()
-                .filter_map(|id| read.geometry.coedges.iter().find(|coedge| coedge.id == *id))
-                .collect::<Vec<_>>();
-            uses.iter().enumerate().any(|(index, first)| {
-                !first.pcurves.is_empty()
-                    && uses[index + 1..]
-                        .iter()
-                        .any(|second| first.edge == second.edge && !second.pcurves.is_empty())
-            })
-        }),
-        "the seam keeps both parameter-curve uses"
-    );
+    assert_seam_keeps_both_curves(&read);
     assert!(
         charged(&losses, "iges/writer.face-omitted").is_empty(),
         "{losses:#?}"

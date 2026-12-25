@@ -11,12 +11,13 @@ use cadmpeg_ir::ids::{BodyId, IdentityKey};
 use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
+use super::base;
 use super::body_selection::Scope;
 use super::node::Node;
 use super::result::FeatureResult;
 use super::{
-    ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcKernelEntityLink,
+    unique_owner, ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, PmDcKernelEntityLink,
 };
 use crate::loss::InventorLossCode;
 use crate::native::ActiveCarrierRecord;
@@ -212,13 +213,12 @@ fn current_body<'a>(
     {
         return None;
     }
-    let source = format!("B{carrier_token}:record:{carrier_ordinal}");
-    let mut matches = keys.iter().filter(|key| {
-        key.source_brep.as_deref() == Some(source.as_str())
-            && key.asm_body_key == Some(u64::from(link.entity_id))
-    });
-    let key = matches.next()?;
-    matches.next().is_none().then_some(key)
+    base::one(base::keyed_bodies(
+        link,
+        carrier_token,
+        carrier_ordinal,
+        keys,
+    ))
 }
 
 /// Resolve one composite to its ordered result links and current bodies. The
@@ -309,18 +309,6 @@ pub(crate) fn resolve(
         return Err("slot 1 members require distinct current bodies");
     }
     Ok(resolved)
-}
-
-pub(crate) fn unique_owner(labels: &[super::PmDcFeatureLabel], feature: &PmDcFeature) -> bool {
-    labels
-        .iter()
-        .filter(|label| {
-            label.identity.segment_token == feature.identity.segment_token
-                && label.header.owner.record_ordinal() == Some(feature.identity.record_ordinal)
-        })
-        .take(2)
-        .count()
-        == 1
 }
 
 /// Join the external result references of every composite with their links.

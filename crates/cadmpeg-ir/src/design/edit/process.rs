@@ -14,34 +14,31 @@
 //! its setup's machining order and the toolpaths of every modifier that
 //! takes it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::Hash;
 
-use super::eval::{cache_value, evaluate_tree, kind_value};
+use super::caches::{first_places, parameter_levels, settle, Attempt};
+use super::eval::{cache_value, evaluate, kind_value};
 use super::history::{Context, Currents, Dependents, History};
+use super::resolve::ParameterRecords;
 use super::wire::{record_reads, rewrite, Reads};
 use super::EditError;
+use crate::design::configuration::Stated;
 use crate::design::dimension::{Dimension, ParamRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr::{Expression, Neutral};
-use crate::design::ids::{OperationId, ProcessParameterId, SetupId};
-use crate::design::parameter::{FitDeviations, ParameterValue, Tolerance};
+use crate::design::ids::{OperationId, PresetId, ProcessGroupId, ProcessParameterId, SetupId};
+use crate::design::parameter::{FitDeviations, Tolerance};
 use crate::pmi::PmiDefinition;
-use crate::process::groups::{ProcessDefinition, ProcessOwner};
-use crate::process::operation::{OperationKind, Tooling};
+use crate::process::groups::{ProcessDefinition, ProcessGroup, ProcessOwner};
+use crate::process::operation::{Operation, OperationKind, Tooling};
 use crate::process::setup::Step;
 use crate::process::state::ProcessStateOf;
+use crate::process::tool::Preset;
 use crate::CadIr;
 
 #[cfg(test)]
 mod tests;
-
-/// The outcome of one attempt to recompute a process parameter's cache.
-enum Attempt {
-    /// A reference names a cache that is itself still to be recomputed.
-    Blocked,
-    /// The recomputed cache, or `None` where it cannot be recomputed.
-    Done(Option<ParameterValue>),
-}
 
 /// The operations of each setup in machining order, and the setup of each
 /// operation: a step of the setup, or an input of a modifier in it.
@@ -51,8 +48,70 @@ struct Order {
     setup_of: BTreeMap<OperationId, SetupId>,
 }
 
+/// The first record of each id in `records`.
+fn first_by_id<'a, K: Eq + Hash, T>(
+    records: &'a [T],
+    id: impl Fn(&'a T) -> &'a K,
+) -> HashMap<&'a K, &'a T> {
+    let mut found = HashMap::with_capacity(records.len());
+    for record in records {
+        found.entry(id(record)).or_insert(record);
+    }
+    found
+}
+
+/// The records that an operation machines with, by id.
+struct Machining<'a> {
+    operations: HashMap<&'a OperationId, &'a Operation>,
+    presets: HashMap<&'a PresetId, &'a Preset>,
+    groups: HashMap<&'a ProcessGroupId, &'a ProcessGroup>,
+}
+
+impl Machining<'_> {
+    /// The ids of the records an operation machines with: the operation, its
+    /// tooling, its machining features, its groups and their parents, and
+    /// its setup.
+    fn records_of(&self, operation: &OperationId, setup: Option<&SetupId>) -> BTreeSet<String> {
+        let mut found = BTreeSet::from([operation.as_str().to_owned()]);
+        if let Some(setup) = setup {
+            found.insert(setup.as_str().to_owned());
+        }
+        let Some(record) = self.operations.get(operation) else {
+            return found;
+        };
+        match &record.tooling {
+            Some(Tooling::Tool(tool)) => {
+                found.insert(tool.as_str().to_owned());
+            }
+            Some(Tooling::Preset(preset)) => {
+                found.insert(preset.as_str().to_owned());
+                if let Some(held) = self.presets.get(preset) {
+                    found.extend(held.tool.iter().map(|tool| tool.as_str().to_owned()));
+                }
+            }
+            None => {}
+        }
+        found.extend(
+            record
+                .features
+                .iter()
+                .map(|feature| feature.as_str().to_owned()),
+        );
+        let mut groups: Vec<_> = record.groups.iter().collect();
+        while let Some(group) = groups.pop() {
+            if !found.insert(group.as_str().to_owned()) {
+                continue;
+            }
+            if let Some(parent) = self.groups.get(group).and_then(|held| held.parent.as_ref()) {
+                groups.push(parent);
+            }
+        }
+        found
+    }
+}
+
 impl Order {
-    fn new(ir: &CadIr) -> Self {
+    fn new(ir: &CadIr, operations: &HashMap<&OperationId, &Operation>) -> Self {
         let mut order = Self::default();
         for setup in &ir.process.setups {
             let mut found = Vec::new();
@@ -70,12 +129,8 @@ impl Order {
                     continue;
                 }
                 order.setup_of.insert(operation.clone(), setup.id.clone());
-                if let Some(OperationKind::Modifier { inputs, .. }) = ir
-                    .process
-                    .operations
-                    .iter()
-                    .find(|record| record.id == operation)
-                    .map(|record| &record.kind)
+                if let Some(OperationKind::Modifier { inputs, .. }) =
+                    operations.get(&operation).map(|record| &record.kind)
                 {
                     pending.extend(inputs.iter().cloned());
                 }
@@ -188,19 +243,19 @@ impl CadIr {
         for parameter in &self.process.parameters {
             mentions.push(record_reads(&parameter.definition, &is_container)?);
         }
-        let mut dirty: BTreeSet<String> = BTreeSet::new();
-        loop {
-            let before = dirty.len();
-            for (parameter, read) in self.process.parameters.iter().zip(&mentions) {
-                if read
-                    .all_mentions()
-                    .any(|id| design.contains(id) || dirty.contains(id))
-                {
-                    dirty.insert(parameter.id.as_str().to_owned());
-                }
+        let mut readers: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (parameter, read) in self.process.parameters.iter().zip(&mentions) {
+            for id in read.all_mentions() {
+                readers.entry(id).or_default().push(parameter.id.as_str());
             }
-            if dirty.len() == before {
-                break;
+        }
+        let mut dirty: HashSet<&str> = HashSet::new();
+        let mut pending: Vec<&str> = design.iter().map(String::as_str).collect();
+        while let Some(id) = pending.pop() {
+            for reader in readers.remove(id).into_iter().flatten() {
+                if dirty.insert(reader) {
+                    pending.push(reader);
+                }
             }
         }
         Ok(self
@@ -218,74 +273,57 @@ impl CadIr {
     /// reads its parameter's cache in the active configuration of the
     /// parameter's scope, as a bound dimension does (§5.14).
     fn recompute_process_values(&mut self, dirty: &BTreeSet<ProcessParameterId>) {
-        let index: BTreeMap<ProcessParameterId, usize> = self
-            .process
-            .parameters
-            .iter()
-            .enumerate()
-            .map(|(at, parameter)| (parameter.id.clone(), at))
-            .collect();
-        let mut pending = dirty.clone();
-        loop {
-            let mut done = Vec::new();
-            for parameter in &pending {
-                let record = &self.process.parameters[index[parameter]];
-                let outcome = match (&record.definition, &record.kind) {
-                    (
-                        ProcessDefinition::Expression(Expression::Neutral(Neutral(node))),
-                        Some(kind),
-                    ) => {
-                        let mut blocked = false;
-                        let result =
-                            evaluate_tree(node, &mut |reference: &ParamRef| match reference {
-                                ParamRef::Process(target) if pending.contains(target) => {
-                                    blocked = true;
-                                    None
-                                }
-                                ParamRef::Process(target) => {
-                                    let held = &self.process.parameters[*index.get(target)?];
-                                    cache_value(held.kind.as_ref()?, held.value.as_ref()?)
-                                }
-                                ParamRef::Design(design) => {
-                                    let RefTarget::Parameter(target) = &design.target else {
-                                        return None;
-                                    };
-                                    if design.through.is_some() {
-                                        return None;
-                                    }
-                                    let held = self.design_parameter(target).ok()?;
-                                    let configuration =
-                                        self.active_configuration_of(&held.scope).ok()?;
-                                    let cache =
-                                        self.parameter_cache(target, configuration).ok()??;
-                                    cache_value(held.kind.as_ref()?, cache)
-                                }
-                            });
-                        if blocked {
-                            Attempt::Blocked
-                        } else {
-                            Attempt::Done(
-                                result.ok().and_then(|value| kind_value(kind, value).ok()),
-                            )
-                        }
-                    }
-                    _ => Attempt::Done(None),
+        let mut parameters = std::mem::take(&mut self.process.parameters);
+        let places = first_places(&parameters, |record| &record.id);
+        let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
+        settle(
+            &mut parameters,
+            dirty.clone(),
+            |parameters, parameter, pending| {
+                let record = &parameters[places[parameter]];
+                let (ProcessDefinition::Expression(Expression::Neutral(Neutral(node))), Some(kind)) =
+                    (&record.definition, &record.kind)
+                else {
+                    return Attempt::Done(None);
                 };
-                if let Attempt::Done(value) = outcome {
-                    done.push((parameter.clone(), value));
+                let mut blocked = None;
+                let result = evaluate(node, &mut |reference: &ParamRef| match reference {
+                    ParamRef::Process(target) if pending.contains(target) => {
+                        blocked = Some(target.clone());
+                        None
+                    }
+                    ParamRef::Process(target) => {
+                        let held = &parameters[*places.get(target)?];
+                        cache_value(held.kind.as_ref()?, held.value.as_ref()?)
+                    }
+                    ParamRef::Design(design) => {
+                        let RefTarget::Parameter(target) = &design.target else {
+                            return None;
+                        };
+                        if design.through.is_some() {
+                            return None;
+                        }
+                        let held = records.parameter(target)?;
+                        let configuration = self.active_configuration_of(&held.scope).ok()?;
+                        let chain = self.chain_of(configuration)?;
+                        let cache = records.cache_over(
+                            held,
+                            &parameter_levels(&chain),
+                            Stated::of(&chain),
+                        )?;
+                        cache_value(held.kind.as_ref()?, cache)
+                    }
+                });
+                match blocked {
+                    Some(target) => Attempt::Blocked(target),
+                    None => {
+                        Attempt::Done(result.ok().and_then(|value| kind_value(kind, value).ok()))
+                    }
                 }
-            }
-            if done.is_empty() {
-                break;
-            }
-            for (parameter, value) in done {
-                self.process.parameters[index[&parameter]].value = value;
-                pending.remove(&parameter);
-            }
-        }
-        for parameter in pending {
-            self.process.parameters[index[&parameter]].value = None;
-        }
+            },
+            |parameters, parameter, value| parameters[places[parameter]].value = value,
+        );
+        self.process.parameters = parameters;
     }
 
     /// Clears the `value` of every `Choice` one of whose `parameters` is in
@@ -312,62 +350,6 @@ impl CadIr {
         all(&mut process.presets, named)?;
         all(&mut process.machines, named)?;
         all(&mut process.programs, named)
-    }
-
-    /// The ids of the records an operation machines with: the operation, its
-    /// tooling, its machining features, its groups and their parents, and
-    /// its setup.
-    fn machining_records(
-        &self,
-        operation: &OperationId,
-        setup: Option<&SetupId>,
-    ) -> BTreeSet<String> {
-        let mut found = BTreeSet::from([operation.as_str().to_owned()]);
-        if let Some(setup) = setup {
-            found.insert(setup.as_str().to_owned());
-        }
-        let Some(record) = self
-            .process
-            .operations
-            .iter()
-            .find(|record| &record.id == operation)
-        else {
-            return found;
-        };
-        match &record.tooling {
-            Some(Tooling::Tool(tool)) => {
-                found.insert(tool.as_str().to_owned());
-            }
-            Some(Tooling::Preset(preset)) => {
-                found.insert(preset.as_str().to_owned());
-                if let Some(held) = self.process.presets.iter().find(|held| &held.id == preset) {
-                    found.extend(held.tool.iter().map(|tool| tool.as_str().to_owned()));
-                }
-            }
-            None => {}
-        }
-        found.extend(
-            record
-                .features
-                .iter()
-                .map(|feature| feature.as_str().to_owned()),
-        );
-        let mut groups: Vec<_> = record.groups.iter().collect();
-        while let Some(group) = groups.pop() {
-            if !found.insert(group.as_str().to_owned()) {
-                continue;
-            }
-            if let Some(parent) = self
-                .process
-                .groups
-                .iter()
-                .find(|held| &held.id == group)
-                .and_then(|held| held.parent.as_ref())
-            {
-                groups.push(parent);
-            }
-        }
-        found
     }
 
     /// What every process record and the parameters it owns read, keyed by
@@ -417,16 +399,18 @@ impl CadIr {
         if self.process.operations.is_empty() && self.process.setups.is_empty() {
             return Ok(());
         }
-        let order = Order::new(self);
+        let machining = Machining {
+            operations: first_by_id(&self.process.operations, |record| &record.id),
+            presets: first_by_id(&self.process.presets, |record| &record.id),
+            groups: first_by_id(&self.process.groups, |record| &record.id),
+        };
+        let setups = first_by_id(&self.process.setups, |record| &record.id);
+        let order = Order::new(self, &machining.operations);
         let reads = self.process_reads(history)?;
         let scope_of = |setup: Option<&SetupId>| {
-            setup.and_then(|setup| {
-                self.process
-                    .setups
-                    .iter()
-                    .find(|record| &record.id == setup)
-                    .map(|record| record.scope.clone())
-            })
+            setup
+                .and_then(|setup| setups.get(setup))
+                .map(|record| record.scope.clone())
         };
         let depends = |records: &BTreeSet<String>, setup: Option<&SetupId>| {
             let context = Context {
@@ -465,7 +449,7 @@ impl CadIr {
             .iter()
             .filter(|operation| {
                 let setup = order.setup_of.get(&operation.id);
-                depends(&self.machining_records(&operation.id, setup), setup)
+                depends(&machining.records_of(&operation.id, setup), setup)
             })
             .map(|operation| operation.id.clone())
             .collect();
@@ -478,24 +462,21 @@ impl CadIr {
                 later.extend(steps[first..].iter().cloned());
             }
         }
-        loop {
-            let takes: Vec<OperationId> = self
-                .process
-                .operations
-                .iter()
-                .filter(|operation| !affected.contains(&operation.id))
-                .filter(|operation| match &operation.kind {
-                    OperationKind::Modifier { inputs, .. } => {
-                        inputs.iter().any(|input| affected.contains(input))
-                    }
-                    OperationKind::Machining { .. } => false,
-                })
-                .map(|operation| operation.id.clone())
-                .collect();
-            if takes.is_empty() {
-                break;
+        let mut takers: HashMap<&OperationId, Vec<&OperationId>> = HashMap::new();
+        for operation in &self.process.operations {
+            if let OperationKind::Modifier { inputs, .. } = &operation.kind {
+                for input in inputs {
+                    takers.entry(input).or_default().push(&operation.id);
+                }
             }
-            affected.extend(takes);
+        }
+        let mut pending: Vec<OperationId> = affected.iter().cloned().collect();
+        while let Some(input) = pending.pop() {
+            for taker in takers.remove(&input).into_iter().flatten() {
+                if affected.insert(taker.clone()) {
+                    pending.push(taker.clone());
+                }
+            }
         }
         for toolpath in &mut self.process.toolpaths {
             if affected.contains(&toolpath.operation) {

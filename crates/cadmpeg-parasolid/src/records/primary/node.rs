@@ -2,7 +2,7 @@
 //! Field access by schema name over one framed node.
 
 use super::{has_base_layout, has_mesh_body_layout, PrimaryEnd, PrimaryRecord, PrimaryRecords};
-use crate::records::{BaseVersion, DataType, SchemaPlan};
+use crate::records::{BaseVersion, DataType, SchemaField, SchemaPlan};
 use cadmpeg_core::decode::View;
 use std::ops::Range;
 
@@ -318,26 +318,30 @@ impl<'r> Node<'r> {
     /// The byte range of the named field in the stream.
     #[must_use]
     pub fn field_range(&self, name: &str) -> Option<Range<usize>> {
-        let index = self
-            .record
-            .definition
-            .fields
-            .iter()
-            .position(|field| field.name.as_str() == name)?;
-        self.record.fields.get(index).cloned()
+        self.declared_range(name, |_| true)
     }
 
     /// A view over the named field when it is a transmitted scalar of
     /// `data_type`; an array, a variable field, or another type gives `None`.
     fn scalar(&self, name: &str, data_type: DataType) -> Option<View<'r>> {
+        let range = self.declared_range(name, |field| {
+            field.data_type == data_type && field.n_elements == 0
+        })?;
+        Some(View::over_retained(self.source.get(range)?))
+    }
+
+    /// The byte range of the named field when `admits` its declaration.
+    fn declared_range(
+        &self,
+        name: &str,
+        admits: impl FnOnce(&SchemaField) -> bool,
+    ) -> Option<Range<usize>> {
         let fields = &self.record.definition.fields;
         let index = fields
             .iter()
             .position(|field| field.name.as_str() == name)?;
-        let field = fields.get(index)?;
-        (field.data_type == data_type && field.n_elements == 0).then_some(())?;
-        let range = self.record.fields.get(index)?.clone();
-        Some(View::over_retained(self.source.get(range)?))
+        admits(fields.get(index)?).then_some(())?;
+        self.record.fields.get(index).cloned()
     }
 
     /// One encoded pointer value from `view`.
@@ -411,26 +415,19 @@ impl<'r> Node<'r> {
     /// field of `data_type`.
     #[must_use]
     pub(crate) fn variable_range(&self, name: &str, data_type: DataType) -> Option<Range<usize>> {
-        let fields = &self.record.definition.fields;
-        let index = fields
-            .iter()
-            .position(|field| field.name.as_str() == name)?;
-        let field = fields.get(index)?;
-        (field.data_type == data_type && field.n_elements == 1 && field.transmit).then_some(())?;
-        self.record.fields.get(index).cloned()
+        self.declared_range(name, |field| {
+            field.data_type == data_type && field.n_elements == 1 && field.transmit
+        })
     }
 
     /// A view over the named field when it is a fixed array of `N` elements
     /// of `data_type`.
     fn fixed<const N: usize>(&self, name: &str, data_type: DataType) -> Option<View<'r>> {
-        let fields = &self.record.definition.fields;
-        let index = fields
-            .iter()
-            .position(|field| field.name.as_str() == name)?;
-        let field = fields.get(index)?;
-        let extent = usize::try_from(field.n_elements).ok()?;
-        (field.data_type == data_type && extent == N && N > 1).then_some(())?;
-        let range = self.record.fields.get(index)?.clone();
+        let range = self.declared_range(name, |field| {
+            field.data_type == data_type
+                && usize::try_from(field.n_elements).is_ok_and(|extent| extent == N)
+                && N > 1
+        })?;
         Some(View::over_retained(self.source.get(range)?))
     }
 
@@ -456,13 +453,9 @@ impl<'r> Node<'r> {
     /// declares; `None` when an element is outside `0` and `1`.
     #[must_use]
     pub(crate) fn logicals(&self, name: &str) -> Option<Vec<bool>> {
-        let fields = &self.record.definition.fields;
-        let index = fields
-            .iter()
-            .position(|field| field.name.as_str() == name)?;
-        let field = fields.get(index)?;
-        (field.data_type == DataType::Logical && field.n_elements > 1).then_some(())?;
-        let range = self.record.fields.get(index)?.clone();
+        let range = self.declared_range(name, |field| {
+            field.data_type == DataType::Logical && field.n_elements > 1
+        })?;
         self.source
             .get(range)?
             .iter()
@@ -477,12 +470,7 @@ impl<'r> Node<'r> {
     /// The values of a fixed real array of `N` elements.
     #[must_use]
     pub fn real_array<const N: usize>(&self, name: &str) -> Option<[f64; N]> {
-        let mut view = self.fixed::<N>(name, DataType::Real)?;
-        let mut out = [0.0; N];
-        for value in &mut out {
-            *value = f64::from_bits(view.u64_be()?);
-        }
-        Some(out)
+        read_reals(&mut self.fixed::<N>(name, DataType::Real)?)
     }
 
     /// The values of a variable real field.
@@ -498,30 +486,14 @@ impl<'r> Node<'r> {
     #[must_use]
     pub fn hvec_points(&self, name: &str) -> Option<Vec<[f64; 3]>> {
         let (mut view, count) = self.variable(name, DataType::Hvec)?;
-        (0..count)
-            .map(|_| {
-                let mut point = [0.0; 3];
-                for value in &mut point {
-                    *value = f64::from_bits(view.u64_be()?);
-                }
-                Some(point)
-            })
-            .collect()
+        (0..count).map(|_| read_reals(&mut view)).collect()
     }
 
     /// The values of a variable vector field, each three reals.
     #[must_use]
     pub(crate) fn vectors(&self, name: &str) -> Option<Vec<[f64; 3]>> {
         let (mut view, count) = self.variable(name, DataType::Vector)?;
-        (0..count)
-            .map(|_| {
-                let mut vector = [0.0; 3];
-                for value in &mut vector {
-                    *value = f64::from_bits(view.u64_be()?);
-                }
-                Some(vector)
-            })
-            .collect()
+        (0..count).map(|_| read_reals(&mut view)).collect()
     }
 
     /// The values of a variable character field.
@@ -540,7 +512,7 @@ impl<'r> Node<'r> {
 
     /// The values of a variable integer field.
     #[must_use]
-    pub(crate) fn integers(&self, name: &str) -> Option<Vec<u32>> {
+    pub fn integers(&self, name: &str) -> Option<Vec<u32>> {
         let (mut view, count) = self.variable(name, DataType::Integer)?;
         (0..count).map(|_| view.u32_be()).collect()
     }
@@ -607,13 +579,17 @@ impl<'r> Node<'r> {
     /// The value of a scalar vector field.
     #[must_use]
     pub fn vector(&self, name: &str) -> Option<[f64; 3]> {
-        let mut view = self.scalar(name, DataType::Vector)?;
-        let mut out = [0.0; 3];
-        for value in &mut out {
-            *value = f64::from_bits(view.u64_be()?);
-        }
-        Some(out)
+        read_reals(&mut self.scalar(name, DataType::Vector)?)
     }
+}
+
+/// `N` consecutive reals from `view`.
+fn read_reals<const N: usize>(view: &mut View<'_>) -> Option<[f64; N]> {
+    let mut out = [0.0; N];
+    for value in &mut out {
+        *value = f64::from_bits(view.u64_be()?);
+    }
+    Some(out)
 }
 
 #[cfg(test)]

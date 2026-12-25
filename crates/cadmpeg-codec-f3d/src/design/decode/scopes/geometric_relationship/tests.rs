@@ -58,7 +58,7 @@ const VALID: Variant = Variant {
 };
 
 /// The record types of a stream, by record index: type GUID and version.
-type StreamTypes = HashMap<u64, (&'static str, u32)>;
+type StreamTypes = crate::design::decode::meta::StreamTypes<'static>;
 
 /// A stream, its record types, and the members of its scope.
 type Built = (Vec<u8>, StreamTypes, Vec<u32>);
@@ -84,7 +84,7 @@ impl Stream {
     fn new() -> Self {
         Self {
             bytes: Vec::new(),
-            types: HashMap::new(),
+            types: crate::design::decode::meta::StreamTypes::default(),
         }
     }
 
@@ -368,9 +368,7 @@ fn scope_over(members: &[u32]) -> DesignParameterScope {
             draft.frame_length = 600;
             draft.reference_count_offset = 9;
             draft.reference_members = ReferenceRun::unlocated(members.to_vec());
-            draft.paired_byte_offset = 600;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     scope
@@ -380,7 +378,9 @@ fn read_variant(variant: Variant) -> Option<DesignGeometricRelationship> {
     let (bytes, types, members) = build(variant);
     let records = IndexedRecordOffsets::build(&bytes);
     let scope = scope_over(&members);
-    let types = types.into_iter().collect::<HashMap<u64, (&str, u32)>>();
+    let types = types
+        .into_iter()
+        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
     read(View::over_retained(&bytes), &records, &scope, &types)
 }
 
@@ -458,8 +458,10 @@ fn inconsistent_constraints_are_not_read() {
     let (bytes, mut types, members) = build(VALID);
     let records = IndexedRecordOffsets::build(&bytes);
     let scope = scope_over(&members);
-    types.remove(&u64::from(TIMESTAMP));
-    let types = types.into_iter().collect::<HashMap<u64, (&str, u32)>>();
+    types.remove(u64::from(TIMESTAMP));
+    let types = types
+        .into_iter()
+        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
     assert!(read(View::over_retained(&bytes), &records, &scope, &types).is_none());
 }
 

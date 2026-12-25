@@ -6,10 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use super::records::{DesignRecords, MemberKey, OfKey, PositionKey};
@@ -81,6 +81,23 @@ macro_rules! declare_arenas {
                 records.push((Arena::$arena, EntitySchema::identity(record), at));
             })*
             records
+        }
+
+        /// Reserves exact arena capacity in `into` for every record in `records`.
+        fn reserve_arenas(into: &mut Topology, records: &[Located<'_>]) {
+            #[derive(Default)]
+            struct Counts {
+                $($field: usize,)*
+            }
+            let mut counts = Counts::default();
+            for located in records {
+                match located.arena {
+                    $(Arena::$arena => counts.$field += 1,)*
+                }
+            }
+            $(if counts.$field > 0 {
+                into.$field.reserve_exact(counts.$field);
+            })*
         }
 
         impl Located<'_> {
@@ -163,6 +180,8 @@ struct ExtentSlots<'a> {
 
 /// What the bottom of a chain of bases reads: `'a` borrows the document and
 /// `'g` the reference graph of the walk.
+type SlotNames<'a> = HashMap<u32, Vec<(&'a EntityRef, &'a NameEntry)>>;
+
 struct Resolver<'a, 'g, 'c> {
     index: &'c DesignRecords<'a>,
     graph: &'g RefGraph<'g>,
@@ -175,6 +194,8 @@ struct Resolver<'a, 'g, 'c> {
     derived_child_offsets: Vec<u32>,
     /// Derived child slots (body -> regions, shell -> faces).
     derived_child_slots: Vec<u32>,
+    /// The entries of `ir.design.names` by the slot of the record they name.
+    names_by_slot: OnceLock<SlotNames<'g>>,
 }
 
 impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
@@ -224,7 +245,23 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
             geom_slot_by_id,
             derived_child_offsets,
             derived_child_slots,
+            names_by_slot: OnceLock::new(),
         }
+    }
+
+    fn names_by_slot(&self) -> &SlotNames<'g> {
+        self.names_by_slot.get_or_init(|| {
+            let mut by_slot = SlotNames::new();
+            for (entity, entry) in self.index.ir.design.names.entries() {
+                let (arena, id) = Arena::of_entity(entity);
+                if let Some(slot) = self.geom_slot(id) {
+                    if self.graph.located(slot).arena == arena {
+                        by_slot.entry(slot).or_default().push((entity, entry));
+                    }
+                }
+            }
+            by_slot
+        })
     }
 
     #[inline]
@@ -249,7 +286,8 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
     }
 }
 
-type ChunkPairs = Vec<Option<Vec<(u32, u32)>>>;
+/// The regions and faces one worker reads at a time.
+const CHILD_CHUNK: usize = 2048;
 
 /// Build CSR mapping geometry `Body` slots -> `Region` slots and `Shell`
 /// slots -> `Face` slots (D29), preserving arena order and keeping the first
@@ -264,8 +302,6 @@ fn build_derived_children_csr(
     if geom_len == 0 {
         return (vec![0], Vec::new());
     }
-    let total_edges_hint = geom.regions.len() + geom.faces.len();
-    let workers = cadmpeg_core::parallelism();
     let lookup_slot = |id: &str| -> Option<u32> {
         graph
             .id(id)
@@ -283,99 +319,28 @@ fn build_derived_children_csr(
     };
     let region_base = geom_first + body_count_u32;
     let face_base = region_base + region_count_u32 + shell_count_u32;
-    let pairs: Vec<(u32, u32)> = if total_edges_hint >= 8192 && workers > 1 {
-        let region_count = geom.regions.len();
-        let chunk_size = 2048_usize;
-        let region_chunks = region_count.div_ceil(chunk_size);
-        let face_chunks = geom.faces.len().div_ceil(chunk_size);
-        let total_chunks = region_chunks + face_chunks;
-        let next = AtomicUsize::new(0);
-        let out: Mutex<ChunkPairs> = Mutex::new((0..total_chunks).map(|_| None).collect());
-        let worker = || loop {
-            let job = next.fetch_add(1, Ordering::Relaxed);
-            if job >= total_chunks {
-                break;
-            }
-            let mut local = Vec::new();
-            if job < region_chunks {
-                let start = job * chunk_size;
-                let end = (start + chunk_size).min(region_count);
-                local.reserve(end - start);
-                for (i, region) in geom.regions[start..end].iter().enumerate() {
-                    if let Some(parent_slot) = lookup_slot(region.body.as_str()) {
-                        if graph.located(parent_slot).arena == Arena::Body {
-                            let Ok(idx_u32) = u32::try_from(start + i) else {
-                                continue;
-                            };
-                            let own = index_from_u32(graph.own(region_base + idx_u32));
-                            if let Some(child_slot) = geom_slot_by_id.get(own).copied().flatten() {
-                                local.push((parent_slot - geom_first, child_slot));
-                            }
-                        }
-                    }
-                }
-            } else {
-                let fjob = job - region_chunks;
-                let start = fjob * chunk_size;
-                let end = (start + chunk_size).min(geom.faces.len());
-                local.reserve(end - start);
-                for (i, face) in geom.faces[start..end].iter().enumerate() {
-                    if let Some(parent_slot) = lookup_slot(face.shell.as_str()) {
-                        if graph.located(parent_slot).arena == Arena::Shell {
-                            let Ok(idx_u32) = u32::try_from(start + i) else {
-                                continue;
-                            };
-                            let own = index_from_u32(graph.own(face_base + idx_u32));
-                            if let Some(child_slot) = geom_slot_by_id.get(own).copied().flatten() {
-                                local.push((parent_slot - geom_first, child_slot));
-                            }
-                        }
-                    }
-                }
-            }
-            out.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)[job] = Some(local);
-        };
-        cadmpeg_core::parallelism::join_pool(workers.min(total_chunks) - 1, &worker, worker);
-        let parts = out
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let total: usize = parts.iter().filter_map(Option::as_ref).map(Vec::len).sum();
-        let mut pairs = Vec::with_capacity(total);
-        for part in parts.into_iter().flatten() {
-            pairs.extend(part);
+    let pair = |parent: &str, arena: Arena, base: u32, at: usize| -> Option<(u32, u32)> {
+        let parent_slot = lookup_slot(parent)?;
+        if graph.located(parent_slot).arena != arena {
+            return None;
         }
-        pairs
-    } else {
-        let mut pairs = Vec::with_capacity(total_edges_hint);
-        for (i, region) in geom.regions.iter().enumerate() {
-            if let Some(parent_slot) = lookup_slot(region.body.as_str()) {
-                if graph.located(parent_slot).arena == Arena::Body {
-                    let Ok(idx_u32) = u32::try_from(i) else {
-                        continue;
-                    };
-                    let own = index_from_u32(graph.own(region_base + idx_u32));
-                    if let Some(child_slot) = geom_slot_by_id.get(own).copied().flatten() {
-                        pairs.push((parent_slot - geom_first, child_slot));
-                    }
-                }
-            }
-        }
-        for (i, face) in geom.faces.iter().enumerate() {
-            if let Some(parent_slot) = lookup_slot(face.shell.as_str()) {
-                if graph.located(parent_slot).arena == Arena::Shell {
-                    let Ok(idx_u32) = u32::try_from(i) else {
-                        continue;
-                    };
-                    let own = index_from_u32(graph.own(face_base + idx_u32));
-                    if let Some(child_slot) = geom_slot_by_id.get(own).copied().flatten() {
-                        pairs.push((parent_slot - geom_first, child_slot));
-                    }
-                }
-            }
-        }
-        pairs
+        let own = index_from_u32(graph.own(base + u32::try_from(at).ok()?));
+        let child_slot = geom_slot_by_id.get(own).copied().flatten()?;
+        Some((parent_slot - geom_first, child_slot))
     };
+    let children = geom.regions.len() + geom.faces.len();
+    let pairs = Schedule::at_once(cadmpeg_core::parallelism())
+        .when(children >= 8192)
+        .map(children.div_ceil(CHILD_CHUNK), |chunk| {
+            let start = chunk * CHILD_CHUNK;
+            (start..children.min(start + CHILD_CHUNK))
+                .filter_map(|at| match at.checked_sub(geom.regions.len()) {
+                    None => pair(geom.regions[at].body.as_str(), Arena::Body, region_base, at),
+                    Some(at) => pair(geom.faces[at].shell.as_str(), Arena::Shell, face_base, at),
+                })
+                .collect::<Vec<_>>()
+        })
+        .concat();
     let mut offsets: Vec<u32> = std::iter::repeat_n(0_u32, geom_len + 1).collect();
     for &(parent_local, _) in &pairs {
         offsets[index_from_u32(parent_local) + 1] += 1;
@@ -469,16 +434,9 @@ impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
                 names,
             };
         }
-        for (entity, entry) in self.index.ir.design.names.entries() {
-            let (arena, id) = Arena::of_entity(entity);
-            if let Some(slot) = self.geom_slot(id) {
-                let local = index_from_u32(slot - self.geom_first);
-                if (visited[local >> 6] & (1_u64 << (local & 63))) != 0
-                    && self.graph.located(slot).arena == arena
-                {
-                    names.insert(entity, entry);
-                }
-            }
+        let by_slot = self.names_by_slot();
+        for slot in &reached_slots {
+            names.extend(by_slot.get(slot).into_iter().flatten().copied());
         }
         ExtentSlots {
             slots: reached_slots,
@@ -1159,7 +1117,6 @@ mod multi_scope_tests {
     };
     use crate::validate::design::records::DesignRecords;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn resolved_states_parallel_bottoms_matches_serial_on_multi_scope_refusals() {
@@ -1211,14 +1168,10 @@ mod multi_scope_tests {
             });
 
             let scope = DesignScope {
-                definition: scope_id.clone(),
                 roots: vec![tl_id],
                 active_configuration: Some(cfg_id.clone()),
-                active_arrangements: BTreeSet::new(),
-                occurrences: BTreeMap::new(),
                 current: ir.design.scopes[0].current.clone(),
-                unproduced: BTreeSet::default(),
-                unstated: None,
+                ..DesignScope::new(scope_id.clone())
             };
             ir.design.scopes.push(scope);
 

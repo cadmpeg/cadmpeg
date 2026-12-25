@@ -181,6 +181,12 @@ impl Fraction {
         Self(f64::from(value) / 255.0)
     }
 
+    /// The eight-bit channel value nearest to this fraction of 255.
+    #[must_use]
+    pub fn to_byte(self) -> u8 {
+        cadmpeg_core::convert::unit_f64_to_u8(self.0)
+    }
+
     /// One minus this fraction.
     #[must_use]
     pub fn complement(self) -> Self {
@@ -412,17 +418,6 @@ impl NonNegativeLength {
         } else {
             None
         }
-    }
-
-    /// The length times the magnitude of the sine of `angle`.
-    ///
-    /// The sine of a finite angle is finite, and a sine computed within one
-    /// unit in the last place has magnitude at most one. The product is
-    /// therefore finite, nonnegative and not above the length, so it is
-    /// admitted without a check.
-    #[must_use]
-    pub fn scaled_by_sine(self, angle: Angle) -> Self {
-        Self(self.0 * angle.0.portable_sin().abs())
     }
 
     /// Assign the length family to a dimensionless nonnegative value in
@@ -1284,6 +1279,11 @@ impl ExtendedReal {
     /// Admit a value that is not NaN.
     pub(crate) fn new(value: f64) -> Option<Self> {
         (!value.is_nan()).then_some(Self(value))
+    }
+
+    /// The value as a finite real, absent for an infinity.
+    pub(crate) fn finite(self) -> Option<FiniteReal> {
+        FiniteReal::new(self.0)
     }
 
     /// `origin - scale * step`. The product of two finite values is finite

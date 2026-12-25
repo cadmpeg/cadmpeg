@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_core::bytes::find;
+use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_parasolid::test_support::transmit::transmit_header_of;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::topology::Graph;
 
-use crate::test_support::{test_bytes::encoded_xmt, with_decode_context};
+use super::charged_spans;
+use crate::loss::NxLossCode;
+use crate::test_support::test_bytes::base_record;
+use crate::test_support::test_prt::prt_with_partition;
+use crate::test_support::test_streams::base_body;
+use crate::test_support::{decode_prt, with_decode_context};
+use cadmpeg_parasolid::test_support::encoded_xmt;
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 
 const END: [u8; 4] = [0, 1, 0, 1];
@@ -15,16 +24,11 @@ fn header(version: u16, embedded: bool) -> Vec<u8> {
     } else {
         format!("SCH_999_{version}")
     };
-    let mut bytes = b"PS".to_vec();
-    for field in [description, schema.as_str()] {
-        bytes.extend(u32::try_from(field.len()).unwrap().to_be_bytes());
-        bytes.extend(field.as_bytes());
-    }
-    if embedded {
-        bytes.extend(250u16.to_be_bytes());
-    }
-    bytes.extend(0u32.to_be_bytes());
-    bytes
+    transmit_header_of(
+        description.as_bytes(),
+        schema.as_bytes(),
+        embedded.then_some(250),
+    )
 }
 
 fn edge(first: bool, xmt: u32, node_id: u32, tolerance: f64) -> Vec<u8> {
@@ -43,12 +47,7 @@ fn edge(first: bool, xmt: u32, node_id: u32, tolerance: f64) -> Vec<u8> {
 }
 
 fn vertex(xmt: u32, node_id: u32) -> Vec<u8> {
-    let mut bytes = u16::from(NodeKind::Vertex.code()).to_be_bytes().to_vec();
-    bytes.extend(encoded_xmt(xmt));
-    bytes.extend(node_id.to_be_bytes());
-    for reference in [1, 1, 1, 1, 45] {
-        bytes.extend(encoded_xmt(reference));
-    }
+    let mut bytes = base_record(NodeKind::Vertex.code(), xmt, node_id, &[1, 1, 1, 1, 45]);
     bytes.extend(0.0f64.to_be_bytes());
     bytes.extend(encoded_xmt(3));
     bytes
@@ -64,26 +63,10 @@ fn gives_up_for(
 }
 
 /// The `(offset, length)` of each part of stream 0 that `decoded` gives up.
-fn given_up_spans(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<(usize, usize)> {
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
-        .filter(|loss| {
-            loss.message.starts_with("part ") && loss.message.contains(" stream=\"nx:parasolid#0:")
-        })
-        .filter_map(|loss| {
-            let field = |name: &str| -> Option<usize> {
-                let (_, rest) = loss.message.split_once(&format!(" {name}="))?;
-                rest.split(|c: char| !c.is_ascii_digit())
-                    .next()?
-                    .parse()
-                    .ok()
-            };
-            Some((field("offset")?, field("length")?))
-        })
-        .collect()
+fn given_up_spans(decoded: &DecodeResult) -> Vec<(usize, usize)> {
+    charged_spans(&decoded.report().losses, |message| {
+        message.starts_with("part ") && message.contains(" stream=\"nx:parasolid#0:")
+    })
 }
 
 /// A first-use base-schema BODY: `highest_node_id`, then pointers, reals,
@@ -95,38 +78,17 @@ fn body(xmt: u32, highest_node_id: u32) -> Vec<u8> {
 /// A base-schema BODY that stores `res_linear`; `first` writes the type's
 /// first-use declaration.
 fn stored_body(first: bool, xmt: u32, highest_node_id: u32, res_linear: f64) -> Vec<u8> {
-    let mut bytes = u16::from(NodeKind::Body.code()).to_be_bytes().to_vec();
+    let mut bytes = base_body(xmt, highest_node_id, res_linear);
     if first {
-        bytes.push(255);
-    }
-    bytes.extend(encoded_xmt(xmt));
-    bytes.extend(highest_node_id.to_be_bytes());
-    for _ in 0..6 {
-        bytes.extend(encoded_xmt(1));
-    }
-    bytes.extend(1.0e3f64.to_be_bytes());
-    bytes.extend(res_linear.to_be_bytes());
-    for _ in 0..3 {
-        bytes.extend(encoded_xmt(1));
-    }
-    bytes.push(0);
-    bytes.extend(encoded_xmt(1));
-    bytes.extend([1, 0]);
-    for _ in 0..7 {
-        bytes.extend(encoded_xmt(1));
+        bytes.insert(2, 255);
     }
     bytes
 }
 
 /// A first-use base-schema REGION owned by `body`.
 fn region(xmt: u32, node_id: u32, body: u32) -> Vec<u8> {
-    let mut bytes = u16::from(NodeKind::Region.code()).to_be_bytes().to_vec();
-    bytes.push(255);
-    bytes.extend(encoded_xmt(xmt));
-    bytes.extend(node_id.to_be_bytes());
-    for reference in [1, body, 1, 1, 1] {
-        bytes.extend(encoded_xmt(reference));
-    }
+    let mut bytes = base_record(NodeKind::Region.code(), xmt, node_id, &[1, body, 1, 1, 1]);
+    bytes.insert(2, 255);
     bytes.push(b'S');
     bytes
 }
@@ -156,6 +118,42 @@ fn edited_edge(xmt: u32, node_id: u32) -> Vec<u8> {
 
 fn parse(bytes: &[u8]) -> Graph {
     Graph::parse_source(bytes, &ParasolidFixedLayout).unwrap()
+}
+
+/// The kind and start of each record the primary framing refuses.
+fn refused_nodes(graph: &Graph) -> Vec<(NodeKind, usize)> {
+    graph
+        .primary_node_refusals()
+        .iter()
+        .map(|(kind, _, range)| (*kind, range.start))
+        .collect()
+}
+
+/// The start of each `EDGE` the primary framing refuses.
+fn refused_edges(graph: &Graph) -> Vec<usize> {
+    graph
+        .primary_edge_refusals()
+        .iter()
+        .map(|(_, range)| range.start)
+        .collect()
+}
+
+/// Decode `bytes` as a partition stream, whose give-ups state `code` `count`
+/// times.
+#[track_caller]
+fn decode_giving_up(bytes: &[u8], code: NxLossCode, count: usize) -> DecodeResult {
+    let decoded = decode_prt(prt_with_partition(bytes));
+    let code = code.kind();
+    assert_eq!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| gives_up_for(loss, &code))
+            .count(),
+        count
+    );
+    decoded
 }
 
 #[test]
@@ -259,7 +257,6 @@ fn primary_edge_duplicate_identity_with_invalid_scalar_denies_both() {
 
 #[test]
 fn primary_edge_complete_prefix_survives_a_later_stop() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let mut bytes = header(13006, false);
     bytes.extend(edge(false, 11, 73, 0.0));
     let stop = bytes.len();
@@ -271,20 +268,7 @@ fn primary_edge_complete_prefix_survives_a_later_stop() {
         assert!(graph.get(NodeKind::Edge, 11).is_some());
         assert!(graph.get(NodeKind::Edge, 12).is_none());
     });
-    let file = crate::test_support::test_prt::prt_with_partition(&bytes);
-    let decoded = crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .expect("retained stopped primary stream");
-    let code = crate::loss::NxLossCode::PrimaryEdgeUnresolved.kind();
-    assert_eq!(
-        decoded
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| gives_up_for(loss, &code))
-            .count(),
-        1
-    );
+    let decoded = decode_giving_up(&bytes, NxLossCode::PrimaryEdgeUnresolved, 1);
     assert_eq!(given_up_spans(&decoded), [(stop, bytes.len() - stop)]);
 }
 
@@ -315,7 +299,6 @@ fn primary_edge_unsupported_header_preserves_the_legacy_path() {
 
 #[test]
 fn primary_edge_complete_duplicate_records_report_a_scoped_refusal() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let mut bytes = header(13006, false);
     let first = bytes.len();
     bytes.extend(edge(false, 11, 73, 0.0));
@@ -323,29 +306,9 @@ fn primary_edge_complete_duplicate_records_report_a_scoped_refusal() {
     bytes.extend(edge(false, 11, 74, f64::NAN));
     bytes.extend(END);
     with_decode_context(|_ctx| {
-        assert_eq!(
-            parse(&bytes)
-                .primary_edge_refusals()
-                .iter()
-                .map(|(_, range)| range.start)
-                .collect::<Vec<_>>(),
-            [first, second]
-        );
+        assert_eq!(refused_edges(&parse(&bytes)), [first, second]);
     });
-    let file = crate::test_support::test_prt::prt_with_partition(&bytes);
-    let decoded = crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .expect("retained duplicate EDGE Source");
-    let code = crate::loss::NxLossCode::PrimaryEdgeUnresolved.kind();
-    assert_eq!(
-        decoded
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| gives_up_for(loss, &code))
-            .count(),
-        2
-    );
+    let decoded = decode_giving_up(&bytes, NxLossCode::PrimaryEdgeUnresolved, 2);
     let end = bytes.len() - END.len();
     assert_eq!(
         given_up_spans(&decoded),
@@ -355,14 +318,7 @@ fn primary_edge_complete_duplicate_records_report_a_scoped_refusal() {
 
 /// A base-schema type-38 record with five construction references.
 fn intersection(xmt: u32, supports: [u32; 2]) -> Vec<u8> {
-    let mut bytes = u16::from(NodeKind::Intersection.code())
-        .to_be_bytes()
-        .to_vec();
-    bytes.extend(encoded_xmt(xmt));
-    bytes.extend(7u32.to_be_bytes());
-    for reference in [1, 1, 1, 1, 1] {
-        bytes.extend(encoded_xmt(reference));
-    }
+    let mut bytes = base_record(NodeKind::Intersection.code(), xmt, 7, &[1, 1, 1, 1, 1]);
     bytes.push(b'+');
     for reference in [supports[0], supports[1], 1, 1, 1] {
         bytes.extend(encoded_xmt(reference));
@@ -371,12 +327,7 @@ fn intersection(xmt: u32, supports: [u32; 2]) -> Vec<u8> {
 }
 
 fn point(xmt: u32) -> Vec<u8> {
-    let mut bytes = u16::from(NodeKind::Point.code()).to_be_bytes().to_vec();
-    bytes.extend(encoded_xmt(xmt));
-    bytes.extend(9u32.to_be_bytes());
-    for reference in [1, 1, 1, 1] {
-        bytes.extend(encoded_xmt(reference));
-    }
+    let mut bytes = base_record(NodeKind::Point.code(), xmt, 9, &[1, 1, 1, 1]);
     for value in [0.0f64; 3] {
         bytes.extend(value.to_be_bytes());
     }
@@ -459,14 +410,7 @@ fn terminated_edge_with_an_inserted_base_field_is_refused() {
         bytes.extend(END);
         let graph = parse(&bytes);
         assert_eq!(graph.kind_count(NodeKind::Edge), 0);
-        assert_eq!(
-            graph
-                .primary_edge_refusals()
-                .iter()
-                .map(|(_, range)| range.start)
-                .collect::<Vec<_>>(),
-            [start]
-        );
+        assert_eq!(refused_edges(&graph), [start]);
     });
 }
 
@@ -506,7 +450,6 @@ fn edited_vertex(xmt: u32, node_id: u32, retype_point: bool) -> Vec<u8> {
 
 #[test]
 fn terminated_vertex_with_an_edited_base_field_reports_its_unresolved_projection() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     for retype_point in [false, true] {
         let mut bytes = header(13006, true);
         let start = bytes.len();
@@ -515,29 +458,9 @@ fn terminated_vertex_with_an_edited_base_field_reports_its_unresolved_projection
         with_decode_context(|_ctx| {
             let graph = parse(&bytes);
             assert_eq!(graph.kind_count(NodeKind::Vertex), 0);
-            assert_eq!(
-                graph
-                    .primary_node_refusals()
-                    .iter()
-                    .map(|(kind, _, range)| (*kind, range.start))
-                    .collect::<Vec<_>>(),
-                [(NodeKind::Vertex, start)]
-            );
+            assert_eq!(refused_nodes(&graph), [(NodeKind::Vertex, start)]);
         });
-        let file = crate::test_support::test_prt::prt_with_partition(&bytes);
-        let decoded = crate::NxCodec
-            .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-            .expect("retained edited VERTEX Source");
-        let code = crate::loss::NxLossCode::PrimaryNodeUnresolved.kind();
-        assert_eq!(
-            decoded
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| gives_up_for(loss, &code))
-                .count(),
-            1
-        );
+        let decoded = decode_giving_up(&bytes, NxLossCode::PrimaryNodeUnresolved, 1);
         assert_eq!(
             given_up_spans(&decoded),
             [(start, bytes.len() - END.len() - start)]
@@ -557,11 +480,7 @@ fn terminated_vertices_that_share_an_identity_are_both_refused() {
         let graph = parse(&bytes);
         assert_eq!(graph.kind_count(NodeKind::Vertex), 0);
         assert_eq!(
-            graph
-                .primary_node_refusals()
-                .iter()
-                .map(|(kind, _, range)| (*kind, range.start))
-                .collect::<Vec<_>>(),
+            refused_nodes(&graph),
             [(NodeKind::Vertex, first), (NodeKind::Vertex, second)]
         );
     });
@@ -598,7 +517,6 @@ fn terminated_vertex_loop_fin_is_admitted() {
 
 #[test]
 fn terminated_query_sense_fin_of_another_form_reports_its_unresolved_projection() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     for references in [
         [1, 50, 51, 49, 13, 1, 1, 1, 1],
         [1, 50, 49, 51, 13, 1, 1, 1, 1],
@@ -612,29 +530,9 @@ fn terminated_query_sense_fin_of_another_form_reports_its_unresolved_projection(
         with_decode_context(|_ctx| {
             let graph = parse(&bytes);
             assert_eq!(graph.kind_count(NodeKind::Fin), 0, "{references:?}");
-            assert_eq!(
-                graph
-                    .primary_node_refusals()
-                    .iter()
-                    .map(|(kind, _, range)| (*kind, range.start))
-                    .collect::<Vec<_>>(),
-                [(NodeKind::Fin, start)]
-            );
+            assert_eq!(refused_nodes(&graph), [(NodeKind::Fin, start)]);
         });
-        let file = crate::test_support::test_prt::prt_with_partition(&bytes);
-        let decoded = crate::NxCodec
-            .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-            .expect("retained FIN Source");
-        let code = crate::loss::NxLossCode::PrimaryNodeUnresolved.kind();
-        assert_eq!(
-            decoded
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| gives_up_for(loss, &code))
-                .count(),
-            1
-        );
+        decode_giving_up(&bytes, NxLossCode::PrimaryNodeUnresolved, 1);
     }
 }
 
@@ -734,11 +632,7 @@ fn terminated_declared_body_that_no_shell_names_keeps_the_base_layout_rule() {
                 "{form}"
             );
             assert_eq!(
-                graph
-                    .primary_node_refusals()
-                    .iter()
-                    .map(|(kind, _, range)| (*kind, range.start))
-                    .collect::<Vec<_>>(),
+                refused_nodes(&graph),
                 if refused {
                     vec![(NodeKind::Body, start)]
                 } else {
@@ -759,15 +653,9 @@ fn terminated_declared_body_with_another_field_name_is_refused() {
         (36, b"\x07lattice", b"\x07latticf"),
     ] {
         let mut bytes = primary_terminated_declared_body_stream(form, &[]);
-        let at = bytes
-            .windows(from.len())
-            .position(|window| window == from)
-            .unwrap();
+        let at = find(&bytes, from).unwrap();
         bytes.splice(at..at + from.len(), to.iter().copied());
-        let start = bytes
-            .windows(2)
-            .position(|window| window == [0, 12])
-            .unwrap();
+        let start = find(&bytes, &[0, 12]).unwrap();
         with_decode_context(|_ctx| {
             let graph = parse(&bytes);
             assert_eq!(graph.kind_count(NodeKind::Body), 0, "{form}");

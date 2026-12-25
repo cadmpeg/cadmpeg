@@ -1,16 +1,20 @@
 //! The end specification blocks: an extrusion end up to a body (its handle block) and up to a
 //! face (its face reference block).
 
-use super::super::reader::{bad, ForeignEntity, Reader, Res, WalkedEndSpec, WalkedEndTarget, V};
+use super::super::reader::{
+    bad, ForeignEntity, ForeignVertex, Reader, Res, WalkedEndSpec, WalkedEndTarget, WalkedEntity,
+    WalkedStart, V,
+};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
     M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
 };
-use super::refs::refblock;
+use super::refs::{handle_only, handle_only_at, refblock};
 use super::sketch;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::up_to_surface_short_tail as surface_tail_short;
+use crate::resolved_features::extrusion_start::{START_SURFACE, START_VERTEX};
 
 /// An up-to-body end's handle block after its body selector: eight zero
 /// bytes, an identifier, u32 `0`, i32 `-1`, u32 `0`, three i32 `-12345`, u32
@@ -291,14 +295,6 @@ const DIRECTION_PLANE_TAIL: usize = 14;
 
 /// The bytes before an up-to-surface end's face count.
 const SURFACE_LEAD: [u8; 5] = [0, 0, 0, 0, 1];
-/// The zero bytes between a directed end's value and a second, up-to-surface
-/// end type.
-const DIRECTED_SURFACE_GAP: usize = 10;
-
-/// The bytes a type-3 end specification with a direction reference writes
-/// after its type and value, before the extrusion's 76-byte block.
-const DIRECTED_END_BYTES: usize = 20;
-
 /// A 76-byte block of the extrusion's kind. The plain block opens
 /// `00 00 01 00 00 01 00 00`. A drafted block has a nonzero byte at +1 and
 /// `01 00 00 01 00 00` at +2. `is76` is wider than this lead, so the
@@ -312,23 +308,51 @@ fn extrusion_block_lead(r: &Reader<'_>, at: usize) -> bool {
 
 /// `moEndSpec_c`.
 pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
-    let (objects, faces, contexts) = (r.trace.len(), r.face_refs.len(), r.contexts.len());
-    let mut place = [r.p; 2];
+    let mut place = Place::at(r);
     let value = endspec_body(r, &mut place)?;
-    let [header, kind_at] = place;
-    let target = end_target(r, [objects, faces, contexts], &value);
+    let Place {
+        header,
+        kind_at,
+        marks,
+        direction,
+    } = place;
+    let target = end_target(r, marks, &value);
     let end = r.p;
     r.end_specs.push(WalkedEndSpec {
         header,
         kind_at,
         end,
         target,
+        marks,
+        references: None,
+        direction,
     });
     Ok(value)
 }
 
+/// Where the fields of an end spec stand, after the reference of its direction.
+struct Place {
+    header: usize,
+    kind_at: usize,
+    /// The objects, the face references and the context components read before its target.
+    marks: [usize; 3],
+    /// The unit vector of the face or line that the direction names.
+    direction: Option<[f64; 3]>,
+}
+
+impl Place {
+    fn at(r: &Reader<'_>) -> Self {
+        Self {
+            header: r.p,
+            kind_at: r.p + 16,
+            marks: [r.trace.len(), r.face_refs.len(), r.contexts.len()],
+            direction: None,
+        }
+    }
+}
+
 /// What the end that `value` summarises ends at: the objects read from `objects` on and the face
-/// references from `faces` and the context components from `contexts` on are its own. A direction's reference stands before the target's.
+/// references from `faces` and the context components from `contexts` on are its own.
 fn end_target(
     r: &Reader<'_>,
     [objects, faces, contexts]: [usize; 3],
@@ -338,7 +362,7 @@ fn end_target(
         return None;
     };
     let class = match fields.first()? {
-        V::Str(form) if form == "up-to-surface" => "moSingleFaceRef_w",
+        V::Str(form) if form == "up-to-surface" => FACE_REFERENCE,
         V::Str(form) if form == "up-to-vertex" => {
             let V::Str(class) = fields.get(1)? else {
                 return None;
@@ -347,10 +371,31 @@ fn end_target(
         }
         _ => return None,
     };
+    target_of(r, [objects, faces, contexts], class)
+}
+
+/// The class of a reference to one face.
+const FACE_REFERENCE: &str = "moSingleFaceRef_w";
+/// The class of a reference to a point.
+const POINT_REFERENCE: &str = "moPointRef_w";
+
+/// The target that the first object of the class `class` refers to, among the objects read from
+/// `objects` on, with the face references from `faces` and the context components from `contexts`
+/// on.
+fn target_of(
+    r: &Reader<'_>,
+    [objects, faces, contexts]: [usize; 3],
+    class: &str,
+) -> Option<WalkedEndTarget> {
     let objects = r.trace.get(objects..)?;
-    let first = objects.iter().rposition(|object| &*object.class == class)?;
+    let first = objects.iter().position(|object| &*object.class == class)?;
     let at = objects[first].at;
-    let foreign = objects[first..]
+    let next = objects[first + 1..]
+        .iter()
+        .position(|object| END_REFERENCES.contains(&&*object.class))
+        .map_or(objects.len(), |next| first + 1 + next);
+    let end = objects.get(next).map_or(r.p, |object| object.at);
+    let foreign = objects[first..next]
         .iter()
         .any(|object| &*object.class == "moContextChainComponent_c")
         .then(|| {
@@ -365,21 +410,62 @@ fn end_target(
                 own: place(true),
             }
         });
-    if class != "moSingleFaceRef_w" {
-        return Some(WalkedEndTarget::Vertex { at });
+    if class == "moPlaneRef_w" {
+        return match r.entity_in(at..end)? {
+            WalkedEntity::Datum(feature) if foreign.is_none() => {
+                Some(WalkedEndTarget::Plane(feature))
+            }
+            _ => None,
+        };
+    }
+    if matches!(class, "moSolidRef_w" | "moConstSurfRef_w") {
+        return match r.entity_in(at..end)? {
+            WalkedEntity::Body(list) if foreign.is_none() => list.map(WalkedEndTarget::Body),
+            _ => None,
+        };
+    }
+    if class != FACE_REFERENCE {
+        let entity = foreign
+            .is_none()
+            .then(|| r.entity_in(at..end))
+            .flatten()
+            .and_then(|entity| match entity {
+                WalkedEntity::Vertex(_) => Some(entity),
+                WalkedEntity::SketchPoint { sketch, .. } => Some(WalkedEntity::SketchPoint {
+                    sketch,
+                    held: held_point(r, at..end),
+                }),
+                _ => None,
+            });
+        let foreign = foreign.and_then(|place| {
+            Some(ForeignVertex {
+                class: class.to_owned(),
+                lists: r
+                    .edge_ref_in(at..end)
+                    .or_else(|| r.lists_in(at..end))
+                    .filter(|lists| !lists.is_empty())?,
+                place,
+            })
+        });
+        return Some(WalkedEndTarget::Vertex {
+            at,
+            entity,
+            foreign,
+        });
     }
     let mut faces = r
         .face_refs
         .get(faces..)?
         .iter()
-        .filter(|face| face.start > at);
+        .filter(|face| (at..end).contains(&face.start));
     let face = faces.next()?;
     if faces.next().is_some() {
         return None;
     }
-    let list = face.hops.first().and_then(|hop| {
-        crate::resolved_features::hops::face_id_list(&hop.class, hop.fid, hop.ts, &hop.own)
-    });
+    let list = face
+        .hops
+        .first()
+        .and_then(crate::carchive::reader::WalkedFaceHop::list);
     Some(WalkedEndTarget::Face {
         marker: face.marker,
         list,
@@ -387,43 +473,101 @@ fn end_target(
     })
 }
 
-/// The body; `place` takes where the header and the end type stand.
-fn endspec_body(r: &mut Reader<'_>, place: &mut [usize; 2]) -> Res<V> {
-    let directed = isclass(r, r.p, &["moDirectionSpec_c"])?;
-    if directed {
-        r.st.sk.set_end_direction(true);
-        let direction = r.ptr(Some(&["moDirectionSpec_c"]));
-        r.st.sk.set_end_direction(false);
-        direction?;
-        if r.eq(r.p, &[0, 0, 1, 0, 0, 0, 0, 0, 0, 0]) && r.eq(r.p + 26, &M12345) {
-            r.skip(10);
-            r.ptr(None)?;
-            r.expect_zeros(14, "direction handle zero bytes")?;
-            r.skip(M12345.len());
-            r.expect_zeros(4, "direction handle u32 0")?;
-            r.u32()?;
-            r.expect_zeros(12, "direction handle tail")?;
-            r.expect_bytes(&[0xff; 4], "direction handle -1")?;
-            sketch::box_plane(r)?;
-            r.expect_zeros(DIRECTION_PLANE_TAIL, "direction plane zero bytes")?;
+/// The three f64 that a point reference in `span` stores after the handle block of its sketch
+/// entity: three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the values.
+fn held_point(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<[f64; 3]> {
+    let run = r.find(&M12345, span.start, span.end)?;
+    let tail = run + M12345.len();
+    let values = tail + HELD_POINT_LEAD;
+    if !r.zeros(tail, 4)
+        || !r.zeros(tail + 8, 12)
+        || !r.eq(values - 4, &[0xff; 4])
+        || values + POINT_BYTES > span.end
+    {
+        return None;
+    }
+    let value = |at: usize| {
+        r.pf64(values + 8 * at)
+            .ok()
+            .filter(|value| value.is_finite())
+    };
+    Some([value(0)?, value(1)?, value(2)?])
+}
+
+/// The bytes from the run of i32 `-12345` to those three f64.
+const HELD_POINT_LEAD: usize = 24;
+
+/// The bytes before a directed end's header: a little-endian u16 `3`.
+const DIRECTED_LEAD: [u8; 2] = [3, 0];
+/// The bytes of the direction's plane that can stand before that u16.
+const DIRECTED_PLANE_REST: usize = 16;
+/// The zero bytes that can stand before that u16 after the direction's line.
+const DIRECTED_LINE_ZEROS: usize = 8;
+/// The last end type of an end spec.
+const END_TYPE_LAST: u32 = 9;
+
+/// Whether an end spec's header and its two end types stand at `at`: u16 `0`, the direction
+/// count, the Boolean word and the reversal word, each `0` or `1`, and u16 `0`.
+fn header_at(r: &Reader<'_>, at: usize) -> bool {
+    let word = |offset: usize, last: u32| r.pu32(at + offset).is_ok_and(|word| word <= last);
+    r.zeros(at, 2)
+        && word(2, 1)
+        && word(6, 1)
+        && word(10, 1)
+        && r.zeros(at + 14, 2)
+        && word(16, END_TYPE_LAST)
+        && word(20, END_TYPE_LAST)
+}
+
+/// Where the header of an end spec with a direction stands, from `at` on.
+fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
+    std::iter::once(DIRECTED_PLANE_REST)
+        .chain((0..=DIRECTED_LINE_ZEROS).take_while(|&zeros| r.zeros(at, zeros)))
+        .map(|lead| at + lead)
+        .find(|&lead| r.eq(lead, &DIRECTED_LEAD) && header_at(r, lead + DIRECTED_LEAD.len()))
+        .map(|lead| lead + DIRECTED_LEAD.len())
+}
+
+/// Reads the reference of the end's direction, up to the end's header.
+fn direction(r: &mut Reader<'_>) -> Res<()> {
+    r.end_direction = None;
+    r.st.sk.set_end_direction(true);
+    let direction = r.ptr(Some(&["moDirectionSpec_c"]));
+    r.st.sk.set_end_direction(false);
+    direction?;
+    if handle_only_at(r) {
+        handle_only(r)?;
+        let plane = sketch::box_plane(r)?;
+        r.end_direction = sketch::frame_vector(&plane);
+        r.expect_zeros(DIRECTION_PLANE_TAIL, "direction plane zero bytes")?;
+    }
+    if let Some(header) = directed_header(r, r.p) {
+        r.p = header;
+        return Ok(());
+    }
+    if let Some((line, end)) = sketch::line_after_handle(r) {
+        // Words, the handle block of the reference's edge, the line's range, point and direction.
+        if let Some(header) = directed_header(r, end) {
+            r.p = header;
+            r.end_direction = Some(line);
         }
     }
-    *place = [r.p, r.p + 16];
-    r.skip(16);
-    let mut typ = r.u32()?;
-    let _v = r.u32()?;
-    if directed
-        && typ == 3
-        && r.zeros(r.p, DIRECTED_SURFACE_GAP)
-        && r.pu32(r.p + DIRECTED_SURFACE_GAP)? == 4
-        && r.eq(r.p + DIRECTED_SURFACE_GAP + 8, &SURFACE_LEAD)
-    {
-        // A second end, up to a surface, follows the direction's end.
-        r.skip(DIRECTED_SURFACE_GAP);
-        place[1] = r.p;
-        typ = r.u32()?;
-        r.u32()?;
+    Ok(())
+}
+
+/// The body; `place` takes where the header and the end type stand.
+fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
+    let directed = isclass(r, r.p, &["moDirectionSpec_c"])?;
+    if directed {
+        direction(r)?;
     }
+    *place = Place::at(r);
+    if directed {
+        place.direction = r.end_direction.take();
+    }
+    r.skip(16);
+    let typ = r.u32()?;
+    let _v = r.u32()?;
     if matches!(typ, 0 | 5 | 6 | 7 | 9) {
         return Ok(list(vec![V::from("blind-ish"), V::from(typ)]));
     }
@@ -530,10 +674,6 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut [usize; 2]) -> Res<V> {
         }
         return Ok(list(vec![V::from("up-to-surface"), V::from(n)]));
     }
-    if typ == 3 && directed && is76(r, r.p + DIRECTED_END_BYTES) {
-        r.skip(DIRECTED_END_BYTES);
-        return Ok(list(vec![V::from("directed"), V::from(typ)]));
-    }
     let vertex_lead = if r.zeros(r.p, 4) {
         Some(4)
     } else {
@@ -608,6 +748,84 @@ const FROMEND_OFFSET_SHORT: usize = 24;
 
 /// `moFromEndSpec_c`.
 pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
+    if let Some(marks) = r.end_specs.last().map(|spec| spec.marks) {
+        let references = end_references(r, marks);
+        if let Some(spec) = r.end_specs.last_mut() {
+            spec.references = references;
+        }
+    }
+    let kind_at = r.p;
+    let marks = [r.trace.len(), r.face_refs.len(), r.contexts.len()];
+    let value = fromendspec_body(r)?;
+    r.start_types.push((kind_at, r.pu32(kind_at)?));
+    keep_start(r, kind_at, marks)?;
+    Ok(value)
+}
+
+/// The classes of the references that an end names its target with.
+const END_REFERENCES: &[&str] = &[
+    FACE_REFERENCE,
+    POINT_REFERENCE,
+    "moEndPointRef_w",
+    "moPlaneRef_w",
+    "moSolidRef_w",
+    "moConstSurfRef_w",
+];
+
+/// What each reference of the end whose targets start at `marks` names, up to the reader's
+/// position. `None` where a sketch stands between them, which another feature owns.
+fn end_references(
+    r: &Reader<'_>,
+    [objects, faces, contexts]: [usize; 3],
+) -> Option<Vec<Option<WalkedEndTarget>>> {
+    let read = r.trace.get(objects..)?;
+    if read.iter().any(|object| &*object.class == "sgSketch") {
+        return None;
+    }
+    let references = read
+        .iter()
+        .enumerate()
+        .filter(|(_, object)| END_REFERENCES.contains(&&*object.class));
+    Some(
+        references
+            .map(|(index, object)| target_of(r, [objects + index, faces, contexts], &object.class))
+            .collect(),
+    )
+}
+
+/// Keeps the start whose type word stands at `kind_at` where it names one face, plane or vertex; `marks` are
+/// those of [`target_of`].
+fn keep_start(r: &mut Reader<'_>, kind_at: usize, marks: [usize; 3]) -> Res<()> {
+    let target = match r.pu32(kind_at)? {
+        START_SURFACE => {
+            target_of(r, marks, FACE_REFERENCE).or_else(|| match r.entity_from(kind_at)? {
+                WalkedEntity::Datum(feature) => Some(WalkedEndTarget::Plane(feature)),
+                _ => None,
+            })
+        }
+        START_VERTEX => target_of(r, marks, POINT_REFERENCE).filter(|target| {
+            matches!(
+                target,
+                WalkedEndTarget::Vertex {
+                    entity: Some(_),
+                    ..
+                }
+            )
+        }),
+        _ => None,
+    };
+    if let Some(target) = target {
+        let end = r.p;
+        r.starts.push(WalkedStart {
+            kind_at,
+            end,
+            target,
+        });
+    }
+    Ok(())
+}
+
+fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
     if !r.zeros(r.p, 4) && objat(r, r.p + 4) {
         let t = r.u32()?;
         let outer = r.st.end_target;

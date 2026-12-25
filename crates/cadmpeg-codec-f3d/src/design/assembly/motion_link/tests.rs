@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::motion_link::DesignLinkedRotations;
+use crate::records::feature::assembly::DesignAssemblyAlignment;
+use crate::records::feature::motion_link::DesignLinkedMotions;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::feature::scope_joint::{Operand, OperandContainer};
 use crate::records::identity::Located;
-use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::design::construction::FrameAxis;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
 #[test]
 fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
@@ -29,16 +31,20 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     let DesignScopePayloadMut::MotionLink(slot) = scope.payload_mut() else {
         panic!("MotionLink scope");
     };
-    *slot = Some(DesignLinkedRotations {
+    *slot = Some(DesignLinkedMotions {
         joints: [30, 23],
-        angles: [0.5, 1.25].map(|value| PositiveReal::new(value).unwrap()),
+        freedoms: [ROTATE_Z; 2],
+        values: [0.5, 1.25].map(|value| PositiveReal::new(value).unwrap()),
+        reversed: false,
     });
     let [first_id, second_id, coupling_id] =
         [&first, &second, &scope].map(neutral_assembly_joint_id);
     let hinge = |id: cadmpeg_ir::products::JointId, name| ScopeJoint {
-        form: JointForm::Revolute {
-            angle: FiniteReal::ZERO,
-        },
+        form: JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Revolute { axis: FrameAxis::Z },
+            offset: [0.0, 0.0, 4.0].map(|value| FiniteReal::new(value).unwrap()),
+            ..ScopeMotion::RIGID
+        }),
         ..ScopeJoint::fixed(
             id.as_str(),
             "",
@@ -102,4 +108,124 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
         ]
     );
     assert_eq!(coupling.scope, scopes[2].id);
+
+    let [first, second, scope] = scopes;
+    let mut separate = DesignParameterScope::empty(&first.id, DesignFeatureKind::Assemble, 90);
+    let mut alignment = DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), None).unwrap();
+    alignment.joint_reference = Some(Located {
+        value: 23,
+        offset: 0,
+    });
+    if let DesignScopePayloadMut::Assemble(slot) = separate.payload_mut() {
+        *slot = Some(alignment);
+    }
+    joints.remove(coupling_id.as_str());
+    let separate_id = neutral_assembly_joint_id(&separate);
+    let mut joint = joints.remove(first_id.as_str()).unwrap();
+    joint.id = separate_id.clone();
+    joints.insert(separate_id.as_str().to_owned(), joint);
+    let mut scopes = [separate, second, scope];
+    assert_eq!(project(&scopes, &motions, &paths, &mut joints), (1, 0));
+    joints.remove(coupling_id.as_str());
+    scopes[0].assembly_alignment_mut().unwrap().joint_reference = None;
+    assert_eq!(project(&scopes, &motions, &paths, &mut joints), (0, 1));
+}
+
+/// The revolute joint of a rack and pinion comes first, whichever joint the
+/// link names first. Two sliders have no coupling.
+#[test]
+fn a_motion_link_of_a_revolute_joint_and_a_slider_is_a_rack_and_pinion() {
+    const REVOLUTE: u32 = 23;
+    const SLIDER: u32 = 30;
+    let project_link = |joints: [u32; 2], freedoms: [u32; 2], stored: [u32; 2]| {
+        let scopes = [REVOLUTE, SLIDER].map(|joint| {
+            DesignParameterScope::empty(
+                &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{joint}00"),
+                DesignFeatureKind::AsBuilt,
+                joint + 1,
+            )
+        });
+        let ids = scopes.each_ref().map(neutral_assembly_joint_id);
+        let [revolute, slider] = scopes;
+        let mut link = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#9000",
+            DesignFeatureKind::MotionLink,
+            36,
+        );
+        if let DesignScopePayloadMut::MotionLink(slot) = link.payload_mut() {
+            *slot = Some(DesignLinkedMotions {
+                joints,
+                freedoms,
+                values: freedoms.map(|freedom| {
+                    PositiveReal::new(if freedom == ROTATE_Z { 0.5 } else { 0.25 }).unwrap()
+                }),
+                reversed: true,
+            });
+        }
+        let form = |freedom: u32| {
+            let axis = FrameAxis::Z;
+            JointForm::Motion(ScopeMotion {
+                kind: if freedom == ROTATE_Z {
+                    JointMotion::Revolute { axis }
+                } else {
+                    JointMotion::Slider { axis }
+                },
+                ..ScopeMotion::RIGID
+            })
+        };
+        let mut joints = BTreeMap::new();
+        for (id, freedom) in ids.iter().zip(stored) {
+            let joint = ScopeJoint {
+                form: form(freedom),
+                ..ScopeJoint::fixed(
+                    id.as_str(),
+                    "",
+                    ["part", "support"].map(|object| Operand::root(object.to_owned(), Vec::new())),
+                )
+            };
+            joints.insert(id.as_str().to_owned(), joint);
+        }
+        let motions =
+            [(REVOLUTE, stored[0]), (SLIDER, stored[1])].map(|(index, value)| DesignJointMotion {
+                id: format!("f3d:Design/BulkStream.dat:design-joint-motion#{index}"),
+                activation: None,
+                joint_record_index: index,
+                joint_byte_offset: 0,
+                motion_record_index: index + 100,
+                motion_byte_offset: 0,
+                freedoms: vec![Located { value, offset: 0 }],
+                entry_words: Vec::new(),
+                lanes: Vec::new(),
+                lanes_malformed: false,
+                instances: Vec::new(),
+                limits: None,
+            });
+        let coupling = neutral_assembly_joint_id(&link);
+        let counts = project(
+            &[revolute, slider, link],
+            &motions,
+            &LocalOccurrencePaths::default(),
+            &mut joints,
+        );
+        (counts, joints.remove(coupling.as_str()), ids)
+    };
+    for (joints, freedoms) in [
+        ([REVOLUTE, SLIDER], [ROTATE_Z, SLIDE_Z]),
+        ([SLIDER, REVOLUTE], [SLIDE_Z, ROTATE_Z]),
+    ] {
+        let (counts, coupling, ids) = project_link(joints, freedoms, [ROTATE_Z, SLIDE_Z]);
+        assert_eq!(counts, (1, 0));
+        let JointForm::RackPinion { ratio, joints } = coupling.expect("the coupling").form else {
+            panic!("a rack and pinion")
+        };
+        // 0.5 radians per 2.5 millimetres, in opposite senses.
+        assert!((ratio.get() + 0.2).abs() < 1e-12, "{ratio:?}");
+        assert_eq!(joints, ids);
+    }
+    // The link names a freedom that a joint does not have.
+    let (counts, coupling, _) =
+        project_link([REVOLUTE, SLIDER], [ROTATE_Z, SLIDE_Z], [ROTATE_Z; 2]);
+    assert_eq!((counts, coupling), ((0, 1), None));
+    let (counts, coupling, _) = project_link([REVOLUTE, SLIDER], [SLIDE_Z; 2], [SLIDE_Z; 2]);
+    assert_eq!((counts, coupling), ((0, 1), None));
 }

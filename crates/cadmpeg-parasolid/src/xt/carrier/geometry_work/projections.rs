@@ -3,8 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread::ThreadId;
+use std::sync::{Arc, Mutex};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit, WorkBudget};
 use cadmpeg_ir::eval::nurbs_projection::{SupportFeet, SurfaceKey};
@@ -12,6 +11,8 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
+
+use crate::xt::flight::{lock, Claim, Flight, Flights, Landing};
 
 // resource-cap: MAX_SHARED_PROJECTION_BYTES = N
 const MAX_SHARED_PROJECTION_BYTES: u64 = 32 * 1024 * 1024;
@@ -37,20 +38,9 @@ struct Entry {
 #[derive(Default)]
 struct Surface {
     entries: HashMap<Query, Entry, FastBuildHasher>,
-    running: HashMap<Query, Arc<Flight>, FastBuildHasher>,
+    running: Flights<Query, Entry>,
     bytes: u64,
     used: u64,
-}
-
-struct Flight {
-    runner: ThreadId,
-    result: Mutex<FlightResult>,
-    done: Condvar,
-}
-
-enum FlightResult {
-    Running,
-    Finished(Option<Entry>),
 }
 
 #[derive(Default)]
@@ -66,28 +56,30 @@ impl Store {
         let Some(limit) = MAX_SHARED_PROJECTION_BYTES.checked_sub(bytes) else {
             return false;
         };
+        if self.bytes <= limit {
+            return true;
+        }
+        if self.exhausted == Some(self.generation) {
+            return false;
+        }
+        let mut evictable = self
+            .surfaces
+            .iter()
+            .filter(|(_, surface)| surface.running.is_empty() && surface.used < self.generation)
+            .map(|(key, surface)| (surface.used, Arc::clone(key)))
+            .collect::<Vec<_>>();
+        evictable.sort_unstable_by_key(|(used, _)| *used);
+        let mut evictable = evictable.into_iter().peekable();
         while self.bytes > limit {
-            if self.exhausted == Some(self.generation) {
-                return false;
-            }
-            let oldest = self
-                .surfaces
-                .values()
-                .filter(|surface| surface.running.is_empty() && surface.used < self.generation)
-                .map(|surface| surface.used)
-                .min();
-            let Some(oldest) = oldest else {
+            let Some(&(oldest, _)) = evictable.peek() else {
                 self.exhausted = Some(self.generation);
                 return false;
             };
-            self.surfaces.retain(|_, surface| {
-                if surface.used == oldest && surface.running.is_empty() {
+            while let Some((_, key)) = evictable.next_if(|(used, _)| *used == oldest) {
+                if let Some(surface) = self.surfaces.remove(&key) {
                     self.bytes -= surface.bytes;
-                    false
-                } else {
-                    true
                 }
-            });
+            }
         }
         true
     }
@@ -120,52 +112,19 @@ impl Store {
         let Some(surface) = self.surfaces.get_mut(words) else {
             return Lookup::Direct;
         };
-        if surface.running.try_reserve(1).is_err() {
-            return Lookup::Direct;
+        match surface.running.claim(query) {
+            Claim::Run(flight) => Lookup::Run(flight, key),
+            Claim::Wait(flight) => Lookup::Wait(flight),
+            Claim::Direct => Lookup::Direct,
         }
-        let flight = Arc::new(Flight {
-            runner: std::thread::current().id(),
-            result: Mutex::new(FlightResult::Running),
-            done: Condvar::new(),
-        });
-        surface.running.insert(query, Arc::clone(&flight));
-        Lookup::Run(flight, key)
     }
-}
-
-struct Landing {
-    shared: Arc<Projections>,
-    surface: Arc<[u64]>,
-    query: Query,
-    flight: Arc<Flight>,
-    result: Option<Entry>,
 }
 
 enum Lookup {
     Hit(Entry),
-    Wait(Arc<Flight>),
-    Run(Arc<Flight>, Arc<[u64]>),
+    Wait(Arc<Flight<Entry>>),
+    Run(Arc<Flight<Entry>>, Arc<[u64]>),
     Direct,
-}
-
-impl Drop for Landing {
-    fn drop(&mut self) {
-        let mut store = self
-            .shared
-            .store
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(surface) = store.surfaces.get_mut(self.surface.as_ref()) {
-            surface.running.remove(&self.query);
-        }
-        drop(store);
-        *self
-            .flight
-            .result
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = FlightResult::Finished(self.result.take());
-        self.flight.done.notify_all();
-    }
 }
 
 /// Exact projections shared by one site's current and stored states.
@@ -201,7 +160,7 @@ impl Projections {
     }
 
     pub(crate) fn next_state(&self) {
-        let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut store = lock(&self.store);
         if let Some(next) = store.generation.checked_add(1) {
             store.generation = next;
         }
@@ -244,30 +203,22 @@ pub(in crate::xt::carrier) fn solve(
         ..query
     };
     let lookup = {
-        let mut store = shared.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut store = lock(&shared.store);
         let generation = store.generation;
-        let surface = store.surfaces.get_mut(key.words());
-        if let Some(surface) = surface {
+        let hit = store.surfaces.get_mut(key.words()).and_then(|surface| {
             surface.used = generation;
-            if let Some(entry) = surface.entries.get(&query).or_else(|| {
-                surface
-                    .entries
-                    .get(&completed)
-                    .filter(|entry| entry.work <= budget.remaining())
-            }) {
-                Lookup::Hit(entry.clone())
-            } else if let Some(flight) = surface.running.get(&completed) {
-                if flight.runner == std::thread::current().id() {
-                    Lookup::Direct
-                } else {
-                    Lookup::Wait(Arc::clone(flight))
-                }
-            } else {
-                store.start(key.words(), completed)
-            }
-        } else {
-            store.start(key.words(), completed)
-        }
+            surface
+                .entries
+                .get(&query)
+                .or_else(|| {
+                    surface
+                        .entries
+                        .get(&completed)
+                        .filter(|entry| entry.work <= budget.remaining())
+                })
+                .cloned()
+        });
+        hit.map_or_else(|| store.start(key.words(), completed), Lookup::Hit)
     };
     let (flight, surface) = match lookup {
         Lookup::Hit(entry) => {
@@ -277,15 +228,8 @@ pub(in crate::xt::carrier) fn solve(
             return run(budget);
         }
         Lookup::Wait(flight) => {
-            let mut result = flight.result.lock().unwrap_or_else(PoisonError::into_inner);
-            while matches!(*result, FlightResult::Running) {
-                result = flight
-                    .done
-                    .wait(result)
-                    .unwrap_or_else(PoisonError::into_inner);
-            }
-            if let FlightResult::Finished(Some(entry)) = &*result {
-                if !entry.exhausted && replay(ctx, budget, entry) {
+            if let Some(entry) = flight.wait() {
+                if !entry.exhausted && replay(ctx, budget, &entry) {
                     return Ok(entry.value);
                 }
             }
@@ -294,13 +238,11 @@ pub(in crate::xt::carrier) fn solve(
         Lookup::Run(flight, surface) => (flight, surface),
         Lookup::Direct => return run(budget),
     };
-    let mut landing = Landing {
-        shared: Arc::clone(&shared),
-        surface,
-        query: completed,
-        flight,
-        result: None,
-    };
+    let mut landing = Landing::new(flight, || {
+        if let Some(surface) = lock(&shared.store).surfaces.get_mut(&surface) {
+            surface.running.release(&completed);
+        }
+    });
     let before = budget.consumed();
     let tracking = budget.charging_slice(budget.remaining());
     let (value, trace) = ctx.record_trace(|| run(&tracking));
@@ -325,8 +267,8 @@ pub(in crate::xt::carrier) fn solve(
         exhausted,
         trace: Arc::new(trace),
     };
-    landing.result = Some(entry.clone());
-    let mut store = shared.store.lock().unwrap_or_else(PoisonError::into_inner);
+    landing.share(entry.clone());
+    let mut store = lock(&shared.store);
     if !store.make_room(entry_bytes) {
         return Ok(value);
     }
@@ -360,25 +302,9 @@ fn replay(ctx: &DecodeContext<'_>, budget: &WorkBudget, entry: &Entry) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_test_support::model::unit_square_surface;
     use std::cell::Cell;
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    fn surface() -> NurbsSurface {
-        NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                None,
-            ),
-            false,
-        )
-        .unwrap()
-    }
 
     #[test]
     fn full_generation_releases_cold_surfaces_on_the_next_state() {
@@ -413,8 +339,13 @@ mod tests {
         };
         store.generation += 1;
         assert!(!store.make_room(MAX_SHARED_PROJECTION_BYTES));
-        assert!(store.surfaces[&key].running.contains_key(&query));
-        store.surfaces.get_mut(&key).unwrap().running.remove(&query);
+        assert!(!store.surfaces[&key].running.is_empty());
+        store
+            .surfaces
+            .get_mut(&key)
+            .unwrap()
+            .running
+            .release(&query);
         store.generation += 1;
         assert!(store.make_room(MAX_SHARED_PROJECTION_BYTES));
         assert!(store.surfaces.is_empty());
@@ -424,7 +355,7 @@ mod tests {
     fn completed_projections_share_work_across_sufficient_allowances() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let calls = Cell::new(0);
             shared.scope(|| {
                 for (point, limit) in [
@@ -456,7 +387,7 @@ mod tests {
     fn an_exhausted_search_only_replays_at_its_own_allowance() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             let calls = Cell::new(0);
             shared.scope(|| {
@@ -488,7 +419,7 @@ mod tests {
 
         crate::test_support::with_decode_context(|ctx| {
             let solves = ReplaySolves::default();
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             let budget = WorkBudget::new(100);
             let expected = solves
@@ -525,7 +456,7 @@ mod tests {
                 let start = &start;
                 scope.spawn(move || {
                     crate::test_support::with_decode_context(|ctx| {
-                        let surface = surface();
+                        let surface = unit_square_surface();
                         let budget = WorkBudget::new(100);
                         start.wait();
                         let value = shared
@@ -558,11 +489,11 @@ mod tests {
     fn sharing_keeps_real_projection_work_slice_results() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             for limit in [0, 1, 10, 100, 1_000, 10_000] {
                 let run = |budget: &WorkBudget| {
-                    super::super::super::nurbs_fit::fit_nurbs_surface_parameter(
+                    super::super::super::nurbs_fit::search_nurbs_surface_parameter(
                         ctx, &surface, point, None, 1.0e-10, budget,
                     )
                     .unwrap()
@@ -584,7 +515,7 @@ mod tests {
     fn sharing_an_exhausted_slice_preserves_its_parent_charge() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             let calls = Cell::new(0);
             for _ in 0..2 {
@@ -613,7 +544,7 @@ mod tests {
     fn an_exhausted_parent_is_not_charged_for_a_zero_work_result() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             for _ in 0..2 {
                 let parent = WorkBudget::new(0);
@@ -636,11 +567,11 @@ mod tests {
     fn sharing_preserves_real_projection_charges_to_parent_slices() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             for limit in [0, 1, 10, 100, 1_000, 10_000] {
                 let run = |budget: &WorkBudget| {
-                    super::super::super::nurbs_fit::fit_nurbs_surface_parameter(
+                    super::super::super::nurbs_fit::search_nurbs_surface_parameter(
                         ctx, &surface, point, None, 1.0e-10, budget,
                     )
                     .unwrap()
@@ -665,7 +596,7 @@ mod tests {
     #[test]
     fn sharing_reexecutes_when_the_decode_limit_changes() {
         let shared = Arc::new(Projections::default());
-        let surface = surface();
+        let surface = unit_square_surface();
         let point = Point3::new(0.2, 0.3, 0.0);
         crate::test_support::with_decode_context(|ctx| {
             let budget = WorkBudget::new(100);
@@ -677,7 +608,7 @@ mod tests {
             });
             assert!(result.unwrap().is_some());
         });
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
             |policy| {
                 policy.limits.max_recursion_depth = 0;
@@ -709,7 +640,7 @@ mod tests {
             std::thread::scope(|scope| {
                 let runner = scope.spawn(move || {
                     crate::test_support::with_decode_context(|ctx| {
-                        let surface = surface();
+                        let surface = unit_square_surface();
                         let parent = WorkBudget::new(100);
                         let slice = parent.charging_slice(4);
                         let result = shared_ref
@@ -719,19 +650,10 @@ mod tests {
                                     entered_ref.wait();
                                     let key = SurfaceKey::new(&surface).unwrap();
                                     loop {
-                                        let waiting = {
-                                            let store = shared_ref
-                                                .store
-                                                .lock()
-                                                .unwrap_or_else(PoisonError::into_inner);
-                                            store
-                                                .surfaces
-                                                .get(key.words())
-                                                .and_then(|s| s.running.values().next())
-                                                .is_some_and(|flight| {
-                                                    Arc::strong_count(flight) >= 3
-                                                })
-                                        };
+                                        let waiting = lock(&shared_ref.store)
+                                            .surfaces
+                                            .get(key.words())
+                                            .is_some_and(|s| s.running.has_waiter());
                                         if waiting {
                                             break;
                                         }
@@ -751,7 +673,7 @@ mod tests {
 
                 let waiter = scope.spawn(move || {
                     crate::test_support::with_decode_context(|ctx| {
-                        let surface = surface();
+                        let surface = unit_square_surface();
                         let parent = WorkBudget::new(100);
                         let slice = parent.charging_slice(waiter_limit);
                         entered_ref.wait();

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::parameter_scope::parse_parameter_scope_with_type_guid;
 use super::super::path_feature::exact_path_feature_construction;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
@@ -9,13 +8,12 @@ use crate::records::feature::path_features::{
 };
 use crate::records::identity::Located;
 use crate::records::parameters::DesignParameterOwner;
-use crate::records::references::DesignClassTag;
-use crate::test_support::{indexed_header, lp_utf16};
+use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
-const REVOLVE_TYPE_GUID: &str = "E3849A15-2FC6-42A0-AF3A-2F1D7273B406";
 const SCOPE: u32 = 70;
+const PROFILE_GROUP: u32 = 81;
 const AXIS_GROUP: u32 = 83;
 const FIRST_TARGET: u32 = 85;
 const SECOND_TARGET: u32 = 87;
@@ -74,6 +72,7 @@ struct Fixture {
     swapped_targets: bool,
     extra_padding: usize,
     extra_references: bool,
+    result_nodes: u32,
 }
 
 impl Fixture {
@@ -96,6 +95,7 @@ impl Fixture {
             swapped_targets: false,
             extra_padding: 0,
             extra_references: false,
+            result_nodes: 0,
         }
     }
 
@@ -129,7 +129,7 @@ impl Fixture {
         if self.form.boolean() {
             table.extend([79, 80]);
         }
-        table.extend([81, 82, AXIS_GROUP, 84, FIRST_TARGET, 86]);
+        table.extend([PROFILE_GROUP, 82, AXIS_GROUP, 84, FIRST_TARGET, 86]);
         if self.form.two_sided() {
             table.extend([SECOND_TARGET, 88]);
         }
@@ -152,11 +152,6 @@ impl Fixture {
     /// The scope frame. The kind is the localized `Révolution`, and zero
     /// padding brings the token-independent frame to its admitted length.
     fn bytes(&self) -> Vec<u8> {
-        fn marked(bytes: &mut Vec<u8>, record: u32) {
-            bytes.push(1);
-            bytes.extend_from_slice(&record.to_le_bytes());
-            bytes.extend_from_slice(&[0; 6]);
-        }
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"331", SCOPE);
         bytes.push(self.zero_run);
@@ -173,22 +168,34 @@ impl Fixture {
         bytes.push(self.project_axis);
         bytes.push(self.solid);
         bytes.extend_from_slice(&self.zero_flags);
-        marked(&mut bytes, OWNER);
-        marked(&mut bytes, self.axis_reference);
+        push_marked_reference(&mut bytes, OWNER);
+        push_marked_reference(&mut bytes, self.axis_reference);
         let (side_one, side_two) = self.targets();
         match side_two {
-            Some(record) => marked(&mut bytes, record),
+            Some(record) => push_marked_reference(&mut bytes, record),
             None => bytes.push(self.side_two_slot),
         }
-        marked(&mut bytes, self.final_reference);
-        marked(&mut bytes, side_one);
+        push_marked_reference(&mut bytes, self.final_reference);
+        push_marked_reference(&mut bytes, side_one);
+        if self.result_nodes > 0 {
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            push_marked_reference(&mut bytes, PROFILE_GROUP);
+            bytes.extend_from_slice(&[0; 4]);
+            bytes.extend_from_slice(&self.result_nodes.to_le_bytes());
+            for node in 0..self.result_nodes {
+                push_marked_reference(&mut bytes, 200 + node);
+            }
+            bytes.extend_from_slice(&[0; 8]);
+            lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+            bytes.extend_from_slice(&[0; 3]);
+        }
         let table = self.table();
         let padding =
             self.form.payload() + self.extra_padding - bytes.len() - 90 - 11 * table.len();
         bytes.extend(std::iter::repeat_n(0, padding));
         bytes.extend_from_slice(&u32::try_from(table.len()).unwrap().to_le_bytes());
         for &record in &table {
-            marked(&mut bytes, record);
+            push_marked_reference(&mut bytes, record);
         }
         bytes.extend_from_slice(&17_u32.to_le_bytes());
         lp_utf16(&mut bytes, "Révolution");
@@ -203,18 +210,7 @@ impl Fixture {
     fn decode(&self) -> Option<DesignRevolveConstruction> {
         let bytes = self.bytes();
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        let class_tag = DesignClassTag::try_from("331".to_owned()).unwrap();
-        let mut scope = parse_parameter_scope_with_type_guid(
-            &bytes,
-            &records,
-            SCOPE,
-            &class_tag,
-            0,
-            Some(REVOLVE_TYPE_GUID),
-        )
-        .unwrap()
-        .expect("Revolve scope");
-        scope.id = format!("{STREAM}:design-parameter-scope#0");
+        let scope = super::parse_revolve_scope(&bytes, &records, SCOPE, STREAM);
         let owner: DesignParameterOwner = json::from_value(cadmpeg_core::json!({
             "id": format!("{STREAM}:design-parameter-owner#{OWNER}"),
             "byte_offset": 2000,
@@ -305,6 +301,18 @@ fn a_two_sided_scope_reads_its_side_two_target_before_its_side_one_target() {
             side_two: Some(located(FIRST_TARGET, 58)),
         }
     );
+}
+
+#[test]
+fn a_new_body_scope_can_name_several_result_bodies() {
+    for base in [Fixture::one_sided(), Fixture::two_sided()] {
+        let expected = base.decode().expect("one result body");
+        let mut two = base.clone();
+        two.extra_padding = 11;
+        assert_eq!(two.decode(), None);
+        two.result_nodes = 2;
+        assert_eq!(two.decode(), Some(expected));
+    }
 }
 
 #[test]

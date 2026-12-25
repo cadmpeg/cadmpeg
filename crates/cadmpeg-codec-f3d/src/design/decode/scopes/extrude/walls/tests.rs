@@ -3,7 +3,10 @@ use crate::layout::current_extrude_face_target_payload as payload;
 use crate::layout::current_extrude_non_target_extent_pair as pair;
 use crate::layout::current_extrude_wall_block as block;
 use crate::records::feature::extrude::{
-    DesignExtrudeWall, DesignExtrudeWallLocation, DesignExtrudeWalls,
+    DesignExtrudePrologue, DesignExtrudeWall, DesignExtrudeWallLocation, DesignExtrudeWalls,
+};
+use crate::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
 
 const FIRST: usize = 77;
@@ -137,6 +140,79 @@ fn a_solid_extrude_keeps_its_wall_locations_and_names_no_owner() {
             wall(DesignExtrudeWallLocation::Side2, first + 5, None),
         ]
     );
+}
+
+/// Reads the prologue and the walls of a solid one-sided distance that stores
+/// `word` in its target option.
+fn parse_behind_word(
+    mut bytes: Vec<u8>,
+    word: u32,
+    members: &[u32],
+) -> (DesignExtrudePrologue, Option<DesignExtrudeWalls>) {
+    bytes[36..40].copy_from_slice(&2u32.to_le_bytes());
+    bytes[41] = 1;
+    let option = FIRST + pair::TARGET_OPTION;
+    bytes[option..option + 4].copy_from_slice(&word.to_le_bytes());
+    let prologue = super::super::exact_extrude_prologue(
+        &bytes,
+        0,
+        bytes.len(),
+        "300",
+        "260",
+        REFERENCE_COUNT,
+        members,
+    )
+    .unwrap();
+    let walls = super::exact_extrude_walls(&bytes, &prologue, REFERENCE_COUNT, members);
+    (prologue, walls)
+}
+
+#[test]
+fn the_wall_block_is_read_behind_an_opaque_target_option() {
+    let members = [FIRST_WALL];
+    for (thin, owner) in [(1, Some(FIRST_WALL)), (0, None)] {
+        let (bytes, _) = frame(1, thin, [(2, owner), (0, None)]);
+        let (plain, expected) = parse_behind_word(bytes.clone(), 0, &members);
+        assert_eq!(plain.opaque_distance_word(), None);
+        assert_eq!(expected.unwrap().thin, thin == 1);
+        for word in [1, 0x1234_abcd] {
+            let (prologue, walls) = parse_behind_word(bytes.clone(), word, &members);
+            assert_eq!(prologue.opaque_distance_word().unwrap().value.get(), word);
+            assert_eq!(walls, expected);
+            assert!(super::stores_wall_block(&prologue, false, None));
+            assert!(!super::stores_wall_block(&prologue, true, None));
+        }
+    }
+    let (unknown, _) = frame(1, 2, [(0, None), (0, None)]);
+    assert_eq!(parse_behind_word(unknown, 5, &members).1, None);
+}
+
+/// The profile-group count takes the place of the block in type versions 5
+/// and 6.
+#[test]
+fn an_early_type_version_stores_no_wall_block() {
+    let (bytes, _) = frame(1, 0, [(0, None), (0, None)]);
+    let (prologue, walls) = parse_behind_word(bytes, 0, &[]);
+    assert!(walls.is_some());
+    for (version, stored) in [
+        (Some(5), false),
+        (Some(6), false),
+        (Some(8), true),
+        (None, true),
+    ] {
+        let mut scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+            DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+                extrude_prologue: Some(prologue),
+                extrude_walls: walls,
+                ..DesignExtrudeScope::default()
+            })),
+            10,
+        );
+        super::withhold_absent_walls(&mut scope, version);
+        let read = scope.extrude_mut().unwrap().extrude_walls;
+        assert_eq!(read, walls.filter(|_| stored));
+    }
 }
 
 #[test]

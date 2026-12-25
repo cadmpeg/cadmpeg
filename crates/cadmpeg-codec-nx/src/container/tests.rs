@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::default_trait_access)]
 
+use crate::test_support::decode_prt;
 use crate::test_support::test_cfb::legacy_cfb_with_two_streams;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_index_values;
 use crate::test_support::test_om::segment_index_payload;
@@ -11,6 +12,7 @@ use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::rmfastload_prt;
 use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_prt::without_footer;
+use cadmpeg_core::bytes::rfind;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -23,8 +25,7 @@ use crate::NxCodec;
 
 #[test]
 fn ug_part_segment_index_uses_row_one_self_boundary() {
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_index_payload())]);
-    let container = container::scan_bytes(file).unwrap();
+    let container = crate::test_support::test_prt::ug_part_container(segment_index_payload());
     let (_, index) = container.segment_index().expect("segment index");
     assert_eq!(index.rows().count() * 12 + index.padding.len(), 28);
     assert_eq!(index.rows().count(), 2);
@@ -62,7 +63,7 @@ fn container_parses_header_and_directory() {
 #[test]
 fn legacy_scan_admits_two_stream_directory() {
     let file = legacy_cfb_with_two_streams();
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &file,
         |_| {},
         |ctx| {
@@ -79,7 +80,10 @@ fn container_bounded_entry_tail_stops_at_the_next_stream() {
     let payload = [1, 2, 3, 4, 5, 6];
     let container = Container {
         data: payload.as_slice().into(),
-        layout: ContainerLayout::LegacyCfb { version: 0 },
+        layout: ContainerLayout::LegacyCfb {
+            version: 0,
+            deviations: Vec::new(),
+        },
         entries: vec![
             DirEntry {
                 name: "/Root/first".into(),
@@ -218,8 +222,8 @@ fn container_reuses_materialized_indexed_sections_for_borrowed_input() {
 #[test]
 fn container_reuses_borrowed_offset_store_block_index() {
     let section = offset_only_indexed_om_section_with_index_values();
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", section)]);
-    let container = container::scan_bytes(file.as_slice()).unwrap();
+    let file = crate::test_support::test_prt::ug_part_prt(section);
+    let container = crate::container::scan_bytes(file.as_slice()).unwrap();
     let _ = container.indexed_om_sections();
     let first = container
         .cached_offset_data_block_bytes()
@@ -506,10 +510,7 @@ fn external_reference_record_parser_accepts_sorted_repeated_handles() {
     assert!(records[0].handles.closing_duplicate());
     assert_eq!(records[0].tail_byte_len, 0);
 
-    let duplicate = payload
-        .windows(5)
-        .rposition(|window| window == [0xe0, 0x20, 0x30, 0x40, 0x50])
-        .expect("closing duplicate");
+    let duplicate = rfind(&payload, &[0xe0, 0x20, 0x30, 0x40, 0x50]).expect("closing duplicate");
     payload[duplicate + 1] = 0x10;
     assert!(crate::container::parse_extref_records(&payload).is_empty());
     assert_eq!(
@@ -555,9 +556,7 @@ fn overlapping_extref_candidates_resolve_in_one_pass() {
     assert_eq!(super::locate_extref_string_table(&bytes), None);
 
     let file = prt_with_named_payloads(&[("/Root/ExternalReferences", bytes)]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
     assert!(!result
         .report()
         .losses

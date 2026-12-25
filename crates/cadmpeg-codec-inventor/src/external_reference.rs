@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `UFRxDoc` document and external-reference inventory.
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundSnapshot, CompoundStreamId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+use crate::container::streams::stream_part;
+use crate::reader::Cursor;
 use crate::rse::DocumentKind;
 
 #[derive(Debug)]
@@ -224,21 +227,27 @@ pub(crate) struct InventorEmbeddedReference<'a> {
 pub(crate) fn parse<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
-    streams: &mut crate::container::streams::Streams<'a>,
+    streams: &mut StreamLedger<'a>,
     document_kind: &DocumentKind,
 ) -> Result<UfrxState<'a>, CodecError> {
     let Some(stream) = snapshot.stream("UFRxDoc") else {
         return Ok(UfrxState::Absent);
     };
     let mut unsupported = None;
-    let read = streams.read(ctx, snapshot, stream, "ufrx-stream", |source| {
-        let document = parse_stream(ctx, source, stream.id(), document_kind);
-        if matches!(&document, Err(CodecError::NotImplemented(_))) {
-            let (schema, section_versions) = parse_schema_table(source)?;
-            unsupported = Some((source, schema, section_versions));
-        }
-        document
-    });
+    let read = streams.read(
+        ctx,
+        snapshot,
+        stream,
+        stream_part(stream, "ufrx-stream"),
+        |source| {
+            let document = parse_stream(ctx, source, stream.id(), document_kind);
+            if matches!(&document, Err(CodecError::NotImplemented(_))) {
+                let (schema, section_versions) = parse_schema_table(source)?;
+                unsupported = Some((source, schema, section_versions));
+            }
+            document
+        },
+    )?;
     Ok(match (read, unsupported) {
         (Ok(document), _) => UfrxState::Parsed(Box::new(document)),
         (Err(CodecError::NotImplemented(detail)), Some((source, schema, section_versions))) => {
@@ -263,7 +272,7 @@ fn parse_stream<'a>(
     stream: CompoundStreamId,
     document_kind: &DocumentKind,
 ) -> Result<UfrxDocument<'a>, CodecError> {
-    let mut declaration = Cursor::new(source);
+    let mut declaration = Cursor::scoped("UFRxDoc", source);
     let schema = declaration.u16("schema")?;
     match parse_stream_grammar(ctx, source, stream, document_kind) {
         Ok(document) => Ok(document),
@@ -283,7 +292,7 @@ fn parse_stream_grammar<'a>(
     stream: CompoundStreamId,
     document_kind: &DocumentKind,
 ) -> Result<UfrxDocument<'a>, CodecError> {
-    let mut cursor = Cursor::new(source);
+    let mut cursor = Cursor::scoped("UFRxDoc", source);
     let schema = cursor.u16("schema")?;
     let section_count = cursor.count16("section-version count", 256)?;
     if section_count < 5 {
@@ -299,7 +308,7 @@ fn parse_stream_grammar<'a>(
     cursor.take(8, "save FILETIME")?;
     cursor.take(8, "secondary version")?;
     cursor.take(8, "secondary FILETIME")?;
-    cursor.utf16(ctx, "comment", 65_536)?;
+    cursor.utf16_max(ctx, "comment", 65_536)?;
     cursor.take(8, "creation version")?;
     cursor.take(8, "creation FILETIME")?;
     cursor.take(8, "origin version")?;
@@ -307,7 +316,7 @@ fn parse_stream_grammar<'a>(
     cursor.take(16, "database revision id")?;
     cursor.u32("database revision state")?;
     cursor.take(16, "internal document id")?;
-    let original_file_name = cursor.utf16(ctx, "original file name", 65_536)?;
+    let original_file_name = cursor.utf16_max(ctx, "original file name", 65_536)?;
     let file_name_state = cursor.u16("original file-name state")?;
 
     let extended_lod_table = schema == 15
@@ -315,23 +324,23 @@ fn parse_stream_grammar<'a>(
         && section_versions[2] == 16
         && file_name_state == 0x0100;
     let model_state_toc = section_versions[2] == 17 || extended_lod_table;
-    let lod_toc_count = cursor.count32("LOD table count", 65_536)?;
+    let lod_toc_count = cursor.count("LOD table count", 65_536)?;
     for _ in 0..lod_toc_count {
         cursor.u16("LOD entry kind")?;
         cursor.u16("LOD entry state")?;
-        cursor.utf16(ctx, "LOD name", 65_536)?;
+        cursor.utf16_max(ctx, "LOD name", 65_536)?;
         cursor.take(2, "LOD state")?;
         if model_state_toc {
             cursor.u16("LOD entry extended state")?;
-            cursor.utf16(ctx, "LOD id", 65_536)?;
+            cursor.utf16_max(ctx, "LOD id", 65_536)?;
         }
     }
 
     if !model_state_toc {
-        let pair_count = cursor.count32("header pair count", 65_536)?;
+        let pair_count = cursor.count("header pair count", 65_536)?;
         for _ in 0..pair_count {
-            cursor.utf16(ctx, "header pair key", 65_536)?;
-            cursor.utf16(ctx, "header pair value", 65_536)?;
+            cursor.utf16_max(ctx, "header pair key", 65_536)?;
+            cursor.utf16_max(ctx, "header pair value", 65_536)?;
         }
         cursor.u16("active LOD state")?;
     }
@@ -353,8 +362,8 @@ fn parse_stream_grammar<'a>(
         let mut design_views = Vec::new();
         for _ in 0..design_view_count {
             design_views.push((
-                cursor.utf16(ctx, "design view", 65_536)?,
-                cursor.utf16(ctx, "design view kind", 65_536)?,
+                cursor.utf16_max(ctx, "design view", 65_536)?,
+                cursor.utf16_max(ctx, "design view kind", 65_536)?,
             ));
         }
         Some(UfrxRepresentationState {
@@ -364,7 +373,7 @@ fn parse_stream_grammar<'a>(
                 cursor.u16("secondary active LOD state")?,
                 cursor.u16("secondary active LOD state")?,
             ],
-            active_design_view: cursor.utf16(ctx, "active design view", 65_536)?,
+            active_design_view: cursor.utf16_max(ctx, "active design view", 65_536)?,
             active_design_view_state: [
                 cursor.u16("active design-view state")?,
                 cursor.u16("active design-view state")?,
@@ -372,7 +381,8 @@ fn parse_stream_grammar<'a>(
         })
     } else {
         if section_versions[2] >= 12 {
-            legacy_active_design_view = Some(cursor.utf16(ctx, "active design view", 65_536)?);
+            legacy_active_design_view =
+                Some(cursor.utf16_max(ctx, "active design view", 65_536)?);
         }
         if section_versions[2] >= 7 {
             cursor.take(4, "secondary active LOD state")?;
@@ -399,7 +409,7 @@ fn parse_stream_grammar<'a>(
         cursor.take(32, "document subtype ids")?;
     }
 
-    let lod_count = cursor.count32("LOD count", 65_536)?;
+    let lod_count = cursor.count("LOD count", 65_536)?;
     let (model_states, levels_of_detail) = if schema == 15 {
         (
             parse_model_states(
@@ -423,14 +433,14 @@ fn parse_stream_grammar<'a>(
         )
     };
 
-    let reference_count = cursor.count32("external-reference count", 1_000_000)?;
-    let caption = cursor.utf16(ctx, "external-reference caption", 65_536)?;
+    let reference_count = cursor.count("external-reference count", 1_000_000)?;
+    let caption = cursor.utf16_max(ctx, "external-reference caption", 65_536)?;
     cursor.u32("external-reference table state")?;
     let mut references = Vec::new();
     for _ in 0..reference_count {
-        let path = cursor.utf16(ctx, "external path", 65_536)?;
+        let path = cursor.utf16_max(ctx, "external path", 65_536)?;
         let library_id = cursor.i32("reference library id")?;
-        let library_name = cursor.utf16(ctx, "library name", 65_536)?;
+        let library_name = cursor.utf16_max(ctx, "library name", 65_536)?;
         cursor.u16("reference library state")?;
         let display_prefix = cursor.peek_u32("reference display-name prefix")?;
         if display_prefix & 0xffff_0000 != 0 && cursor.u16("reference display-name padding")? != 0 {
@@ -438,8 +448,8 @@ fn parse_stream_grammar<'a>(
                 "UFRxDoc reference display-name padding is nonzero".into(),
             ));
         }
-        let display_name = cursor.utf16(ctx, "reference display name", 65_536)?;
-        let state_count = cursor.count32("reference state-group count", 65_536)?;
+        let display_name = cursor.utf16_max(ctx, "reference display name", 65_536)?;
+        let state_count = cursor.count("reference state-group count", 65_536)?;
         let mut state_groups = Vec::new();
         for _ in 0..state_count {
             state_groups.push([
@@ -460,7 +470,7 @@ fn parse_stream_grammar<'a>(
         let flags = cursor.u32("reference flags")?;
         let member = if flags & FAMILY_MEMBER_FLAG != 0 {
             Some(InventorFamilyMember {
-                row: cursor.utf16(ctx, "family member row", 65_536)?,
+                row: cursor.utf16_max(ctx, "family member row", 65_536)?,
                 value: cursor.u32("family member value")?,
             })
         } else {
@@ -540,7 +550,7 @@ fn parse_embedded_references<'a>(
     cursor: &mut Cursor<'_>,
     section_version: u16,
 ) -> Result<Vec<InventorEmbeddedReference<'a>>, CodecError> {
-    let count = cursor.count32("embedded-reference count", 1_000_000)?;
+    let count = cursor.count("embedded-reference count", 1_000_000)?;
     let mut references = Vec::new();
     for _ in 0..count {
         let start = cursor.position();
@@ -553,11 +563,11 @@ fn parse_embedded_references<'a>(
             None
         };
         let value_2 = cursor.u32("embedded-reference value 2")?;
-        let path = cursor.utf16(ctx, "embedded-reference path", 65_536)?;
+        let path = cursor.utf16_max(ctx, "embedded-reference path", 65_536)?;
         let library_id = cursor.i32("embedded-reference library id")?;
-        let library_name = cursor.utf16(ctx, "embedded-reference library name", 65_536)?;
+        let library_name = cursor.utf16_max(ctx, "embedded-reference library name", 65_536)?;
         let state = cursor.u16("embedded-reference state")?;
-        let display_name = cursor.utf16(ctx, "embedded-reference display name", 65_536)?;
+        let display_name = cursor.utf16_max(ctx, "embedded-reference display name", 65_536)?;
         let state_values = cursor.array("embedded-reference state values")?;
         let record = source
             .child(source.start() + start, source.start() + cursor.position())
@@ -595,7 +605,7 @@ fn parse_occurrences<'a>(
     save_year: u16,
     schema: u16,
 ) -> Result<OccurrenceTable<'a>, CodecError> {
-    let count = cursor.count32("occurrence count", 1_000_000)?;
+    let count = cursor.count("occurrence count", 1_000_000)?;
     let mut occurrences = Vec::new();
     // Before section version 28 the word after the count is the first block's
     // kind, and each later block repeats it. The reserved word exists only
@@ -812,7 +822,7 @@ fn parse_occurrence_record<'a>(
     let header_id = cursor.u32("occurrence id")?;
     let occurrence_key = cursor.u32("occurrence key")?;
     let header_value = cursor.u32("occurrence header value")?;
-    let title_count = cursor.count32("occurrence title", 65_536)?;
+    let title_count = cursor.count("occurrence title", 65_536)?;
     let title = if title_count == 0 {
         None
     } else {
@@ -952,7 +962,7 @@ fn parse_name_block(
             "occurrence name block state",
         )?;
     }
-    let units = cursor.count32("occurrence name block length", 65_536)?;
+    let units = cursor.count("occurrence name block length", 65_536)?;
     cursor.utf16_counted(ctx, "occurrence name block", units)
 }
 
@@ -974,7 +984,7 @@ fn parse_no_section_trailer(
         "occurrence trailer marker",
     )?;
     // The text has no settled role. Reading it fixes the record boundary.
-    let _text = cursor.utf16(ctx, "occurrence trailer text", 65_536)?;
+    let _text = cursor.utf16_max(ctx, "occurrence trailer text", 65_536)?;
     require_u32(
         u32::from(cursor.u8("occurrence trailer end")?),
         0,
@@ -989,7 +999,7 @@ fn parse_occurrence_section(
     mut join: Option<&mut OccurrenceJoinProperties>,
 ) -> Result<(), CodecError> {
     cursor.u32("occurrence section state")?;
-    let count = cursor.count32("occurrence section property count", 65_536)?;
+    let count = cursor.count("occurrence section property count", 65_536)?;
     for _ in 0..count {
         cursor.boolean("occurrence property presence")?;
         let tag = cursor.u8("occurrence property tag")?;
@@ -1012,9 +1022,9 @@ fn parse_occurrence_settings(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
 ) -> Result<(), CodecError> {
-    let count = cursor.count32("occurrence setting count", 65_536)?;
+    let count = cursor.count("occurrence setting count", 65_536)?;
     for _ in 0..count {
-        cursor.utf16(ctx, "occurrence setting name", 65_536)?;
+        cursor.utf16_max(ctx, "occurrence setting name", 65_536)?;
         cursor.take(16, "occurrence setting id")?;
         cursor.utf8("occurrence setting value", 65_536)?;
     }
@@ -1043,21 +1053,21 @@ fn parse_occurrence_export(
         }
     } else if count > 1 || (count == 1 && next > 1) {
         if next > 0xffff {
-            cursor.utf16(ctx, "occurrence export name", 65_536)?;
+            cursor.utf16_max(ctx, "occurrence export name", 65_536)?;
             cursor.take(16, "occurrence export id")?;
             cursor.utf8("occurrence export value", 65_536)?;
         } else {
-            let count = cursor.count32("occurrence export count", 65_536)?;
+            let count = cursor.count("occurrence export count", 65_536)?;
             for _ in 0..count {
-                cursor.utf16(ctx, "occurrence export name", 65_536)?;
+                cursor.utf16_max(ctx, "occurrence export name", 65_536)?;
                 parse_occurrence_items(cursor)?;
                 cursor.take(8, "occurrence export trailer")?;
                 // Schema 9 ends an export entry after its eight state bytes;
                 // the linked-name list is absent.
                 if schema != 9 {
-                    let linked = cursor.count32("occurrence export linked-name count", 65_536)?;
+                    let linked = cursor.count("occurrence export linked-name count", 65_536)?;
                     for _ in 0..linked {
-                        cursor.utf16(ctx, "occurrence export linked name", 65_536)?;
+                        cursor.utf16_max(ctx, "occurrence export linked name", 65_536)?;
                     }
                 }
                 if save_year >= 2015 {
@@ -1080,8 +1090,8 @@ fn parse_occurrence_export(
 }
 
 fn parse_occurrence_items(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
-    let count = cursor.count32("occurrence export item count", 65_536)?;
-    let repeated = cursor.count32("occurrence export repeated item count", 65_536)?;
+    let count = cursor.count("occurrence export item count", 65_536)?;
+    let repeated = cursor.count("occurrence export repeated item count", 65_536)?;
     if repeated != count {
         return Err(CodecError::malformed(format_args!(
             "UFRxDoc occurrence export item counts differ: {count} and {repeated}"
@@ -1090,7 +1100,7 @@ fn parse_occurrence_items(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
     for _ in 0..count {
         cursor.boolean("occurrence export item presence")?;
         let tag = cursor.u8("occurrence export item tag")?;
-        let value_count = cursor.count32("occurrence export item value count", 65_536)?;
+        let value_count = cursor.count("occurrence export item value count", 65_536)?;
         for _ in 0..value_count {
             require_tag(cursor.u8("occurrence export repeated tag")?, tag)?;
             parse_occurrence_item_value(cursor, tag)?;
@@ -1115,14 +1125,14 @@ fn parse_occurrence_value(
 ) -> Result<OccurrenceValue, CodecError> {
     match tag {
         0x05 => {
-            return Ok(OccurrenceValue::Text(cursor.utf16(
+            return Ok(OccurrenceValue::Text(cursor.utf16_max(
                 ctx,
                 "occurrence property string",
                 65_536,
             )?));
         }
         0x1e => {
-            cursor.utf16(ctx, "occurrence property string", 65_536)?;
+            cursor.utf16_max(ctx, "occurrence property string", 65_536)?;
         }
         0x07 | 0x0d | 0x0f | 0x10 | 0x1d => {
             cursor.u8("occurrence property byte")?;
@@ -1151,7 +1161,7 @@ fn parse_occurrence_value(
 fn parse_occurrence_item_value(cursor: &mut Cursor<'_>, tag: u8) -> Result<(), CodecError> {
     match tag {
         0x05 | 0x1e => {
-            let units = cursor.count32("occurrence export item string", 65_536)?;
+            let units = cursor.count("occurrence export item string", 65_536)?;
             cursor.take(units * 2, "occurrence export item string")?;
         }
         0x07 => {
@@ -1211,16 +1221,16 @@ fn parse_model_states<'a>(
     let mut states = Vec::new();
     for _ in 0..record_count {
         let prefix = cursor.u8("model-state prefix")?;
-        let name = cursor.utf16(ctx, "model-state name", 65_536)?;
+        let name = cursor.utf16_max(ctx, "model-state name", 65_536)?;
         let state = [
             cursor.u16("model-state state")?,
             cursor.u16("model-state state")?,
         ];
         let prefix_count = cursor.u32("model-state prefix count")?;
-        let parameter_count = cursor.count32("model-state parameter count", 1_000_000)?;
+        let parameter_count = cursor.count("model-state parameter count", 1_000_000)?;
         let mut parameters = Vec::new();
         for _ in 0..parameter_count {
-            let name = cursor.utf16(ctx, "model-state parameter name", 65_536)?;
+            let name = cursor.utf16_max(ctx, "model-state parameter name", 65_536)?;
             let tag = cursor.u8("model-state parameter tag")?;
             let kind = cursor.u16("model-state parameter kind")?;
             let state = cursor.u16("model-state parameter state")?;
@@ -1231,7 +1241,7 @@ fn parse_model_states<'a>(
                         "UFRxDoc version 17 model-state parameter tag {tag} is not implemented"
                     )));
                 }
-                _ => cursor.utf16(ctx, "model-state parameter value", 65_536)?,
+                _ => cursor.utf16_max(ctx, "model-state parameter value", 65_536)?,
             };
             parameters.push(UfrxModelStateParameter {
                 name,
@@ -1275,15 +1285,15 @@ fn parse_levels_of_detail(
     let mut levels = Vec::new();
     for _ in 0..count {
         let prefix = cursor.u8("level-of-detail prefix")?;
-        let name = cursor.utf16(ctx, "level-of-detail name", 65_536)?;
+        let name = cursor.utf16_max(ctx, "level-of-detail name", 65_536)?;
         let state = [
             cursor.u16("level-of-detail state")?,
             cursor.u16("level-of-detail state")?,
         ];
-        let member_count = cursor.count32("level-of-detail member count", 1_000_000)?;
+        let member_count = cursor.count("level-of-detail member count", 1_000_000)?;
         let mut members = Vec::new();
         for _ in 0..member_count {
-            let occurrence = cursor.utf16(ctx, "level-of-detail occurrence", 65_536)?;
+            let occurrence = cursor.utf16_max(ctx, "level-of-detail occurrence", 65_536)?;
             let kind_byte = cursor.u8("level-of-detail member kind")?;
             let kind = match kind_byte {
                 1 => UfrxLevelOfDetailMemberKind::Listed,
@@ -1292,7 +1302,11 @@ fn parse_levels_of_detail(
                         cursor.u16("nested level-of-detail state")?,
                         cursor.u16("nested level-of-detail state")?,
                     ],
-                    level_of_detail: cursor.utf16(ctx, "nested level-of-detail name", 65_536)?,
+                    level_of_detail: cursor.utf16_max(
+                        ctx,
+                        "nested level-of-detail name",
+                        65_536,
+                    )?,
                 },
                 kind => {
                     return Err(CodecError::NotImplemented(format!(
@@ -1325,7 +1339,7 @@ fn parse_levels_of_detail(
 /// The schema and section-version table of a stream that the decoder does
 /// not read. The u16 count bounds the table, so it takes no decoder cap.
 fn parse_schema_table(source: View<'_>) -> Result<(u16, Vec<u16>), CodecError> {
-    let mut cursor = Cursor::new(source);
+    let mut cursor = Cursor::scoped("UFRxDoc", source);
     let schema = cursor.u16("schema")?;
     let section_count = usize::from(cursor.u16("section-version count")?);
     let mut section_versions = Vec::new();
@@ -1335,64 +1349,7 @@ fn parse_schema_table(source: View<'_>) -> Result<(u16, Vec<u16>), CodecError> {
     Ok((schema, section_versions))
 }
 
-/// A count above the decoder's cap. The format states no maximum for it, so
-/// the stream holds a form that the decoder does not read.
-fn bound(
-    field: &'static str,
-    value: impl std::fmt::Display,
-    offset: usize,
-    maximum: usize,
-) -> CodecError {
-    CodecError::NotImplemented(format!(
-        "UFRxDoc {field} value {value} at offset {offset} is above the decoder's bound {maximum}"
-    ))
-}
-
-struct Cursor<'a> {
-    view: View<'a>,
-}
-
-impl<'a> Cursor<'a> {
-    const fn new(view: View<'a>) -> Self {
-        Self { view }
-    }
-
-    fn position(&self) -> usize {
-        self.view.read_len()
-    }
-
-    fn take(&mut self, len: usize, field: &'static str) -> Result<&'a [u8], CodecError> {
-        crate::reader::take(&mut self.view, len, field)
-    }
-
-    fn u8(&mut self, field: &'static str) -> Result<u8, CodecError> {
-        crate::reader::u8(&mut self.view, field)
-    }
-
-    fn u16(&mut self, field: &'static str) -> Result<u16, CodecError> {
-        crate::reader::u16(&mut self.view, field)
-    }
-
-    fn u32(&mut self, field: &'static str) -> Result<u32, CodecError> {
-        crate::reader::u32(&mut self.view, field)
-    }
-
-    fn i32(&mut self, field: &'static str) -> Result<i32, CodecError> {
-        crate::reader::i32(&mut self.view, field)
-    }
-
-    fn u64(&mut self, field: &'static str) -> Result<u64, CodecError> {
-        crate::reader::u64(&mut self.view, field)
-    }
-
-    fn array<const N: usize>(&mut self, field: &'static str) -> Result<[u8; N], CodecError> {
-        crate::reader::array(&mut self.view, field)
-    }
-
-    fn peek_u32(&self, field: &'static str) -> Result<u32, CodecError> {
-        self.peek_u32_at(0, field)
-    }
-
+impl Cursor<'_> {
     fn peek_u16(&self, field: &'static str) -> Result<u16, CodecError> {
         let mut view = self.view;
         crate::reader::u16(&mut view, field)
@@ -1402,61 +1359,6 @@ impl<'a> Cursor<'a> {
         let mut view = self.view;
         crate::reader::take(&mut view, relative, field)?;
         crate::reader::u32(&mut view, field)
-    }
-
-    fn count16(&mut self, field: &'static str, maximum: usize) -> Result<usize, CodecError> {
-        let offset = self.position();
-        let value = usize::from(self.u16(field)?);
-        if value > maximum {
-            return Err(bound(field, value, offset, maximum));
-        }
-        Ok(value)
-    }
-
-    fn count32(&mut self, field: &'static str, maximum: usize) -> Result<usize, CodecError> {
-        let offset = self.position();
-        let value = self.u32(field)?;
-        match usize::try_from(value) {
-            Ok(value) if value <= maximum => Ok(value),
-            _ => Err(bound(field, value, offset, maximum)),
-        }
-    }
-
-    fn utf16(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        field: &'static str,
-        maximum: usize,
-    ) -> Result<String, CodecError> {
-        let count = self.count32(field, maximum)?;
-        self.utf16_counted(ctx, field, count)
-    }
-
-    fn utf16_counted(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        field: &'static str,
-        count: usize,
-    ) -> Result<String, CodecError> {
-        crate::reader::utf16_text(ctx, &mut self.view, count, field, "retain UFRxDoc string")
-    }
-
-    fn utf8(&mut self, field: &'static str, maximum: usize) -> Result<String, CodecError> {
-        let count = self.count32(field, maximum)?;
-        let value = self.take(count, field)?;
-        std::str::from_utf8(value)
-            .map(str::to_owned)
-            .map_err(|_| CodecError::malformed(format_args!("UFRxDoc {field} is not UTF-8")))
-    }
-
-    fn boolean(&mut self, field: &'static str) -> Result<bool, CodecError> {
-        match self.u8(field)? {
-            0 => Ok(false),
-            1 => Ok(true),
-            value => Err(CodecError::malformed(format_args!(
-                "UFRxDoc {field} is {value}, expected 0 or 1"
-            ))),
-        }
     }
 }
 
@@ -1475,9 +1377,10 @@ mod tests {
         UfrxOccurrenceStop, UfrxState,
     };
     use crate::rse::DocumentKind;
-    use crate::test_support::truncation::{displayed_truncation, located_truncation};
+    use crate::test_support::truncation::displayed_truncation;
+    use cadmpeg_container::compound::ledger::StreamLedger;
     use cadmpeg_container::compound::CompoundSnapshot;
-    use cadmpeg_core::decode::{DecodeContext, View};
+    use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::CodecError;
 
     #[test]
@@ -1485,9 +1388,10 @@ mod tests {
         let arena = DecodeArena::new();
         let (service, root) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("empty root fits service policy");
-        let property_error = parse_occurrence_value(&service, &mut Cursor::new(root), 0xff)
-            .expect_err("unknown property tag rejected");
-        let item_error = parse_occurrence_item_value(&mut Cursor::new(root), 0xff)
+        let property_error =
+            parse_occurrence_value(&service, &mut Cursor::scoped("UFRxDoc", root), 0xff)
+                .expect_err("unknown property tag rejected");
+        let item_error = parse_occurrence_item_value(&mut Cursor::scoped("UFRxDoc", root), 0xff)
             .expect_err("unknown export tag rejected");
         assert!(property_error.to_string().contains("tag 0xff"));
         assert!(item_error.to_string().contains("tag 0xff"));
@@ -1506,7 +1410,7 @@ mod tests {
             super::parse(
                 &setup,
                 &snapshot,
-                &mut crate::container::streams::Streams::default(),
+                &mut StreamLedger::default(),
                 &DocumentKind::Part
             )
             .expect("malformed UFRx remains an inventory state"),
@@ -1521,7 +1425,7 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
             .expect("build the decode context");
         assert_eq!(
-            Cursor::new(root)
+            Cursor::scoped("UFRxDoc", root)
                 .utf16_counted(&ctx, "value", 1)
                 .expect("one UTF-16 unit"),
             "A"
@@ -1630,7 +1534,7 @@ mod tests {
             let (ctx, root) =
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
                     .expect("synthetic UFRxDoc fits policy");
-            let mut cursor = Cursor::new(root);
+            let mut cursor = Cursor::scoped("UFRxDoc", root);
             let states = super::parse_model_states(&ctx, root, &mut cursor, 1, version, true)
                 .expect("member parameter frames");
             assert_eq!(states.len(), 1);
@@ -1991,7 +1895,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic occurrence fits policy");
-        let mut cursor = Cursor::new(root);
+        let mut cursor = Cursor::scoped("UFRxDoc", root);
 
         let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, 2020, 15)
             .expect("extended occurrence parses")
@@ -2021,7 +1925,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic occurrence fits policy");
-        let mut cursor = Cursor::new(root);
+        let mut cursor = Cursor::scoped("UFRxDoc", root);
 
         let table = parse_occurrences(&ctx, root, &mut cursor, 18, 2009, 11)
             .expect("a record that does not parse ends the table");
@@ -2117,7 +2021,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
             .expect("synthetic occurrence fits policy");
-        let mut cursor = Cursor::new(root);
+        let mut cursor = Cursor::scoped("UFRxDoc", root);
         let table = parse_occurrences(&ctx, root, &mut cursor, section_version, 2014, 11)
             .expect("short occurrence parses");
         assert_eq!(cursor.position(), bytes.len());
@@ -2172,7 +2076,7 @@ mod tests {
         let (ctx, root) =
             DecodeContext::from_root_bytes(&rejected, &arena, &DecodePolicy::default())
                 .expect("synthetic occurrence fits policy");
-        let mut cursor = Cursor::new(root);
+        let mut cursor = Cursor::scoped("UFRxDoc", root);
         let table = parse_occurrences(&ctx, root, &mut cursor, 18, 2014, 11)
             .expect("a bad kind ends the table");
         assert!(table.occurrences.is_empty());
@@ -2192,7 +2096,7 @@ mod tests {
             let (ctx, root) =
                 DecodeContext::from_root_bytes(&dirty, &arena, &DecodePolicy::default())
                     .expect("synthetic occurrence fits policy");
-            let mut cursor = Cursor::new(root);
+            let mut cursor = Cursor::scoped("UFRxDoc", root);
             let table = parse_occurrences(&ctx, root, &mut cursor, 18, 2014, 11)
                 .expect("a nonzero block end stops the table");
             assert!(table.occurrences.is_empty());
@@ -2260,7 +2164,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic occurrence fits policy");
-        let mut cursor = Cursor::new(root);
+        let mut cursor = Cursor::scoped("UFRxDoc", root);
         let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, 2009, 9)
             .expect("schema 9 occurrence parses")
             .occurrences;
@@ -2270,7 +2174,7 @@ mod tests {
         assert_eq!(cursor.position(), bytes.len());
 
         // Schema 11 reads the second entry's name as a linked-name count.
-        let mut cursor = Cursor::new(root);
+        let mut cursor = Cursor::scoped("UFRxDoc", root);
         let table = parse_occurrences(&ctx, root, &mut cursor, 28, 2009, 11)
             .expect("a record that does not parse ends the table");
         assert!(table.occurrences.is_empty());
@@ -2309,7 +2213,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic embedded reference fits policy");
-        let mut cursor = Cursor::new(root);
+        let mut cursor = Cursor::scoped("UFRxDoc", root);
 
         let references = parse_embedded_references(&ctx, root, &mut cursor, 7)
             .expect("extended embedded reference parses");
@@ -2682,7 +2586,7 @@ mod tests {
             let (ctx, root) =
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
                     .expect("synthetic occurrence fits policy");
-            let mut cursor = Cursor::new(root);
+            let mut cursor = Cursor::scoped("UFRxDoc", root);
             let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, save_year, 15)
                 .expect("2022+ occurrence parses")
                 .occurrences;
@@ -2690,7 +2594,7 @@ mod tests {
             assert_eq!(cursor.position(), bytes.len());
 
             // The 2021 layout reads the padding byte where the 2022+ sentinel starts.
-            let mut cursor = Cursor::new(root);
+            let mut cursor = Cursor::scoped("UFRxDoc", root);
             assert!(parse_occurrences(&ctx, root, &mut cursor, 28, 2021, 15)
                 .map_or(true, |_| cursor.position() != bytes.len()));
         }
@@ -2701,7 +2605,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
             .expect("synthetic occurrence fits policy");
-        let mut cursor = Cursor::new(root);
+        let mut cursor = Cursor::scoped("UFRxDoc", root);
         let table = parse_occurrences(&ctx, root, &mut cursor, 28, save_year, 15)?;
         Ok(OccurrenceTableShape {
             names: table
@@ -2781,7 +2685,7 @@ mod tests {
             let (ctx, root) =
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
                     .expect("synthetic occurrence fits policy");
-            let mut cursor = Cursor::new(root);
+            let mut cursor = Cursor::scoped("UFRxDoc", root);
             let table = parse_occurrences(&ctx, root, &mut cursor, 28, 2025, 15)
                 .expect("the preceding occurrences are kept");
             assert_eq!(table.occurrences.len(), records - 1);
@@ -2904,10 +2808,11 @@ mod tests {
         assert_eq!(table.end, 8);
     }
 
-    #[test]
-    fn an_empty_trailer_before_a_zero_reference_id_ends_the_record() {
+    /// A table of `count` records whose first record, of reference id 9, ends
+    /// with a no-section trailer that holds the `state` word and `text`.
+    fn trailer_record(count: u32, state: u32, text: &str) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 2);
+        push_u32(&mut bytes, count);
         push_u32(&mut bytes, 0);
         push_u32(&mut bytes, 4);
         push_u32(&mut bytes, 9);
@@ -2915,11 +2820,27 @@ mod tests {
         push_u32(&mut bytes, 1);
         push_u32(&mut bytes, 0);
         push_extended_header(&mut bytes, 3, [0, 0, 0]);
-        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, state);
         push_u16(&mut bytes, 0);
         push_u32(&mut bytes, u32::MAX);
-        push_utf16(&mut bytes, "");
+        push_utf16(&mut bytes, text);
         bytes.push(0);
+        bytes
+    }
+
+    /// Asserts that `table` holds one record without a name, ending at `end`.
+    #[track_caller]
+    fn assert_one_unnamed_record(table: &OccurrenceTableShape, end: usize) {
+        assert!(!table.stopped);
+        assert_eq!(table.end, end);
+        assert_eq!(table.ids, [9]);
+        assert_eq!(table.names, [None]);
+        assert_eq!(table.titles, [None]);
+    }
+
+    #[test]
+    fn an_empty_trailer_before_a_zero_reference_id_ends_the_record() {
+        let mut bytes = trailer_record(2, 0, "");
         // The next record has `reference_id` 0 and the words `1, 2, 2, 1`, so
         // the trailer and that record's first twenty bytes match a name block
         // through its state words.
@@ -2936,53 +2857,18 @@ mod tests {
 
     #[test]
     fn a_no_section_trailer_with_text_ends_the_record() {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 4);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 3);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_extended_header(&mut bytes, 3, [0, 0, 0]);
-        push_u32(&mut bytes, 7);
-        push_u16(&mut bytes, 0);
-        push_u32(&mut bytes, u32::MAX);
-        push_utf16(&mut bytes, "n");
-        bytes.push(0);
-        let end = bytes.len();
+        let bytes = trailer_record(1, 7, "n");
         let table = parse_table(&bytes, 2023).expect("the trailer record parses");
-        assert!(!table.stopped);
-        assert_eq!(table.end, end);
-        assert_eq!(table.ids, [9]);
-        assert_eq!(table.names, [None]);
-        assert_eq!(table.titles, [None]);
+        assert_one_unnamed_record(&table, bytes.len());
     }
 
     #[test]
     fn a_second_state_word_of_zero_without_a_name_block_ends_the_record() {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 4);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 3);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_extended_header(&mut bytes, 3, [0, 0, 0]);
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0);
-        push_u32(&mut bytes, u32::MAX);
-        push_utf16(&mut bytes, "");
-        bytes.push(0);
+        let mut bytes = trailer_record(1, 0, "");
         let end = bytes.len();
         bytes.push(0xff);
         let table = parse_table(&bytes, 2023).expect("the trailer record parses");
-        assert!(!table.stopped);
-        assert_eq!(table.end, end);
-        assert_eq!(table.ids, [9]);
-        assert_eq!(table.names, [None]);
-        assert_eq!(table.titles, [None]);
+        assert_one_unnamed_record(&table, end);
     }
 
     #[test]
@@ -2992,7 +2878,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic property fits policy");
-        let mut cursor = Cursor::new(root);
+        let mut cursor = Cursor::scoped("UFRxDoc", root);
         parse_occurrence_value(&ctx, &mut cursor, 0x2e).expect("tag 0x2e parses");
         assert_eq!(cursor.position(), 16);
     }
@@ -3027,7 +2913,7 @@ mod tests {
             let (ctx, root) =
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
                     .expect("synthetic model state fits policy");
-            let mut cursor = Cursor::new(root);
+            let mut cursor = Cursor::scoped("UFRxDoc", root);
             let states = super::parse_model_states(&ctx, root, &mut cursor, 1, version, assembly)
                 .expect("model state parses");
             assert_eq!(states[0].suffix.window().len(), suffix_len);
@@ -3037,103 +2923,19 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic model state fits policy");
-        let mut cursor = Cursor::new(root);
+        let mut cursor = Cursor::scoped("UFRxDoc", root);
         let states = super::parse_model_states(&ctx, root, &mut cursor, 3, 17, true)
             .expect("entry 2 value 17 stores the primary model state only");
         assert_eq!(states.len(), 1);
         assert_eq!(states[0].suffix.window().len(), 81);
         assert_eq!(cursor.position(), bytes.len() - 4);
-        let mut cursor = Cursor::new(root);
+        let mut cursor = Cursor::scoped("UFRxDoc", root);
         assert!(
             super::parse_model_states(&ctx, root, &mut cursor, 0, 17, true)
                 .expect("no model states at entry 2 value 17")
                 .is_empty()
         );
         assert_eq!(cursor.position(), 0);
-    }
-
-    #[test]
-    fn truncated_ufrxdoc_scalar_reads_name_the_field() {
-        let empty = &[];
-        for (field, text) in [
-            (
-                "header state 1",
-                displayed_truncation(Cursor::new(View::over_retained(empty)).u16("header state 1")),
-            ),
-            (
-                "reference version",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).u32("reference version"),
-                ),
-            ),
-            (
-                "reference library id",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).i32("reference library id"),
-                ),
-            ),
-            (
-                "embedded-reference FILETIME",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).u64("embedded-reference FILETIME"),
-                ),
-            ),
-        ] {
-            assert_eq!(
-                text,
-                format!("truncated input during {field} at space 0 offset 0")
-            );
-        }
-    }
-
-    #[test]
-    fn a_truncated_ufrxdoc_byte_read_is_located_and_names_its_field() {
-        let empty: &[u8] = &[];
-        for (field, text) in [
-            (
-                "reference kind",
-                located_truncation(Cursor::new(View::over_retained(empty)).u8("reference kind")),
-            ),
-            (
-                "referenced document id",
-                located_truncation(
-                    Cursor::new(View::over_retained(empty)).array::<16>("referenced document id"),
-                ),
-            ),
-            (
-                "reference name",
-                located_truncation(
-                    Cursor::new(View::over_retained(empty)).take(4, "reference name"),
-                ),
-            ),
-            (
-                "reference marker",
-                located_truncation(
-                    Cursor::new(View::over_retained(empty)).peek_u16("reference marker"),
-                ),
-            ),
-            (
-                "reference version",
-                located_truncation(
-                    Cursor::new(View::over_retained(empty)).peek_u32("reference version"),
-                ),
-            ),
-        ] {
-            assert_eq!(text, format!("Truncated {field} at offset 0"));
-        }
-    }
-
-    #[test]
-    fn a_truncated_ufrxdoc_utf16_string_is_located_and_names_its_field() {
-        let bytes = [0x41, 0x00];
-        let arena = DecodeArena::new();
-        let text = match DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()) {
-            Ok((ctx, root)) => {
-                located_truncation(Cursor::new(root).utf16_counted(&ctx, "reference name", 4))
-            }
-            Err(error) => error.to_string(),
-        };
-        assert_eq!(text, "Truncated reference name at offset 0");
     }
 
     #[test]

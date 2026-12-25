@@ -8,7 +8,10 @@
 pub(crate) mod ol;
 pub(crate) mod pvs;
 
-use cadmpeg_test_support::zip_fixture::{archive, crc32, RawEntry};
+use cadmpeg_core::decode::test_support::with_decode_context_over;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_test_support::zip_fixture::crc32;
+use cadmpeg_test_support::zip_fixture::{deflate_stored_block, stored_archive};
 
 use crate::layout::token;
 use pvs::{definition, occurrence, pool_atom, property_set, Node, Place};
@@ -22,24 +25,19 @@ pub(crate) const OL_08: &[u8] = b"DIV-OL08BL\0synthetic geometry body";
 /// A geometry member with the `DIV-OL09BL` signature.
 pub(crate) const OL_09: &[u8] = b"DIV-OL09BL\0synthetic geometry body";
 
-/// A ZIP archive of stored members, in the given order.
-pub(crate) fn package(members: &[(&str, &[u8])]) -> Vec<u8> {
-    archive(
-        &members
-            .iter()
-            .map(|(name, bytes)| RawEntry::stored(name, bytes))
-            .collect::<Vec<_>>(),
-    )
-}
+/// The bytes one expansion may give under [`with_expansion_limit`].
+pub(crate) const EXPANSION_LIMIT: usize = 1024;
 
-/// `plain` as one final stored DEFLATE block (RFC 1951 section 3.2.4).
-pub(crate) fn deflate_stored_block(plain: &[u8]) -> Vec<u8> {
-    let len = u16::try_from(plain.len()).expect("a stored block holds at most 65535 bytes");
-    let mut block = vec![0x01];
-    block.extend_from_slice(&len.to_le_bytes());
-    block.extend_from_slice(&(!len).to_le_bytes());
-    block.extend_from_slice(plain);
-    block
+/// Runs `run` in a session whose one expansion may give [`EXPANSION_LIMIT`]
+/// bytes.
+pub(crate) fn with_expansion_limit<T>(run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
+    with_decode_context_over(
+        &[],
+        |policy| {
+            policy.limits.max_decompressed_bytes_per_expand = u64_from_index(EXPANSION_LIMIT);
+        },
+        run,
+    )
 }
 
 /// `plain` as one GZIP member (RFC 1952) whose DEFLATE body is stored
@@ -184,7 +182,7 @@ pub(crate) fn plate_member() -> Vec<u8> {
 /// A complete package: the [`assembly_structure`] member with `signature`,
 /// [`bracket_member`], and [`plate_member`].
 pub(crate) fn assembly(signature: &str) -> Vec<u8> {
-    package(&[
+    stored_archive(&[
         ("model.pvs", &assembly_structure(signature)),
         ("bracket.ol", &bracket_member()),
         ("plate.ol", &plate_member()),
@@ -266,7 +264,7 @@ pub(crate) fn exact_assembly() -> Vec<u8> {
     )
     .encode();
     let structure = pvs::member("PV-PVS0304", &[(1, "", pool), (2, "", structure)]);
-    package(&[
+    stored_archive(&[
         ("model.pvs", &structure),
         ("cube64.ol", &cube_member(true)),
         ("cube32.ol", &cube_member(false)),
@@ -295,7 +293,7 @@ pub(crate) fn part_package(member: &[u8]) -> Vec<u8> {
     )
     .encode();
     let structure = pvs::member("PV-PVS0304", &[(1, "", pool), (2, "", structure)]);
-    package(&[("model.pvs", &structure), ("part.ol", member)])
+    stored_archive(&[("model.pvs", &structure), ("part.ol", member)])
 }
 
 /// A geometry member holding one red appearance and the exact stream

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cadmpeg query join` integration tests.
 
-use cadmpeg_core::serde_erase::json;
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{assert_refused, cadmpeg, success_json};
 use crate::query_support::write;
 
 const CHECK_REPORT: &str = r#"{
@@ -63,8 +62,8 @@ fn join_help_mentions_left_key() {
 fn join_unknown_arena_teaches() {
     let dir = tempdir().unwrap();
     let doc = write(dir.path(), "doc.json", JOIN_DOC);
-    let missing = cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "query",
             "join",
             doc.to_str().unwrap(),
@@ -74,21 +73,17 @@ fn join_unknown_arena_teaches() {
             "native_ref",
             "--right-key",
             "id",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(missing.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&missing.stderr);
-    assert!(stderr.contains("unknown arena model.bogus"), "{stderr}");
-    assert!(stderr.contains("addressable arenas"), "{stderr}");
+        ],
+        &["unknown arena model.bogus", "addressable arenas"],
+    );
 }
 
 #[test]
 fn join_rejects_report() {
     let dir = tempdir().unwrap();
     let report = write(dir.path(), "report.json", CHECK_REPORT);
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "query",
             "join",
             report.to_str().unwrap(),
@@ -98,40 +93,27 @@ fn join_rejects_report() {
             "native_ref",
             "--right-key",
             "id",
-        ])
-        .assert()
-        .code(2)
-        .stderr(
-            predicate::str::contains("command report")
-                .and(predicate::str::contains("SOURCE` on the CAD file")),
-        );
+        ],
+        &["command report", "SOURCE` on the CAD file"],
+    );
 }
 
 #[test]
 fn join_json_envelope_matched_native_ref() {
     let dir = tempdir().unwrap();
     let doc = write(dir.path(), "doc.json", JOIN_DOC);
-    let output = cadmpeg()
-        .args([
-            "query",
-            "join",
-            "--json",
-            doc.to_str().unwrap(),
-            "design.features",
-            "native.rhino.unknowns",
-            "--left-key",
-            "native_ref",
-            "--right-key",
-            "id",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    let value = success_json(cadmpeg().args([
+        "query",
+        "join",
+        "--json",
+        doc.to_str().unwrap(),
+        "design.features",
+        "native.rhino.unknowns",
+        "--left-key",
+        "native_ref",
+        "--right-key",
+        "id",
+    ]));
     assert_eq!(value["command"], "query");
     let rows = value["payload"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
@@ -148,53 +130,39 @@ fn join_unmatched_and_right_file() {
     let left = write(dir.path(), "left.json", JOIN_DOC);
     let right = write(dir.path(), "right.json", RIGHT_DOC);
 
-    let unmatched = cadmpeg()
-        .args([
-            "query",
-            "join",
-            "--json",
-            left.to_str().unwrap(),
-            "design.features",
-            "native.rhino.unknowns",
-            "--left-key",
-            "native_ref",
-            "--right-key",
-            "id",
-            "--mode",
-            "unmatched",
-        ])
-        .output()
-        .unwrap();
-    assert!(unmatched.status.success());
-    let value: serde_json::Value = json::from_slice(&unmatched.stdout).unwrap();
+    let value = success_json(cadmpeg().args([
+        "query",
+        "join",
+        "--json",
+        left.to_str().unwrap(),
+        "design.features",
+        "native.rhino.unknowns",
+        "--left-key",
+        "native_ref",
+        "--right-key",
+        "id",
+        "--mode",
+        "unmatched",
+    ]));
     let rows = value["payload"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["left"]["id"], "f2");
     assert_eq!(rows[0]["right"], serde_json::Value::Null);
 
-    let cross = cadmpeg()
-        .args([
-            "query",
-            "join",
-            "--json",
-            left.to_str().unwrap(),
-            "design.features",
-            "native.rhino.unknowns",
-            "--left-key",
-            "native_ref",
-            "--right-key",
-            "name",
-            "--right-file",
-            right.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        cross.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cross.stderr)
-    );
-    let value: serde_json::Value = json::from_slice(&cross.stdout).unwrap();
+    let value = success_json(cadmpeg().args([
+        "query",
+        "join",
+        "--json",
+        left.to_str().unwrap(),
+        "design.features",
+        "native.rhino.unknowns",
+        "--left-key",
+        "native_ref",
+        "--right-key",
+        "name",
+        "--right-file",
+        right.to_str().unwrap(),
+    ]));
     let rows = value["payload"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["key"], "n1");
@@ -219,4 +187,67 @@ fn join_requires_keys() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("left-key"));
+}
+
+#[test]
+fn a_key_path_that_reaches_nothing_is_refused_in_either_arena() {
+    let dir = tempdir().unwrap();
+    let doc = write(dir.path(), "doc.json", JOIN_DOC);
+    for (left_key, right_key, path) in [
+        ("native_reff", "id", "\"native_reff\""),
+        ("native_ref", "idd", "\"idd\""),
+    ] {
+        cadmpeg()
+            .args([
+                "query",
+                "join",
+                doc.to_str().unwrap(),
+                "design.features",
+                "native.rhino.unknowns",
+                "--left-key",
+                left_key,
+                "--right-key",
+                right_key,
+                "--mode",
+                "unmatched",
+            ])
+            .assert()
+            .failure()
+            .stderr(
+                predicate::str::contains(format!("field path {path} reaches no value"))
+                    .and(predicate::str::contains("observed fields: id")),
+            );
+    }
+}
+
+#[test]
+fn numbers_of_one_value_join_and_a_text_joins_no_number() {
+    let dir = tempdir().unwrap();
+    let doc = write(
+        dir.path(),
+        "doc.json",
+        r#"{
+  "ir_version": "11",
+  "native": {"rhino": {
+    "left": [{"id": "l", "index": 1}],
+    "right": [{"id": "real", "index": 1.0}, {"id": "text", "index": "1"}]
+  }}
+}"#,
+    );
+    let value = success_json(cadmpeg().args([
+        "query",
+        "join",
+        "--json",
+        doc.to_str().unwrap(),
+        "native.rhino.left",
+        "native.rhino.right",
+        "--left-key",
+        "index",
+        "--right-key",
+        "index",
+    ]));
+    let rows = value["payload"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["key"], "1");
+    assert_eq!(rows[0]["right"]["id"], "real");
 }

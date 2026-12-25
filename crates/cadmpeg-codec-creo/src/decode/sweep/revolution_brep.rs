@@ -19,6 +19,7 @@ use crate::decode::sketch_transfer::recipe::{
     feature_revolution_extent, feature_section_sweep_semantics_conflict,
     unique_feature_revolution_extent,
 };
+use crate::lane_refusal::JoinedLaneRecords;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, Surface};
 use cadmpeg_ir::ids::{
@@ -43,20 +44,6 @@ where
         &crate::identity::FEATURE_REVOLUTION,
         format_args!("{feature_id}:{suffix}"),
     )
-}
-
-struct JoinedLaneRecords<'a>(&'a [String]);
-
-impl std::fmt::Display for JoinedLaneRecords<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, record) in self.0.iter().enumerate() {
-            if index != 0 {
-                formatter.write_str("; ")?;
-            }
-            formatter.write_str(record)?;
-        }
-        Ok(())
-    }
 }
 
 fn push_revolution_loss(
@@ -144,6 +131,14 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         let vertex_curves = profile
             .iter()
             .map(|entity| revolved_section_circle(transform, entity.start(), &axis))
+            .collect::<Vec<_>>();
+        let circles_along_normal = vertex_curves
+            .iter()
+            .map(|circle| {
+                circle
+                    .as_ref()
+                    .is_some_and(|circle| circle.leaves_along(transform.normal_vector()))
+            })
             .collect::<Vec<_>>();
         let mut refusal = crate::lane_refusal::LaneRefusals::new();
         let mut surfaces = Vec::new();
@@ -368,9 +363,17 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 geometry: pcurve_geometry,
             } in boundaries
             {
-                let (vertex_index, sense) = match boundary {
-                    RevolutionBoundary::Start => (index, Sense::Reversed),
-                    RevolutionBoundary::End => (next, Sense::Forward),
+                // With the material to the left of the profile, the ring at the
+                // start of a segment runs against the section normal and the
+                // ring at its end runs along it.
+                let (vertex_index, along_normal) = match boundary {
+                    RevolutionBoundary::Start => (index, area.get() < 0.0),
+                    RevolutionBoundary::End => (next, area.get() > 0.0),
+                };
+                let sense = if circles_along_normal[vertex_index] == along_normal {
+                    Sense::Forward
+                } else {
+                    Sense::Reversed
                 };
                 let Some(edge_id) = edges[vertex_index].clone() else {
                     continue;

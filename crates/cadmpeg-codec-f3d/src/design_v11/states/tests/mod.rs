@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
-use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::ops::shared::{Coupling, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
@@ -40,11 +40,12 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
-    attach_bound, bind, bridged, contest, held, history_owners, holding, inherited_bodies,
-    mark_current, marked, omitted, placed, plan, poses_assumed, project, resolve, role, stopped,
-    tails_assumed, targets, unresolved, unstated, unstated_starts, wants, BlobSource, CarryStop,
-    Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan, Planned, Reach, Reader,
-    Role, Rule, Scope, Tail, Tails, Walk,
+    attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
+    inherited_bodies, linked, mark_current, mark_removals, marked, omitted, parts, placed, plan,
+    poses_assumed, project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated,
+    unstated_starts, wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob,
+    Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails,
+    Walk,
 };
 
 mod consumed_owners;
@@ -52,9 +53,14 @@ mod gaps_and_stops;
 mod held_states;
 mod helix_axes;
 mod hidden_bodies;
+mod independent_stops;
+mod linked_scopes;
 mod member_bindings;
 mod native_carry;
+mod owned_states;
+mod removed_bodies;
 mod revision_changes;
+mod starts;
 mod suppressed_groups;
 mod tail_states;
 
@@ -162,30 +168,45 @@ struct Design {
     scope: Scope,
 }
 
-/// The operation of the fixture feature `name`: a joint, a body move, a
-/// body removal, a rigid group, or a new component where its name starts with that word,
-/// else an extrude.
+/// The operation of the fixture feature `name`: a joint, the placement of the
+/// occurrence that the name gives up to a `.`, a body move, a body removal, a
+/// rigid group, a new component, the `Remove` of a component (`unplace`), a
+/// derive (one that links no scope where the name is `derive`), or a mesh import where its name starts with that word, else an
+/// extrude.
 fn operation(name: &str) -> FeatureOperation {
     let family = FeatureOperation::unresolved;
     match name {
         _ if name.starts_with("joint") => family(OperationFamily::Joint),
+        _ if name.starts_with("place") => {
+            let (occurrence, _) = name.split_once('.').unwrap_or((name, ""));
+            FeatureOperation::PlaceSet(Box::new(cadmpeg_ir::design::ops::assembly::PlaceSet {
+                occurrences: vec![cadmpeg_ir::ids::OccurrenceId::mint(format!(
+                    "test:model:occurrence#{occurrence}"
+                ))
+                .expect("identity grammar")],
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            }))
+        }
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
         _ if name.starts_with("group") => family(OperationFamily::RigidGroup),
         _ if name.starts_with("remove") => family(OperationFamily::DeleteBodies),
-        _ if name.starts_with("cut") => FeatureOperation::Native {
-            kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "CutPaste").expect("a codec name"),
-            marker: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        },
-        _ if name.starts_with("component") => FeatureOperation::Native {
-            kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "NewComponent")
-                .expect("a codec name"),
-            marker: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        },
+        _ if name.starts_with("cut") => native("CutPaste"),
+        _ if name.starts_with("component") => native("NewComponent"),
+        _ if name.starts_with("unplace") => native("D3DC9613-9714-4DBE-99C4-0A76DB3327F1"),
+        _ if name.starts_with("derive") => native("428956BD-1956-4BAF-A4F8-D01D0C465FF1"),
+        _ if name.starts_with("mesh") => native("Base Mesh Feature"),
         _ => family(OperationFamily::Extrude),
+    }
+}
+
+/// The native operation of source kind `kind`.
+fn native(kind: &str) -> FeatureOperation {
+    FeatureOperation::Native {
+        kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
+        marker: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     }
 }
 
@@ -270,6 +291,7 @@ fn rolled_back(record: u64, state: i64) -> Tails<'static> {
             previous: None,
             flags: Some(flags),
             history: None,
+            linked: &[],
         },
     )])
 }
@@ -277,7 +299,19 @@ fn rolled_back(record: u64, state: i64) -> Tails<'static> {
 /// The losses of the states of `design` in an archive with no model blob,
 /// after the evaluations go to its document.
 fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote> {
-    let bytes = f3d_with_smbh(&[]);
+    project_blob(design, tails, &[], &[])
+}
+
+/// The losses of the states of `design` in an archive with the model blob
+/// `smbh`, whose states `body_states` hold a body, after the evaluations go to
+/// its document.
+fn project_blob(
+    design: &mut Design,
+    tails: &Tails<'_>,
+    smbh: &[u8],
+    body_states: &[i64],
+) -> Vec<LossNote> {
+    let bytes = f3d_with_smbh(smbh);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, root) =
@@ -292,12 +326,26 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
         history_owners: &history_owners,
         fidelity: &fidelity,
     };
+    let body_states = super::histories(walk.histories)
+        .expect("the archive reads")
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|history| {
+            body_states
+                .iter()
+                .filter_map(move |state| history.states.get(state).cloned())
+        })
+        .collect();
+    let records = super::super::records::Records {
+        body_states,
+        ..Default::default()
+    };
     let mut losses = Vec::new();
     let carried = project(
         &ctx,
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut design.ir,
-        (&super::super::records::Records::default(), &walk),
+        (&records, &walk),
         &design.scope,
         tails,
         &mut losses,
@@ -320,6 +368,7 @@ fn stateless_tails(records: &[u64]) -> Tails<'static> {
                     previous: None,
                     flags: None,
                     history: None,
+                    linked: &[],
                 },
             )
         })
@@ -329,52 +378,34 @@ fn stateless_tails(records: &[u64]) -> Tails<'static> {
 #[test]
 fn a_built_item_with_no_state_id_has_no_evaluation_and_a_loss_names_it() {
     let mut design = design(&["first", "second"], "second", Vec::new());
-    let losses = project_without_blobs(&mut design, &stateless_tails(&[10, 11]));
-    assert!(design.ir.design.evaluations.is_empty());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    let message = unread_message(&mut design, &[10, 11]);
     assert!(
-        loss.message.contains(feature_id("first").as_str())
-            && loss.message.contains("they store no history state"),
-        "{}",
-        loss.message
+        message.contains(feature_id("first").as_str())
+            && message.contains("they store no history state"),
+        "{message}"
     );
 }
 
 #[test]
 fn a_new_component_with_no_scope_tail_stores_no_history_state() {
     let mut design = design(&["component", "second"], "second", Vec::new());
-    let losses = project_without_blobs(&mut design, &stateless_tails(&[11]));
-    assert!(design.ir.design.evaluations.is_empty());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    let message = unread_message(&mut design, &[11]);
     assert!(
-        loss.message.contains(feature_id("component").as_str())
-            && loss.message.contains("they store no history state")
-            && !loss.message.contains("scope tail"),
-        "{}",
-        loss.message
+        message.contains(feature_id("component").as_str())
+            && message.contains("they store no history state")
+            && !message.contains("scope tail"),
+        "{message}"
     );
 }
 
 #[test]
 fn an_item_with_no_scope_tail_has_no_evaluation_and_a_loss_names_it() {
     let mut design = design(&["first", "second"], "second", Vec::new());
-    let losses = project_without_blobs(&mut design, &stateless_tails(&[11]));
-    assert!(design.ir.design.evaluations.is_empty());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    let message = unread_message(&mut design, &[11]);
     assert!(
-        loss.message.contains(feature_id("first").as_str())
-            && loss.message.contains("its scope tail is not read"),
-        "{}",
-        loss.message
+        message.contains(feature_id("first").as_str())
+            && message.contains("its scope tail is not read"),
+        "{message}"
     );
 }
 
@@ -479,6 +510,7 @@ fn walk_deleting<'d>(
     deleted: &[Option<usize>],
     stored: &[Stored],
 ) -> (Vec<Entry<'d>>, Vec<(usize, String)>) {
+    let mut placed = super::FastSet::default();
     let mut entries = design
         .scope
         .members
@@ -497,7 +529,11 @@ fn walk_deleting<'d>(
                     .expect("a definition")
                     .operation,
             )
-            .settled(!matches!(kind, Kind::NoState | Kind::Tailless));
+            .settled(match kind {
+                Kind::NoState => Some(false),
+                Kind::Tailless => (*feature == feature_id("derive")).then_some(false),
+                _ => Some(true),
+            });
             Entry {
                 feature,
                 stream,
@@ -508,7 +544,10 @@ fn walk_deleting<'d>(
                 role,
                 current: false,
                 deleted_in: deleted.get(position).copied().flatten(),
+                open: None,
                 kind,
+                state_of: StateOf::Item,
+                creates: creates(&design.ir, feature, None, &mut placed),
             }
         })
         .collect::<Vec<_>>();
@@ -562,6 +601,8 @@ fn read(
             head,
             head_consumed: BTreeMap::new(),
             head_unnamed: BTreeSet::new(),
+            head_working: BTreeSet::new(),
+            head_key_lost: BTreeSet::new(),
             head_unread,
         },
         head_records: records,
@@ -621,7 +662,7 @@ fn walks(
                     ir: stopping.ir,
                     fidelity: stopping.fidelity,
                     shared_ids: &shared_ids,
-                    carried: std::collections::HashMap::new(),
+                    carried: super::FastMap::default(),
                     digests: super::DigestCache::default(),
                 }));
             }
@@ -650,6 +691,8 @@ fn walks(
                     head: fixture.read.head,
                     head_consumed: fixture.read.head_consumed.clone(),
                     head_unnamed: fixture.read.head_unnamed.clone(),
+                    head_working: fixture.read.head_working.clone(),
+                    head_key_lost: fixture.read.head_key_lost.clone(),
                     head_unread: fixture.read.head_unread.clone(),
                 },
                 steps: stepper.finish(),
@@ -744,8 +787,17 @@ fn run_stopping(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).expect("a context");
     let histories = histories(stored);
-    let (entries, inferred) = walk(design, kinds, stored);
+    let (mut entries, inferred) = walk(design, kinds, stored);
     let heads = heads(&histories);
+    mark_removals(
+        &mut entries,
+        &heads,
+        &[],
+        consumed,
+        |_| Some(1),
+        |_, _| Ok(false),
+    )
+    .expect("no ceiling");
     let Plan {
         planned,
         gaps,
@@ -760,9 +812,16 @@ fn run_stopping(
         .collect::<Vec<_>>();
     if !planned.is_empty() {
         losses.extend(placed(definition, &entries, &histories, &inferred));
-        losses.extend(tails_assumed(definition, &entries, &histories, |index| {
-            reads.get(index).is_some_and(Result::is_ok)
-        }));
+        losses.extend(
+            tails_assumed(
+                definition,
+                &entries,
+                &histories,
+                |index| reads.get(index).is_some_and(Result::is_ok),
+                |_, _| Ok(false),
+            )
+            .expect("the tails"),
+        );
     }
     let wants = wants(&entries, &planned, consumed);
     let current = design
@@ -818,6 +877,8 @@ fn run_stopping(
         fidelity,
         scope: &design.scope,
         tails: &tails,
+        owned: &super::owned::Items::default(),
+        unread: &mut BTreeMap::new(),
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),
@@ -847,6 +908,11 @@ fn run_stopping(
     let emitted = super::emitted_planned(&planned, &entries, &evaluations);
     losses.extend(poses_assumed(definition, &entries, &planned[..emitted]));
     losses.extend(holding(definition, &entries, &planned[..emitted]));
+    losses.extend(super::removals_unread(
+        definition,
+        &entries,
+        &planned[..emitted],
+    ));
     Outcome {
         evaluations,
         carried,
@@ -867,6 +933,66 @@ fn after(name: &str) -> Evaluated {
 fn content(evaluation: &Evaluation) -> (&StateBase, &StateDelta) {
     let content = evaluation.content.as_ref().expect("the state's content");
     (&content.base, &content.delta)
+}
+
+/// The evaluations of `outcome`, which are the states after the features `of`.
+#[track_caller]
+fn evaluations_after<'o, const N: usize>(
+    outcome: &'o Outcome,
+    of: [&str; N],
+) -> &'o [Evaluation; N] {
+    let Ok(evaluations) = <&[Evaluation; N]>::try_from(outcome.evaluations.as_slice()) else {
+        panic!("evaluations after {of:?}: {:#?}", outcome.evaluations);
+    };
+    assert_eq!(
+        evaluations
+            .each_ref()
+            .map(|evaluation| evaluation.of.clone()),
+        of.map(after)
+    );
+    evaluations
+}
+
+/// [`run`] where no item consumes a body and no record has a source fidelity.
+fn run_unconsumed(
+    design: &Design,
+    kinds: Vec<Kind>,
+    stored: &[Stored],
+    reads: &[Result<HistoryRead, String>],
+) -> Outcome {
+    let consumed = stored
+        .iter()
+        .map(|_| Consumed::default())
+        .collect::<Vec<_>>();
+    run(design, kinds, stored, reads, &consumed, &no_fidelity())
+}
+
+/// The one history `BREP.x` of the states 1 and 2, and its read, where each
+/// state holds the point `p` at the place of its state id.
+fn two_state_fixture() -> (Vec<Stored>, Vec<Result<HistoryRead, String>>) {
+    let stored = vec![Stored {
+        name: "BREP.x",
+        states: &[1, 2],
+    }];
+    let reads = vec![Ok(read(
+        2,
+        points(vec![point("p", 2.0)]),
+        vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
+    ))];
+    (stored, reads)
+}
+
+/// The message of the one unread-state loss of [`project_without_blobs`],
+/// which projects no evaluation, where the items `stateless` store no state id.
+#[track_caller]
+fn unread_message(design: &mut Design, stateless: &[u64]) -> String {
+    let losses = project_without_blobs(design, &stateless_tails(stateless));
+    assert!(design.ir.design.evaluations.is_empty());
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    loss.message.clone()
 }
 
 #[test]
@@ -1061,7 +1187,7 @@ fn each_item_steps_the_history_that_stores_its_state() {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let in_x = |at| points(vec![point("x", at)]);
     let in_y = |at| points(vec![point("y", at)]);
-    let outcome = run(
+    let outcome = run_unconsumed(
         &design,
         vec![
             bound(0, 1, None),
@@ -1091,102 +1217,13 @@ fn each_item_steps_the_history_that_stores_its_state() {
                 vec![(want(2, &[]), Ok(records(in_y(2.0))))],
             )),
         ],
-        &[Consumed::default(), Consumed::default()],
-        &no_fidelity(),
     );
     assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [c, b, a] = outcome.evaluations.as_slice() else {
-        panic!("three evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(
-        [&c.of, &b.of, &a.of],
-        [&after("c"), &after("b"), &after("a")]
-    );
+    let [c, b, a] = evaluations_after(&outcome, ["c", "b", "a"]);
     assert_eq!(content(c).1.records.points, [point("y", 2.0)]);
     assert_eq!(content(b).1.records.points, [point("x", 1.0)]);
     assert!(content(a).1.records.points.is_empty());
     assert_eq!(content(a).1.removed, [RecordRef::Point(point("y", 0.0).id)]);
-}
-
-#[test]
-fn a_body_before_the_first_item_of_a_history_is_charged() {
-    let design = design(&["a", "b"], "b", vec![body("1", None)]);
-    let stored = [Stored {
-        name: "BREP.x.smbh",
-        states: &[12, 13, 14],
-    }];
-    let (entries, _) = walk(
-        &design,
-        vec![bound(0, 13, Some(12)), bound(0, 14, Some(13))],
-        &stored,
-    );
-    let losses = |held: &[i64]| {
-        let held = held
-            .iter()
-            .map(|state| format!("f3d:asm:state#{state}"))
-            .collect();
-        unstated_starts(
-            &design.scope.definition,
-            &entries,
-            &histories(&stored),
-            &held,
-        )
-    };
-    assert!(losses(&[13, 14]).is_empty());
-    let [loss] = losses(&[12, 13, 14]).try_into().expect("one loss");
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
-    for named in [
-        design.scope.definition.as_str(),
-        feature_id("a").as_str(),
-        "state 12 of BREP.x.smbh",
-    ] {
-        assert!(loss.message.contains(named), "{}", loss.message);
-    }
-}
-
-#[test]
-fn a_first_item_whose_preceding_state_is_its_state_charges_no_body_before_it() {
-    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
-    let stored = [
-        Stored {
-            name: "BREP.x.smbh",
-            states: &[1, 2],
-        },
-        Stored {
-            name: "BREP.y.smbh",
-            states: &[4, 5],
-        },
-    ];
-    let (entries, _) = walk(
-        &design,
-        vec![
-            bound(0, 1, Some(1)),
-            bound(1, 5, Some(4)),
-            bound(0, 2, Some(1)),
-        ],
-        &stored,
-    );
-    let held = ["f3d:asm:state#1", "f3d:asm:state#4"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let [loss] = unstated_starts(
-        &design.scope.definition,
-        &entries,
-        &histories(&stored),
-        &held,
-    )
-    .try_into()
-    .expect("one loss");
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
-    assert!(
-        loss.message.contains(&format!(
-            "the state before feature {} is not stated: state 4 of BREP.y.smbh holds a body",
-            feature_id("b")
-        )),
-        "{}",
-        loss.message
-    );
 }
 
 #[test]
@@ -1206,6 +1243,7 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
         previous: Some(3),
         flags: None,
         history,
+        linked: &[],
     };
     assert_eq!(
         bind(&histories, &tail(Some("f3d:Breps/BREP.y:asm-history")), 5),
@@ -1232,96 +1270,24 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
 }
 
 #[test]
-fn the_state_before_a_cut_paste_names_the_unread_occurrence_membership() {
-    let design = design(&["a", "cut", "c"], "c", Vec::new());
-    let outcome = run(
-        &design,
-        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2],
-        }],
-        &[Ok(read(
-            2,
-            points(vec![point("p", 2.0)]),
-            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
-        ))],
-        &[Consumed::default()],
-        &no_fidelity(),
-    );
-    let loss = outcome
-        .losses
-        .iter()
-        .find(|loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind())
-        .expect("unread occurrence membership");
-    assert!(loss.message.contains(feature_id("cut").as_str()));
-    assert!(loss.message.contains(feature_id("a").as_str()));
-}
-
-#[test]
-fn the_states_after_the_last_item_that_moves_occurrences_take_no_pose_loss() {
-    let design = design(&["joint", "a", "c"], "c", Vec::new());
-    let outcome = run(
-        &design,
-        vec![Kind::NoState, bound(0, 1, None), bound(0, 2, Some(1))],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2],
-        }],
-        &[Ok(read(
-            2,
-            points(vec![point("p", 2.0)]),
-            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
-        ))],
-        &[Consumed::default()],
-        &no_fidelity(),
-    );
-    assert_eq!(outcome.evaluations.len(), 1);
-    assert!(
-        outcome
-            .losses
-            .iter()
-            .all(|loss| loss.code != F3dLossCode::HistoryStatePosesAssumed.kind()),
-        "{:#?}",
-        outcome.losses
-    );
-}
-
-#[test]
 fn a_stored_state_before_a_stateless_suffix_keeps_its_feature_key() {
-    let stored = [Stored {
-        name: "BREP.x",
-        states: &[1, 2],
-    }];
-    let reads = [Ok(read(
-        2,
-        points(vec![point("p", 2.0)]),
-        vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
-    ))];
+    let (stored, reads) = two_state_fixture();
     let design = design(&["a", "b", "group"], "group", Vec::new());
-    let outcome = run(
+    let outcome = run_unconsumed(
         &design,
         vec![bound(0, 1, None), bound(0, 2, Some(1)), Kind::NoState],
         &stored,
         &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
     );
     assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [b, a] = outcome.evaluations.as_slice() else {
-        panic!("two evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(b.of, after("b"));
+    let [b, _] = evaluations_after(&outcome, ["b", "a"]);
     assert_eq!(content(b).0, &StateBase::Current(design.scope.at.clone()));
-    assert_eq!(a.of, after("a"));
     let design = self::design(&["a", "u", "group"], "group", Vec::new());
-    let outcome = run(
+    let outcome = run_unconsumed(
         &design,
         vec![bound(0, 1, None), Kind::NoState, Kind::NoState],
         &stored,
         &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
     );
     assert_eq!(outcome.evaluations.len(), 1);
     let [unread, tail] = outcome.losses.as_slice() else {
@@ -1480,19 +1446,14 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
 
 #[test]
 fn a_grounding_and_a_rigid_group_change_no_state() {
-    let native = |kind| FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
-        marker: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    };
     for kind in ["Ground", "MotionLink", "Canvas"] {
         assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
     }
     assert_eq!(role(&operation("group")), Role::Inert);
     let frame = role(&native("CoordinateSystem"));
-    assert_eq!(frame.settled(false), Role::Inert);
-    assert_eq!(frame.settled(true), Role::Geometry);
+    assert_eq!(frame.settled(None), Role::Inert);
+    assert_eq!(frame.settled(Some(false)), Role::Inert);
+    assert_eq!(frame.settled(Some(true)), Role::Geometry);
     assert_eq!(role(&native("NewComponent")), Role::Assembly);
     assert_eq!(role(&operation("joint")), Role::Assembly);
     assert_eq!(role(&operation("move")), Role::Move);
@@ -1522,6 +1483,20 @@ fn a_stated_joint_and_a_stated_rigid_group_keep_the_roles_of_their_families() {
         source_settings: BTreeMap::new(),
     }));
     assert_eq!(role(&joint), role(&operation("joint")));
+    let link = FeatureOperation::Joint(Box::new(Joint {
+        connectors: [pick(), pick()],
+        kind: JointKind::Coupling {
+            coupling: Coupling::Gear {
+                ratio: None,
+                radii: [None, None],
+            },
+            joints: None,
+        },
+        alignment: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }));
+    assert_eq!(role(&link), Role::Inert);
     assert_eq!(role(&group), role(&operation("group")));
 }
 
@@ -1824,7 +1799,7 @@ fn the_walk_of_each_history_starts_at_the_state_after_its_last_item() {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let in_x = |at| points(vec![point("x", at)]);
     let in_y = |at| points(vec![point("y", at)]);
-    let outcome = run(
+    let outcome = run_unconsumed(
         &design,
         vec![
             bound(0, 3, Some(2)),
@@ -1854,17 +1829,9 @@ fn the_walk_of_each_history_starts_at_the_state_after_its_last_item() {
                 vec![(want(2, &[]), Ok(records(in_y(2.0))))],
             )),
         ],
-        &[Consumed::default(), Consumed::default()],
-        &no_fidelity(),
     );
     assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [c, b, a] = outcome.evaluations.as_slice() else {
-        panic!("three evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(
-        [&c.of, &b.of, &a.of],
-        [&after("c"), &after("b"), &after("a")]
-    );
+    let [c, b, a] = evaluations_after(&outcome, ["c", "b", "a"]);
     assert_eq!(content(c).1.records.points, [point("y", 2.0)]);
     assert_eq!(content(b).1.records.points, [point("x", 3.0)]);
     assert!(content(a).1.records.points.is_empty());
@@ -1951,25 +1918,6 @@ fn a_current_body_in_no_history_stays_in_each_earlier_state() {
     assert!(delta.removed.contains(&RecordRef::Body(body("1", None).id)));
     assert!(!delta.removed.contains(&RecordRef::Body(mesh.id.clone())));
     assert!(!delta.records.bodies.iter().any(|body| body.id == mesh.id));
-}
-
-/// A member scope reads the histories of the member's own document, not of
-/// the document whose xref table holds the member's `File` definition.
-#[test]
-fn a_member_scope_reads_the_histories_of_its_own_document() {
-    assert_eq!(super::history_prefix("f3d:model:component#root"), "");
-    assert_eq!(
-        super::history_prefix("f3d:xref:product-definition#part.f3d"),
-        "part.f3d@"
-    );
-    assert_eq!(
-        super::history_prefix("f3d:outer.f3d@xref:product-definition#inner.f3d"),
-        "inner.f3d@"
-    );
-    assert_eq!(
-        super::history_prefix("f3d:outer.f3d@model:component#part"),
-        "outer.f3d@"
-    );
 }
 
 mod current_body;

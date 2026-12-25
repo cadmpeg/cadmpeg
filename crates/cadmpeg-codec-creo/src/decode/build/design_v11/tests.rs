@@ -45,7 +45,7 @@ fn part(bodies: &[&str]) -> (CadIr, ProductDefinitionId) {
     let mut ir = CadIr::empty();
     ir.geometry.bodies = bodies.iter().map(|key| body(key)).collect();
     let definition = crate::decode::with_service_context(|ctx| {
-        root_definition(ctx, &mut ir, ProductDefinitionKind::Part)
+        crate::decode::root_definition(ctx, &mut ir).map(|root| root.id.clone())
     })
     .expect("root definition");
     (ir, definition)
@@ -511,15 +511,11 @@ fn the_root_definition_is_stated_once_and_owns_every_body() {
     assert_eq!(definition.as_str(), "creo:model:product_definition#root");
     assert!(ir.model.product_definitions[0].is_root());
     assert_eq!(
-        ir.model.product_definitions[0].kind,
-        Some(ProductDefinitionKind::Part)
-    );
-    assert_eq!(
         ir.model.product_definitions[0].bodies,
         [ir.geometry.bodies[0].id.clone()]
     );
     let again = crate::decode::with_service_context(|ctx| {
-        root_definition(ctx, &mut ir, ProductDefinitionKind::Part)
+        crate::decode::root_definition(ctx, &mut ir).map(|root| root.id.clone())
     })
     .expect("root definition");
     assert_eq!(again, definition);
@@ -755,6 +751,7 @@ fn a_shell_states_its_inferred_side_and_its_unread_selection_apart() {
     let definition = crate::loss::CreoLossCode::FeatureShellDefinitionIncomplete.kind();
     let shell = |removed, thickness, side| Operation::Shell {
         removed,
+        removed_from_reference: false,
         thickness,
         side,
     };
@@ -789,6 +786,28 @@ fn a_shell_states_its_inferred_side_and_its_unread_selection_apart() {
         let found: Vec<_> = losses.iter().filter(|loss| loss.code == *kind).collect();
         assert_eq!(found.len(), 1);
         assert!(found[0].message.contains(ir.design.features[0].id.as_str()));
+    }
+}
+
+#[test]
+fn a_shell_states_a_removed_face_read_from_its_entity_table_reference() {
+    use crate::decode::operation::Faces;
+    let assumed = crate::loss::CreoLossCode::FeatureShellRemovedFaceAssumed.kind();
+    let definition = crate::loss::CreoLossCode::FeatureShellDefinitionIncomplete.kind();
+    for removed_from_reference in [false, true] {
+        let shell = Operation::Shell {
+            removed: Faces::generated(vec![(feature_id(50), 9)], "removed faces".to_owned()),
+            removed_from_reference,
+            thickness: cadmpeg_ir::scalar::PositiveLength::new(2.0),
+            side: Some(cadmpeg_ir::design::options::WallSide::Inside),
+        };
+        let (ir, losses) = project_model(vec![record(50, unread()), record(53, shell)], Vec::new());
+        let found: Vec<_> = losses.iter().filter(|loss| loss.code == assumed).collect();
+        assert_eq!(found.len(), usize::from(removed_from_reference));
+        for loss in found {
+            assert!(loss.message.contains(ir.design.features[1].id.as_str()));
+        }
+        assert!(losses.iter().all(|loss| loss.code != definition));
     }
 }
 

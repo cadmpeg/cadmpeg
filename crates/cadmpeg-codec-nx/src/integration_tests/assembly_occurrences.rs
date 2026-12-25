@@ -2,16 +2,19 @@
 //! End-to-end contracts for NX assembly placement frames and their neutral
 //! occurrences.
 
-use std::io::Cursor;
+use crate::test_support::decode_prt;
+use crate::test_support::nx_arena;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 use crate::loss::NxLossCode;
 use crate::test_support::test_om::offset_only_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
-use crate::NxCodec;
 
 const FRAME_UUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
 const PROTOTYPE: &str = "pin";
@@ -51,13 +54,20 @@ fn placement_atom(value: f64) -> Vec<u8> {
 }
 
 fn placement_with_translation(uuid: &str, translation: [f64; 3]) -> Vec<u8> {
-    let mut frame = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
+    let mut rows = Vec::new();
     for (row, value) in translation.into_iter().enumerate() {
         for column in 0..3 {
-            frame.push(u8::from(row == column));
+            rows.push(u8::from(row == column));
         }
-        frame.extend(placement_atom(value));
+        rows.extend(placement_atom(value));
     }
+    placement_with_rows(uuid, &rows)
+}
+
+/// The placement frame of the atoms of the first three matrix rows.
+fn placement_with_rows(uuid: &str, rows: &[u8]) -> Vec<u8> {
+    let mut frame = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
+    frame.extend(rows);
     frame.extend([0, 0, 0, 1, 1, 0xf0, 0, 0, 0]);
     append_fastload_string(&mut frame, 3, "instance");
     append_fastload_string(&mut frame, 3, uuid);
@@ -65,9 +75,7 @@ fn placement_with_translation(uuid: &str, translation: [f64; 3]) -> Vec<u8> {
 }
 
 fn decode(file: Vec<u8>) -> DecodeResult {
-    NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap()
+    decode_prt(file)
 }
 
 fn has_loss(result: &DecodeResult, code: NxLossCode) -> bool {
@@ -101,11 +109,8 @@ fn prototype_document<'r>(
 }
 
 fn native_counts(result: &DecodeResult) -> (usize, usize) {
-    let namespace = result.ir().native.namespace_any("nx").unwrap();
-    let placements: Vec<Value> = namespace.arena_as("assembly_placements").unwrap();
-    let uses: Vec<Value> = namespace
-        .arena_as("fast_load_component_occurrences")
-        .unwrap();
+    let placements: Vec<Value> = nx_arena(result.ir(), "assembly_placements");
+    let uses: Vec<Value> = nx_arena(result.ir(), "fast_load_component_occurrences");
     (placements.len(), uses.len())
 }
 
@@ -118,6 +123,10 @@ fn two_placement_file(om_section: Option<Vec<u8>>, placement_count: usize) -> Ve
             [12.5 + offset, -3.25, 40.0],
         ));
     }
+    file_with_part(part)
+}
+
+fn file_with_part(part: Vec<u8>) -> Vec<u8> {
     prt_with_named_payloads(&[
         ("/Root/UG_PART/UG_PART", part),
         (
@@ -125,6 +134,41 @@ fn two_placement_file(om_section: Option<Vec<u8>>, placement_count: usize) -> Ve
             fastload_structure_with_two_same_prototype_uses(FRAME_UUID),
         ),
     ])
+}
+
+#[test]
+fn a_frame_rotation_within_the_limit_gives_a_rigid_occurrence() {
+    const HALF: [u8; 4] = [0x50, 0, 0, 0];
+    const MINUS_HALF: [u8; 4] = [0xd0, 0, 0, 0];
+    /// A made-up entry: the cosine of a twelfth of a turn, larger by about
+    /// `3e-5`.
+    const COSINE: [u8; 4] = [0x50, 0x0b, 0xb6, 0xb6];
+    let rows = [
+        &COSINE[..],
+        &MINUS_HALF,
+        &[0, 0],
+        &HALF,
+        &COSINE,
+        &[0, 0],
+        &[0, 0, 1, 0],
+    ]
+    .concat();
+    let mut part = offset_only_indexed_om_section();
+    for _ in 0..2 {
+        part.extend(placement_with_rows(FRAME_UUID, &rows));
+    }
+    let result = decode(file_with_part(part));
+
+    let exact = Turn::new(UnitVector3::Z_AXIS, std::f64::consts::FRAC_PI_6)
+        .transform(Point3::new(0.0, 0.0, 0.0))
+        .expect("a rotation");
+    let occurrences = component_occurrences(&result);
+    assert_eq!(occurrences.len(), 2);
+    for occurrence in occurrences {
+        let placement = occurrence.transform.expect("a placement");
+        assert!(placement.is_proper_rigid());
+        assert!(placement.agrees_with(exact.into(), 0.0, 5.0e-5));
+    }
 }
 
 #[test]
@@ -191,6 +235,15 @@ fn part_without_length_expressions_emits_millimeter_placements_by_assumption() {
 /// Placement frame with an identity rotation, a part reference, and the
 /// fourth-row weight atom.
 fn referenced_placement(reference: u8, translation: [f64; 3], weight: &[u8]) -> Vec<u8> {
+    identified_placement(reference, translation, weight, "host.GenuineInt.1.0.2.3")
+}
+
+fn identified_placement(
+    reference: u8,
+    translation: [f64; 3],
+    weight: &[u8],
+    identity: &str,
+) -> Vec<u8> {
     let mut frame = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
     for (row, value) in translation.into_iter().enumerate() {
         for column in 0..3 {
@@ -206,8 +259,45 @@ fn referenced_placement(reference: u8, translation: [f64; 3], weight: &[u8]) -> 
     frame.extend(weight);
     frame.extend([0x3f, 0xf0, reference, 0x41, 0xff]);
     append_fastload_string(&mut frame, 3, " inherited");
-    append_fastload_string(&mut frame, 3, "host.GenuineInt.1.0.2.3");
+    append_fastload_string(&mut frame, 3, identity);
     frame
+}
+
+/// Roster with one use of `prototype` under `identity`.
+fn fastload_structure_with_one_use(identity: &str, prototype: &str) -> Vec<u8> {
+    let mut bytes = vec![1, 2, 0x42, 0];
+    bytes.extend([1, 2]);
+    append_fastload_string(&mut bytes, 4, "MODEL");
+    bytes.extend([1, 3, 0, 0, 1, 2, b'9']);
+    bytes.extend([1, 2, 0xff, 0xff, 0xff, 0xff, 1, 2]);
+    append_fastload_string(&mut bytes, 4, prototype);
+    bytes.extend([1, 2, 1]);
+    bytes.extend([1, 2]);
+    append_fastload_string(&mut bytes, 3, identity);
+    bytes.extend([1, 2, 1]);
+
+    let mut structure = vec![0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+    structure.extend(u32::try_from(bytes.len()).unwrap().to_be_bytes());
+    structure.extend(bytes);
+    structure
+}
+
+/// One roster-placed frame (part reference 4, `FRAME_UUID`, prototype `a`) and
+/// one frame that only the part-reference order can place (reference 6).
+fn roster_and_order_file(children: &[&str]) -> Vec<u8> {
+    let mut part = identified_placement(4, [1.0, 0.0, 0.0], &[1], FRAME_UUID);
+    part.extend(referenced_placement(6, [5.0, 0.0, 0.0], &[1]));
+    prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", part),
+        (
+            "/Root/UG_PART/ExternalReferences",
+            external_children(children, &[]),
+        ),
+        (
+            "/Root/FastLoad/Structure",
+            fastload_structure_with_one_use(FRAME_UUID, "a"),
+        ),
+    ])
 }
 
 /// `EXTREFSTREAM` with one record of `O` entries: the owning part, then
@@ -312,6 +402,66 @@ fn ascending_part_references_select_the_ordered_children() {
     assert!(!has_loss(
         &result,
         NxLossCode::AssemblyPlacementFrameUnresolved
+    ));
+}
+
+#[test]
+fn persistent_roster_identity_selects_the_child_of_its_placement() {
+    let result = decode(prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            referenced_placement(4, [1.0, 0.0, 0.0], &[1]),
+        ),
+        (
+            "/Root/UG_PART/ExternalReferences",
+            external_children(&["b.prt", "a.prt"], &[]),
+        ),
+        (
+            "/Root/FastLoad/Structure",
+            fastload_structure_with_one_use("host.GenuineInt.1.0.2.3", "a"),
+        ),
+    ]));
+    let occurrences = component_occurrences(&result);
+    assert_eq!(occurrences.len(), 1);
+    assert_eq!(child_path(&result, occurrences[0]), Some("a.prt"));
+}
+
+#[test]
+fn part_reference_order_that_contradicts_the_roster_keeps_its_other_children() {
+    let result = decode(roster_and_order_file(&["b.prt", "a.prt"]));
+    let occurrences = component_occurrences(&result);
+    assert_eq!(occurrences.len(), 2);
+    let mut placed = occurrences
+        .into_iter()
+        .map(|occurrence| {
+            let x = occurrence.transform.unwrap().affine_rows()[0][3];
+            (x, child_path(&result, occurrence))
+        })
+        .collect::<Vec<_>>();
+    placed.sort_by(|left, right| left.0.total_cmp(&right.0));
+    for ((x, child), expected) in placed.into_iter().zip([1.0, 5.0]) {
+        assert!((x - expected).abs() < 1e-12);
+        assert_eq!(child, Some("a.prt"));
+    }
+    assert!(has_loss(
+        &result,
+        NxLossCode::AssemblyPlacementOrderContradicted
+    ));
+    assert!(!has_loss(
+        &result,
+        NxLossCode::AssemblyPlacementFrameUnresolved
+    ));
+
+    let agreeing = decode(roster_and_order_file(&["a.prt", "b.prt"]));
+    let mut placed = component_occurrences(&agreeing)
+        .into_iter()
+        .map(|occurrence| child_path(&agreeing, occurrence))
+        .collect::<Vec<_>>();
+    placed.sort_unstable();
+    assert_eq!(placed, [Some("a.prt"), Some("b.prt")]);
+    assert!(!has_loss(
+        &agreeing,
+        NxLossCode::AssemblyPlacementOrderContradicted
     ));
 }
 

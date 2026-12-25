@@ -7,11 +7,10 @@ use super::analytic_segment_intersections;
 use super::angle_strictly_inside_arc;
 use super::arrangement_region_containing_points;
 use super::closed_sketch_profiles;
-use super::point_on_sketch_entity;
+use super::point_on_sketch_curve;
 use super::region_containing_points;
 use super::sketch_arrangement_faces;
 use super::ProfileBoundary;
-use super::ProfileBoundarySegment;
 use super::ProfileGeometryWork;
 use super::MAX_ARRANGEMENT_WALK_WORK;
 use crate::design::dimensions::point_lies_on_sketch_geometry;
@@ -28,6 +27,7 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
@@ -37,6 +37,15 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 const EPS_ARRANGEMENT_SESSION: f64 = 1.0e-7;
+
+fn line_entity(sketch: &SketchId, id: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
+    SketchEntity::new(
+        SketchEntityId::mint(id).expect("fixture edge ID"),
+        sketch.clone(),
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+            .expect("valid line geometry"),
+    )
+}
 
 #[test]
 fn subdivision_count_requires_positive_target_error() {
@@ -56,27 +65,35 @@ fn positive_radius(value: f64) -> PositiveLength {
     PositiveLength::try_from(value).unwrap()
 }
 
-#[test]
-fn profile_polyline_keeps_finite_samples_in_a_wide_nurbs_domain() {
-    let sketch_id = SketchId::mint("synthetic:test:id#wide-profile").unwrap();
-    let curve = PcurveNurbs::from_lanes(
+/// The linear NURBS from `(0, 0)` to `(1, 0)` over `[low, high]`.
+fn unit_segment_nurbs(low: f64, high: f64) -> PcurveNurbs {
+    PcurveNurbs::from_lanes(
         1,
-        vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
+        vec![low, low, high, high],
         vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
         None,
         false,
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// The profile polyline of the whole of [`unit_segment_nurbs`].
+fn unit_segment_polyline(name: &str, low: f64, high: f64) -> Vec<Point2> {
     let entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#wide-profile-curve").unwrap(),
-        sketch_id,
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+        SketchEntityId::mint(format!("synthetic:test:id#{name}-curve")).unwrap(),
+        SketchId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(unit_segment_nurbs(low, high))),
     );
-    let points = crate::test_support::with_decode_context(|decode_ctx| {
-        super::profile_use_polyline(&entity, [-f64::MAX, f64::MAX], false, 0.01, decode_ctx)
+    crate::test_support::with_decode_context(|decode_ctx| {
+        super::profile_use_polyline(&entity, [low, high], false, 0.01, decode_ctx)
     })
     .unwrap()
-    .expect("finite wide NURBS profile samples");
+    .expect("finite NURBS profile samples")
+}
+
+#[test]
+fn profile_polyline_keeps_finite_samples_in_a_wide_nurbs_domain() {
+    let points = unit_segment_polyline("wide-profile", -f64::MAX, f64::MAX);
     assert_eq!(points.first(), Some(&Point2::new(0.0, 0.0)));
     assert_eq!(points.last(), Some(&Point2::new(1.0, 0.0)));
     assert!(points.iter().all(Point2::is_finite));
@@ -84,14 +101,7 @@ fn profile_polyline_keeps_finite_samples_in_a_wide_nurbs_domain() {
 
 #[test]
 fn certified_nurbs_tubes_cover_a_wide_finite_parameter_span() {
-    let curve = PcurveNurbs::from_lanes(
-        1,
-        vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
-        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("wide finite NURBS pcurve");
+    let curve = unit_segment_nurbs(-f64::MAX, f64::MAX);
     let tubes = crate::test_support::with_decode_context(|decode_ctx| {
         super::certified_nurbs_tubes(&curve, 0.5, &local_profile_work(), decode_ctx)
     })
@@ -112,26 +122,8 @@ fn certified_nurbs_tubes_cover_a_wide_finite_parameter_span() {
 
 #[test]
 fn profile_polyline_keeps_a_finite_midpoint_near_the_float_limit() {
-    let sketch_id = SketchId::mint("synthetic:test:id#high-domain-profile").unwrap();
     let lower = f64::MAX * 0.5;
-    let curve = PcurveNurbs::from_lanes(
-        1,
-        vec![lower, lower, f64::MAX, f64::MAX],
-        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-        None,
-        false,
-    )
-    .unwrap();
-    let entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#high-domain-profile-curve").unwrap(),
-        sketch_id,
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
-    );
-    let points = crate::test_support::with_decode_context(|decode_ctx| {
-        super::profile_use_polyline(&entity, [lower, f64::MAX], false, 0.01, decode_ctx)
-    })
-    .unwrap()
-    .expect("finite midpoint near the float limit");
+    let points = unit_segment_polyline("high-domain-profile", lower, f64::MAX);
     assert_eq!(points.first(), Some(&Point2::new(0.0, 0.0)));
     assert_eq!(points.last(), Some(&Point2::new(1.0, 0.0)));
     assert!(points.iter().any(|point| point.u > 0.0 && point.u < 1.0));
@@ -644,11 +636,11 @@ fn coincident_circle_arc_arrangement_resolves_trimmed_faces() {
 
 #[test]
 fn analytic_arrangement_intersections_include_hidden_second_crossing() {
-    let line = ProfileBoundarySegment::Line {
+    let line = PlanarSegment::Line {
         start: Point2::new(-2.0, 0.0),
         end: Point2::new(2.0, 0.0),
     };
-    let circle = ProfileBoundarySegment::Arc {
+    let circle = PlanarSegment::Arc {
         center: Point2::new(0.0, 0.0),
         radius: positive_radius(1.0),
         start_angle: 0.0,
@@ -745,11 +737,11 @@ fn polygon_and_circle_boundaries_resolve_one_atomic_region() {
 #[test]
 fn circular_arc_loop_uses_analytic_containment_and_distance() {
     let segments = vec![
-        ProfileBoundarySegment::Line {
+        PlanarSegment::Line {
             start: Point2::new(0.0, -2.0),
             end: Point2::new(0.0, 2.0),
         },
-        ProfileBoundarySegment::Arc {
+        PlanarSegment::Arc {
             center: Point2::new(0.0, 0.0),
             radius: positive_radius(2.0),
             start_angle: std::f64::consts::FRAC_PI_2,
@@ -762,10 +754,15 @@ fn circular_arc_loop_uses_analytic_containment_and_distance() {
         radius: positive_radius(0.5),
     };
 
-    assert!(boundary.contains_point(Point2::new(-1.0, 0.0)));
-    assert!(!boundary.contains_point(Point2::new(1.0, 0.0)));
-    assert!(!boundary.contains_point(Point2::new(-1.0, -2.0)));
-    assert!(!boundary.contains_point(Point2::new(-1.0, 2.0)));
+    for (point, inside) in [
+        ((-1.0, 0.0), true),
+        ((1.0, 0.0), false),
+        ((-1.0, -2.0), false),
+        ((-1.0, 2.0), false),
+    ] {
+        let held = boundary.contains_point(Point2::new(point.0, point.1));
+        assert_eq!(held, Some(inside), "{point:?}");
+    }
     assert!(boundary.strictly_contains(&hole));
 }
 
@@ -778,11 +775,11 @@ fn polygon_and_arc_loop_containment_requires_disjoint_boundaries() {
         Point2::new(-2.0, 2.0),
     ]);
     let arc_loop = ProfileBoundary::CircularArcLoop(vec![
-        ProfileBoundarySegment::Line {
+        PlanarSegment::Line {
             start: Point2::new(-1.0, 0.0),
             end: Point2::new(1.0, 0.0),
         },
-        ProfileBoundarySegment::Arc {
+        PlanarSegment::Arc {
             center: Point2::new(0.0, 0.0),
             radius: positive_radius(1.0),
             start_angle: 0.0,
@@ -794,11 +791,11 @@ fn polygon_and_arc_loop_containment_requires_disjoint_boundaries() {
     assert!(!arc_loop.strictly_contains(&polygon));
 
     let crossing = ProfileBoundary::CircularArcLoop(vec![
-        ProfileBoundarySegment::Line {
+        PlanarSegment::Line {
             start: Point2::new(-3.0, 0.0),
             end: Point2::new(3.0, 0.0),
         },
-        ProfileBoundarySegment::Arc {
+        PlanarSegment::Arc {
             center: Point2::new(0.0, 0.0),
             radius: positive_radius(3.0),
             start_angle: 0.0,
@@ -813,11 +810,11 @@ fn polygon_and_arc_loop_containment_requires_disjoint_boundaries() {
 fn arc_loop_containment_rejects_crossing_and_touching_segments() {
     let d_loop = |center_u: f64, radius: f64| {
         ProfileBoundary::CircularArcLoop(vec![
-            ProfileBoundarySegment::Line {
+            PlanarSegment::Line {
                 start: Point2::new(center_u, -radius),
                 end: Point2::new(center_u, radius),
             },
-            ProfileBoundarySegment::Arc {
+            PlanarSegment::Arc {
                 center: Point2::new(center_u, 0.0),
                 radius: positive_radius(radius),
                 start_angle: std::f64::consts::FRAC_PI_2,
@@ -839,9 +836,9 @@ fn arc_loop_containment_rejects_crossing_and_touching_segments() {
 #[test]
 fn historical_edge_positions_require_a_complete_state_chain() {
     let mut topology = crate::history_records::AsmHistoricalTopology {
-        edges: vec![7],
-        vertices: vec![8, 9],
-        points: vec![18, 19],
+        edges: vec![7].into(),
+        vertices: vec![8, 9].into(),
+        points: vec![18, 19].into(),
         edge_vertices: vec![crate::history_records::AsmHistoricalEdge {
             edge: 7,
             start_vertex: 8,
@@ -966,14 +963,14 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         )
         .unwrap(),
     );
-    assert!(point_on_sketch_entity(
+    assert!(point_on_sketch_curve(
         Point2::new(0.0, 2.0),
-        &arc,
+        &arc.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
-    assert!(!point_on_sketch_entity(
+    assert!(!point_on_sketch_curve(
         Point2::new(-2.0, 0.0),
-        &arc,
+        &arc.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
     let clockwise_arc = entity(
@@ -1008,14 +1005,14 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         )
         .unwrap(),
     )));
-    assert!(point_on_sketch_entity(
+    assert!(point_on_sketch_curve(
         Point2::new(3.0, 2.0),
-        &nurbs,
+        &nurbs.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
-    assert!(!point_on_sketch_entity(
+    assert!(!point_on_sketch_curve(
         Point2::new(2.0, 4.0),
-        &nurbs,
+        &nurbs.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
     let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &nurbs.geometry else {
@@ -1032,11 +1029,49 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         0.375,
     )
     .unwrap();
-    assert!(point_on_sketch_entity(
+    assert!(point_on_sketch_curve(
         *interior.as_raw(),
-        &nurbs,
+        &nurbs.geometry,
         EPS_CONTAINMENT_DISTANCE,
     ));
+}
+
+#[test]
+fn a_point_past_the_end_of_a_long_line_is_off_it_by_its_distance() {
+    let line = SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(100.0, 0.0)).unwrap();
+    let on = |u| point_on_sketch_curve(Point2::new(u, 0.0), &line, EPS_CONTAINMENT_LINEAR);
+    for past in [0.5, 1.5, 50.0].map(|factor| factor * EPS_CONTAINMENT_LINEAR) {
+        let within = past <= EPS_CONTAINMENT_LINEAR;
+        assert_eq!(on(-past), within, "{past}");
+        assert_eq!(on(100.0 + past), within, "{past}");
+    }
+}
+
+#[test]
+fn both_ends_of_an_arc_take_the_same_tolerance() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let radius = 2.0;
+    let at = |angle: f64| Point2::new(radius * angle.cos(), radius * angle.sin());
+    for [start, end] in [[0.0, FRAC_PI_2], [FRAC_PI_2, 0.0], [-FRAC_PI_2, PI]] {
+        let arc = SketchGeometry::arc(
+            Point2::new(0.0, 0.0),
+            Length::new(radius).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(start).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(end).unwrap(),
+        )
+        .unwrap();
+        let outward = if end > start { 1.0 } else { -1.0 };
+        for (angle, outward) in [(start, -outward), (end, outward)] {
+            for (factor, within) in [(-50.0, true), (0.5, true), (1.5, false)] {
+                let beyond = outward * factor * EPS_CONTAINMENT_LINEAR / radius;
+                assert_eq!(
+                    point_on_sketch_curve(at(angle + beyond), &arc, EPS_CONTAINMENT_LINEAR),
+                    within,
+                    "[{start}, {end}] at {angle}, {factor}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1109,21 +1144,34 @@ fn unbranched_closed_sketch_components_project_as_ordered_profiles() {
 #[test]
 fn branched_line_graph_projects_each_bounded_face() {
     let sketch = SketchId::mint("f3d:model:sketch#branched-profile").unwrap();
-    let line = |id: &str, start: (f64, f64), end: (f64, f64)| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
-        )
-    };
     let entities = vec![
-        line("synthetic:test:id#bottom-left", (0.0, 0.0), (1.0, 0.0)),
-        line("synthetic:test:id#bottom-right", (1.0, 0.0), (2.0, 0.0)),
-        line("synthetic:test:id#right", (2.0, 0.0), (2.0, 1.0)),
-        line("synthetic:test:id#top-right", (2.0, 1.0), (1.0, 1.0)),
-        line("synthetic:test:id#top-left", (1.0, 1.0), (0.0, 1.0)),
-        line("synthetic:test:id#left", (0.0, 1.0), (0.0, 0.0)),
-        line("synthetic:test:id#divider", (1.0, 0.0), (1.0, 1.0)),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#bottom-left",
+            (0.0, 0.0),
+            (1.0, 0.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#bottom-right",
+            (1.0, 0.0),
+            (2.0, 0.0),
+        ),
+        line_entity(&sketch, "synthetic:test:id#right", (2.0, 0.0), (2.0, 1.0)),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#top-right",
+            (2.0, 1.0),
+            (1.0, 1.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#top-left",
+            (1.0, 1.0),
+            (0.0, 1.0),
+        ),
+        line_entity(&sketch, "synthetic:test:id#left", (0.0, 1.0), (0.0, 0.0)),
+        line_entity(&sketch, "synthetic:test:id#divider", (1.0, 0.0), (1.0, 1.0)),
     ];
 
     let profiles = crate::test_support::with_decode_context(|decode_ctx| {
@@ -1140,22 +1188,55 @@ fn branched_line_graph_projects_each_bounded_face() {
 #[test]
 fn branched_line_graph_with_a_shared_corner_projects_bounded_faces() {
     let sketch = SketchId::mint("f3d:model:sketch#shared-corner-profile").unwrap();
-    let line = |id: &str, start: (f64, f64), end: (f64, f64)| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
-        )
-    };
     let entities = vec![
-        line("synthetic:test:id#outer-bottom", (0.0, 0.0), (31.0, 0.0)),
-        line("synthetic:test:id#outer-right", (31.0, 0.0), (31.0, 47.0)),
-        line("synthetic:test:id#outer-top", (31.0, 47.0), (0.0, 47.0)),
-        line("synthetic:test:id#outer-left", (0.0, 47.0), (0.0, 0.0)),
-        line("synthetic:test:id#inner-top", (0.0, 47.0), (9.0, 47.0)),
-        line("synthetic:test:id#inner-right", (9.0, 47.0), (9.0, 41.0)),
-        line("synthetic:test:id#inner-bottom", (9.0, 41.0), (0.0, 41.0)),
-        line("synthetic:test:id#inner-left", (0.0, 41.0), (0.0, 47.0)),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#outer-bottom",
+            (0.0, 0.0),
+            (31.0, 0.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#outer-right",
+            (31.0, 0.0),
+            (31.0, 47.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#outer-top",
+            (31.0, 47.0),
+            (0.0, 47.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#outer-left",
+            (0.0, 47.0),
+            (0.0, 0.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#inner-top",
+            (0.0, 47.0),
+            (9.0, 47.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#inner-right",
+            (9.0, 47.0),
+            (9.0, 41.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#inner-bottom",
+            (9.0, 41.0),
+            (0.0, 41.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#inner-left",
+            (0.0, 41.0),
+            (0.0, 47.0),
+        ),
     ];
 
     let profiles = crate::test_support::with_decode_context(|decode_ctx| {
@@ -1235,37 +1316,6 @@ fn an_arc_shorter_than_twice_the_tolerance_has_no_strict_interior() {
 }
 
 #[test]
-fn numerical_audit_line_circle_intersections_are_scale_invariant() {
-    for radius in [1.0e-150, 1.0e-4, 1.0, 1.0e150] {
-        let circle = ProfileBoundarySegment::Arc {
-            center: Point2::new(0.0, 0.0),
-            radius: positive_radius(radius),
-            start_angle: 0.0,
-            end_angle: std::f64::consts::TAU,
-        };
-        assert!(super::line_arc_intersection_points(
-            (
-                Point2::new(-radius, 2.0 * radius),
-                Point2::new(radius, 2.0 * radius)
-            ),
-            &circle
-        )
-        .unwrap()
-        .iter()
-        .all(Option::is_none));
-        let tangent = super::line_arc_intersection_points(
-            (Point2::new(-radius, radius), Point2::new(radius, radius)),
-            &circle,
-        )
-        .unwrap();
-        assert_eq!(
-            tangent.into_iter().flatten().collect::<Vec<_>>(),
-            vec![Point2::new(0.0, radius)]
-        );
-    }
-}
-
-#[test]
 fn numerical_followup_profile_speed_bound_retains_common_weights() {
     for weight in [1.0, 1e-200, 1e200] {
         let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
@@ -1308,18 +1358,18 @@ fn implicit_profile_unit_weights_match_explicit_units() {
 #[test]
 fn numerical_followup_boolean_line_arc_matches_point_intersections() {
     let radius = 1e-4;
-    let arc = ProfileBoundarySegment::Arc {
+    let arc = PlanarSegment::Arc {
         center: Point2::new(0., 0.),
         radius: positive_radius(radius),
         start_angle: 0.,
         end_angle: std::f64::consts::TAU,
     };
-    let line = ProfileBoundarySegment::Line {
+    let line = PlanarSegment::Line {
         start: Point2::new(-radius, 2. * radius),
         end: Point2::new(radius, 2. * radius),
     };
     assert!(!super::boundary_segments_intersect(&line, &arc));
-    let point = ProfileBoundarySegment::Line {
+    let point = PlanarSegment::Line {
         start: Point2::new(radius, 0.),
         end: Point2::new(radius, 0.),
     };
@@ -1331,20 +1381,17 @@ fn scaled_planar_intersections_preserve_separation_and_witnesses() {
     for r in [1e-200, 1e-100, 1., 1e200] {
         let a = Point2::new(0., 0.);
         let b = Point2::new(r, 0.);
-        assert!(!super::segments_intersect(
+        assert!(!super::chords_meet(
             (a, b),
             (Point2::new(0., 2. * r), Point2::new(r, 2. * r))
         ));
-        assert!(super::segments_intersect(
+        assert!(super::chords_meet(
             (a, Point2::new(r, r)),
             (Point2::new(0., r), b)
         ));
         assert_eq!(super::point_distance(a, b), r);
-        assert_eq!(
-            super::point_segment_distance(Point2::new(0.5 * r, r), (a, b)),
-            r
-        );
-        let arc = |x| ProfileBoundarySegment::Arc {
+        assert_eq!(point_chord_distance(Point2::new(0.5 * r, r), (a, b)), r);
+        let arc = |x| PlanarSegment::Arc {
             center: Point2::new(x, 0.),
             radius: positive_radius(r),
             start_angle: 0.,
@@ -1360,57 +1407,13 @@ fn scaled_planar_intersections_preserve_separation_and_witnesses() {
 }
 
 #[test]
-fn disparate_segment_and_point_scales_preserve_distance() {
-    let segment = (Point2::new(0., 0.), Point2::new(1e-200, 0.));
-    assert_eq!(
-        super::point_segment_distance(Point2::new(0., 1e200), segment),
-        1e200
-    );
-    let arc = ProfileBoundarySegment::Arc {
-        center: Point2::new(0., 0.),
-        radius: positive_radius(1e-6),
-        start_angle: 0.,
-        end_angle: std::f64::consts::TAU,
-    };
-    assert!(super::line_arc_intersection_points(
-        (Point2::new(-1e200, 1.), Point2::new(1e200, 1.)),
-        &arc
-    )
-    .unwrap()
-    .iter()
-    .all(Option::is_none));
-}
-
-const LARGE_LINE_TOLERANCE: f64 = 1e-6;
-#[test]
-fn numerical_0922b_line_arc_crossings() {
-    let arc = ProfileBoundarySegment::Arc {
-        center: Point2::new(0., 0.),
-        radius: positive_radius(0.001),
-        start_angle: 0.,
-        end_angle: std::f64::consts::TAU,
-    };
-    for half in [0.001, 1., 1e4] {
-        let points = super::line_arc_intersection_points(
-            (Point2::new(-half, 0.), Point2::new(half, 0.)),
-            &arc,
-        )
-        .unwrap();
-        println!("Fusion line[-{half},{half}],r=.001 => {points:?}");
-        assert_eq!(
-            points.into_iter().flatten().collect::<Vec<_>>(),
-            vec![Point2::new(-0.001, 0.), Point2::new(0.001, 0.)]
-        );
-    }
-}
-#[test]
 fn numerical_0922b_large_line_crossing() {
     for s in [1., 1e200] {
-        let a = ProfileBoundarySegment::Line {
+        let a = PlanarSegment::Line {
             start: Point2::new(-s, 0.),
             end: Point2::new(s, 0.),
         };
-        let b = ProfileBoundarySegment::Line {
+        let b = PlanarSegment::Line {
             start: Point2::new(0., -s),
             end: Point2::new(0., s),
         };
@@ -1422,38 +1425,11 @@ fn numerical_0922b_large_line_crossing() {
         );
     }
 }
-#[test]
-fn numerical_0922b_large_line_split() {
-    for scale in [1., 1e200] {
-        let line = SketchGeometry::line(Point2::new(0., 0.), Point2::new(scale, 0.)).unwrap();
-        let r = super::arrangement_split_parameters(
-            &line,
-            [0., 1.],
-            &[Point2::new(0.5 * scale, 0.)],
-            LARGE_LINE_TOLERANCE,
-        )
-        .unwrap()
-        .unwrap();
-        println!("Fusion split scale{scale:e}: {r:?}");
-        assert_eq!(r, vec![0., 0.5, 1.]);
-    }
-}
-#[test]
-fn numerical_0922b_wide_segment_incidence() {
-    for scale in [1., 1e308] {
-        let r = super::point_segment_distance(
-            Point2::new(0., 0.),
-            (Point2::new(-scale, 0.), Point2::new(scale, 0.)),
-        );
-        println!("Fusion segment[-{scale:e},{scale:e}],origin distance{r:e}");
-        assert_eq!(r, 0.);
-    }
-}
-
 mod arrangement_routes;
 mod branched_profiles;
 mod certified_boundaries;
 mod circular_regions;
+mod elliptical_profiles;
 mod exact_arc_containment;
 mod predicates;
 mod profile_work;
@@ -1508,26 +1484,24 @@ fn sketch_arrangement_faces_within_local_work_reports_no_loss() {
     assert!(work.losses().is_empty());
 }
 
-#[test]
-fn arrangement_cycle_scan_skips_when_its_work_count_overflows() {
+/// `count` edges of one entity that close into a ring.
+fn ring_edges(count: usize) -> Vec<super::SketchArrangementEdge> {
     let entity = SketchEntityId::mint("synthetic:test:id#ring").unwrap();
-    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
-        entity,
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-            0.0, 1.0,
-        ])
-        .unwrap(),
-        reversed: false,
-    };
-    let mut edges: Vec<_> = (0..3)
+    let boundary = forward_boundary_use(entity, [0.0, 1.0]);
+    (0..count)
         .map(|index| super::SketchArrangementEdge {
-            nodes: [index, (index + 1) % 3],
+            nodes: [index, (index + 1) % count],
             boundary: boundary.clone(),
             entity: 0,
             polyline: Vec::new(),
             coincident: Vec::new(),
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn arrangement_cycle_scan_skips_when_its_work_count_overflows() {
+    let mut edges = ring_edges(3);
     assert_eq!(super::arrangement_cycle_work(edges.len(), usize::MAX), None);
     // An unlimited counter shows the overflow, not the limit, ends the scan.
     let budget = WorkBudget::new(usize::MAX);
@@ -1541,24 +1515,7 @@ fn arrangement_cycle_scan_skips_when_its_work_count_overflows() {
 
 #[test]
 fn arrangement_ring_cycle_scan_skips_past_local_budget() {
-    let entity = SketchEntityId::mint("synthetic:test:id#ring").unwrap();
-    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
-        entity,
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-            0.0, 1.0,
-        ])
-        .unwrap(),
-        reversed: false,
-    };
-    let mut edges: Vec<_> = (0..500)
-        .map(|index| super::SketchArrangementEdge {
-            nodes: [index, (index + 1) % 500],
-            boundary: boundary.clone(),
-            entity: 0,
-            polyline: Vec::new(),
-            coincident: Vec::new(),
-        })
-        .collect();
+    let mut edges = ring_edges(500);
     let budget = cadmpeg_core::decode::WorkBudget::new(1);
     crate::test_support::with_decode_context(|ctx| {
         super::arrangement_retain_cycle_edges(&mut edges, 500, &budget, ctx).unwrap();
@@ -1608,6 +1565,20 @@ fn arrangement_focus_keeps_only_curves_with_connected_boxes() {
     assert!(super::arrangement_focus(&sketch, &entities, &focus, 1.0e-7).is_none());
 }
 
+fn forward_boundary_use(
+    entity: SketchEntityId,
+    parameter_range: [f64; 2],
+) -> crate::design::profiles::SketchProfileBoundaryUse {
+    crate::design::profiles::SketchProfileBoundaryUse {
+        entity,
+        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
+            parameter_range,
+        )
+        .unwrap(),
+        reversed: false,
+    }
+}
+
 fn boundary_overlap_entity(name: &str, geometry: SketchGeometry) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
@@ -1625,14 +1596,7 @@ fn coincident_line_boundary_requires_positive_length_overlap() {
         )
     };
     let carrier = line("carrier", 0.0, 2.0);
-    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
-        entity: carrier.id().clone(),
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-            0.25, 0.75,
-        ])
-        .unwrap(),
-        reversed: false,
-    };
+    let boundary = forward_boundary_use(carrier.id().clone(), [0.25, 0.75]);
     let entities = [carrier];
     for (name, start, end, expected) in [
         ("reversed", 1.25, 0.75, true),
@@ -1661,15 +1625,7 @@ fn coincident_circle_boundary_checks_center_radius_and_arc_length() {
         )
     };
     let carrier = circle("carrier", 0.0, 2.0);
-    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
-        entity: carrier.id().clone(),
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-            0.0,
-            std::f64::consts::FRAC_PI_2,
-        ])
-        .unwrap(),
-        reversed: false,
-    };
+    let boundary = forward_boundary_use(carrier.id().clone(), [0.0, std::f64::consts::FRAC_PI_2]);
     let entities = [carrier];
     for (name, center, radius, expected) in [
         ("coincident", 0.0, 2.0, true),
@@ -1720,30 +1676,23 @@ fn profile_bounds_keep_the_tolerance_band_of_rational_curves() {
         )
     };
     let positive = curve(1.0e12);
-    let bounds = super::Bounds::entity(&positive, tolerance).unwrap();
+    let bounds = super::Bounds::curve(&positive.geometry, tolerance).unwrap();
     assert!(!bounds.excludes(Point2::new(1.0 + tolerance - 1.0e-12, 0.0)));
     assert!(bounds.excludes(Point2::new(1.0 + tolerance + 1.0e-12, 0.0)));
-    assert!(super::Bounds::entity(&curve(-1.0), tolerance).is_none());
+    assert!(super::Bounds::curve(&curve(-1.0).geometry, tolerance).is_none());
 }
 
 #[test]
 fn boundary_and_outside_witness_points_leave_region_selection_unresolved() {
     let sketch_id = SketchId::mint("synthetic:test:id#witness-negatives").unwrap();
-    let line = |name: &str, a: (f64, f64), b: (f64, f64)| {
-        SketchEntity::new(
-            SketchEntityId::mint(name).unwrap(),
-            sketch_id.clone(),
-            SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
-        )
-    };
     let entities = vec![
-        line("synthetic:test:id#l0", (0.0, 0.0), (2.0, 0.0)),
-        line("synthetic:test:id#l1", (2.0, 0.0), (2.0, 2.0)),
-        line("synthetic:test:id#l2", (2.0, 2.0), (0.0, 2.0)),
-        line("synthetic:test:id#l3", (0.0, 2.0), (0.0, 0.0)),
-        line("synthetic:test:id#l4", (2.0, 0.0), (4.0, 0.0)),
-        line("synthetic:test:id#l5", (4.0, 0.0), (4.0, 2.0)),
-        line("synthetic:test:id#l6", (4.0, 2.0), (2.0, 2.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l0", (0.0, 0.0), (2.0, 0.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l1", (2.0, 0.0), (2.0, 2.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l2", (2.0, 2.0), (0.0, 2.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l3", (0.0, 2.0), (0.0, 0.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l4", (2.0, 0.0), (4.0, 0.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l5", (4.0, 0.0), (4.0, 2.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l6", (4.0, 2.0), (2.0, 2.0)),
     ];
     let sketch = Sketch {
         id: sketch_id,

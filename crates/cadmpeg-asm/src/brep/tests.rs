@@ -4,17 +4,18 @@
 //! procedural carrier classification.
 use cadmpeg_test_support::edit;
 
-use super::emit::{emit_attributes, emit_edges, CurveSenseRefs};
+use super::dense::{
+    IdCache, ReachableBits, RecordTableView, R_EDGE, R_EMITTED_ATTR, R_EMITTED_SHELL, R_LOOP,
+};
+use super::emit::{emit_attributes_dense, emit_container_rows, emit_edges, CurveSenseRefs};
 use super::geometry::{
-    analytic_procedural_surface, classify_body_kinds, collapsed_edges,
-    edge_pcurve_parameter_ranges, faced_body_kind, is_asm_stream_delimiter, is_known_record_head,
-    pcurve_ranges_on_domain, point_vector, rational_four_arc_circle, straight_parameter_scale,
+    analytic_procedural_surface, classify_body_kinds, coedge_pcurve_interval, collapsed_edges,
+    is_known_record_head, is_stream_delimiter, point_vector, rational_four_arc_circle,
+    straight_parameter_scale,
 };
 use super::records::{self, BodyNativeKey};
 use super::topology::{shell_faces, shell_wire_roots, subshell_ancestor_shells};
-use super::{
-    decode_with_purpose, id, inherited_attribute_target, AsmBrep, DecodePurpose, FastSet, Reachable,
-};
+use super::{decode_with_purpose, id, AsmBrep, DecodePurpose, FastSet, Reachable};
 use crate::ids::IdFormat;
 use crate::kernel_header::RefWidth;
 use crate::nurbs;
@@ -27,6 +28,7 @@ use cadmpeg_ir::topology::{Loop, Shell};
 use std::collections::HashMap;
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
+const NO_RECORDS: &[Record] = &[];
 
 fn exact_circle_directrix() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     let center = Point3::new(2.0, 3.0, 4.0);
@@ -388,11 +390,16 @@ fn unreferenced_carrier_heads_are_not_application_records() {
 }
 
 #[test]
-fn asm_stream_delimiters_are_not_application_records() {
-    for name in ["Begin-of-ASM-History-Data", "End-of-ASM-data"] {
-        assert!(is_asm_stream_delimiter(name));
+fn stream_delimiters_are_not_application_records() {
+    for name in [
+        "Begin-of-ACIS-History-Data",
+        "Begin-of-ASM-History-Data",
+        "End-of-ACIS-data",
+        "End-of-ASM-data",
+    ] {
+        assert!(is_stream_delimiter(name));
     }
-    assert!(!is_asm_stream_delimiter("ATTRIB_CUSTOM-attrib"));
+    assert!(!is_stream_delimiter("ATTRIB_CUSTOM-attrib"));
 }
 
 #[test]
@@ -593,6 +600,67 @@ End-of-ASM-data \n";
     .expect("fixture is within the service input limit");
 }
 
+/// Forward faces on self-intersecting tori. A negative major radius selects the
+/// inner sheet, where the neutral normal `Su × Sv` points toward the tube
+/// center, so there the positive-minor face reverses. The outer sheet and a
+/// ring torus with a negative major radius follow the minor-radius sign.
+#[test]
+fn an_inner_sheet_torus_face_reverses_for_a_positive_minor_radius() {
+    let source: &[u8] = b"23200 0 1 0 \n\
+14 cadmpeg-tests 4 ACIS 0 \n\
+1 1e-06 1e-10 \n\
+body $-1 -1 $-1 $1 $-1 $-1 #\n\
+lump $-1 -1 $-1 $-1 $2 $0 #\n\
+shell $-1 -1 $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 -1 $-1 $4 $-1 $2 $-1 $9 forward single #\n\
+face $-1 -1 $-1 $5 $-1 $2 $-1 $10 forward single #\n\
+face $-1 -1 $-1 $6 $-1 $2 $-1 $11 forward single #\n\
+face $-1 -1 $-1 $7 $-1 $2 $-1 $12 forward single #\n\
+face $-1 -1 $-1 $8 $-1 $2 $-1 $13 forward single #\n\
+face $-1 -1 $-1 $-1 $-1 $2 $-1 $14 forward single #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 -1 -3 1 0 0 forward_v I I I I #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 -1 3 1 0 0 forward_v I I I I #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 1 -3 1 0 0 forward_v I I I I #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 1 3 1 0 0 forward_v I I I I #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 -6 -2 1 0 0 forward_v I I I I #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 -6 2 1 0 0 forward_v I I I I #\n\
+End-of-ASM-data \n";
+    crate::test_support::with_service_context(source, |ctx| {
+        let parsed = crate::sat::parse(ctx, source).expect("synthetic SAT stream");
+        let header = parsed.header.as_kernel_header();
+        let brep = super::decode_with_header(
+            ctx,
+            &parsed.records,
+            source,
+            Some(&header),
+            "stream",
+            FORMAT,
+            DecodePurpose::Model,
+        )
+        .expect("synthetic torus faces decode");
+
+        let senses = brep.faces.iter().map(|face| face.sense).collect::<Vec<_>>();
+        assert_eq!(
+            senses,
+            [
+                cadmpeg_ir::topology::Sense::Forward,
+                cadmpeg_ir::topology::Sense::Reversed,
+                cadmpeg_ir::topology::Sense::Reversed,
+                cadmpeg_ir::topology::Sense::Forward,
+                cadmpeg_ir::topology::Sense::Reversed,
+                cadmpeg_ir::topology::Sense::Forward
+            ]
+        );
+        let flipped = brep
+            .face_sidedness
+            .iter()
+            .map(|sidedness| sidedness.carrier_flipped)
+            .collect::<Vec<_>>();
+        assert_eq!(flipped, [false, true, true, false, true, false]);
+    })
+    .expect("fixture is within the service input limit");
+}
+
 fn edge_by_record(brep: &AsmBrep, index: i64) -> &cadmpeg_ir::topology::Edge {
     let edge = EdgeId::mint(id(FORMAT, index).as_str()).expect("identity grammar");
     brep.edges
@@ -676,10 +744,38 @@ fn null_curve_edge_between_distinct_vertices_stays_curveless() {
     .expect("fixture is within the service input limit");
 }
 
+/// Emit the attributes of `records` into `brep`, whose entities are the
+/// `(record position, emitted kind)` pairs of `emitted`, and return the indices
+/// of the emitted attribute records.
+fn emit_attributes(
+    brep: &mut AsmBrep,
+    records: &[Record],
+    emitted: &[(usize, u32)],
+) -> FastSet<i64> {
+    let view = RecordTableView::new(None, records).expect("record table");
+    let mut reach = ReachableBits::new(&view, false);
+    for &(pos, kind) in emitted {
+        reach.insert(pos, kind);
+    }
+    emit_attributes_dense(
+        brep,
+        records,
+        &view,
+        &super::FastMap::default(),
+        &mut reach,
+        &mut IdCache::new(FORMAT, &view),
+        FORMAT,
+    )
+    .expect("finite attribute values");
+    (0..records.len())
+        .filter(|&pos| reach.has(pos, R_EMITTED_ATTR))
+        .map(|pos| view.indices[pos])
+        .collect()
+}
+
 #[test]
 fn nested_attributes_inherit_their_topology_owner() {
     use cadmpeg_ir::attributes::AttributeTarget;
-    use cadmpeg_ir::ids::EdgeId;
 
     let current_attribute = |index, owner| Record {
         index,
@@ -710,28 +806,36 @@ fn nested_attributes_inherit_their_topology_owner() {
         offset: 0,
         len: 0,
     };
-    let parent = current_attribute(7, 3);
-    let child = legacy_attribute(8, 7);
-    let records = super::FastMap::from_iter([(7, &parent), (8, &child)]);
-    let expected =
-        AttributeTarget::Edge(EdgeId::mint("test:model:edge#0").expect("identity grammar"));
-    let targets = HashMap::from([(3, expected.clone())]);
+    let edge = Record {
+        index: 3,
+        name: "edge".into(),
+        tokens: vec![Token::Ref(-1)].into(),
+        offset: 0,
+        len: 0,
+    };
+    let records = [
+        edge,
+        current_attribute(7, 3),
+        legacy_attribute(8, 7),
+        current_attribute(9, 10),
+        legacy_attribute(10, 9),
+    ];
+    let mut brep = AsmBrep::default();
 
     assert_eq!(
-        inherited_attribute_target(7, &records, &targets, &mut Default::default()),
-        Some(expected.clone())
+        emit_attributes(&mut brep, &records, &[(0, R_EDGE)]),
+        FastSet::from_iter([7, 8])
     );
+    let expected = AttributeTarget::Edge(EdgeId::from(id(FORMAT, 3)));
     assert_eq!(
-        inherited_attribute_target(8, &records, &targets, &mut Default::default()),
-        Some(expected)
-    );
-
-    let cycle_left = current_attribute(9, 10);
-    let cycle_right = legacy_attribute(10, 9);
-    let cycle = super::FastMap::from_iter([(9, &cycle_left), (10, &cycle_right)]);
-    assert_eq!(
-        inherited_attribute_target(9, &cycle, &targets, &mut Default::default()),
-        None
+        brep.attributes
+            .iter()
+            .map(|attribute| (attribute.id.as_str(), &attribute.target.entity))
+            .collect::<Vec<_>>(),
+        [
+            ("f3d:brep:attribute#7", &expected),
+            ("f3d:brep:attribute#8", &expected)
+        ]
     );
 }
 
@@ -836,12 +940,14 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
 
     let mut emitted = FastSet::default();
     let mut source = Vec::new();
+    let view = RecordTableView::new(None, NO_RECORDS).expect("record table");
     collect_attributes(
-        &entity,
+        entity.ref_at(0).expect("chain head"),
         &AttributeTarget::Face(FaceId::mint("test:model:face#0").expect("identity grammar")),
-        &by_index,
-        &mut emitted,
+        |index| by_index.get(&index).copied(),
+        |index| emitted.insert(index),
         &mut source,
+        &mut IdCache::new(FORMAT, &view),
         FORMAT,
     )
     .expect("finite attribute values");
@@ -927,12 +1033,14 @@ fn legacy_attribute_chain_uses_second_field_forward_link() {
 
     let mut emitted = FastSet::default();
     let mut source = Vec::new();
+    let view = RecordTableView::new(None, NO_RECORDS).expect("record table");
     collect_attributes(
-        &entity,
+        entity.ref_at(0).expect("chain head"),
         &AttributeTarget::Face(FaceId::mint("test:model:face#0").expect("identity grammar")),
-        &by_index,
-        &mut emitted,
+        |index| by_index.get(&index).copied(),
+        |index| emitted.insert(index),
         &mut source,
+        &mut IdCache::new(FORMAT, &view),
         FORMAT,
     )
     .expect("finite attribute values");
@@ -987,18 +1095,9 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
         }],
         ..AsmBrep::default()
     };
-    let by_index: super::FastMap<_, _> = records
-        .iter()
-        .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect();
-    let reach = Reachable {
-        loops: FastSet::from_iter([4]),
-        ..Reachable::default()
-    };
 
     assert_eq!(
-        emit_attributes(&mut brep, &records, &by_index, &reach, FORMAT)
-            .expect("finite attribute values"),
+        emit_attributes(&mut brep, &records, &[(3, R_EMITTED_SHELL), (4, R_LOOP)]),
         FastSet::from_iter([1, 2])
     );
     assert!(brep
@@ -1021,7 +1120,6 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
 fn lump_named_attributes_bind_to_their_owning_body() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
     use cadmpeg_ir::ids::BodyId;
-    use cadmpeg_ir::topology::{Body, BodyKind, Region};
 
     let record = |index, name: &str, tokens: Vec<Token>| Record {
         index,
@@ -1062,39 +1160,14 @@ fn lump_named_attributes_bind_to_their_owning_body() {
             ],
         ),
     ];
-    let by_index: super::FastMap<_, _> = records
-        .iter()
-        .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect();
     let body_id = BodyId::mint(id(FORMAT, 1).as_str()).expect("identity grammar");
-    let mut brep = AsmBrep {
-        bodies: vec![Body {
-            id: body_id.clone(),
-            kind: BodyKind::Sheet,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        }],
-        regions: vec![Region::new(
-            RegionId::mint(id(FORMAT, 2).as_str()).expect("identity grammar"),
-            body_id.clone(),
-            Vec::new(),
-        )],
-        ..AsmBrep::default()
-    };
 
-    let emitted = emit_attributes(
-        &mut brep,
-        &records,
-        &by_index,
-        &Reachable::default(),
-        FORMAT,
-    )
+    let brep = crate::test_support::with_service_context(&[], |ctx| {
+        emit_container_rows(ctx, &records, &[], &[], FORMAT)
+    })
+    .expect("an empty source is within the service input limit")
     .expect("finite attribute values");
 
-    assert_eq!(emitted, FastSet::from_iter([3]));
     assert_eq!(
         brep.attributes,
         vec![SourceAttribute {
@@ -1196,11 +1269,12 @@ fn subshell_wires_project_onto_the_nearest_shell() {
 }
 
 #[test]
-fn reversed_edge_negates_its_pcurve_validation_interval() {
+fn a_pcurve_interval_runs_in_the_direction_of_its_coedge() {
+    use cadmpeg_ir::topology::Sense::{Forward, Reversed};
+
     let edge = Record {
         index: 1,
         name: "edge".into(),
-
         tokens: vec![
             Token::Ref(-1),
             Token::Long(-1),
@@ -1217,26 +1291,40 @@ fn reversed_edge_negates_its_pcurve_validation_interval() {
         offset: 0,
         len: 0,
     };
-
-    assert_eq!(
-        edge_pcurve_parameter_ranges(&edge),
-        Some([[-0.55, -0.60], [0.55, 0.60]])
-    );
-    let candidate = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![
-            cadmpeg_ir::math::Point2::new(0.0, 0.0),
-            cadmpeg_ir::math::Point2::new(1.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .unwrap();
-    assert_eq!(
-        pcurve_ranges_on_domain(&candidate, Some(&edge)),
-        Some(vec![[0.55, 0.60], [0.0, 1.0]])
-    );
+    let line = |[first, last]: [f64; 2]| {
+        cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![first, first, last, last],
+            vec![
+                cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                cadmpeg_ir::math::Point2::new(1.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap()
+    };
+    // Both signs lie in the first domain, one in each of the next two and
+    // neither in the last.
+    for (domain, sense, wrapper_reversed, expected) in [
+        ([-1.0, 1.0], Forward, false, [0.55, 0.60]),
+        ([-1.0, 1.0], Forward, true, [-0.55, -0.60]),
+        ([-1.0, 1.0], Reversed, false, [-0.60, -0.55]),
+        ([-1.0, 1.0], Reversed, true, [0.60, 0.55]),
+        ([0.0, 1.0], Forward, false, [0.55, 0.60]),
+        ([0.0, 1.0], Reversed, false, [0.60, 0.55]),
+        ([-1.0, 0.0], Forward, false, [-0.55, -0.60]),
+        ([-1.0, 0.0], Reversed, false, [-0.60, -0.55]),
+        ([2.0, 3.0], Forward, false, [2.0, 3.0]),
+        ([2.0, 3.0], Reversed, false, [2.0, 3.0]),
+        ([2.0, 3.0], Reversed, true, [3.0, 2.0]),
+    ] {
+        assert_eq!(
+            coedge_pcurve_interval(&line(domain), Some(&edge), sense, wrapper_reversed),
+            Some(expected),
+            "{domain:?} {sense:?} {wrapper_reversed}"
+        );
+    }
 }
 
 #[test]
@@ -1491,49 +1579,17 @@ fn a_non_finite_attribute_double_is_refused() {
         offset: 0,
         len: 0,
     };
-    let error = source_attribute(&record, AttributeTarget::Document, FORMAT)
-        .expect_err("a NaN attribute double is refused");
+    let view = RecordTableView::new(None, NO_RECORDS).expect("record table");
+    let error = source_attribute(
+        &record,
+        AttributeTarget::Document,
+        &mut IdCache::new(FORMAT, &view),
+        FORMAT,
+    )
+    .expect_err("a NaN attribute double is refused");
     assert_eq!(
         error.to_string(),
         "malformed container: attribute record 1 (real-st-attrib) holds a non-finite number"
-    );
-}
-
-#[test]
-fn faced_body_kind_closes_on_balanced_uses_of_extended_edges() {
-    use cadmpeg_ir::topology::BodyKind;
-    use cadmpeg_ir::topology::Sense::{Forward, Reversed};
-
-    let shared = EdgeId::from(id(FORMAT, 1));
-    let touching = EdgeId::from(id(FORMAT, 2));
-    let apex = EdgeId::from(id(FORMAT, 3));
-    let no_collapsed = |_: &EdgeId| false;
-    let only_apex = |edge: &EdgeId| *edge == apex;
-
-    let non_manifold = [
-        (&shared, Forward),
-        (&shared, Reversed),
-        (&touching, Forward),
-        (&touching, Reversed),
-        (&touching, Forward),
-        (&touching, Reversed),
-    ];
-    assert_eq!(faced_body_kind(non_manifold, no_collapsed), BodyKind::Solid);
-    assert_eq!(
-        faced_body_kind(non_manifold[..5].iter().copied(), no_collapsed),
-        BodyKind::Sheet
-    );
-    assert_eq!(
-        faced_body_kind([(&shared, Forward), (&shared, Forward)], no_collapsed),
-        BodyKind::Sheet
-    );
-
-    let apex_loop = [(&shared, Forward), (&shared, Reversed), (&apex, Forward)];
-    assert_eq!(faced_body_kind(apex_loop, no_collapsed), BodyKind::Sheet);
-    assert_eq!(faced_body_kind(apex_loop, only_apex), BodyKind::Solid);
-    assert_eq!(
-        faced_body_kind([(&apex, Forward)], only_apex),
-        BodyKind::Sheet
     );
 }
 

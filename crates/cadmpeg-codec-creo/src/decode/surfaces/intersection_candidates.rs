@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parallel, coaxial, and meridian intersection candidate families.
 
-use crate::vecmath::normalize;
+use crate::vecmath::{add, normalize, scale, sub};
+use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::section::CylinderSection;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{planar::line_circle_intersections, Point2, Point3, Vector3};
 
@@ -17,7 +19,9 @@ const EPS_POSITIVE_RADIUS: f64 = 1.0e-12;
 const EPS_AXIS_ORTHO: f64 = 1.0e-10;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 const EPS_DISTANCE_NONZERO: f64 = 1.0e-12;
-const EPS_PLANE_CYLINDER_SECANT_SQUARED: f64 = 1e-18;
+/// Largest half distance between the two lines in which a plane cuts a
+/// cylinder, as a part of its radius, at which they do not count as two.
+const EPS_PLANE_CYLINDER_SECANT: f64 = 1.0e-9;
 const EPS_HEIGHT_RESIDUAL: f64 = 1.0e-12;
 const EPS_RADIUS_NONZERO: f64 = 1.0e-12;
 const EPS_SLOPE_NONZERO: f64 = 1.0e-12;
@@ -103,6 +107,48 @@ impl<T> IntoIterator for FixedCandidates<T> {
     }
 }
 
+/// Split `point - origin` into its length along the unit `axis` and the rest.
+fn axial_split(origin: [f64; 3], point: [f64; 3], axis: [f64; 3]) -> (f64, [f64; 3]) {
+    let relative = sub(point, origin);
+    let axial = dot(relative, axis);
+    (axial, sub(relative, scale(axis, axial)))
+}
+
+fn axial_point(origin: [f64; 3], axis: [f64; 3], offset: f64) -> [f64; 3] {
+    add(origin, scale(axis, offset))
+}
+
+pub(super) fn line_candidate(
+    origin: [f64; 3],
+    direction: [f64; 3],
+    tag: &'static str,
+) -> Option<(CurveGeometry, &'static str)> {
+    LineCurve::try_new(Point3::from(origin), Vector3::from(direction))
+        .ok()
+        .map(|line| (CurveGeometry::Solved(SolvedCurveGeometry::Line(line)), tag))
+}
+
+pub(super) fn circle_candidate(
+    center: [f64; 3],
+    axis: [f64; 3],
+    reference: [f64; 3],
+    radius: f64,
+    tag: &'static str,
+) -> Option<(CurveGeometry, &'static str)> {
+    Some((
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::from(center),
+                Vector3::from(axis),
+                Vector3::from(reference),
+                radius,
+            )
+            .ok()?,
+        )),
+        tag,
+    ))
+}
+
 pub(in super::super) fn parallel_plane_cylinder_generator_candidates(
     first: CarrierEquation,
     second: CarrierEquation,
@@ -112,49 +158,20 @@ pub(in super::super) fn parallel_plane_cylinder_generator_candidates(
     else {
         return FixedCandidates::default();
     };
-    let Some(normal) = normalize(plane.normal) else {
+    let Some((CylinderSection::Rulings { middle, across }, axis)) = cylinder.section(plane) else {
         return FixedCandidates::default();
     };
-    let Some(axis) = normalize(cylinder.axis) else {
-        return FixedCandidates::default();
-    };
-    if dot(normal, axis).abs() > EPS_AXIS_ORTHO || cylinder.radius <= 0.0 {
+    if across.norm() <= EPS_PLANE_CYLINDER_SECANT * cylinder.radius {
         return FixedCandidates::default();
     }
-    let signed_distance = dot(
-        normal,
-        std::array::from_fn(|index| cylinder.origin[index] - plane.origin[index]),
-    );
-    let scale = cylinder.radius.max(signed_distance.abs());
-    let radius = cylinder.radius / scale;
-    let distance = signed_distance / scale;
-    let offset_squared = (radius - distance.abs()) * (radius + distance.abs());
-    if offset_squared <= EPS_PLANE_CYLINDER_SECANT_SQUARED {
-        return FixedCandidates::default();
-    }
-    let closest: [f64; 3] =
-        std::array::from_fn(|index| cylinder.origin[index] - signed_distance * normal[index]);
-    let Some(transverse) = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(normal)),
-    )) else {
-        return FixedCandidates::default();
-    };
-    let offset = offset_squared.sqrt() * scale;
     [-1.0, 1.0]
         .into_iter()
-        .filter_map(|sense| {
-            let origin: [f64; 3] =
-                std::array::from_fn(|index| closest[index] + sense * offset * transverse[index]);
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::from(origin),
-                        Vector3::from(axis),
-                    )
-                    .ok()?,
-                )),
+        .filter_map(|side| {
+            line_candidate(
+                middle.translated(across, side).into(),
+                (*axis.as_raw()).into(),
                 "plane_cylinder_secant_generator",
-            ))
+            )
         })
         .collect()
 }
@@ -177,11 +194,7 @@ pub(in super::super) fn parallel_cylinder_generator_candidates(
     {
         return FixedCandidates::default();
     }
-    let relative: [f64; 3] =
-        std::array::from_fn(|index| second.origin[index] - first.origin[index]);
-    let axial = dot(relative, first_axis);
-    let transverse: [f64; 3] =
-        std::array::from_fn(|index| relative[index] - axial * first_axis[index]);
+    let (_, transverse) = axial_split(first.origin, second.origin, first_axis);
     let distance = transverse[0].hypot(transverse[1]).hypot(transverse[2]);
     let scale = first.radius.max(second.radius).max(distance);
     let first_radius = first.radius / scale;
@@ -216,16 +229,7 @@ pub(in super::super) fn parallel_cylinder_generator_candidates(
         .filter_map(|offset| {
             let origin: [f64; 3] =
                 std::array::from_fn(|index| base[index] + offset * perpendicular[index]);
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::from(origin),
-                        Vector3::from(first_axis),
-                    )
-                    .ok()?,
-                )),
-                "parallel_cylinder_secant_generator",
-            ))
+            line_candidate(origin, first_axis, "parallel_cylinder_secant_generator")
         })
         .collect()
 }
@@ -242,10 +246,7 @@ pub(in super::super) fn coaxial_cylinder_sphere_circle_candidates(
     let Some(axis) = normalize(cylinder.axis) else {
         return FixedCandidates::default();
     };
-    let relative: [f64; 3] =
-        std::array::from_fn(|index| sphere.center[index] - cylinder.origin[index]);
-    let axial = dot(relative, axis);
-    let transverse: [f64; 3] = std::array::from_fn(|index| relative[index] - axial * axis[index]);
+    let (_, transverse) = axial_split(cylinder.origin, sphere.center, axis);
     let scale = sphere.radius.max(cylinder.radius);
     if sphere.radius <= 0.0
         || cylinder.radius <= 0.0
@@ -276,20 +277,8 @@ pub(in super::super) fn coaxial_cylinder_sphere_circle_candidates(
         .into_iter()
         .flatten()
         .filter_map(|offset| {
-            let center: [f64; 3] =
-                std::array::from_fn(|index| sphere.center[index] + offset * axis[index]);
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(axis),
-                        Vector3::from(reference),
-                        cylinder.radius,
-                    )
-                    .ok()?,
-                )),
-                tag,
-            ))
+            let center = axial_point(sphere.center, axis, offset);
+            circle_candidate(center, axis, reference, cylinder.radius, tag)
         })
         .collect()
 }
@@ -316,11 +305,7 @@ pub(in super::super) fn coaxial_cone_cylinder_circle_candidates(
     if (dot(cone_axis, cylinder_axis).abs() - 1.0).abs() > EPS_AXIS_ORTHO {
         return FixedCandidates::default();
     }
-    let relative: [f64; 3] =
-        std::array::from_fn(|index| cylinder.origin[index] - cone.origin()[index]);
-    let axial = dot(relative, cone_axis);
-    let transverse: [f64; 3] =
-        std::array::from_fn(|index| relative[index] - axial * cone_axis[index]);
+    let (_, transverse) = axial_split(cone.origin(), cylinder.origin, cone_axis);
     let scale = cone.radius().max(cylinder.radius);
     let slope = cone.half_angle().tan();
     if Vector3::from(transverse).norm() > EPS_GEOMETRY_AGREEMENT * scale
@@ -334,20 +319,14 @@ pub(in super::super) fn coaxial_cone_cylinder_circle_candidates(
         .into_iter()
         .filter_map(|signed_radius| {
             let parameter = (signed_radius - cone.radius()) / slope;
-            let center: [f64; 3] =
-                std::array::from_fn(|index| cone.origin()[index] + parameter * cone_axis[index]);
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(cone_axis),
-                        Vector3::from(reference),
-                        cylinder.radius,
-                    )
-                    .ok()?,
-                )),
+            let center = axial_point(cone.origin(), cone_axis, parameter);
+            circle_candidate(
+                center,
+                cone_axis,
+                reference,
+                cylinder.radius,
                 "coaxial_cone_cylinder_secant_circle",
-            ))
+            )
         })
         .collect()
 }
@@ -406,11 +385,8 @@ pub(in super::super) fn coaxial_cones_section_candidates(
         return FixedCandidates::default();
     }
     let metric_scale = metric_scale_squared.sqrt();
-    let relative: [f64; 3] =
-        std::array::from_fn(|index| second.origin()[index] - first.origin()[index]);
-    let second_origin_axial = dot(relative, first_axis);
-    let transverse: [f64; 3] =
-        std::array::from_fn(|index| relative[index] - second_origin_axial * first_axis[index]);
+    let (second_origin_axial, transverse) =
+        axial_split(first.origin(), second.origin(), first_axis);
     let scale = first
         .radius()
         .max(second.radius())
@@ -461,33 +437,25 @@ pub(in super::super) fn coaxial_cones_section_candidates(
         .into_iter()
         .filter_map(|parameter| {
             let radius = (first.radius() + parameter * first_slope).abs();
-            let center: [f64; 3] =
-                std::array::from_fn(|index| first.origin()[index] + parameter * first_axis[index]);
+            let center = axial_point(first.origin(), first_axis, parameter);
             let (geometry, tag) = if circular_cone(first) {
-                (
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                            Point3::from(center),
-                            Vector3::from(first_axis),
-                            Vector3::from(reference),
-                            radius,
-                        )
-                        .ok()?,
-                    )),
+                circle_candidate(
+                    center,
+                    first_axis,
+                    reference,
+                    radius,
                     "coaxial_cones_circle",
-                )
+                )?
             } else {
+                let (ellipse, _) = cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_semiaxes(
+                    Point3::from(center),
+                    Vector3::from(first_axis),
+                    Vector3::from(reference),
+                    [radius, radius * first.ratio()],
+                )
+                .ok()?;
                 (
-                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                            Point3::from(center),
-                            Vector3::from(first_axis),
-                            Vector3::from(reference),
-                            radius,
-                            radius * first.ratio(),
-                        )
-                        .ok()?,
-                    )),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
                     "coaxial_cones_ellipse",
                 )
             };
@@ -645,11 +613,7 @@ pub(in super::super) fn coaxial_cone_sphere_circle_candidates(
     let Some(axis) = normalize(cone.axis()) else {
         return FixedCandidates::default();
     };
-    let relative: [f64; 3] =
-        std::array::from_fn(|index| sphere.center[index] - cone.origin()[index]);
-    let sphere_axial = dot(relative, axis);
-    let transverse: [f64; 3] =
-        std::array::from_fn(|index| relative[index] - sphere_axial * axis[index]);
+    let (sphere_axial, transverse) = axial_split(cone.origin(), sphere.center, axis);
     let scale = cone.radius().max(sphere.radius).max(sphere_axial.abs());
     if transverse[0].hypot(transverse[1]).hypot(transverse[2]) > EPS_CENTER_ALIGNMENT * scale {
         return FixedCandidates::default();
@@ -686,20 +650,8 @@ pub(in super::super) fn coaxial_cone_sphere_circle_candidates(
             if radius <= EPS_POSITIVE_RADIUS * scale {
                 return None;
             }
-            let center: [f64; 3] =
-                std::array::from_fn(|index| cone.origin()[index] + parameter * axis[index]);
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(axis),
-                        Vector3::from(reference),
-                        radius,
-                    )
-                    .ok()?,
-                )),
-                tag,
-            ))
+            let center = axial_point(cone.origin(), axis, parameter);
+            circle_candidate(center, axis, reference, radius, tag)
         })
         .collect()
 }
@@ -726,11 +678,7 @@ pub(in super::super) fn coaxial_cone_torus_circle_candidates(
     if (dot(cone_axis, torus_axis).abs() - 1.0).abs() > EPS_AXIS_ORTHO {
         return FixedCandidates::default();
     }
-    let relative: [f64; 3] =
-        std::array::from_fn(|index| torus.center[index] - cone.origin()[index]);
-    let torus_axial = dot(relative, cone_axis);
-    let transverse: [f64; 3] =
-        std::array::from_fn(|index| relative[index] - torus_axial * cone_axis[index]);
+    let (torus_axial, transverse) = axial_split(cone.origin(), torus.center, cone_axis);
     let scale = cone
         .radius()
         .max(torus.major_radius)
@@ -776,20 +724,14 @@ pub(in super::super) fn coaxial_cone_torus_circle_candidates(
         .into_iter()
         .filter_map(|parameter| {
             let radius = (cone.radius() + parameter * slope).abs();
-            let center: [f64; 3] =
-                std::array::from_fn(|index| cone.origin()[index] + parameter * cone_axis[index]);
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(cone_axis),
-                        Vector3::from(reference),
-                        radius,
-                    )
-                    .ok()?,
-                )),
+            let center = axial_point(cone.origin(), cone_axis, parameter);
+            circle_candidate(
+                center,
+                cone_axis,
+                reference,
+                radius,
                 "coaxial_cone_torus_circle",
-            ))
+            )
         })
         .collect()
 }
@@ -813,11 +755,7 @@ pub(in super::super) fn coaxial_cylinder_torus_circle_candidates(
     if (dot(cylinder_axis, torus_axis).abs() - 1.0).abs() > EPS_AXIS_ALIGNMENT {
         return FixedCandidates::default();
     }
-    let relative: [f64; 3] =
-        std::array::from_fn(|index| torus.center[index] - cylinder.origin[index]);
-    let axial = dot(relative, cylinder_axis);
-    let transverse: [f64; 3] =
-        std::array::from_fn(|index| relative[index] - axial * cylinder_axis[index]);
+    let (_, transverse) = axial_split(cylinder.origin, torus.center, cylinder_axis);
     let scale = torus
         .major_radius
         .max(torus.minor_radius)
@@ -847,20 +785,8 @@ pub(in super::super) fn coaxial_cylinder_torus_circle_candidates(
         .into_iter()
         .flatten()
         .filter_map(|offset| {
-            let center: [f64; 3] =
-                std::array::from_fn(|index| torus.center[index] + offset * torus_axis[index]);
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(torus_axis),
-                        Vector3::from(reference),
-                        cylinder.radius,
-                    )
-                    .ok()?,
-                )),
-                tag,
-            ))
+            let center = axial_point(torus.center, torus_axis, offset);
+            circle_candidate(center, torus_axis, reference, cylinder.radius, tag)
         })
         .collect()
 }
@@ -895,7 +821,7 @@ pub(in super::super) fn axis_normal_plane_torus_circle_candidates(
     if radial_offset_squared < -radial_offset_tolerance {
         return FixedCandidates::default();
     }
-    let center: [f64; 3] = std::array::from_fn(|index| torus.center[index] + axial * axis[index]);
+    let center = axial_point(torus.center, axis, axial);
     let (radii, tag) = if radial_offset_squared.abs() <= radial_offset_tolerance {
         (
             [Some(torus.major_radius), None],
@@ -915,20 +841,7 @@ pub(in super::super) fn axis_normal_plane_torus_circle_candidates(
         .into_iter()
         .flatten()
         .filter(|radius| *radius > EPS_POSITIVE_RADIUS * scale)
-        .filter_map(|radius| {
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(axis),
-                        Vector3::from(reference),
-                        radius,
-                    )
-                    .ok()?,
-                )),
-                tag,
-            ))
-        })
+        .filter_map(|radius| circle_candidate(center, axis, reference, radius, tag))
         .collect()
 }
 
@@ -987,18 +900,13 @@ pub(in super::super) fn axis_containing_plane_torus_circle_candidates(
             let center: [f64; 3] = std::array::from_fn(|index| {
                 torus.center[index] + sense * torus.major_radius * radial[index]
             });
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(normal),
-                        Vector3::from(axis),
-                        torus.minor_radius,
-                    )
-                    .ok()?,
-                )),
+            circle_candidate(
+                center,
+                normal,
+                axis,
+                torus.minor_radius,
                 "axis_containing_plane_torus_meridian_circle",
-            ))
+            )
         })
         .collect()
 }
@@ -1016,10 +924,7 @@ pub(in super::super) fn coaxial_sphere_torus_circle_candidates(
     else {
         return FixedCandidates::default();
     };
-    let relative: [f64; 3] =
-        std::array::from_fn(|index| torus.center[index] - sphere.center[index]);
-    let axial = dot(relative, axis);
-    let transverse: [f64; 3] = std::array::from_fn(|index| relative[index] - axial * axis[index]);
+    let (axial, transverse) = axial_split(sphere.center, torus.center, axis);
     let scale = torus
         .major_radius
         .max(torus.minor_radius)
@@ -1045,20 +950,8 @@ pub(in super::super) fn coaxial_sphere_torus_circle_candidates(
             if radius <= EPS_POSITIVE_RADIUS * scale {
                 return None;
             }
-            let center: [f64; 3] =
-                std::array::from_fn(|index| sphere.center[index] + center_axial * axis[index]);
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(axis),
-                        Vector3::from(reference),
-                        radius,
-                    )
-                    .ok()?,
-                )),
-                tag,
-            ))
+            let center = axial_point(sphere.center, axis, center_axial);
+            circle_candidate(center, axis, reference, radius, tag)
         })
         .collect()
 }
@@ -1080,11 +973,7 @@ pub(in super::super) fn coaxial_tori_circle_candidates(
     if (dot(first_axis, second_axis).abs() - 1.0).abs() > EPS_AXIS_ALIGNMENT {
         return FixedCandidates::default();
     }
-    let relative: [f64; 3] =
-        std::array::from_fn(|index| second.center[index] - first.center[index]);
-    let axial = dot(relative, first_axis);
-    let transverse: [f64; 3] =
-        std::array::from_fn(|index| relative[index] - axial * first_axis[index]);
+    let (axial, transverse) = axial_split(first.center, second.center, first_axis);
     let scale = first
         .major_radius
         .max(first.minor_radius)
@@ -1111,20 +1000,8 @@ pub(in super::super) fn coaxial_tori_circle_candidates(
             if radius <= EPS_POSITIVE_RADIUS * scale {
                 return None;
             }
-            let center: [f64; 3] =
-                std::array::from_fn(|index| first.center[index] + center_axial * first_axis[index]);
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(first_axis),
-                        Vector3::from(reference),
-                        radius,
-                    )
-                    .ok()?,
-                )),
-                tag,
-            ))
+            let center = axial_point(first.center, first_axis, center_axial);
+            circle_candidate(center, first_axis, reference, radius, tag)
         })
         .collect()
 }

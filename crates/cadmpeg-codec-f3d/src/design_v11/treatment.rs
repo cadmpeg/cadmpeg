@@ -17,9 +17,12 @@ use cadmpeg_ir::scalar::{
 };
 
 use super::body::{chained, ruled, Source, MM_PER_CM};
+use super::read::Read;
 use crate::design::treatment_sets::{self, Bevel, BevelSet, Law, Round, Scalar};
 use crate::loss::F3dLossCode;
-use crate::records::feature::chamfer_set::{DesignChamferCornerType, DesignChamferScope};
+use crate::records::feature::chamfer_set::{
+    DesignChamferCornerType, DesignChamferScope, DesignChamferSet,
+};
 use crate::records::feature::fillet_set::{DesignFilletScope, DesignFilletSetListForm};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -38,7 +41,13 @@ impl Scalar<'_> {
         match self {
             Self::Owner(record) => source.scalar(record, quantity, literal),
             Self::Lane { record, value } => {
-                let value = source.owned(literal(value)?, value, quantity, record);
+                let literal = literal(value)?;
+                let value = if quantity == Quantity::LENGTH {
+                    value * MM_PER_CM
+                } else {
+                    value
+                };
+                let value = source.owned(literal, value, quantity, record);
                 if matches!(value, Dimension::Literal(_))
                     && source.scope.kind()
                         != crate::records::feature::scope::DesignFeatureKind::Fillet
@@ -79,13 +88,7 @@ impl Scalar<'_> {
 fn blend_controls(corner_style: Option<CornerStyle>) -> BlendControls {
     BlendControls {
         corner_style,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
+        ..BlendControls::default()
     }
 }
 
@@ -105,6 +108,14 @@ impl<'a> treatment_sets::Records<'a> for Source<'a> {
 
     fn owner(&self, parameter: u32) -> Option<u32> {
         self.read.parameter_owner(self.scope, parameter)
+    }
+
+    fn scalar_record(&self, scalar: Scalar<'a>) -> Option<u32> {
+        match scalar {
+            Scalar::Owner(record) => self.read.scalar_owner(self.scope, record).map(|_| record),
+            Scalar::Lane { record, .. } => Some(record),
+            Scalar::Parameter(parameter) => self.owner_record(parameter),
+        }
     }
 
     fn is_edge(&self, record: u32) -> bool {
@@ -299,20 +310,39 @@ fn edge_set(
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> FilletSet {
-    // The form with the continuity byte is the form whose chain byte is read.
+    // The form with the continuity byte is the form whose chain byte and
+    // reversal byte are read.
     let curvature = round.stored.and_then(|set| set.curvature_continuity);
     let chain = curvature.and(round.stored.and_then(|set| set.tangent_chain));
+    let two_offsets = matches!(round.law, Law::Offsets { .. });
+    if let Some(stored) = curvature.filter(|_| two_offsets) {
+        source.assume(
+            F3dLossCode::FeatureFilletSetFlagAssumed,
+            format_args!(
+                "the section of a two-offset set is not stated: its curvature-continuity byte is {}, and both values give the same solid (DR-4212A)",
+                u8::from(stored)
+            ),
+        );
+    }
     let edges = edges(round.group, chain, source);
     let size = match &round.law {
         Law::Radius(radius) => radius.length(source).map(FilletSize::Radius),
         Law::Chord(chord) => chord.length(source).map(FilletSize::Chord),
-        Law::Offsets { stored, reversed } => Some(offset_size(
-            *stored,
-            *reversed,
-            prefix,
-            native_options,
-            source,
-        )),
+        Law::Offsets { stored, reversed } => {
+            if curvature.is_none() {
+                source.assume(
+                    F3dLossCode::FeatureFilletOffsetSideAssumed,
+                    "a set without a reversal byte is read as unreversed: EdgeOffset1 is the offset on the face whose loop traverses the edge in its own direction (DR-1279)",
+                );
+            }
+            Some(offset_size(
+                *stored,
+                *reversed,
+                prefix,
+                native_options,
+                source,
+            ))
+        }
         Law::Variable { ends, middle } => stations(*ends, middle, source),
         Law::Unread => None,
     };
@@ -330,7 +360,7 @@ fn edge_set(
         edges,
         section: FilletSection {
             size,
-            profile: curvature.map(|curvature| {
+            profile: curvature.filter(|_| !two_offsets).map(|curvature| {
                 if curvature {
                     FilletProfile::CurvatureContinuous { shape: None }
                 } else {
@@ -344,7 +374,8 @@ fn edge_set(
     }
 }
 
-/// The offsets of a set by support face. An offset that is not a positive
+/// The offsets of a set by support face: the first on the face whose loop
+/// traverses the edge in its own direction. An offset that is not a positive
 /// length stays a native option of its stored role.
 fn offset_size(
     stored: [Scalar<'_>; 2],
@@ -353,10 +384,6 @@ fn offset_size(
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> FilletSize {
-    source.assume(
-        F3dLossCode::FeatureFilletOffsetSideAssumed,
-        "EdgeOffset1, or EdgeOffset2 where the set reverses them, is read as the offset on the face whose loop traverses the edge in its own direction (DR-1279)",
-    );
     let mut lengths =
         [("EdgeOffset1", stored[0]), ("EdgeOffset2", stored[1])].map(|(role, offset)| {
             let length = offset.length(source);
@@ -445,15 +472,64 @@ pub(super) fn chamfer(stored: &DesignChamferScope, source: &mut Source<'_>) -> F
 }
 
 /// What the sets of a chamfer state and its records do not settle.
-fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mut Source<'_>) {
-    let mut shared = sets.iter().filter(|set| set.shared).peekable();
-    if shared.peek().is_some() && stored.sets.is_none() && stored.fixed.is_some() {
+fn assume_bevels<'a>(stored: &DesignChamferScope, sets: &[BevelSet<'a>], source: &mut Source<'a>) {
+    let mut shared = sets
+        .iter()
+        .filter(|set| set.shared)
+        .filter_map(|set| set.group);
+    let names = |set: &DesignChamferSet, group: &DesignConstructionOperandGroup| {
+        [set.group_record_index, set.face_group_record_index].contains(&Some(group.record_index))
+    };
+    let unlisted_face = |group: &DesignConstructionOperandGroup| {
+        group.role() == DesignOperandRole::ROLE_0X10
+            && !stored
+                .sets
+                .iter()
+                .flat_map(|list| &list.sets)
+                .any(|set| names(set, group))
+    };
+    if sets
+        .iter()
+        .filter(|set| set.shared && set.bevel.is_fixed())
+        .filter_map(|set| set.group)
+        .any(unlisted_face)
+    {
         source.assume(
             F3dLossCode::ChamferFixedFaceGroupAssumed,
             "the fixed size applies to each face group beside the edge group (DR-891)",
         );
     }
-    if shared.filter_map(|set| set.group).any(|group| {
+    if sets.iter().any(|set| set.unlisted) {
+        source.assume(
+            F3dLossCode::FeatureChamferSetLayoutAssumed,
+            "a set whose references do not name its scalars, or a group that no set names, takes the size that it has without the set list (DR-460)",
+        );
+    }
+    if let Some([only]) = stored.sets.as_ref().map(|list| list.sets.as_slice()) {
+        let unnamed_face = |set: &BevelSet<'a>| {
+            set.shared
+                && !set.unlisted
+                && !set.bevel.is_fixed()
+                && set.bevel.is_stated(&*source)
+                && set.group.is_some_and(|group| {
+                    group.role() == DesignOperandRole::ROLE_0X10 && !names(only, group)
+                })
+        };
+        let edge_groups = sets
+            .iter()
+            .filter_map(|set| set.group)
+            .filter(|group| group.role() != DesignOperandRole::ROLE_0X10)
+            .count();
+        if (only.face_group_record_index.is_some() || edge_groups != 1)
+            && sets.iter().any(unnamed_face)
+        {
+            source.assume(
+                F3dLossCode::FeatureChamferSetLayoutAssumed,
+                "the size of the only set is also the size of a face group that it does not name, beside its face group or beside several edge groups (DR-460)",
+            );
+        }
+    }
+    if shared.any(|group| {
         !matches!(
             group.role(),
             DesignOperandRole::ROLE_0X10 | DesignOperandRole::BODIES_B
@@ -465,29 +541,53 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
         );
     }
     for set in stored.sets.iter().flat_map(|list| &list.sets) {
+        let not_faces = |group: &&DesignConstructionOperandGroup| {
+            set.group_record_index.is_none()
+                && names(set, group)
+                && group.role() != DesignOperandRole::ROLE_0X10
+        };
+        if let Some(group) = sets.iter().filter_map(|set| set.group).find(not_faces) {
+            source.assume(
+                F3dLossCode::FeatureChamferSetLayoutAssumed,
+                format_args!(
+                    "group {} of set {} has no face role and is read as the face group (DR-460)",
+                    group.record_index, set.record_index
+                ),
+            );
+        }
         let members = sets
             .iter()
             .filter_map(|bevel| bevel.group)
-            .find(|group| group.record_index == set.group_record_index)
+            .find(|group| Some(group.record_index) == set.group_record_index)
             .map(|group| group.members().len());
-        if !treatment_sets::tangent_chain_byte(set) {
+        if set.distance_reversed.is_none() {
             source.assume(
                 F3dLossCode::ChamferTangentChainAssumed,
                 format_args!(
-                    "the flag byte of set {} is read as its tangent-chain flag and its group as the edges that it treats (DR-460)",
+                    "the one flag byte of set {} is read as its tangent-chain flag (DR-460)",
                     set.record_index
                 ),
             );
-        } else if members.is_some_and(|members| u32::try_from(members) != Ok(set.entry_count)) {
+        }
+        if members.is_some_and(|members| {
+            u32::try_from(members).is_ok_and(|members| members < set.entry_count)
+        }) {
             source.assume(
                 F3dLossCode::ChamferTangentChainAssumed,
                 format_args!(
-                    "the group of set {} has a member count other than its entry count and is read as the edges that the set treats (DR-460)",
+                    "the group of set {} has fewer members than its entry count and is read as the edges that the set treats (DR-460)",
                     set.record_index
                 ),
             );
         }
     }
+}
+
+/// Whether the feature has parameters of each of the roles `current` and none
+/// of the roles `older`.
+fn holds_only(source: &Source<'_>, current: &[&str], older: &[&str]) -> bool {
+    current.iter().all(|role| !source.held(role).is_empty())
+        && older.iter().all(|role| source.held(role).is_empty())
 }
 
 fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
@@ -496,7 +596,9 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         bevel,
         chain,
         reversed,
-        shared: _,
+        shared,
+        entry_count,
+        unlisted: _,
     } = set;
     let edges = edges(group, chain, source);
     let size = match bevel {
@@ -522,13 +624,34 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         source.unstated("the size of a set");
     }
     let sided = matches!(bevel, Bevel::Distances(_) | Bevel::DistanceAngle(_));
-    if sided {
+    let rotate_angle = holds_only(source, &["Rotate Angle"], &["rotateAngle", "Angle"]);
+    let named = match bevel {
+        Bevel::Distances(_) => holds_only(
+            source,
+            &["Distance 1", "Distance 2"],
+            &["leftDistance", "rightDistance"],
+        ),
+        Bevel::DistanceAngle(_) => {
+            rotate_angle && holds_only(source, &["Distance"], &["leftDistance"])
+        }
+        Bevel::Distance(_) | Bevel::Unread => false,
+    };
+    let settled = named
+        && !shared
+        && entry_count == Some(1)
+        && reversed.is_some()
+        && group.is_some_and(|group| Read::one_plain_edge(source.scope, group));
+    if sided && !settled {
         source.assume(
             F3dLossCode::ChamferReferenceFaceAssumed,
-            "the first size of a set is read as the size on its reference face (DR-341)",
+            if source.scope.chamfer_specification().is_some() {
+                "the prefix of the scope stores one specification with no known field for a reversal, which is read as not reversed, with the first size on the reference face (DR-341, DR-460)"
+            } else {
+                "the first size of a set that is not known to treat one convex edge between two unsplit plane faces, or whose parameters do not have the current names, is read as the size on its reference face (DR-341)"
+            },
         );
     }
-    if matches!(size, Some(ChamferSize::DistanceAngle { .. })) {
+    if matches!(size, Some(ChamferSize::DistanceAngle { .. })) && !settled {
         source.assume(
             F3dLossCode::ChamferAngleReferenceAssumed,
             "the stored angle is read as the angle from the face of the distance (DR-343)",

@@ -2,51 +2,20 @@
 //! Carriers, topology and history of another format that the semantic writer
 //! writes exactly, or leaves out with the body that holds them.
 
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use super::{loss, plan_losses};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, LoopId, PointId, ProceduralCurveId, ProceduralSurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, Point, Vertex};
 use cadmpeg_ir::units::FinitePoint3;
-
-use crate::SldprtCodec;
+use cadmpeg_test_support::solids::source_less_cube;
 
 const EPS_COORD: f64 = 1.0e-9;
 const EPS_RADIUS: f64 = 1.0e-9;
 
-fn cube() -> cadmpeg_ir::CadIr {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    ir.geometry.bodies[0].name = None;
-    ir.geometry
-        .faces
-        .iter_mut()
-        .for_each(|face| face.name = None);
-    ir.geometry
-        .edges
-        .iter_mut()
-        .for_each(|edge| edge.set_param_range(None));
-    ir
-}
-
-fn plan_losses(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    SldprtCodec
-        .plan(EncodeInput::new(ir, None))
-        .unwrap()
-        .report()
-        .losses
-        .clone()
-}
-
-fn loss<'a>(
-    losses: &'a [cadmpeg_ir::report::loss::LossNote],
-    code: &str,
-) -> Option<&'a cadmpeg_ir::report::loss::LossNote> {
-    losses.iter().find(|loss| loss.code.local_code() == code)
-}
-
 #[test]
 fn procedural_carriers_are_written_from_their_solved_cache() {
-    let mut ir = cube();
+    let mut ir = source_less_cube();
     let surface = &mut ir.geometry.surfaces[0];
     let SurfaceGeometry::Solved(solved) = surface.geometry.clone() else {
         panic!("cube surfaces are solved");
@@ -75,7 +44,7 @@ fn procedural_carriers_are_written_from_their_solved_cache() {
 
 #[test]
 fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
-    let mut ir = cube();
+    let mut ir = source_less_cube();
     let face = ir.geometry.faces[0].clone();
     let ring = face.loops.stated().next().unwrap().clone();
     let ring = ir.geometry.loops.iter().find(|row| row.id == ring).unwrap();
@@ -176,7 +145,7 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
 #[test]
 fn display_mesh_groups_are_left_out_and_named() {
     use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTriangleGroup};
-    let mut ir = cube();
+    let mut ir = source_less_cube();
     let mesh = Tessellation::new(
         "other:model:tessellation#mesh".try_into().unwrap(),
         TessellationMesh::List {
@@ -209,7 +178,7 @@ fn display_mesh_groups_are_left_out_and_named() {
 
 #[test]
 fn a_body_the_encoder_cannot_write_is_left_out_and_the_others_are_written() {
-    let mut ir = cube();
+    let mut ir = source_less_cube();
     let mut wire = ir.geometry.bodies[0].clone();
     wire.id = BodyId::mint("other:model:body#wire").unwrap();
     wire.kind = BodyKind::Wire;
@@ -230,7 +199,7 @@ fn a_body_the_encoder_cannot_write_is_left_out_and_the_others_are_written() {
 
 #[test]
 fn a_procedural_surface_without_a_cache_leaves_its_body_out() {
-    let mut ir = cube();
+    let mut ir = source_less_cube();
     let surface = ir.geometry.surfaces[0].id.as_str().to_owned();
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
         construction: ProceduralSurfaceId::mint("other:model:surface-construction#0").unwrap(),
@@ -250,10 +219,64 @@ fn a_procedural_surface_without_a_cache_leaves_its_body_out() {
 }
 
 #[test]
+fn a_face_on_a_cacheless_extrusion_is_left_out_and_the_body_is_written() {
+    let mut ir = source_less_cube();
+    let face = cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
+    let losses = plan_losses(&ir);
+    assert!(
+        loss(&losses, "writer.bodies-omitted").is_none(),
+        "{losses:#?}"
+    );
+    let faces = loss(&losses, "writer.faces-omitted").unwrap();
+    assert!(
+        faces.message.contains(face.as_str()) && faces.message.contains("Extrusion"),
+        "{}",
+        faces.message
+    );
+    let decoded = crate::test_support::ir::encode_decode(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 5);
+    assert_eq!(decoded.geometry.edges.len(), 12);
+    assert_eq!(decoded.geometry.bodies[0].kind, BodyKind::Sheet);
+}
+
+#[test]
+fn a_body_whose_every_face_has_no_record_is_left_out() {
+    let mut ir = source_less_cube();
+    cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
+    let extrusion = ir.geometry.faces[0].surface.clone();
+    for face in &mut ir.geometry.faces {
+        face.surface = extrusion.clone();
+    }
+    let losses = plan_losses(&ir);
+    let bodies = loss(&losses, "writer.bodies-omitted").unwrap();
+    assert!(
+        bodies.message.contains(ir.geometry.bodies[0].id.as_str()),
+        "{}",
+        bodies.message
+    );
+    assert!(loss(&losses, "output.empty").is_some(), "{losses:#?}");
+}
+
+#[test]
+fn an_edge_on_a_cacheless_intersection_is_written_without_its_curve() {
+    let mut ir = source_less_cube();
+    let edge = cadmpeg_test_support::cacheless::intersect_first_edge(&mut ir);
+    let losses = plan_losses(&ir);
+    assert!(
+        loss(&losses, "writer.bodies-omitted").is_none(),
+        "{losses:#?}"
+    );
+    let curves = loss(&losses, "writer.edge-curves-omitted").unwrap();
+    assert!(curves.message.contains(edge.as_str()), "{}", curves.message);
+    let decoded = crate::test_support::ir::encode_decode(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 6);
+}
+
+#[test]
 fn every_shell_of_a_region_is_written_in_its_shell_chain() {
     use cadmpeg_ir::ids::ShellId;
     use cadmpeg_ir::topology::Shell;
-    let mut ir = cube();
+    let mut ir = source_less_cube();
     let region = ir.geometry.regions[0].id.clone();
     let second = ShellId::mint("other:model:shell#second").unwrap();
     ir.geometry.shells.push(Shell::new(second.clone(), region));
@@ -296,7 +319,7 @@ fn a_signed_sphere_is_written_reversed_and_a_signed_or_spindle_torus_keeps_its_s
         ),
     ];
     for (geometry, reversed) in cases {
-        let mut ir = cube();
+        let mut ir = source_less_cube();
         let surface = ir.geometry.surfaces[0].id.clone();
         ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(geometry.clone());
         let sense = ir
@@ -369,7 +392,7 @@ fn a_torus_with_a_reversed_parameter_frame_reads_back_reversed_with_its_sense() 
         0.5,
     )
     .unwrap();
-    let mut ir = cube();
+    let mut ir = source_less_cube();
     let surface = ir.geometry.surfaces[0].id.clone();
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
         TorusSurface::with_parameter_frame_reversed(
@@ -419,7 +442,7 @@ fn a_torus_with_a_reversed_parameter_frame_reads_back_reversed_with_its_sense() 
 fn a_face_binding_whose_colour_differs_from_the_face_colour_is_named_and_the_body_written() {
     use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
     use cadmpeg_ir::topology::Color;
-    let mut ir = cube();
+    let mut ir = source_less_cube();
     let face = ir.geometry.faces[0].id.clone();
     ir.geometry.faces[0].color = Color::new(1.0, 0.0, 0.0, 1.0);
     let appearance = Appearance {
@@ -465,7 +488,7 @@ fn a_face_binding_whose_colour_differs_from_the_face_colour_is_named_and_the_bod
 #[test]
 fn a_carrier_that_states_a_fit_tolerance_is_written_and_the_tolerance_named() {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    let mut ir = cube();
+    let mut ir = source_less_cube();
     let mut nurbs = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -495,7 +518,7 @@ fn a_carrier_that_states_a_fit_tolerance_is_written_and_the_tolerance_named() {
 #[test]
 fn a_face_loop_whose_coedges_do_not_meet_is_named() {
     use cadmpeg_ir::topology::Sense;
-    let mut ir = cube();
+    let mut ir = source_less_cube();
     let face = ir.geometry.faces[0].clone();
     let first = ir
         .geometry

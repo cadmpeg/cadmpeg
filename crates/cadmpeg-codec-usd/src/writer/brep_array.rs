@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writes a body's B-rep as a `BrepArray` prim (spec §17).
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::topology::Body;
 
 use super::brep::FaceMeshes;
@@ -66,10 +67,6 @@ fn loops_join(brep: &Brep) -> bool {
     })
 }
 
-fn tokens(values: impl Iterator<Item = &'static str>) -> Vec<String> {
-    values.map(quoted).collect()
-}
-
 /// The binary32 value nearest `value` that does not lie on the inner side
 /// of it: below for a lower bound, above for an upper bound.
 fn outward(value: f64, upper: bool) -> f32 {
@@ -95,6 +92,12 @@ fn outward(value: f64, upper: bool) -> f32 {
     f32::from_bits(step)
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct QueuedBody<'ir> {
+    pub(super) body: &'ir Body,
+    pub(super) parent_depth: usize,
+}
+
 struct Job<'ir> {
     body: &'ir Body,
     display: cadmpeg_tessellate::Options,
@@ -104,7 +107,7 @@ struct Job<'ir> {
         bool,
     )>,
     meshes: Vec<&'ir cadmpeg_ir::tessellation::Tessellation>,
-    base_depth: usize,
+    parent_depth: usize,
     has_wires: bool,
 }
 
@@ -116,7 +119,7 @@ pub(super) struct Prepared<'ir> {
     pub(super) breps: Vec<String>,
     pub(super) untrimmed_breps: Vec<String>,
     pub(super) pole_breps: Vec<String>,
-    pub(super) unmeshed: Vec<String>,
+    pub(super) faults: super::brep::FaceFaults,
     pub(super) tessellated: bool,
 }
 
@@ -137,16 +140,15 @@ impl<'ir> Prepared<'ir> {
             breps: Vec::new(),
             untrimmed_breps: Vec::new(),
             pole_breps: Vec::new(),
-            unmeshed: Vec::new(),
+            faults: super::brep::FaceFaults::default(),
             tessellated: false,
         };
         let mut meshes = FaceMeshes::new();
         if exact_brep && !job.faces.is_empty() {
             batch.set_options(super::brep::pcurve_options(index, job.display));
-            if let Some(mut exported) = records::export(index.ir(), index, body, batch) {
+            if let Some(mut exported) = records::export(index, body, batch) {
                 if exported.placed_skipped && Self::joined_trims(units, &exported).is_none() {
-                    let placed =
-                        records::export_placed(index.ir(), index, body, exported.meshes.clone());
+                    let placed = records::export_placed(index, body, exported.meshes.clone());
                     if let Some(placed) =
                         placed.filter(|placed| Self::joined_trims(units, placed) == Some(true))
                     {
@@ -154,11 +156,12 @@ impl<'ir> Prepared<'ir> {
                     }
                 }
                 meshes = std::mem::take(&mut exported.meshes);
+                let has_fallback = !job.meshes.is_empty() || !job.faces.is_empty();
                 let brep_depth = if holding {
                     0
                 } else {
-                    job.base_depth
-                        + if body.transform.is_none() && !job.has_wires {
+                    job.parent_depth
+                        + if body.transform.is_none() && !job.has_wires && !has_fallback {
                             1
                         } else {
                             2
@@ -186,15 +189,15 @@ impl<'ir> Prepared<'ir> {
             }
             if !meshed.is_empty() {
                 batch.set_options(job.display);
-                let (mesh, unmeshed) = super::brep::mesh(body, &meshed, batch, meshes);
-                result.unmeshed = unmeshed;
+                let (mesh, faults) = super::brep::mesh(body, &meshed, batch, meshes);
+                result.faults = faults;
                 if let Some((mesh, faces)) = mesh {
                     result.tessellated = !exact;
                     let prim_count = result.prims.len() + 1 + usize::from(job.has_wires);
                     let target_depth = if holding {
                         0
                     } else {
-                        job.base_depth
+                        job.parent_depth
                             + if body.transform.is_none() && prim_count == 1 {
                                 1
                             } else {
@@ -207,11 +210,7 @@ impl<'ir> Prepared<'ir> {
                         })
                         .map(Box::new);
                     let can_drop_mesh = properties.is_some()
-                        && mesh.colors().is_none()
-                        && mesh.texture_coordinates().is_empty()
-                        && mesh.channels().is_empty()
-                        && mesh.texture_assignments().is_empty()
-                        && mesh.triangle_groups().is_empty()
+                        && !mesh.stated_properties().any(super::read_from_the_mesh)
                         && matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Body { .. })
                         && mesh.state.is_none();
                     let tessellation_id = mesh.id.clone();
@@ -289,18 +288,18 @@ impl<'ir> Prepared<'ir> {
 
 struct BodyJobPrep<'w, 'ir> {
     index: &'w cadmpeg_ir::index::ModelIndex<'ir>,
-    positions: &'w std::collections::BTreeMap<&'ir str, usize>,
+    positions: &'w super::FastMap<&'ir str, u32>,
     body_tessellations: &'w std::collections::BTreeMap<
         &'ir cadmpeg_ir::ids::BodyId,
         Vec<&'ir cadmpeg_ir::tessellation::Tessellation>,
     >,
     mesh_options:
         &'w std::collections::BTreeMap<cadmpeg_ir::ids::BodyId, cadmpeg_tessellate::Options>,
-    base_depth: usize,
 }
 
 impl<'ir> BodyJobPrep<'_, 'ir> {
-    fn prepare(&self, body: &'ir Body) -> Job<'ir> {
+    fn prepare(&self, queued: QueuedBody<'ir>) -> Job<'ir> {
+        let body = queued.body;
         let meshes = self
             .body_tessellations
             .get(&body.id)
@@ -341,99 +340,51 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
             display,
             faces,
             meshes,
-            base_depth: self.base_depth,
+            parent_depth: queued.parent_depth,
             has_wires,
         }
     }
 }
 
-impl<'ir> Writer<'ir> {
+impl<'ir> Writer<'ir, '_> {
     /// Batch whole bodies up to and including the one that reaches the face target.
-    pub(super) fn mesh_ahead(&mut self, bodies: &[&'ir Body], target: usize) -> usize {
+    pub(super) fn mesh_ahead(&mut self, bodies: &[QueuedBody<'ir>], target: usize) -> usize {
         self.mesh_ahead_with_workers(bodies, target, cadmpeg_core::parallelism::parallelism())
     }
 
     pub(super) fn mesh_ahead_with_workers(
         &mut self,
-        bodies: &[&'ir Body],
+        bodies: &[QueuedBody<'ir>],
         target: usize,
         workers: usize,
     ) -> usize {
         // Every body of a batch may run at once, a large one beside others.
         const IN_FLIGHT: u64 = 256 << 20;
         const FACE_WEIGHT: u64 = 64 << 10;
-        let base_depth = self.out.current_depth();
         let mut jobs = Vec::new();
         let mut face_count = 0;
-        if workers <= 1 || bodies.len() < 4 {
-            for &body in bodies {
-                let job = BodyJobPrep {
-                    index: &self.index,
-                    positions: &self.positions,
-                    body_tessellations: &self.body_tessellations,
-                    mesh_options: &self.mesh_options,
-                    base_depth,
-                }
-                .prepare(body);
+        let wave_len = if workers <= 1 || bodies.len() < 4 {
+            1
+        } else {
+            self.index.child_lists();
+            workers.checked_mul(2).unwrap_or(workers).max(16)
+        };
+        'waves: for wave in bodies.chunks(wave_len) {
+            let prep = BodyJobPrep {
+                index: &self.index,
+                positions: &self.positions,
+                body_tessellations: &self.body_tessellations,
+                mesh_options: &self.mesh_options,
+            };
+            let prepared = Schedule::at_once(workers).map(wave.len(), |at| prep.prepare(wave[at]));
+            for job in prepared {
                 face_count += job.faces.len();
                 self.mesh_options
-                    .entry(body.id.clone())
+                    .entry(job.body.id.clone())
                     .or_insert(job.display);
                 jobs.push(job);
                 if face_count >= target {
-                    break;
-                }
-            }
-        } else {
-            self.index.child_lists();
-            let wave_len = workers.checked_mul(2).unwrap_or(workers).max(16);
-            for chunk in bodies.chunks(wave_len) {
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let collected = std::sync::Mutex::new(Vec::new());
-                let prep = BodyJobPrep {
-                    index: &self.index,
-                    positions: &self.positions,
-                    body_tessellations: &self.body_tessellations,
-                    mesh_options: &self.mesh_options,
-                    base_depth,
-                };
-                let worker = || {
-                    let mut local = Vec::new();
-                    loop {
-                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&body) = chunk.get(idx) else {
-                            break;
-                        };
-                        local.push((idx, prep.prepare(body)));
-                    }
-                    collected
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(local);
-                };
-                let helpers = workers.min(chunk.len()).max(1) - 1;
-                cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-                let mut ordered: Vec<Option<Job<'ir>>> = (0..chunk.len()).map(|_| None).collect();
-                for part in collected
-                    .into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                {
-                    for (idx, job) in part {
-                        ordered[idx] = Some(job);
-                    }
-                }
-                for job in ordered.into_iter().flatten() {
-                    face_count += job.faces.len();
-                    self.mesh_options
-                        .entry(job.body.id.clone())
-                        .or_insert(job.display);
-                    jobs.push(job);
-                    if face_count >= target {
-                        break;
-                    }
-                }
-                if face_count >= target {
-                    break;
+                    break 'waves;
                 }
             }
         }
@@ -477,7 +428,7 @@ impl<'ir> Writer<'ir> {
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
-        let binding = self.binding_path(&body.id.to_string());
+        let binding = self.binding_path(&body.id);
         self.geometry_head(
             crate::brep::solid::PRIM_TYPE,
             name,
@@ -489,17 +440,20 @@ impl<'ir> Writer<'ir> {
             let high = max.map(|value| outward(value, true));
             super::extent(&mut self.out, Some((low, high)));
         }
-        self.color_primvars(body.color);
+        self.color_primvars(self.display.color(&body.id));
         match brep.properties {
             Ok(properties) => self.out.append(properties),
             Err(packed) => brep_properties(&mut self.out, &packed),
         }
+        self.drain_stream();
         self.face_subsets(&brep.faces);
         self.out.close();
+        self.drain_stream();
     }
 }
 
 fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
+    use super::text::{BoolToken, ConstToken};
     out.values(
         "uniform double[] brep:intersectTol3d",
         &packed.intersect_tol,
@@ -519,18 +473,11 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] region:type",
-        &tokens(packed.region_solid.iter().map(
-            |solid| {
-                if *solid {
-                    "solidRegion"
-                } else {
-                    "voidRegion"
-                }
-            },
-        )),
+        &packed.region_solid,
         "",
+        &BoolToken("\"solidRegion\"", "\"voidRegion\""),
     );
     out.values(
         "uniform uint[] shell:faceuseCount",
@@ -544,15 +491,11 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] shell:pointType",
-        &tokens(
-            packed
-                .shell_point
-                .iter()
-                .map(|point| if *point { "BrepPointAPI" } else { "none" }),
-        ),
+        &packed.shell_point,
         "",
+        &BoolToken("\"BrepPointAPI\"", "\"none\""),
     );
     out.values(
         "uniform uint[] faceuse:faceIndex",
@@ -560,15 +503,11 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] faceuse:orientationType",
-        &tokens(
-            packed
-                .faceuse_same
-                .iter()
-                .map(|same| if *same { "same" } else { "opposite" }),
-        ),
+        &packed.faceuse_same,
         "",
+        &BoolToken("\"same\"", "\"opposite\""),
     );
     out.values(
         "uniform uint[] face:loopCount",
@@ -576,15 +515,17 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] face:surfaceType",
-        &tokens(packed.face_loop_count.iter().map(|_| SURFACE_API)),
+        &packed.face_loop_count,
         "",
+        &ConstToken("\"BrepSurfaceNurbAPI\""),
     );
-    out.array(
+    out.values(
         "uniform token[] face:trimType",
-        &tokens(packed.face_loop_count.iter().map(|_| "general")),
+        &packed.face_loop_count,
         "",
+        &ConstToken("\"general\""),
     );
     out.values(
         "uniform double2[] face:range",
@@ -610,15 +551,11 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] edgeuse:orientationType",
-        &tokens(
-            packed
-                .edgeuse_same
-                .iter()
-                .map(|same| if *same { "same" } else { "opposite" }),
-        ),
+        &packed.edgeuse_same,
         "",
+        &BoolToken("\"same\"", "\"opposite\""),
     );
     out.values(
         "uniform uint[] edgeuse:nextRadialEUIndex",
@@ -626,23 +563,17 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] edgeuse:thisRadialEntryType",
-        &tokens(packed.edgeuse_top_entry.iter().map(
-            |top| {
-                if *top {
-                    "topEntry"
-                } else {
-                    "bottomEntry"
-                }
-            },
-        )),
+        &packed.edgeuse_top_entry,
         "",
+        &BoolToken("\"topEntry\"", "\"bottomEntry\""),
     );
-    out.array(
+    out.values(
         "uniform token[] edge:curveType",
-        &tokens(packed.edge_vertices.iter().map(|_| "BrepCurve3dNurbAPI")),
+        &packed.edge_vertices,
         "",
+        &ConstToken("\"BrepCurve3dNurbAPI\""),
     );
     out.values(
         "uniform double[] edge:range",
@@ -659,10 +590,11 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
     out.array("uniform token[] wireEdge:curveType", &[], "");
     out.array("uniform double[] wireEdge:range", &[], "");
     out.array("uniform int2[] wireEdge:vertexIndices", &[], "");
-    out.array(
+    out.values(
         "uniform token[] vertex:pointType",
-        &tokens(packed.vertices.iter().map(|_| "BrepPointAPI")),
+        &packed.vertices,
         "",
+        &ConstToken("\"BrepPointAPI\""),
     );
     out.values(
         "uniform point3d[] brep:vertexPoint:point:position",
@@ -730,7 +662,7 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         curves(out, "brep:curveUv:nurb", trims, "double2");
     }
 }
-impl Writer<'_> {
+impl Writer<'_, '_> {
     /// Writes a `GeomSubset` of the faces of each material that an
     /// appearance binding binds to faces (spec §17.4).
     fn face_subsets(&mut self, faces: &[cadmpeg_ir::ids::FaceId]) {

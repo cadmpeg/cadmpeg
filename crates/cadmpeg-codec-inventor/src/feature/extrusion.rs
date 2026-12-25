@@ -54,11 +54,6 @@ pub(super) fn project(
                 "Extrusion target retains its parametric surface record as a native face selection; the stored parameters do not identify the body face.",
             ));
         }
-        for _ in 0..selected_face_targets(operation, FaceSelection::Item) {
-            losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
-                "Extrusion target retains its face item as a native face selection; the stored selector does not identify the body face.",
-            ));
-        }
         if super::enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)
             == Some(EXTENT_FROM_PLANE_DISTANCE)
         {
@@ -98,7 +93,7 @@ pub(super) fn project_surface(
 }
 
 /// The terminations of an extrusion record.
-fn terminations(operation: &Operation) -> Vec<&Termination> {
+pub(super) fn terminations(operation: &Operation) -> Vec<&Termination> {
     let Operation::Extrude { extent, .. } = operation else {
         return Vec::new();
     };
@@ -242,7 +237,7 @@ fn plane_side(
     plane: &PlaneFrame,
 ) -> PlaneSide {
     let travel = *travel.as_raw();
-    if plane.normal.get().dot(travel).abs() < 1.0 - EPS_PLANE_PARALLEL {
+    if plane.normal.as_raw().dot(travel).abs() < 1.0 - EPS_PLANE_PARALLEL {
         return PlaneSide::Slanted;
     }
     let offset = plane
@@ -390,11 +385,9 @@ pub(super) fn indexed_operands(
 ) -> Option<Operands> {
     let operation = enum16(source, 0, PmDcFeatureEnumFamily::PartOperation, index)?;
     let op = match (output, operation) {
-        (Output::Solid, 1) | (Output::Surface, SURFACE_OPERATION) => BodyBoolean::NewBody,
-        (Output::Solid, 2) => BodyBoolean::Cut,
-        (Output::Solid, 3) => BodyBoolean::Join,
-        (Output::Solid, 4) => BodyBoolean::Intersect,
-        _ => return None,
+        (Output::Solid, code) => BodyBoolean::from_code(code)?,
+        (Output::Surface, SURFACE_OPERATION) => BodyBoolean::NewBody,
+        (Output::Surface, _) => return None,
     };
     let direction_record = resolve_direction(source, 2, index)?;
     let mut direction = cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
@@ -411,11 +404,7 @@ pub(super) fn indexed_operands(
         enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)?
     };
     let symmetric = boolean(source, 7, index)?;
-    let second_extent = source
-        .properties
-        .references()
-        .get(29)
-        .is_some_and(|reference| reference.index() != 0);
+    let second_extent = source.slot_is_set(29);
     let first = extrusion_side(
         source,
         index,
@@ -661,7 +650,7 @@ fn surface_extent(
             }),
         ) => {
             let travel = *travel.as_raw();
-            let (from_normal, to_normal) = (from.normal.get(), to.normal.get());
+            let (from_normal, to_normal) = (*from.normal.as_raw(), *to.normal.as_raw());
             let (from_origin, to_origin) = (from.origin.get(), to.origin.get());
             let (from_toward, to_toward) = (from_normal.dot(travel), to_normal.dot(travel));
             if from_toward.abs() <= EPS_TRAVEL_CROSSING || to_toward.abs() <= EPS_TRAVEL_CROSSING {

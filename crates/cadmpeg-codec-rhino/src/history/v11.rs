@@ -41,10 +41,7 @@ pub(crate) mod options;
 pub(crate) use objects::{NativeObject, PendingNative};
 pub(crate) use options::is_unset;
 
-use options::{
-    boolean, codec_name, integer, pick, real_list, scalar, text_or_blank, unset, uuid, Options,
-    Space,
-};
+use options::{boolean, codec_name, integer, pick, real_list, scalar, unset, uuid, Options, Space};
 
 /// The bodies each object of the object table committed, keyed by the
 /// object's UUID, for the objects whose UUID no other object holds.
@@ -199,7 +196,6 @@ pub(crate) fn project(
     ctx.charge_entities(2, "project Rhino v11 history scope")?;
     features.sort_by(|a, b| a.id.cmp(&b.id));
     containers.sort_by(|a, b| a.id().cmp(b.id()));
-    let unproduced = unproduced(ir, &root, &current);
     let mut losses = unread.losses();
     if unplaced != 0 {
         losses.push(
@@ -208,19 +204,16 @@ pub(crate) fn project(
             )),
         );
     }
+    let mut scope = DesignScope {
+        roots,
+        current,
+        ..DesignScope::new(root)
+    };
+    scope.unproduced = ir.unproduced_bodies(&scope);
     Ok(Design {
         features,
         containers,
-        scope: DesignScope {
-            definition: root,
-            roots,
-            active_configuration: None,
-            active_arrangements: BTreeSet::default(),
-            occurrences: BTreeMap::default(),
-            current,
-            unproduced,
-            unstated: None,
-        },
+        scope,
         losses,
     })
 }
@@ -290,41 +283,6 @@ impl Unread {
         .map(|(code, count, text)| code.note(format_args!("{count} {text}")))
         .collect()
     }
-}
-
-/// The bodies of the definitions the scope of `definition` spans that no
-/// current state holds (§5.5).
-fn unproduced(
-    ir: &CadIr,
-    definition: &ProductDefinitionId,
-    current: &[CurrentState],
-) -> BTreeSet<BodyId> {
-    let spanned = ir.spanned_definitions(definition);
-    let produced = current
-        .iter()
-        .flat_map(|state| &state.bodies)
-        .collect::<HashSet<_>>();
-    let geometry = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect::<HashSet<_>>();
-    ir.model
-        .product_definitions
-        .iter()
-        .filter(|candidate| spanned.contains(candidate.id.as_str()))
-        .flat_map(|candidate| {
-            candidate.bodies.iter().chain(
-                candidate
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
-        .filter(|body| geometry.contains(body) && !produced.contains(body))
-        .cloned()
-        .collect()
 }
 
 /// The record that lists each object among its descendants: `Some` where
@@ -515,7 +473,7 @@ impl Values<'_, '_, '_, '_> {
             Value::Strings(values) => list(
                 values
                     .iter()
-                    .map(|value| text_or_blank(value.clone()))
+                    .map(|value| NativeOption::text(value.as_str()))
                     .collect(),
             ),
             Value::Uuids(values) => list(values.iter().map(uuid).collect()),
@@ -794,7 +752,7 @@ fn source_settings(record: &HistoryRecord) -> Result<NativeOptions, CodecError> 
     if let Some(record_type) = record.record_type {
         settings.insert(
             codec_name("record_type")?,
-            text_or_blank(record_type.name().to_owned()),
+            NativeOption::text(record_type.name()),
         );
     }
     if let Some(copy_on_replace) = record.copy_on_replace {

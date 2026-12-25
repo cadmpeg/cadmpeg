@@ -341,8 +341,7 @@ fn sealed_decode_keeps_a_cyclic_model_and_validation_reports_the_cycle() {
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
     let report =
         crate::validate::validate_neutral(result.ir()).expect("validate the decoded model");
-    let expected =
-        format!("malformed curve/surface reference cycle: {curve} -> {surface} -> {curve}");
+    let expected = format!("malformed curve/surface reference cycle: {curve}, {surface}");
     assert!(report
         .findings
         .iter()
@@ -382,7 +381,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
         ));
         crate::design::projection::project_layer(
             ctx,
-            "test",
+            &cadmpeg_core::codec_id!("test"),
             &mut decoded.ir,
             &mut decoded.body.losses,
             |ir, _| {
@@ -399,7 +398,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
                     unproduced: std::collections::BTreeSet::new(),
                     unstated: None,
                 });
-                Err(CodecError::malformed("design record has no frame"))
+                Err::<(), _>(CodecError::malformed("design record has no frame"))
             },
         )?;
         Ok(decoded)
@@ -1511,6 +1510,29 @@ fn given_up_record(message: &str) -> (String, std::collections::BTreeSet<String>
     (record, dropped)
 }
 
+/// The result of giving up the records of `ir`, in which one loss gives up
+/// `record` of `arena` and names `dropped` with it.
+#[track_caller]
+fn give_up_one(ir: CadIr, arena: &str, record: &str, dropped: &[&str]) -> DecodeResult {
+    let (result, unreadable) = given_up(ir);
+    let [loss] = unreadable.as_slice() else {
+        panic!("one loss for the one record: {unreadable:?}");
+    };
+    assert!(
+        loss.message.contains(&format!("of arena {arena}")),
+        "{}",
+        loss.message
+    );
+    assert_eq!(
+        given_up_record(&loss.message),
+        (
+            record.to_owned(),
+            dropped.iter().map(|&id| id.to_owned()).collect()
+        )
+    );
+    result
+}
+
 /// The curve `id` of `result`.
 fn curve<'a>(result: &'a DecodeResult, id: &str) -> &'a crate::geometry::Curve {
     result
@@ -1523,10 +1545,10 @@ fn curve<'a>(result: &'a DecodeResult, id: &str) -> &'a crate::geometry::Curve {
 }
 
 /// The carrier of the construction `id` whose solved curve is not stated.
-fn unknown_on(id: &str) -> crate::geometry::CurveGeometry {
+fn uncached_on(id: &str) -> crate::geometry::CurveGeometry {
     crate::geometry::CurveGeometry::Procedural {
         construction: crate::ids::ProceduralCurveId::mint(id.to_owned()).unwrap(),
-        cache: Some(crate::geometry::SolvedCurveGeometry::Unknown { record: None }),
+        cache: None,
     }
 }
 
@@ -1548,25 +1570,10 @@ fn a_carrier_past_the_document_bound_keeps_its_construction() {
     let mut ir = unit_cube().unwrap();
     add_procedural_curve(&mut ir, "deep", None, Some(deep_line()));
     add_procedural_curve(&mut ir, "kept", None, None);
-    let (result, unreadable) = given_up(ir);
-    let [loss] = unreadable.as_slice() else {
-        panic!("one loss for the one record: {unreadable:?}");
-    };
-    assert!(
-        loss.message.contains("of arena geometry.curves"),
-        "{}",
-        loss.message
-    );
-    assert_eq!(
-        given_up_record(&loss.message),
-        (
-            "test:model:curve#deep".to_owned(),
-            std::collections::BTreeSet::new()
-        )
-    );
+    let result = give_up_one(ir, "geometry.curves", "test:model:curve#deep", &[]);
     assert_eq!(
         curve(&result, "test:model:curve#deep").geometry,
-        unknown_on("test:model:construction#deep")
+        uncached_on("test:model:construction#deep")
     );
     assert!(curve_ids(&result).contains(&"test:model:curve#kept"));
     assert_resolves(&result);
@@ -1579,23 +1586,11 @@ fn a_construction_past_the_document_bound_is_given_up_with_its_carrier() {
     let mut ir = unit_cube().unwrap();
     add_procedural_curve(&mut ir, "deep", Some(deep_pcurve()), None);
     add_procedural_curve(&mut ir, "kept", None, None);
-    let (result, unreadable) = given_up(ir);
-    let [loss] = unreadable.as_slice() else {
-        panic!("one loss for the one record: {unreadable:?}");
-    };
-    assert!(
-        loss.message.contains("of arena geometry.procedural_curves"),
-        "{}",
-        loss.message
-    );
-    assert_eq!(
-        given_up_record(&loss.message),
-        (
-            "test:model:construction#deep".to_owned(),
-            ["test:model:construction#deep", "test:model:curve#deep"]
-                .map(str::to_owned)
-                .into()
-        )
+    let result = give_up_one(
+        ir,
+        "geometry.procedural_curves",
+        "test:model:construction#deep",
+        &["test:model:construction#deep", "test:model:curve#deep"],
     );
     assert!(!curve_ids(&result).contains(&"test:model:curve#deep"));
     assert!(curve_ids(&result).contains(&"test:model:curve#kept"));
@@ -1609,24 +1604,11 @@ fn a_surface_construction_past_the_document_bound_is_given_up_with_its_surface()
     let mut ir = unit_cube().unwrap();
     add_procedural_surface(&mut ir, "deep", Some(deep_pcurve()));
     add_procedural_surface(&mut ir, "kept", None);
-    let (result, unreadable) = given_up(ir);
-    let [loss] = unreadable.as_slice() else {
-        panic!("one loss for the one record: {unreadable:?}");
-    };
-    assert!(
-        loss.message
-            .contains("of arena geometry.procedural_surfaces"),
-        "{}",
-        loss.message
-    );
-    assert_eq!(
-        given_up_record(&loss.message),
-        (
-            "test:model:construction#deep".to_owned(),
-            ["test:model:construction#deep", "test:model:surface#deep"]
-                .map(str::to_owned)
-                .into()
-        )
+    let result = give_up_one(
+        ir,
+        "geometry.procedural_surfaces",
+        "test:model:construction#deep",
+        &["test:model:construction#deep", "test:model:surface#deep"],
     );
     let surfaces = result
         .ir()
@@ -1662,7 +1644,7 @@ fn an_edge_on_a_carrier_past_the_document_bound_keeps_it_as_unknown() {
     );
     assert_eq!(
         curve(&result, deep.as_str()).geometry,
-        unknown_on("test:model:construction#deep")
+        uncached_on("test:model:construction#deep")
     );
     assert_eq!(result.ir().geometry.edges, edges);
     assert_resolves(&result);

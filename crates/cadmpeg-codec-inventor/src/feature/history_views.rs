@@ -13,9 +13,8 @@
 
 use cadmpeg_asm::brep::inspect_with_table;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
-use cadmpeg_asm::history::{materialize_record_table, walk_entity_versions_until};
+use cadmpeg_asm::history::materialize_record_table;
 use cadmpeg_asm::kernel_header::BinaryHeader;
-use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::Record;
 use cadmpeg_core::decode::{
     u64_from_index, work_units, DecodeContext, ResourceLimit, ScratchContext, WorkBudget,
@@ -26,10 +25,9 @@ use cadmpeg_ir::document::Topology;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::ops::ControlFlow;
 use std::rc::Rc;
 
-use super::history_states::Closed;
+use super::history_states::{Closed, Cut, Stream, Walked};
 use crate::kernel::ActiveCarrier;
 
 /// Cap of records materialized for all views of a part.
@@ -129,51 +127,40 @@ impl<'c, 'a> StateViews<'c, 'a> {
     }
 
     /// Decode the state of `ordinal`. The walk that finds its record map
-    /// stops at the state and charges every state it passes.
+    /// charges the changes of each state it passes and stops at the state,
+    /// which charges its records.
     fn decode(
         &self,
         ctx: &DecodeContext<'_>,
         header: &BinaryHeader,
         ordinal: u32,
     ) -> Result<StateModel, CodecError> {
-        let Closed {
-            views,
-            archived_ids,
-            active_count,
-            ..
-        } = self.closed;
-        let state_count = views.len();
-        let mut visited = 0_usize;
-        let mut bounded = false;
         let mut versions = None;
-        let walk = walk_entity_versions_until(views, *active_count, archived_ids, |_, map| {
-            if !self.work.charge_by(work_units(map.len())) {
-                bounded = true;
-                return false;
+        let walked = self.closed.walk_back_to(ordinal, |state| {
+            let found = state.ordinal == ordinal;
+            let records = if found {
+                state.versions.len()
+            } else {
+                state.view.changes.len()
+            };
+            if !self.work.charge_by(work_units(records)) {
+                return Err(Cut::Bounded);
             }
-            let at = state_count
-                .checked_sub(visited + 1)
-                .and_then(|at| u32::try_from(at).ok());
-            visited += 1;
-            if at == Some(ordinal) {
-                versions = Some(map.clone());
-                return false;
+            if found {
+                versions = Some(state.versions.clone());
             }
-            true
-        });
-        if bounded {
+            Ok(())
+        })?;
+        if walked == Walked::Bounded {
             return Ok(StateModel::Bounded(StateLimit::Work));
         }
-        if walk == ControlFlow::Continue(false) {
-            return Ok(StateModel::Failed);
-        }
-        let Some(archive) = self.closed.archive() else {
+        let Some(records) = self.closed.stream() else {
             return Ok(StateModel::Unavailable);
         };
         let Some(versions) = versions else {
             return Ok(StateModel::Failed);
         };
-        let state = decode_scratch(ctx, header, archive, &versions, ordinal, |_, mut state| {
+        let state = decode_scratch(ctx, header, records, &versions, ordinal, |_, mut state| {
             keep_view_geometry(&mut state);
             Ok(Box::new(state))
         })?;
@@ -275,35 +262,22 @@ pub(crate) enum Decoded<T> {
 fn decode_scratch<T>(
     ctx: &DecodeContext<'_>,
     header: &BinaryHeader,
-    archive: &HashMap<i64, Record>,
+    records: Stream<'_>,
     versions: &BTreeMap<i64, i64>,
     ordinal: u32,
     use_state: impl for<'s> FnOnce(&ScratchContext<'s>, InspectionGeometry) -> Result<T, CodecError>,
 ) -> Result<Decoded<T>, CodecError> {
     let stream = format!("inventor:history:{ordinal}");
-    let subtypes = stream_subtype_table(archive, header.metadata.save_format_version);
-    with_state_table(ctx, archive, versions, |scratch, table| {
+    with_state_table(ctx, records.archive, versions, |scratch, table| {
         let brep = inspect_with_table(
             scratch,
             table,
-            (Some(&header.metadata), &subtypes),
+            (Some(&header.metadata), records.subtypes),
             &stream,
             cadmpeg_asm::asm_format!("inventor"),
         )?;
         use_state(scratch, transfer_inspection(scratch, brep)?)
     })
-}
-
-/// Subtype definitions of the carrier, in byte order: the active records,
-/// then the archived revisions. A `{ref N}` in a history state names
-/// definition `N` of this table, including a definition the state does not list.
-pub(crate) fn stream_subtype_table(
-    archive: &HashMap<i64, Record>,
-    save_format_version: Option<u32>,
-) -> SubtypeTable {
-    let mut records: Vec<&Record> = archive.values().collect();
-    records.sort_by_key(|record| (record.offset, record.index));
-    SubtypeTable::from_record_refs(&records).with_save_format_version(save_format_version)
 }
 
 /// Materialize a state's record table for a bounded scratch read.
@@ -349,6 +323,20 @@ impl StateViews<'_, '_> {
         );
         Ok(model)
     }
+
+    /// The model of the state at `ordinal`, and no model without one.
+    fn at(
+        &self,
+        ctx: &DecodeContext<'_>,
+        ordinal: Option<u32>,
+    ) -> Result<Rc<StateModel>, CodecError> {
+        // Bind the state and the header first: a source that no state lists
+        // never builds the archive.
+        let (Some(ordinal), Ok(header)) = (ordinal, self.carrier.header.as_ref()) else {
+            return Ok(Rc::new(StateModel::Unavailable));
+        };
+        self.model_at(ctx, header, ordinal)
+    }
 }
 
 impl ResultStates for StateViews<'_, '_> {
@@ -357,15 +345,7 @@ impl ResultStates for StateViews<'_, '_> {
         ctx: &DecodeContext<'_>,
         source_index: u32,
     ) -> Result<Rc<StateModel>, CodecError> {
-        // Bind the state and the header first: a source that no state lists
-        // never builds the archive.
-        let (Some(&ordinal), Ok(header)) = (
-            self.closed.index.first.get(&source_index),
-            self.carrier.header.as_ref(),
-        ) else {
-            return Ok(Rc::new(StateModel::Unavailable));
-        };
-        self.model_at(ctx, header, ordinal)
+        self.at(ctx, self.closed.index.first.get(&source_index).copied())
     }
 
     fn before(
@@ -373,17 +353,8 @@ impl ResultStates for StateViews<'_, '_> {
         ctx: &DecodeContext<'_>,
         source_index: u32,
     ) -> Result<Rc<StateModel>, CodecError> {
-        let (Some(ordinal), Ok(header)) = (
-            self.closed
-                .index
-                .first
-                .get(&source_index)
-                .and_then(|ordinal| ordinal.checked_sub(1)),
-            self.carrier.header.as_ref(),
-        ) else {
-            return Ok(Rc::new(StateModel::Unavailable));
-        };
-        self.model_at(ctx, header, ordinal)
+        let first = self.closed.index.first.get(&source_index);
+        self.at(ctx, first.and_then(|ordinal| ordinal.checked_sub(1)))
     }
 
     fn chain(&self) -> Option<&Closed<'_>> {

@@ -22,6 +22,7 @@ use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
 
 use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
+use crate::bytes::property_block::PropertyBlock;
 
 const COLLECTION_GUID: &str = "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF";
 
@@ -46,14 +47,6 @@ impl From<CodecError> for OwnerError {
 
 fn invalid(_: View<'_>) -> OwnerError {
     OwnerError::Framing
-}
-
-fn lp_bytes<'a>(view: &mut View<'a>) -> Result<&'a [u8], OwnerError> {
-    let length = view.req_u32_le()?;
-    let count = view
-        .counted(u64::from(length), 1)
-        .ok_or_else(|| invalid(*view))?;
-    Ok(view.req_take(count.get())?)
 }
 
 fn reference(view: &mut View<'_>) -> Result<u64, OwnerError> {
@@ -83,28 +76,11 @@ fn parse_collection(
     {
         return Err(invalid(view));
     }
-    let mut has_counter = false;
-    match view.req_u8()? {
-        0 => {}
-        1 => {
-            let declared = view.req_u32_le()?;
-            let count = view
-                .counted(u64::from(declared), 16)
-                .ok_or_else(|| invalid(view))?;
-            for _ in 0..count.get() {
-                let name = lp_bytes(&mut view)?;
-                if lp_bytes(&mut view)? != b"IntrinsicMetaTypeuint64" {
-                    return Err(invalid(view));
-                }
-                view.req_u64_le()?;
-                has_counter |= name == b"crv_tag_id_idx";
-            }
-        }
-        _ => return Err(invalid(view)),
-    }
-    if !has_counter {
+    let properties = PropertyBlock::read(view.unread(), 0).ok_or_else(|| invalid(view))?;
+    if properties.unsigned("crv_tag_id_idx").is_none() {
         return Err(invalid(view));
     }
+    view.req_take(properties.end())?;
     if version == 3 {
         view.req_take(legacy::LEN)?;
     }
@@ -158,7 +134,7 @@ pub(crate) struct Components<'a> {
 }
 
 /// The definition of the component whose sketch collection lists each planar
-/// sketch of `sketches`.
+/// sketch of `sketches`: that of the document for a component it stands for.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -192,6 +168,7 @@ pub(crate) fn read(
         )?;
         let mut entities = BTreeMap::new();
         let mut collection_owners = BTreeMap::new();
+        let mut root_members = Vec::new();
         for frame in frames {
             if ![3, 4].contains(&frame.design_type.version)
                 || frame.design_type.module != "Geometry"
@@ -221,6 +198,11 @@ pub(crate) fn read(
             };
             // A collection without an owner reference holds Design-root sketches.
             let Some(owner) = collection.owner else {
+                collection_owners.insert(
+                    frame.entity_id,
+                    Some(design_root(components.streams.get(&stream))),
+                );
+                root_members.extend(collection.members);
                 continue;
             };
             let definition = components
@@ -239,6 +221,11 @@ pub(crate) fn read(
                     }
                 }
             }
+        }
+        for member in root_members {
+            entities
+                .entry(member)
+                .or_insert_with(|| Some(design_root(components.streams.get(&stream))));
         }
         for placement in native
             .design_sketch_placements
@@ -261,6 +248,16 @@ pub(crate) fn read(
     Ok(listed(owners, &planar, components, losses))
 }
 
+/// The definition of the root component of a stream: that of the document where
+/// no record names one root component.
+fn design_root(stream: Option<&super::components::StreamComponents>) -> ProductDefinitionId {
+    stream
+        .and_then(super::components::StreamComponents::root)
+        .map_or_else(crate::ids::archive_product_definition_id, |root| {
+            crate::record_ids::neutral_component_id(&root.context_uuid)
+        })
+}
+
 fn placement_owner<'a>(
     visibility: Option<crate::records::sketch_placement::DesignSketchVisibility>,
     entity: u64,
@@ -281,6 +278,7 @@ fn listed(
     components: &Components<'_>,
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<SketchId, ProductDefinitionId> {
+    let document = crate::ids::archive_product_definition_id();
     let mut listed = BTreeMap::new();
     for (sketch, owner) in owners {
         if !sketches.contains(&sketch) {
@@ -298,7 +296,9 @@ fn listed(
             .any(|definition| definition.id == owner)
         {
             listed.insert(sketch, owner);
-        } else if !components.implicit_roots.contains(&owner) {
+        } else if owner == document || components.implicit_roots.contains(&owner) {
+            listed.insert(sketch, document.clone());
+        } else {
             losses.push(F3dLossCode::SketchOwnerUnresolved.note(
                 "A sketch collection names a component without a projected product definition; the sketch remains at the design root.",
             ));

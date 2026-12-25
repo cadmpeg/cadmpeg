@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::operand_group_frame;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -14,77 +15,65 @@ fn draft_edge_groups_require_an_explicit_parting_tool_or_fixed_edge_reference() 
             construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
         },
     };
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        for (tool, fixed, expected) in [
-            (999, None, false),
-            (100, None, true),
-            (999, Some(100), true),
-        ] {
-            let mut data = native(true, false);
-            let mut scope = DesignParameterScope::empty(
-                &data.design_parameter_scopes[0].id,
-                DesignFeatureKind::Draft,
-                10,
-            );
-            scope
-                .try_edit(|draft| {
-                    draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
-                    draft.layout_fixture_references();
-                    draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                    draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                    draft.layout_fixture_tail();
-                })
-                .unwrap();
-            if let DesignScopePayloadMut::Draft(operation) = scope.payload_mut() {
-                *operation = Some(DesignDraftOperation {
-                    angle: cadmpeg_ir::scalar::Angle::ZERO,
-                    angle_record_index: 90,
-                    angle_offset: 500,
-                    opposite_angle_record_index: 91,
-                    opposite_angle_offset: 600,
-                    opposite_angle: Some(cadmpeg_ir::scalar::Angle::ZERO),
-                    flags: Some(DesignDraftFlags {
-                        parting: Some(DesignDraftParting {
-                            form: 3,
-                            mode: 1,
-                            prefix_scalars: [cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap(); 2],
-                            boundary_flag: false,
-                            fixed_edges: fixed.map(|value| Located { value, offset: 74 }),
-                            pull: Located {
-                                value: 120,
-                                offset: if fixed.is_some() { 85 } else { 75 },
-                            },
-                            tool: Located {
-                                value: tool,
-                                offset: if fixed.is_some() { 96 } else { 86 },
-                            },
-                            faces: Located {
-                                value: 130,
-                                offset: if fixed.is_some() { 111 } else { 101 },
-                            },
-                        }),
-                        ..Default::default()
+    for (tool, fixed, expected) in [
+        (999, None, false),
+        (100, None, true),
+        (999, Some(100), true),
+    ] {
+        let mut data = native(true, false);
+        let mut scope = DesignParameterScope::empty(
+            &data.design_parameter_scopes[0].id,
+            DesignFeatureKind::Draft,
+            10,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
+                draft.layout_fixture_frame();
+            })
+            .unwrap();
+        if let DesignScopePayloadMut::Draft(operation) = scope.payload_mut() {
+            *operation = Some(DesignDraftOperation {
+                angle: cadmpeg_ir::scalar::Angle::ZERO,
+                angle_record_index: 90,
+                angle_offset: 500,
+                opposite_angle_record_index: 91,
+                opposite_angle_offset: 600,
+                opposite_angle: Some(cadmpeg_ir::scalar::Angle::ZERO),
+                flags: Some(DesignDraftFlags {
+                    parting: Some(DesignDraftParting {
+                        form: 3,
+                        moving_direction: None,
+                        mode: 1,
+                        prefix_scalars: [cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap(); 2],
+                        boundary_flag: false,
+                        fixed_edges: fixed.map(|value| Located { value, offset: 74 }),
+                        pull: Located {
+                            value: 120,
+                            offset: if fixed.is_some() { 85 } else { 75 },
+                        },
+                        tool: Located {
+                            value: tool,
+                            offset: if fixed.is_some() { 96 } else { 86 },
+                        },
+                        faces: Located {
+                            value: 130,
+                            offset: if fixed.is_some() { 111 } else { 101 },
+                        },
                     }),
-                });
-            }
-            data.design_parameter_scopes[0] = scope;
-            data.design_construction_operand_groups[0].operand_role =
-                DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &data,
-                decode,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
-            let mut findings = Vec::new();
-            super::super::construction_operands::validate_construction_operand_groups(
-                &ctx,
-                &mut findings,
-            );
-            assert_eq!(findings.is_empty(), expected, "tool={tool} fixed={fixed:?}");
+                    ..Default::default()
+                }),
+            });
         }
-    });
+        data.design_parameter_scopes[0] = scope;
+        data.design_construction_operand_groups[0].operand_role =
+            DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
+        let findings = super::findings_of(
+            &data,
+            super::super::construction_operands::validate_construction_operand_groups,
+        );
+        assert_eq!(findings.is_empty(), expected, "tool={tool} fixed={fixed:?}");
+    }
 }
 
 pub(super) fn native(valid: bool, duplicate: bool) -> crate::native::F3dNative {
@@ -94,8 +83,7 @@ pub(super) fn native(valid: bool, duplicate: bool) -> crate::native::F3dNative {
         identity::{Located, ReferenceRun},
         topology::construction::{
             DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-            DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
-            DesignConstructionOperandRole,
+            DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
         },
     };
     let stream = "f3d:Design/BulkStream.dat";
@@ -107,10 +95,7 @@ pub(super) fn native(valid: bool, duplicate: bool) -> crate::native::F3dNative {
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let group = DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
@@ -125,24 +110,8 @@ pub(super) fn native(valid: bool, duplicate: bool) -> crate::native::F3dNative {
             offset: 1_026,
         }],
         lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 1_021,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                opaque_index: 1,
-                opaque_index_offset: 1_058,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 1_062,
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1_021, 1_058))
+            .unwrap(),
         operand_role: DesignConstructionOperandRole::Other(
             crate::records::topology::extrude_selection::DesignOperandRole::BODIES_A,
         ),
@@ -172,6 +141,97 @@ pub(super) fn native(valid: bool, duplicate: bool) -> crate::native::F3dNative {
     native
 }
 
+/// [`native`] whose scope is an empty scope of `kind` that references
+/// `members`.
+pub(super) fn native_with_scope(
+    kind: crate::records::feature::scope::DesignFeatureKind,
+    members: Vec<u32>,
+) -> crate::native::F3dNative {
+    let mut native = native(true, false);
+    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        kind,
+        10,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(members);
+            draft.layout_fixture_frame();
+        })
+        .unwrap();
+    native.design_parameter_scopes = vec![scope];
+    native
+}
+
+/// The one construction group of a mesh plane cut selects its plane.
+#[test]
+fn a_mesh_plane_cut_admits_the_group_of_its_plane_alone() {
+    use crate::records::feature::mesh_operation::{
+        DesignMeshOperation, DesignMeshSettings, PLANE_CUT_KIND,
+    };
+    use crate::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    for (plane_group, admitted) in [(None, false), (Some(100), true), (Some(99), false)] {
+        let mut native =
+            native_with_scope(DesignFeatureKind::native(PLANE_CUT_KIND), vec![100, 101]);
+        assert!(group_findings(&native).is_empty());
+        native.design_parameter_scopes[0].mesh_operation = Some(DesignMeshOperation {
+            prefix_word: None,
+            input_geometry: None,
+            output_geometry: None,
+            settings: DesignMeshSettings::PlaneCut {
+                cut: 0,
+                matrix: [FiniteReal::ZERO; 16],
+                fill: 0,
+                side: 0,
+                plane_group,
+                output_group: None,
+            },
+            deviations: Vec::new(),
+        });
+        assert_eq!(group_findings(&native).is_empty(), admitted);
+    }
+}
+
+/// The group findings for `native` beside an empty document.
+pub(super) fn group_findings(
+    native: &crate::native::F3dNative,
+) -> Vec<cadmpeg_ir::report::check::Finding> {
+    crate::test_support::with_decode_context(|decode| {
+        let ir = cadmpeg_ir::CadIr::empty();
+        let ctx = super::validation_ctx(&ir, native, decode);
+        let mut findings = Vec::new();
+        super::super::construction_operands::validate_construction_operand_groups(
+            &ctx,
+            &mut findings,
+        );
+        findings
+    })
+}
+
+/// Moves the fixture group of `native` so that its member count is `prefix`
+/// bytes after the group header, and gives it `role`.
+fn shift_group(
+    native: &mut crate::native::F3dNative,
+    prefix: u64,
+    role: crate::records::topology::extrude_selection::DesignOperandRole,
+) {
+    let shift = prefix - 21;
+    let mut group = json::to_value(&native.design_construction_operand_groups[0]).unwrap();
+    group["member_offsets"] = cadmpeg_core::json!([1_026 + shift]);
+    group["frame"]["member_count_offset"] = (1_021 + shift).into();
+    group["frame"]["opaque_index_offset"] = (1_058 + shift).into();
+    group["frame"]["opaque_scalar_offset"] = (1_062 + shift).into();
+    group["role_offset"] = (1_040 + shift).into();
+    group["paired_byte_offset"] = (1_080 + shift).into();
+    let mut group: crate::records::topology::construction::DesignConstructionOperandGroup =
+        json::from_value(group).unwrap();
+    group.operand_role =
+        crate::records::topology::construction::DesignConstructionOperandRole::Other(role);
+    native.design_construction_operand_groups = vec![group];
+}
+
 fn tail_findings(byte_offset: u64, flag: bool) -> Vec<cadmpeg_ir::report::check::Finding> {
     reference_findings(byte_offset, flag, 10, 1_030)
 }
@@ -191,76 +251,53 @@ fn reference_findings(
             DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
         },
     };
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let mut native = native(true, false);
-        let class_tag: crate::records::references::DesignClassTag =
-            "280".to_owned().try_into().unwrap();
-        let mut frame = DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 1_021,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: vec![Located {
-                    value: 102,
-                    offset: reference_offset,
-                }],
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                opaque_index: 1,
-                opaque_index_offset: 1_048 + reference_span,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 1_052 + reference_span,
-                variant: false,
-                closing_flag: false,
-            },
-        )
+    let mut native = native(true, false);
+    let class_tag: crate::records::references::DesignClassTag =
+        "280".to_owned().try_into().unwrap();
+    let mut frame =
+        DesignConstructionOperandGroupFrame::try_from(DesignConstructionOperandGroupFrameDraft {
+            trailing_records: vec![Located {
+                value: 102,
+                offset: reference_offset,
+            }],
+            ..operand_group_frame(1_021, 1_048 + reference_span)
+        })
         .unwrap();
-        if flag {
-            frame
-                .try_set_trailing_flags(vec![DesignConstructionOperandFlag {
-                    record_index: 102,
-                    byte_offset,
-                    class_tag: class_tag.clone(),
-                    value: true,
-                    value_offset: byte_offset.saturating_add(22),
-                }])
-                .unwrap();
-        } else {
-            frame
-                .try_set_trailing_dual_transforms(vec![DesignConstructionOperandDualTransform {
-                    record_index: 102,
-                    byte_offset,
-                    class_tag: class_tag.clone(),
-                    first_transform: SketchPlacementMatrix::IDENTITY,
-                    first_transform_offset: byte_offset.saturating_add(21),
-                    second_transform: SketchPlacementMatrix::IDENTITY,
-                    second_transform_offset: byte_offset.saturating_add(149),
-                }])
-                .unwrap();
-        }
-        native.design_construction_operand_groups[0].frame = frame;
-        native.design_construction_operand_groups[0].paired_byte_offset = 1_070 + reference_span;
-        native.design_record_headers.push(DesignRecordHeader {
-            id: "f3d:Design/BulkStream.dat:design-record-header#102".into(),
-            record_index: 102,
-            class_tag,
-            byte_offset,
-        });
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::construction_operands::validate_construction_operand_groups(
-            &ctx,
-            &mut findings,
-        );
-        findings
-    })
+    if flag {
+        frame
+            .try_set_trailing_flags(vec![DesignConstructionOperandFlag {
+                record_index: 102,
+                byte_offset,
+                class_tag: class_tag.clone(),
+                value: true,
+                value_offset: byte_offset.saturating_add(22),
+            }])
+            .unwrap();
+    } else {
+        frame
+            .try_set_trailing_dual_transforms(vec![DesignConstructionOperandDualTransform {
+                record_index: 102,
+                byte_offset,
+                class_tag: class_tag.clone(),
+                first_transform: SketchPlacementMatrix::IDENTITY,
+                first_transform_offset: byte_offset.saturating_add(21),
+                second_transform: SketchPlacementMatrix::IDENTITY,
+                second_transform_offset: byte_offset.saturating_add(149),
+            }])
+            .unwrap();
+    }
+    native.design_construction_operand_groups[0].frame = frame;
+    native.design_construction_operand_groups[0].paired_byte_offset = 1_070 + reference_span;
+    native.design_record_headers.push(DesignRecordHeader {
+        id: "f3d:Design/BulkStream.dat:design-record-header#102".into(),
+        record_index: 102,
+        class_tag,
+        byte_offset,
+    });
+    super::findings_of(
+        &native,
+        super::super::construction_operands::validate_construction_operand_groups,
+    )
 }
 
 #[test]
@@ -309,145 +346,58 @@ fn construction_group_rejects_overflowed_flag() {
 fn hole_construction_group_accepts_its_retained_auxiliary_role() {
     use crate::records::topology::construction::DesignConstructionOperandRole;
     use crate::records::topology::extrude_selection::DesignOperandRole;
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let mut native = native(true, false);
-        native.design_construction_operand_groups[0].operand_role =
-            DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X21);
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::construction_operands::validate_construction_operand_groups(
-            &ctx,
-            &mut findings,
-        );
-        assert!(findings.is_empty());
-        native.design_construction_operand_groups[0].operand_role =
-            DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        super::super::construction_operands::validate_construction_operand_groups(
-            &ctx,
-            &mut findings,
-        );
-        assert_eq!(findings.len(), 1);
-    });
+    let mut native = native(true, false);
+    native.design_construction_operand_groups[0].operand_role =
+        DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X21);
+    let findings_of = |native: &crate::native::F3dNative| {
+        super::findings_of(
+            native,
+            super::super::construction_operands::validate_construction_operand_groups,
+        )
+    };
+    assert!(findings_of(&native).is_empty());
+    native.design_construction_operand_groups[0].operand_role =
+        DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
+    assert_eq!(findings_of(&native).len(), 1);
 }
 
 #[test]
 fn move_face_group_requires_the_selected_face_role() {
     use crate::records::{
-        feature::scope::{DesignFeatureKind, DesignParameterScope},
-        identity::ReferenceRun,
+        feature::scope::DesignFeatureKind,
         topology::{
             construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
         },
     };
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::CadIr::empty();
-        let kind = DesignFeatureKind::MoveFace;
-        let mut native = native(true, false);
-        let mut scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-            kind,
-            10,
-        );
-        scope
-            .try_edit(|draft| {
-                draft.reference_members = ReferenceRun::unlocated(vec![100, 101, 300]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        native.design_parameter_scopes = vec![scope];
-        native.design_construction_operand_groups[0].operand_role =
-            DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X10);
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::construction_operands::validate_construction_operand_groups(
-            &ctx,
-            &mut findings,
-        );
-        assert!(findings.is_empty(), "{findings:?}");
-        native.design_construction_operand_groups[0].operand_role =
-            DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A);
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        super::super::construction_operands::validate_construction_operand_groups(
-            &ctx,
-            &mut findings,
-        );
-        assert_eq!(findings.len(), 1);
-    });
+    let mut native = native_with_scope(DesignFeatureKind::MoveFace, vec![100, 101, 300]);
+    native.design_construction_operand_groups[0].operand_role =
+        DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X10);
+    let findings = group_findings(&native);
+    assert!(findings.is_empty(), "{findings:?}");
+    native.design_construction_operand_groups[0].operand_role =
+        DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A);
+    assert_eq!(group_findings(&native).len(), 1);
 }
 
 #[test]
 fn align_group_requires_the_body_or_geometry_role() {
     use crate::records::{
-        feature::scope::{DesignFeatureKind, DesignParameterScope},
-        identity::ReferenceRun,
+        feature::scope::DesignFeatureKind,
         topology::{
             construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
         },
     };
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::CadIr::empty();
-        let mut native = native(true, false);
-        let mut scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-            DesignFeatureKind::Align,
-            10,
-        );
-        scope
-            .try_edit(|draft| {
-                draft.reference_members = ReferenceRun::unlocated(vec![100, 101, 300]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        native.design_parameter_scopes = vec![scope];
-        for (role, findings_expected) in [
-            (DesignOperandRole::BODIES_A, 0),
-            (DesignOperandRole::ROLE_0X5, 0),
-            (DesignOperandRole::ROLE_0X10, 1),
-        ] {
-            native.design_construction_operand_groups[0].operand_role =
-                DesignConstructionOperandRole::Other(role);
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                decode,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
-            let mut findings = Vec::new();
-            super::super::construction_operands::validate_construction_operand_groups(
-                &ctx,
-                &mut findings,
-            );
-            assert_eq!(findings.len(), findings_expected, "{role:?} {findings:?}");
-        }
-    });
+    let mut native = native_with_scope(DesignFeatureKind::Align, vec![100, 101, 300]);
+    for (role, findings_expected) in [
+        (DesignOperandRole::BODIES_A, 0),
+        (DesignOperandRole::ROLE_0X5, 0),
+        (DesignOperandRole::ROLE_0X10, 1),
+    ] {
+        native.design_construction_operand_groups[0].operand_role =
+            DesignConstructionOperandRole::Other(role);
+        let findings = group_findings(&native);
+        assert_eq!(findings.len(), findings_expected, "{role:?} {findings:?}");
+    }
 }
 
 struct RibGroup {
@@ -485,121 +435,93 @@ fn rib_group_findings(case: RibGroup) -> usize {
         identity::{Located, ReferenceRun},
         topology::construction::{
             DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-            DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
+            DesignConstructionOperandGroupFrame,
         },
     };
     let at = |value| Located { value, offset: 0 };
     let web = case.kind == DesignFeatureKind::Web;
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::CadIr::empty();
-        let mut native = native(true, false);
-        let mut scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-            case.kind,
-            10,
-        );
-        scope
-            .try_edit(|draft| {
-                draft.reference_members = ReferenceRun::unlocated(
-                    std::iter::once(100)
-                        .chain(case.members.iter().copied())
-                        .collect(),
-                );
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
-                let rib = case.payload.then(|| DesignRibOperation {
-                    first_curve: Located {
-                        value: 99,
-                        offset: 0,
-                    },
-                    profile_groups: vec![at(case.profile_group)],
-                    flipped: Located {
-                        value: false,
-                        offset: 0,
-                    },
-                    symmetric: Located {
-                        value: true,
-                        offset: 0,
-                    },
-                    extended: None,
-                    depth_owner: None,
-                    draft_owner: at(121),
-                    fillet_owner: at(122),
-                    thickness_owner: at(120),
-                    body_group: at(case.body_group),
-                });
-                draft.payload = if web {
-                    DesignScopePayload::Web(rib)
-                } else {
-                    DesignScopePayload::Rib(rib)
-                };
-            })
-            .unwrap();
-        native.design_parameter_scopes = vec![scope];
-        let shift = 11 * (u64::try_from(case.members.len()).unwrap() - 1);
-        let draft = DesignConstructionOperandGroupDraft {
-            id: "f3d:Design/BulkStream.dat:design-construction-operand-group#100".to_owned(),
-            scope_record_index: 10,
-            scope_reference_ordinal: 0,
-            record_index: 100,
-            byte_offset: 1_000,
-            class_tag: "277".to_owned().try_into().unwrap(),
-            members: (0u64..)
-                .zip(case.members)
-                .map(|(place, value)| Located {
-                    value: *value,
-                    offset: 1_026 + 11 * place,
-                })
-                .collect(),
-            lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(
-                DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 1_021,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
-                    trailing_records: Vec::new(),
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 1_058 + shift,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 1_062 + shift,
-                    variant: false,
-                    closing_flag: false,
+    let mut native = native(true, false);
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        case.kind,
+        10,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::unlocated(
+                std::iter::once(100)
+                    .chain(case.members.iter().copied())
+                    .collect(),
+            );
+            draft.layout_fixture_frame();
+            let rib = case.payload.then(|| DesignRibOperation {
+                curves: Vec::new(),
+                profile_groups: vec![at(case.profile_group)],
+                flipped: Located {
+                    value: false,
+                    offset: 0,
                 },
-            )
-            .unwrap(),
-            operand_role: case.role,
-            role_offset: 1_040 + shift,
-            paired_class_tag: "258".to_owned().try_into().unwrap(),
-            paired_byte_offset: 1_080 + shift,
-        };
-        native.design_construction_operand_groups[0] =
-            DesignConstructionOperandGroup::try_from(draft).unwrap();
-        for value in case.members.iter().filter(|value| **value != 101) {
-            native.design_record_headers.push(DesignRecordHeader {
-                id: format!("f3d:Design/BulkStream.dat:design-record-header#{value}"),
-                record_index: *value,
-                class_tag: "277".to_owned().try_into().unwrap(),
-                byte_offset: 1_100 + u64::from(*value),
+                symmetric: Located {
+                    value: true,
+                    offset: 0,
+                },
+                wall_controls: [Located {
+                    value: false,
+                    offset: 0,
+                }; 3],
+                extended: None,
+                depth_owner: None,
+                draft_owner: at(121),
+                fillet_owner: at(122),
+                thickness_owner: at(120),
+                body_group: at(case.body_group),
             });
-        }
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::construction_operands::validate_construction_operand_groups(
-            &ctx,
-            &mut findings,
-        );
-        findings.len()
-    })
+            draft.payload = if web {
+                DesignScopePayload::Web(rib)
+            } else {
+                DesignScopePayload::Rib(rib)
+            };
+        })
+        .unwrap();
+    native.design_parameter_scopes = vec![scope];
+    let shift = 11 * (u64::try_from(case.members.len()).unwrap() - 1);
+    let draft = DesignConstructionOperandGroupDraft {
+        id: "f3d:Design/BulkStream.dat:design-construction-operand-group#100".to_owned(),
+        scope_record_index: 10,
+        scope_reference_ordinal: 0,
+        record_index: 100,
+        byte_offset: 1_000,
+        class_tag: "277".to_owned().try_into().unwrap(),
+        members: (0u64..)
+            .zip(case.members)
+            .map(|(place, value)| Located {
+                value: *value,
+                offset: 1_026 + 11 * place,
+            })
+            .collect(),
+        lost_edge_references: Vec::new(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(
+            1_021,
+            1_058 + shift,
+        ))
+        .unwrap(),
+        operand_role: case.role,
+        role_offset: 1_040 + shift,
+        paired_class_tag: "258".to_owned().try_into().unwrap(),
+        paired_byte_offset: 1_080 + shift,
+    };
+    native.design_construction_operand_groups[0] =
+        DesignConstructionOperandGroup::try_from(draft).unwrap();
+    for value in case.members.iter().filter(|value| **value != 101) {
+        native.design_record_headers.push(DesignRecordHeader {
+            id: format!("f3d:Design/BulkStream.dat:design-record-header#{value}"),
+            record_index: *value,
+            class_tag: "277".to_owned().try_into().unwrap(),
+            byte_offset: 1_100 + u64::from(*value),
+        });
+    }
+    let findings = group_findings(&native);
+    findings.len()
 }
 
 #[test]
@@ -673,42 +595,29 @@ fn mesh_face_group_scope_keeps_native_body_group_guards() {
     };
     for combine in [false, true] {
         for mutation in 0..5 {
-            crate::test_support::with_decode_context(|decode| {
-                let ir = cadmpeg_ir::CadIr::empty();
-                let mut native = native(true, false);
-                native.design_parameter_scopes[0]
-                    .try_edit(|draft| {
-                        let data = (mutation != 1).then(Default::default);
-                        draft.payload = if combine {
-                            DesignScopePayload::CombineFaceGroups(data)
-                        } else {
-                            DesignScopePayload::GenerateFaceGroups(data)
-                        };
-                    })
-                    .unwrap();
-                let group = &mut native.design_construction_operand_groups[0];
-                match mutation {
-                    2 => {
-                        group.operand_role =
-                            DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
-                    }
-                    3 => group.frame.member_count_offset += 1,
-                    4 => group.scope_reference_ordinal = 1,
-                    _ => {}
+            let mut native = native(true, false);
+            native.design_parameter_scopes[0]
+                .try_edit(|draft| {
+                    let data = (mutation != 1).then(Default::default);
+                    draft.payload = if combine {
+                        DesignScopePayload::CombineFaceGroups(data)
+                    } else {
+                        DesignScopePayload::GenerateFaceGroups(data)
+                    };
+                })
+                .unwrap();
+            let group = &mut native.design_construction_operand_groups[0];
+            match mutation {
+                2 => {
+                    group.operand_role =
+                        DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
                 }
-                let ctx = super::super::Ctx::new(
-                    &ir,
-                    &native,
-                    decode,
-                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                );
-                let mut findings = Vec::new();
-                super::super::construction_operands::validate_construction_operand_groups(
-                    &ctx,
-                    &mut findings,
-                );
-                assert_eq!(findings.is_empty(), mutation == 0, "{findings:?}");
-            });
+                3 => group.frame.member_count_offset += 1,
+                4 => group.scope_reference_ordinal = 1,
+                _ => {}
+            }
+            let findings = group_findings(&native);
+            assert_eq!(findings.is_empty(), mutation == 0, "{findings:?}");
         }
     }
 }
@@ -716,58 +625,19 @@ fn mesh_face_group_scope_keeps_native_body_group_guards() {
 #[test]
 fn thread_face_group_does_not_require_a_specialized_thread_payload() {
     use crate::records::{
-        feature::scope::{DesignFeatureKind, DesignParameterScope},
-        identity::ReferenceRun,
+        feature::scope::DesignFeatureKind,
         topology::{
             construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
         },
     };
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::CadIr::empty();
-        let mut native = native(true, false);
-        let mut scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-            DesignFeatureKind::Thread,
-            10,
-        );
-        scope
-            .try_edit(|draft| {
-                draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        native.design_parameter_scopes = vec![scope];
-        native.design_construction_operand_groups[0].operand_role =
-            DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X10);
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::construction_operands::validate_construction_operand_groups(
-            &ctx,
-            &mut findings,
-        );
-        assert!(findings.is_empty(), "{findings:?}");
-        native.design_construction_operand_groups[0].operand_role =
-            DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        super::super::construction_operands::validate_construction_operand_groups(
-            &ctx,
-            &mut findings,
-        );
-        assert_eq!(findings.len(), 1);
-    });
+    let mut native = native_with_scope(DesignFeatureKind::Thread, vec![100, 101]);
+    native.design_construction_operand_groups[0].operand_role =
+        DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X10);
+    let findings = group_findings(&native);
+    assert!(findings.is_empty(), "{findings:?}");
+    native.design_construction_operand_groups[0].operand_role =
+        DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
+    assert_eq!(group_findings(&native).len(), 1);
 }
 
 #[test]
@@ -810,43 +680,27 @@ fn revolve_target_group_requires_a_scope_without_an_angle_construction() {
                         .into();
                 }
                 draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
+                draft.layout_fixture_frame();
             })
             .unwrap();
         scope
     };
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::CadIr::empty();
-        for (angle, role, finding_count) in [
-            (false, DesignOperandRole::ROLE_0X5, 0),
-            (true, DesignOperandRole::ROLE_0X5, 1),
-            (false, DesignOperandRole::ROLE_0X10, 1),
-        ] {
-            let mut native = native(true, false);
-            native.design_parameter_scopes = vec![scope(angle)];
-            native.design_construction_operand_groups[0].operand_role =
-                DesignConstructionOperandRole::Other(role);
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                decode,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
-            let mut findings = Vec::new();
-            super::super::construction_operands::validate_construction_operand_groups(
-                &ctx,
-                &mut findings,
-            );
-            assert_eq!(
-                findings.len(),
-                finding_count,
-                "{angle} {role:?}: {findings:?}"
-            );
-        }
-    });
+    for (angle, role, finding_count) in [
+        (false, DesignOperandRole::ROLE_0X5, 0),
+        (true, DesignOperandRole::ROLE_0X5, 1),
+        (false, DesignOperandRole::ROLE_0X10, 1),
+    ] {
+        let mut native = native(true, false);
+        native.design_parameter_scopes = vec![scope(angle)];
+        native.design_construction_operand_groups[0].operand_role =
+            DesignConstructionOperandRole::Other(role);
+        let findings = group_findings(&native);
+        assert_eq!(
+            findings.len(),
+            finding_count,
+            "{angle} {role:?}: {findings:?}"
+        );
+    }
 }
 
 /// A pattern scope with a first group of role `first` over reference one and,
@@ -871,10 +725,7 @@ fn pattern_native(
             } else {
                 vec![100, 101]
             });
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     native.design_parameter_scopes = vec![scope];
@@ -910,27 +761,13 @@ fn pattern_native(
 }
 
 fn invalid_group_records(native: &crate::native::F3dNative) -> Vec<String> {
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::CadIr::empty();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::construction_operands::validate_construction_operand_groups(
-            &ctx,
-            &mut findings,
-        );
-        findings
-            .iter()
-            .filter(|finding| {
-                finding.message == "Fusion Design construction operand group has an invalid frame"
-            })
-            .map(|finding| finding.entity.clone().unwrap_or_default())
-            .collect()
-    })
+    group_findings(native)
+        .into_iter()
+        .filter(|finding| {
+            finding.message == "Fusion Design construction operand group has an invalid frame"
+        })
+        .map(|finding| finding.entity.unwrap_or_default())
+        .collect()
 }
 
 #[test]
@@ -1091,48 +928,37 @@ fn a_path_carried_seed_group_keeps_its_exact_shape() {
 fn a_loft_construction_group_admits_the_point_role() {
     use crate::records::topology::construction::DesignConstructionOperandRole;
     use crate::records::topology::extrude_selection::DesignOperandRole;
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let mut native = native(true, false);
-        native.design_parameter_scopes[0]
-            .try_edit(|draft| {
-                draft.payload = crate::records::feature::scope::DesignScopePayload::Loft(Some(
-                    crate::records::feature::path_features::DesignLoftConstruction {
-                        operation:
-                            crate::records::feature::extrude::DesignExtrudeOperation::NewBody,
-                        operation_offset: draft.byte_offset + 29,
-                        reference_target: None,
-                        section_records: Vec::new(),
-                        rail_groups: Vec::new(),
-                        closed_flag: None,
-                        solid_flag: None,
-                        merge_flag: None,
-                        first_condition: None,
-                        last_condition: None,
-                    },
-                ));
-            })
-            .unwrap();
-        for (role, admitted) in [
-            (DesignOperandRole::ROLE_0X21, true),
-            (DesignOperandRole::ROLE_0X10, false),
-        ] {
-            native.design_construction_operand_groups[0].operand_role =
-                DesignConstructionOperandRole::Other(role);
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                decode,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
-            let mut findings = Vec::new();
-            super::super::construction_operands::validate_construction_operand_groups(
-                &ctx,
-                &mut findings,
-            );
-            assert_eq!(findings.is_empty(), admitted, "{role:?}: {findings:?}");
-        }
-    });
+    let mut native = native(true, false);
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| {
+            draft.payload = crate::records::feature::scope::DesignScopePayload::Loft(Some(
+                crate::records::feature::path_features::DesignLoftConstruction {
+                    operation: crate::records::feature::extrude::DesignExtrudeOperation::NewBody,
+                    operation_offset: draft.byte_offset + 29,
+                    reference_target: None,
+                    section_records: Vec::new(),
+                    rail_groups: Vec::new(),
+                    closed_flag: None,
+                    solid_flag: None,
+                    merge_flag: None,
+                    first_condition: None,
+                    last_condition: None,
+                },
+            ));
+        })
+        .unwrap();
+    for (role, admitted) in [
+        (DesignOperandRole::ROLE_0X21, true),
+        (DesignOperandRole::ROLE_0X10, false),
+    ] {
+        native.design_construction_operand_groups[0].operand_role =
+            DesignConstructionOperandRole::Other(role);
+        let findings = super::findings_of(
+            &native,
+            super::super::construction_operands::validate_construction_operand_groups,
+        );
+        assert_eq!(findings.is_empty(), admitted, "{role:?}: {findings:?}");
+    }
 }
 
 #[test]
@@ -1141,38 +967,24 @@ fn a_surface_patch_group_admits_boundary_profile_and_interior_roles() {
     use crate::records::topology::construction::DesignConstructionOperandRole;
     use crate::records::topology::extrude_selection::DesignOperandRole;
 
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::CadIr::empty();
-        let mut native = native(true, false);
-        native.design_parameter_scopes[0]
-            .try_edit(|draft| {
-                draft.payload =
-                    DesignScopePayload::try_from(DesignFeatureKind::SurfacePatch).unwrap();
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        for (role, admitted) in [
-            (DesignOperandRole::BODIES_A, true),
-            (DesignOperandRole::PROFILE, true),
-            (DesignOperandRole::ROLE_0X21, true),
-            (DesignOperandRole::ROLE_0X10, false),
-        ] {
-            native.design_construction_operand_groups[0].operand_role =
-                DesignConstructionOperandRole::Other(role);
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                decode,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
-            let mut findings = Vec::new();
-            super::super::construction_operands::validate_construction_operand_groups(
-                &ctx,
-                &mut findings,
-            );
-            assert_eq!(findings.is_empty(), admitted, "{role:?}: {findings:?}");
-        }
-    });
+    let mut native = native(true, false);
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| {
+            draft.payload = DesignScopePayload::try_from(DesignFeatureKind::SurfacePatch).unwrap();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    for (role, admitted) in [
+        (DesignOperandRole::BODIES_A, true),
+        (DesignOperandRole::PROFILE, true),
+        (DesignOperandRole::ROLE_0X21, true),
+        (DesignOperandRole::ROLE_0X10, false),
+    ] {
+        native.design_construction_operand_groups[0].operand_role =
+            DesignConstructionOperandRole::Other(role);
+        let findings = group_findings(&native);
+        assert_eq!(findings.is_empty(), admitted, "{role:?}: {findings:?}");
+    }
 }
 
 #[test]
@@ -1184,98 +996,81 @@ fn a_path_pattern_group_role_matches_its_scope_reference_ordinal() {
             construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
         },
     };
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::CadIr::empty();
-        let owned_findings =
-            |members: Vec<u32>, owned: &[u32], ordinal: u32, role: DesignOperandRole| {
-                let mut native = native(true, false);
-                for (local_ordinal, record_index) in (0..).zip(owned) {
-                    native.design_parameter_owners.push(
-                        crate::records::parameters::DesignParameterOwner::try_from(
-                            crate::records::parameters::DesignParameterOwnerWire {
-                                id: format!(
+    let owned_findings =
+        |members: Vec<u32>, owned: &[u32], ordinal: u32, role: DesignOperandRole| {
+            let mut native = native(true, false);
+            for (local_ordinal, record_index) in (0..).zip(owned) {
+                native.design_parameter_owners.push(
+                    crate::records::parameters::DesignParameterOwner::try_from(
+                        crate::records::parameters::DesignParameterOwnerWire {
+                            id: format!(
                                 "f3d:Design/BulkStream.dat:design-parameter-owner#{record_index}"
                             ),
-                                byte_offset: 5_000 + u64::from(*record_index),
-                                frame_length: 99,
-                                class_tag: "268".to_owned().try_into().unwrap(),
-                                record_index: *record_index,
-                                scope_record_index: 10,
-                                local_ordinal,
-                                evaluated_value: 0.5,
-                                evaluated_value_offset: 5_040 + u64::from(*record_index),
-                                parameter_record_index: record_index + 1,
-                                owned_ordinal: local_ordinal,
-                                variant: None,
-                                companion_record_index: record_index + 2,
-                            },
-                        )
-                        .unwrap(),
-                    );
-                }
-                let mut scope = DesignParameterScope::empty(
-                    "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-                    DesignFeatureKind::PathPattern,
-                    10,
+                            byte_offset: 5_000 + u64::from(*record_index),
+                            frame_length: 99,
+                            class_tag: "268".to_owned().try_into().unwrap(),
+                            record_index: *record_index,
+                            scope_record_index: 10,
+                            local_ordinal,
+                            evaluated_value: 0.5,
+                            evaluated_value_offset: 5_040 + u64::from(*record_index),
+                            parameter_record_index: record_index + 1,
+                            owned_ordinal: local_ordinal,
+                            variant: None,
+                            companion_record_index: record_index + 2,
+                        },
+                    )
+                    .unwrap(),
                 );
-                scope
-                    .try_edit(|draft| {
-                        draft.reference_members = ReferenceRun::unlocated(members.clone());
-                        draft.layout_fixture_references();
-                        draft.paired_byte_offset =
-                            draft.paired_byte_offset.max(draft.kind_offset + 96);
-                        draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                        draft.layout_fixture_tail();
-                    })
-                    .unwrap();
-                native.design_parameter_scopes = vec![scope];
-                native.design_construction_operand_groups[0].scope_reference_ordinal = ordinal;
-                native.design_construction_operand_groups[0].operand_role =
-                    DesignConstructionOperandRole::Other(role);
-                let ctx = super::super::Ctx::new(
-                    &ir,
-                    &native,
-                    decode,
-                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                );
-                let mut findings = Vec::new();
-                super::super::construction_operands::validate_construction_operand_groups(
-                    &ctx,
-                    &mut findings,
-                );
-                findings.len()
-            };
-        let findings = |members: Vec<u32>, ordinal: u32, role: DesignOperandRole| {
-            owned_findings(members, &[], ordinal, role)
-        };
-        let seed_table = || vec![300, 100, 101];
-        let path_table = || vec![300, 301, 302, 100, 101];
-        assert_eq!(findings(seed_table(), 1, DesignOperandRole::BODIES_B), 0);
-        assert_eq!(findings(seed_table(), 1, DesignOperandRole::ROLE_0X10), 0);
-        assert_eq!(findings(seed_table(), 1, DesignOperandRole::BODIES_A), 0);
-        assert_eq!(findings(seed_table(), 1, DesignOperandRole::ROLE_0X21), 1);
-        assert_eq!(findings(seed_table(), 1, DesignOperandRole::ROLE_0X5), 1);
-        assert_eq!(findings(path_table(), 3, DesignOperandRole::ROLE_0X5), 0);
-        assert_eq!(findings(path_table(), 3, DesignOperandRole::BODIES_B), 1);
-        // A seed group moves to reference three when references one and two
-        // name the count and distance owners of the scope.
-        let owned_table = || vec![300, 301, 304, 100, 101];
-        for role in [DesignOperandRole::BODIES_B, DesignOperandRole::ROLE_0X10] {
-            assert_eq!(
-                owned_findings(owned_table(), &[301, 304], 3, role),
-                0,
-                "{role:?}"
+            }
+            let mut scope = DesignParameterScope::empty(
+                "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+                DesignFeatureKind::PathPattern,
+                10,
             );
-        }
+            scope
+                .try_edit(|draft| {
+                    draft.reference_members = ReferenceRun::unlocated(members.clone());
+                    draft.layout_fixture_frame();
+                })
+                .unwrap();
+            native.design_parameter_scopes = vec![scope];
+            native.design_construction_operand_groups[0].scope_reference_ordinal = ordinal;
+            native.design_construction_operand_groups[0].operand_role =
+                DesignConstructionOperandRole::Other(role);
+            let findings = group_findings(&native);
+            findings.len()
+        };
+    let findings = |members: Vec<u32>, ordinal: u32, role: DesignOperandRole| {
+        owned_findings(members, &[], ordinal, role)
+    };
+    let seed_table = || vec![300, 100, 101];
+    let path_table = || vec![300, 301, 302, 100, 101];
+    assert_eq!(findings(seed_table(), 1, DesignOperandRole::BODIES_B), 0);
+    assert_eq!(findings(seed_table(), 1, DesignOperandRole::ROLE_0X10), 0);
+    assert_eq!(findings(seed_table(), 1, DesignOperandRole::BODIES_A), 0);
+    assert_eq!(findings(seed_table(), 1, DesignOperandRole::ROLE_0X21), 1);
+    assert_eq!(findings(seed_table(), 1, DesignOperandRole::ROLE_0X5), 1);
+    assert_eq!(findings(path_table(), 3, DesignOperandRole::ROLE_0X5), 0);
+    assert_eq!(findings(path_table(), 3, DesignOperandRole::BODIES_B), 1);
+    // A seed group moves to reference three when references one and two
+    // name the count and distance owners of the scope.
+    let owned_table = || vec![300, 301, 304, 100, 101];
+    for role in [DesignOperandRole::BODIES_B, DesignOperandRole::ROLE_0X10] {
         assert_eq!(
-            owned_findings(owned_table(), &[301], 3, DesignOperandRole::BODIES_B),
-            1
+            owned_findings(owned_table(), &[301, 304], 3, role),
+            0,
+            "{role:?}"
         );
-        assert_eq!(
-            owned_findings(owned_table(), &[301, 304], 2, DesignOperandRole::BODIES_B),
-            1
-        );
-    });
+    }
+    assert_eq!(
+        owned_findings(owned_table(), &[301], 3, DesignOperandRole::BODIES_B),
+        1
+    );
+    assert_eq!(
+        owned_findings(owned_table(), &[301, 304], 2, DesignOperandRole::BODIES_B),
+        1
+    );
 }
 
 #[test]
@@ -1318,32 +1113,22 @@ fn sheet_metal_fold_and_line_bend_groups_validate_their_source_roles() {
             false,
         ),
     ] {
-        crate::test_support::with_decode_context(|decode| {
-            let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-            let mut native = native(true, false);
-            let mut scope = DesignParameterScope::empty(
-                "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-                kind,
-                10,
-            );
-            crate::design::test_support::name_scope_references(&mut scope, [100, 101]);
-            native.design_parameter_scopes[0] = scope;
-            native.design_construction_operand_groups[0].scope_reference_ordinal = 1;
-            native.design_construction_operand_groups[0].operand_role =
-                DesignConstructionOperandRole::Other(role);
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                decode,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
-            let mut findings = Vec::new();
-            super::super::construction_operands::validate_construction_operand_groups(
-                &ctx,
-                &mut findings,
-            );
-            assert_eq!(findings.is_empty(), valid, "{findings:?}");
-        });
+        let mut native = native(true, false);
+        let mut scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+            kind,
+            10,
+        );
+        crate::design::test_support::name_scope_references(&mut scope, [100, 101]);
+        native.design_parameter_scopes[0] = scope;
+        native.design_construction_operand_groups[0].scope_reference_ordinal = 1;
+        native.design_construction_operand_groups[0].operand_role =
+            DesignConstructionOperandRole::Other(role);
+        let findings = super::findings_of(
+            &native,
+            super::super::construction_operands::validate_construction_operand_groups,
+        );
+        assert_eq!(findings.is_empty(), valid, "{findings:?}");
     }
 }
 
@@ -1356,56 +1141,14 @@ fn scoped_group_findings(
     prefix: u64,
     payload: Option<crate::records::feature::scope::DesignScopePayload>,
 ) -> usize {
-    use crate::records::{
-        feature::scope::DesignParameterScope, identity::ReferenceRun,
-        topology::construction::DesignConstructionOperandRole,
-    };
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::CadIr::empty();
-        let mut native = native(true, false);
-        let mut scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-            kind,
-            10,
-        );
-        scope
-            .try_edit(|draft| {
-                draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
-                if let Some(payload) = payload {
-                    draft.payload = payload;
-                }
-            })
+    let mut native = native_with_scope(kind, vec![100, 101]);
+    if let Some(payload) = payload {
+        native.design_parameter_scopes[0]
+            .try_edit(|draft| draft.payload = payload)
             .unwrap();
-        native.design_parameter_scopes = vec![scope];
-        let shift = prefix - 21;
-        let mut group = json::to_value(&native.design_construction_operand_groups[0]).unwrap();
-        group["member_offsets"] = cadmpeg_core::json!([1_026 + shift]);
-        group["frame"]["member_count_offset"] = (1_021 + shift).into();
-        group["frame"]["opaque_index_offset"] = (1_058 + shift).into();
-        group["frame"]["opaque_scalar_offset"] = (1_062 + shift).into();
-        group["role_offset"] = (1_040 + shift).into();
-        group["paired_byte_offset"] = (1_080 + shift).into();
-        let mut group: crate::records::topology::construction::DesignConstructionOperandGroup =
-            json::from_value(group).unwrap();
-        group.operand_role = DesignConstructionOperandRole::Other(role);
-        native.design_construction_operand_groups = vec![group];
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::construction_operands::validate_construction_operand_groups(
-            &ctx,
-            &mut findings,
-        );
-        findings.len()
-    })
+    }
+    shift_group(&mut native, prefix, role);
+    group_findings(&native).len()
 }
 
 #[test]
@@ -1428,6 +1171,36 @@ fn a_split_face_tool_group_has_the_property_block_prefix_for_either_tool_role() 
         scoped_group_findings(SplitFace, Role::ROLE_0X10, 21, None),
         0
     );
+}
+
+#[test]
+fn a_contour_flange_body_role_group_is_the_profile_of_its_current_frame() {
+    use crate::records::feature::scope::{DesignFeatureKind::ContourFlange, DesignScopePayload};
+    use crate::records::topology::extrude_selection::DesignOperandRole as Role;
+    let payload = |profile_group: u32| {
+        let operation = json::from_value(cadmpeg_core::json!({
+            "operation": {"value": 4, "offset": 0},
+            "current": {
+                "extent": "one_side",
+                "side": "side_one",
+                "profile_group": {"value": profile_group, "offset": 0},
+                "bend_radius_override": false,
+            },
+        }));
+        Some(DesignScopePayload::ContourFlange(Some(operation.unwrap())))
+    };
+    for (role, profile_group, findings) in [
+        (Role::BODIES_A, 100, 0),
+        (Role::BODIES_A, 300, 1),
+        (Role::PROFILE, 100, 0),
+        (Role::BODIES_B, 100, 1),
+    ] {
+        assert_eq!(
+            scoped_group_findings(ContourFlange, role, 21, payload(profile_group)),
+            findings,
+            "{role:?} {profile_group}"
+        );
+    }
 }
 
 #[test]
@@ -1471,57 +1244,22 @@ fn a_thicken_body_group_is_the_target_of_its_stored_boolean() {
 
 #[test]
 fn localized_mirror_construction_groups_validate_by_family() {
-    use crate::records::feature::scope::{DesignFeatureKind::Mirror, DesignParameterScope};
+    use crate::records::feature::scope::DesignFeatureKind::Mirror;
     use crate::records::topology::extrude_selection::DesignOperandRole as Role;
 
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        for (role, prefix, expected) in [
-            (Role::ROLE_0X5, 21, 0),
-            (Role::ROLE_0X10, 21, 0),
-            (Role::BODIES_A, 21, 0),
-            (Role::BODIES_B, 21, 0),
-        ] {
-            let mut data = native(true, false);
-            let mut scope =
-                DesignParameterScope::empty(&data.design_parameter_scopes[0].id, Mirror, 10);
-            scope
-                .try_edit(|draft| {
-                    draft.reference_members =
-                        crate::records::identity::ReferenceRun::unlocated(vec![100, 101]);
-                    draft.layout_fixture_references();
-                    draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                    draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                    draft.layout_fixture_tail();
-                })
-                .unwrap();
-            scope.source_kind = Some("Spiegeln".to_owned());
-            data.design_parameter_scopes = vec![scope];
-            let shift = prefix - 21;
-            let mut group = json::to_value(&data.design_construction_operand_groups[0]).unwrap();
-            group["member_offsets"] = cadmpeg_core::json!([1_026 + shift]);
-            group["frame"]["member_count_offset"] = (1_021 + shift).into();
-            group["frame"]["opaque_index_offset"] = (1_058 + shift).into();
-            group["frame"]["opaque_scalar_offset"] = (1_062 + shift).into();
-            group["role_offset"] = (1_040 + shift).into();
-            group["paired_byte_offset"] = (1_080 + shift).into();
-            let mut group: crate::records::topology::construction::DesignConstructionOperandGroup =
-                json::from_value(group).unwrap();
-            group.operand_role =
-                crate::records::topology::construction::DesignConstructionOperandRole::Other(role);
-            data.design_construction_operand_groups = vec![group];
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &data,
-                decode,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
-            let mut findings = Vec::new();
-            super::super::construction_operands::validate_construction_operand_groups(
-                &ctx,
-                &mut findings,
-            );
-            assert_eq!(findings.len(), expected, "{role:?}: {findings:?}");
-        }
-    });
+    for (role, prefix, expected) in [
+        (Role::ROLE_0X5, 21, 0),
+        (Role::ROLE_0X10, 21, 0),
+        (Role::BODIES_A, 21, 0),
+        (Role::BODIES_B, 21, 0),
+    ] {
+        let mut data = native_with_scope(Mirror, vec![100, 101]);
+        data.design_parameter_scopes[0].source_kind = Some("Spiegeln".to_owned());
+        shift_group(&mut data, prefix, role);
+        let findings = super::findings_of(
+            &data,
+            super::super::construction_operands::validate_construction_operand_groups,
+        );
+        assert_eq!(findings.len(), expected, "{role:?}: {findings:?}");
+    }
 }

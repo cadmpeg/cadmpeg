@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::tree::XmlDocument;
-use cadmpeg_core::decode::{bounded_len, ArenaClass, DecodeContext};
+use cadmpeg_core::decode::{bounded_len, u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
@@ -314,6 +314,7 @@ pub(crate) fn parse(
                     })
                 }
                 ElementMapCarrier::Legacy(marker) => parse_legacy_element_map(
+                    ctx,
                     marker,
                     file_version,
                     &entry_data,
@@ -714,6 +715,7 @@ fn mapped_name_count(parsed: &ParsedMap) -> usize {
 }
 
 fn parse_legacy_element_map(
+    ctx: &DecodeContext<'_>,
     marker: roxmltree::Node<'_, '_>,
     file_version: Option<usize>,
     entry_data: &HashMap<&str, &[u8]>,
@@ -746,6 +748,7 @@ fn parse_legacy_element_map(
         }
         let (declared_count, records) = parse_legacy_stream(bytes, None)?;
         return Ok(Some(legacy_map_payload(
+            ctx,
             records,
             declared_count,
             source_entry,
@@ -768,6 +771,7 @@ fn parse_legacy_element_map(
         parse_legacy_elements(marker, declared_count)?
     };
     Ok(Some(legacy_map_payload(
+        ctx,
         records,
         declared_count,
         source_entry,
@@ -891,6 +895,7 @@ fn parse_legacy_string_ids(value: &str) -> Result<Vec<i64>, CodecError> {
 }
 
 fn legacy_map_payload(
+    ctx: &DecodeContext<'_>,
     records: Vec<LegacyElementRecord>,
     declared_count: usize,
     source_entry: Option<String>,
@@ -901,6 +906,16 @@ fn legacy_map_payload(
         let names = groups.entry(indexed_name).or_default();
         if names.len() <= index {
             let additional = index + 1 - names.len();
+            let bytes = u64_from_index(additional)
+                .checked_mul(u64_from_index(std::mem::size_of::<Vec<ElementMappedName>>()))
+                .ok_or_else(|| CodecError::Malformed("legacy element map size overflows".into()))?;
+            ctx.admit_optional(bytes, 0, "retain FreeCAD legacy element names")
+                .map_err(|limit| {
+                    CodecError::NotImplemented(format!(
+                        "legacy element map with an unmapped index range: {}",
+                        CodecError::from(limit)
+                    ))
+                })?;
             for _ in 0..additional {
                 names.push(Vec::new());
             }

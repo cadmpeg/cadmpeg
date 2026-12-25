@@ -66,6 +66,7 @@ fn hem_design(thickness: f64, form: HemForm) -> CadIr {
             side: Some(NormalSide::Along),
             rule: Some(rule_id.clone()),
         },
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     })));
@@ -79,6 +80,7 @@ fn hem_design(thickness: f64, form: HemForm) -> CadIr {
                 position: Some(BendPosition::AtEdge),
                 rule: Some(rule_id),
             }),
+            allowance: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         }));
@@ -222,7 +224,7 @@ fn placed_frame(origin: [f64; 3]) -> Construction<kinds::Frame> {
             y_axis: UnitVector3::Y_AXIS,
             z_axis: UnitVector3::Z_AXIS,
         }),
-        ..empty_construction()
+        ..unsolved_construction()
     }
 }
 
@@ -361,7 +363,7 @@ fn symmetric_through_all_cut_remains_distinct_from_two_through_all_limits() {
 fn placed_point(coords: [f64; 3]) -> Construction<kinds::Point> {
     Construction {
         resolved: Some(FinitePoint3::new(Point3::from(coords)).unwrap()),
-        ..empty_construction()
+        ..unsolved_construction()
     }
 }
 

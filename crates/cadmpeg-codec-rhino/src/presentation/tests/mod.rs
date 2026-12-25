@@ -10,7 +10,6 @@ use crate::objects::UserdataDescriptor;
 use crate::objects::USER_STRING_LIST;
 use crate::presentation::class_data_prefix;
 use crate::presentation::component;
-use crate::presentation::disambiguate_group_ids;
 use crate::presentation::first_user_string_records;
 use crate::presentation::legacy_rdk_material_instance_id;
 use crate::presentation::parse_dimension_style;
@@ -28,6 +27,7 @@ use crate::presentation::parse_v5_dimension_style;
 use crate::presentation::parse_v5_dimension_style_extra;
 use crate::presentation::parse_windows_bitmap;
 use crate::presentation::rendering_attributes;
+use crate::presentation::separate_repeated_ids;
 use crate::presentation::texture_array;
 use crate::presentation::DimensionControlEntries;
 use crate::presentation::DimensionStyleDetails;
@@ -48,6 +48,10 @@ use crate::presentation::TEXTURE;
 use crate::presentation::WINDOWS_BITMAP;
 use crate::presentation::WINDOWS_BITMAP_EX;
 use crate::settings;
+use crate::test_support::class_userdata;
+use crate::test_support::object_rendering_with_minors;
+use crate::test_support::test_archive::stored_buffer;
+use crate::test_support::test_dump::crc_chunk;
 use crate::test_support::test_dump::utf16_bytes;
 use crate::wire::Uuid;
 use std::ops::Range;
@@ -124,23 +128,11 @@ fn per_viewport_uuid_streams_under_native_retained_limit() {
 }
 
 fn anonymous(minor: i32, body: &[u8]) -> Vec<u8> {
-    let mut payload = 1_i32.to_le_bytes().to_vec();
-    payload.extend(minor.to_le_bytes());
-    payload.extend(body);
-    payload.extend(crc32fast::hash(&payload).to_le_bytes());
-    let mut bytes = 0x4000_8000_u32.to_le_bytes().to_vec();
-    bytes.extend((i64::try_from(payload.len()).expect("fixture value fits i64")).to_le_bytes());
-    bytes.extend(payload);
-    bytes
+    crate::test_support::test_dump::anonymous_chunk(ArchiveVersion::V8, minor, body)
 }
 
 fn anonymous_body(body: &[u8]) -> Vec<u8> {
-    let mut payload = body.to_vec();
-    payload.extend(crc32fast::hash(&payload).to_le_bytes());
-    let mut bytes = 0x4000_8000_u32.to_le_bytes().to_vec();
-    bytes.extend((i64::try_from(payload.len()).expect("fixture value fits i64")).to_le_bytes());
-    bytes.extend(payload);
-    bytes
+    crc_chunk(ArchiveVersion::V8, 0x4000_8000, body)
 }
 
 fn physically_based_payload(version: i32, suffix: &[u8]) -> Vec<u8> {
@@ -163,33 +155,19 @@ fn physically_based_payload(version: i32, suffix: &[u8]) -> Vec<u8> {
         body.extend(0.77_f64.to_le_bytes());
     }
     body.extend(suffix);
-    let inner = anonymous(version, &body);
-    let mut payload = inner.clone();
-    payload.extend(crc32fast::hash(&inner).to_le_bytes());
-    let mut bytes = 0x4000_8000_u32.to_le_bytes().to_vec();
-    bytes.extend((i64::try_from(payload.len()).expect("fixture value fits i64")).to_le_bytes());
-    bytes.extend(payload);
-    bytes
+    anonymous_body(&anonymous(version, &body))
 }
 
 fn wide_string_chunk(value: &str) -> Vec<u8> {
     let mut payload = vec![1];
     payload.extend(value.as_bytes());
-    payload.extend(crc32fast::hash(&payload).to_le_bytes());
-    let mut bytes = 0x4000_8001_u32.to_le_bytes().to_vec();
-    bytes.extend((i64::try_from(payload.len()).expect("fixture value fits i64")).to_le_bytes());
-    bytes.extend(payload);
-    bytes
+    crc_chunk(ArchiveVersion::V8, 0x4000_8001, &payload)
 }
 
 fn panose_chunk() -> Vec<u8> {
     let mut payload = vec![0x10];
     payload.extend([2, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    payload.extend(crc32fast::hash(&payload).to_le_bytes());
-    let mut bytes = 0x4000_8000_u32.to_le_bytes().to_vec();
-    bytes.extend((i64::try_from(payload.len()).expect("fixture value fits i64")).to_le_bytes());
-    bytes.extend(payload);
-    bytes
+    crc_chunk(ArchiveVersion::V8, 0x4000_8000, &payload)
 }
 
 fn modern_font_chunk(minor: i32, suffix: &[u8]) -> Vec<u8> {
@@ -483,18 +461,6 @@ fn bitmap_header(
     bytes
 }
 
-fn stored_bitmap_buffer(bytes: &[u8]) -> Vec<u8> {
-    let mut buffer = (u32::try_from(bytes.len()).expect("fixture value fits u32"))
-        .to_le_bytes()
-        .to_vec();
-    if !bytes.is_empty() {
-        buffer.extend(crc32fast::hash(bytes).to_le_bytes());
-        buffer.push(0);
-        buffer.extend(bytes);
-    }
-    buffer
-}
-
 fn compressed_bitmap_buffer(bytes: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(bytes).expect("bitmap zlib input");
@@ -696,7 +662,7 @@ fn windows_bitmap_consumes_source_buffer_variants_and_suffix() {
             i32::try_from(image.len()).expect("fixture value fits i32"),
             0,
         ),
-        &[stored_bitmap_buffer(&image)],
+        &[stored_buffer(&image)],
         &[0xaa, 0xbb],
     );
     let contiguous_record = parse_windows_bitmap(
@@ -730,10 +696,7 @@ fn windows_bitmap_consumes_source_buffer_variants_and_suffix() {
             i32::try_from(pixels.len()).expect("fixture value fits i32"),
             0,
         ),
-        &[
-            compressed_bitmap_buffer(&palette),
-            stored_bitmap_buffer(&pixels),
-        ],
+        &[compressed_bitmap_buffer(&palette), stored_buffer(&pixels)],
         &[0xcc, 0xdd],
     );
     let split_record = parse_windows_bitmap(
@@ -764,7 +727,7 @@ fn windows_bitmap_consumes_source_buffer_variants_and_suffix() {
             i32::try_from(pixels.len()).expect("fixture value fits i32"),
             0,
         ),
-        &[stored_bitmap_buffer(&pixels)],
+        &[stored_buffer(&pixels)],
         &[0xee, 0xff],
     );
     let ex_record = parse_windows_bitmap(
@@ -824,7 +787,7 @@ fn windows_bitmap_rejects_a_buffer_size_that_disagrees_with_header() {
             i32::try_from(image.len()).expect("fixture value fits i32"),
             0,
         ),
-        &[stored_bitmap_buffer(&image[..1])],
+        &[stored_buffer(&image[..1])],
         &[],
     );
     assert!(parse_windows_bitmap(
@@ -1324,8 +1287,18 @@ fn duplicate_group_source_ids_are_disambiguated_without_rewriting_source_fields(
         240,
     )
     .expect("second group");
-    let mut groups = vec![first, second];
-    assert_eq!(disambiguate_group_ids(&mut groups), 2);
+    let mut groups = [first, second];
+    let mut losses = Vec::new();
+    separate_repeated_ids(
+        &mut losses,
+        "group",
+        groups
+            .iter_mut()
+            .map(|group| (&mut group.id, group.source_offset))
+            .collect(),
+    );
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.starts_with("2 group source identities"));
     assert_ne!(groups[0].id, groups[1].id);
     assert_eq!(groups[0].archive_index, 7);
     assert_eq!(groups[1].archive_index, 7);
@@ -1462,19 +1435,17 @@ fn legacy_rdk_payload(xml: &str, terminated: bool, suffix: &[u8]) -> Vec<u8> {
 
 fn legacy_rdk_descriptor(payload_range: Range<usize>) -> UserdataDescriptor {
     UserdataDescriptor::Known(ClassUserdata {
-        range: payload_range.clone(),
-        version: (2, 2),
-        class_uuid: RDK_CLASS,
-        item_uuid: RDK_USERDATA,
-        copy_count: 1,
-        transform_range: 0..0,
-        application_uuid: Some(RDK_APPLICATION),
         save_context: Some(crate::objects::UserdataSaveContext {
             last_saved_as_goo: false,
             archive_version: 5,
             writer_version: 0,
         }),
-        payload_range,
+        ..class_userdata(
+            payload_range,
+            RDK_CLASS,
+            RDK_USERDATA,
+            Some(RDK_APPLICATION),
+        )
     })
 }
 
@@ -1525,6 +1496,20 @@ fn legacy_rdk_material_userdata_rejects_malformed_xml() {
     assert!(matches!(error, FramingError::Structural { .. }));
 }
 
+fn object_rendering(
+    bytes: &[u8],
+) -> Result<super::RenderingAttributesPresentation, crate::chunks::FramingError> {
+    let mut reader = crate::chunks::BoundedReader::new(bytes, 0, bytes.len())?;
+    let parsed = settings::parse_rendering_attributes(
+        bytes,
+        &mut reader,
+        ArchiveVersion::V8,
+        settings::RenderingAttributesKind::Object,
+        &mut crate::loss::Diagnostics::new(),
+    )?;
+    rendering_attributes(Some(&parsed))
+}
+
 #[test]
 fn rendering_attributes_transfer_mapping_channels_and_flags() {
     let mut channel_body = 7_i32.to_le_bytes().to_vec();
@@ -1544,13 +1529,7 @@ fn rendering_attributes_transfer_mapping_channels_and_flags() {
     rendering_body.extend([0xee, 0xff]);
     let bytes = anonymous(3, &rendering_body);
 
-    let value = rendering_attributes(
-        &bytes,
-        Some(0..bytes.len()),
-        ArchiveVersion::V8,
-        settings::RenderingAttributesKind::Object,
-    )
-    .expect("object rendering attributes");
+    let value = object_rendering(&bytes).expect("object rendering attributes");
     assert!(value.materials.is_empty());
     assert_eq!(value.mappings.len(), 1);
     assert_eq!(
@@ -1573,63 +1552,21 @@ fn rendering_attributes_transfer_mapping_channels_and_flags() {
     assert_eq!(value.advanced_texture_preview, Some(true));
 }
 
-fn object_rendering_with_negative_minor(
-    outer_minor: i32,
-    material_minor: i32,
-    mapping_minor: Option<i32>,
-    channel_minor: Option<i32>,
-) -> Vec<u8> {
-    let mut material_body = vec![0; 32];
-    material_body.extend(0_i32.to_le_bytes());
-    let material = anonymous(material_minor, &material_body);
-
-    let mut mapping_body = vec![0; 16];
-    mapping_body.extend(i32::from(channel_minor.is_some()).to_le_bytes());
-    if let Some(channel_minor) = channel_minor {
-        let mut channel_body = 7_i32.to_le_bytes().to_vec();
-        channel_body.extend([0; 16]);
-        if channel_minor >= 1 {
-            channel_body.extend((0..16).flat_map(|value| (f64::from(value)).to_le_bytes()));
-        }
-        mapping_body.extend(anonymous(channel_minor, &channel_body));
-    }
-    let mapping = mapping_minor.map(|minor| anonymous(minor, &mapping_body));
-
-    let mut body = 1_i32.to_le_bytes().to_vec();
-    body.extend(material);
-    body.extend(i32::from(mapping.is_some()).to_le_bytes());
-    if let Some(mapping) = mapping {
-        body.extend(mapping);
-    }
-    anonymous(outer_minor, &body)
-}
-
 #[test]
 fn rendering_attributes_reject_negative_nested_version_minors() {
     for (label, bytes) in [
-        (
-            "outer",
-            object_rendering_with_negative_minor(-1, 0, None, None),
-        ),
-        (
-            "material",
-            object_rendering_with_negative_minor(1, -1, None, None),
-        ),
+        ("outer", object_rendering_with_minors(-1, 0, None, None)),
+        ("material", object_rendering_with_minors(1, -1, None, None)),
         (
             "mapping",
-            object_rendering_with_negative_minor(1, 0, Some(-1), None),
+            object_rendering_with_minors(1, 0, Some(-1), None),
         ),
         (
             "channel",
-            object_rendering_with_negative_minor(1, 0, Some(0), Some(-1)),
+            object_rendering_with_minors(1, 0, Some(0), Some(-1)),
         ),
     ] {
-        let result = rendering_attributes(
-            &bytes,
-            Some(0..bytes.len()),
-            ArchiveVersion::V8,
-            settings::RenderingAttributesKind::Object,
-        );
+        let result = object_rendering(&bytes);
         assert!(result.is_err(), "negative {label} minor was admitted");
     }
 }
@@ -1656,13 +1593,7 @@ fn rendering_material_reference_consumes_obsolete_mapping_channels() {
     rendering_body.extend([1, 1, 0]);
     let bytes = anonymous(3, &rendering_body);
 
-    let value = rendering_attributes(
-        &bytes,
-        Some(0..bytes.len()),
-        ArchiveVersion::V8,
-        settings::RenderingAttributesKind::Object,
-    )
-    .expect("obsolete material-reference mapping array");
+    let value = object_rendering(&bytes).expect("obsolete material-reference mapping array");
     assert_eq!(value.materials.len(), 1);
     assert_eq!(
         value.materials[0].front_material_uuid,
@@ -1846,7 +1777,13 @@ mod utf16;
 fn a_negative_minor_mapping_channel_is_undecoded() {
     let archive = crate::chunks::ArchiveVersion::V5;
     let chunk = crate::test_support::test_dump::anonymous_chunk(archive, -1, &[0; 24]);
-    let error = super::parse_rendering_mapping_channel(&chunk, 0, chunk.len(), archive, false)
-        .expect_err("negative minor");
+    let mut reader = crate::chunks::BoundedReader::new(&chunk, 0, chunk.len()).expect("channel");
+    let error = settings::read_rendering_channel(
+        &chunk,
+        &mut reader,
+        archive,
+        &mut crate::loss::Diagnostics::new(),
+    )
+    .expect_err("negative minor");
     assert_eq!(error.cause(), cadmpeg_ir::unknown::part::Cause::Undecoded);
 }

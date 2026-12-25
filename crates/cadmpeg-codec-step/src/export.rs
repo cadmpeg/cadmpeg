@@ -5,36 +5,87 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::ops::Deref;
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::approximation;
+use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
+use cadmpeg_ir::codec::write::taken_names::TakenNames;
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
-use cadmpeg_ir::geometry::analytic::TorusSurface;
+use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, TorusSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, EdgeId, LayerId, OccurrenceId, ProductDefinitionId, ShellId,
-    VertexId,
+use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+use cadmpeg_ir::geometry::{
+    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::ids::{
+    AppearanceBindingId, AppearanceId, BodyId, EdgeId, FaceId, Identity, LayerId, OccurrenceId,
+    ProductDefinitionId, ShellId, VertexId,
+};
+use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
+use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::Meshed;
-use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole, Sense};
+use cadmpeg_ir::tessellation::{MeshProperty, Meshed, Tessellation};
+use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole};
 use cadmpeg_ir::CadIr;
 
 use crate::geometry;
 use crate::loss::StepLossCode;
-use crate::options::{StepSchema, StepWriteOptions};
-use crate::writer::{refs, string, Emitter, Ref};
+use crate::options::{RegionShells, ShellRoles, StepSchema, StepWriteOptions};
+use crate::writer::{push_ref, refs, string, Emitter, Ref, StepEmit};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct StyleCacheKey<'a> {
+    kind: u8,
+    name: &'a str,
+    rgba_bits: [u64; 4],
+}
+
+impl<'a> StyleCacheKey<'a> {
+    #[inline]
+    fn real_key_bits(v: f64) -> u64 {
+        if v.is_finite() {
+            v.to_bits()
+        } else {
+            f64::NAN.to_bits()
+        }
+    }
+
+    fn surface(name: &'a str, color: cadmpeg_ir::topology::Color) -> Self {
+        Self::of(0, name, color, color.a().to_bits())
+    }
+
+    fn curve(name: &'a str, color: cadmpeg_ir::topology::Color) -> Self {
+        Self::of(1, name, color, 0)
+    }
+
+    fn point(name: &'a str, color: cadmpeg_ir::topology::Color) -> Self {
+        Self::of(2, name, color, 0)
+    }
+
+    fn of(kind: u8, name: &'a str, color: cadmpeg_ir::topology::Color, alpha_bits: u64) -> Self {
+        Self {
+            kind,
+            name,
+            rgba_bits: [
+                Self::real_key_bits(color.r()),
+                Self::real_key_bits(color.g()),
+                Self::real_key_bits(color.b()),
+                alpha_bits,
+            ],
+        }
+    }
+}
 
 mod closed_surfaces;
 mod drawing;
@@ -43,11 +94,13 @@ mod face_emit;
 mod implicit_outer;
 mod instances;
 mod item_names;
+mod natural_bound;
 mod non_manifold;
 mod ownership;
 mod parallel;
 mod pmi;
 mod representations;
+mod sphere_frame;
 mod validation_properties;
 mod wire;
 
@@ -101,7 +154,7 @@ pub(crate) struct StepWriteOutcome {
 #[cfg(test)]
 pub(crate) fn write_step_outcome_with_workers(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    mut w: &mut (impl Write + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     recovered_edges: HashSet<EdgeId>,
@@ -110,7 +163,7 @@ pub(crate) fn write_step_outcome_with_workers(
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     write_step_outcome_inner(
         ir,
-        w,
+        &mut w,
         schema,
         opts,
         OverlayInput {
@@ -127,7 +180,7 @@ pub(crate) fn write_step_outcome_with_workers(
 #[cfg(test)]
 pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    mut w: &mut (impl Write + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     context: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -136,7 +189,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     write_step_outcome_inner(
         ir,
-        w,
+        &mut w,
         schema,
         opts,
         OverlayInput {
@@ -187,7 +240,7 @@ struct OverlayInput<'a> {
 #[cfg(test)]
 pub(crate) fn write_step_outcome(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    mut w: &mut (impl Write + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     recovered_edges: HashSet<EdgeId>,
@@ -195,7 +248,7 @@ pub(crate) fn write_step_outcome(
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     write_step_outcome_inner(
         ir,
-        w,
+        &mut w,
         schema,
         opts,
         OverlayInput {
@@ -211,7 +264,18 @@ pub(crate) fn write_step_outcome(
 
 pub(crate) fn write_step_outcome_overlay(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    w: &mut Vec<u8>,
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    overlay: EdgeRecoveryOverlay,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
+    write_step_outcome_overlay_sink(ir, w, schema, opts, overlay, context)
+}
+
+pub(crate) fn write_step_outcome_overlay_sink(
+    ir: &CadIr,
+    w: &mut (impl crate::writer::StepByteSink + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     overlay: EdgeRecoveryOverlay,
@@ -241,7 +305,7 @@ pub(crate) fn write_step_outcome_overlay(
 
 fn write_step_outcome_inner(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    w: &mut (impl crate::writer::StepByteSink + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     overlay: OverlayInput<'_>,
@@ -254,6 +318,19 @@ fn write_step_outcome_inner(
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(ir);
     let ir = cageless.as_ref().unwrap_or(ir);
     let (ir, dangling) = without_dangling_occurrences(ir);
+    let mut redrawn = redrawn_pcurves(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
+        &ir,
+        |_, definition| !states_construction(None, definition, &FastMap::default()),
+    )?;
+    let undrawn = undrawn_message("STEP", &redrawn.undrawn);
+    let ir = if undrawn.is_some() || !redrawn.subsets.is_empty() {
+        let mut owned = ir.into_owned();
+        std::mem::take(&mut redrawn).apply(&mut owned);
+        std::borrow::Cow::Owned(owned)
+    } else {
+        ir
+    };
     let mut b = Builder::new_with_overlay(
         &ir,
         schema,
@@ -263,16 +340,20 @@ fn write_step_outcome_inner(
         overlay.extra_curves_doc,
         context,
     )?;
+    b.tables
+        .pcurves
+        .replace(&redrawn.curves, |pcurve| pcurve.id.as_str());
     #[cfg(test)]
     if let Some(poles) = run.pole_budget {
         b.approximations = b.approximations.with_pole_budget(poles);
     }
     b.model_name = &opts.product_name;
     b.preserve_source_product_ids = opts.preserve_source_product_ids;
+    b.region_shells = &opts.region_shells;
     b.cage_bodies = cage_bodies;
-    if let Some(note) = dangling {
-        b.losses.push(note);
-    }
+    b.losses.extend(dangling);
+    b.losses
+        .extend(undrawn.map(|message| StepLossCode::PcurveCarrierUnwritable.note(message)));
     b.build_with_workers(run.workers);
     if let Some(error) = b.precompute_error.take() {
         return Err(error);
@@ -286,10 +367,21 @@ fn write_step_outcome_inner(
     if let Some(limit) = b.approximations.resource_limit() {
         return Err(limit.into());
     }
+    if b.emitter.has_span_overflow() {
+        return Err(cadmpeg_core::CodecError::InvalidInput(
+            "STEP emitter offset or entity identifier exceeded u32::MAX".to_owned(),
+        ));
+    }
     b.drop_non_finite();
     b.note_written();
     let (outcome, emitter) = b.finish();
 
+    w.reserve_hint(
+        emitter
+            .estimated_output_bytes()
+            .checked_add(4096)
+            .unwrap_or(0),
+    );
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
     emitter.write_data_with_workers(run.workers, w)?;
@@ -349,17 +441,12 @@ fn step_triangle_index(index: u32) -> u64 {
 mod tests {
     #[test]
     fn helix_batch_keeps_later_fits_until_the_writer_requests_them() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
-        let arena = DecodeArena::new();
-        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
         let mut batch = super::Helices::new();
         batch.pending = vec![("third", &3), ("second", &2), ("first", &1)];
-        let value = batch.fit(&context, "first", &1, 2, |&v| Ok(v)).unwrap();
+        let value = batch.fit("first", &1, 2, |&v| Ok(v)).unwrap();
         assert_eq!(value, 1);
         assert_eq!(batch.ready.len(), 1);
-        let second = batch
-            .fit(&context, "second", &2, 2, |_| panic!("refitted"))
-            .unwrap();
+        let second = batch.fit("second", &2, 2, |_| panic!("refitted")).unwrap();
         assert_eq!(second, 2);
         assert_eq!(batch.pending.len(), 1);
     }
@@ -501,22 +588,17 @@ fn write_header(
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-struct ColorSpec<'a> {
-    color: cadmpeg_ir::topology::Color,
-    appearance: Option<&'a Appearance>,
-    hidden: bool,
+/// Whether two appearances write the same STEP style: the same base colour and
+/// the same colour name.
+fn same_style(left: &Appearance, right: &Appearance) -> bool {
+    left.base_color == right.base_color && left.name == right.name
 }
 
-fn equivalent_style_spec(left: ColorSpec<'_>, right: ColorSpec<'_>) -> bool {
-    left.color == right.color
-        && left.hidden == right.hidden
-        && left
-            .appearance
-            .and_then(|appearance| appearance.name.as_deref())
-            == right
-                .appearance
-                .and_then(|appearance| appearance.name.as_deref())
+/// The colour name that a STEP style of `look` takes from its appearance.
+fn style_name(look: Look<'_>) -> &str {
+    look.appearance
+        .and_then(|appearance| appearance.name.as_deref())
+        .unwrap_or("")
 }
 
 /// An analytic surface record in the emitted file, held as the IR carrier whose
@@ -535,7 +617,7 @@ enum WrittenAnalyticSurface<'a> {
 #[derive(Clone, Copy)]
 struct WrittenSurface {
     reference: Ref,
-    chart: Option<geometry::WrittenChart>,
+    chart: Option<UnsignedChart>,
     /// The written record's natural normal is opposite the carrier's
     /// oriented normal.
     reversed_normal: bool,
@@ -577,30 +659,19 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
         }
     }
 
-    fn pre_fit_tail(
+    /// Fit the last `count` pending helices on up to `workers` threads.
+    fn fit_tail(
         &mut self,
-        context: &cadmpeg_core::decode::DecodeContext<'_>,
         workers: usize,
         count: usize,
         fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
     ) {
-        if workers < 2 || count == 0 || context.resource_refusal().is_some() {
-            return;
-        }
-        let split_at = if count < self.pending.len() {
-            self.pending.len() - count
-        } else {
-            0
-        };
-        let batch = self.pending.split_off(split_at);
-        let jobs: Vec<_> = batch.into_iter().rev().collect();
-        let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
-        for (&(name, _), fork) in jobs.iter().zip(forks) {
-            if !context.commit_fork(&fork) {
-                break;
-            }
-            self.ready.insert(name, fork.value);
-        }
+        let batch = self
+            .pending
+            .split_off(self.pending.len() - count.min(self.pending.len()));
+        let fitted = Schedule::at_once(workers).map(batch.len(), |at| fit(batch[at].1));
+        self.ready
+            .extend(batch.into_iter().map(|(name, _)| name).zip(fitted));
     }
 
     pub(super) fn peek(&self, id: &str) -> Option<&Result<T, HelixNurbsError>> {
@@ -609,32 +680,49 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
 
     fn fit(
         &mut self,
-        context: &cadmpeg_core::decode::DecodeContext<'_>,
         id: &str,
         helix: &H,
         workers: usize,
         fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
     ) -> Result<T, HelixNurbsError> {
         if self.ready.is_empty() && self.pending.last().is_some_and(|(next, _)| *next == id) {
-            let count = self.pending.len().min(workers);
-            let batch = self.pending.split_off(self.pending.len() - count);
-            let jobs: Vec<_> = batch.into_iter().rev().collect();
-            let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
-            for (&(name, _), fork) in jobs.iter().zip(forks) {
-                if !context.commit_fork(&fork) {
-                    break;
-                }
-                self.ready.insert(name, fork.value);
-            }
+            self.fit_tail(workers, workers, &fit);
         }
         self.ready.remove(id).unwrap_or_else(|| fit(helix))
     }
+}
+
+/// One shape item to write: a region, or one solid of a region whose shell
+/// roles the caller states.
+#[derive(Clone, Copy)]
+struct RegionItem<'a> {
+    region: &'a cadmpeg_ir::topology::Region,
+    /// The outer shell and the voids of the solid.
+    solid: Option<&'a [ShellId]>,
+}
+
+impl<'a> RegionItem<'a> {
+    fn complete_shells(
+        &self,
+        children: &cadmpeg_ir::topology::ChildLists<'a>,
+    ) -> Option<&'a [ShellId]> {
+        self.solid.or_else(|| children.complete_shells(self.region))
+    }
+}
+
+/// Whether `solids` lists each of `shells` once and no solid is empty.
+fn lists_every_shell_once(solids: &[Vec<ShellId>], shells: &[ShellId]) -> bool {
+    let listed: BTreeSet<&ShellId> = solids.iter().flatten().collect();
+    solids.iter().all(|solid| !solid.is_empty())
+        && solids.iter().map(Vec::len).sum::<usize>() == listed.len()
+        && listed == shells.iter().collect()
 }
 
 pub(crate) struct Builder<'a> {
     tables: face_emit::ModelTables<'a>,
     model_name: &'a str,
     preserve_source_product_ids: bool,
+    region_shells: &'a [RegionShells],
     /// The bodies of the input that hold only the omitted cages.
     cage_bodies: Vec<cadmpeg_ir::ids::BodyId>,
     emitter: Emitter,
@@ -642,6 +730,9 @@ pub(crate) struct Builder<'a> {
 
     surface_refs: FastMap<&'a str, WrittenSurface>,
     curve_refs: FastMap<&'a str, Ref>,
+    /// Curves a written record states in another chart, so no record of
+    /// their own stands in `curve_refs`.
+    consumed_curves: BTreeSet<&'a str>,
     edge_refs: FastMap<&'a str, Vec<Ref>>,
     edge_midpoints: FastMap<&'a str, Ref>,
     /// The encode's evaluation session, under the caller's limits.
@@ -769,8 +860,12 @@ pub(crate) struct Builder<'a> {
     written_attributes: FastSet<String>,
     member_names: std::sync::OnceLock<FastMap<&'a str, Option<usize>>>,
     topology_targets: std::sync::OnceLock<TopologyTargets<'a>>,
-    conflicted_appearance_bindings: BTreeSet<AppearanceBindingId>,
-    appearance_binding_target_conflicts: BTreeMap<(String, String), BTreeSet<AppearanceBindingId>>,
+    /// The bindings that state another style than their target shows, by the
+    /// kind and the id of that target.
+    appearance_binding_target_conflicts:
+        BTreeMap<(&'static str, String), BTreeSet<AppearanceBindingId>>,
+    /// The bindings that hold in one placed instance or one state only.
+    instance_appearance_bindings: BTreeSet<AppearanceBindingId>,
     hidden_appearance_items: Vec<Ref>,
     hidden_presentation_layer_items: Vec<Ref>,
     unstyled_colors: usize,
@@ -788,7 +883,10 @@ pub(crate) struct Builder<'a> {
     angle_unit: Option<Ref>,
     ratio_unit: Option<Ref>,
     geometry_emission_depth: usize,
-    construction_supports: FastSet<&'a str>,
+    /// The carriers that no topology uses and that support no other carrier.
+    /// They depend on the document, not on what is written: a failed face must
+    /// never expose its full support as a root.
+    loose: LooseCarriers<'a>,
     construction_only: ownership::ConstructionOnly<'a>,
     approximations: approximation::Approximator<'a>,
 }
@@ -893,28 +991,65 @@ fn sanitize_neutral_product_id(raw: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-fn make_unique_id(candidate: String, used: &mut HashSet<String>) -> String {
-    if used.insert(candidate.clone()) {
+fn make_unique_id(candidate: String, used: &mut TakenNames) -> String {
+    if used.take(&candidate) {
         return candidate;
     }
-    let mut suffix = 2_usize;
-    loop {
-        let next = format!("{candidate}-{suffix}");
-        if used.insert(next.clone()) {
-            return next;
-        }
-        suffix += 1;
-    }
+    used.take_numbered(&mut 2, |number| format!("{candidate}-{number}"))
 }
 
-fn next_counter_id(counter: &mut usize, used: &mut HashSet<String>) -> String {
-    loop {
-        let index = *counter;
-        *counter += 1;
-        let candidate = format!("product-{index}");
-        if used.insert(candidate.clone()) {
-            return candidate;
+/// The meshes of the document by what they display, as indices into the
+/// tessellation arena.
+#[derive(Default)]
+struct MeshOwners<'a> {
+    geometry: HashMap<&'a ProductDefinitionId, Vec<usize>>,
+    display: HashMap<&'a ProductDefinitionId, Vec<usize>>,
+    bodies: HashMap<&'a BodyId, Vec<usize>>,
+    unresolved: Vec<usize>,
+}
+
+impl<'a> MeshOwners<'a> {
+    fn new(meshes: &'a [Tessellation]) -> Self {
+        let mut owners = Self::default();
+        for (index, mesh) in meshes.iter().enumerate() {
+            match &mesh.of {
+                Meshed::Definition { definition, .. } => {
+                    owners.geometry.entry(definition).or_default().push(index);
+                }
+                Meshed::Display { definition } => {
+                    owners.display.entry(definition).or_default().push(index);
+                }
+                Meshed::Body { body, .. } => owners.bodies.entry(body).or_default().push(index),
+                Meshed::Unresolved => owners.unresolved.push(index),
+                Meshed::Presentation { .. } => {}
+            }
         }
+        owners
+    }
+
+    /// The meshes `product` shows, in arena order. `shared` is the
+    /// definition whose product it defines, `is_root` admits the unresolved
+    /// meshes, and `shows_bodies` the display meshes.
+    fn of_product(
+        &self,
+        product: &ProductDefinition,
+        shared: Option<&ProductDefinitionId>,
+        is_root: bool,
+        shows_bodies: bool,
+    ) -> BTreeSet<usize> {
+        let definitions = || std::iter::once(&product.id).chain(shared);
+        let geometry = definitions().filter_map(|id| self.geometry.get(id));
+        let display = definitions()
+            .filter(|_| shows_bodies)
+            .filter_map(|id| self.display.get(id));
+        let bodies = product.bodies.iter().filter_map(|id| self.bodies.get(id));
+        geometry
+            .chain(display)
+            .chain(bodies)
+            .chain(is_root.then_some(&self.unresolved))
+            .flatten()
+            .copied()
+            .collect()
     }
 }
 
@@ -923,7 +1058,7 @@ fn neutral_product_ids(
     root_product: Option<&ProductDefinitionId>,
     shared_products: &HashMap<ProductDefinitionId, ProductDefinitionId>,
 ) -> Vec<String> {
-    let mut used = HashSet::<String>::new();
+    let mut used = TakenNames::default();
     let mut base_ids = HashMap::<&ProductDefinitionId, String>::new();
 
     if let Some(root_id) = root_product {
@@ -948,8 +1083,8 @@ fn neutral_product_ids(
         }
     }
 
-    let mut counter = 1_usize;
-    let mut variant_counts = HashMap::<&ProductDefinitionId, usize>::new();
+    let mut unnamed = 1;
+    let mut variants = HashMap::<&ProductDefinitionId, u64>::new();
     let mut result = Vec::with_capacity(products.len());
 
     for &product in products {
@@ -958,11 +1093,11 @@ fn neutral_product_ids(
             if Some(&product.id) == root_product {
                 result.push(base_id.clone());
             } else {
-                let ordinal = variant_counts
-                    .entry(base)
-                    .and_modify(|count| *count += 1)
-                    .or_insert(2);
-                result.push(format!("{base_id}-variant-{ordinal}"));
+                result.push(
+                    used.take_numbered(variants.entry(base).or_insert(2), |number| {
+                        format!("{base_id}-variant-{number}")
+                    }),
+                );
             }
             continue;
         }
@@ -998,7 +1133,7 @@ fn neutral_product_ids(
                 });
             match candidate {
                 Some(name) => make_unique_id(name, &mut used),
-                None => next_counter_id(&mut counter, &mut used),
+                None => used.take_numbered(&mut unnamed, |number| format!("product-{number}")),
             }
         };
         base_ids.insert(base, id.clone());
@@ -1117,12 +1252,15 @@ impl<'a> Builder<'a> {
             pcurves,
             procedural_surfaces,
             procedural_curves,
+            surface_owners,
+            curve_owners,
             model_index,
         ) = if use_parallel_tables {
             let mut slot_coedges = None;
             let mut slot_topo_a = None;
             let mut slot_topo_b = None;
             let mut slot_geom = None;
+            let mut slot_index = None;
             std::thread::scope(|scope| {
                 scope.spawn(|| {
                     slot_coedges = Some(build_coedge_maps());
@@ -1183,11 +1321,21 @@ impl<'a> Builder<'a> {
                         face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
                         procedural_surfaces,
                         procedural_curves,
+                        surface_owners,
+                        curve_owners,
                     ));
                 });
+                scope.spawn(|| {
+                    let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                    idx.warm_geometry();
+                    slot_index = Some(idx);
+                });
             });
-            let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-            model_index.warm_geometry();
+            let model_index = slot_index.unwrap_or_else(|| {
+                let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                idx.warm_geometry();
+                idx
+            });
             let (coedge_faces, edge_coedges) = slot_coedges.unwrap_or_else(build_coedge_maps);
             let (points, bodies, shells, children, faces) = slot_topo_a.unwrap_or_else(|| {
                 (
@@ -1214,40 +1362,47 @@ impl<'a> Builder<'a> {
                     ),
                 )
             });
-            let (surfaces, curves, pcurves, procedural_surfaces, procedural_curves) = slot_geom
-                .unwrap_or_else(|| {
-                    let surface_owners = geom.procedural_surface_owners();
-                    let curve_owners = geom.procedural_curve_owners();
-                    let mut procedural_surfaces = FastMap::with_capacity_and_hasher(
-                        geom.procedural_surfaces.len(),
-                        FastBuildHasher::default(),
-                    );
-                    for surface in &geom.procedural_surfaces {
-                        if let Some(owner) = surface_owners.get(surface.id.as_str()) {
-                            procedural_surfaces.insert(owner.as_str(), surface);
-                        }
+            let (
+                surfaces,
+                curves,
+                pcurves,
+                procedural_surfaces,
+                procedural_curves,
+                surface_owners,
+                curve_owners,
+            ) = slot_geom.unwrap_or_else(|| {
+                let surface_owners = geom.procedural_surface_owners();
+                let curve_owners = geom.procedural_curve_owners();
+                let mut procedural_surfaces = FastMap::with_capacity_and_hasher(
+                    geom.procedural_surfaces.len(),
+                    FastBuildHasher::default(),
+                );
+                for surface in &geom.procedural_surfaces {
+                    if let Some(owner) = surface_owners.get(surface.id.as_str()) {
+                        procedural_surfaces.insert(owner.as_str(), surface);
                     }
-                    let mut procedural_curves = FastMap::with_capacity_and_hasher(
-                        geom.procedural_curves.len(),
-                        FastBuildHasher::default(),
-                    );
-                    for curve in &geom.procedural_curves {
-                        if let Some(owner) = curve_owners.get(curve.id.as_str()) {
-                            procedural_curves.insert(owner.as_str(), curve);
-                        }
+                }
+                let mut procedural_curves = FastMap::with_capacity_and_hasher(
+                    geom.procedural_curves.len(),
+                    FastBuildHasher::default(),
+                );
+                for curve in &geom.procedural_curves {
+                    if let Some(owner) = curve_owners.get(curve.id.as_str()) {
+                        procedural_curves.insert(owner.as_str(), curve);
                     }
-                    (
-                        face_emit::ArenaMap::from_slice(&geom.surfaces, |s| s.id.as_str()),
-                        face_emit::ArenaMap::from_slice_with_extras(
-                            &geom.curves,
-                            extra_curves,
-                            |c| c.id.as_str(),
-                        ),
-                        face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
-                        procedural_surfaces,
-                        procedural_curves,
-                    )
-                });
+                }
+                (
+                    face_emit::ArenaMap::from_slice(&geom.surfaces, |s| s.id.as_str()),
+                    face_emit::ArenaMap::from_slice_with_extras(&geom.curves, extra_curves, |c| {
+                        c.id.as_str()
+                    }),
+                    face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
+                    procedural_surfaces,
+                    procedural_curves,
+                    surface_owners,
+                    curve_owners,
+                )
+            });
             (
                 (coedge_faces, edge_coedges),
                 points,
@@ -1264,6 +1419,8 @@ impl<'a> Builder<'a> {
                 pcurves,
                 procedural_surfaces,
                 procedural_curves,
+                surface_owners,
+                curve_owners,
                 model_index,
             )
         } else {
@@ -1312,6 +1469,8 @@ impl<'a> Builder<'a> {
                 face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
                 procedural_surfaces,
                 procedural_curves,
+                surface_owners,
+                curve_owners,
                 cadmpeg_ir::index::ModelIndex::new_model_only(ir),
             )
         };
@@ -1323,22 +1482,30 @@ impl<'a> Builder<'a> {
                 .or_else(|| curves.key_of(id))
                 .or_else(|| points.key_of(id))
         };
-        let mut construction_supports = None;
+        let loose_carriers = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
+            let used = UsedCarriers::of(geom, WireCarriers::OfTheBody);
+            LooseCarriers::of(ctx, geom, &used)
+        };
+        let mut loose = None;
         let mut construction_only = None;
         if use_parallel_tables && context.resource_refusal().is_none() {
             enum OwnershipPart<'a> {
-                Supports(FastSet<&'a str>),
+                Loose(LooseCarriers<'a>),
                 Only(ownership::ConstructionOnly<'a>),
             }
             let forks = context.fork_each(2, &[0_u8, 1_u8], |fork_ctx, &task| {
                 if task == 0 {
-                    ownership::construction_supports(ir, fork_ctx, resolve_carrier)
-                        .ok()
-                        .map(OwnershipPart::Supports)
+                    loose_carriers(fork_ctx).ok().map(OwnershipPart::Loose)
                 } else {
-                    ownership::ConstructionOnly::new(ir, fork_ctx, resolve_carrier)
-                        .ok()
-                        .map(OwnershipPart::Only)
+                    ownership::ConstructionOnly::new(
+                        ir,
+                        fork_ctx,
+                        resolve_carrier,
+                        &curve_owners,
+                        &surface_owners,
+                    )
+                    .ok()
+                    .map(OwnershipPart::Only)
                 }
             });
             for forked in forks {
@@ -1346,19 +1513,27 @@ impl<'a> Builder<'a> {
                     break;
                 }
                 match forked.value {
-                    OwnershipPart::Supports(s) => construction_supports = Some(s),
+                    OwnershipPart::Loose(carriers) => loose = Some(carriers),
                     OwnershipPart::Only(o) => construction_only = Some(o),
                 }
             }
         }
-        let construction_supports = match construction_supports {
-            Some(s) => s,
-            None => ownership::construction_supports(ir, context, resolve_carrier)?,
+        let loose = match loose {
+            Some(carriers) => carriers,
+            None => loose_carriers(context)?,
         };
         let construction_only = match construction_only {
             Some(o) => o,
-            None => ownership::ConstructionOnly::new(ir, context, resolve_carrier)?,
+            None => ownership::ConstructionOnly::new(
+                ir,
+                context,
+                resolve_carrier,
+                &curve_owners,
+                &surface_owners,
+            )?,
         };
+        drop(curve_owners);
+        drop(surface_owners);
 
         let tables = face_emit::ModelTables {
             ir,
@@ -1388,16 +1563,19 @@ impl<'a> Builder<'a> {
             pcurve_period_shifts: FastMap::default(),
             implicit_outer_bounds: FastMap::default(),
             seam_rings: FastMap::default(),
+            turned_spheres: FastMap::default(),
             collapsed_curveless_coedges: BTreeSet::new(),
             zero_area_faces: BTreeSet::new(),
             omitted_prototype_bodies: FastSet::default(),
             precomputed_directed_ranges: FastMap::default(),
+            surface_faces: std::sync::OnceLock::new(),
         };
         let builder = Builder {
             tables,
             approximations: approximation::Approximator::new(ir, context),
             model_name: "cadmpeg_model",
             preserve_source_product_ids: false,
+            region_shells: &[],
             cage_bodies: Vec::new(),
             emitter: Emitter::for_schema(schema),
             losses: Vec::new(),
@@ -1409,6 +1587,7 @@ impl<'a> Builder<'a> {
                 geom.curves.len(),
                 FastBuildHasher::default(),
             ),
+            consumed_curves: BTreeSet::new(),
             edge_refs: FastMap::with_capacity_and_hasher(
                 geom.edges.len(),
                 FastBuildHasher::default(),
@@ -1496,8 +1675,8 @@ impl<'a> Builder<'a> {
             written_attributes: FastSet::default(),
             member_names: std::sync::OnceLock::new(),
             topology_targets: std::sync::OnceLock::new(),
-            conflicted_appearance_bindings: BTreeSet::new(),
             appearance_binding_target_conflicts: BTreeMap::new(),
+            instance_appearance_bindings: BTreeSet::new(),
             hidden_appearance_items: Vec::new(),
             hidden_presentation_layer_items: Vec::new(),
             unstyled_colors: 0,
@@ -1517,7 +1696,7 @@ impl<'a> Builder<'a> {
             angle_unit: None,
             ratio_unit: None,
             geometry_emission_depth: 0,
-            construction_supports,
+            loose,
             construction_only,
         };
         Ok(builder)
@@ -1543,6 +1722,7 @@ impl<'a> Builder<'a> {
             .tables
             .collapsed_curveless_coedges_parallel(self.context, workers, &support_feet)?;
         self.tables.zero_area_faces = self.tables.find_zero_area_faces();
+        self.tables.turned_spheres = sphere_frame::turned_spheres(&self.tables);
         Ok(())
     }
 
@@ -1567,18 +1747,6 @@ impl<'a> Builder<'a> {
     /// Records a loss about one region, which the note names by its id.
     fn region_loss(&mut self, region: &str, code: StepLossCode, message: String) {
         self.losses.push(code.note(message).with_entity(region));
-    }
-
-    fn region_relation_loss(
-        &mut self,
-        region: &str,
-        identity: String,
-        code: StepLossCode,
-        message: String,
-    ) {
-        if self.topology_relation_losses.insert(identity) {
-            self.region_loss(region, code, message);
-        }
     }
 
     #[cfg(test)]
@@ -1772,6 +1940,9 @@ impl<'a> Builder<'a> {
     /// Charges the carriers that the settled section does not hold, apart from
     /// those only a construction of written geometry names.
     fn charge_unwritten_carriers(&mut self) {
+        if self.unwritten_geometry_carriers.is_empty() {
+            return;
+        }
         let edge_curves: FastMap<&str, &str> = self
             .ir
             .geometry
@@ -1889,238 +2060,112 @@ impl<'a> Builder<'a> {
         }
 
         let ir = self.ir;
-        let appearances: HashMap<&str, &Appearance> = ir
-            .model
-            .appearances
-            .iter()
-            .map(|appearance| (appearance.id.as_str(), appearance))
-            .collect();
-        let hidden_binding_ids = ir
-            .model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| binding.visible == Some(false))
-            .map(|binding| binding.id.as_str())
-            .collect::<BTreeSet<_>>();
-        let mut body_candidates: BTreeMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
-            BTreeMap::new();
-        let mut face_candidates: BTreeMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
-            BTreeMap::new();
-        let mut dangling_appearance_bindings = BTreeSet::new();
-        let mut colorless_appearance_bindings = BTreeSet::new();
-        let mut colored = std::collections::HashSet::new();
-        let mut resolved = Vec::new();
+        let display = DisplayIndex::of(ir);
+        let hides = |id: &Identity| {
+            display
+                .bindings(id)
+                .iter()
+                .any(|binding| binding.visible == Some(false))
+        };
+        let mut direct = Vec::new();
         for binding in &ir.model.appearance_bindings {
-            let Some(appearance) = appearances.get(binding.appearance.as_str()).copied() else {
-                dangling_appearance_bindings
+            let Some(appearance) = display.appearance(binding) else {
+                self.dangling_appearance_bindings
                     .insert((binding.id.clone(), binding.appearance.as_str().to_owned()));
                 continue;
             };
             let Some(color) = appearance.base_color else {
-                colorless_appearance_bindings
+                self.colorless_appearance_bindings
                     .insert((binding.id.clone(), binding.appearance.as_str().to_owned()));
                 continue;
             };
-            if let AppearanceTarget::Tessellation(id) = &binding.target.entity {
-                colored.insert(id.as_str());
-            }
-            let hidden = hidden_binding_ids.contains(binding.id.as_str());
-            resolved.push((binding, appearance, color, hidden));
-            let spec = ColorSpec {
-                color,
-                appearance: Some(appearance),
-                hidden,
-            };
-            match &binding.target.entity {
-                AppearanceTarget::Body(id) => {
-                    body_candidates
-                        .entry(id.as_str())
-                        .or_default()
-                        .push((spec, &binding.id));
-                }
-                AppearanceTarget::Face(id) => {
-                    face_candidates
-                        .entry(id.as_str())
-                        .or_default()
-                        .push((spec, &binding.id));
-                }
-                AppearanceTarget::Surface(_)
-                | AppearanceTarget::Curve(_)
-                | AppearanceTarget::Point(_)
-                | AppearanceTarget::Edge(_)
-                | AppearanceTarget::Vertex(_)
-                | AppearanceTarget::Tessellation(_)
-                | AppearanceTarget::TriangleGroup { .. }
-                | AppearanceTarget::Occurrence(_)
-                | AppearanceTarget::Definition(_)
-                | AppearanceTarget::Record { .. }
-                | AppearanceTarget::Unresolved => {}
-            }
-        }
-        self.dangling_appearance_bindings
-            .extend(dangling_appearance_bindings);
-        self.colorless_appearance_bindings
-            .extend(colorless_appearance_bindings);
-
-        let mut body_colors: BTreeMap<&str, ColorSpec<'_>> = BTreeMap::new();
-        let mut face_colors: BTreeMap<&str, ColorSpec<'_>> = BTreeMap::new();
-        let mut conflicting_body_targets = BTreeSet::new();
-        let mut conflicting_face_targets = BTreeSet::new();
-        let mut conflicted_binding_ids = BTreeSet::new();
-        let mut target_conflicts = BTreeMap::new();
-        for (&target, candidates) in &body_candidates {
-            let Some((first, _)) = candidates.first().copied() else {
+            let target = &binding.target;
+            if target.path.is_some() || target.state.is_some() {
+                self.instance_appearance_bindings.insert(binding.id.clone());
                 continue;
-            };
-            if candidates
-                .iter()
-                .copied()
-                .any(|(candidate, _)| !equivalent_style_spec(first, candidate))
-            {
-                conflicting_body_targets.insert(target.to_string());
-                let ids = candidates
-                    .iter()
-                    .map(|(_, id)| (*id).clone())
-                    .collect::<BTreeSet<_>>();
-                conflicted_binding_ids.extend(ids.iter().cloned());
-                target_conflicts.insert(("body".into(), target.into()), ids);
-            } else {
-                body_colors.insert(target, first);
             }
-        }
-        for (&target, candidates) in &face_candidates {
-            let Some((first, _)) = candidates.first().copied() else {
-                continue;
-            };
-            if candidates
-                .iter()
-                .copied()
-                .any(|(candidate, _)| !equivalent_style_spec(first, candidate))
-            {
-                conflicting_face_targets.insert(target.to_string());
-                let ids = candidates
-                    .iter()
-                    .map(|(_, id)| (*id).clone())
-                    .collect::<BTreeSet<_>>();
-                conflicted_binding_ids.extend(ids.iter().cloned());
-                target_conflicts.insert(("face".into(), target.into()), ids);
-            } else {
-                face_colors.insert(target, first);
-            }
-        }
-        self.conflicted_appearance_bindings
-            .extend(conflicted_binding_ids);
-        self.appearance_binding_target_conflicts
-            .extend(target_conflicts);
-        for body in &ir.geometry.bodies {
-            if !conflicting_body_targets.contains(body.id.as_str()) {
-                if let Some(color) = body.color {
-                    body_colors.entry(body.id.as_str()).or_insert(ColorSpec {
-                        color,
-                        appearance: None,
-                        hidden: false,
-                    });
+            let (kind, id): (_, &Identity) = match &target.entity {
+                AppearanceTarget::Body(id) => ("body", id.as_ref()),
+                AppearanceTarget::Face(id) => ("face", id.as_ref()),
+                AppearanceTarget::Definition(id) => ("definition", id.as_ref()),
+                AppearanceTarget::Tessellation(id)
+                    if display
+                        .stated(id)
+                        .is_some_and(|look| look.color != Some(color)) =>
+                {
+                    ("tessellation", id.as_ref())
                 }
-            }
-        }
-        for face in &ir.geometry.faces {
-            if !conflicting_face_targets.contains(face.id.as_str()) {
-                if let Some(color) = face.color {
-                    face_colors.entry(face.id.as_str()).or_insert(ColorSpec {
-                        color,
-                        appearance: None,
-                        hidden: false,
-                    });
-                }
-            }
-        }
-
-        let mut face_body: HashMap<&str, &str> = HashMap::new();
-        for region in &ir.geometry.regions {
-            let body = region.body.as_str();
-            for shell_id in region.stated_shells() {
-                let Some(shell) = self.shells.get(shell_id.as_str()).copied() else {
+                _ => {
+                    direct.push((binding, appearance, color));
                     continue;
-                };
-                for face in self.children.stated_shell_faces(&shell.id) {
-                    face_body.insert(face.id.as_str(), body);
                 }
+            };
+            let shown = display.stated(id).and_then(|look| look.appearance);
+            if !shown.is_some_and(|shown| same_style(shown, appearance)) {
+                self.appearance_binding_target_conflicts
+                    .entry((kind, id.as_str().to_owned()))
+                    .or_default()
+                    .insert(binding.id.clone());
             }
         }
 
         // OCCT/VTK viewers read body colors from ADVANCED_FACE and ignore
         // MANIFOLD_SOLID_BREP. Bodies with no face use the shape carrier.
-        let mut style_refs: HashMap<String, Ref> = HashMap::new();
+        let mut style_refs: FastMap<StyleCacheKey<'_>, Ref> = FastMap::default();
         let mut styled = Vec::new();
         for mesh in &ir.model.tessellations {
-            let Meshed::Definition {
-                color: Some(color), ..
-            } = &mesh.of
-            else {
+            let Meshed::Definition { color: own, .. } = &mesh.of else {
                 continue;
             };
-            if colored.contains(mesh.id.as_str()) {
+            if own.is_none() && !display.bindings(&mesh.id).is_empty() {
                 continue;
             }
-            if let Some(item) = self.tessellation_step_refs.get(mesh.id.as_str()).copied() {
-                let style = self.surface_style(*color, "", &mut style_refs);
-                styled.push(self.emit_styled_item(style, item, false));
-            }
+            let Some(look) = display.look(&mesh.id) else {
+                continue;
+            };
+            let (Some(color), Some(item)) = (
+                look.color,
+                self.tessellation_step_refs.get(mesh.id.as_str()).copied(),
+            ) else {
+                continue;
+            };
+            self.note_written_look(&display, look);
+            let style = self.surface_style(color, style_name(look), &mut style_refs);
+            styled.push(self.emit_styled_item(style, item, hides(mesh.id.as_ref())));
         }
-        let mut faces: Vec<(&str, Ref)> = self
-            .face_step_refs
+        let mut faces: Vec<(&FaceId, Ref)> = ir
+            .geometry
+            .faces
             .iter()
-            .map(|(id, r)| (*id, *r))
+            .filter_map(|face| Some((&face.id, *self.face_step_refs.get(face.id.as_str())?)))
             .collect();
         faces.sort_by(|a, b| a.0.cmp(b.0));
-        let mut styled_bodies: BTreeSet<&str> = BTreeSet::new();
+        let mut styled_bodies: FastSet<&Identity> = FastSet::default();
         for (face_id, face) in &faces {
-            if conflicting_face_targets.contains(*face_id) {
-                continue;
-            }
-            let own = face_colors.get(*face_id).copied();
-            let body = face_body.get(*face_id).copied();
-            let inherited = body.and_then(|b| body_colors.get(b).copied());
-            let Some(spec) = own.or(inherited) else {
+            let Some(look) = display.look(*face_id) else {
                 continue;
             };
+            let Some(color) = look.color else {
+                continue;
+            };
+            let body = display.body(*face_id);
+            let own = look.on == AsRef::<Identity>::as_ref(*face_id);
             // The body color is only counted as represented when a face without
             // its own override receives it.
-            if own.is_none() {
-                if let Some(b) = body {
-                    styled_bodies.insert(b);
-                }
+            if own || body.is_some_and(|body| styled_bodies.insert(body)) {
+                self.note_written_look(&display, look);
             }
-            if own.is_some() {
-                if let Some(binding_ids) = face_candidates.get(*face_id) {
-                    self.written_appearance_bindings
-                        .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
-                }
-            } else if let Some(body_id) = body {
-                if let Some(binding_ids) = body_candidates.get(body_id) {
-                    self.written_appearance_bindings
-                        .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
-                }
-            }
-            let name = spec
-                .appearance
-                .and_then(|appearance| appearance.name.as_deref())
-                .unwrap_or("");
-            let style = self.surface_style(spec.color, name, &mut style_refs);
-            styled.push(self.emit_styled_item(style, *face, spec.hidden));
+            let hidden = hides((*face_id).as_ref()) || body.is_some_and(hides);
+            let style = self.surface_style(color, style_name(look), &mut style_refs);
+            styled.push(self.emit_styled_item(style, *face, hidden));
         }
         let mut direct_unstyled = BTreeSet::new();
-        for (binding, appearance, color, hidden) in resolved {
-            if self.written_appearance_bindings.contains(&binding.id)
-                || self.conflicted_appearance_bindings.contains(&binding.id)
-            {
+        for (binding, appearance, color) in direct {
+            if self.written_appearance_bindings.contains(&binding.id) {
                 continue;
             }
+            let hidden = binding.visible == Some(false);
             let (target, style_kind) = match &binding.target.entity {
-                AppearanceTarget::Face(id) => (
-                    self.face_step_refs.get(id.as_str()).copied(),
-                    StyleKind::Surface,
-                ),
                 AppearanceTarget::Surface(id) => (
                     self.surface_refs
                         .get(id.as_str())
@@ -2148,6 +2193,7 @@ impl<'a> Builder<'a> {
                     StyleKind::Surface,
                 ),
                 AppearanceTarget::Body(_)
+                | AppearanceTarget::Face(_)
                 | AppearanceTarget::TriangleGroup { .. }
                 | AppearanceTarget::Occurrence(_)
                 | AppearanceTarget::Definition(_)
@@ -2156,7 +2202,6 @@ impl<'a> Builder<'a> {
             };
             let Some(target) = target else {
                 let target_id = match &binding.target.entity {
-                    AppearanceTarget::Face(id) => id.as_str().to_owned(),
                     AppearanceTarget::Surface(id) => id.as_str().to_owned(),
                     AppearanceTarget::Curve(id) => id.as_str().to_owned(),
                     AppearanceTarget::Edge(id) => id.as_str().to_owned(),
@@ -2164,6 +2209,7 @@ impl<'a> Builder<'a> {
                     AppearanceTarget::Vertex(id) => id.as_str().to_owned(),
                     AppearanceTarget::Tessellation(id) => id.as_str().to_owned(),
                     AppearanceTarget::Body(_)
+                    | AppearanceTarget::Face(_)
                     | AppearanceTarget::TriangleGroup { .. }
                     | AppearanceTarget::Occurrence(_)
                     | AppearanceTarget::Definition(_)
@@ -2192,12 +2238,15 @@ impl<'a> Builder<'a> {
         }
         for body in &ir.geometry.bodies {
             let body_id = body.id.as_str();
-            let Some(spec) = body_colors.get(body_id) else {
-                continue;
-            };
-            if styled_bodies.contains(body_id) {
+            if styled_bodies.contains(AsRef::<Identity>::as_ref(&body.id)) {
                 continue;
             }
+            let Some(look) = display.look(&body.id) else {
+                continue;
+            };
+            let Some(color) = look.color else {
+                continue;
+            };
             let mut targets = self
                 .body_item_refs
                 .get(body_id)
@@ -2209,16 +2258,11 @@ impl<'a> Builder<'a> {
             if targets.is_empty() {
                 continue;
             }
-            if let Some(binding_ids) = body_candidates.get(body_id) {
-                self.written_appearance_bindings
-                    .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
-            }
-            let name = spec
-                .appearance
-                .and_then(|appearance| appearance.name.as_deref())
-                .unwrap_or("");
+            self.note_written_look(&display, look);
+            let name = style_name(look);
             let style = if body.kind == BodyKind::Wire {
-                if spec.appearance.is_none() && spec.color.a() < 1.0 {
+                let bound = look.appearance.and_then(|appearance| appearance.base_color);
+                if color.a() < 1.0 && bound != Some(color) {
                     self.loss(
                         StepLossCode::WireBodyTransparencyOmitted,
                         format!(
@@ -2226,35 +2270,45 @@ impl<'a> Builder<'a> {
                         ),
                     );
                 }
-                self.curve_style(spec.color, name, &mut style_refs)
+                self.curve_style(color, name, &mut style_refs)
             } else {
-                self.surface_style(spec.color, name, &mut style_refs)
+                self.surface_style(color, name, &mut style_refs)
             };
+            let hidden = hides(body.id.as_ref());
             styled.extend(
                 targets
                     .into_iter()
-                    .map(|target| self.emit_styled_item(style, target, spec.hidden)),
+                    .map(|target| self.emit_styled_item(style, target, hidden)),
             );
-            styled_bodies.insert(body_id);
+            styled_bodies.insert(body.id.as_ref());
         }
         // A color is unrepresented when no emitted ADVANCED_FACE could carry it:
         // a face override whose face was skipped, or a body whose faces were all
         // skipped (hidden bodies or faces without an explicit STEP surface),
         // and no whole-body carrier was emitted.
-        let emitted: BTreeSet<&str> = self.face_step_refs.keys().copied().collect();
-        let mut unstyled_targets = face_colors
-            .keys()
-            .filter(|id| !emitted.contains(*id))
-            .map(|id| (*id).to_string())
-            .collect::<BTreeSet<_>>();
-        unstyled_targets.extend(
-            body_colors
-                .keys()
-                .filter(|id| !styled_bodies.contains(*id))
-                .map(|id| (*id).to_string()),
-        );
-        unstyled_targets.extend(direct_unstyled);
-        self.unstyled_colors = unstyled_targets.len();
+        let unstyled_faces = ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| {
+                !self.face_step_refs.contains_key(face.id.as_str())
+                    && display
+                        .stated(&face.id)
+                        .is_some_and(|look| look.color.is_some())
+            })
+            .count();
+        let unstyled_bodies = ir
+            .geometry
+            .bodies
+            .iter()
+            .filter(|body| {
+                !styled_bodies.contains(AsRef::<Identity>::as_ref(&body.id))
+                    && display
+                        .stated(&body.id)
+                        .is_some_and(|look| look.color.is_some())
+            })
+            .count();
+        self.unstyled_colors = unstyled_faces + unstyled_bodies + direct_unstyled.len();
         if styled.is_empty() {
             return;
         }
@@ -2264,32 +2318,51 @@ impl<'a> Builder<'a> {
         );
     }
 
+    /// Counts the bindings on the record that states `look` as written, but not
+    /// one that states another style.
+    fn note_written_look(&mut self, display: &DisplayIndex<'a>, look: Look<'a>) {
+        let Some(shown) = look.appearance else {
+            return;
+        };
+        for binding in display.bindings(look.on) {
+            if display
+                .appearance(binding)
+                .is_some_and(|appearance| same_style(shown, appearance))
+            {
+                self.written_appearance_bindings.insert(binding.id.clone());
+            }
+        }
+    }
+
     fn emit_styled_item(&mut self, style: Ref, target: Ref, hidden: bool) -> Ref {
-        let item = self
-            .emitter
-            .emit("STYLED_ITEM", &format!("'color',({style}),{target}"));
+        let item = self.emitter.emit_entity("STYLED_ITEM", |out| {
+            out.push_str("'color',(");
+            push_ref(out, style);
+            out.push_str("),");
+            push_ref(out, target);
+        });
         if hidden {
             self.hidden_appearance_items.push(item);
         }
         item
     }
 
-    fn surface_style(
+    fn surface_style<'s>(
         &mut self,
         color: cadmpeg_ir::topology::Color,
-        name: &str,
-        cache: &mut HashMap<String, Ref>,
+        name: &'s str,
+        cache: &mut FastMap<StyleCacheKey<'s>, Ref>,
     ) -> Ref {
+        let key = StyleCacheKey::surface(name, color);
+        if let Some(style) = cache.get(&key) {
+            return *style;
+        }
         let rgb = format!(
             "{},{},{}",
             Emitter::real(color.r()),
             Emitter::real(color.g()),
             Emitter::real(color.b())
         );
-        let key = format!("surface:{name}:{rgb}:{}", color.a().to_bits());
-        if let Some(style) = cache.get(&key) {
-            return *style;
-        }
         let colour = self
             .emitter
             .emit("COLOUR_RGB", &format!("{},{rgb}", string(name)));
@@ -2326,65 +2399,63 @@ impl<'a> Builder<'a> {
         assignment
     }
 
-    fn curve_style(
+    fn curve_style<'s>(
         &mut self,
         color: cadmpeg_ir::topology::Color,
-        name: &str,
-        cache: &mut HashMap<String, Ref>,
+        name: &'s str,
+        cache: &mut FastMap<StyleCacheKey<'s>, Ref>,
     ) -> Ref {
-        let rgb = format!(
-            "{},{},{}",
-            Emitter::real(color.r()),
-            Emitter::real(color.g()),
-            Emitter::real(color.b())
-        );
-        let key = format!("curve:{name}:{rgb}");
-        if let Some(style) = cache.get(&key) {
-            return *style;
-        }
-        let colour = self
-            .emitter
-            .emit("COLOUR_RGB", &format!("{},{rgb}", string(name)));
-        let font = self
-            .emitter
-            .emit("DRAUGHTING_PRE_DEFINED_CURVE_FONT", &string("continuous"));
-        let curve = self.emitter.emit(
-            "CURVE_STYLE",
-            &format!("'',{font},POSITIVE_LENGTH_MEASURE(0.1),{colour}"),
-        );
-        let assignment = self
-            .emitter
-            .emit("PRESENTATION_STYLE_ASSIGNMENT", &format!("({curve})"));
-        cache.insert(key, assignment);
-        assignment
+        let key = StyleCacheKey::curve(name, color);
+        self.colour_style(key, color, name, cache, |emitter, colour| {
+            let font = emitter.emit("DRAUGHTING_PRE_DEFINED_CURVE_FONT", &string("continuous"));
+            emitter.emit(
+                "CURVE_STYLE",
+                &format!("'',{font},POSITIVE_LENGTH_MEASURE(0.1),{colour}"),
+            )
+        })
     }
 
-    fn point_style(
+    fn point_style<'s>(
         &mut self,
         color: cadmpeg_ir::topology::Color,
-        name: &str,
-        cache: &mut HashMap<String, Ref>,
+        name: &'s str,
+        cache: &mut FastMap<StyleCacheKey<'s>, Ref>,
     ) -> Ref {
+        let key = StyleCacheKey::point(name, color);
+        self.colour_style(key, color, name, cache, |emitter, colour| {
+            emitter.emit(
+                "POINT_STYLE",
+                &format!("'',.DOT.,POSITIVE_LENGTH_MEASURE(1.),{colour}"),
+            )
+        })
+    }
+
+    /// The style assignment for `name` in `color`, written once per `key`.
+    /// `style` writes the style record over the `COLOUR_RGB` record.
+    fn colour_style<'s>(
+        &mut self,
+        key: StyleCacheKey<'s>,
+        color: cadmpeg_ir::topology::Color,
+        name: &str,
+        cache: &mut FastMap<StyleCacheKey<'s>, Ref>,
+        style: impl FnOnce(&mut Emitter, Ref) -> Ref,
+    ) -> Ref {
+        if let Some(style) = cache.get(&key) {
+            return *style;
+        }
         let rgb = format!(
             "{},{},{}",
             Emitter::real(color.r()),
             Emitter::real(color.g()),
             Emitter::real(color.b())
         );
-        let key = format!("point:{name}:{rgb}");
-        if let Some(style) = cache.get(&key) {
-            return *style;
-        }
         let colour = self
             .emitter
             .emit("COLOUR_RGB", &format!("{},{rgb}", string(name)));
-        let point = self.emitter.emit(
-            "POINT_STYLE",
-            &format!("'',.DOT.,POSITIVE_LENGTH_MEASURE(1.),{colour}"),
-        );
+        let style = style(&mut self.emitter, colour);
         let assignment = self
             .emitter
-            .emit("PRESENTATION_STYLE_ASSIGNMENT", &format!("({point})"));
+            .emit("PRESENTATION_STYLE_ASSIGNMENT", &format!("({style})"));
         cache.insert(key, assignment);
         assignment
     }
@@ -2602,6 +2673,12 @@ impl<'a> Builder<'a> {
                 format!("suppressed occurrence '{occurrence}' was not written to STEP"),
             );
         }
+        for occurrence in &graph.rolled_back {
+            self.loss(
+                StepLossCode::OccurrenceRolledBackOmitted,
+                format!("occurrence '{occurrence}' does not exist at the rollback of its history and was not written to STEP"),
+            );
+        }
         for occurrence in &graph.occurrences {
             if occurrence.visible == Some(false) {
                 self.hidden_occurrences.push(occurrence.id.clone());
@@ -2662,6 +2739,19 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|occurrence| &**occurrence)
             .collect::<Vec<_>>();
+        // Whether each external definition names no document; the first
+        // definition of an id decides it.
+        let mut external_unnamed = HashMap::<&ProductDefinitionId, Option<bool>>::new();
+        for product in &graph.definitions {
+            external_unnamed
+                .entry(&product.id)
+                .or_insert_with(|| match &product.storage {
+                    Storage::External(document) => {
+                        Some(*document == cadmpeg_ir::products::ExternalDocument::default())
+                    }
+                    _ => None,
+                });
+        }
         for (code, empty) in [
             (StepLossCode::OccurrenceExternalProduct, false),
             (StepLossCode::OccurrenceNoWritableProduct, true),
@@ -2669,17 +2759,7 @@ impl<'a> Builder<'a> {
             let count = occurrences
                 .iter()
                 .filter(|occurrence| {
-                    graph
-                        .definitions
-                        .iter()
-                        .find(|product| product.id == occurrence.prototype)
-                        .is_some_and(|product| match &product.storage {
-                            Storage::External(document) => {
-                                (*document == cadmpeg_ir::products::ExternalDocument::default())
-                                    == empty
-                            }
-                            _ => false,
-                        })
+                    external_unnamed.get(&occurrence.prototype) == Some(&Some(empty))
                 })
                 .count();
             if count > 0 {
@@ -2805,6 +2885,7 @@ impl<'a> Builder<'a> {
         let mut definitions = HashMap::<ProductDefinitionId, Ref>::new();
         let mut representations = HashMap::<ProductDefinitionId, Ref>::new();
         let mut formations = HashMap::<ProductDefinitionId, Ref>::new();
+        let mesh_owners = MeshOwners::new(&self.ir.model.tessellations);
         for (index, (&product, &name)) in products.iter().zip(&product_names).enumerate() {
             let product_id = if let Some(ids) = neutral_ids.as_ref() {
                 ids[index].as_str()
@@ -2891,29 +2972,20 @@ impl<'a> Builder<'a> {
                 "SHAPE_DEFINITION_REPRESENTATION",
                 &format!("{shape},{representation}"),
             );
-            let meshes = self
-                .ir
-                .model
-                .tessellations
-                .iter()
-                .filter(|mesh| match &mesh.of {
-                    Meshed::Definition { definition, .. } => {
-                        definition == &product.id
-                            || graph.shared_products.get(&product.id) == Some(definition)
-                    }
-                    Meshed::Body { body, .. } => product.bodies.contains(body),
-                    Meshed::Unresolved => root_product == Some(&product.id),
-                    Meshed::Display { definition } => {
-                        (definition == &product.id
-                            || graph.shared_products.get(&product.id) == Some(definition))
-                            && product.bodies.iter().any(|body| {
-                                self.body_item_refs
-                                    .get(body.as_str())
-                                    .is_some_and(|items| !items.is_empty())
-                            })
-                    }
-                    Meshed::Presentation { .. } => false,
-                })
+            let shows_bodies = product.bodies.iter().any(|body| {
+                self.body_item_refs
+                    .get(body.as_str())
+                    .is_some_and(|items| !items.is_empty())
+            });
+            let meshes = mesh_owners
+                .of_product(
+                    product,
+                    graph.shared_products.get(&product.id),
+                    root_product == Some(&product.id),
+                    shows_bodies,
+                )
+                .into_iter()
+                .map(|index| &self.ir.model.tessellations[index])
                 .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
                 .collect::<Vec<_>>();
             self.attach_tessellations(representation, &meshes, context);
@@ -3171,38 +3243,28 @@ impl<'a> Builder<'a> {
     }
 
     fn emit_length_unit(&mut self) -> Ref {
-        if let Some(unit) = self.length_unit {
-            return unit;
-        }
-        let unit = self.emitter.emit_raw(
-            "LENGTH_UNIT",
-            "( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) )",
-        );
-        self.length_unit = Some(unit);
-        unit
+        *self.length_unit.get_or_insert_with(|| {
+            self.emitter.emit_raw(
+                "LENGTH_UNIT",
+                "( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) )",
+            )
+        })
     }
 
     fn emit_angle_unit(&mut self) -> Ref {
-        if let Some(unit) = self.angle_unit {
-            return unit;
-        }
-        let unit = self.emitter.emit_raw(
-            "PLANE_ANGLE_UNIT",
-            "( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) )",
-        );
-        self.angle_unit = Some(unit);
-        unit
+        *self.angle_unit.get_or_insert_with(|| {
+            self.emitter.emit_raw(
+                "PLANE_ANGLE_UNIT",
+                "( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) )",
+            )
+        })
     }
 
     fn emit_ratio_unit(&mut self) -> Ref {
-        if let Some(unit) = self.ratio_unit {
-            return unit;
-        }
-        let unit = self
-            .emitter
-            .emit_raw("RATIO_UNIT", "( NAMED_UNIT(*) RATIO_UNIT() )");
-        self.ratio_unit = Some(unit);
-        unit
+        *self.ratio_unit.get_or_insert_with(|| {
+            self.emitter
+                .emit_raw("RATIO_UNIT", "( NAMED_UNIT(*) RATIO_UNIT() )")
+        })
     }
 
     /// Emit one shape item per region; visibility is represented separately
@@ -3211,173 +3273,90 @@ impl<'a> Builder<'a> {
         self.emit_shape_items_parallel(context, workers)
     }
 
-    fn emit_shape_items_serial(&mut self, context: Ref) -> Vec<Ref> {
-        let mut items = Vec::new();
-        let ir = self.ir;
-        for region in &ir.geometry.regions {
-            self.emitter.write_for(Some(region.body.as_str()));
-            if self.omitted_prototype_bodies.contains(&region.body) {
-                continue;
-            }
-            // §3.4: a region that is marked, or that holds a marked shell or
-            // a partial face, is written as its stated shells and never as a
-            // solid.
-            let complete = self.children.complete_shells(region);
-            let stated: Vec<ShellId>;
-            let region_shells = match complete {
-                Some(shells) => shells,
-                None => {
-                    stated = region.stated_shells().cloned().collect();
-                    stated.as_slice()
+    /// The shape items of the document in region order. A solid region whose
+    /// shell roles are stated gives one item for each of its solids.
+    fn region_items(&mut self) -> Vec<RegionItem<'a>> {
+        let regions = &self.tables.ir.geometry.regions;
+        let stated: FastMap<&str, &'a ShellRoles> = self
+            .region_shells
+            .iter()
+            .map(|entry| (entry.region.as_str(), &entry.roles))
+            .collect();
+        let mut items = Vec::with_capacity(regions.len());
+        for region in regions {
+            let whole = RegionItem {
+                region,
+                solid: None,
+            };
+            let written_as_solid = !self.omitted_prototype_bodies.contains(&region.body)
+                && self
+                    .bodies
+                    .get(region.body.as_str())
+                    .is_some_and(|body| body.kind == BodyKind::Solid);
+            let roles = stated.get(region.id.as_str()).copied();
+            let reason = match roles {
+                Some(ShellRoles::Solids(solids) | ShellRoles::AssumedVoids { solids, .. })
+                    if written_as_solid =>
+                {
+                    if self
+                        .children
+                        .complete_shells(region)
+                        .is_some_and(|shells| lists_every_shell_once(solids, shells))
+                    {
+                        items.extend(solids.iter().map(|solid| RegionItem {
+                            region,
+                            solid: Some(solid),
+                        }));
+                        if let Some(ShellRoles::AssumedVoids { reason, .. }) = roles {
+                            self.loss(
+                                StepLossCode::RegionVoidOwnerAssumed,
+                                format!("region {}: {reason}", region.id),
+                            );
+                        }
+                        continue;
+                    }
+                    "the stated solids do not list each shell of the region once"
+                }
+                Some(ShellRoles::Undecided(reason)) if written_as_solid => reason.as_str(),
+                _ => {
+                    items.push(whole);
+                    continue;
                 }
             };
-            let body_kind = self
-                .bodies
-                .get(region.body.as_str())
-                .map_or(BodyKind::General, |body| body.kind);
-            let has_surface_topology = region_shells.iter().any(|shell_id| {
-                self.shells
-                    .get(shell_id.as_str())
-                    .is_some_and(|shell| !self.children.stated_shell_faces(&shell.id).is_empty())
-            });
-            let has_wire_topology = region_shells.iter().any(|shell_id| {
-                self.shells
-                    .get(shell_id.as_str())
-                    .is_some_and(|shell| !shell.members.is_empty())
-            });
-            let mixed_wire = body_kind == BodyKind::General && has_wire_topology;
-            if body_kind == BodyKind::Wire
-                || (body_kind == BodyKind::General && !has_surface_topology)
-            {
-                let wire_written = if let Some(item) = self.emit_wire_region(region, region_shells)
-                {
-                    let shape_item = self.place_body_item(&region.body, item, context);
-                    items.push(shape_item);
-                    self.body_shape_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_insert(shape_item);
-                    self.body_item_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_default()
-                        .push(shape_item);
-                    self.body_step_item_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_default()
-                        .push(item);
-                    self.body_step_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_insert(item);
-                    true
-                } else {
-                    self.empty_wire_regions
-                        .insert(region.id.as_str().to_owned());
-                    false
-                };
-                self.emit_region_fallback_geometry(
-                    region,
-                    region_shells,
-                    context,
-                    wire_written,
-                    &mut items,
-                );
-                continue;
-            }
-            let closed = body_kind == BodyKind::Solid;
-            if let Some(item) = (!closed && !mixed_wire)
-                .then(|| self.emit_surface_set_region(region_shells))
-                .flatten()
-            {
-                self.surface_set_items.insert(item);
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
-                continue;
-            }
-            self.emit_brep_region_serial(region, region_shells, context, &mut items);
+            self.loss(
+                StepLossCode::RegionShellOrderAssumed,
+                format!(
+                    "region {} was written with its first shell as the outer shell and each later shell as a void, because {reason}",
+                    region.id
+                ),
+            );
+            items.push(whole);
         }
-        self.emitter.write_for(None);
         items
     }
 
-    pub(super) fn emit_brep_region_serial(
+    /// Write the item over the written shells of a region, then its wire edges
+    /// and the geometry that no shell holds.
+    fn finish_brep_region(
         &mut self,
         region: &'a cadmpeg_ir::topology::Region,
-        region_shells: &[ShellId],
+        plan: &parallel::RegionPlan<'a>,
+        written: face_emit::WrittenShells,
         context: Ref,
         items: &mut Vec<Ref>,
     ) {
-        let complete = self.children.complete_shells(region);
-        let partial = complete.is_none();
-        let body_kind = self
-            .bodies
-            .get(region.body.as_str())
-            .map_or(BodyKind::General, |body| body.kind);
-        let has_wire_topology = region_shells.iter().any(|shell_id| {
-            self.shells
-                .get(shell_id.as_str())
-                .is_some_and(|shell| !shell.members.is_empty())
-        });
-        let mixed_wire = body_kind == BodyKind::General && has_wire_topology;
-        let closed = body_kind == BodyKind::Solid;
-
-        let Some((outer_id, void_ids)) = region_shells.split_first() else {
-            self.empty_regions.insert(region.id.as_str().to_owned());
-            return;
-        };
-        if let (true, Some(shells)) = (closed, complete) {
-            self.split_non_manifold_edges(shells);
-        }
-        let outer = self.emit_shell_serial(outer_id.as_str(), closed, false);
-        if outer.is_none() && !self.is_zero_area_shell(outer_id.as_str()) {
-            self.region_relation_loss(
-                region.id.as_str(),
-                format!("region:{}:outer-shell:{}", region.id, outer_id),
-                StepLossCode::RegionNoWritableOuterShell,
-                format!("region {} has no writable outer shell", region.id),
-            );
-        }
-        let mut voids = Vec::new();
-        // A solid void is the base shell of an `ORIENTED_CLOSED_SHELL`
-        // with orientation false, so its base faces carry the reverse of
-        // the CADIR face use.
-        let void_reversed = closed;
-        for sid in void_ids {
-            if let Some(void) = self.emit_shell_serial(sid.as_str(), closed, void_reversed) {
-                voids.push(void);
-            } else if !self.is_zero_area_shell(sid.as_str()) {
-                self.region_relation_loss(
-                    region.id.as_str(),
-                    format!("region:{}:void-shell:{}", region.id, sid),
-                    StepLossCode::RegionOmittedVoidShell,
-                    format!(
-                        "region {} omitted void shell {} because it has no writable faces",
-                        region.id, sid
-                    ),
-                );
-            }
-        }
+        let shells = plan.shells();
+        let (closed, partial) = (plan.is_closed(), plan.is_partial());
+        let face_emit::WrittenShells { outer, voids } = written;
         let solid = closed
             && !partial
             && outer.is_some_and(|(_, shell_closed)| shell_closed)
-            && voids.len() == self.written_void_count(void_ids)
+            && voids.len() == self.written_void_count(shells.get(1..).unwrap_or_default())
             && voids.iter().all(|(_, shell_closed)| *shell_closed);
         let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
         shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
         let Some(first_shell) = shell_refs.first().copied() else {
-            self.emit_region_fallback_geometry(region, region_shells, context, false, items);
+            self.emit_region_fallback_geometry(region, shells, context, false, items);
             return;
         };
         if closed && !solid && !partial {
@@ -3420,103 +3399,78 @@ impl<'a> Builder<'a> {
         if solid {
             self.advanced_brep_items.insert(item);
         }
-        let shape_item = self.place_body_item(&region.body, item, context);
-        items.push(shape_item);
-        self.body_shape_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(shape_item);
-        self.body_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(shape_item);
-        self.body_step_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(item);
+        self.add_body_item(&region.body, item, context, items);
         self.body_step_refs
             .entry(region.body.as_str().to_owned())
             .or_insert(if solid { item } else { first_shell });
-        let mut wire_written = false;
-        if mixed_wire {
-            if let Some(item) = self.emit_wire_region(region, region_shells) {
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                wire_written = true;
-            } else {
-                self.empty_wire_regions
-                    .insert(region.id.as_str().to_owned());
-            }
-        }
-        self.emit_region_fallback_geometry(region, region_shells, context, wire_written, items);
+        let wire_written =
+            plan.is_mixed_wire() && self.emit_region_wire(region, shells, context, items);
+        self.emit_region_fallback_geometry(region, shells, context, wire_written, items);
     }
 
-    fn emit_shell_serial(
+    /// Write the wire edges of a region as one item of its body. Returns
+    /// whether the region has an edge to write.
+    pub(super) fn emit_region_wire(
         &mut self,
-        shell_id: &str,
-        closed: bool,
-        reversed: bool,
-    ) -> Option<(Ref, bool)> {
-        let shell = self.shells.get(shell_id).copied()?;
-        let face_ids: Vec<&'a str> = self
-            .children
-            .stated_shell_faces(&shell.id)
-            .iter()
-            .map(|f| f.id.as_str())
-            .filter(|face| !self.is_zero_area_face(face))
-            .collect();
-        let mut face_refs = Vec::with_capacity(face_ids.len());
-        let prior_losses = self.topology_relation_losses.len();
-        for &fid in &face_ids {
-            if let Some(r) = face_emit::emit_face_with(self, fid, reversed) {
-                face_refs.push(r);
-            } else if !self
-                .faces
-                .get(fid)
-                .is_some_and(|face| face.loops.is_partial())
-            {
-                let code = match self.faces.get(fid).map(|face| &face.loops) {
-                    Some(cadmpeg_ir::topology::FaceLoops::Classified { .. }) => {
-                        StepLossCode::ShellOmittedOuterFace
-                    }
-                    _ => StepLossCode::ShellOmittedUnclassifiedFace,
-                };
-                self.topology_relation_loss(
-                    format!("shell:{shell_id}:face:{fid}"),
-                    code,
-                    format!(
-                        "shell {shell_id} omitted face {fid} because the face has no writable topology"
-                    ),
-                );
-            }
-        }
-        if face_refs.is_empty() {
-            return None;
-        }
-        let closed = closed
-            && face_refs.len() == face_ids.len()
-            && self.topology_relation_losses.len() == prior_losses
-            && self.tables.shell_is_closed(shell);
-        Some((
-            self.emitter.emit(
-                if closed { "CLOSED_SHELL" } else { "OPEN_SHELL" },
-                &format!("'',{}", refs(&face_refs)),
-            ),
-            closed,
-        ))
+        region: &'a cadmpeg_ir::topology::Region,
+        shells: &[ShellId],
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) -> bool {
+        let Some(item) = self.emit_wire_region(region, shells) else {
+            self.empty_wire_regions
+                .insert(region.id.as_str().to_owned());
+            return false;
+        };
+        self.add_body_item(&region.body, item, context, items);
+        self.body_step_refs
+            .entry(region.body.as_str().to_owned())
+            .or_insert(item);
+        true
+    }
+
+    /// Write a region whose faces are whole bounded surfaces as one set of
+    /// them. Returns whether they are.
+    pub(super) fn emit_region_set(
+        &mut self,
+        region: &'a cadmpeg_ir::topology::Region,
+        shells: &[ShellId],
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) -> bool {
+        let Some(item) = self.emit_surface_set_region(shells) else {
+            return false;
+        };
+        self.surface_set_items.insert(item);
+        self.add_body_item(&region.body, item, context, items);
+        self.body_step_refs
+            .entry(region.body.as_str().to_owned())
+            .or_insert(item);
+        true
+    }
+
+    /// Place `item` in its body as a shape item. Returns the placed item.
+    fn add_body_item(
+        &mut self,
+        body: &BodyId,
+        item: Ref,
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) -> Ref {
+        let shape_item = self.place_body_item(body, item, context);
+        items.push(shape_item);
+        self.body_shape_refs
+            .entry(body.as_str().to_owned())
+            .or_insert(shape_item);
+        self.body_item_refs
+            .entry(body.as_str().to_owned())
+            .or_default()
+            .push(shape_item);
+        self.body_step_item_refs
+            .entry(body.as_str().to_owned())
+            .or_default()
+            .push(item);
+        shape_item
     }
 
     fn emit_region_fallback_geometry(
@@ -3685,26 +3639,15 @@ impl<'a> Builder<'a> {
         item: Ref,
         items: &mut Vec<Ref>,
     ) {
-        let shape_item = self.place_body_item(&region.body, item, context);
+        let shape_item = self.add_body_item(&region.body, item, context, items);
         self.region_recovery_items.insert(shape_item);
-        items.push(shape_item);
-        self.body_shape_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(shape_item);
-        self.body_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(shape_item);
-        self.body_step_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(item);
     }
 
     /// The qualifying faces for a `GEOMETRIC_SET` of a region whose faces are
-    /// whole bounded surfaces: forward faces with no loops on a surface with no
+    /// whole bounded surfaces: faces with no loops on a surface with no
     /// procedural construction whose solved geometry is NURBS, or on a
-    /// rectangular parameter subset. An exact NURBS can be written wider than
+    /// rectangular parameter subset. A member with the opposite normal
+    /// qualifies only where the face has no bound. An exact NURBS can be written wider than
     /// its face, and a sub-surface is written by its solved carrier, not a
     /// trim to its ranges, so neither qualifies.
     fn qualifying_surface_set_faces(&self, shells: &[ShellId]) -> Option<Vec<&'a Face>> {
@@ -3715,7 +3658,8 @@ impl<'a> Builder<'a> {
             .collect::<Vec<_>>();
         let whole_bounded = |face: &&Face| {
             face.loops.boundary().is_some_and(FaceBoundary::is_empty)
-                && face.sense == Sense::Forward
+                && (self.tables.set_member_has_normal_of(face)
+                    || !self.implicit_outer_bounds.contains_key(face.id.as_str()))
                 && match self.procedural_surfaces.get(face.surface.as_str()) {
                     Some(procedural) => matches!(
                         procedural.definition(),
@@ -3731,7 +3675,7 @@ impl<'a> Builder<'a> {
                 }
         };
         let curve_bounded = |face: &&Face| {
-            face.sense == Sense::Forward
+            self.tables.set_member_has_normal_of(face)
                 && face.name.is_none()
                 && !self.implicit_outer_bounds.contains_key(face.id.as_str())
                 && self.bounded_by_its_boundaries(face)
@@ -3750,6 +3694,18 @@ impl<'a> Builder<'a> {
 
     fn emit_surface_set_region(&mut self, shells: &[ShellId]) -> Option<Ref> {
         let faces = self.qualifying_surface_set_faces(shells)?;
+        for face in &faces {
+            if !self.tables.set_member_has_normal_of(face) {
+                self.topology_relation_loss(
+                    format!("face:{}:normal", face.id),
+                    StepLossCode::FaceNormalNotWritten,
+                    format!(
+                        "face {} was written with the opposite normal: it has no bounds, and a member of a geometric set states no sense",
+                        face.id
+                    ),
+                );
+            }
+        }
         let members = faces
             .iter()
             .map(|face| {
@@ -3977,7 +3933,8 @@ impl<'a> Builder<'a> {
             .filter_map(|edge| edge.curve())
             .map(|curve| curve.as_str().to_owned())
             .collect();
-        let support = self.emit_surface(support.as_str())?;
+        let support_id = support;
+        let support = self.emit_surface(support_id.as_str())?;
         let mut members = Vec::new();
         for boundary in &boundaries {
             let Some(SolvedCurveGeometry::Composite {
@@ -4014,14 +3971,15 @@ impl<'a> Builder<'a> {
             ),
         );
         if let Some(face_rec) = self.tables.faces.get(face.id.as_str()).copied() {
-            self.surface_refs.insert(
-                face_rec.surface.as_str(),
-                WrittenSurface {
-                    reference,
-                    chart: None,
-                    reversed_normal: false,
-                },
-            );
+            let written = WrittenSurface {
+                reference,
+                chart: self.surface_chart(support_id.as_str()),
+                reversed_normal: face_emit::EmitStore::surface_normal_reversed(
+                    self,
+                    support_id.as_str(),
+                ),
+            };
+            self.surface_refs.insert(face_rec.surface.as_str(), written);
         }
         let points: Vec<String> = face
             .loops
@@ -4220,21 +4178,10 @@ impl<'a> Builder<'a> {
             .iter()
             .filter(|binding| binding.visible == Some(false))
             .count();
-        if hidden_bindings == 0 {
-            return;
-        }
-        if !self.schema.supports_visibility() {
-            self.loss(
-                StepLossCode::HiddenAppearanceVisibilityUnsupported,
-                format!(
-                    "{hidden_bindings} hidden appearance binding visibility assignment(s) \
-                     are unsupported by {}; this write target does not emit INVISIBILITY",
-                    self.schema.file_schema()
-                ),
-            );
-            return;
-        }
-        if !self.hidden_appearance_items.is_empty() {
+        let code = StepLossCode::HiddenAppearanceVisibilityUnsupported;
+        if self.writes_visibility(hidden_bindings, code, "appearance binding")
+            && !self.hidden_appearance_items.is_empty()
+        {
             self.emitter
                 .emit("INVISIBILITY", &refs(&self.hidden_appearance_items));
         }
@@ -4243,24 +4190,33 @@ impl<'a> Builder<'a> {
     fn emit_layer_visibility(&mut self) {
         let hidden_layers =
             cadmpeg_ir::presentation::hidden_layers(&self.ir.model.presentation_layers).len();
-        if hidden_layers == 0 {
-            return;
-        }
-        if !self.schema.supports_visibility() {
-            self.loss(
-                StepLossCode::HiddenPresentationLayerVisibilityUnsupported,
-                format!(
-                    "{hidden_layers} hidden presentation layer visibility assignment(s) are \
-                     unsupported by {}; this write target does not emit INVISIBILITY",
-                    self.schema.file_schema()
-                ),
-            );
-            return;
-        }
-        if !self.hidden_presentation_layer_items.is_empty() {
+        let code = StepLossCode::HiddenPresentationLayerVisibilityUnsupported;
+        if self.writes_visibility(hidden_layers, code, "presentation layer")
+            && !self.hidden_presentation_layer_items.is_empty()
+        {
             self.emitter
                 .emit("INVISIBILITY", &refs(&self.hidden_presentation_layer_items));
         }
+    }
+
+    /// Whether to write the invisibility of `hidden` assignments of `subject`.
+    /// A target that cannot state it takes the loss `code`.
+    fn writes_visibility(&mut self, hidden: usize, code: StepLossCode, subject: &str) -> bool {
+        if hidden == 0 {
+            return false;
+        }
+        let supported = self.schema.supports_visibility();
+        if !supported {
+            self.loss(
+                code,
+                format!(
+                    "{hidden} hidden {subject} visibility assignment(s) are unsupported by {}; \
+                     this write target does not emit INVISIBILITY",
+                    self.schema.file_schema()
+                ),
+            );
+        }
+        supported
     }
 
     fn emit_wire_region(
@@ -4316,58 +4272,17 @@ impl<'a> Builder<'a> {
     }
 
     fn emit_standalone_geometry(&mut self) -> Vec<Ref> {
-        // Ownership is a property of the source/model graph, not of successful
-        // emission. A failed face must never expose its full support as a root.
-        let owned_surfaces: FastSet<_> = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .map(|face| face.surface.as_str())
-            .collect();
-        let owned_curves: FastSet<_> = self
-            .ir
-            .geometry
-            .edges
-            .iter()
-            .map(|edge| {
-                self.tables
-                    .edges
-                    .get(edge.id.as_str())
-                    .copied()
-                    .unwrap_or(edge)
-            })
-            .filter_map(|edge| edge.carrier.curve())
-            .map(cadmpeg_ir::ids::CurveId::as_str)
-            .chain(
-                self.ir
-                    .geometry
-                    .coedges
-                    .iter()
-                    .filter_map(|coedge| coedge.use_curve.as_ref())
-                    .map(|use_| use_.curve.as_str()),
-            )
-            .collect();
-        let owned_points: FastSet<_> = self
-            .ir
-            .geometry
-            .vertices
-            .iter()
-            .map(|vertex| vertex.point.as_str())
-            .collect();
         for surface in &self.ir.geometry.surfaces {
             if !self.surface_refs.contains_key(surface.id.as_str())
-                && (owned_surfaces.contains(surface.id.as_str())
-                    || ownership::is_support(
-                        surface.id.as_str(),
-                        surface.source_object.as_ref(),
-                        &self.construction_supports,
-                    ))
+                && !self.loose.contains(CarrierRef::Surface(&surface.id))
             {
                 self.unwritten_geometry_carriers
                     .insert(surface.id.as_str().to_owned());
             }
         }
+        // A moved copy stands for a consumed curve, but an edge still needs the
+        // curve's own record.
+        let used = UsedCarriers::of(&self.ir.geometry, WireCarriers::OfTheBody);
         for curve in self.ir.geometry.curves.iter().chain(
             self.tables
                 .extra_model_index
@@ -4376,12 +4291,9 @@ impl<'a> Builder<'a> {
         ) {
             if !self.curve_refs.contains_key(curve.id.as_str())
                 && !self.point_loop_curves.contains(curve.id.as_str())
-                && (owned_curves.contains(curve.id.as_str())
-                    || ownership::is_support(
-                        curve.id.as_str(),
-                        curve.source_object.as_ref(),
-                        &self.construction_supports,
-                    ))
+                && !self.loose.contains(CarrierRef::Curve(&curve.id))
+                && (used.contains(CarrierRef::Curve(&curve.id))
+                    || !self.consumed_curves.contains(curve.id.as_str()))
             {
                 self.unwritten_geometry_carriers
                     .insert(curve.id.as_str().to_owned());
@@ -4391,12 +4303,7 @@ impl<'a> Builder<'a> {
             if !self.point_refs.contains_key(point.id.as_str())
                 && !self.point_loop_points.contains(point.id.as_str())
                 && !self.boundary_points.contains(point.id.as_str())
-                && (owned_points.contains(point.id.as_str())
-                    || ownership::is_support(
-                        point.id.as_str(),
-                        point.source_object.as_ref(),
-                        &self.construction_supports,
-                    ))
+                && !self.loose.contains(CarrierRef::Point(&point.id))
             {
                 self.unwritten_geometry_carriers
                     .insert(point.id.as_str().to_owned());
@@ -4409,12 +4316,7 @@ impl<'a> Builder<'a> {
             .iter()
             .filter(|surface| {
                 !self.surface_refs.contains_key(surface.id.as_str())
-                    && !owned_surfaces.contains(surface.id.as_str())
-                    && !ownership::is_support(
-                        surface.id.as_str(),
-                        surface.source_object.as_ref(),
-                        &self.construction_supports,
-                    )
+                    && self.loose.contains(CarrierRef::Surface(&surface.id))
             })
             .map(|surface| surface.id.as_str().to_owned())
             .collect::<Vec<_>>();
@@ -4455,20 +4357,9 @@ impl<'a> Builder<'a> {
             .geometry
             .curves
             .iter()
-            .chain(
-                self.tables
-                    .extra_model_index
-                    .iter()
-                    .flat_map(|idx| idx.ir().geometry.curves.iter()),
-            )
             .filter(|curve| {
                 !self.curve_refs.contains_key(curve.id.as_str())
-                    && !owned_curves.contains(curve.id.as_str())
-                    && !ownership::is_support(
-                        curve.id.as_str(),
-                        curve.source_object.as_ref(),
-                        &self.construction_supports,
-                    )
+                    && self.loose.contains(CarrierRef::Curve(&curve.id))
             })
             .map(|curve| curve.id.as_str().to_owned())
             .collect::<Vec<_>>();
@@ -4501,12 +4392,7 @@ impl<'a> Builder<'a> {
             .iter()
             .filter(|point| {
                 !self.point_refs.contains_key(point.id.as_str())
-                    && !owned_points.contains(point.id.as_str())
-                    && !ownership::is_support(
-                        point.id.as_str(),
-                        point.source_object.as_ref(),
-                        &self.construction_supports,
-                    )
+                    && self.loose.contains(CarrierRef::Point(&point.id))
             })
             .map(|point| point.id.as_str())
             .collect::<Vec<_>>();
@@ -4582,40 +4468,43 @@ impl<'a> Builder<'a> {
                 continue;
             }
             self.emitter.write_for(Some(mesh.id.as_str()));
-            if !mesh.feature_edges().is_empty() {
-                self.loss(
-                    StepLossCode::TessellationFeatureEdges,
-                    format!(
-                        "tessellation '{}' feature-edge classification is not represented",
-                        mesh.id
-                    ),
-                );
+            let mut reduced_fields = Vec::new();
+            if !mesh.of.faces().is_empty() {
+                reduced_fields.push(format!("{} face ownership link(s)", mesh.of.faces().len()));
             }
-            if !mesh.per_corner_normals().is_empty() {
-                self.loss(
-                    StepLossCode::TessellationCornerNormals,
-                    format!(
-                        "tessellation '{}' corner normals are not represented",
-                        mesh.id
+            for property in mesh.stated_properties() {
+                let (code, what) = match property {
+                    MeshProperty::FeatureEdges => (
+                        StepLossCode::TessellationFeatureEdges,
+                        "feature-edge classification is",
                     ),
-                );
-            }
-            if !mesh.triangle_groups().is_empty() {
-                self.loss(
-                    StepLossCode::TessellationTriangleGroups,
-                    format!(
-                        "tessellation '{}' triangle groups are not represented",
-                        mesh.id
+                    MeshProperty::CornerNormals => (
+                        StepLossCode::TessellationCornerNormals,
+                        "corner normals are",
                     ),
-                );
-            }
-            if !mesh.texture_assignments().is_empty() {
-                self.loss(
-                    StepLossCode::TessellationTextureAssignments,
-                    format!(
-                        "tessellation '{}' texture assignments are not represented",
-                        mesh.id
+                    MeshProperty::TriangleGroups => (
+                        StepLossCode::TessellationTriangleGroups,
+                        "triangle groups are",
                     ),
+                    MeshProperty::TextureAssignments => (
+                        StepLossCode::TessellationTextureAssignments,
+                        "texture assignments are",
+                    ),
+                    MeshProperty::Channels => {
+                        reduced_fields.push(format!("{} data channel(s)", mesh.channels().len()));
+                        continue;
+                    }
+                    MeshProperty::ChordalDeflection
+                    | MeshProperty::TextureCoordinates
+                    | MeshProperty::Colors => {
+                        reduced_fields.push(property.name().to_owned());
+                        continue;
+                    }
+                    MeshProperty::Strips | MeshProperty::SourceObject => continue,
+                };
+                self.loss(
+                    code,
+                    format!("tessellation '{}' {what} not represented", mesh.id),
                 );
             }
             let mesh_vertices = mesh.vertices();
@@ -4697,16 +4586,6 @@ impl<'a> Builder<'a> {
                     );
                     continue;
                 }
-            }
-            let mut reduced_fields = Vec::new();
-            if !mesh.of.faces().is_empty() {
-                reduced_fields.push(format!("{} face ownership link(s)", mesh.of.faces().len()));
-            }
-            if mesh.chordal_deflection().is_some() {
-                reduced_fields.push("chordal deflection".to_string());
-            }
-            if !mesh.channels().is_empty() {
-                reduced_fields.push(format!("{} data channel(s)", mesh.channels().len()));
             }
             if !reduced_fields.is_empty() {
                 self.loss(
@@ -4820,7 +4699,7 @@ impl<'a> Builder<'a> {
         face_emit::emit_surface_with(self, key)
     }
 
-    fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
+    fn surface_chart(&self, surface_id: &str) -> Option<UnsignedChart> {
         face_emit::EmitStore::surface_chart(self, surface_id)
     }
 
@@ -4829,7 +4708,7 @@ impl<'a> Builder<'a> {
         surface: Ref,
         ranges: [[f64; 2]; 2],
         same_sense: [bool; 2],
-        chart: Option<geometry::WrittenChart>,
+        chart: Option<UnsignedChart>,
     ) -> Ref {
         face_emit::emit_rectangular_trim_with(self, surface, ranges, same_sense, chart)
     }
@@ -4877,7 +4756,13 @@ impl<'a> Builder<'a> {
                 let solved = carrier.geometry.solved();
                 if let Some(procedural) = self.tables.procedural_surfaces.get(surface).copied() {
                     let definition = procedural.definition();
-                    if will_emit_procedural_surface(solved, definition) {
+                    if will_emit_procedural_surface(
+                        &self.tables.model_index,
+                        solved,
+                        definition,
+                        Some(procedural),
+                        &self.tables.procedural_surfaces,
+                    ) {
                         match definition {
                             ProceduralSurfaceDefinition::LinearSweep(payload) => {
                                 self.visit_curve(payload.directrix().as_str(), depth + 1);
@@ -4975,6 +4860,23 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+        }
+
+        if self.ir.geometry.procedural_surfaces.is_empty()
+            && self.ir.geometry.procedural_curves.is_empty()
+            && self.ir.geometry.surfaces.iter().all(|s| {
+                s.geometry
+                    .solved()
+                    .is_some_and(geometry::surface_is_supported)
+            })
+            && self
+                .ir
+                .geometry
+                .curves
+                .iter()
+                .all(|c| geometry::curve_is_supported(&c.geometry))
+        {
+            return;
         }
 
         let mut walker = AheadWalker {
@@ -5095,14 +4997,16 @@ impl<'a> Builder<'a> {
         self.helix_surfaces.pending = walker.helix_surfaces;
         self.helix_curves.pending = walker.helix_curves;
         let tolerance = self.tables.ir.tolerances.linear;
-        self.helix_surfaces
-            .pre_fit_tail(self.context, workers, region_helix_surfaces, |h| {
-                helix_surface_nurbs(h, tolerance)
-            });
-        self.helix_curves
-            .pre_fit_tail(self.context, workers, region_helix_curves, |h| {
-                helix_nurbs(h, tolerance)
-            });
+        if workers > 1 && self.context.resource_refusal().is_none() {
+            self.helix_surfaces
+                .fit_tail(workers, region_helix_surfaces, |h| {
+                    helix_surface_nurbs(h, tolerance)
+                });
+            self.helix_curves
+                .fit_tail(workers, region_helix_curves, |h| {
+                    helix_nurbs(h, tolerance).map(|fit| fit.curve)
+                });
+        }
         self.approximations
             .fit_requests_ahead_with_workers(&walker.requests, workers);
     }
@@ -5159,7 +5063,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         self.surface_refs.insert(id, written);
     }
 
-    fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
+    fn surface_chart(&self, surface_id: &str) -> Option<UnsignedChart> {
         self.surface_refs
             .get(surface_id)
             .and_then(|surface| surface.chart)
@@ -5188,6 +5092,10 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
 
     fn insert_curve(&mut self, id: &'a str, r: Ref) {
         self.curve_refs.insert(id, r);
+    }
+
+    fn note_consumed_curve(&mut self, id: &'a str) {
+        self.consumed_curves.insert(id);
     }
 
     fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>> {
@@ -5259,22 +5167,13 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         id: &'a str,
         helix: &'a HelixSurfaceConstruction,
     ) -> Option<NurbsSurface> {
-        if self.failed_helix_fits.contains_key(id) {
-            return None;
-        }
-        let tolerance = self.tables.ir.tolerances.linear;
-        match self
-            .helix_surfaces
-            .fit(self.context, id, helix, cadmpeg_core::parallelism(), |h| {
-                helix_surface_nurbs(h, tolerance)
-            }) {
-            Ok(fitted) => Some(fitted),
-            Err(error) => {
-                self.failed_helix_fits
-                    .insert(id.to_owned(), helix_fit_failure(&error));
-                None
-            }
-        }
+        self.settle_helix_fit(id, |builder, tolerance| {
+            builder
+                .helix_surfaces
+                .fit(id, helix, cadmpeg_core::parallelism(), |h| {
+                    helix_surface_nurbs(h, tolerance)
+                })
+        })
     }
 
     fn resolve_approx_surface(
@@ -5291,22 +5190,13 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         id: &'a str,
         helix: &'a HelixCurveConstruction,
     ) -> Option<NurbsCurve> {
-        if self.failed_helix_fits.contains_key(id) {
-            return None;
-        }
-        let tolerance = self.tables.ir.tolerances.linear;
-        match self
-            .helix_curves
-            .fit(self.context, id, helix, cadmpeg_core::parallelism(), |h| {
-                helix_nurbs(h, tolerance)
-            }) {
-            Ok(fitted) => Some(fitted),
-            Err(error) => {
-                self.failed_helix_fits
-                    .insert(id.to_owned(), helix_fit_failure(&error));
-                None
-            }
-        }
+        self.settle_helix_fit(id, |builder, tolerance| {
+            builder
+                .helix_curves
+                .fit(id, helix, cadmpeg_core::parallelism(), |h| {
+                    helix_nurbs(h, tolerance).map(|fit| fit.curve)
+                })
+        })
     }
 
     fn resolve_curve_fallback(
@@ -5408,8 +5298,24 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         self.surface_error.get_or_insert(error);
     }
 
+    fn topology_relation_loss_count(&self) -> usize {
+        self.topology_relation_losses.len()
+    }
+
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String) {
         Builder::topology_relation_loss(self, identity, code, message);
+    }
+
+    fn region_relation_loss(
+        &mut self,
+        region: &str,
+        identity: String,
+        code: StepLossCode,
+        message: String,
+    ) {
+        if self.topology_relation_losses.insert(identity) {
+            self.region_loss(region, code, message);
+        }
     }
 
     fn loss(&mut self, code: StepLossCode, message: String) {
@@ -5418,6 +5324,30 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
 }
 
 impl Builder<'_> {
+    /// Runs the helix fit for `id` unless it failed before, and records a
+    /// failure for the loss report.
+    fn settle_helix_fit<T>(
+        &mut self,
+        id: &str,
+        fit: impl FnOnce(
+            &mut Self,
+            cadmpeg_ir::scalar::PositiveLength,
+        ) -> Result<T, cadmpeg_ir::eval::helix_nurbs::HelixNurbsError>,
+    ) -> Option<T> {
+        if self.failed_helix_fits.contains_key(id) {
+            return None;
+        }
+        let tolerance = self.tables.ir.tolerances.linear;
+        match fit(self, tolerance) {
+            Ok(fitted) => Some(fitted),
+            Err(error) => {
+                self.failed_helix_fits
+                    .insert(id.to_owned(), helix_fit_failure(&error));
+                None
+            }
+        }
+    }
+
     fn note_unrepresented(&mut self) {
         use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -5511,11 +5441,6 @@ impl Builder<'_> {
                         seen_vertices[vidx].store(true, Ordering::Relaxed);
                     }
                 }
-                for vertex_use in loop_.anchored_vertex_uses() {
-                    if let Some(cidx) = tables.coedges.index_of(vertex_use.after.as_str()) {
-                        seen_coedges[cidx].store(true, Ordering::Relaxed);
-                    }
-                }
                 for coedge_id in loop_.coedges() {
                     let Some((cidx, coedge)) = tables.coedges.get_indexed(coedge_id.as_str())
                     else {
@@ -5537,27 +5462,16 @@ impl Builder<'_> {
         };
 
         let workers = cadmpeg_core::parallelism();
-        let chunks = (workers > 1 && reachable_faces.len() >= 512).then(|| {
-            let chunk_size = reachable_faces.len().div_ceil(workers).max(64);
-            reachable_faces.chunks(chunk_size).collect::<Vec<_>>()
-        });
-        if let Some(chunks) = chunks.filter(|chunks| chunks.len() > 1) {
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let work = || loop {
-                let idx = next.fetch_add(1, Ordering::Relaxed);
-                let Some(chunk) = chunks.get(idx) else {
-                    break;
-                };
-                for &face in *chunk {
+        let chunks = reachable_faces
+            .chunks(reachable_faces.len().div_ceil(workers).max(64))
+            .collect::<Vec<_>>();
+        Schedule::at_once(workers)
+            .when(reachable_faces.len() >= 512)
+            .map(chunks.len(), |at| {
+                for &face in chunks[at] {
                     visit_face(face);
                 }
-            };
-            cadmpeg_core::parallelism::join_pool(workers.min(chunks.len()) - 1, &work, work);
-        } else {
-            for &face in &reachable_faces {
-                visit_face(face);
-            }
-        }
+            });
 
         let omitted_bodies = self
             .ir
@@ -5650,7 +5564,7 @@ impl Builder<'_> {
                 matches!(written, WrittenAnalyticSurface::Carrier(SolvedSurfaceGeometry::Cone(cone_surface))
                 if {
                     let ratio = cone_surface.ratio().get();
-                    ratio != 1.0 && geometry::written_half_angle(cone_surface) != 0.0
+                    ratio != 1.0 && cone_surface.principal_half_angle() != 0.0
                 })
             })
             .count();
@@ -6032,10 +5946,6 @@ impl Builder<'_> {
                 ),
             );
         }
-        // Count `design`, which a CADIR JSON rewrite keeps. The old model
-        // arenas are not on that wire, so a count of them made a direct write
-        // and a JSON write disagree. Feature input and result topologies have
-        // no design arena.
         let joints = self
             .ir
             .design
@@ -6048,42 +5958,11 @@ impl Builder<'_> {
                 )
             })
             .count();
-        let design_arenas = [
-            ("scope", self.ir.design.scopes.len()),
-            ("container", self.ir.design.containers.len()),
-            ("feature", self.ir.design.features.len() - joints),
-            ("sketch", self.ir.design.sketches.len()),
-            ("sketch entity", self.ir.design.sketch_entities.len()),
-            ("sketch constraint", self.ir.design.sketch_constraints.len()),
-            ("spatial sketch", self.ir.design.spatial_sketches.len()),
-            (
-                "spatial sketch entity",
-                self.ir.design.spatial_sketch_entities.len(),
-            ),
-            (
-                "spatial sketch constraint",
-                self.ir.design.spatial_sketch_constraints.len(),
-            ),
-            ("parameter", self.ir.design.parameters.len()),
-            ("spreadsheet", self.ir.design.spreadsheets.len()),
-            ("sheet metal rule", self.ir.design.sheet_metal_rules.len()),
-            ("configuration", self.ir.design.configurations.len()),
-            ("arrangement", self.ir.design.arrangements.len()),
-            ("evaluation", self.ir.design.evaluations.len()),
-        ];
-        let design_record_count = design_arenas.iter().map(|(_, count)| count).sum::<usize>();
-        if design_record_count > 0 {
-            let details = design_arenas
-                .iter()
-                .filter(|(_, count)| *count > 0)
-                .map(|(kind, count)| format!("{kind}={count}"))
-                .collect::<Vec<_>>()
-                .join(", ");
+        let features = self.ir.design.features.len() - joints;
+        if features > 0 {
             self.loss(
                 StepLossCode::ParametricDesignRecordsOmitted,
-                format!(
-                    "{design_record_count} parametric/design record(s) were not represented in STEP: {details}"
-                ),
+                format!("{features} design feature(s) were not represented in STEP"),
             );
         }
         if !self.ir.model.assets.is_empty() {
@@ -6221,20 +6100,38 @@ impl Builder<'_> {
                 ),
             );
         }
-        let appearance_binding_target_conflicts = self.appearance_binding_target_conflicts.clone();
-        for ((target_kind, target_id), bindings) in appearance_binding_target_conflicts {
-            let binding_ids = bindings
+        let listed = |bindings: &BTreeSet<AppearanceBindingId>| {
+            bindings
                 .iter()
                 .map(|id| format!("'{id}'"))
                 .collect::<Vec<_>>()
-                .join(", ");
+                .join(", ")
+        };
+        let conflicts = std::mem::take(&mut self.appearance_binding_target_conflicts);
+        for ((target_kind, target_id), bindings) in &conflicts {
             self.loss(
                 StepLossCode::AppearanceBindingTargetConflict,
                 format!(
-                    "appearance bindings {binding_ids} have conflicting target style projections for {target_kind} '{target_id}' and were not written"
+                    "appearance binding(s) {} state another style than {target_kind} '{target_id}' shows and were not written",
+                    listed(bindings)
                 ),
             );
         }
+        let instance_bindings = std::mem::take(&mut self.instance_appearance_bindings);
+        if !instance_bindings.is_empty() {
+            self.loss(
+                StepLossCode::AppearanceBindingInstanceOmitted,
+                format!(
+                    "appearance binding(s) {} hold in one placed instance or one state only and were not written",
+                    listed(&instance_bindings)
+                ),
+            );
+        }
+        let reported: BTreeSet<&AppearanceBindingId> = conflicts
+            .values()
+            .flatten()
+            .chain(&instance_bindings)
+            .collect();
         let mut bindings_by_appearance =
             FastMap::<&AppearanceId, Vec<&AppearanceBinding>>::default();
         for binding in &self.ir.model.appearance_bindings {
@@ -6279,7 +6176,7 @@ impl Builder<'_> {
                     || bindings.is_empty()
                     || bindings.iter().any(|binding| {
                         !self.written_appearance_bindings.contains(&binding.id)
-                            && !self.conflicted_appearance_bindings.contains(&binding.id)
+                            && !reported.contains(&binding.id)
                     })
             })
             .count();
@@ -6557,27 +6454,55 @@ impl Builder<'_> {
     }
 }
 
+/// Whether `payload` states no source field that could move its chart away from
+/// its directrix.
+fn is_neutral_extrusion(payload: &ExtrusionSurfaceConstruction) -> bool {
+    payload.parameter_interval().is_none()
+        && payload.native_position().is_none()
+        && payload.revision_form().is_none()
+}
+
 /// Whether `Builder::emit_procedural_surface` states `definition`, over the
-/// carrier's `solved` geometry, as a STEP construction. A replica under a
+/// carrier's `solved` geometry, as a STEP construction. A source extrusion is a
+/// STEP sweep when it has no solved carrier, which has its own chart, and its
+/// directrix can be stated in the chart the model evaluator uses.
+fn will_emit_procedural_surface<'ir>(
+    index: &ModelIndex<'ir>,
+    solved: Option<&SolvedSurfaceGeometry>,
+    definition: &ProceduralSurfaceDefinition,
+    source: Option<&'ir ProceduralSurface>,
+    procedural_surfaces: &FastMap<&str, &ProceduralSurface>,
+) -> bool {
+    states_construction(solved, definition, procedural_surfaces)
+        || (matches!(definition, ProceduralSurfaceDefinition::Extrusion(_))
+            && matches!(solved, None | Some(SolvedSurfaceGeometry::Unknown { .. }))
+            && source.is_some_and(|source| {
+                approximation::linear_sweep_directrix(index, source).is_some()
+            }))
+}
+
+/// Whether `definition`, over the carrier's `solved` geometry, has a STEP
+/// construction in its own parameters. A replica under a
 /// transform that is not a similarity has no `SURFACE_REPLICA`; the solved
 /// carrier is written in its place, or the face is left out as on an
 /// unsupported surface.
-fn will_emit_procedural_surface(
+fn states_construction(
     solved: Option<&SolvedSurfaceGeometry>,
     definition: &ProceduralSurfaceDefinition,
+    procedural_surfaces: &FastMap<&str, &ProceduralSurface>,
 ) -> bool {
     match definition {
         ProceduralSurfaceDefinition::LinearSweep(_)
         | ProceduralSurfaceDefinition::AxisRevolution(_)
         | ProceduralSurfaceDefinition::ParallelOffset(_)
         | ProceduralSurfaceDefinition::Subset(_) => true,
-        ProceduralSurfaceDefinition::Extrusion(payload) => {
-            payload.parameter_interval().is_none()
-                && payload.native_position().is_none()
-                && payload.revision_form().is_none()
-        }
+        ProceduralSurfaceDefinition::Extrusion(payload) => is_neutral_extrusion(payload),
         ProceduralSurfaceDefinition::Offset(payload) => {
-            payload.asm().is_none() && payload.linear_support_extension() != Some(true)
+            // The linear extension continues a B-spline support past its knot
+            // rectangle, so it states nothing on a linear sweep.
+            payload.asm().is_none()
+                && (payload.linear_support_extension() != Some(true)
+                    || offsets_a_linear_sweep(payload.support().as_str(), procedural_surfaces))
         }
         ProceduralSurfaceDefinition::Replica { transform, .. } => {
             geometry::states_similarity(transform)
@@ -6587,6 +6512,28 @@ fn will_emit_procedural_surface(
         }
         _ => false,
     }
+}
+
+/// Whether `surface`, through any offsets, is a linear sweep.
+fn offsets_a_linear_sweep<'a>(
+    mut surface: &'a str,
+    procedural_surfaces: &FastMap<&str, &'a ProceduralSurface>,
+) -> bool {
+    for _ in 0..procedural_surfaces.len() {
+        let found = procedural_surfaces.get(surface).copied();
+        match found.map(ProceduralSurface::definition) {
+            Some(ProceduralSurfaceDefinition::Offset(offset)) => {
+                surface = offset.support().as_str();
+            }
+            definition => {
+                return matches!(
+                    definition,
+                    Some(ProceduralSurfaceDefinition::LinearSweep(_))
+                )
+            }
+        }
+    }
+    false
 }
 
 /// Whether `Builder::emit_procedural_curve` states `definition` as a STEP construction. A
@@ -6652,6 +6599,8 @@ mod non_manifold_tests;
 mod parallel_tests;
 #[cfg(test)]
 mod partial_tests;
+#[cfg(test)]
+mod shell_role_tests;
 
 /// A seam ring written as a `VERTEX_LOOP`: its pole, the carriers it leaves
 /// out, and the points of its other poles.

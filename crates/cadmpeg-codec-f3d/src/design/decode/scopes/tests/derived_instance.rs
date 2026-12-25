@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::decode::scopes::derived_instance::construction;
+use crate::design::decode::scopes::derived_instance::{construction, occurrence_step};
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignDerivedInstanceConstruction, DesignDerivedInstancePlacement,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::test_support::optional_reference;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -211,58 +212,34 @@ fn competing_relation_frames_do_not_choose_one_carrier() {
 }
 
 #[test]
-fn a_creation_step_must_point_back_to_its_group() {
-    let (bytes, scope, _) = fixture(&[(700, Some(IDENTITY))], None, false);
+fn one_reader_takes_the_step_of_a_scope_and_of_a_group() {
+    let (mut bytes, scope, occurrences) = fixture(&[(700, Some(IDENTITY))], None, false);
     let relation_at = usize::try_from(scope.paired_byte_offset()).unwrap() + 11;
-    let frame = &bytes[relation_at..relation_at + 57];
+    let after_carrier = crate::layout::derived_instance_prefix::REFERENCE_MARKER
+        + crate::layout::derived_instance_reference::LEN;
+    let frame = bytes[relation_at..relation_at + 57].to_vec();
+    let owner_type = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let group_type = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
-    let (relation, flagged) =
-        super::super::derived_instance::group_relation(&ctx, frame, scope.record_index, group_type)
-            .unwrap()
-            .unwrap();
-    assert_eq!(relation.carrier_reference.target, 800);
-    assert!(!flagged);
-    assert!(super::super::derived_instance::group_relation(
-        &ctx,
-        frame,
-        scope.record_index + 1,
-        group_type
-    )
-    .unwrap()
-    .is_none());
-    let mut flagged_form = frame.to_vec();
-    flagged_form.insert(
-        crate::layout::derived_instance_prefix::REFERENCE_MARKER
-            + crate::layout::derived_instance_reference::LEN,
-        1,
-    );
-    let (relation, flagged) = super::super::derived_instance::group_relation(
-        &ctx,
-        &flagged_form,
-        scope.record_index,
-        group_type,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(relation.carrier_reference.target, 800);
-    assert!(flagged);
-    let mut other_form = frame.to_vec();
-    other_form.insert(
-        crate::layout::derived_instance_prefix::REFERENCE_MARKER
-            + crate::layout::derived_instance_reference::LEN,
-        2,
-    );
-    assert!(super::super::derived_instance::group_relation(
-        &ctx,
-        &other_form,
-        scope.record_index,
-        group_type,
-    )
-    .unwrap()
-    .is_none());
+    let read_step = |frame: &[u8], owner| occurrence_step(&ctx, frame, owner, owner_type).unwrap();
+    let step = read_step(&frame, scope.record_index).unwrap();
+    assert_eq!(step.relation.carrier_reference.target, 800);
+    assert!(!step.member_byte);
+    assert_eq!(step.flags, [false; 2]);
+    assert!(read_step(&frame, scope.record_index + 1).is_none());
+    for (byte, stored) in [(1, true), (2, false)] {
+        let mut longer = frame.clone();
+        longer.insert(after_carrier, byte);
+        let step = read_step(&longer, scope.record_index);
+        assert_eq!(step.is_some(), stored);
+        assert!(step.is_none_or(|step| step.member_byte));
+    }
+    bytes[relation_at + after_carrier] = 1;
+    let step = read_step(&bytes[relation_at..relation_at + 57], scope.record_index).unwrap();
+    assert_eq!(step.flags, [true, false]);
+    let construction = read(&bytes, &scope, &occurrences).unwrap();
+    assert_eq!(construction.sources[0].relation, None);
 }
 
 fn fixture(
@@ -311,14 +288,14 @@ fn flagged_fixture(
     } else {
         bytes.extend_from_slice(&[0; 10]);
     }
-    reference(
+    optional_reference(
         &mut bytes,
         305,
         typed.then_some("71BBEDD5-81F8-4585-816B-05908C207204"),
     );
     bytes.extend_from_slice(&u32::try_from(placements.len()).unwrap().to_le_bytes());
     for (relation, matrix) in placements {
-        reference(&mut bytes, u64::from(*relation), relation_type);
+        optional_reference(&mut bytes, u64::from(*relation), relation_type);
         placement(&mut bytes, *matrix);
     }
     let relations = if placements.len() == 2 {
@@ -333,19 +310,19 @@ fn flagged_fixture(
     };
     bytes.extend_from_slice(&u32::try_from(pairs.len()).unwrap().to_le_bytes());
     for relation in pairs {
-        reference(
+        optional_reference(
             &mut bytes,
             4_294_967_301,
             typed.then_some("2E3AC990-483D-4A55-8662-C064B976A957"),
         );
-        reference(&mut bytes, u64::from(*relation), relation_type);
+        optional_reference(&mut bytes, u64::from(*relation), relation_type);
     }
     bytes.extend_from_slice(&u32::try_from(pairs.len()).unwrap().to_le_bytes());
     for relation in pairs {
-        reference(&mut bytes, u64::from(*relation), relation_type);
+        optional_reference(&mut bytes, u64::from(*relation), relation_type);
     }
     bytes.extend_from_slice(&[0; 4]);
-    reference(&mut bytes, 700, relation_type);
+    optional_reference(&mut bytes, 700, relation_type);
     bytes.push(1);
     placement(&mut bytes, context);
     crate::test_support::lp_utf16(&mut bytes, TRAILER);
@@ -353,7 +330,7 @@ fn flagged_fixture(
     let prefix_len = u64::try_from(bytes.len()).unwrap();
     bytes.extend_from_slice(&u32::try_from(relations.len()).unwrap().to_le_bytes());
     for relation in &relations {
-        reference(&mut bytes, u64::from(*relation), relation_type);
+        optional_reference(&mut bytes, u64::from(*relation), relation_type);
     }
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
     crate::test_support::lp_utf16(&mut bytes, "DerivedInstance");
@@ -396,7 +373,7 @@ fn flagged_fixture(
         let at = bytes.len();
         header(&mut bytes, b"733", relation);
         bytes.extend_from_slice(&[0; 10]);
-        reference(
+        optional_reference(
             &mut bytes,
             800 + u64::try_from(ordinal).unwrap(),
             typed.then_some("CE2913AA-CFE0-4F04-9102-24424ED3BCFA"),
@@ -406,13 +383,13 @@ fn flagged_fixture(
         } else {
             &[0, 0][..]
         });
-        reference(
+        optional_reference(
             &mut bytes,
             1000 + u64::try_from(ordinal).unwrap(),
             typed.then_some("6CCF41D5-40BE-48ED-A834-18F3EAED6C57"),
         );
         bytes.push(0);
-        reference(
+        optional_reference(
             &mut bytes,
             900,
             typed.then_some("66E375EA-40F1-4115-8D83-0F23DD30593E"),
@@ -446,16 +423,6 @@ fn flagged_fixture(
     (bytes, scope, occurrences)
 }
 
-fn reference(bytes: &mut Vec<u8>, target: u64, type_guid: Option<&str>) {
-    bytes.push(1);
-    bytes.extend_from_slice(&target.to_le_bytes());
-    if let Some(guid) = type_guid {
-        bytes.extend_from_slice(&36u32.to_le_bytes());
-        bytes.extend_from_slice(guid.as_bytes());
-    }
-    bytes.extend_from_slice(&[0, 0]);
-}
-
 fn header(bytes: &mut Vec<u8>, tag: &[u8; 3], record: u32) {
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(tag);
@@ -482,11 +449,7 @@ fn decoded_multiple_sources_share_their_component_record_definition() {
         .try_into()
         .unwrap();
     let construction = read(&bytes, &scope, &occurrences).unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(construction);
-    }
+    set_construction(&mut scope, construction);
     let projection = project(&scope, &occurrences, &[], &BTreeSet::new());
     assert_eq!(projection.definitions.len(), 1);
     assert_eq!(projection.occurrences.len(), 2);
@@ -496,13 +459,7 @@ fn decoded_multiple_sources_share_their_component_record_definition() {
     );
     assert!(projection.losses.iter().any(|loss| loss.code
         == crate::loss::F3dLossCode::FeatureDerivedInstanceDefinitionUnresolved.kind()));
-    let paths = crate::design::components::paths::LocalOccurrencePaths::new(
-        &occurrences,
-        &[],
-        &projection.definitions,
-        &projection.occurrences,
-        std::slice::from_ref(&scope),
-    );
+    let paths = local_paths(&occurrences, &projection, std::slice::from_ref(&scope));
     let mut held = [scope.clone()];
     assert!(crate::design::components::placed::tests::placed(
         &mut held,
@@ -528,20 +485,10 @@ fn one_missing_source_keeps_the_known_occurrence_and_all_source_matrices() {
         .unwrap()
         .carrier
         .is_none());
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(construction);
-    }
+    set_construction(&mut scope, construction);
     let projection = project(&scope, &occurrences[..1], &[], &BTreeSet::new());
     assert_eq!(projection.occurrences.len(), 1);
-    let paths = crate::design::components::paths::LocalOccurrencePaths::new(
-        &occurrences[..1],
-        &[],
-        &projection.definitions,
-        &projection.occurrences,
-        std::slice::from_ref(&scope),
-    );
+    let paths = local_paths(&occurrences[..1], &projection, std::slice::from_ref(&scope));
     let mut held = [scope.clone()];
     let losses = crate::design::components::placed::tests::placed(
         &mut held,
@@ -567,27 +514,26 @@ fn source_pose_disagreement_and_omission_have_separate_losses() {
     source[0][3] = 2.5;
     let mut context = IDENTITY;
     context[1][3] = 7.0;
-    for (placements, expected, code) in [
+    for (placements, expected, suppressed, code) in [
         (
             vec![(700, Some(source))],
             25.0,
+            None,
             crate::loss::F3dLossCode::FeatureDerivedInstanceScopePlacementAssumed,
         ),
         (
             vec![],
             0.0,
-            crate::loss::F3dLossCode::FeatureDerivedInstanceCarrierPlacementAssumed,
+            Some(true),
+            crate::loss::F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed,
         ),
     ] {
         let (bytes, mut scope, occurrences) = fixture(&placements, Some(context), false);
         let construction = read(&bytes, &scope, &occurrences).unwrap();
-        if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-            scope.payload_mut()
-        {
-            *slot = Some(construction);
-        }
+        set_construction(&mut scope, construction);
         let projection = project(&scope, &occurrences, &[], &BTreeSet::new());
         assert_eq!(projection.occurrences.len(), 1);
+        assert_eq!(projection.occurrences[0].suppressed, suppressed);
         assert_eq!(
             projection.occurrences[0].transform.unwrap().rows()[0][3],
             expected
@@ -609,11 +555,7 @@ fn source_pose_disagreement_and_omission_have_separate_losses() {
 fn partial_component_definition_retains_explicit_body_membership() {
     let (bytes, mut scope, occurrences) = fixture(&[(700, Some(IDENTITY))], None, false);
     let construction = read(&bytes, &scope, &occurrences).unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(construction);
-    }
+    set_construction(&mut scope, construction);
     let mut ownership = 1u32.to_le_bytes().to_vec();
     for (target, guid) in [
         (42u64, "D3937028-C20C-4E65-B010-94AD418A5C20"),
@@ -646,20 +588,10 @@ fn ambiguous_occurrence_identity_retains_an_unresolved_component_selection() {
     let (bytes, mut scope, mut occurrences) = fixture(&[(700, None), (701, None)], None, false);
     occurrences[1].occurrence_guid = occurrences[0].occurrence_guid.clone();
     let construction = read(&bytes, &scope, &occurrences).unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(construction);
-    }
+    set_construction(&mut scope, construction);
     let projection = project(&scope, &occurrences, &[], &BTreeSet::new());
     assert!(projection.occurrences.is_empty());
-    let paths = crate::design::components::paths::LocalOccurrencePaths::new(
-        &occurrences,
-        &[],
-        &projection.definitions,
-        &projection.occurrences,
-        std::slice::from_ref(&scope),
-    );
+    let paths = local_paths(&occurrences, &projection, std::slice::from_ref(&scope));
     let mut held = [scope.clone()];
     let losses = crate::design::components::placed::tests::placed(
         &mut held,
@@ -699,6 +631,31 @@ fn repeated_relation_order_stays_distinct_from_the_auxiliary_pairs() {
             .collect::<Vec<_>>(),
         [701, 700]
     );
+}
+
+fn set_construction(
+    scope: &mut DesignParameterScope,
+    construction: DesignDerivedInstanceConstruction,
+) {
+    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
+        scope.payload_mut()
+    {
+        *slot = Some(construction);
+    }
+}
+
+fn local_paths(
+    occurrences: &[DesignComponentOccurrence],
+    projection: &crate::design::components::LocalComponentProjection,
+    scopes: &[DesignParameterScope],
+) -> crate::design::components::paths::LocalOccurrencePaths {
+    crate::design::components::paths::LocalOccurrencePaths::new(
+        occurrences,
+        &[],
+        &projection.definitions,
+        &projection.occurrences,
+        scopes,
+    )
 }
 
 fn project(
@@ -811,20 +768,10 @@ fn typed_source_sets_project_all_decoded_occurrences() {
     let (bytes, mut scope, occurrences) =
         reference_fixture(&[(701, None), (700, Some(IDENTITY))], None, false, true);
     let decoded = read(&bytes, &scope, &occurrences).unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(decoded);
-    }
+    set_construction(&mut scope, decoded);
     let projection = project(&scope, &occurrences, &[], &BTreeSet::new());
     assert_eq!(projection.occurrences.len(), 2);
-    let paths = crate::design::components::paths::LocalOccurrencePaths::new(
-        &occurrences,
-        &[],
-        &projection.definitions,
-        &projection.occurrences,
-        std::slice::from_ref(&scope),
-    );
+    let paths = local_paths(&occurrences, &projection, std::slice::from_ref(&scope));
     let mut held = [scope.clone()];
     assert!(crate::design::components::placed::tests::placed(
         &mut held,
@@ -865,11 +812,7 @@ fn a_conflicting_placement_reference_type_uses_the_carrier_with_a_loss() {
     bytes[89..125].copy_from_slice(b"11111111-2222-4333-8444-555555555555");
     let decoded = read(&bytes, &scope, &occurrences).unwrap();
     assert_eq!(decoded.placements[0].placement.value(), matrix);
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(decoded);
-    }
+    set_construction(&mut scope, decoded);
     let projection = project(&scope, &occurrences, &[], &BTreeSet::new());
     assert_eq!(projection.occurrences.len(), 1);
     assert_eq!(
@@ -948,11 +891,7 @@ fn centimetre_overflow_retains_native_membership_and_can_use_a_finite_carrier() 
         }
         let construction = read(&bytes, &scope, &occurrences).unwrap();
         assert_eq!(construction.placements[0].placement.value()[0][3], 1.0e308);
-        if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-            scope.payload_mut()
-        {
-            *slot = Some(construction);
-        }
+        set_construction(&mut scope, construction);
         let mut components = BTreeMap::new();
         if current {
             use crate::design::decode::components::{ComponentDefinition, StreamComponents};
@@ -1003,13 +942,7 @@ fn centimetre_overflow_retains_native_membership_and_can_use_a_finite_carrier() 
             .losses
             .iter()
             .any(|loss| loss.code == code.kind()));
-        let paths = crate::design::components::paths::LocalOccurrencePaths::new(
-            &occurrences,
-            &[],
-            &projection.definitions,
-            &projection.occurrences,
-            &[],
-        );
+        let paths = local_paths(&occurrences, &projection, &[]);
         let mut held = [scope.clone()];
         let losses = crate::design::components::placed::tests::placed(
             &mut held,

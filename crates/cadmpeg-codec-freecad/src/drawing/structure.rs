@@ -11,9 +11,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 
 use cadmpeg_core::decode::{DecodeContext, View as Bytes};
+use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::drawings::{
     Clip, Drawing, DrawingDefinition, DrawingId, EdgeClass, HiddenLineMethod, Placed,
@@ -33,11 +34,11 @@ use cadmpeg_ir::CadIr;
 use super::{
     neutral_drawing_id, role_of, scalar_property, source_links, vector_property, LinkTargets, Role,
 };
-use crate::annotation::hosts::{follow, Hosts};
+use crate::annotation::hosts::Hosts;
 use crate::annotation::{
     bool_property, enumeration_entry, enumeration_property, optional_scalar_property,
 };
-use crate::design::is_design_object;
+use crate::design::{draft, is_design_object};
 use crate::facts::{attribute, link_targets, link_text, point, Facts};
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord};
@@ -194,12 +195,16 @@ pub(crate) fn resolve_targets(
     let mut occurrences = HashMap::new();
     claim(
         &mut occurrences,
-        ir.model.occurrences.iter().map(|occurrence| {
-            let target = PmiTarget::Occurrence {
-                occurrence: occurrence.id.clone(),
-            };
-            (occurrence.native_ref.as_ref().map(Identity::as_str), target)
-        }),
+        ir.model
+            .occurrences
+            .iter()
+            .filter(|occurrence| !crate::product::is_array_copy(occurrence, parents))
+            .map(|occurrence| {
+                let target = PmiTarget::Occurrence {
+                    occurrence: occurrence.id.clone(),
+                };
+                (occurrence.native_ref.as_ref().map(Identity::as_str), target)
+            }),
     );
     let mut products = HashMap::new();
     claim(
@@ -211,15 +216,25 @@ pub(crate) fn resolve_targets(
             (product.native_ref.as_ref().map(Identity::as_str), target)
         }),
     );
+    let unfolds = crate::design::v11::unfolds::derived(&ir.design.features);
     let mut features = HashMap::new();
     claim(
         &mut features,
-        ir.design.features.iter().map(|feature| {
-            let target = PmiTarget::Feature {
-                feature: feature.id.clone(),
-            };
-            (feature.native_ref.as_ref().map(Identity::as_str), target)
-        }),
+        ir.design
+            .features
+            .iter()
+            .filter(|feature| {
+                let object = feature.native_ref.as_ref().map(Identity::as_str);
+                object
+                    .and_then(|object| unfolds.get(object))
+                    .is_none_or(|unfold| **unfold == feature.id)
+            })
+            .map(|feature| {
+                let target = PmiTarget::Feature {
+                    feature: feature.id.clone(),
+                };
+                (feature.native_ref.as_ref().map(Identity::as_str), target)
+            }),
     );
     let one = |objects: &HashMap<String, Option<PmiTarget>>, name: &str| {
         objects.get(name).cloned().flatten()
@@ -347,24 +362,29 @@ impl Containers<'_> {
         if let Some(container) = chain.first().filter(|_| moved && self.links.contains(name)) {
             return Some(Standing::Container(container.id.clone()));
         }
-        let steps = chain.into_iter().rev().map(|container| PathStep {
-            occurrence: StepRef::Occurrence(container.id.clone()),
-            configuration: None,
-        });
-        let steps = steps.collect::<Vec<_>>();
-        Some(Standing::Document(
-            (!steps.is_empty()).then_some(OccurrencePath(steps)),
-        ))
+        let path = chain
+            .into_iter()
+            .rev()
+            .map(|container| container.id.clone())
+            .collect::<OccurrencePath>();
+        Some(Standing::Document((!path.0.is_empty()).then_some(path)))
     }
 }
 
 /// Whether a view or an annotation names, as a name that stays unresolved, an
 /// object that the design projection reads as a feature. A depth without the
 /// design class does not hold it.
-pub(crate) fn targets_feature(ir: &CadIr, objects: &[ObjectRecord]) -> bool {
+pub(crate) fn targets_feature(
+    ir: &CadIr,
+    objects: &[ObjectRecord],
+    properties: &[PropertyRecord],
+) -> bool {
+    let drafted = draft::features(objects, properties);
     let names = objects
         .iter()
-        .filter(|object| is_design_object(&object.type_name))
+        .filter(|object| {
+            is_design_object(&object.type_name) || drafted.contains(object.id().as_str())
+        })
         .map(|object| id_key(object.id()))
         .collect::<BTreeSet<_>>();
     let shown = ir.model.drawings.iter().flat_map(Drawing::shows);

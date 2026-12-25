@@ -64,6 +64,7 @@ mod canonical_uuid;
 mod container;
 mod decode;
 mod dialect;
+mod formula;
 mod inspect;
 mod jt;
 mod jt_topology;
@@ -117,21 +118,10 @@ impl CodecBackend for NxCodec {
                 .and_then(|()| native::admit_deltas_records(ctx, namespace, source));
         Ok(match admitted {
             Ok(findings) => findings,
-            Err(error) => {
-                let message = error.to_string();
-                let codec_error = CodecError::from(error);
-                if matches!(codec_error, CodecError::ResourceLimit(_)) {
-                    return Err(codec_error);
-                }
-                vec![cadmpeg_ir::report::check::Finding {
-                    related: Vec::new(),
-                    check: cadmpeg_ir::report::check::Check::NativeLinks,
-                    rule: cadmpeg_ir::rule_name!("nx/lib.native-namespace"),
-                    severity: cadmpeg_ir::report::Severity::Error,
-                    message,
-                    entity: None,
-                }]
-            }
+            Err(error) => vec![error.into_finding(
+                cadmpeg_ir::rule_name!("nx/lib.native-namespace"),
+                "NX native namespace is invalid",
+            )?],
         })
     }
     fn detect_impl(

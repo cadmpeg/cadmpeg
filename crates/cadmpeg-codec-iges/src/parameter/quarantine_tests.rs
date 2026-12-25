@@ -1,29 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter Data quarantine: ownership order, parts, and accounting.
 
+use crate::test_support::{
+    assert_gives_up, code_count, decode, decode_container, given_up_part_bytes, strict_options,
+    strict_rejection,
+};
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::Codec;
 
 use super::ParameterDefect;
 use crate::loss::IgesLossCode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::test_support::{
-    assert_gives_up, code_count, decode, given_up_part_bytes, strict_options,
-};
 use crate::IgesCodec;
 
 /// Zero-based index of the Parameter Data count field in the second card.
 const PARAMETER_COUNT_FIELD: usize = 3;
 
 fn point_file(parameters: &str) -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "00000000",
-        parameters: parameters.into(),
-    }])
+    owned_test_file(&[OwnedTestEntity::new(
+        116, 0, "POINT", "00000000", parameters,
+    )])
 }
 
 fn parameter_card_offset(bytes: &[u8]) -> usize {
@@ -86,6 +83,20 @@ fn set_second_card_field(bytes: &[u8], field: usize, value: [u8; 8]) -> Vec<u8> 
     updated
 }
 
+/// The quarantine of the record at sequence 1 is the only loss.
+#[track_caller]
+fn assert_only_first_record_quarantined(result: &cadmpeg_ir::codec::DecodeResult) {
+    assert_eq!(
+        crate::test_support::reported_count(
+            result.report(),
+            IgesLossCode::ParameterDataQuarantined
+        ),
+        1
+    );
+    assert_eq!(result.report().losses.len(), 1);
+    assert_gives_up(result.report(), &[("parameter-data", 1)]);
+}
+
 #[test]
 fn an_unreadable_literal_retains_the_other_fields_and_refuses_required_geometry() {
     let bytes = point_file("116,1,2,3x4,0;");
@@ -134,34 +145,14 @@ fn a_first_token_disagreeing_with_the_entity_type_quarantines_the_parameter_data
         quarantined(&result, 1, ParameterDefect::EntityTypeTokenMismatch),
         &bytes[card_offset..card_offset + 80]
     );
-    assert_eq!(
-        crate::test_support::reported_count(
-            result.report(),
-            IgesLossCode::ParameterDataQuarantined
-        ),
-        1
-    );
-    assert_eq!(result.report().losses.len(), 1);
-    assert_gives_up(result.report(), &[("parameter-data", 1)]);
+    assert_only_first_record_quarantined(&result);
 }
 
 #[test]
 fn a_non_null_entity_declaring_zero_cards_gets_a_zero_card_quarantine_record() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00000000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "EMPTY".into(),
-            status: "00000000",
-            parameters: String::new(),
-        },
+        OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(116, 0, "EMPTY", "00000000", String::new()),
     ]);
 
     let result = decode(bytes);
@@ -263,20 +254,8 @@ fn every_token_defect_names_its_own_failure() {
 #[test]
 fn an_entity_owning_no_card_under_either_rule_is_quarantined() {
     let mut bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00000000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "ORPHAN".into(),
-            status: "00000000",
-            parameters: "116,4,5,6,0;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(116, 0, "ORPHAN", "00000000", "116,4,5,6,0;"),
     ]);
     let directory = bytes
         .chunks_exact(81)
@@ -328,43 +307,44 @@ fn a_record_with_no_delimiter_quarantines_the_parameter_data() {
     let result = decode(point_file("116,1,2,3,0"));
 
     quarantined(&result, 1, ParameterDefect::DelimiterMissing);
-    assert_eq!(
-        crate::test_support::reported_count(
-            result.report(),
-            IgesLossCode::ParameterDataQuarantined
-        ),
-        1
-    );
-    assert_eq!(result.report().losses.len(), 1);
+    assert_only_first_record_quarantined(&result);
+}
+
+/// Two points whose Directory Entries D1 and D3 both declare Parameter Data
+/// from card P1: D1 one card, and D3 `second_count` cards.
+fn ranges_from_one_card(second_count: u32) -> Vec<u8> {
+    let mut bytes = owned_test_file(&[
+        OwnedTestEntity::new(116, 0, "FIRST", "00000000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(116, 0, "SECOND", "00000000", "116,4,5,6,0;"),
+    ]);
+    let second = bytes
+        .chunks_exact(81)
+        .position(|line| line[72] == b'D')
+        .map(|first| first + 2)
+        .expect("Directory card");
+    let mut set = |line: usize, field: usize, value: u32| {
+        let start = line * 81 + field * 8;
+        bytes[start..start + 8].copy_from_slice(format!("{value:>8}").as_bytes());
+    };
+    set(second, 1, 1);
+    set(second + 1, PARAMETER_COUNT_FIELD, second_count);
+    bytes
+}
+
+#[test]
+fn the_part_of_two_ranges_from_one_card_holds_the_longer_range() {
+    let result = decode(ranges_from_one_card(2));
+    let bytes = quarantined(&result, 1, ParameterDefect::OwnershipConflict);
+    let cards = bytes.split(|byte| *byte == b'\n').collect::<Vec<_>>();
+    assert_eq!(cards.len(), 2);
+    assert!(cards[0].starts_with(b"116,1,2,3,0;"));
+    assert!(cards[1].starts_with(b"116,4,5,6,0;"));
     assert_gives_up(result.report(), &[("parameter-data", 1)]);
 }
 
 #[test]
 fn two_declared_ranges_claiming_one_card_quarantine_both_records() {
-    let mut bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "FIRST".into(),
-            status: "00000000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "SECOND".into(),
-            status: "00000000",
-            parameters: "116,4,5,6,0;".into(),
-        },
-    ]);
-    let start_field = bytes
-        .chunks_exact(81)
-        .position(|line| line[72] == b'D')
-        .map(|first| (first + 2) * 81 + 8)
-        .expect("Directory card");
-    bytes[start_field..start_field + 8].copy_from_slice(b"       1");
-
-    let result = decode(bytes);
+    let result = decode(ranges_from_one_card(1));
 
     let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(native.arenas()["entities"].len(), 2);
@@ -407,15 +387,7 @@ fn two_declared_ranges_claiming_one_card_quarantine_both_records() {
 fn a_quarantined_parameter_record_refuses_strict_and_survives_container_only() {
     let bytes = point_file("116,1,2,64Hshort;");
 
-    let container_only = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.clone()),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let container_only = decode_container(bytes.clone());
     quarantined(
         &container_only,
         1,
@@ -429,15 +401,8 @@ fn a_quarantined_parameter_record_refuses_strict_and_survives_container_only() {
         1
     );
 
-    let error = IgesCodec
-        .decode(&mut Cursor::new(bytes), &strict_options())
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => {
-            crate::test_support::assert_given_up(rejection.loss(), ("parameter-data", 1));
-        }
-        other => panic!("expected a strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(bytes, &strict_options());
+    crate::test_support::assert_given_up(rejection.loss(), ("parameter-data", 1));
 }
 
 #[test]

@@ -39,6 +39,27 @@ fn cube_with_unranged_edge(end: Point3) -> CadIr {
     ir
 }
 
+/// Make the curve of the first edge of `ir` a straight NURBS from the origin to
+/// `end_x` on the X axis, over the domain 0 to 2.
+fn straighten_first_edge_curve(ir: &mut CadIr, end_x: f64) {
+    let curve = ir.geometry.edges[0].curve().cloned().expect("edge curve");
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|row| row.id == curve)
+        .expect("edge curve row")
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 2.0, 2.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(end_x, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("a straight NURBS"),
+    ));
+}
+
 /// The geometric-consistency Errors of `ir` about its edge `index` or a
 /// coedge of it.
 fn edge_errors(ir: &CadIr, index: usize) -> Vec<String> {
@@ -90,6 +111,24 @@ fn record_invalid_names(report: &cadmpeg_ir::report::export::ExportReport, edge:
         .losses
         .iter()
         .any(|loss| loss.code.to_string() == "export/record.invalid" && loss.message.contains(edge))
+}
+
+#[test]
+fn a_face_edge_on_an_arc_keeps_its_arc() {
+    use cadmpeg_test_support::arcs::{without_solved_forms, Arc, ArcCurve};
+
+    let unsolved = Arc::all()
+        .filter(|arc| arc.curve == ArcCurve::Trimmed)
+        .map(|arc| (arc, without_solved_forms(arc.segment())));
+    for (arc, ir) in Arc::all().map(|arc| (arc, arc.segment())).chain(unsolved) {
+        let (report, decoded) = write(&ir);
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            &format!("{arc:?}"),
+            &arc.ranged().segment(),
+            &decoded,
+        )
+        .unwrap_or_else(|error| panic!("{error:?}: {:#?}", report.losses));
+    }
 }
 
 #[test]
@@ -186,22 +225,7 @@ fn an_open_edge_on_a_curve_shorter_than_the_allowance_spans_its_domain() {
     // vertex inverts to any parameter: the range comes from the domain's ends.
     let mut ir = cube_with_unranged_edge(Point3::new(0.005, 0.0, 0.0));
     let edge = ir.geometry.edges[0].id.to_string();
-    let curve = ir.geometry.edges[0].curve().cloned().expect("edge curve");
-    ir.geometry
-        .curves
-        .iter_mut()
-        .find(|row| row.id == curve)
-        .expect("edge curve row")
-        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 2.0, 2.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.005, 0.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("a short straight NURBS"),
-    ));
+    straighten_first_edge_curve(&mut ir, 0.005);
     let (report, decoded) = write(&ir);
     assert!(
         !record_invalid_names(&report, &edge),
@@ -218,22 +242,7 @@ fn an_open_edge_on_a_curve_shorter_than_the_allowance_spans_its_domain() {
 #[test]
 fn an_open_edge_within_its_own_tolerance_takes_its_range() {
     let mut ir = cube_with_unranged_edge(Point3::new(10.0, 0.01, 0.0));
-    let curve = ir.geometry.edges[0].curve().cloned().expect("edge curve");
-    ir.geometry
-        .curves
-        .iter_mut()
-        .find(|row| row.id == curve)
-        .expect("edge curve row")
-        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 2.0, 2.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("a straight NURBS"),
-    ));
+    straighten_first_edge_curve(&mut ir, 10.0);
     ir.geometry.edges[0].tolerance =
         Some(cadmpeg_ir::scalar::PositiveLength::new(0.025).expect("positive"));
     let (report, decoded) = write(&ir);
@@ -436,6 +445,49 @@ fn an_open_edge_against_its_nurbs_curve_is_written_with_its_ends_exchanged() {
         .get();
     assert!(start.abs() < EPS_PARAMETER && (end - 2.0).abs() < EPS_PARAMETER);
     assert!(start_position(&decoded, 0).distance(Point3::new(10.0, 0.0, 0.0)) < EPS_PARAMETER);
+    assert_eq!(edge_errors(&decoded, 0), Vec::<String>::new());
+}
+
+/// Both signs of a symmetric interval lie in the knot domain, so only the
+/// written direction of the pcurve tells them apart.
+#[test]
+fn both_uses_of_a_symmetric_interval_run_with_their_coedges() {
+    let mut ir = cube_with_unranged_nurbs_edge(
+        vec![-1.0, -1.0, 1.0, 1.0],
+        vec![Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
+        false,
+    );
+    let edge = &mut ir.geometry.edges[0];
+    let ends = edge.ends.take().expect("edge ends");
+    edge.ends = Some(EdgeEnds::new(ends.end, ends.start));
+    edge.carrier = EdgeCarrier::new(edge.curve().cloned(), Some([-1.0, 1.0])).expect("a range");
+    let edge = edge.id.clone();
+    put_plane_pcurves(&mut ir, [-1.0, 1.0]);
+    for coedge in &mut ir.geometry.coedges {
+        if coedge.edge == edge {
+            coedge.sense = coedge.sense.reversed();
+            let pcurve = coedge.pcurves[0].pcurve.clone();
+            let against = coedge.sense == Sense::Reversed;
+            coedge.pcurves =
+                vec![PcurveUse::over(pcurve, [-1.0, 1.0], against).expect("an interval")];
+        }
+    }
+    assert_eq!(edge_errors(&ir, 0), Vec::<String>::new());
+    let (_, decoded) = write(&ir);
+    let uses = decoded
+        .geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.edge == decoded.geometry.edges[0].id)
+        .filter(|coedge| {
+            coedge
+                .pcurves
+                .first()
+                .and_then(|use_| use_.parameter_range)
+                .is_some()
+        })
+        .count();
+    assert_eq!(uses, 2);
     assert_eq!(edge_errors(&decoded, 0), Vec::<String>::new());
 }
 

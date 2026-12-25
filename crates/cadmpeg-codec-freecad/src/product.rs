@@ -22,8 +22,9 @@ use crate::native::{
     PropertyRecord,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -31,6 +32,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
+
+pub(crate) mod array_layout;
+pub(crate) mod copies;
 
 /// Elements one restored link array may contain. A larger count is malformed.
 // resource-cap: MAX_LINK_ARRAY_ELEMENTS = 2
@@ -58,6 +62,10 @@ pub(crate) struct ProductNodes {
     /// The give-ups of placement values, charged by [`transfer_neutral`]
     /// once it knows the occurrences each leaves with no transform.
     pub(crate) deferred: Vec<Deferred>,
+    /// The mirrors [`copies::transfer`] states as reflected products.
+    pub(crate) mirrors: Vec<copies::ComponentMirror>,
+    /// The arrays whose numbers give the placement of each of their copies.
+    pub(crate) patterns: Vec<array_layout::CopyPattern>,
 }
 
 /// A link with no product record, and the placement it stores.
@@ -478,6 +486,8 @@ pub(crate) fn transfer(
         unknown_prototypes,
         dropped_elements,
         deferred,
+        mirrors: Vec::new(),
+        patterns: Vec::new(),
     })
 }
 
@@ -1171,10 +1181,10 @@ fn project(
     // The container object of each occurrence, parallel to `occurrences`.
     let mut containers: Vec<Option<&str>> = Vec::new();
     let mut externals = BTreeMap::<String, ProductDefinition>::new();
-    for record in records.iter().filter(|record| {
-        matches!(record.node, ProductNode::Occurrence(_))
-            && !element_objects.contains(record.object.as_str())
-    }) {
+    for record in records
+        .iter()
+        .filter(|record| places_occurrences(record, &element_objects))
+    {
         let owned = properties_by_owner
             .get(record.object.as_str())
             .map_or(&[][..], Vec::as_slice);
@@ -1182,11 +1192,19 @@ fn project(
         let count = occurrence_count(record, cardinality)?.get();
         let is_array = matches!(cardinality, LinkArrayCardinality::Elements(_));
         let expanded = show_element(record, owned);
-        let listing = parent_map.containers(record.object.as_str());
+        let listing = listing(record, &parent_map);
         if listing.is_empty() {
             continue;
         }
-        let record_unplaced = unplaced.contains(record.object.as_str());
+        // The definition of an array places its copies, and the occurrence of
+        // that definition carries the placement of the array.
+        let is_product = matches!(record.node, ProductNode::Array(_));
+        let own_placement = record
+            .local_transform()
+            .filter(|_| !is_product)
+            .map(FiniteFrame::transform)
+            .unwrap_or_default();
+        let record_unplaced = !is_product && unplaced.contains(record.object.as_str());
         let prototype_transform = linked_prototype_transform(
             ctx,
             record,
@@ -1293,10 +1311,7 @@ fn project(
                     let element_scale = link_scale_transform(element_scale)?;
                     // A link that follows its object's placement is placed at
                     // its own placement composed after the object's.
-                    let composed = record
-                        .local_transform()
-                        .map(FiniteFrame::transform)
-                        .unwrap_or_default()
+                    let composed = own_placement
                         .compose(scale)
                         .and_then(|transform| transform.compose(element_transform))
                         .and_then(|transform| transform.compose(element_scale))
@@ -1386,7 +1401,9 @@ fn project(
         let kind = match record.map(|record| &record.node) {
             Some(ProductNode::Part(_)) => ProductDefinitionKind::Part,
             Some(ProductNode::Group(_)) => ProductDefinitionKind::Group,
-            Some(ProductNode::LinkGroup { .. }) => ProductDefinitionKind::LinkGroup,
+            Some(ProductNode::LinkGroup { .. } | ProductNode::Array(_)) => {
+                ProductDefinitionKind::LinkGroup
+            }
             _ => ProductDefinitionKind::Object,
         };
         let source_object = object_by_id.get(object).copied();
@@ -1639,21 +1656,30 @@ pub(crate) fn localize_definition_bodies(
     occurrences: &[Occurrence],
     bodies: &mut [Body],
 ) {
-    let used = occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect::<HashSet<_>>();
-    let localized = definitions
-        .iter()
-        .filter(|definition| used.contains(&definition.id))
-        .flat_map(|definition| definition.bodies.iter())
-        .collect::<HashSet<_>>();
+    let localized = localized_bodies(definitions, occurrences);
     for body in bodies
         .iter_mut()
         .filter(|body| localized.contains(&body.id))
     {
         body.transform = None;
     }
+}
+
+/// The bodies of each product definition that an occurrence uses, whose
+/// placement the occurrences carry.
+pub(crate) fn localized_bodies<'a>(
+    definitions: &'a [ProductDefinition],
+    occurrences: &[Occurrence],
+) -> HashSet<&'a BodyId> {
+    let used = occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect::<HashSet<_>>();
+    definitions
+        .iter()
+        .filter(|definition| used.contains(&definition.id))
+        .flat_map(|definition| definition.bodies.iter())
+        .collect()
 }
 
 /// The placements of the objects of a document, and the objects whose
@@ -1732,8 +1758,10 @@ fn compose_prototype(
     }
 
     let target_record = records.get(prototype).copied();
-    let nested: Result<Prototype, CodecError> =
-        target_record.map_or(Ok(Prototype::At(Transform::identity())), |target| {
+    // The copies of an array hold what it follows.
+    let nested: Result<Prototype, CodecError> = target_record
+        .filter(|target| !matches!(target.node, ProductNode::Array(_)))
+        .map_or(Ok(Prototype::At(Transform::identity())), |target| {
             let result = linked_prototype_transform(ctx, target, records, placements, links)?;
             links.depth += 1;
             Ok(result)
@@ -1796,6 +1824,41 @@ fn listed_occurrence_id(
 pub(crate) fn is_listing_copy(id: &str) -> bool {
     id.rsplit_once(':')
         .is_some_and(|(_, child)| child.contains('/'))
+}
+
+/// Whether `occurrence` is a copy that the definition of an array places, and
+/// not the array.
+pub(crate) fn is_array_copy(
+    occurrence: &Occurrence,
+    parents: &HashMap<OccurrenceId, OccurrenceId>,
+) -> bool {
+    occurrence
+        .native_ref
+        .as_ref()
+        .zip(parents.get(&occurrence.id))
+        .is_some_and(|(object, parent)| {
+            parent.as_str() == crate::native::model_id("occurrence", object.as_str(), "container")
+        })
+}
+
+/// Whether the decoder builds the occurrences of `record`: those of a link
+/// that is no element of another, and the copies of an array.
+fn places_occurrences(record: &ProductNodeRecord, element_objects: &HashSet<&str>) -> bool {
+    match record.node {
+        ProductNode::Occurrence(_) => !element_objects.contains(record.object.as_str()),
+        ProductNode::Array(_) => true,
+        ProductNode::Group(_) | ProductNode::Part(_) | ProductNode::LinkGroup { .. } => false,
+    }
+}
+
+/// The containers that place the occurrences of `record`: those that list a
+/// link, and the array itself for the copies of a placed array.
+fn listing<'a>(record: &'a ProductNodeRecord, parents: &ParentMap<'a>) -> Vec<Option<&'a str>> {
+    let containers = parents.containers(&record.object);
+    if matches!(record.node, ProductNode::Array(_)) && !containers.is_empty() {
+        return vec![Some(record.object.as_str())];
+    }
+    containers
 }
 
 /// The coordinate-system group of each object, and the link groups that
@@ -1989,8 +2052,12 @@ fn listed_link_element_objects<'a>(
 /// Whether link `record` shows its array elements as objects: its stored
 /// `ShowElement`, `FreeCAD`'s default of true where it stores none, and,
 /// where it stores one the decoder cannot read, whether it lists element
-/// objects, which `FreeCAD` keeps only while it shows them.
+/// objects, which `FreeCAD` keeps only while it shows them. An array has no
+/// element objects.
 fn show_element(record: &ProductNodeRecord, properties: &[&PropertyRecord]) -> bool {
+    if matches!(record.node, ProductNode::Array(_)) {
+        return false;
+    }
     match stored(properties, "ShowElement", |property| {
         bool_value(property, "ShowElement")
     }) {
@@ -2057,10 +2124,10 @@ pub(crate) fn link_occurrence_count(
     let element_objects = listed_link_element_objects(records, objects);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
     let mut total = 0_u64;
-    for record in records.iter().filter(|record| {
-        matches!(record.node, ProductNode::Occurrence(_))
-            && !element_objects.contains(record.object.as_str())
-    }) {
+    for record in records
+        .iter()
+        .filter(|record| places_occurrences(record, &element_objects))
+    {
         let owned = properties_by_owner
             .get(record.object.as_str())
             .map_or(&[][..], Vec::as_slice);
@@ -2068,7 +2135,7 @@ pub(crate) fn link_occurrence_count(
         let count =
             cadmpeg_core::decode::u64_from_index(occurrence_count(record, cardinality)?.get())
                 .checked_mul(cadmpeg_core::decode::u64_from_index(
-                    parent_map.containers(record.object.as_str()).len(),
+                    listing(record, &parent_map).len(),
                 ))
                 .ok_or_else(|| {
                     CodecError::malformed("FCStd link occurrence count overflows u64")
@@ -2555,16 +2622,15 @@ pub(crate) fn product_cycle_nodes<'a>(
     nodes: &HashMap<&'a str, &'a ProductNodeRecord>,
 ) -> HashSet<&'a str> {
     let given_up = followed_link_cycle_nodes(nodes);
-    cycle_nodes(nodes, |node| {
-        node.members()
-            .iter()
-            .map(String::as_str)
-            .chain(node.prototype().filter(|_| {
-                node.external_document().is_none() && !given_up.contains(node.object.as_str())
-            }))
-            .chain(node.element_objects().iter().map(String::as_str))
-            .collect()
-    })
+    let given_up = &given_up;
+    let placed = nodes.iter().map(|(&object, &node)| {
+        let prototype = node
+            .prototype()
+            .filter(|_| node.external_document().is_none() && !given_up.contains(object));
+        let named = node.members().iter().chain(node.element_objects());
+        (object, named.map(String::as_str).chain(prototype))
+    });
+    keyed_cycles(placed).members().collect()
 }
 
 /// The links on a cycle of links that follow their linked objects, which
@@ -2572,85 +2638,13 @@ pub(crate) fn product_cycle_nodes<'a>(
 fn followed_link_cycle_nodes<'a>(
     nodes: &HashMap<&'a str, &'a ProductNodeRecord>,
 ) -> HashSet<&'a str> {
-    cycle_nodes(nodes, |node| {
-        node.prototype()
-            .filter(|_| node.link_transform() == Some(true) && node.external_document().is_none())
-            .into_iter()
-            .collect()
-    })
-}
-
-/// The records of `nodes` on a cycle of the edges `targets` gives.
-fn cycle_nodes<'a>(
-    nodes: &HashMap<&'a str, &'a ProductNodeRecord>,
-    targets: impl Fn(&'a ProductNodeRecord) -> Vec<&'a str>,
-) -> HashSet<&'a str> {
-    let edges = |name: &'a str| {
-        nodes
-            .get(name)
-            .map(|node| targets(node))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|target| nodes.contains_key(target))
-    };
-    let mut reverse = HashMap::<&str, Vec<&str>>::new();
-    for &source in nodes.keys() {
-        reverse.insert(source, Vec::new());
-    }
-    for &source in nodes.keys() {
-        for target in edges(source) {
-            if let Some(sources) = reverse.get_mut(target) {
-                sources.push(source);
-            }
-        }
-    }
-
-    let mut visited = HashSet::new();
-    let mut finish = Vec::new();
-    for &root in nodes.keys() {
-        if !visited.insert(root) {
-            continue;
-        }
-        let mut stack = Vec::new();
-        stack.push((root, edges(root).collect::<Vec<_>>(), 0_usize));
-        while let Some((current, targets, next)) = stack.last_mut() {
-            if let Some(&target) = targets.get(*next) {
-                *next += 1;
-                if visited.insert(target) {
-                    stack.push((target, edges(target).collect(), 0));
-                }
-            } else {
-                finish.push(*current);
-                stack.pop();
-            }
-        }
-    }
-
-    let mut assigned = HashSet::new();
-    let mut cyclic = HashSet::new();
-    while let Some(root) = finish.pop() {
-        if !assigned.insert(root) {
-            continue;
-        }
-        let mut component = Vec::new();
-        let mut stack = Vec::new();
-        stack.push(root);
-        while let Some(current) = stack.pop() {
-            component.push(current);
-            for &source in reverse.get(current).into_iter().flatten() {
-                if assigned.insert(source) {
-                    stack.push(source);
-                }
-            }
-        }
-        let self_cycle = component.len() == 1 && edges(component[0]).any(|target| target == root);
-        if component.len() > 1 || self_cycle {
-            for member in component {
-                cyclic.insert(member);
-            }
-        }
-    }
-    cyclic
+    let followed = nodes.iter().map(|(&object, &node)| {
+        let prototype = node
+            .prototype()
+            .filter(|_| node.link_transform() == Some(true) && node.external_document().is_none());
+        (object, prototype)
+    });
+    keyed_cycles(followed).members().collect()
 }
 
 #[cfg(test)]

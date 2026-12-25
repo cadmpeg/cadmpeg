@@ -66,15 +66,6 @@ impl InputDescriptor {
         }
     }
 
-    pub(crate) fn scan_zip_match(&self, name: &str) -> bool {
-        match &self.kind {
-            InputKind::Native { native, .. } => {
-                native.zip_scan_probe.is_some_and(|probe| probe(name))
-            }
-            InputKind::Neutral { .. } => false,
-        }
-    }
-
     pub(crate) fn scan(
         &self,
         input: View<'_>,
@@ -486,6 +477,47 @@ mod tests {
         result
     }
 
+    /// The built-in descriptor of `format`, which reads `extensions`.
+    #[cfg(any(
+        feature = "edrawings",
+        feature = "inventor",
+        feature = "ironcad",
+        feature = "pvz",
+        feature = "solidedge",
+        feature = "usd"
+    ))]
+    #[track_caller]
+    fn registered_descriptor<'a>(
+        catalog: &'a InputCatalog,
+        format: &str,
+        extensions: &[&str],
+    ) -> &'a super::InputDescriptor {
+        let descriptor = catalog
+            .descriptors()
+            .find(|descriptor| descriptor.format_id().as_str() == format)
+            .unwrap_or_else(|| panic!("the {format} descriptor exists"));
+        assert_eq!(descriptor.extensions(), extensions);
+        descriptor
+    }
+
+    /// Asserts that detection selects the native `format` codec for `source`.
+    #[cfg(any(feature = "edrawings", feature = "pvz", feature = "usd"))]
+    #[track_caller]
+    fn assert_detected_as(catalog: &InputCatalog, source: &[u8], format: &str) {
+        let ResolvedSource::Native { codec, selection } =
+            resolve(catalog, source, None).expect("detection")
+        else {
+            panic!("a {format} source resolves to a native codec");
+        };
+        assert_eq!(codec.id().as_str(), format);
+        assert_eq!(
+            selection,
+            super::Selection::Detected {
+                confidence: cadmpeg_ir::codec::Confidence::High
+            }
+        );
+    }
+
     /// The rendered format rows retain the input catalog's readable formats
     /// and extension data while adding write capability.
     #[test]
@@ -602,11 +634,8 @@ mod tests {
     #[test]
     fn solid_edge_is_registered_as_a_read_only_family_codec() {
         let catalog = InputCatalog::with_builtins();
-        let descriptor = catalog
-            .descriptors()
-            .find(|descriptor| descriptor.format_id().as_str() == "solidedge")
-            .expect("Solid Edge descriptor exists");
-        assert_eq!(descriptor.extensions(), ["par", "psm", "asm", "dft"]);
+        let descriptor =
+            registered_descriptor(&catalog, "solidedge", &["par", "psm", "asm", "dft"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("solidedge")
             .expect("registry loads")
@@ -617,11 +646,7 @@ mod tests {
     #[test]
     fn ironcad_is_registered_as_a_read_only_family_codec() {
         let catalog = InputCatalog::with_builtins();
-        let descriptor = catalog
-            .descriptors()
-            .find(|descriptor| descriptor.format_id().as_str() == "ironcad")
-            .expect("IronCAD descriptor exists");
-        assert_eq!(descriptor.extensions(), ["ics"]);
+        let descriptor = registered_descriptor(&catalog, "ironcad", &["ics"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("ironcad")
             .expect("registry loads")
@@ -632,11 +657,7 @@ mod tests {
     #[test]
     fn inventor_is_registered_as_a_read_only_family_codec() {
         let catalog = InputCatalog::with_builtins();
-        let descriptor = catalog
-            .descriptors()
-            .find(|descriptor| descriptor.format_id().as_str() == "inventor")
-            .expect("Inventor descriptor exists");
-        assert_eq!(descriptor.extensions(), ["ipt", "iam"]);
+        let descriptor = registered_descriptor(&catalog, "inventor", &["ipt", "iam"]);
         assert!(descriptor.codec().is_some());
         assert_eq!(descriptor.format_id(), cadmpeg_ir::format_id!("inventor"));
     }
@@ -656,16 +677,10 @@ mod tests {
     #[cfg(feature = "edrawings")]
     #[test]
     fn an_edrawings_package_resolves_to_the_read_only_edrawings_codec() {
-        use super::Selection;
-        use cadmpeg_ir::codec::Confidence;
         use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
         let catalog = InputCatalog::with_builtins();
-        let descriptor = catalog
-            .descriptors()
-            .find(|descriptor| descriptor.format_id().as_str() == "edrawings")
-            .expect("eDrawings descriptor exists");
-        assert_eq!(descriptor.extensions(), ["easm", "eprt"]);
+        registered_descriptor(&catalog, "edrawings", &["easm", "edrw", "eprt"]);
 
         let package = archive(&[
             RawEntry::stored(
@@ -675,18 +690,15 @@ synthetic",
             ),
             RawEntry::stored("scene.xml", b"<SceneData/>"),
         ]);
-        let ResolvedSource::Native { codec, selection } =
-            resolve(&catalog, &package, None).expect("detection")
-        else {
-            panic!("an eDrawings package resolves to a native codec");
-        };
-        assert_eq!(codec.id().as_str(), "edrawings");
-        assert_eq!(
-            selection,
-            Selection::Detected {
-                confidence: Confidence::High
-            }
-        );
+        assert_detected_as(&catalog, &package, "edrawings");
+
+        let mut prefixed = Vec::with_capacity(92 + package.len());
+        prefixed.extend_from_slice(b"[\x01\x00\x00\x00\xbe\r2008+ archive");
+        prefixed.extend_from_slice(&[0_u8; 68]);
+        prefixed.extend_from_slice(&0x7fff_ffff_u32.to_le_bytes());
+        prefixed.extend_from_slice(&package);
+        assert_detected_as(&catalog, &prefixed, "edrawings");
+        assert_detected_as(&catalog, b";; HSF V20.90 \nZ", "edrawings");
     }
 
     /// A package whose leading member is a signed `.pvs` member resolves to
@@ -694,16 +706,10 @@ synthetic",
     #[cfg(feature = "pvz")]
     #[test]
     fn a_signed_pvz_package_resolves_to_the_read_only_pvz_codec() {
-        use super::Selection;
-        use cadmpeg_ir::codec::Confidence;
         use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
         let catalog = InputCatalog::with_builtins();
-        let descriptor = catalog
-            .descriptors()
-            .find(|descriptor| descriptor.format_id().as_str() == "pvz")
-            .expect("PVZ descriptor exists");
-        assert_eq!(descriptor.extensions(), ["pvz"]);
+        registered_descriptor(&catalog, "pvz", &["pvz"]);
         assert_eq!(
             crate::Format::from_name("pvz").expect("embedded registry loads"),
             None
@@ -713,18 +719,7 @@ synthetic",
             RawEntry::stored("model.pvs", b"PV-PVS0304\0structure"),
             RawEntry::stored("model.ol", b"DIV-OL09BL\0geometry"),
         ]);
-        let ResolvedSource::Native { codec, selection } =
-            resolve(&catalog, &package, None).expect("detection")
-        else {
-            panic!("a signed package resolves to a native codec");
-        };
-        assert_eq!(codec.id().as_str(), "pvz");
-        assert_eq!(
-            selection,
-            Selection::Detected {
-                confidence: Confidence::High
-            }
-        );
+        assert_detected_as(&catalog, &package, "pvz");
     }
 
     /// A USDA layer resolves to the USD codec at high confidence, and `usd`
@@ -732,31 +727,13 @@ synthetic",
     #[cfg(feature = "usd")]
     #[test]
     fn a_usda_layer_resolves_to_the_usd_codec() {
-        use super::Selection;
-        use cadmpeg_ir::codec::Confidence;
-
         let catalog = InputCatalog::with_builtins();
-        let descriptor = catalog
-            .descriptors()
-            .find(|descriptor| descriptor.format_id().as_str() == "usd")
-            .expect("USD descriptor exists");
-        assert_eq!(descriptor.extensions(), ["usd", "usda", "usdc", "usdz"]);
+        registered_descriptor(&catalog, "usd", &["usd", "usda", "usdc", "usdz"]);
         assert_eq!(
             crate::Format::from_name("usd").expect("embedded registry loads"),
             Some(crate::Format::Usd)
         );
-        let ResolvedSource::Native { codec, selection } =
-            resolve(&catalog, b"#usda 1.0\ndef Xform \"A\"\n{\n}\n", None).expect("detection")
-        else {
-            panic!("a USDA layer resolves to a native codec");
-        };
-        assert_eq!(codec.id().as_str(), "usd");
-        assert_eq!(
-            selection,
-            Selection::Detected {
-                confidence: Confidence::High
-            }
-        );
+        assert_detected_as(&catalog, b"#usda 1.0\ndef Xform \"A\"\n{\n}\n", "usd");
     }
 
     #[test]

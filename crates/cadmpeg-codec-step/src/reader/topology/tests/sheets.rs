@@ -3,21 +3,18 @@
 
 #![allow(clippy::default_trait_access)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_test_support::appearance::shown_color;
 
-use crate::export::write_step;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::{assert_valid, reports_loss};
+use crate::StepSchema;
 
 #[test]
 pub(crate) fn decode_and_write_singular_vertex_loops() {
     let bytes = include_bytes!("../../../../tests/fixtures/ap242_vertex_loop.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode vertex loops");
+    let result = decode_source(bytes);
     assert_eq!(result.ir().geometry.loops.len(), 2);
     assert!(result
         .ir()
@@ -25,23 +22,9 @@ pub(crate) fn decode_and_write_singular_vertex_loops() {
         .loops
         .iter()
         .all(|loop_| loop_.singular_vertex().is_some()));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
-    let mut encoded = Vec::new();
-    write_step(
-        result.ir(),
-        &mut encoded,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write vertex loops");
-    assert_eq!(
-        String::from_utf8(encoded)
-            .unwrap()
-            .matches("VERTEX_LOOP")
-            .count(),
-        2
-    );
+    assert_valid(result.ir());
+    let encoded = written_step(result.ir(), StepSchema::Ap214).0;
+    assert_eq!(encoded.matches("VERTEX_LOOP").count(), 2);
 }
 
 #[test]
@@ -49,9 +32,7 @@ pub(crate) fn decode_builds_a_valid_connected_sheet_brep() {
     use cadmpeg_ir::topology::{BodyKind, Sense};
 
     let bytes = include_bytes!("../../../../tests/fixtures/ap214_sheet.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode AP214 sheet");
+    let result = decode_source(bytes);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.bodies[0].kind, BodyKind::Sheet);
@@ -105,8 +86,8 @@ pub(crate) fn decode_builds_a_valid_connected_sheet_brep() {
             cadmpeg_ir::appearance::AppearanceTarget::Edge(_)
         )));
     assert_eq!(
-        result.ir().geometry.faces[0].color,
-        Some(cadmpeg_ir::topology::Color::new(0.9, 0.1, 0.1, 1.0).expect("valid color"))
+        shown_color(result.ir(), &result.ir().geometry.faces[0].id),
+        cadmpeg_ir::topology::Color::new(0.9, 0.1, 0.1, 1.0)
     );
     assert_eq!(result.ir().model.presentation_layers.len(), 1);
     assert_eq!(
@@ -122,24 +103,14 @@ pub(crate) fn decode_builds_a_valid_connected_sheet_brep() {
             .as_slice(),
         [cadmpeg_ir::PresentationItem::Face { .. }]
     ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 
-    let mut output = Vec::new();
-    let report = write_step(
-        result.ir(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write sheet pcurve");
+    let (output, report) = written_step(result.ir(), StepSchema::Ap214);
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.message.contains("coedge pcurve(s) use unsupported")));
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written pcurve");
+    let roundtrip = decode_source(output);
     assert_eq!(roundtrip.ir().geometry.pcurves.len(), 1);
     assert_eq!(roundtrip.ir().geometry.bodies[0].kind, BodyKind::Sheet);
     assert_eq!(roundtrip.ir().model.presentation_layers.len(), 1);
@@ -173,9 +144,7 @@ pub(crate) fn decode_builds_a_valid_ap203_sheet_brep() {
     use cadmpeg_ir::topology::BodyKind;
 
     let bytes = include_bytes!("../../../../tests/fixtures/ap203_sheet.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode AP203 sheet");
+    let result = decode_source(bytes);
 
     assert_eq!(
         result.ir().source.as_ref().unwrap().attributes["schema"],
@@ -219,20 +188,10 @@ pub(crate) fn decode_builds_a_valid_ap203_sheet_brep() {
             } if support.as_str() == "step:data:surface#28"
                 && boundaries.as_slice() == [cadmpeg_ir::ids::CurveId::mint("step:data:curve#34").expect("identity grammar")]
         )));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 
-    let mut encoded = Vec::new();
-    write_step(
-        result.ir(),
-        &mut encoded,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write composite curve graph");
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("decode written composite curve graph");
+    let encoded = written_step(result.ir(), StepSchema::Ap214).0;
+    let roundtrip = decode_source(encoded);
     assert!(roundtrip.ir().geometry.curves.iter().any(|curve| matches!(
         curve.geometry,
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
@@ -243,20 +202,16 @@ pub(crate) fn decode_builds_a_valid_ap203_sheet_brep() {
 fn decode_builds_a_face_based_surface_model() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=FACE_BASED_SURFACE_MODEL('',(#30));",
-            )
-            .replace(
-                "#30=OPEN_SHELL('',(#29));",
-                "#30=CONNECTED_FACE_SET('',(#29));",
-            );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode face-based surface model");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=FACE_BASED_SURFACE_MODEL('',(#30));",
+        )
+        .replace(
+            "#30=OPEN_SHELL('',(#29));",
+            "#30=CONNECTED_FACE_SET('',(#29));",
+        );
+    let result = decode_source(source);
 
     assert_eq!(
         result.ir().geometry.bodies.len(),
@@ -271,22 +226,16 @@ fn decode_builds_a_face_based_surface_model() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("does not resolve to a complete")));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
 fn a_face_based_surface_model_accepts_an_open_shell_face_set() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=FACE_BASED_SURFACE_MODEL('',(#30));",
-            );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode a face-based surface model over an open shell");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+        "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+        "#31=FACE_BASED_SURFACE_MODEL('',(#30));",
+    );
+    let result = decode_source(source);
 
     assert_eq!(
         result.ir().geometry.faces.len(),
@@ -294,29 +243,24 @@ fn a_face_based_surface_model_accepts_an_open_shell_face_set() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
 fn decode_builds_faceted_brep_polygon_loops() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#25=EDGE_LOOP('',(#22,#23,#24));",
-                "#25=POLY_LOOP('',(#3,#4,#5,#3));",
-            )
-            .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=FACETED_BREP('',#30);",
-            );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode faceted brep");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#25=EDGE_LOOP('',(#22,#23,#24));",
+            "#25=POLY_LOOP('',(#3,#4,#5,#3));",
+        )
+        .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=FACETED_BREP('',#30);",
+        );
+    let result = decode_source(source);
 
     assert_eq!(
         result.ir().geometry.bodies.len(),
@@ -342,14 +286,12 @@ fn decode_builds_faceted_brep_polygon_loops() {
             Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Line(_))
         ));
     }
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
 fn sheet_root_salvages_independent_shells() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33,#34));",
@@ -358,9 +300,7 @@ fn sheet_root_salvages_independent_shells() {
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);\n#34=ORIENTED_OPEN_SHELL('',*,#99,.T.);\n#99=UNSUPPORTED_SHELL('',());",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode sheet with one invalid shell");
+    let decoded = decode_source(source);
 
     assert_eq!(
         decoded.ir().geometry.bodies.len(),
@@ -382,9 +322,7 @@ fn sheet_root_salvages_independent_shells() {
         shell.code,
         cadmpeg_ir::unknown::part::record_undecoded_kind()
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -392,9 +330,7 @@ fn decode_builds_a_sheet_from_a_geometric_surface_set() {
     use cadmpeg_ir::topology::BodyKind;
 
     let bytes = include_bytes!("../../../../tests/fixtures/ap242_geometric_set.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode geometric surface set");
+    let result = decode_source(bytes);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.bodies[0].kind, BodyKind::Sheet);
@@ -414,38 +350,32 @@ fn decode_builds_a_sheet_from_a_geometric_surface_set() {
         result.ir().geometry.faces[0].surface.as_str(),
         "step:data:surface#11"
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
 fn curve_bounded_surface_boundaries_take_the_winding_of_their_role() {
     use cadmpeg_ir::topology::Sense;
 
-    let mut source = String::from_utf8(
-        include_bytes!("../../../../tests/fixtures/ap242_geometric_set.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
-    .replace(
-        "#9=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#7);",
-        "#9=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.F.,#7);",
-    )
-    .replace(
-        "#10=(BOUNDARY_CURVE() ",
-        "#10=(BOUNDARY_CURVE() OUTER_BOUNDARY_CURVE() ",
-    )
-    .replace(
-        "#11=CURVE_BOUNDED_SURFACE('disc',#8,(#10),.F.);",
-        "#11=CURVE_BOUNDED_SURFACE('ring',#8,(#10,#16),.F.);",
-    );
+    let mut source = include_str!("../../../../tests/fixtures/ap242_geometric_set.p21")
+        .replace(
+            "#9=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#7);",
+            "#9=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.F.,#7);",
+        )
+        .replace(
+            "#10=(BOUNDARY_CURVE() ",
+            "#10=(BOUNDARY_CURVE() OUTER_BOUNDARY_CURVE() ",
+        )
+        .replace(
+            "#11=CURVE_BOUNDED_SURFACE('disc',#8,(#10),.F.);",
+            "#11=CURVE_BOUNDED_SURFACE('ring',#8,(#10,#16),.F.);",
+        );
     let end = source.rfind("ENDSEC;").expect("STEP data section end");
     source.insert_str(
         end,
         "#14=CIRCLE('',#6,2.);\n#15=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#14);\n#16=BOUNDARY_CURVE('hole',(#15),.F.);\n",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode a ring");
+    let result = decode_source(source);
     let model = &result.ir().geometry;
     let face = &model.faces[0];
     let cadmpeg_ir::topology::FaceLoops::Classified { outer, .. } = &face.loops else {
@@ -460,19 +390,14 @@ fn curve_bounded_surface_boundaries_take_the_winding_of_their_role() {
         };
         assert_eq!(coedge.sense, expected, "{}", coedge.id);
     }
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 /// The disc fixture as a ring: the radius 5 boundary `#10` and the radius 2
 /// boundary `#16`, listed hole first, on `support`, with no outer boundary
 /// curve and no implicit outer boundary.
 fn unflagged_ring(support: &str, extra: &str) -> cadmpeg_ir::codec::DecodeResult {
-    let mut source = String::from_utf8(
-        include_bytes!("../../../../tests/fixtures/ap242_geometric_set.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
-    .replace(
+    let mut source = include_str!("../../../../tests/fixtures/ap242_geometric_set.p21").replace(
         "#11=CURVE_BOUNDED_SURFACE('disc',#8,(#10),.F.);",
         &format!("#11=CURVE_BOUNDED_SURFACE('ring',{support},(#16,#10),.F.);"),
     );
@@ -483,9 +408,7 @@ fn unflagged_ring(support: &str, extra: &str) -> cadmpeg_ir::codec::DecodeResult
             "#14=CIRCLE('',#6,2.);\n#15=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#14);\n#16=BOUNDARY_CURVE('hole',(#15),.F.);\n{extra}"
         ),
     );
-    StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode a ring")
+    decode_source(source)
 }
 
 #[test]
@@ -493,11 +416,7 @@ fn a_curve_bounded_surface_whose_boundary_does_not_close_is_a_partial_face() {
     // The ring's hole `#16` is an open arc, so the face's stored boundary
     // does not resolve. The support is a B-spline surface, whose own domain
     // is finite: the face is partial still, since the source bounds it.
-    let mut source = String::from_utf8(
-        include_bytes!("../../../../tests/fixtures/ap242_geometric_set.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
-    .replace(
+    let mut source = include_str!("../../../../tests/fixtures/ap242_geometric_set.p21").replace(
         "#11=CURVE_BOUNDED_SURFACE('disc',#8,(#10),.F.);",
         "#11=CURVE_BOUNDED_SURFACE('ring',#21,(#10,#16),.F.);",
     );
@@ -515,9 +434,7 @@ fn a_curve_bounded_surface_whose_boundary_does_not_close_is_a_partial_face() {
          #21=B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#17,#19),(#18,#20)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);
 ",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode a ring with an open boundary");
+    let result = decode_source(source);
     let faces = &result.ir().geometry.faces;
     assert_eq!(faces.len(), 1);
     assert_eq!(
@@ -603,11 +520,7 @@ fn a_sole_unflagged_boundary_is_the_outer_boundary() {
 fn complex_geometric_set_representation_uses_its_named_items() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let mut source = String::from_utf8(include_bytes!(
-        "../../../../tests/fixtures/ap242_geometric_set.p21"
-    )
-    .to_vec())
-    .expect("fixture is UTF-8")
+    let mut source = include_str!("../../../../tests/fixtures/ap242_geometric_set.p21")
     .replace(
         "#12=GEOMETRIC_SET('',(#11));",
         "#12=GEOMETRIC_SET('',(#11,#14,#15));",
@@ -621,9 +534,7 @@ fn complex_geometric_set_representation_uses_its_named_items() {
         end,
         "#14=(CIRCLE('',#6,5.) CURVE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('free circle'));\n#15=UNSUPPORTED_ITEM('');\n",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex geometric surface set");
+    let result = decode_source(source);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.bodies[0].kind, BodyKind::Sheet);
@@ -639,13 +550,8 @@ fn complex_geometric_set_representation_uses_its_named_items() {
         crate::test_support::carrier_name(result.ir(), free_circle.id.as_str()),
         Some("free circle")
     );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains(
-            "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #13 omitted unsupported or unresolved member(s): #15",
-        )
-    }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(reports_loss(result.report(), "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #13 omitted unsupported or unresolved member(s): #15"));
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -653,23 +559,13 @@ pub(crate) fn reader_recovers_a_valid_solid_from_writer_output() {
     use cadmpeg_ir::topology::BodyKind;
 
     let source = unit_cube().expect("unit cube fixture is admitted");
-    let mut bytes = Vec::new();
-    write_step(
-        &source,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode generated cube STEP");
+    let bytes = written_step(&source, StepSchema::Ap214).0;
+    let result = decode_source(bytes);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.bodies[0].kind, BodyKind::Solid);
     assert_eq!(result.ir().geometry.faces.len(), 6);
     assert_eq!(result.ir().geometry.edges.len(), 12);
     assert_eq!(result.ir().geometry.vertices.len(), 8);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }

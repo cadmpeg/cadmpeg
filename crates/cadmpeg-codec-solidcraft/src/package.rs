@@ -22,6 +22,10 @@ use crate::loss::SolidcraftLossCode;
 pub(crate) const MARKER_MEMBER: &str = "container.json";
 /// The design document member.
 pub(crate) const DOCUMENT_MEMBER: &str = "document.json";
+/// Whether `name` is the container marker or the design document.
+pub(crate) fn is_design_member(name: &str) -> bool {
+    name == MARKER_MEMBER || name == DOCUMENT_MEMBER
+}
 /// The drawing document member of a drawing container.
 pub(crate) const DRAWING_MEMBER: &str = "drawing.json";
 /// The marker format of version 1 containers.
@@ -311,20 +315,26 @@ impl<'a> Package<'a> {
         self.archive.open(ctx, name)
     }
 
+    /// The bytes of the member `name` names, `None`
+    /// when the archive holds no such member or its content does not expand.
+    pub(crate) fn readable_member(
+        &self,
+        ctx: &DecodeContext<'a>,
+        name: &str,
+    ) -> Result<Option<View<'a>>, CodecError> {
+        if !self.contains(name) {
+            return Ok(None);
+        }
+        match self.member(ctx, name) {
+            Ok(view) => Ok(Some(view)),
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+
     /// The stored bytes of member `name`, at their offsets in the package.
     pub(crate) fn stored(&self, name: &str) -> Result<View<'a>, CodecError> {
-        let entry = self
-            .archive
-            .entry(name)
-            .ok_or_else(|| CodecError::malformed(format_args!("no member named {name:?}")))?;
-        let range = entry.stored_range()?;
-        usize::try_from(range.start)
-            .ok()
-            .zip(usize::try_from(range.end).ok())
-            .and_then(|(start, end)| View::over_retained(self.root.window()).child(start, end))
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("member {name:?} escapes the package"))
-            })
+        self.archive.stored_member(self.root, name)
     }
 
     /// Summary entries for every member, with their package roles.

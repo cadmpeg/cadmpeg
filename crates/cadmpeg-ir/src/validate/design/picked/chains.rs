@@ -11,6 +11,7 @@
 //! ends are one node where they are one vertex or lie within the linear
 //! tolerance of each other.
 
+use crate::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::feature::FeatureOperation;
@@ -22,6 +23,7 @@ use crate::design::options::{
     BodyForm, CornerRound, SectionCondition, SolidOutput, Support, Thickness, WallSide,
 };
 use crate::design::refs::EntityRef;
+use crate::design::regions::chains;
 use crate::design::selection::{MemberOrder, PickTarget, Picked, Selection, SetSelection};
 use crate::geometry::SolvedCurveGeometry;
 use crate::math::Point3;
@@ -137,51 +139,39 @@ struct Linked {
 /// Two points are one node where they lie within `tolerance` of each other.
 fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
     let mut parent: Vec<usize> = (0..points.len()).collect();
-    for first in 0..points.len() {
-        for second in first + 1..points.len() {
+    let mut order: Vec<usize> = (0..points.len()).collect();
+    order.sort_unstable_by(|&a, &b| points[a].x.total_cmp(&points[b].x));
+    // A norm rounds at most a few units below the gap of one coordinate.
+    let reach = tolerance * (1.0 + 8.0 * f64::EPSILON);
+    for (at, &first) in order.iter().enumerate() {
+        for &second in &order[at + 1..] {
+            if points[second].x - points[first].x > reach {
+                break;
+            }
             if points[first].vector_from(points[second]).norm() <= tolerance {
-                join(&mut parent, first, second);
+                disjoint_set::union(&mut parent, second, first);
             }
         }
     }
-    let mut pieces = parent.clone();
+    let node: Vec<usize> = (0..points.len())
+        .map(|at| disjoint_set::root(&mut parent, at))
+        .collect();
+    let ends: Vec<[usize; 2]> = curves.iter().map(|ends| ends.map(|at| node[at])).collect();
     let mut degree = vec![0; points.len()];
-    for &[start, end] in curves {
-        let (start, end) = (root(&mut parent, start), root(&mut parent, end));
-        degree[start] += 1;
-        degree[end] += 1;
-        join(&mut pieces, start, end);
+    for &at in ends.iter().flatten() {
+        degree[at] += 1;
     }
-    let node: Vec<usize> = (0..points.len()).map(|at| root(&mut parent, at)).collect();
-    let nodes: BTreeSet<usize> = node.iter().copied().collect();
-    let components: BTreeSet<usize> = nodes.iter().map(|&at| root(&mut pieces, at)).collect();
-    let shape = if components.len() > 1 {
-        Shape::Disconnected
-    } else if nodes.iter().any(|&at| degree[at] > 2) {
-        Shape::Branched
-    } else if nodes.iter().all(|&at| degree[at] == 2) {
-        Shape::Closed
-    } else {
-        Shape::Open
+    let shape = match chains::chains(&ends).as_slice() {
+        [] | [chains::Chain::Closed(_)] => Shape::Closed,
+        [chains::Chain::Open(_)] => Shape::Open,
+        [chains::Chain::Branched(_)] => Shape::Branched,
+        _ => Shape::Disconnected,
     };
     Linked {
         shape,
         node,
         degree,
     }
-}
-
-fn root(parent: &mut [usize], mut at: usize) -> usize {
-    while parent[at] != at {
-        parent[at] = parent[parent[at]];
-        at = parent[at];
-    }
-    at
-}
-
-fn join(parent: &mut [usize], first: usize, second: usize) {
-    let (first, second) = (root(parent, first), root(parent, second));
-    parent[first] = second;
 }
 
 /// The one vertex `selection` resolves to in the state.

@@ -1037,6 +1037,51 @@ pub struct Tessellation {
     channels: Vec<TessellationChannel>,
 }
 
+/// A property that a tessellation states beside its vertices, its triangles and
+/// its vertex normals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MeshProperty {
+    /// The source chordal deflection.
+    ChordalDeflection,
+    /// The native source-object association.
+    SourceObject,
+    /// The partition of the vertices into triangle strips.
+    Strips,
+    /// Undirected feature edges.
+    FeatureEdges,
+    /// Shading normals per triangle corner.
+    CornerNormals,
+    /// Source face or region groups of the triangles.
+    TriangleGroups,
+    /// Texture assignments to triangles.
+    TextureAssignments,
+    /// Texture-coordinate sets.
+    TextureCoordinates,
+    /// Additional per-vertex or per-facet data channels.
+    Channels,
+    /// Colours per vertex, corner, or triangle.
+    Colors,
+}
+
+impl MeshProperty {
+    /// The property name a report states.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ChordalDeflection => "chordal deflection",
+            Self::SourceObject => "source object",
+            Self::Strips => "strip partition",
+            Self::FeatureEdges => "feature edges",
+            Self::CornerNormals => "corner normals",
+            Self::TriangleGroups => "triangle groups",
+            Self::TextureAssignments => "texture assignments",
+            Self::TextureCoordinates => "texture coordinates",
+            Self::Channels => "channels",
+            Self::Colors => "colors",
+        }
+    }
+}
+
 /// One source-defined group in a tessellation triangle partition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1160,12 +1205,12 @@ pub struct TessellationChannel {
     count: u32,
 }
 
-fn require_triangle_indices(
+fn require_triangle_indices<'a>(
     vertex_count: usize,
-    triangles: &[[u32; 3]],
+    triangles: impl IntoIterator<Item = &'a [u32; 3]>,
 ) -> Result<(), TessellationError> {
     if triangles
-        .iter()
+        .into_iter()
         .flatten()
         .any(|index| cadmpeg_core::decode::index_from_u32(*index) >= vertex_count)
     {
@@ -1174,6 +1219,30 @@ fn require_triangle_indices(
         ));
     }
     Ok(())
+}
+
+/// Requires each triangle of `mesh` to name vertices of it. A strip's
+/// triangles do so by construction: [`Strips::new`] proves that the vertex
+/// span fits a `u32` index, and [`Strip::new`] that a row holds a triangle.
+fn require_mesh_indices<P, N>(mesh: &TessellationMesh<P, N>) -> Result<(), TessellationError> {
+    match mesh {
+        TessellationMesh::List {
+            vertices,
+            triangles,
+        } => require_triangle_indices(vertices.len(), triangles),
+        TessellationMesh::ShadedList {
+            vertices,
+            triangles,
+        } => require_triangle_indices(vertices.len(), triangles),
+        TessellationMesh::CornerShadedList {
+            vertices,
+            triangles,
+        } => require_triangle_indices(
+            vertices.len(),
+            triangles.iter().map(|triangle| &triangle.corners),
+        ),
+        TessellationMesh::Strips { .. } | TessellationMesh::ShadedStrips { .. } => Ok(()),
+    }
 }
 
 fn require_channel_indices(
@@ -1267,6 +1336,26 @@ fn require_colors(
     }
 }
 
+/// Claims in `memberships` each triangle of `triangles`, which must rise
+/// strictly and name no triangle that is already claimed.
+fn claim_triangles(triangles: &[u32], memberships: &mut [bool]) -> bool {
+    triangles
+        .windows(2)
+        .all(|ordinals| ordinals[0] < ordinals[1])
+        && triangles.iter().all(|ordinal| {
+            usize::try_from(*ordinal)
+                .ok()
+                .and_then(|ordinal| memberships.get_mut(ordinal))
+                .is_some_and(|visited| {
+                    if *visited {
+                        return false;
+                    }
+                    *visited = true;
+                    true
+                })
+        })
+}
+
 fn require_triangle_groups(
     triangle_count: usize,
     triangle_groups: &[TessellationTriangleGroup],
@@ -1281,22 +1370,7 @@ fn require_triangle_groups(
     let mut faces = std::collections::BTreeSet::new();
     let valid = triangle_groups.iter().all(|group| {
         !group.triangles.is_empty()
-            && group
-                .triangles
-                .windows(2)
-                .all(|ordinals| ordinals[0] < ordinals[1])
-            && group.triangles.iter().all(|ordinal| {
-                usize::try_from(*ordinal)
-                    .ok()
-                    .and_then(|ordinal| memberships.get_mut(ordinal))
-                    .is_some_and(|visited| {
-                        if *visited {
-                            return false;
-                        }
-                        *visited = true;
-                        true
-                    })
-            })
+            && claim_triangles(&group.triangles, &mut memberships)
             && group.source_id.as_ref().is_none_or(|source_id| {
                 !source_id.is_empty() && source_ids.insert(source_id.as_str())
             })
@@ -1328,22 +1402,7 @@ fn require_texture_assignments(
                 Some(source_id) => !source_id.is_empty() && source_ids.insert(source_id),
                 None => anonymous_textures.insert(&assignment.texture),
             }
-            && assignment
-                .triangles
-                .windows(2)
-                .all(|ordinals| ordinals[0] < ordinals[1])
-            && assignment.triangles.iter().all(|ordinal| {
-                usize::try_from(*ordinal)
-                    .ok()
-                    .and_then(|ordinal| memberships.get_mut(ordinal))
-                    .is_some_and(|visited| {
-                        if *visited {
-                            return false;
-                        }
-                        *visited = true;
-                        true
-                    })
-            })
+            && claim_triangles(&assignment.triangles, &mut memberships)
     });
     if !valid {
         return Err(tessellation_error(
@@ -1372,18 +1431,8 @@ impl Tessellation {
         mesh: TessellationMesh<FinitePoint3, FiniteVector3>,
         channels: Vec<TessellationChannel>,
     ) -> Result<Self, TessellationError> {
-        let triangle_count = match &mesh {
-            TessellationMesh::Strips { .. } | TessellationMesh::ShadedStrips { .. } => {
-                // Strips::new proved the total vertex span fits a u32 index,
-                // and Strip::new proved each row has at least three vertices.
-                mesh.triangle_count()
-            }
-            _ => {
-                let triangles = mesh.triangles();
-                require_triangle_indices(mesh.vertex_count(), &triangles)?;
-                triangles.len()
-            }
-        };
+        require_mesh_indices(&mesh)?;
+        let triangle_count = mesh.triangle_count();
         require_channel_indices(triangle_count, &channels)?;
         Ok(Self {
             id,
@@ -1411,15 +1460,15 @@ impl Tessellation {
         mesh: TessellationMesh<FinitePoint3, FiniteVector3>,
         channels: Vec<TessellationChannel>,
     ) -> Result<Self, TessellationError> {
-        let triangles = mesh.triangles();
-        require_triangle_indices(mesh.vertex_count(), &triangles)?;
-        require_channel_indices(triangles.len(), &channels)?;
+        require_mesh_indices(&mesh)?;
+        let triangle_count = mesh.triangle_count();
+        require_channel_indices(triangle_count, &channels)?;
         require_feature_edges(mesh.vertex_count(), &self.feature_edges)?;
-        require_triangle_groups(triangles.len(), &self.triangle_groups)?;
-        require_texture_assignments(triangles.len(), &self.texture_assignments)?;
+        require_triangle_groups(triangle_count, &self.triangle_groups)?;
+        require_texture_assignments(triangle_count, &self.texture_assignments)?;
         require_texture_coordinates(
             mesh.vertex_count(),
-            triangles.len(),
+            triangle_count,
             &self.texture_coordinates,
         )?;
         require_colors(&mesh, self.colors.as_ref())?;
@@ -1428,6 +1477,56 @@ impl Tessellation {
             channels,
             ..self
         })
+    }
+
+    /// The properties that the tessellation states, in the order of
+    /// [`MeshProperty`]. A writer matches each one, so that a new property
+    /// stops its build until it writes the property or reports it.
+    pub fn stated_properties(&self) -> impl Iterator<Item = MeshProperty> {
+        let Self {
+            id: _,
+            of: _,
+            state: _,
+            chordal_deflection,
+            source_object,
+            mesh,
+            feature_edges,
+            triangle_groups,
+            texture_assignments,
+            texture_coordinates,
+            colors,
+            channels,
+        } = self;
+        let (strips, corner_normals) = match mesh {
+            TessellationMesh::List { .. } | TessellationMesh::ShadedList { .. } => (false, false),
+            TessellationMesh::CornerShadedList { triangles, .. } => (false, !triangles.is_empty()),
+            TessellationMesh::Strips { .. } | TessellationMesh::ShadedStrips { .. } => {
+                (true, false)
+            }
+        };
+        [
+            (
+                chordal_deflection.is_some(),
+                MeshProperty::ChordalDeflection,
+            ),
+            (source_object.is_some(), MeshProperty::SourceObject),
+            (strips, MeshProperty::Strips),
+            (!feature_edges.is_empty(), MeshProperty::FeatureEdges),
+            (corner_normals, MeshProperty::CornerNormals),
+            (!triangle_groups.is_empty(), MeshProperty::TriangleGroups),
+            (
+                !texture_assignments.is_empty(),
+                MeshProperty::TextureAssignments,
+            ),
+            (
+                !texture_coordinates.is_empty(),
+                MeshProperty::TextureCoordinates,
+            ),
+            (!channels.is_empty(), MeshProperty::Channels),
+            (colors.is_some(), MeshProperty::Colors),
+        ]
+        .into_iter()
+        .filter_map(|(stated, property)| stated.then_some(property))
     }
 
     /// The mesh's vertices, triangles and shading normals.
@@ -1868,5 +1967,8 @@ cadmpeg_core::named_optional_field!(deserialize_channel_flags, u32, "flags");
 cadmpeg_core::named_optional_field!(deserialize_colors, MeshColors, "colors");
 
 mod identity_rewrite;
+
+mod placement;
+pub use placement::MeshPlacementError;
 
 mod serialization;

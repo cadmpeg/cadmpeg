@@ -104,7 +104,12 @@ fn producers<'a>(
     .unwrap();
     let timelines = std::slice::from_ref(&timeline);
     let ordinals = crate::design::features::ordinals(scopes, timelines);
-    crate::design::stored_results::read(scopes, timelines, &ordinals, body_bindings)
+    crate::design::stored_results::read(
+        scopes,
+        timelines,
+        &ordinals,
+        &crate::records::bodies::by_entity::BodyRows::new(body_bindings),
+    )
 }
 
 /// The previous state of a scope that stores none is the state to which its
@@ -512,6 +517,7 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
             &[],
             Default::default(),
             &histories,
+            &[],
             &mut Vec::new(),
         );
         assert!(scope_histories.is_empty());

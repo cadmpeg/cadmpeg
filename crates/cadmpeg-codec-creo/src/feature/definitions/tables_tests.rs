@@ -5,7 +5,6 @@ use crate::feature::definitions::definitions;
 use crate::feature::definitions::definitions_in_ranges;
 use crate::feature::definitions::depdb_definitions;
 use crate::feature::definitions::dimension_table;
-use crate::feature::definitions::entity_intersection;
 use crate::feature::definitions::equation_table;
 use crate::feature::definitions::feature_relation_triples;
 use crate::feature::definitions::feature_skamps;
@@ -18,6 +17,7 @@ use crate::feature::definitions::positional_feature_skamps;
 use crate::feature::definitions::positional_relation_table;
 use crate::feature::definitions::positional_relation_triples;
 use crate::feature::definitions::positional_section_3d;
+use crate::feature::definitions::trim_vertex_corner;
 
 use crate::feature::definitions::positional_variable_table;
 use crate::feature::definitions::relation_table;
@@ -37,6 +37,7 @@ use crate::feature::definitions::FeatureVariableRow;
 use crate::feature::definitions::FeatureVariableTable;
 use crate::feature::definitions::ReferencePlanes;
 use crate::feature::definitions::ScalarLane;
+use crate::test_support::variable_row;
 
 use crate::psb;
 use crate::scalar;
@@ -51,6 +52,17 @@ fn reconciled_points(
     (reconciled.points, reconciled.ambiguous)
 }
 const POSITIONAL_DIMENSION_INPUT: &[u8] = &[1, 0x00, 0x04, 0xa6, 0, 0x18, 44];
+
+/// A variable row that states a value and no guess or solver attributes.
+fn unguessed_row(variable_type: u32, key: u32, value: f64, offset: usize) -> FeatureVariableRow {
+    FeatureVariableRow {
+        guess: ScalarLane::Undefined,
+        known: None,
+        homogeneity: None,
+        offset,
+        ..variable_row(variable_type, key, Some(value))
+    }
+}
 
 #[test]
 fn positional_dimension_keeps_the_unresolved_token() {
@@ -490,18 +502,7 @@ fn variable_tables_retain_extents_without_decoded_rows() {
 
 #[test]
 fn variable_table_withholds_duplicate_coordinate_identities() {
-    let row = |variable_type, value, offset| FeatureVariableRow {
-        variable_type: crate::feature::definitions::VariableType::from(variable_type),
-        key: 7,
-        value: ScalarLane::Value(value),
-        value_body: Vec::new(),
-        guess: ScalarLane::Undefined,
-        guess_body: Vec::new(),
-        known: None,
-        homogeneity: None,
-        uvar_id: None,
-        offset,
-    };
+    let row = |variable_type, value, offset| unguessed_row(variable_type, 7, value, offset);
     let table = FeatureVariableTable {
         rows_end: 0,
         declared_count: 3,
@@ -519,23 +520,15 @@ fn variable_table_withholds_duplicate_coordinate_identities() {
 
 #[test]
 fn radius_variables_do_not_create_section_points() {
-    let row = |variable_type, key, value, offset| FeatureVariableRow {
-        variable_type: crate::feature::definitions::VariableType::from(variable_type),
-        key,
-        value: ScalarLane::Value(value),
-        value_body: Vec::new(),
-        guess: ScalarLane::Undefined,
-        guess_body: Vec::new(),
-        known: None,
-        homogeneity: None,
-        uvar_id: None,
-        offset,
-    };
     let table = FeatureVariableTable {
         rows_end: 0,
         declared_count: 3,
         entity_ref: Some(119),
-        rows: vec![row(1, 7, 2.0, 10), row(2, 7, 3.0, 20), row(3, 99, 4.0, 30)],
+        rows: vec![
+            unguessed_row(1, 7, 2.0, 10),
+            unguessed_row(2, 7, 3.0, 20),
+            unguessed_row(3, 99, 4.0, 30),
+        ],
         offset: 5,
     };
 

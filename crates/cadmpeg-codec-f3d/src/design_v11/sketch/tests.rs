@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests of the planar and spatial sketches of a Fusion design.
 
+use cadmpeg_test_support::design::bare_feature;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::serde_erase::json;
@@ -8,7 +9,7 @@ use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{
@@ -18,15 +19,15 @@ use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::Spacing;
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
-    RadialMeasure, SketchConstraint as Stated, SketchOffset, SketchPattern, SketchPatternAxis,
-    SketchPatternDirection as PatternDirection, SketchPatternInstance, SketchPatternLayout,
-    SketchPlane, SketchPolygon, SketchRelation, TextAlign, TextLayout,
+    AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand,
+    Planar, RadialMeasure, SketchConstraint as Stated, SketchOffset, SketchPattern,
+    SketchPatternAxis, SketchPatternDirection as PatternDirection, SketchPatternInstance,
+    SketchPatternLayout, SketchPlane, SketchPolygon, SketchRelation, TextAlign, TextLayout,
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::selection::{Anchor, PrincipalEntity};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle};
@@ -39,7 +40,7 @@ use crate::design::parameters::Parameter;
 use crate::design::sketches::{
     NativeOperandField, OffsetParameter, Sketch, SketchAxis, SketchCircularPattern,
     SketchCircularPatternInstance, SketchConstraint, SketchConstraintDefinition, SketchEntity,
-    SketchGeometry, SketchLocus, SketchNativeOperand, SketchOffsetPair, SketchPatternDirection,
+    SketchGeometry, SketchNativeOperand, SketchOffsetPair, SketchPatternDirection,
     SketchPatternDistance, SketchRectangularPattern, Sketches, SpatialSketch,
     SpatialSketchConstraint, SpatialSketchConstraintDefinition, SpatialSketchEntity,
     SpatialSketchGeometry,
@@ -47,6 +48,7 @@ use crate::design::sketches::{
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity, SketchTextLayout};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 mod derivations;
 mod loci;
@@ -268,20 +270,11 @@ fn line_to(u: f64) -> Option<SketchGeometry> {
 
 fn unresolved_sketch(id: &str) -> Feature {
     Feature {
-        unstated: None,
-        id: FeatureId::mint(id).unwrap(),
         name: Some("Sketch1".to_owned()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Sketch),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
+        ..bare_feature(
+            FeatureId::mint(id).unwrap(),
+            FeatureOperation::unresolved(OperationFamily::Sketch),
+        )
     }
 }
 
@@ -988,6 +981,58 @@ fn a_document_with_no_timeline_item_and_no_sketch_holds_its_construction_feature
 }
 
 #[test]
+fn spatial_point_without_construction_flag_charges_no_loss_and_surface_charges_loss() {
+    let mut model = model();
+    model.planar.clear();
+    let sketch = SpatialSketchId::mint(SPATIAL).unwrap();
+    model.spatial = vec![SpatialSketch {
+        id: sketch.clone(),
+        name: Some("Path".to_owned()),
+        visible: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    }];
+    let point = SpatialSketchEntity::new(
+        SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#20:pt").unwrap(),
+        sketch.clone(),
+        SpatialSketchGeometry::point(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+    );
+    let surface_geometry = cadmpeg_ir::geometry::nurbs::BsplineSurface::new(
+        1,
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+            vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+        ],
+    )
+    .unwrap();
+    let surface = SpatialSketchEntity::new(
+        SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#20:surf").unwrap(),
+        sketch,
+        SpatialSketchGeometry::NurbsSurface {
+            surface: surface_geometry,
+        },
+    );
+    model.spatial_entities = vec![point, surface];
+    let (decoded, losses) = restated(&model, &super::Incidence::default());
+    assert_eq!(decoded.spatial_entities.len(), 2);
+    assert_eq!(decoded.spatial_entities[0].construction, Some(false));
+    assert_eq!(decoded.spatial_entities[1].construction, Some(false));
+    assert!(!names(
+        &losses,
+        F3dLossCode::SketchSpatialConstructionAssumed,
+        decoded.spatial_entities[0].id.as_str()
+    ));
+    assert!(names(
+        &losses,
+        F3dLossCode::SketchSpatialConstructionAssumed,
+        decoded.spatial_entities[1].id.as_str()
+    ));
+}
+
+#[test]
 fn decoded_construction_keeps_false_distinct_from_absent() {
     let incidence = super::Incidence {
         construction: std::collections::HashMap::from([
@@ -1033,4 +1078,82 @@ fn unscoped_spatial_sketch_owner_keeps_its_source_record() {
     );
     assert_eq!(owner.name.as_deref(), Some("Path"));
     assert_eq!(owner.suppressed, None);
+}
+
+#[test]
+fn a_spatial_elliptical_arc_is_its_ellipse_and_a_curve_without_one_states_its_kind() {
+    let mut model = model();
+    model.planar.clear();
+    model.entities.clear();
+    model.constraints.clear();
+    let sketch = SpatialSketchId::mint(SPATIAL).unwrap();
+    let stored = |key: &str, geometry| {
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("f3d:model:spatial-sketch-entity#20:{key}"))
+                .unwrap(),
+            sketch.clone(),
+            geometry,
+        )
+    };
+    let arc = SpatialSketchGeometry::ellipse(
+        Point3::new(0.0, 0.0, 0.0),
+        [
+            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+        ],
+        [
+            cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap(),
+            cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),
+        ],
+        Some([Angle::new(0.5).unwrap(), Angle::new(1.5).unwrap()]),
+    )
+    .unwrap();
+    model.spatial = vec![SpatialSketch {
+        id: sketch.clone(),
+        name: None,
+        visible: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    }];
+    model.spatial_entities = vec![
+        stored("arc", arc),
+        stored("curve", SpatialSketchGeometry::Native { kind: "curve" }),
+    ];
+    model.spatial_constraints.clear();
+
+    let (out, losses) = restated(&model, &NO_INCIDENCE);
+    let [arc, native] = out.spatial_entities.as_slice() else {
+        panic!("two entities: {:#?}", out.spatial_entities);
+    };
+    let EntityDefinition::Free(cadmpeg_ir::design::ops::sketch::SpatialCurve::Bounded(bounded)) =
+        &arc.definition
+    else {
+        panic!("a bounded curve: {arc:#?}");
+    };
+    let cadmpeg_ir::geometry::InlineCurve::Ellipse(ellipse) = &bounded.carrier else {
+        panic!("an ellipse: {bounded:#?}");
+    };
+    assert_eq!(
+        [ellipse.major_radius().get(), ellipse.minor_radius().get()],
+        [4.0, 2.0]
+    );
+    assert_eq!(
+        bounded.range.map(|range| [range.lower(), range.upper()]),
+        Some([0.5, 1.5])
+    );
+    assert!(matches!(
+        &native.definition,
+        EntityDefinition::Defined { form, solved: None }
+            if matches!(**form, EntityForm::Native(_))
+    ));
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchEntityNative,
+        native.id.as_str()
+    ));
+    assert!(!names(
+        &losses,
+        F3dLossCode::DesignSketchEntityNative,
+        arc.id.as_str()
+    ));
 }

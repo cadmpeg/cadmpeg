@@ -9,6 +9,7 @@ use crate::scalar::revolution_frames;
 use crate::{psb, scalar};
 
 const EPS_ROTATION_DOT_ROUNDOFF: f64 = 8.0 * f64::EPSILON;
+const ENVELOPE_EXTENT_TOLERANCE: f64 = 1.0e-4;
 
 #[derive(Clone, Copy)]
 struct Envelope {
@@ -141,40 +142,15 @@ fn bounded_frame(
 }
 
 fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bool {
-    let u = frame.frame().ref_direction();
     let axis = frame.frame().axis();
-    let v = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(u)),
-    );
-    let origin = frame.frame().origin();
-    let radius = frame.radius().get();
-    let [angular, axial] = envelope.bounds;
-    let lower = angular[0].rem_euclid(std::f64::consts::TAU);
-    let upper = lower + angular[1] - angular[0];
     let scale = envelope
         .corners
         .into_iter()
         .flatten()
-        .chain(origin)
+        .chain(frame.frame().origin())
         .map(f64::abs)
-        .fold(radius.max(1.0), f64::max);
-    for coordinate in 0..3 {
-        let at = |angle: f64| radius * (u[coordinate] * angle.cos() + v[coordinate] * angle.sin());
-        let mut radial_min = at(lower).min(at(upper));
-        let mut radial_max = at(lower).max(at(upper));
-        let stationary = v[coordinate].atan2(u[coordinate]);
-        for angle in [stationary, stationary + std::f64::consts::PI] {
-            let lifted = lower + (angle - lower).rem_euclid(std::f64::consts::TAU);
-            if lifted <= upper + EPS_INLINE_WITNESS {
-                radial_min = radial_min.min(at(lifted));
-                radial_max = radial_max.max(at(lifted));
-            }
-        }
-        let heights = axial.map(|value| axis[coordinate] * value);
-        let computed = [
-            origin[coordinate] + radial_min + heights[0].min(heights[1]),
-            origin[coordinate] + radial_max + heights[0].max(heights[1]),
-        ];
+        .fold(frame.radius().get().max(1.0), f64::max);
+    for (coordinate, computed) in frame.patch_box(envelope.bounds).into_iter().enumerate() {
         let stored = [
             envelope.corners[0][coordinate].min(envelope.corners[1][coordinate]),
             envelope.corners[0][coordinate].max(envelope.corners[1][coordinate]),
@@ -183,9 +159,10 @@ fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bo
             return false;
         }
         let tolerance = EPS_INLINE_WITNESS * scale;
+        let extent_tolerance = ENVELOPE_EXTENT_TOLERANCE * scale;
         let axial_coordinate = axis[coordinate].abs() >= 1.0 - super::EPS_INLINE_FRAME;
-        if stored[0] < computed[0] - tolerance
-            || stored[1] > computed[1] + tolerance
+        if stored[0] < computed[0] - extent_tolerance
+            || stored[1] > computed[1] + extent_tolerance
             || ((exact || axial_coordinate)
                 && computed
                     .into_iter()
@@ -759,5 +736,40 @@ mod tests {
             .expect("valid frame");
         assert_eq!(end, matrix.len());
         assert_eq!(slots.get()[11], -0.5);
+    }
+
+    #[test]
+    fn revolution_envelope_agreement_limits_stored_extents_to_the_carrier_box() {
+        let frame = PositionalCylinderFrame::new(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            1.0,
+            Some(2.0),
+        )
+        .expect("cylinder frame");
+        let interior = Envelope {
+            bounds: [[0.0, std::f64::consts::FRAC_PI_2], [0.0, 2.0]],
+            corners: [[0.25, 0.25, 0.0], [0.75, 0.75, 2.0]],
+            end: 0,
+            parameter_literal: false,
+        };
+        assert!(agrees(interior, frame, false));
+        let rounded = Envelope {
+            corners: [[-1.0e-5, -1.0e-5, 0.0], [1.00001, 1.00001, 2.0]],
+            ..interior
+        };
+        assert!(agrees(rounded, frame, false));
+        assert!(!agrees(rounded, frame, true));
+        let outside = Envelope {
+            corners: [[-0.25, -0.25, 0.0], [1.25, 1.25, 2.0]],
+            ..interior
+        };
+        assert!(!agrees(outside, frame, false));
+        let axial_mismatch = Envelope {
+            corners: [[0.25, 0.25, 0.0], [0.75, 0.75, 1.9]],
+            ..interior
+        };
+        assert!(!agrees(axial_mismatch, frame, false));
     }
 }

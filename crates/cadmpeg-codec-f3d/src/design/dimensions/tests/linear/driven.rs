@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::presentation_frame;
 use super::super::project_dimension_constraints;
 use super::super::EPS_DIMENSION_PROJECTION_LINEAR;
-use super::{exact_pair, ExactPair};
+use super::{
+    exact_pair, ExactPair, Point2, SketchConstraintDefinition, SketchEntity, SketchGeometry,
+};
 use crate::design::dimensions::TypedFrameConflicts;
 use crate::design::test_support::typed_annotation_of;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 /// The 129-byte linear measurement, then the text frame's style byte, four
 /// style values, its byte and its zero byte.
@@ -89,33 +93,15 @@ fn presentation(stream: &str, style: u8) -> DesignDimensionPresentationFrame {
 fn presentation_of(stream: &str, bytes: Vec<u8>) -> DesignDimensionPresentationFrame {
     let mut presentation_bytes = vec![0];
     presentation_bytes.extend(bytes);
+    let id = format!("{stream}:design-dimension-presentation-frame#60");
     DesignDimensionPresentationFrame {
-        id: format!("{stream}:design-dimension-presentation-frame#60"),
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("289".to_owned()).unwrap(),
         record_index: 60,
-        frame_length: 0,
-        operands: [40, 41]
-            .into_iter()
-            .map(
-                |record_index| crate::records::dimensions::DesignDimensionPresentationOperand {
-                    geometry_record_index: std::num::NonZeroU32::new(record_index).unwrap(),
-                    geometry_reference_offset: 0,
-                    role: 0,
-                    role_offset: 0,
-                },
-            )
-            .collect(),
         presentation_bytes: presentation_bytes.into(),
-        presentation_byte_offset: 0,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("291".to_owned())
-            .unwrap(),
-        paired_byte_offset: 0,
         owner_reference: 100,
-        owner_reference_offset: 0,
         governing_owner_record_index: 21,
         governing_parameter_record_index: 20,
         governing_companion_record_index: 22,
+        ..presentation_frame(id, [40, 41])
     }
 }
 
@@ -136,7 +122,7 @@ fn a_driven_parameter_makes_its_constraint_driven() {
         .clone()
         .with_flags(crate::records::parameters::DesignParameterFlags {
             driven: true,
-            favorite: false,
+            ..Default::default()
         })
         .unwrap();
     let driven_constraints = project_dimension_constraints(
@@ -218,6 +204,67 @@ fn a_driven_text_style_makes_the_constraint_driven() {
     }
 }
 
+/// The literal of a driven dimension can be older than its geometry (f3d.md
+/// §3.1, "Sketch dimensions"), so the operands of its presentation frame are
+/// checked against the measured value of the frame.
+#[test]
+fn a_driven_presentation_frame_binds_operands_at_its_measured_value() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        points,
+        sketch,
+        mut entities,
+        ..
+    } = exact_pair();
+    assert_eq!(parameter.evaluated_value().get(), 0.2);
+    entities[1] = SketchEntity::new(
+        entities[1].id().clone(),
+        sketch,
+        SketchGeometry::point(Point2::new(0.0, 3.0)).unwrap(),
+    )
+    .with_native_ref(entities[1].native_ref.clone());
+    let definitions = |style: u8| {
+        crate::design::dimensions::project_dimension_constraints(
+            &crate::design::dimensions::DimensionConstraintInputs {
+                placements: std::slice::from_ref(&placement),
+                parameters: std::slice::from_ref(&parameter),
+                owners: std::slice::from_ref(&owner),
+                pairs: &[],
+                groups: &[],
+                annotation_frames: &[],
+                null_pairs: &[],
+                companions: std::slice::from_ref(&companion),
+                recipe_records: &[],
+                points: &points,
+                curves: &[],
+                entities: &entities,
+            },
+            &[presentation_of(stream, measured(style, 0.3))],
+            &[],
+            EPS_DIMENSION_PROJECTION_LINEAR,
+        )
+        .0
+        .into_iter()
+        .map(|constraint| constraint.definition)
+        .collect::<Vec<_>>()
+    };
+    let driven = definitions(1);
+    assert!(
+        matches!(
+            driven.as_slice(),
+            [SketchConstraintDefinition::VerticalDistance { first, second, .. }]
+                if *first == SketchLocus::Entity(entities[0].id().clone())
+                    && *second == SketchLocus::Entity(entities[1].id().clone())
+        ),
+        "{driven:#?}"
+    );
+    assert!(definitions(0).is_empty());
+}
+
 /// A parameter of a driven dimension is driven: its record's trailer states
 /// the driven flag, or its annotation or presentation frame stores the driven
 /// text style.
@@ -233,7 +280,7 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
         .clone()
         .with_flags(crate::records::parameters::DesignParameterFlags {
             driven: true,
-            favorite: false,
+            ..Default::default()
         })
         .unwrap();
     let measurement =
@@ -249,8 +296,7 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
                     ..Default::default()
                 },
                 &mut Vec::new(),
-            )
-            .unwrap();
+            );
             let [parameter] = parameters.as_slice() else {
                 panic!("one parameter: {parameters:?}")
             };
@@ -306,7 +352,7 @@ fn a_driven_dimension_projects_using_its_frame_measurement_not_its_stale_record(
         .clone()
         .with_flags(crate::records::parameters::DesignParameterFlags {
             driven: true,
-            favorite: false,
+            ..Default::default()
         })
         .unwrap();
     // Move the second point so the solved distance is 2.5 mm while the raw

@@ -5,13 +5,13 @@
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::names::{CodecName, NameKind};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
 use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::surface::{
-    BoundaryFill, CurveDefinition, CurveFeature, Extend, ExtendLimit, ImplicitSection,
-    ImplicitSweep, Knit, Patch, PatchBounds, PatchEdge,
+    BoundaryFill, CurveDefinition, CurveFeature, Extend, ExtendLimit, ExtendMethod,
+    ImplicitSection, ImplicitSweep, Knit, Patch, PatchBounds, PatchEdge,
 };
 use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
@@ -20,9 +20,11 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, Hand, NativeOption, NativeOptions, PathRef, SheetOutput, SolidOutput,
     Solidify, Thickness,
 };
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
-use cadmpeg_ir::math::{portable::Portable, Vector3};
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
+use cadmpeg_ir::design::selection::{
+    Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule,
+};
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -44,6 +46,7 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
             side: None,
         }),
+        join: None,
         boolean: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -65,16 +68,120 @@ pub(super) fn offset(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the method of a surface extension");
+/// The class of an untrimmed surface, which runs an edge or a whole face out to
+/// the natural boundary of its surface.
+const UNTRIM_CLASS: &str = "moUnTrimRefSurf_c";
+
+/// An untrimmed surface: the edges, or the faces whose edges all go, and the
+/// percentage that it stores beside picked edges.
+fn untrim(mut reader: Reader<'_>) -> FeatureOperation {
+    let mut native_options = NativeOptions::new();
+    let context = reader.context;
+    let walked = context.read.extension(reader.record);
+    let stored = walked.map_or(&[][..], |(walked, _)| &walked.edges);
+    let whole_faces = stored
+        .iter()
+        .flatten()
+        .filter(|entity| entity.names_face())
+        .count();
+    let picks = stored.iter().map(|entity| reader.entity(entity.as_ref()?));
+    let picks = picks.collect::<Option<Vec<_>>>();
+    let picks = picks.and_then(|picks| Members::new(picks).ok());
+    let picks = picks.filter(|_| !stored.is_empty());
+    let edges = match picks {
+        Some(seeds) if whole_faces == stored.len() => reader.selection(Picks::Rule {
+            terms: vec![RuleTerm {
+                rule: SelectionRule::Of {
+                    kind: NameKind::Edge,
+                },
+                seeds,
+                propagation: None,
+            }],
+            excluded: Vec::new(),
+            resolved: None,
+        }),
+        Some(edges) if whole_faces == 0 => {
+            let percentage = context.read.untrim_percentage(reader.record);
+            if let Some(percentage) = percentage.and_then(FiniteReal::new) {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("sldprt:untrim_distance"),
+                    NativeOption::Real(Dimension::Literal(percentage)),
+                );
+            }
+            reader.selection(Picks::Named(edges))
+        }
+        _ => reader.unread_picks("the edges of an untrimmed surface"),
+    };
     FeatureOperation::Extend(Box::new(Extend {
-        edges: reader.unread_picks("the edges of a surface extension"),
-        limit: reader
-            .size(&LENGTH, Length::new, "the distance of a surface extension")
-            .map(ExtendLimit::Distance),
-        method: None,
+        edges,
+        limit: Some(ExtendLimit::Natural),
+        method: Some(ExtendMethod::Natural),
         output: None,
-        native_options: NativeOptions::new(),
+        native_options,
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+/// A surface extension: the edges, the distance or the entity that it runs to,
+/// and how the surface continues. An extension that makes no face of its own
+/// continues the surface of each edge; one that does adds faces beside it.
+pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
+    if reader.record.input_class.as_deref() == Some(UNTRIM_CLASS) {
+        return untrim(reader);
+    }
+    let mut native_options = NativeOptions::new();
+    let walked = reader.context.read.extension(reader.record);
+    let edges = walked.filter(|(walked, _)| !walked.edges.is_empty());
+    let edges = edges.and_then(|(walked, _)| {
+        let edges = walked.edges.iter();
+        let edges = picks::named(edges.map(|edge| reader.entity(edge.as_ref()?)))?;
+        Some(reader.selection(edges))
+    });
+    let edges = edges.unwrap_or_else(|| reader.unread_picks("the edges of a surface extension"));
+    let limit = if let Some((_, target)) = walked.filter(|(walked, _)| walked.up_to) {
+        let target = picks::named(std::iter::once(
+            target.and_then(|target| reader.reached(target)),
+        ));
+        Some(ExtendLimit::UpTo(match target {
+            Some(target) => reader.selection(target),
+            None => reader.unread_picks("the end of a surface extension"),
+        }))
+    } else {
+        let distance = reader.size(&LENGTH, Length::new, "the distance of a surface extension");
+        let shown = |reader: &Reader<'_>, name: &str| {
+            Some(reader.value(name, &LENGTH, Length::new)?.0?.get())
+        };
+        // Each edge shows the distance with a dimension of its own.
+        let first = shown(&reader, "D1");
+        for name in reader.dimensions() {
+            if name != "D1" && first.is_some() && shown(&reader, name) == first {
+                native_options.extend(reader.kept(
+                    name,
+                    &LENGTH,
+                    Length::new,
+                    NativeOption::Length,
+                ));
+            }
+        }
+        distance.map(ExtendLimit::Distance)
+    };
+    let method = walked.map(|(walked, _)| {
+        reader.out.extension_methods.push(reader.feature.id.clone());
+        if walked.own_faces {
+            ExtendMethod::Tangent
+        } else {
+            ExtendMethod::Natural
+        }
+    });
+    if method.is_none() {
+        reader.unread("the method of a surface extension");
+    }
+    FeatureOperation::Extend(Box::new(Extend {
+        edges,
+        limit,
+        method,
+        output: None,
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }
@@ -195,13 +302,26 @@ fn edge_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
 }
 
 /// The boundary of a planar surface: the edge selections its record states,
+/// else the sketch or the edges that the archive walk gives,
 /// else the two defining component paths of its interval, which the decoder
 /// charges because no stored result tests that pair.
 fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
     if let Some(boundary) = edge_boundary(reader) {
         return Some(boundary);
     }
-    let stored = reader.context.read.faces(reader.record);
+    let read = reader.context.read;
+    if let [sketch] = read.children(reader.record)[..] {
+        if let Some(sketch) = reader.sketch(&sketch.id) {
+            return Some(sketch);
+        }
+    }
+    let edges = read.surface_edges(reader.record);
+    let edges = edges.filter(|edges| !edges.is_empty());
+    let edges = edges.map(|edges| edges.into_iter().map(|edge| reader.entity(edge)));
+    if let Some(edges) = edges.and_then(picks::named) {
+        return Some(reader.selection(edges));
+    }
+    let stored = read.faces(reader.record);
     if stored.len() != 2 {
         return None;
     }
@@ -418,39 +538,18 @@ fn helix_taper(reader: &mut Reader<'_>, angle: Angle) -> HelixTaper {
 /// A frame whose axis advances the fitted curve, and whose x axis places its
 /// first point at the source's stated start angle.
 fn fitted_frame(fit: &crate::resolved_features::helix::Fit) -> Option<FrameValue> {
-    let axis = if fit.pitch.get() < 0.0 {
-        Vector3::new(-fit.axis.x, -fit.axis.y, -fit.axis.z)
+    let axis = UnitVector3::normalized(fit.axis)?;
+    let z_axis = if fit.pitch.get() < 0.0 {
+        axis.negated()
     } else {
-        fit.axis
+        axis
     };
-    let axis_unit = UnitVector3::normalized(axis)?;
-    let z_raw = *axis_unit.as_raw();
-    let radial = Vector3::new(
-        fit.first.x - fit.origin.x,
-        fit.first.y - fit.origin.y,
-        fit.first.z - fit.origin.z,
-    );
-    let along = radial.dot(z_raw);
-    let radial = UnitVector3::normalized(Vector3::new(
-        radial.x - along * z_raw.x,
-        radial.y - along * z_raw.y,
-        radial.z - along * z_raw.z,
-    ))?;
-    let radial_axis = *radial.as_raw();
-    let cross_axis = z_raw.cross(radial_axis);
+    let radial =
+        UnitVector3::normalized(z_axis.perpendicular_part(fit.first.vector_from(fit.origin)))?;
+    let (radial, side) = (*radial.as_raw(), z_axis.as_raw().cross(*radial.as_raw()));
     let (sin, cos) = fit.start_angle.get().portable_sin_cos();
-    let start_axis = UnitVector3::normalized(Vector3::new(
-        radial_axis.x * cos - cross_axis.x * sin,
-        radial_axis.y * cos - cross_axis.y * sin,
-        radial_axis.z * cos - cross_axis.z * sin,
-    ))?;
-    let side_axis = UnitVector3::normalized(z_raw.cross(*start_axis.as_raw()))?;
-    Some(FrameValue {
-        origin: FinitePoint3::new(fit.origin)?,
-        x_axis: start_axis,
-        y_axis: side_axis,
-        z_axis: axis_unit,
-    })
+    let x_axis = UnitVector3::normalized(radial.scale(cos) - side.scale(sin))?;
+    FrameValue::from_axes(FinitePoint3::new(fit.origin)?, z_axis, x_axis)
 }
 
 #[cfg(test)]

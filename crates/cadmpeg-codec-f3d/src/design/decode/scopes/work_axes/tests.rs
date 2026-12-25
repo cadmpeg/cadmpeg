@@ -171,13 +171,10 @@ fn work_axis_legacy_discovery_retains_registered_siblings_and_actual_unsupported
                             44,
                             42,
                         ]);
-                    draft.layout_fixture_references();
-                    draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                    draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                    draft.layout_fixture_tail();
+                    draft.layout_fixture_frame();
                 })
                 .unwrap();
-            let mut entities = HashMap::new();
+            let mut entities = crate::design::decode::meta::StreamTypes::default();
             let mut classes = HashMap::new();
             if unsupported {
                 entities.insert(40, (POINT_DIRECTION_TYPE_GUID, 99));

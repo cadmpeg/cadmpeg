@@ -1,8 +1,9 @@
 //! Draft-operation plane and face operands.
 
 use super::axes::without_rounding;
+use super::component_paths::same_component_path_semantics;
 use super::is_class_token;
-use super::scalars::FeatureObjectNames;
+use super::scalars::FeatureObjects;
 use super::selections::{
     compact_mixed_component_path, component_vector_path_at, is_component_vector_selector,
     COMPACT_EDGE_VECTOR_MARKER,
@@ -533,17 +534,6 @@ fn same_draft_anchor(left: &DraftAnchor, right: &DraftAnchor) -> bool {
     }
 }
 
-fn same_component_path_semantics(
-    left: &[FeatureInputComponentPathEntry],
-    right: &[FeatureInputComponentPathEntry],
-) -> bool {
-    left.len() == right.len()
-        && left.iter().zip(right).all(|(left, right)| {
-            left.type_signature[4..8] == right.type_signature[4..8]
-                && left.local_id == right.local_id
-        })
-}
-
 fn unique_declared_plane_reference_token(lane: &FeatureInputLane) -> Option<[u8; 2]> {
     let mut tokens = lane.classes.iter().filter_map(|class| {
         if class.name != "moPlaneRef_w" {
@@ -732,27 +722,14 @@ fn draft_operand_candidates(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
 ) -> Result<Vec<(String, DraftOperands)>, CodecError> {
-    let names = FeatureObjectNames::new(&lane.names);
-    let mut objects = Vec::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        if let Some(name) = names.of(feature) {
-            objects.push((name.offset, feature));
-        }
-    }
-    objects.sort_unstable_by_key(|(left, _)| *left);
+    let objects = FeatureObjects::new(histories, lane);
     let mut candidates = Vec::new();
-    for (index, (start, feature)) in objects.iter().enumerate() {
-        let Ok(start) = usize::try_from(*start) else {
+    for feature in histories.iter().flat_map(|history| &history.features) {
+        let Some(span) = objects.span(feature) else {
             continue;
         };
-        let end = objects
-            .get(index + 1)
-            .and_then(|(offset, _)| usize::try_from(*offset).ok())
-            .unwrap_or(lane.native_payload.len());
-        if let Some(operands) = draft_operands(feature, lane, start, end)? {
-            let mut id = String::new();
-            id.push_str(&feature.id);
-            candidates.push((id, operands));
+        if let Some(operands) = draft_operands(feature, lane, span.start, span.end)? {
+            candidates.push((feature.id.clone(), operands));
         }
     }
     Ok(candidates)
@@ -760,6 +737,8 @@ fn draft_operand_candidates(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::history::bare_feature;
+    use crate::test_support::history::bare_lane;
     mod declared_neutral;
 
     use super::super::selections::COMPACT_EDGE_VECTOR_MARKER;
@@ -816,21 +795,12 @@ mod tests {
 
     fn draft_feature() -> Feature {
         Feature {
-            id: "draft".into(),
-            parent: "history".into(),
             xml_tag: "Draft".into(),
-            tree_parent: None,
             source_id: FeatureSource::from_value(7),
-            ordinal: 0,
             name: "Draft1".into(),
             kind: "Draft".into(),
             input_class: Some("moDraft_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature("draft")
         }
     }
 
@@ -922,10 +892,7 @@ mod tests {
         let object_end = payload.len();
         let feature = draft_feature();
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: payload.into(),
-            classes: Vec::new(),
             names: vec![FeatureInputName {
                 id: "name".into(),
                 parent: "lane".into(),
@@ -934,15 +901,7 @@ mod tests {
                 value: "Draft1".into(),
                 object_id: ObjectId::from_value(7),
             }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
 
         let super::CompactDraftSelection(_, parting_paths, parsed_parting_end) =
@@ -1006,8 +965,6 @@ mod tests {
         payload.extend(token.to_le_bytes());
         let feature = draft_feature();
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: payload.into(),
             classes: vec![FeatureInputClass {
                 id: "plane-ref".into(),
@@ -1024,15 +981,7 @@ mod tests {
                 value: "Draft1".into(),
                 object_id: ObjectId::from_value(7),
             }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
         let neutral = draft_plane_reference_at(&lane.native_payload, object_start, class_offset)
             .expect("neutral-plane record");

@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
 use cadmpeg_ir::design::options::{
     BodyForm, BooleanOp, ProjectionDirection, SolidOutput, SymmetricMeasure,
 };
-use cadmpeg_ir::design::selection::PickTarget;
+use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::NonzeroVector3;
 use cadmpeg_ir::units::UnitVector3;
@@ -23,7 +23,7 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool, SplitTool,
+    CombineOp, DraftHold, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool, SplitTool,
     Termination, TrimSide,
 };
 
@@ -127,6 +127,10 @@ fn missing(operation: &Operation) -> Option<&'static str> {
             designation: Some(_),
             ..
         } => Some("the thread designation has no standard"),
+        Operation::Draft {
+            hold: DraftHold::Face { .. },
+            ..
+        } => Some("the role of the face that the draft holds is not read"),
         Operation::MirrorBodies { .. } => {
             Some("the mirror source has no v11 copy or replacement disposition")
         }
@@ -195,12 +199,30 @@ fn project(
             body_ops::SplitTool::Plane(Box::new(swept::datum_plane(plane)?)),
             kept(*keep),
         ),
+        Operation::TrimAtSketch {
+            targets,
+            native,
+            curves,
+            keep,
+        } => body::split_with_method(
+            selections::set(selections::state_body(Some(targets))?)?,
+            sketch_tool(native, curves)?,
+            Some(sketch_projection()),
+            kept(*keep),
+        ),
         Operation::SplitBody {
             targets,
             tool,
             extend,
         } => {
+            let method = match tool {
+                SplitTool::Sketch { .. } => sketch_projection(),
+                SplitTool::Plane { .. } | SplitTool::Surface { .. } => {
+                    body_ops::SplitMethod::Intersect
+                }
+            };
             let tool = match tool {
+                SplitTool::Sketch { native, curves } => sketch_tool(native, curves)?,
                 SplitTool::Plane { plane } if extend.is_some() => {
                     return Err("the split body states a tool extension beside a plane");
                 }
@@ -218,9 +240,10 @@ fn project(
                     }),
                 },
             };
-            body::split(
+            body::split_with_method(
                 selections::set(selections::state_body(Some(targets))?)?,
                 tool,
+                Some(method),
                 Some(body_ops::Kept::All {
                     form: Some(body_ops::PieceForm::Bodies),
                 }),
@@ -232,21 +255,9 @@ fn project(
                     body_ops::SplitTool::Plane(Box::new(swept::datum_plane(plane)?)),
                     Some(body_ops::SplitMethod::Intersect),
                 ),
-                SplitFaceTool::Sketch { native, curves } => (
-                    body_ops::SplitTool::Geometry {
-                        tools: selections::grouped(
-                            curves
-                                .iter()
-                                .map(|id| selections::picked(PickTarget::SketchEntity(id.clone())))
-                                .collect(),
-                            native,
-                        )?,
-                        extend: None,
-                    },
-                    Some(body_ops::SplitMethod::Project(Box::new(
-                        ProjectionDirection::SketchNormal,
-                    ))),
-                ),
+                SplitFaceTool::Sketch { native, curves } => {
+                    (sketch_tool(native, curves)?, Some(sketch_projection()))
+                }
             };
             body::split_with_method(
                 selections::native(targets)?,
@@ -278,6 +289,22 @@ fn project(
                 output: cadmpeg_ir::design::options::SheetOutput {
                     solid: None,
                     boolean: None,
+                },
+                native_options: BTreeMap::default(),
+                source_settings: BTreeMap::default(),
+            }))
+        }
+        Operation::Patch { profile } => {
+            FeatureOperation::Patch(Box::new(cadmpeg_ir::design::ops::surface::Patch {
+                bounds: cadmpeg_ir::design::ops::surface::PatchBounds::Profile(
+                    selections::state_profile(Some(profile), sketches)?,
+                ),
+                passing: None,
+                planar: None,
+                simplified: None,
+                output: cadmpeg_ir::design::options::SheetOutput {
+                    solid: Some(cadmpeg_ir::design::options::Solidify::Sheet),
+                    boolean: Some(cadmpeg_ir::design::options::Boolean::NewBody),
                 },
                 native_options: BTreeMap::default(),
                 source_settings: BTreeMap::default(),
@@ -330,20 +357,13 @@ fn project(
             profile: selections::state_profile(Some(profile), sketches)?,
             loops: None,
             axis: Some(swept::axis(*origin, *direction)?),
-            span: Some(if *symmetric {
-                Span::Symmetric {
-                    amount: Some(Dimension::Literal(
-                        Angle::new(angle.get()).ok_or("the angle is invalid")?,
-                    )),
-                    measure: Some(SymmetricMeasure::Total),
-                    limit: None,
-                }
-            } else {
-                Span::Between {
-                    start: Box::new(Limit::AtOrigin),
-                    end: Box::new(Limit::Amount(Dimension::Literal(
-                        Angle::new(angle.get()).ok_or("the angle is invalid")?,
-                    ))),
+            span: Some({
+                let angle = Angle::new(angle.get()).ok_or("the angle is invalid")?;
+                let angle = Dimension::Literal(angle);
+                if *symmetric {
+                    Span::symmetric(angle, SymmetricMeasure::Total)
+                } else {
+                    Span::one_side(Limit::Amount(angle))
                 }
             }),
             fit: None,
@@ -358,7 +378,7 @@ fn project(
             )?),
             path: selections::path_read(path)?,
             controls: new::SweepControls {
-                orientation: None,
+                orientation: Some(new::SweepOrientation::FollowPath),
                 twist: None,
                 scaling: None,
             },
@@ -419,6 +439,12 @@ fn project(
         }
         Operation::Fillet { sets } => dressup::fillet(sets)?,
         Operation::Chamfer { edges, size, flip } => dressup::chamfer(edges, size, *flip)?,
+        Operation::Draft {
+            faces,
+            hold,
+            pull,
+            angle,
+        } => dressup::draft(faces, hold, *pull, *angle)?,
         Operation::Shell {
             removed,
             thickness,
@@ -454,17 +480,9 @@ fn project(
             standard.as_ref(),
             designation.as_ref(),
         )?,
-        Operation::MirrorBodies {
-            source,
-            origin,
-            normal,
-            plane,
-        } => FeatureOperation::Pattern(Box::new(body::patterns::mirrored_bodies(
-            source,
-            *origin,
-            *normal,
-            plane.as_deref(),
-        )?)),
+        Operation::MirrorBodies { source, plane } => {
+            FeatureOperation::Pattern(Box::new(body::patterns::mirrored_bodies(source, plane)?))
+        }
         Operation::Contour { .. }
         | Operation::Wall { .. }
         | Operation::WallWithUnreadAttachment { .. }
@@ -476,13 +494,14 @@ fn project(
         | Operation::Unfold { .. }
         | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: sheet_metal::kind(operation, sketches, nodes)?,
+            allowance: None,
             native_options: sheet_metal::native_options(operation)?,
             source_settings: BTreeMap::default(),
         })),
         Operation::Stored { bodies, .. } => stored(bodies),
     };
     let mut value = value;
-    if let (Operation::CornerSeam { edges }, FeatureOperation::SheetMetal(sheet)) =
+    if let (Operation::CornerSeam { edges, .. }, FeatureOperation::SheetMetal(sheet)) =
         (operation, &mut value)
     {
         if let Ok(selection) = selections::edges(edges) {
@@ -596,24 +615,14 @@ fn drafted(extent: &Extent) -> bool {
 
 fn extrude_span(extent: &Extent) -> Projected<Span<Length>> {
     Ok(match extent {
-        Extent::One(side) => Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(termination(&side.termination)?),
-        },
-        Extent::Two { first, second } => Span::Between {
-            start: Box::new(termination(&second.termination)?),
-            end: Box::new(termination(&first.termination)?),
-        },
+        Extent::One(side) => Span::one_side(termination(&side.termination)?),
+        Extent::Two { first, second } => Span::between(
+            termination(&second.termination)?,
+            termination(&first.termination)?,
+        ),
         Extent::Symmetric(side) => match termination(&side.termination)? {
-            Limit::Amount(amount) => Span::Symmetric {
-                amount: Some(amount),
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            },
-            Limit::ThroughAll => Span::Between {
-                start: Box::new(Limit::ThroughAll),
-                end: Box::new(Limit::ThroughAll),
-            },
+            Limit::Amount(amount) => Span::symmetric(amount, SymmetricMeasure::Total),
+            Limit::ThroughAll => Span::between(Limit::ThroughAll, Limit::ThroughAll),
             _ => return Err("the symmetric termination has no symmetric v11 limit"),
         },
     })
@@ -628,6 +637,12 @@ fn termination(end: &Termination) -> Projected<Limit<Length>> {
         Termination::ToFirst => Limit::Next,
         Termination::Unread => Limit::Unread,
         Termination::ToPlane(target) => Limit::ToPlane(plane_of(target)?),
+        Termination::JoinedFace(face) => Limit::ToGeometry {
+            target: selections::faces(face)?,
+            offset: None,
+            extend: None,
+            far: None,
+        },
         Termination::ToFace { native, .. } => Limit::ToGeometry {
             target: selections::native(native)?,
             offset: None,
@@ -643,6 +658,27 @@ fn plane_of(
     cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Plane>,
 > {
     swept::plane(target.plane, target.native.as_str(), Some(target.source))
+}
+
+/// The selected sketch curves as the tools of a split.
+fn sketch_tool(
+    native: &str,
+    curves: &[cadmpeg_ir::design::ids::SketchEntityId],
+) -> Projected<body_ops::SplitTool> {
+    Ok(body_ops::SplitTool::Geometry {
+        tools: selections::grouped(
+            curves
+                .iter()
+                .map(|id| Picked::new(PickTarget::SketchEntity(id.clone())))
+                .collect(),
+            native,
+        )?,
+        extend: None,
+    })
+}
+
+fn sketch_projection() -> body_ops::SplitMethod {
+    body_ops::SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal))
 }
 
 fn kept(side: TrimSide) -> Option<body_ops::Kept<Dimension<bool>>> {

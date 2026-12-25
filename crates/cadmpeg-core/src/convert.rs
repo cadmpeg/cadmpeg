@@ -9,6 +9,8 @@
     reason = "each conversion checks exactness or the finite target range before casting"
 )]
 
+use std::ops::Range;
+
 /// Converts zero or an index with at most 53 significant bits after removing trailing zeros.
 pub fn f64_from_index(value: usize) -> Option<f64> {
     if value == 0 || usize::BITS - value.leading_zeros() - value.trailing_zeros() <= 53 {
@@ -47,95 +49,69 @@ pub fn f32_from_f64(value: f64) -> Option<f32> {
     }
 }
 
+/// The integral part of `value`, where `range` holds it.
+fn truncated_within(value: f64, range: Range<f64>) -> Option<f64> {
+    let value = value.trunc();
+    range.contains(&value).then_some(value)
+}
+
 /// Truncates a finite `f64` to an `i32` when the result fits.
 pub fn truncate_f64_to_i32(value: f64) -> Option<i32> {
-    let value = value.trunc();
-    if value.is_finite() && value >= f64::from(i32::MIN) && value < 2_147_483_648.0 {
-        Some(value as i32)
-    } else {
-        None
-    }
+    truncated_within(value, f64::from(i32::MIN)..2_147_483_648.0).map(|value| value as i32)
 }
 
 /// Truncates a finite `f64` to an `i64` when the result fits.
 pub fn truncate_f64_to_i64(value: f64) -> Option<i64> {
-    let value = value.trunc();
-    if value.is_finite()
-        && (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&value)
-    {
-        Some(value as i64)
-    } else {
-        None
-    }
+    truncated_within(
+        value,
+        -9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0,
+    )
+    .map(|value| value as i64)
 }
 
 /// Truncates a finite `f64` to an `i128` when the result fits.
 pub fn truncate_f64_to_i128(value: f64) -> Option<i128> {
-    let value = value.trunc();
-    if value.is_finite()
-        && (-170_141_183_460_469_231_731_687_303_715_884_105_728.0
-            ..170_141_183_460_469_231_731_687_303_715_884_105_728.0)
-            .contains(&value)
-    {
-        Some(value as i128)
-    } else {
-        None
-    }
+    truncated_within(
+        value,
+        -170_141_183_460_469_231_731_687_303_715_884_105_728.0
+            ..170_141_183_460_469_231_731_687_303_715_884_105_728.0,
+    )
+    .map(|value| value as i128)
 }
 
 /// Truncates a finite `f64` to a `u8` when the result fits.
 pub fn truncate_f64_to_u8(value: f64) -> Option<u8> {
-    let value = value.trunc();
-    if value.is_finite() && (0.0..256.0).contains(&value) {
-        Some(value as u8)
-    } else {
-        None
-    }
+    truncated_within(value, 0.0..256.0).map(|value| value as u8)
+}
+
+/// The integer nearest to `fraction` of 255, for a fraction from zero to one.
+pub fn unit_f64_to_u8(fraction: f64) -> u8 {
+    (fraction * 255.0).round() as u8
 }
 
 /// Truncates a finite `f64` to a `u16` when the result fits.
 pub fn truncate_f64_to_u16(value: f64) -> Option<u16> {
-    let value = value.trunc();
-    if value.is_finite() && (0.0..65_536.0).contains(&value) {
-        Some(value as u16)
-    } else {
-        None
-    }
+    truncated_within(value, 0.0..65_536.0).map(|value| value as u16)
 }
 
 /// Truncates a finite `f64` to a `u32` when the result fits.
 pub fn truncate_f64_to_u32(value: f64) -> Option<u32> {
-    let value = value.trunc();
-    if value.is_finite() && (0.0..4_294_967_296.0).contains(&value) {
-        Some(value as u32)
-    } else {
-        None
-    }
+    truncated_within(value, 0.0..4_294_967_296.0).map(|value| value as u32)
 }
 
 /// Truncates a finite `f64` to a `u64` when the result fits.
 pub fn truncate_f64_to_u64(value: f64) -> Option<u64> {
-    let value = value.trunc();
-    if value.is_finite() && (0.0..18_446_744_073_709_551_616.0).contains(&value) {
-        Some(value as u64)
-    } else {
-        None
-    }
+    truncated_within(value, 0.0..18_446_744_073_709_551_616.0).map(|value| value as u64)
 }
 
 /// Truncates a finite `f64` to a `usize` when the result fits.
 pub fn truncate_f64_to_usize(value: f64) -> Option<usize> {
-    let value = value.trunc();
     let upper = if usize::BITS == 64 {
         18_446_744_073_709_551_616.0
     } else {
         4_294_967_296.0
     };
-    if value.is_finite() && value >= 0.0 && value < upper {
-        Some(value as usize)
-    } else {
-        None
-    }
+    truncated_within(value, 0.0..upper).map(|value| value as usize)
 }
 
 #[cfg(test)]
@@ -220,15 +196,22 @@ mod tests {
         assert_eq!(f32_from_f64(f64::NEG_INFINITY), None);
     }
 
+    #[track_caller]
+    fn assert_non_finite_is_refused<T: PartialEq + std::fmt::Debug>(
+        truncate: fn(f64) -> Option<T>,
+    ) {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(truncate(value), None, "{value}");
+        }
+    }
+
     #[test]
     fn truncate_f64_to_i32_checks_bounds_and_finiteness() {
         assert_eq!(truncate_f64_to_i32(-2_147_483_648.9), Some(i32::MIN));
         assert_eq!(truncate_f64_to_i32(-2_147_483_649.0), None);
         assert_eq!(truncate_f64_to_i32(2_147_483_647.9), Some(i32::MAX));
         assert_eq!(truncate_f64_to_i32(2_147_483_648.0), None);
-        assert_eq!(truncate_f64_to_i32(f64::NAN), None);
-        assert_eq!(truncate_f64_to_i32(f64::INFINITY), None);
-        assert_eq!(truncate_f64_to_i32(f64::NEG_INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_i32);
     }
 
     #[test]
@@ -243,9 +226,7 @@ mod tests {
             truncate_f64_to_i64(9_223_372_036_854_774_784.0),
             Some(9_223_372_036_854_774_784)
         );
-        assert_eq!(truncate_f64_to_i64(f64::INFINITY), None);
-        assert_eq!(truncate_f64_to_i64(f64::NAN), None);
-        assert_eq!(truncate_f64_to_i64(f64::NEG_INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_i64);
     }
 
     #[test]
@@ -257,9 +238,7 @@ mod tests {
             truncate_f64_to_i128(f64::from_bits(upper.to_bits() - 1)),
             Some(i128::MAX - (1_i128 << 74) + 1)
         );
-        assert_eq!(truncate_f64_to_i128(f64::NAN), None);
-        assert_eq!(truncate_f64_to_i128(f64::INFINITY), None);
-        assert_eq!(truncate_f64_to_i128(f64::NEG_INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_i128);
     }
 
     #[test]
@@ -268,9 +247,7 @@ mod tests {
         assert_eq!(truncate_f64_to_u8(-1.0), None);
         assert_eq!(truncate_f64_to_u8(255.9), Some(u8::MAX));
         assert_eq!(truncate_f64_to_u8(256.0), None);
-        assert_eq!(truncate_f64_to_u8(f64::NAN), None);
-        assert_eq!(truncate_f64_to_u8(f64::INFINITY), None);
-        assert_eq!(truncate_f64_to_u8(f64::NEG_INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_u8);
     }
 
     #[test]
@@ -278,9 +255,7 @@ mod tests {
         assert_eq!(truncate_f64_to_u16(-1.0), None);
         assert_eq!(truncate_f64_to_u16(65_535.9), Some(u16::MAX));
         assert_eq!(truncate_f64_to_u16(65_536.0), None);
-        assert_eq!(truncate_f64_to_u16(f64::NAN), None);
-        assert_eq!(truncate_f64_to_u16(f64::NEG_INFINITY), None);
-        assert_eq!(truncate_f64_to_u16(f64::INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_u16);
     }
 
     #[test]
@@ -288,9 +263,7 @@ mod tests {
         assert_eq!(truncate_f64_to_u32(-1.0), None);
         assert_eq!(truncate_f64_to_u32(4_294_967_295.9), Some(u32::MAX));
         assert_eq!(truncate_f64_to_u32(4_294_967_296.0), None);
-        assert_eq!(truncate_f64_to_u32(f64::NAN), None);
-        assert_eq!(truncate_f64_to_u32(f64::INFINITY), None);
-        assert_eq!(truncate_f64_to_u32(f64::NEG_INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_u32);
     }
 
     #[test]
@@ -305,9 +278,7 @@ mod tests {
             truncate_f64_to_u64(18_446_744_073_709_549_568.0),
             Some(18_446_744_073_709_549_568)
         );
-        assert_eq!(truncate_f64_to_u64(f64::NAN), None);
-        assert_eq!(truncate_f64_to_u64(f64::NEG_INFINITY), None);
-        assert_eq!(truncate_f64_to_u64(f64::INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_u64);
     }
 
     #[test]

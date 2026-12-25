@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Content hashing helpers shared by codecs.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, Spool};
 use cadmpeg_core::CodecError;
@@ -21,29 +21,6 @@ pub mod digest;
 pub mod finite_json;
 
 use finite_json::CanonicalJsonError;
-
-/// Borrowed unique owners. Repeated construction references have no owner.
-pub(crate) struct ProceduralOwners<'a, T>(HashMap<&'a str, Option<&'a T>>);
-
-impl<'a, T> ProceduralOwners<'a, T> {
-    pub(crate) fn get(&self, construction: &str) -> Option<&'a T> {
-        self.0.get(construction).copied().flatten()
-    }
-}
-
-/// Index owners by construction; a repeated construction keeps no owner.
-pub(crate) fn procedural_owners<'a, T>(
-    owners: impl IntoIterator<Item = (&'a str, &'a T)>,
-) -> ProceduralOwners<'a, T> {
-    let mut table = HashMap::new();
-    for (key, owner) in owners {
-        table
-            .entry(key)
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(owner));
-    }
-    ProceduralOwners(table)
-}
 
 /// Returns the SHA-256 digest of `bytes`.
 #[must_use]
@@ -285,30 +262,15 @@ impl crate::bounds::Sink for Rendered<'_> {
 }
 
 /// What [`measure_document_bounds`] finds, without writing the JSON.
-pub(crate) fn probe_document_bounds(
+/// `floats` states what the walk does with a non-finite float.
+pub(crate) fn probe_bounds(
     ir: &CadIr,
+    floats: crate::bounds::probe::Floats,
 ) -> Result<crate::bounds::Measured, CanonicalJsonError> {
     let admission = finite_json::admission::CanonicalAdmission::unlimited();
-    let (walked, measured) = crate::bounds::probe::probe(
-        admission,
-        crate::bounds::probe::Floats::Null,
-        &|serializer| ir.serialize_pretty_erased(serializer, admission),
-    );
-    walked?;
-    Ok(measured)
-}
-
-/// Measures every record and outside value of `ir` past a bound of §2.5 and
-/// refuses non-finite floats or serialization errors, without writing JSON.
-pub(crate) fn probe_canonical_bounds(
-    ir: &CadIr,
-) -> Result<crate::bounds::Measured, CanonicalJsonError> {
-    let admission = finite_json::admission::CanonicalAdmission::unlimited();
-    let (walked, measured) = crate::bounds::probe::probe(
-        admission,
-        crate::bounds::probe::Floats::Refused,
-        &|serializer| ir.serialize_pretty_erased(serializer, admission),
-    );
+    let (walked, measured) = crate::bounds::probe::probe(admission, floats, &|serializer| {
+        ir.serialize_pretty_erased(serializer, admission)
+    });
     walked?;
     Ok(measured)
 }
@@ -584,26 +546,10 @@ impl PrettyRecords<'_, '_> {
             let all_ok = if workers > 1 && records.len() >= 2048 {
                 let chunk_len = records.len().div_ceil(workers).max(512);
                 let chunks: Vec<&[R]> = records.chunks(chunk_len).collect();
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let ok = std::sync::atomic::AtomicBool::new(true);
-                let worker = || {
-                    while ok.load(std::sync::atomic::Ordering::Relaxed) {
-                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(chunk) = chunks.get(idx) else {
-                            break;
-                        };
-                        if !chunk.iter().all(check) {
-                            ok.store(false, std::sync::atomic::Ordering::Relaxed);
-                            break;
-                        }
-                    }
-                };
-                cadmpeg_core::parallelism::join_pool(
-                    workers.min(chunks.len()) - 1,
-                    &worker,
-                    worker,
-                );
-                ok.load(std::sync::atomic::Ordering::Relaxed)
+                cadmpeg_core::parallelism::Schedule::at_once(workers)
+                    .map(chunks.len(), |at| chunks[at].iter().all(check))
+                    .into_iter()
+                    .all(|ok| ok)
             } else {
                 records.iter().all(check)
             };
@@ -1257,15 +1203,7 @@ mod tests {
             id: design::id("publication", "entry"),
             scope: design::id("definition", "part"),
             name: NonBlankString::new("entry").unwrap(),
-            target: Some(Picked {
-                target: PickTarget::Native { within: None },
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }),
+            target: Some(Picked::new(PickTarget::Native { within: None })),
         });
         assert_ne!(local(&publications), base_local);
         assert_ne!(content(&publications), base_content);

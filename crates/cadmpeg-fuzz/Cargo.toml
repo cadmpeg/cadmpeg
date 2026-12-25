@@ -50,7 +50,7 @@ xt = ["dep:cadmpeg-codec-xt"]
 libfuzzer-sys = "0.4"
 cadmpeg-asm = { path = "../cadmpeg-asm" }
 cadmpeg-core = { path = "../cadmpeg-core" }
-cadmpeg-parasolid = { path = "../cadmpeg-parasolid" }
+cadmpeg-parasolid = { path = "../cadmpeg-parasolid", features = ["test-support"] }
 cadmpeg-container = { path = "../cadmpeg-container" }
 cadmpeg-codec-alibre = { path = "../cadmpeg-codec-alibre", optional = true }
 cadmpeg-codec-f3d = { path = "../cadmpeg-codec-f3d", optional = true }
@@ -821,6 +821,27 @@ doc = false
 bench = false
 
 [[bin]]
+name = "catia_naming_report"
+path = "fuzz_targets/catia_naming_report.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "catia_legacy_run"
+path = "fuzz_targets/catia_legacy_run.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "catia_display_tables"
+path = "fuzz_targets/catia_display_tables.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "creo_datum"
 path = "fuzz_targets/creo_datum.rs"
 test = false
@@ -914,8 +935,8 @@ bench = false
 required-features = ["ironcad"]
 
 [[bin]]
-name = "asm_acis_interned"
-path = "fuzz_targets/asm_acis_interned.rs"
+name = "sab_solved_records"
+path = "fuzz_targets/sab_solved_records.rs"
 test = false
 doc = false
 bench = false

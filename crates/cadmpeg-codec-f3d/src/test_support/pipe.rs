@@ -4,9 +4,9 @@
 use super::{indexed_header, lp_utf16, push_marked_reference};
 use crate::design::decode::meta;
 use crate::native::F3dNative;
+use crate::test_support::zip_fixture::manifest_archive;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use std::io::{Cursor, Write};
 
 pub(crate) const BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
@@ -153,7 +153,7 @@ impl Fixture {
             [256, 257, 258, 259, 260, 261, 262, 263, 264]
         };
         let mut refs = vec![100, 103, 106, 109, 200];
-        let body = config.operation == 1 || config.operation == 2;
+        let body = matches!(config.operation, 1..=3);
         let mut groups = Vec::new();
         if body {
             groups.push((300_u32, config.body_role, 400_u32));
@@ -422,18 +422,11 @@ impl Fixture {
     }
 
     pub(crate) fn archive(&self) -> Vec<u8> {
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-        super::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-        zip.start_file(BULK, stored).unwrap();
-        zip.write_all(&self.bulk).unwrap();
-        zip.start_file(META, stored).unwrap();
-        zip.write_all(&self.meta).unwrap();
+        let mut entries = vec![(BULK, self.bulk.as_slice()), (META, self.meta.as_slice())];
         if let Some(other_meta) = &self.other_meta {
-            zip.start_file(OTHER_META, stored).unwrap();
-            zip.write_all(other_meta).unwrap();
+            entries.push((OTHER_META, other_meta.as_slice()));
         }
-        zip.finish().unwrap().into_inner()
+        manifest_archive(&entries)
     }
 
     pub(crate) fn decode(&self, ctx: &DecodeContext<'_>) -> Result<F3dNative, CodecError> {

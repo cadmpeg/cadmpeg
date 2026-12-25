@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::operands::work_constructions::work_plane_input_selection;
+use crate::design::test_support::selection_envelope_head;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::path_features::pipe::RECIPE_GUID;
-use crate::test_support::{indexed_header, lp_utf16};
+use crate::test_support::indexed_header;
 use std::collections::HashMap;
 
 const INPUT: u32 = 100;
@@ -13,17 +14,14 @@ const IDENTITY: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
 /// The entity selection `INPUT` with `identity` after the header of its
 /// identity record `INPUT + 3`, closed by the header of record `next`.
 fn selection(identity: &[u8], next: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"369", INPUT);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&(INPUT + 3).to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    let mut bytes = selection_envelope_head(
+        *b"369",
+        INPUT,
+        INPUT + 3,
+        None,
+        1,
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+    );
     indexed_header(&mut bytes, *b"257", INPUT);
     indexed_header(&mut bytes, *b"306", INPUT + 1);
     indexed_header(&mut bytes, *b"359", INPUT + 2);
@@ -121,6 +119,36 @@ fn a_work_plane_input_refuses_another_registration_identity_or_end() {
     ] {
         assert!(work_plane_input_selection(&bytes, &types, &header()).is_none());
     }
+}
+
+#[test]
+fn a_line_plane_input_reads_the_selection_that_its_identity_type_states() {
+    use crate::design::decode::operands::work_constructions::work_plane_line_input;
+    use crate::records::feature::scope::DesignWorkPlaneInput;
+    const CURVE_IDENTITY: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
+    let entity = selection(&single(503), INPUT + 4);
+    let mut pair = single(0);
+    pair.extend_from_slice(&300u64.to_le_bytes());
+    pair.extend_from_slice(&11u64.to_le_bytes());
+    let curve = selection(&pair, INPUT + 4);
+    let named_twice = selection(&expanded(300), INPUT + 4);
+    let read = |bytes: &[u8], identity: &'static str| {
+        work_plane_line_input(bytes, &types((SELECTION, 1), (identity, 0)), &header())
+    };
+    let Some(DesignWorkPlaneInput::Entity(read_entity)) = read(&entity, IDENTITY) else {
+        panic!("an entity selection")
+    };
+    assert_eq!(read_entity.primary_identity, 503);
+    let Some(DesignWorkPlaneInput::SketchCurve(read_curve)) = read(&curve, CURVE_IDENTITY) else {
+        panic!("a sketch-curve selection")
+    };
+    assert_eq!(read_curve.record_index, INPUT);
+    assert_eq!(read_curve.sketch_placement_record, 300);
+    assert_eq!(read_curve.curve_identity, 11);
+    assert!(read(&entity, CURVE_IDENTITY).is_none());
+    assert!(read(&curve, IDENTITY).is_none());
+    assert!(read(&curve, RECIPE_GUID).is_none());
+    assert!(read(&named_twice, CURVE_IDENTITY).is_none());
 }
 
 /// A recipe selection 200 whose envelope holds one recipe of each family in

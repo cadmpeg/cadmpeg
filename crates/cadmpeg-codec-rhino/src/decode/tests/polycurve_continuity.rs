@@ -8,18 +8,9 @@ fn polycurve_states_continuity_where_adjacent_pieces_meet() {
     use cadmpeg_ir::geometry::CompositeCurveTransition;
 
     let children = [
-        (
-            support::LINE_CLASS,
-            support::line_payload([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0]),
-        ),
-        (
-            support::LINE_CLASS,
-            support::line_payload([1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0]),
-        ),
-        (
-            support::LINE_CLASS,
-            support::line_payload([1.0, 1.5, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0]),
-        ),
+        line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        line([1.0, 0.0, 0.0], [1.0, 1.0, 0.0]),
+        line([1.0, 1.5, 0.0], [0.0, 0.0, 0.0]),
     ];
     let bytes = support::archive(&[support::object_record(
         4,
@@ -45,14 +36,8 @@ fn polycurve_tests_continuity_on_file_unit_coordinates() {
     // coincidence tolerance; in millimetres they are 25.4 times as far.
     let join = 1.0 + 2.0_f64.powi(-33);
     let children = [
-        (
-            support::LINE_CLASS,
-            support::line_payload([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0]),
-        ),
-        (
-            support::LINE_CLASS,
-            support::line_payload([join, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0]),
-        ),
+        line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        line([join, 0.0, 0.0], [1.0, 1.0, 0.0]),
     ];
     let inches = 8;
     let bytes = support::archive_unit(
@@ -70,6 +55,50 @@ fn polycurve_tests_continuity_on_file_unit_coordinates() {
             CompositeCurveTransition::Discontinuous,
         ]
     );
+}
+
+/// The limit is met below the polycurve, where its pieces are evaluated.
+#[test]
+fn a_resource_limit_below_a_polycurve_stays_a_resource_limit() {
+    use super::{decoded_nurbs, line_nurbs, test_association, CandidateError};
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let curve = crate::curves::DecodedCurve::Compound {
+        children: vec![(FiniteReal::ZERO, decoded_nurbs(line_nurbs(0.0, 1.0, false)))],
+        end_parameter: FiniteReal::ONE,
+        scale: super::MillimeterScale::IDENTITY,
+        warnings: super::Diagnostics::new(),
+    };
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_recursion_depth = 1;
+    let refusal = cadmpeg_core::decode::test_support::with_decode_context(&[0], &policy, |ctx| {
+        super::super::commit_curve_tree(
+            ctx,
+            &mut super::CadIr::empty(),
+            &mut cadmpeg_ir::Annotations::default(),
+            curve,
+            super::super::CurveTreeSource {
+                key: "a",
+                association: &test_association(),
+                path: "root",
+            },
+        )
+    });
+    assert!(matches!(
+        refusal,
+        Err(CandidateError::Codec(
+            cadmpeg_core::CodecError::ResourceLimit(_)
+        ))
+    ));
+}
+
+/// A line child over the domain 0 to 1.
+fn line(origin: [f64; 3], direction: [f64; 3]) -> ([u8; 16], Vec<u8>) {
+    use crate::test_support::test_archive as support;
+    (
+        support::LINE_CLASS,
+        support::line_payload(origin, direction, [0.0, 1.0]),
+    )
 }
 
 /// The segment transitions of the composite curve that `bytes` decodes to.

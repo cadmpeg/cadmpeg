@@ -4,9 +4,10 @@
 use std::collections::BTreeMap;
 
 use crate::feature::maps::BodyOperand;
-use crate::feature::operation::{PatternLaw, Seed};
-use cadmpeg_ir::design::construction::{kinds, Construction, PlaneValue};
+use crate::feature::operation::{MirrorPlane, PatternLaw, Seed};
+use cadmpeg_ir::design::construction::{Construction, ConstructionInput, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::{
     body as new,
@@ -15,37 +16,35 @@ use cadmpeg_ir::design::ops::{
         Spacing,
     },
 };
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::units::reference::ReferenceRule;
 
 use super::super::{selections, swept, Projected};
 
-fn plane(origin: FinitePoint3, normal: NonzeroVector3) -> Projected<Construction<kinds::Plane>> {
-    let normal = swept::direction(normal)?
-        .resolved
-        .ok_or("the mirror normal is absent")?;
-    let n = normal.as_raw();
-    let basis = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if n.y.abs() <= n.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    Ok(Construction {
-        resolved: Some(PlaneValue {
-            origin,
-            normal,
-            x_axis: UnitVector3::normalized(n.cross(basis))
-                .ok_or("the mirror frame is degenerate")?,
-        }),
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved_in: BTreeMap::default(),
+/// The plane of a mirror: its value, coincident with the plane record.
+fn mirror(plane: &MirrorPlane) -> Projected<PatternLayout> {
+    let record = selections::named(&plane.record, None)?;
+    Ok(PatternLayout::Mirror(MirrorLayout {
+        plane: Construction::new(
+            vec![ConstructionInput::coincident(selections::selection(vec![
+                record,
+            ])?)],
+            Some(PlaneValue {
+                origin: plane.origin,
+                normal: plane.normal,
+                x_axis: ReferenceRule::INVENTOR_MIRROR.direction(plane.normal),
+            }),
+        ),
+        stitch_tolerance: None,
+    }))
+}
+
+/// The instance count of a run. A count that a parameter drives binds that
+/// parameter.
+fn count_dimension(count: u32, parameter: Option<&ParameterId>) -> Dimension<u32> {
+    parameter.map_or(Dimension::Literal(count), |parameter| {
+        Dimension::Parameter(parameter.clone())
     })
 }
 
@@ -54,13 +53,14 @@ fn plane(origin: FinitePoint3, normal: NonzeroVector3) -> Projected<Construction
 fn run(
     spacing: cadmpeg_ir::scalar::PositiveLength,
     count: u32,
+    count_parameter: Option<&ParameterId>,
     symmetric: bool,
     whole_length: bool,
 ) -> Projected<PatternRun<Length>> {
     if symmetric {
         return Err("the alternating symmetric pattern indices have no equivalent v11 run");
     }
-    let count = Some(Dimension::Literal(count));
+    let count = Some(count_dimension(count, count_parameter));
     let distance = Some(Dimension::Literal(
         Length::new(spacing.get()).ok_or("the pattern spacing is invalid")?,
     ));
@@ -75,12 +75,7 @@ fn run(
             pitch: distance,
         }
     };
-    Ok(PatternRun {
-        spacing,
-        sides: Some(RunSides::One),
-        seed: None,
-        increments: Vec::new(),
-    })
+    Ok(PatternRun::new(spacing, Some(RunSides::One)))
 }
 
 pub(in crate::design_v11::operations) fn from_record(
@@ -93,7 +88,7 @@ pub(in crate::design_v11::operations) fn from_record(
                 seeds
                     .iter()
                     .map(|seed| match seed {
-                        Seed::Feature(id) => Ok(selections::picked(
+                        Seed::Feature(id) => Ok(Picked::new(
                             cadmpeg_ir::design::selection::PickTarget::FeatureResult(id.clone()),
                         )),
                         Seed::Bodies(_) => Err("the pattern mixes seed kinds"),
@@ -111,8 +106,6 @@ pub(in crate::design_v11::operations) fn from_record(
         return Err("the pattern mixes seed kinds or has untyped seeds");
     };
     let mut overrides = Vec::new();
-    let mut bound_count = None;
-    let mut second_count = None;
     let layout = match law {
         PatternLaw::Linear {
             direction,
@@ -124,10 +117,6 @@ pub(in crate::design_v11::operations) fn from_record(
             symmetric,
             whole_length,
         } => {
-            bound_count = count_parameter.as_ref();
-            second_count = second
-                .as_ref()
-                .and_then(|axis| axis.count_parameter.as_ref());
             for index in omitted {
                 overrides.push(new::InstanceOverride {
                     index: InstanceIndex(
@@ -147,7 +136,13 @@ pub(in crate::design_v11::operations) fn from_record(
                     direction: swept::direction(
                         direction.ok_or("the pattern direction is absent")?,
                     )?,
-                    run: run(*spacing, *count, *symmetric, *whole_length)?,
+                    run: run(
+                        *spacing,
+                        *count,
+                        count_parameter.as_ref(),
+                        *symmetric,
+                        *whole_length,
+                    )?,
                 },
                 second: second
                     .as_ref()
@@ -157,6 +152,7 @@ pub(in crate::design_v11::operations) fn from_record(
                             run: run(
                                 value.spacing,
                                 value.count,
+                                value.count_parameter.as_ref(),
                                 value.symmetric,
                                 value.whole_length,
                             )?,
@@ -171,6 +167,7 @@ pub(in crate::design_v11::operations) fn from_record(
             direction,
             angle,
             count,
+            count_parameter,
             step,
             omitted,
         } => {
@@ -181,94 +178,48 @@ pub(in crate::design_v11::operations) fn from_record(
                     change: new::InstanceChange::Skipped,
                 });
             }
+            let count = Some(count_dimension(*count, count_parameter.as_ref()));
             let spacing = if *step {
                 Spacing::Pitch {
-                    count: Some(Dimension::Literal(*count)),
+                    count,
                     pitch: Some(Dimension::Literal(*angle)),
-                }
-            } else if crate::feature::circpat::is_whole_turn(*angle) {
-                Spacing::Fit {
-                    count: Some(Dimension::Literal(*count)),
                 }
             } else {
                 Spacing::Span {
-                    count: Some(Dimension::Literal(*count)),
+                    count,
                     span: Some(Dimension::Literal(*angle)),
                 }
             };
             PatternLayout::Circular(CircularLayout {
                 axis: swept::axis(*origin, *direction)?,
-                angular: PatternRun {
-                    spacing,
-                    sides: Some(RunSides::One),
-                    seed: None,
-                    increments: Vec::new(),
-                },
+                angular: PatternRun::new(spacing, Some(RunSides::One)),
                 radial: None,
                 orientation: None,
             })
         }
-        PatternLaw::Mirror { origin, normal } => PatternLayout::Mirror(MirrorLayout {
-            plane: plane(*origin, *normal)?,
-            stitch_tolerance: None,
-        }),
+        PatternLaw::Mirror(plane) => mirror(plane)?,
     };
-    let mut native_options = BTreeMap::default();
-    for (key, parameter) in [
-        (
-            cadmpeg_ir::codec_name!("inventor:count-parameter"),
-            bound_count,
-        ),
-        (
-            cadmpeg_ir::codec_name!("inventor:count-parameter-2"),
-            second_count,
-        ),
-    ] {
-        if let Some(parameter) = parameter {
-            native_options.insert(
-                key,
-                cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(
-                    cadmpeg_core::text::NonBlankString::new(parameter.as_str())
-                        .ok_or("the count parameter has no identity")?,
-                )),
-            );
-        }
-    }
     Ok(new::Pattern {
         seeds,
         layout,
         instances: new::PatternInstances::Implicit(overrides),
-        native_options,
+        native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })
 }
 
 /// Bodies mirrored across a plane. The record does not say whether the source
-/// stays, so the pattern states no join. `named` is the plane's own record,
-/// where it has one.
+/// stays, so the pattern states no join.
 pub(in crate::design_v11::operations) fn mirrored_bodies(
     source: &BodyOperand,
-    origin: FinitePoint3,
-    normal: UnitVector3,
-    named: Option<&str>,
+    plane: &MirrorPlane,
 ) -> Projected<new::Pattern> {
-    let mut plane = plane(origin, NonzeroVector3::from(normal))?;
-    if let Some(named) = named {
-        plane
-            .inputs
-            .push(swept::reference(selections::selection(vec![
-                selections::named(named, None)?,
-            ])?));
-    }
     Ok(new::Pattern {
         seeds: new::PatternSeeds::Bodies {
             bodies: selections::set(selections::state_body(Some(source))?)?,
             join: None,
         },
-        layout: PatternLayout::Mirror(MirrorLayout {
-            plane,
-            stitch_tolerance: None,
-        }),
+        layout: mirror(plane)?,
         instances: new::PatternInstances::Implicit(Vec::new()),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),

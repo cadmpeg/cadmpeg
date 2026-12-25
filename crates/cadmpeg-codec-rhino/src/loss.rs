@@ -149,6 +149,8 @@ pub(crate) enum RhinoLossCode {
     /// A hidden carrier that no topology uses has no display colour, so no
     /// appearance binding states its visibility.
     FreeGeometryVisibilityNotStated,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// A recognized annotation userdata payload could not be typed.
     AnnotationUserdataDropped,
     /// Viewport userdata has no typed CADIR owner.
@@ -215,7 +217,8 @@ pub(crate) enum RhinoLossCode {
     MeshVertexPrecisionReduced,
     /// Mesh normals are written at reduced (f32) precision.
     MeshNormalPrecisionReduced,
-    /// Standalone support points and curves cannot keep their dependency.
+    /// Standalone support points, curves and surfaces cannot keep their
+    /// dependency.
     WriterSupportGeometryWithheld,
     /// A mesh that displays a body was omitted.
     WriterBodyMeshWithheld,
@@ -250,9 +253,9 @@ pub(crate) enum RhinoLossCode {
     /// singular trim at the apex vertex that closes the loop in the
     /// parameters of its surface.
     WriterApexTrimAdded,
-    /// An open edge that states no parameter range, on a curve that passes a
-    /// vertex of the edge on two arcs, is written over the shortest arc that
-    /// the writer can state, one that passes neither vertex between its ends.
+    /// An open edge that states no parameter range, on a curve that joins its
+    /// vertices on two arcs, is written over the shortest arc that the writer
+    /// can state, one that passes neither vertex between its ends.
     WriterEdgeRangeAssumed,
     /// A torus face of two rings whose side of a ring is not decided is
     /// written on the band between the stated `v` values of its rings.
@@ -316,6 +319,7 @@ impl RhinoLossCode {
             Self::FreeGeometryVisibilityNotStated => {
                 "presentation.free-geometry-visibility-not-stated"
             }
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::AnnotationUserdataDropped => "annotation.userdata-dropped",
             Self::ViewportUserdataDropped => "viewport.userdata-dropped",
             Self::MeshNgonGroupingDropped => "mesh.ngon-grouping-dropped",
@@ -402,7 +406,9 @@ impl RhinoLossCode {
             Self::TrimPcurveDropped => LossTaxonomy::PcurveOmitted,
             Self::IntegrityFailure => LossTaxonomy::IntegrityFailure,
             Self::PresentationRecordDropped => LossTaxonomy::AssetNotTransferred,
-            Self::FreeGeometryVisibilityNotStated => LossTaxonomy::MetadataNotTransferred,
+            Self::FreeGeometryVisibilityNotStated | Self::HeaderControlsOmitted => {
+                LossTaxonomy::MetadataNotTransferred
+            }
             Self::ViewportUserdataDropped => LossTaxonomy::RecordNotTyped,
             Self::MeshNgonGroupingDropped | Self::MeshQuadTopologyTriangulated => {
                 LossTaxonomy::RecordNotTyped
@@ -481,12 +487,7 @@ impl RhinoLossCode {
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         cadmpeg_ir::report::loss::NamespacedLossKind::new(
-            const {
-                match cadmpeg_ir::report::loss::LossNamespace::new("rhino") {
-                    Ok(namespace) => namespace,
-                    Err(_) => panic!("reserved codec namespace"),
-                }
-            },
+            cadmpeg_ir::loss_namespace!("rhino"),
             self.code(),
             self.shared_taxonomy(),
         )
@@ -510,24 +511,14 @@ impl RhinoLossCode {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        let mut ids = ids.into_iter().map(Into::into).collect::<Vec<String>>();
-        if ids.is_empty() {
-            return None;
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        Some(self.note(format!(
-            "the Rhino write {reason} ({}): {}",
-            ids.len(),
-            ids.join(", ")
-        )))
+        cadmpeg_ir::codec::write::listed_message("Rhino", reason, ids)
+            .map(|message| self.note(message))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::RhinoLossCode;
-    use std::collections::BTreeSet;
 
     #[test]
     fn code_strings_are_pinned() {
@@ -539,6 +530,7 @@ mod tests {
                 "container.integrity-failure",
                 "presentation.record-dropped",
                 "presentation.free-geometry-visibility-not-stated",
+                "metadata.header-controls-omitted",
                 "annotation.userdata-dropped",
                 "viewport.userdata-dropped",
                 "mesh.ngon-grouping-dropped",
@@ -606,18 +598,10 @@ mod tests {
     /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in RhinoLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            RhinoLossCode::ALL.iter().map(|code| code.code()),
+            u8::is_ascii_lowercase,
+        );
     }
 
     /// The note builder fixes severity from the code and emits the code string.

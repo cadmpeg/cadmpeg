@@ -109,21 +109,30 @@ fn near_budget_user_table_keeps_count_without_record_descriptors() {
     assert_eq!(scan.opaque_records.len(), 127);
 }
 
-#[test]
-pub(crate) fn scans_metadata_tables_and_reports_offsets() {
-    let archive = ArchiveVersion::V5;
-    let object = object_record(archive, 0x20, [0; 16]);
+/// The summary of a version 50 archive whose object table holds `objects`.
+#[track_caller]
+fn inspect_objects(
+    archive: ArchiveVersion,
+    objects: &[Vec<u8>],
+) -> cadmpeg_ir::container::ContainerSummary {
     let bytes = minimal_document(
         "50",
         &[
             table(archive, 0x1000_0014, &[]),
             table(archive, 0x1000_0015, &[]),
-            table(archive, 0x1000_0013, &[object]),
+            table(archive, 0x1000_0013, objects),
         ],
     );
-    let summary = RhinoCodec
+    RhinoCodec
         .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("required invariant");
+        .expect("required invariant")
+}
+
+#[test]
+pub(crate) fn scans_metadata_tables_and_reports_offsets() {
+    let archive = ArchiveVersion::V5;
+    let object = object_record(archive, 0x20, [0; 16]);
+    let summary = inspect_objects(archive, &[object]);
     assert_eq!(summary.container_kind, "3dm-chunks");
     assert_eq!(summary.entries.len(), 4);
     assert!(summary
@@ -145,17 +154,7 @@ fn aggregates_object_classes_after_table_entries() {
     let archive = ArchiveVersion::V5;
     let first = object_record(archive, 1, [0; 16]);
     let second = object_record(archive, 2, [1; 16]);
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[]),
-            table(archive, 0x1000_0013, &[first, second]),
-        ],
-    );
-    let summary = RhinoCodec
-        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("required invariant");
+    let summary = inspect_objects(archive, &[first, second]);
     assert_eq!(summary.entries.len(), 5);
     assert_eq!(summary.entries[3].role.as_str(), "object-class");
     assert_eq!(
@@ -168,64 +167,48 @@ fn aggregates_object_classes_after_table_entries() {
     );
 }
 
+/// A version `version` document with empty tables decodes to an empty document
+/// at container depth.
+#[track_caller]
+fn assert_container_only_is_empty(version: &str) {
+    let archive = parse_header(&header(version))
+        .expect("required invariant")
+        .archive_version;
+    let bytes = minimal_document(
+        version,
+        &[
+            table(archive, 0x1000_0014, &[]),
+            table(archive, 0x1000_0015, &[]),
+            table(archive, 0x1000_0013, &[]),
+        ],
+    );
+    let result = RhinoCodec
+        .decode(
+            &mut Cursor::new(bytes),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
+                ..Default::default()
+            },
+        )
+        .expect("required invariant");
+    assert_eq!(result.ir().ir_version(), IR_VERSION);
+    assert!(result.ir().geometry.bodies.is_empty());
+    assert!(result.ir().geometry.subds.is_empty());
+    assert!(result.report().container_only());
+    assert_eq!(result.report().format(), "rhino");
+}
+
 #[test]
 fn container_only_returns_empty_current_ir_for_full_bands() {
     for version in ["50", "60", "70", "80", "90"] {
-        let archive = parse_header(&header(version))
-            .expect("required invariant")
-            .archive_version;
-        let bytes = minimal_document(
-            version,
-            &[
-                table(archive, 0x1000_0014, &[]),
-                table(archive, 0x1000_0015, &[]),
-                table(archive, 0x1000_0013, &[]),
-            ],
-        );
-        let result = RhinoCodec
-            .decode(
-                &mut Cursor::new(bytes),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                    ..Default::default()
-                },
-            )
-            .expect("required invariant");
-        assert_eq!(result.ir().ir_version(), IR_VERSION);
-        assert!(result.ir().geometry.bodies.is_empty());
-        assert!(result.ir().geometry.subds.is_empty());
-        assert!(result.report().container_only());
-        assert_eq!(result.report().format(), "rhino");
+        assert_container_only_is_empty(version);
     }
 }
 
 #[test]
 fn container_only_returns_empty_current_ir_for_v3_and_v4() {
     for version in ["3", "4"] {
-        let archive = parse_header(&header(version))
-            .expect("required invariant")
-            .archive_version;
-        let bytes = minimal_document(
-            version,
-            &[
-                table(archive, 0x1000_0014, &[]),
-                table(archive, 0x1000_0015, &[]),
-                table(archive, 0x1000_0013, &[]),
-            ],
-        );
-        let result = RhinoCodec
-            .decode(
-                &mut Cursor::new(bytes),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                    ..Default::default()
-                },
-            )
-            .expect("required invariant");
-        assert_eq!(result.ir().ir_version(), IR_VERSION);
-        assert!(result.ir().geometry.bodies.is_empty());
-        assert!(result.ir().geometry.subds.is_empty());
-        assert!(result.report().container_only());
+        assert_container_only_is_empty(version);
     }
 }
 
@@ -508,17 +491,7 @@ fn crc_mismatch_is_a_summary_warning_and_later_record_survives() {
     let crc_offset = bad_object.len() - 1;
     bad_object[crc_offset] ^= 1;
     let good_object = object_record(archive, 0x08, [0; 16]);
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[]),
-            table(archive, 0x1000_0013, &[bad_object, good_object]),
-        ],
-    );
-    let summary = RhinoCodec
-        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("required invariant");
+    let summary = inspect_objects(archive, &[bad_object, good_object]);
     assert!(summary
         .notes
         .iter()
@@ -530,6 +503,52 @@ fn crc_mismatch_is_a_summary_warning_and_later_record_survives() {
 }
 
 #[test]
+fn inspection_charges_the_losses_of_a_container_only_decode() {
+    let archive = ArchiveVersion::V5;
+    let mut bad_object = object_record(archive, 0x08, [0; 16]);
+    let crc_offset = bad_object.len() - 1;
+    bad_object[crc_offset] ^= 1;
+    let bytes = minimal_document(
+        "50",
+        &[
+            table(archive, 0x1000_0014, &[]),
+            table(archive, 0x1000_0015, &[]),
+            table(archive, 0x1000_0013, &[bad_object]),
+        ],
+    );
+    let summary = RhinoCodec
+        .inspect(&mut Cursor::new(bytes.clone()), &InspectOptions::default())
+        .expect("inspect the archive");
+    let decoded = RhinoCodec
+        .decode(
+            &mut Cursor::new(bytes),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode the container");
+    assert!(summary
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("CRC mismatch")));
+    assert_eq!(summary.losses, decoded.report().losses);
+    assert_eq!(summary.notes, decoded.report().notes);
+}
+
+/// The checksum warning of a record of `body` whose checksum excludes the
+/// `children` ranges.
+fn excluded_checksum_warning(
+    archive: ArchiveVersion,
+    typecode: u32,
+    body: &[u8],
+    children: &[std::ops::Range<usize>],
+) -> Result<Option<String>, cadmpeg_core::CodecError> {
+    let record = crc_chunk_excluding(archive, typecode, body, children);
+    checksum_warning(&record, typecode, 0, record.len(), archive)
+}
+
+#[test]
 fn counted_view_list_crc_excludes_nested_children() {
     let archive = ArchiveVersion::V5;
     let child = crc_chunk(archive, 0x2000_813b, &[1, 2, 3]);
@@ -537,16 +556,14 @@ fn counted_view_list_crc_excludes_nested_children() {
     let child_range = 4..4 + child.len();
     body.extend(child);
     body.extend(short_chunk(archive, TCODE_ENDOFTABLE, 0));
-    let record = crc_chunk_excluding(
-        archive,
-        0x2000_8035,
-        &body,
-        std::slice::from_ref(&child_range),
-    );
-
     assert_eq!(
-        checksum_warning(&record, 0x2000_8035, 0, record.len(), archive)
-            .expect("view-list checksum framing"),
+        excluded_checksum_warning(
+            archive,
+            0x2000_8035,
+            &body,
+            std::slice::from_ref(&child_range)
+        )
+        .expect("view-list checksum framing"),
         None
     );
 }
@@ -558,15 +575,14 @@ fn named_view_checksum_excludes_complete_child_chunks() {
     let mut body = 1_i32.to_le_bytes().to_vec();
     let child_range = 4..4 + child.len();
     body.extend(child);
-    let record = crc_chunk_excluding(
-        archive,
-        0x2000_8035,
-        &body,
-        std::slice::from_ref(&child_range),
-    );
     assert_eq!(
-        super::checksum_warning(&record, 0x2000_8035, 0, record.len(), archive)
-            .expect("checksum ranges"),
+        excluded_checksum_warning(
+            archive,
+            0x2000_8035,
+            &body,
+            std::slice::from_ref(&child_range)
+        )
+        .expect("checksum ranges"),
         None
     );
 }
@@ -594,10 +610,8 @@ fn mesh_settings_crc_excludes_nested_subd_display_chunk() {
     let child_range = child_range_start..body.len();
     body.extend([0xde, 0xad]);
     for typecode in [0x2000_8032, 0x2000_8033] {
-        let record =
-            crc_chunk_excluding(archive, typecode, &body, std::slice::from_ref(&child_range));
         assert_eq!(
-            checksum_warning(&record, typecode, 0, record.len(), archive)
+            excluded_checksum_warning(archive, typecode, &body, std::slice::from_ref(&child_range))
                 .expect("mesh-settings checksum framing"),
             None
         );
@@ -610,16 +624,14 @@ fn modern_render_settings_crc_excludes_anonymous_body() {
     let mut body = anonymous_chunk(archive, 3, &[0; 16]);
     let child_range = 0..body.len();
     body.extend([0xde, 0xad]);
-    let record = crc_chunk_excluding(
-        archive,
-        0x2000_803d,
-        &body,
-        std::slice::from_ref(&child_range),
-    );
-
     assert_eq!(
-        checksum_warning(&record, 0x2000_803d, 0, record.len(), archive)
-            .expect("render-settings checksum framing"),
+        excluded_checksum_warning(
+            archive,
+            0x2000_803d,
+            &body,
+            std::slice::from_ref(&child_range)
+        )
+        .expect("render-settings checksum framing"),
         None
     );
 }
@@ -645,16 +657,14 @@ fn compressed_preview_crc_excludes_deflate_child() {
     let child_start = body.len();
     body.extend(crc_chunk(archive, 0x4000_8000, &[0xde, 0xad, 0xbe, 0xef]));
     let child_range = child_start..body.len();
-    let record = crc_chunk_excluding(
-        archive,
-        0x2000_8025,
-        &body,
-        std::slice::from_ref(&child_range),
-    );
-
     assert_eq!(
-        checksum_warning(&record, 0x2000_8025, 0, record.len(), archive)
-            .expect("compressed-preview checksum framing"),
+        excluded_checksum_warning(
+            archive,
+            0x2000_8025,
+            &body,
+            std::slice::from_ref(&child_range)
+        )
+        .expect("compressed-preview checksum framing"),
         None
     );
 }
@@ -684,16 +694,14 @@ fn compressed_preview_crc_tracks_noncontiguous_palette_and_image_buffers() {
     let child_start = body.len();
     body.extend(crc_chunk(archive, 0x4000_8000, &[0xde, 0xad, 0xbe, 0xef]));
     let child_range = child_start..body.len();
-    let record = crc_chunk_excluding(
-        archive,
-        0x2000_8025,
-        &body,
-        std::slice::from_ref(&child_range),
-    );
-
     assert_eq!(
-        checksum_warning(&record, 0x2000_8025, 0, record.len(), archive)
-            .expect("non-contiguous preview checksum framing"),
+        excluded_checksum_warning(
+            archive,
+            0x2000_8025,
+            &body,
+            std::slice::from_ref(&child_range)
+        )
+        .expect("non-contiguous preview checksum framing"),
         None
     );
 }
@@ -745,10 +753,8 @@ fn settings_attributes_crc_excludes_all_nested_children() {
     children.push(start..body.len());
     body.extend([0; 16 * 6]);
     body.extend([0xde, 0xad]);
-    let record = crc_chunk_excluding(archive, 0x2000_8134, &body, &children);
-
     assert_eq!(
-        checksum_warning(&record, 0x2000_8134, 0, record.len(), archive)
+        excluded_checksum_warning(archive, 0x2000_8134, &body, &children)
             .expect("settings-attributes checksum framing"),
         None
     );
@@ -764,16 +770,14 @@ fn plugin_list_crc_excludes_plugin_reference_chunks() {
     body.extend(child);
     let child_range = child_start..body.len();
     body.extend([0xbe, 0xef]);
-    let record = crc_chunk_excluding(
-        archive,
-        0x2000_8135,
-        &body,
-        std::slice::from_ref(&child_range),
-    );
-
     assert_eq!(
-        checksum_warning(&record, 0x2000_8135, 0, record.len(), archive)
-            .expect("plugin-list checksum framing"),
+        excluded_checksum_warning(
+            archive,
+            0x2000_8135,
+            &body,
+            std::slice::from_ref(&child_range)
+        )
+        .expect("plugin-list checksum framing"),
         None
     );
 }
@@ -838,16 +842,14 @@ fn user_table_uuid_crc_excludes_record_header() {
     let header_range = body.len()..body.len() + header.len();
     body.extend(header);
     body.extend([0xde, 0xad]);
-    let record = crc_chunk_excluding(
-        archive,
-        0x2000_8080,
-        &body,
-        std::slice::from_ref(&header_range),
-    );
-
     assert_eq!(
-        checksum_warning(&record, 0x2000_8080, 0, record.len(), archive)
-            .expect("user-table UUID checksum framing"),
+        excluded_checksum_warning(
+            archive,
+            0x2000_8080,
+            &body,
+            std::slice::from_ref(&header_range)
+        )
+        .expect("user-table UUID checksum framing"),
         None
     );
 }
@@ -1248,6 +1250,44 @@ pub(crate) fn assert_part_given_up<'a>(
     charges[0]
 }
 
+/// Gives up the whole of `data` as one undecoded table record.
+fn give_up_invented(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    data: &[u8],
+) -> cadmpeg_ir::unknown::part::GivenUpPart {
+    super::give_up_retained(
+        ctx,
+        data,
+        super::TABLE_RECORD_PART,
+        0..data.len(),
+        None,
+        cadmpeg_ir::unknown::part::Cause::Undecoded,
+        "invented record",
+    )
+    .expect("give up the record")
+}
+
+/// Commits `part` of `data` alone and returns its charge and the fidelity
+/// that keeps it.
+fn commit_one_part(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    data: &[u8],
+    part: cadmpeg_ir::unknown::part::GivenUpPart,
+) -> (
+    cadmpeg_ir::report::loss::LossNote,
+    cadmpeg_ir::SourceFidelity,
+) {
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut fidelity =
+        cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]));
+    let [loss] = <[_; 1]>::try_from(
+        super::commit_given_up(ctx, data, &mut ir, &mut fidelity, vec![part])
+            .expect("commit the part"),
+    )
+    .expect("one charge");
+    (loss, fidelity)
+}
+
 /// A given-up record that no other record retains keeps its bytes; past the
 /// caller's retained-bytes ceiling it keeps their length and digest, and its
 /// charge names that ceiling.
@@ -1260,25 +1300,9 @@ fn a_given_up_record_past_the_caller_ceiling_keeps_its_digest() {
         policy.limits.max_retained_bytes = max_retained_bytes;
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
             .expect("empty root");
-        let part = super::give_up_retained(
-            &ctx,
-            &data,
-            super::TABLE_RECORD_PART,
-            0..data.len(),
-            None,
-            cadmpeg_ir::unknown::part::Cause::Undecoded,
-            "invented record",
-        )
-        .expect("give up the record");
+        let part = give_up_invented(&ctx, &data);
         let stub = part.id().as_str().to_owned();
-        let mut ir = cadmpeg_ir::document::CadIr::empty();
-        let mut fidelity =
-            cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]));
-        let [loss] = <[_; 1]>::try_from(
-            super::commit_given_up(&ctx, &data, &mut ir, &mut fidelity, vec![part])
-                .expect("commit the part"),
-        )
-        .expect("one charge");
+        let (loss, fidelity) = commit_one_part(&ctx, &data, part);
         let retained = fidelity
             .retained_record(&stub)
             .expect("the part is retained")
@@ -1305,27 +1329,11 @@ fn a_given_up_record_that_outgrows_the_remaining_ceiling_names_it() {
     policy.limits.max_retained_bytes = 8192;
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
         .expect("empty root");
-    let part = super::give_up_retained(
-        &ctx,
-        &data,
-        super::TABLE_RECORD_PART,
-        0..data.len(),
-        None,
-        cadmpeg_ir::unknown::part::Cause::Undecoded,
-        "invented record",
-    )
-    .expect("give up the record");
+    let part = give_up_invented(&ctx, &data);
     ctx.retain_bytes(6144, "other retained content")
         .expect("the other content fits");
     let stub = part.id().as_str().to_owned();
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let mut fidelity =
-        cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]));
-    let [loss] = <[_; 1]>::try_from(
-        super::commit_given_up(&ctx, &data, &mut ir, &mut fidelity, vec![part])
-            .expect("commit the part"),
-    )
-    .expect("one charge");
+    let (loss, fidelity) = commit_one_part(&ctx, &data, part);
     let retained = fidelity
         .retained_record(&stub)
         .expect("the part is retained");
@@ -1346,16 +1354,7 @@ fn a_record_of_another_stream_does_not_cover_a_given_up_record() {
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
         .expect("empty root");
-    let part = super::give_up_retained(
-        &ctx,
-        &data,
-        super::TABLE_RECORD_PART,
-        0..data.len(),
-        None,
-        cadmpeg_ir::unknown::part::Cause::Undecoded,
-        "invented record",
-    )
-    .expect("give up the record");
+    let part = give_up_invented(&ctx, &data);
     let stub = part.id().as_str().to_owned();
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut fidelity =

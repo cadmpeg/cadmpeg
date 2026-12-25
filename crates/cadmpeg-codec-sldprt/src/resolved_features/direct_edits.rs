@@ -1,17 +1,17 @@
 //! Direct face and body edit inputs.
 
-use super::axes::{
-    compact_line_reference_directions, declared_line_reference_directions, without_rounding,
-};
-use super::scalars::FeatureObjectNames;
+use super::axes::{line_blocks, without_rounding};
+use super::scalars::{FeatureObjects, LaneObjects};
 use crate::classification::{classify, FeatureClass};
-use crate::records::FeatureInputLane;
+use crate::records::{indexed_features, FeatureInputLane};
+use crate::sole::sole;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 const EPS_DIRECT_EDITS_MOVE_BODY_TRANSLATION_RECORD_E9: f64 = 1.0e-9;
 const EPS_DIRECT_EDITS_MOVE_BODY_TRANSLATION_RECORD_E12: f64 = 1.0e-12;
@@ -147,8 +147,9 @@ pub(super) fn move_body_selection_at(payload: &[u8], offset: usize) -> Option<Ve
 pub(crate) fn enrich_history_move_face_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    part_version: Option<u32>,
 ) {
-    let directions = move_face_directions(histories, lanes);
+    let directions = move_face_directions(histories, lanes, part_version);
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -171,48 +172,23 @@ pub(crate) fn enrich_history_move_face_translations(
 }
 
 /// The direction of each Move Face whose direction spec is one line
-/// reference, by its history record.
+/// reference, by its history record. `part_version` selects the line-block
+/// form ([`line_blocks`]).
 pub(crate) fn move_face_directions(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    part_version: Option<u32>,
 ) -> BTreeMap<String, UnitVector3> {
     let mut candidates = BTreeMap::<(usize, usize), Vec<Option<UnitVector3>>>::new();
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                if let Some(name) = names.of(feature) {
-                    starts.push((name.offset, history_index, feature_index));
-                }
-            }
-        }
-        starts.sort_unstable_by_key(|left| left.0);
-        for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
-            let feature = &histories[history_index].features[feature_index];
+        let objects = FeatureObjects::new(histories, lane);
+        for (key, feature) in indexed_features(histories) {
             if classify(feature) != Some(FeatureClass::MoveFace) {
                 continue;
             }
-            let Some(end) = super::DeclaredEnd::of(
-                starts
-                    .get(index + 1)
-                    .and_then(|entry| usize::try_from(entry.0).ok())
-                    .unwrap_or(lane.native_payload.len()),
-                lane.native_payload.len(),
-            )
-            .map(super::DeclaredEnd::get) else {
+            let Some(Range { start, end }) = objects.span(feature) else {
                 continue;
             };
-            let Ok(start) = usize::try_from(start) else {
-                continue;
-            };
-            if start >= end {
-                candidates
-                    .entry((history_index, feature_index))
-                    .or_default()
-                    .push(None);
-                continue;
-            }
             let direction_specs = lane
                 .classes
                 .iter()
@@ -221,42 +197,24 @@ pub(crate) fn move_face_directions(
                         && (u64_from_index(start)..u64_from_index(end)).contains(&class.offset)
                 })
                 .count();
-            let mut line_refs = lane.classes.iter().filter(|class| {
+            let line_refs = lane.classes.iter().filter(|class| {
                 class.name == "moLineRef_w"
                     && (u64_from_index(start)..u64_from_index(end)).contains(&class.offset)
             });
-            let line_ref = line_refs.next();
-            if direction_specs != 1 || line_ref.is_none() || line_refs.next().is_some() {
-                candidates
-                    .entry((history_index, feature_index))
-                    .or_default()
-                    .push(None);
+            if direction_specs != 1 || sole(line_refs).is_none() {
+                candidates.entry(key).or_default().push(None);
                 continue;
             }
-            let Some(line_ref) = line_ref else {
-                continue;
-            };
-            let mut directions =
-                declared_line_reference_directions(&lane.native_payload, line_ref.offset, end);
-            let excluded_handles = std::iter::once(line_ref)
-                .filter_map(|class| usize::try_from(class.offset).ok())
-                .flat_map(|offset| [offset + 136, offset + 144])
-                .collect::<Vec<_>>();
-            let compact = compact_line_reference_directions(
-                &lane.native_payload,
-                start,
-                end,
-                &excluded_handles,
-            );
-            directions.extend(compact);
+            let blocks = line_blocks(&lane.native_payload, start, end, part_version);
             let mut unique = Vec::new();
-            for direction in directions.into_iter().map(without_rounding) {
+            for block in blocks {
+                let direction = without_rounding(block.line.direction);
                 if !unique.contains(&direction) {
                     unique.push(direction);
                 }
             }
             candidates
-                .entry((history_index, feature_index))
+                .entry(key)
                 .or_default()
                 .push(match unique.as_slice() {
                     [direction] => Some(*direction),
@@ -319,71 +277,30 @@ pub(crate) fn move_body_translations(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> BTreeMap<String, [Length; 3]> {
-    let mut candidates = BTreeMap::<(usize, usize), Vec<Option<FiniteVector3>>>::new();
-    for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                if let Some(name) = names.of(feature) {
-                    starts.push((name.offset, history_index, feature_index));
-                }
-            }
-        }
-        starts.sort_unstable_by_key(|left| left.0);
-        for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
-            let feature = &histories[history_index].features[feature_index];
-            if classify(feature) != Some(FeatureClass::MoveBody) {
-                continue;
-            }
-            let Some(end) = super::DeclaredEnd::of(
-                starts
-                    .get(index + 1)
-                    .and_then(|entry| usize::try_from(entry.0).ok())
-                    .unwrap_or(lane.native_payload.len()),
-                lane.native_payload.len(),
-            )
-            .map(super::DeclaredEnd::get) else {
-                continue;
-            };
-            let Some(start) = usize::try_from(start).ok().filter(|start| *start < end) else {
-                continue;
-            };
-            let mut data_classes = lane.classes.iter().filter(|class| {
-                class.name == "moMoveCopyBodyData_c"
-                    && (u64_from_index(start)..u64_from_index(end)).contains(&class.offset)
-            });
-            let candidate = match (data_classes.next(), data_classes.next()) {
-                (Some(class), None) => {
-                    move_body_translation_record(&lane.native_payload, start, end, class.offset)
-                        .map(|record| record.translation_m)
-                }
-                _ => None,
-            };
-            candidates
-                .entry((history_index, feature_index))
-                .or_default()
-                .push(candidate);
-        }
-    }
-    let mut translations = BTreeMap::new();
-    for ((history_index, feature_index), candidates) in candidates {
-        let Some((&Some(first), rest)) = candidates.split_first() else {
-            continue;
-        };
-        if rest.iter().any(|candidate| *candidate != Some(first)) {
-            continue;
-        }
-        let first = first.get();
-        let component = |metres: f64| Length::new(metres * 1000.0);
-        if let (Some(x), Some(y), Some(z)) =
-            (component(first.x), component(first.y), component(first.z))
-        {
-            let feature = &histories[history_index].features[feature_index];
-            translations.insert(feature.id.clone(), [x, y, z]);
-        }
-    }
-    translations
+    let objects = LaneObjects::new(histories, lanes);
+    let read = |lane: &FeatureInputLane, object: Range<usize>| {
+        let data = sole(lane.classes.iter().filter(|class| {
+            class.name == "moMoveCopyBodyData_c"
+                && usize::try_from(class.offset).is_ok_and(|offset| object.contains(&offset))
+        }))?;
+        move_body_translation_record(&lane.native_payload, object.start, object.end, data.offset)
+            .map(|record| record.translation_m)
+    };
+    let millimetres = |metres: f64| Length::new(metres * 1000.0);
+    histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|feature| classify(feature) == Some(FeatureClass::MoveBody))
+        .filter_map(|feature| {
+            let translation = objects.agreed(feature, read)?.get();
+            let translation = [
+                millimetres(translation.x)?,
+                millimetres(translation.y)?,
+                millimetres(translation.z)?,
+            ];
+            Some((feature.id.clone(), translation))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -399,6 +316,8 @@ mod tests {
         Feature, FeatureHistory, FeatureInputClass, FeatureInputName, FeatureInputScalar,
         FeatureInputScalarRole,
     };
+    use crate::test_support::history::history;
+    use crate::test_support::records::history_feature;
 
     use cadmpeg_core::decode::u64_from_index;
     use cadmpeg_ir::math::Vector3;
@@ -410,34 +329,15 @@ mod tests {
         histories: &mut [FeatureHistory],
         lanes: &[FeatureInputLane],
     ) {
-        enrich_history_move_face_translations(histories, lanes);
+        enrich_history_move_face_translations(histories, lanes, None);
     }
 
     fn move_face_history() -> FeatureHistory {
-        FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![Feature {
-                id: "move-face".into(),
-                parent: "history".into(),
-                xml_tag: "Feature".into(),
-                tree_parent: None,
-                source_id: FeatureSource::from_value(7),
-                ordinal: 0,
-                name: "Move Face".into(),
-                kind: "Move Face".into(),
-                input_class: Some("moMoveFace_c".into()),
-                suppressed: false,
-                parameters: BTreeMap::from([(cadmpeg_core::nonblank_literal!("D1"), "0.2".into())]),
-                dimension_properties: BTreeMap::new(),
-                properties: BTreeMap::new(),
-                text: None,
-                content: Vec::new(),
-            }],
-        }
+        history(vec![Feature {
+            source_id: FeatureSource::from_value(7),
+            parameters: BTreeMap::from([(cadmpeg_core::nonblank_literal!("D1"), "0.2".into())]),
+            ..history_feature("move-face", "Move Face", "Move Face", Some("moMoveFace_c"))
+        }])
     }
 
     fn move_body_enrichment_input() -> (Vec<FeatureHistory>, FeatureInputLane) {
@@ -497,7 +397,7 @@ mod tests {
             let handle = 160 + index * 160;
             native_payload[handle..handle + 8]
                 .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-            native_payload[handle + 104..handle + 112].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+            native_payload[handle + 32..handle + 40].copy_from_slice(&0.01_f64.to_le_bytes());
             for (component, value) in [direction.x, direction.y, direction.z]
                 .into_iter()
                 .enumerate()

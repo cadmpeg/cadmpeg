@@ -6,6 +6,7 @@ use super::{
 };
 use crate::classification::PrincipalPlane;
 use crate::resolved_features::curves::SketchPlaneFrame;
+use crate::test_support::datums::component_record;
 use crate::test_support::plane_records::{
     principal_record_bytes, Second, QUARTER_TURN, TOP_TURNED,
 };
@@ -237,21 +238,6 @@ fn compact_profile_uses_a_unique_lane_scoped_reference_plane() {
     );
 }
 
-/// A single-frame component record: matrix-present byte `1`, the row-major
-/// matrix and translation `fields`, and the trailer kind `4` and sentinel.
-fn component_record(fields: [f64; 12]) -> Vec<u8> {
-    let mut payload = vec![0; 138];
-    payload[..4].copy_from_slice(&89u32.to_le_bytes());
-    payload[14] = 1;
-    for (index, value) in fields.into_iter().chain([1.0]).enumerate() {
-        let offset = 15 + index * 8;
-        payload[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
-    }
-    payload[122..126].copy_from_slice(&4u32.to_le_bytes());
-    payload[126..130].copy_from_slice(&[0xff; 4]);
-    payload
-}
-
 /// The columns of the component matrix are the sketch's u-axis, v-axis and
 /// normal, and the origin is `-M * t` (`sldprt.md` §2): the Top rotation with
 /// `t = (0, 0, -0.031)` m places the sketch on the plane 31 mm above Top.
@@ -458,33 +444,37 @@ fn each_profile_reads_the_inward_mark_of_its_own_frame_record() {
 }
 
 /// A matrix-free component record with translation `t` places the sketch on
-/// the Front axes at the origin `-t`.
+/// the Front axes at the origin `-t`, with or without the handle of the plane
+/// after its time stamp. A class token is no handle.
 #[test]
 fn compact_offset_front_record_places_a_front_parallel_sketch_plane() {
-    let mut payload = 0x7du32.to_le_bytes().to_vec();
-    payload.extend(0x54b0_d60bu32.to_le_bytes());
-    payload.extend([0; 7]);
-    for value in [0.0, 0.0, 0.012, 1.0] {
-        payload.extend(f64::to_le_bytes(value));
+    for (word, read) in [(0u16, true), (0x115c, true), (0x815c, false)] {
+        let mut payload = 0x7du32.to_le_bytes().to_vec();
+        payload.extend(0x54b0_d60bu32.to_le_bytes());
+        payload.extend(word.to_le_bytes());
+        payload.extend([0; 5]);
+        for value in [0.0, 0.0, 0.012, 1.0] {
+            payload.extend(f64::to_le_bytes(value));
+        }
+        payload.extend([
+            0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+            0x00, 0x67,
+        ]);
+        payload.extend([0; 4]);
+        let index = CompactReferencePlaneIndex::new(&payload);
+        assert_eq!(
+            index.profile_source([0, 0, payload.len()], &HashMap::new()),
+            read.then_some(PlaneSource::Feature(0x7d))
+        );
+        assert_eq!(
+            index.profile_component_frame(0, 0, payload.len()),
+            read.then_some((
+                Point3::new(0.0, 0.0, -12.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0)
+            ))
+        );
     }
-    payload.extend([
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-        0x67,
-    ]);
-    payload.extend([0; 4]);
-    let index = CompactReferencePlaneIndex::new(&payload);
-    assert_eq!(
-        index.profile_source([0, 0, payload.len()], &HashMap::new()),
-        Some(PlaneSource::Feature(0x7d))
-    );
-    assert_eq!(
-        index.profile_component_frame(0, 0, payload.len()),
-        Some((
-            Point3::new(0.0, 0.0, -12.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0)
-        ))
-    );
 }
 
 #[test]

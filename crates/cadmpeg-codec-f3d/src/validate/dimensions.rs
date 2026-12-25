@@ -8,29 +8,56 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
 
+/// Whether the parameter record at `parameter_record_index` is a dimension.
+fn is_dimension_parameter(ctx: &Ctx, stream: &str, parameter_record_index: u32) -> bool {
+    ctx.parameters_by_index
+        .get(&(stream, parameter_record_index))
+        .is_some_and(|parameter| {
+            parameter.kind() == records::parameters::DesignParameterKind::Dimension
+        })
+}
+
+/// Whether the owner of `companion` holds a dimension parameter.
+fn is_dimension_companion(
+    ctx: &Ctx,
+    stream: &str,
+    companion: &records::parameters::DesignParameterCompanion,
+) -> bool {
+    ctx.owners_by_index
+        .get(&(stream, companion.owner_record_index()))
+        .is_some_and(|owner| is_dimension_parameter(ctx, stream, owner.parameter_record_index()))
+}
+
+/// Whether `frame_offset` lies in the payload of `companion`, before the next parameter owner.
+fn companion_holds_frame(
+    ctx: &Ctx,
+    stream: &str,
+    companion: &records::parameters::DesignParameterCompanion,
+    frame_offset: u64,
+) -> bool {
+    companion
+        .payload_byte_offset()
+        .is_some_and(|expected_offset| frame_offset >= expected_offset)
+        && !ctx.native.design_parameter_owners.iter().any(|owner| {
+            design_stream(owner.id()) == stream
+                && owner.byte_offset() > companion.byte_offset()
+                && owner.byte_offset() <= frame_offset
+        })
+}
+
 /// Validate dimension recipe records; returns the owned recipe ids.
 pub(super) fn validate_dimension_recipe_records<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
 ) -> HashSet<(&'a str, &'a str)> {
     let native = ctx.native;
-    let parameters_by_index = &ctx.parameters_by_index;
-    let owners_by_index = &ctx.owners_by_index;
     let companions_by_index = &ctx.companions_by_index;
     let mut dimension_recipe_ids = HashSet::new();
     for record in &native.design_dimension_recipe_records {
         let native_stream = design_stream(&record.id);
         let companion = companions_by_index.get(&(native_stream, record.companion_record_index));
-        let dimension_companion = companion.is_some_and(|companion| {
-            owners_by_index
-                .get(&(native_stream, companion.owner_record_index()))
-                .and_then(|owner| {
-                    parameters_by_index.get(&(native_stream, owner.parameter_record_index()))
-                })
-                .is_some_and(|parameter| {
-                    parameter.kind() == records::parameters::DesignParameterKind::Dimension
-                })
-        });
+        let dimension_companion = companion
+            .is_some_and(|companion| is_dimension_companion(ctx, native_stream, companion));
         let recipe = ctx.recipes_by_id.get(record.recipe_id.as_str()).copied();
         let companion_order_matches = companion.is_some_and(|companion| {
             usize::try_from(record.recipe_ordinal)
@@ -114,18 +141,9 @@ pub(super) fn validate_dimension_companion_recipes<'a>(
     dimension_recipe_ids: &HashSet<(&'a str, &'a str)>,
 ) {
     let native = ctx.native;
-    let parameters_by_index = &ctx.parameters_by_index;
-    let owners_by_index = &ctx.owners_by_index;
     for companion in &native.design_parameter_companions {
         let native_stream = design_stream(companion.id());
-        let dimension_companion = owners_by_index
-            .get(&(native_stream, companion.owner_record_index()))
-            .and_then(|owner| {
-                parameters_by_index.get(&(native_stream, owner.parameter_record_index()))
-            })
-            .is_some_and(|parameter| {
-                parameter.kind() == records::parameters::DesignParameterKind::Dimension
-            });
+        let dimension_companion = is_dimension_companion(ctx, native_stream, companion);
         if dimension_companion
             && companion.payload().is_some_and(|payload| {
                 payload.owned_recipe_ids().iter().any(|recipe_id| {
@@ -149,8 +167,6 @@ pub(super) fn validate_dimension_locus_pairs<'a>(
     findings: &mut Vec<Finding>,
 ) -> HashSet<(&'a str, u32)> {
     let native = ctx.native;
-    let parameters_by_index = &ctx.parameters_by_index;
-    let owners_by_index = &ctx.owners_by_index;
     let companions_by_index = &ctx.companions_by_index;
     let sketch_geometry_indices = &ctx.sketch_geometry_indices;
     let by_offset = design::decode::dimension_frames::DimensionOwners::new(
@@ -166,25 +182,10 @@ pub(super) fn validate_dimension_locus_pairs<'a>(
             locus_pair_companions.insert((native_stream, pair.companion_record_index));
         let companion = companions_by_index.get(&(native_stream, pair.companion_record_index));
         let companion_contains_frame = companion.is_some_and(|companion| {
-            companion
-                .payload_byte_offset()
-                .is_some_and(|expected_offset| pair.byte_offset() >= expected_offset)
-                && !native.design_parameter_owners.iter().any(|owner| {
-                    design_stream(owner.id()) == native_stream
-                        && owner.byte_offset() > companion.byte_offset()
-                        && owner.byte_offset() <= pair.byte_offset()
-                })
+            companion_holds_frame(ctx, native_stream, companion, pair.byte_offset())
         });
-        let dimension_companion = companion.is_some_and(|companion| {
-            owners_by_index
-                .get(&(native_stream, companion.owner_record_index()))
-                .and_then(|owner| {
-                    parameters_by_index.get(&(native_stream, owner.parameter_record_index()))
-                })
-                .is_some_and(|parameter| {
-                    parameter.kind() == records::parameters::DesignParameterKind::Dimension
-                })
-        });
+        let dimension_companion = companion
+            .is_some_and(|companion| is_dimension_companion(ctx, native_stream, companion));
         let governs_following_dimension = by_offset.following(&pair.id, pair.paired_byte_offset())
             == Some(pair.governing_companion_record_index);
         let valid = companion_contains_frame
@@ -241,6 +242,11 @@ pub(super) fn validate_dimension_annotation_frames(ctx: &Ctx, findings: &mut Vec
             let (start, end) = bounds.after_record(stream, parameter.byte_offset())?;
             Some((stream, u64_from_index(start), u64_from_index(end)))
         })
+        .chain(
+            bounds
+                .before_unscoped_owners(&native.design_parameter_owners)
+                .map(|(stream, (start, end))| (stream, u64_from_index(start), u64_from_index(end))),
+        )
         .collect();
     let mut annotation_frame_indices = HashSet::new();
     for frame in &native.design_dimension_annotation_frames {
@@ -284,11 +290,7 @@ pub(super) fn validate_dimension_annotation_frames(ctx: &Ctx, findings: &mut Vec
         };
         let governing_link_valid = governing_owner.is_some_and(|owner| {
             owner.companion_record_index() == frame.governing_companion_record_index
-                && parameters_by_index
-                    .get(&(native_stream, owner.parameter_record_index()))
-                    .is_some_and(|parameter| {
-                        parameter.kind() == records::parameters::DesignParameterKind::Dimension
-                    })
+                && is_dimension_parameter(ctx, native_stream, owner.parameter_record_index())
         });
         let operands_valid = frame.operands().iter().all(|operand| {
             operand
@@ -361,11 +363,11 @@ pub(super) fn validate_dimension_presentation_frames(ctx: &Ctx, findings: &mut V
                             candidate.scope_record_index() == *scope_record_index
                         })
                     && candidate.byte_offset() > frame.paired_byte_offset
-                    && parameters_by_index
-                        .get(&(native_stream, candidate.parameter_record_index()))
-                        .is_some_and(|parameter| {
-                            parameter.kind() == records::parameters::DesignParameterKind::Dimension
-                        })
+                    && is_dimension_parameter(
+                        ctx,
+                        native_stream,
+                        candidate.parameter_record_index(),
+                    )
             })
             .min_by_key(|candidate| candidate.byte_offset());
         let governing_owner_is_nearest = nearest_owner.is_some_and(|candidate| {
@@ -430,8 +432,6 @@ pub(super) fn validate_dimension_locus_groups<'a>(
     findings: &mut Vec<Finding>,
 ) -> HashSet<(&'a str, u32)> {
     let native = ctx.native;
-    let parameters_by_index = &ctx.parameters_by_index;
-    let owners_by_index = &ctx.owners_by_index;
     let companions_by_index = &ctx.companions_by_index;
     let entities_by_suffix = &ctx.entities_by_suffix;
     let sketch_geometry_indices = &ctx.sketch_geometry_indices;
@@ -443,25 +443,10 @@ pub(super) fn validate_dimension_locus_groups<'a>(
         locus_group_companions.insert((native_stream, group.companion_record_index));
         let companion = companions_by_index.get(&(native_stream, group.companion_record_index));
         let companion_contains_frame = companion.is_some_and(|companion| {
-            companion
-                .payload_byte_offset()
-                .is_some_and(|expected_offset| group.byte_offset >= expected_offset)
-                && !native.design_parameter_owners.iter().any(|owner| {
-                    design_stream(owner.id()) == native_stream
-                        && owner.byte_offset() > companion.byte_offset()
-                        && owner.byte_offset() <= group.byte_offset
-                })
+            companion_holds_frame(ctx, native_stream, companion, group.byte_offset)
         });
-        let dimension_companion = companion.is_some_and(|companion| {
-            owners_by_index
-                .get(&(native_stream, companion.owner_record_index()))
-                .and_then(|owner| {
-                    parameters_by_index.get(&(native_stream, owner.parameter_record_index()))
-                })
-                .is_some_and(|parameter| {
-                    parameter.kind() == records::parameters::DesignParameterKind::Dimension
-                })
-        });
+        let dimension_companion = companion
+            .is_some_and(|companion| is_dimension_companion(ctx, native_stream, companion));
         let count = group.loci.len();
         let loci_start = group.byte_offset.checked_add(24);
         let loci_offsets_valid = group.loci.iter().enumerate().all(|(ordinal, locus)| {
@@ -560,8 +545,6 @@ pub(super) fn validate_dimension_null_locus_pairs<'a>(
     locus_group_companions: &HashSet<(&'a str, u32)>,
 ) {
     let native = ctx.native;
-    let parameters_by_index = &ctx.parameters_by_index;
-    let owners_by_index = &ctx.owners_by_index;
     let companions_by_index = &ctx.companions_by_index;
     let sketch_geometry_indices = &ctx.sketch_geometry_indices;
     let by_offset = design::decode::dimension_frames::DimensionOwners::new(
@@ -577,25 +560,10 @@ pub(super) fn validate_dimension_null_locus_pairs<'a>(
             null_locus_pair_companions.insert((native_stream, pair.companion_record_index));
         let companion = companions_by_index.get(&(native_stream, pair.companion_record_index));
         let companion_contains_frame = companion.is_some_and(|companion| {
-            companion
-                .payload_byte_offset()
-                .is_some_and(|expected_offset| pair.byte_offset() >= expected_offset)
-                && !native.design_parameter_owners.iter().any(|owner| {
-                    design_stream(owner.id()) == native_stream
-                        && owner.byte_offset() > companion.byte_offset()
-                        && owner.byte_offset() <= pair.byte_offset()
-                })
+            companion_holds_frame(ctx, native_stream, companion, pair.byte_offset())
         });
-        let dimension_companion = companion.is_some_and(|companion| {
-            owners_by_index
-                .get(&(native_stream, companion.owner_record_index()))
-                .and_then(|owner| {
-                    parameters_by_index.get(&(native_stream, owner.parameter_record_index()))
-                })
-                .is_some_and(|parameter| {
-                    parameter.kind() == records::parameters::DesignParameterKind::Dimension
-                })
-        });
+        let dimension_companion = companion
+            .is_some_and(|companion| is_dimension_companion(ctx, native_stream, companion));
         let governs_following_dimension = by_offset.following(&pair.id, pair.paired_byte_offset())
             == Some(pair.governing_companion_record_index);
         let companion_has_typed_frame = locus_pair_companions

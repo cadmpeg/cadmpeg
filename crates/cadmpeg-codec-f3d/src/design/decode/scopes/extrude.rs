@@ -4,25 +4,28 @@
 use cadmpeg_core::decode::u64_from_index;
 
 mod compact_through_all;
+pub(crate) mod frame_layouts;
+pub(crate) mod legacy_tail;
+pub(crate) mod place_words;
 pub(crate) mod side_controls;
+pub(crate) mod specified_color;
 pub(crate) mod through_all;
 pub(crate) mod walls;
 
 use super::legacy_class_397;
 use super::legacy_class_415;
+use super::prologue_fields::{
+    extrude_start_at, flag_byte_at, member_slots_end, nullable_slots, reference_slots_end,
+    u32_pair_at, unit_normal_at, zeros_in, Fields,
+};
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
-use crate::bytes::f64s_at;
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::class_296_261_legacy_extrude_prefix as class_296_legacy_prefix;
-use crate::layout::class_296_261_legacy_one_sided_distance_tail as class_296_legacy_distance;
-use crate::layout::class_296_261_legacy_one_sided_to_face_tail as class_296_legacy_to_face;
-use crate::layout::class_296_261_one_sided_to_face_extrude_prefix as class_296_to_face;
-use crate::layout::class_296_261_symmetric_distance_extrude_prefix as class_296_symmetric;
 use crate::layout::class_296_261_two_sided_to_faces_extrude_prefix as class_296_two_faces;
 use crate::layout::compact_shifted_extrude_extent_and_table_prefix as compact_extrude_extent;
-use crate::layout::compact_shifted_extrude_mixed_extent_and_table_prefix as compact_extrude_mixed;
 use crate::layout::compact_shifted_extrude_prologue as compact_extrude;
+use crate::layout::compact_typed_reference_extrude_anchor_prefix as compact_typed_anchor;
 use crate::layout::current_extrude_non_target_extent_pair as extrude_extent_pair;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::layout::current_extrude_shape_target_extent_prefix as extrude_target;
@@ -36,7 +39,6 @@ use crate::layout::legacy_reference_extrude_profile_normal as legacy_reference_n
 use crate::layout::offset_23_extrude_prologue;
 use crate::layout::offset_24_extrude_prologue;
 use crate::layout::shifted_extrude_offset_283_two_sided_tail as shifted_283;
-use crate::layout::shifted_extrude_offset_profile_extent_lane as offset_lane;
 use crate::layout::shifted_extrude_prologue as shifted_extrude;
 use crate::layout::shifted_reference_aware_extrude_class_323_symmetric_prefix as shifted_reference_aware_323_symmetric;
 use crate::layout::shifted_reference_aware_extrude_class_323_tail as shifted_reference_aware_323_tail;
@@ -55,32 +57,14 @@ use crate::records::feature::extrude::DesignExtrudeTargetOrdinal;
 use crate::records::feature::extrude::{DesignExtrudeDistanceTail, DesignExtrudeMeasurement};
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
+use frame_layouts::{ScopeFrame, Shifted};
 use std::num::NonZeroU32;
-
-fn flag_byte_at(bytes: &[u8], offset: usize) -> Option<bool> {
-    match bytes.get(offset)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
-}
-
-fn extrude_start_at(bytes: &[u8], offset: usize) -> Option<DesignExtrudeStart> {
-    match bytes.get(offset)? {
-        0 => Some(DesignExtrudeStart::ProfilePlane),
-        1 => Some(DesignExtrudeStart::OffsetProfilePlane),
-        2 => Some(DesignExtrudeStart::FromFace),
-        _ => None,
-    }
-}
 
 fn exact_class_330_blind_cut(
     frame: &[u8],
     start: usize,
     references: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
-
     let [_, _, _, _, distance, taper, auxiliary] = references else {
         return None;
     };
@@ -105,14 +89,7 @@ fn exact_class_330_blind_cut(
     {
         return None;
     }
-    let normal = f64s_at::<3>(frame, normal_at)?;
-    let squared_length = normal
-        .iter()
-        .map(|component| component * component)
-        .sum::<f64>();
-    if !squared_length.is_finite() || (squared_length - 1.0).abs() > PROFILE_NORMAL_UNIT_EPS {
-        return None;
-    }
+    unit_normal_at(frame, normal_at)?;
     let mut cursor = field(extrude_fields::LEN);
     for reference in [
         None,
@@ -232,20 +209,14 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
             return through_all::exact(bytes, start, reference_members);
         }
     }
-    let legacy_class_415 = reference_count_at
-        .checked_sub(start)
-        .and_then(|reference_count_delta| {
-            Some(legacy_class_415::is_symmetric_distance_layout(
-                class_tag,
-                paired_class_tag,
-                u64::try_from(canonical_frame_length).ok()?,
-                u64::try_from(reference_count_delta).ok()?,
-                reference_members.len(),
-            ))
-        })
-        .unwrap_or(false);
-    if class_tag == "415" && paired_class_tag == "265" {
-        if legacy_class_415 {
+    let frame = ScopeFrame {
+        classes: (class_tag, paired_class_tag),
+        length: canonical_frame_length,
+        reference_count: reference_count_at.checked_sub(start)?,
+        references: reference_members.len(),
+    };
+    if frame.classes == ("415", "265") {
+        if legacy_class_415::is_symmetric_distance_layout(frame) {
             return exact_current_extrude_prologue(
                 bytes,
                 start,
@@ -257,9 +228,7 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
         return legacy_class_415::exact_one_sided_extrude_prologue(
             bytes,
             start,
-            canonical_frame_length,
-            class_tag,
-            paired_class_tag,
+            frame,
             reference_count_at,
             reference_members,
         );
@@ -275,44 +244,21 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
             return Some(prologue);
         }
     }
-    let current = exact_shifted_reference_aware_extrude_prologue(
+    exact_shifted_reference_aware_extrude_prologue(
         bytes,
         start,
-        paired_at,
-        canonical_frame_length,
+        frame,
         reference_count_at,
         reference_members,
     )
     .or_else(|| {
-        exact_current_extrude_prologue(
-            bytes,
-            start,
-            reference_count_at,
-            reference_members,
-            legacy_class_415,
-        )
-    });
-    if current.is_some() {
-        return current;
-    }
-    legacy_class_397::exact_symmetric_extrude_prologue_with_canonical_length(
-        bytes,
-        start,
-        canonical_frame_length,
-        class_tag,
-        paired_class_tag,
-        reference_count_at,
-        reference_members,
-    )
+        exact_current_extrude_prologue(bytes, start, reference_count_at, reference_members, false)
+    })
     .or_else(|| {
-        exact_class_338_two_sided_distance_extrude_prologue_with_span(
-            bytes,
-            span,
-            class_tag,
-            paired_class_tag,
-            reference_count_at,
-            reference_members,
-        )
+        legacy_class_397::exact_symmetric_extrude_prologue(bytes, start, frame, reference_members)
+    })
+    .or_else(|| {
+        exact_class_338_two_sided_distance_extrude_prologue(bytes, start, frame, reference_members)
     })
     .or_else(|| {
         exact_legacy_shifted_extrude_prologue(bytes, start, reference_count_at, reference_members)
@@ -320,59 +266,50 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
     .or_else(|| {
         exact_compact_shifted_extrude_prologue(bytes, start, reference_count_at, reference_members)
     })
+    .or_else(|| exact_compact_fixed_extrude_prologue(bytes, start, frame))
     .or_else(|| {
-        exact_compact_shifted_extrude_mixed_prologue(
-            bytes,
-            start,
-            reference_count_at,
-            reference_members,
-        )
+        exact_class_296_two_sided_to_faces_extrude_prologue(bytes, start, frame, reference_members)
     })
     .or_else(|| {
-        exact_class_296_one_sided_to_face_extrude_prologue(
-            bytes,
-            start,
-            canonical_frame_length,
-            reference_count_at,
-            reference_members,
-        )
-    })
-    .or_else(|| {
-        exact_class_296_symmetric_distance_extrude_prologue(
-            bytes,
-            start,
-            canonical_frame_length,
-            class_tag,
-            paired_class_tag,
-            reference_count_at,
-            reference_members,
-        )
-    })
-    .or_else(|| {
-        exact_class_296_two_sided_to_faces_extrude_prologue(
-            bytes,
-            start,
-            canonical_frame_length,
-            class_tag,
-            paired_class_tag,
-            reference_count_at,
-            reference_members,
-        )
-    })
-    .or_else(|| {
-        exact_class_296_legacy_one_sided_extrude_prologue(
-            bytes,
-            start,
-            canonical_frame_length,
-            reference_count_at,
-            reference_members,
-        )
+        exact_class_296_legacy_one_sided_extrude_prologue(bytes, start, frame, reference_members)
     })
     .or_else(|| exact_legacy_distance_extrude_prologue(bytes, start, reference_count_at))
     .or_else(|| exact_slotted_extrude_prologue(bytes, start, reference_count_at, reference_members))
     .or_else(|| {
         exact_opaque_distance_extrude_prologue(bytes, start, reference_count_at, reference_members)
     })
+    .or_else(|| {
+        exact_slot_lane_extrude_prologue(bytes, start, reference_count_at, reference_members)
+    })
+    .map(|prologue| {
+        legacy_tail::with_distance_tail(prologue, bytes, reference_count_at, reference_members)
+    })
+}
+
+/// Charge what a decoded prologue leaves out or assumes: the display colour of
+/// its property block, and the prefix byte `1` before an operation at offset 24.
+pub(super) fn decoded_prologue_losses(
+    bytes: &[u8],
+    start: usize,
+    scope: &str,
+    prologue: DesignExtrudePrologue,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let color = specified_color::color(bytes, start).map(|[red, green, blue, alpha]| {
+        crate::loss::F3dLossCode::ExtrudeScopeColorOmitted.note(format!(
+            "Extrude scope {scope} holds the display colour ({red}, {green}, {blue}, {alpha}), which the output does not state."
+        ))
+    });
+    let operation = start.checked_add(offset_24_extrude_prologue::OPERATION);
+    let flag = start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG);
+    let prefix = (matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
+        && operation.map(u64_from_index) == Some(prologue.operation_offset())
+        && flag.and_then(|at| flag_byte_at(bytes, at)) == Some(true))
+    .then(|| {
+        crate::loss::F3dLossCode::FeatureExtrudePrefixByteAssumed.note(format!(
+            "Extrude scope {scope} stores the prefix byte 1 before its operation; the fields behind it are assumed to have the meaning that they have behind the byte 0 (DR-4586)."
+        ))
+    });
+    color.into_iter().chain(prefix).collect()
 }
 
 pub(super) fn extrude_prologue_loss(
@@ -446,105 +383,30 @@ fn reference_slots(
         ),
         DesignExtrudePrologue::LegacyDistance { .. } => return None,
     };
-    let mut cursor = operation_offset
-        .checked_add(extrude_fields::PROFILE_NORMAL)?
-        .checked_add(24)?;
-    let mut slots = [None; 7];
-    for slot in &mut slots {
-        match bytes.get(cursor)? {
-            0 => cursor = cursor.checked_add(1)?,
-            1 => {
-                let (record_index, width) = if typed {
-                    (
-                        crate::bytes::typed_local_reference_target(bytes, cursor)?,
-                        crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
-                    )
-                } else {
-                    (marked_record_reference(bytes, cursor)?, 11)
-                };
-                *slot = Some(record_index);
-                cursor = cursor.checked_add(width)?;
-            }
-            _ => return None,
-        }
-    }
-    (cursor == first_side_extent_offset).then_some(slots)
-}
-
-pub(crate) fn is_class_296_one_sided_to_face_layout(
-    frame_length: u64,
-    reference_count_delta: u64,
-    reference_member_count: usize,
-) -> bool {
-    reference_count_delta == u64_from_index(class_296_to_face::REFERENCE_COUNT)
-        && matches!(
-            (frame_length, reference_member_count),
-            (440, 7) | (462, 9) | (473, 10)
-        )
-}
-
-pub(crate) fn is_class_296_symmetric_distance_layout(
-    class_tag: &str,
-    paired_class_tag: &str,
-    frame_length: u64,
-    reference_count_delta: u64,
-    reference_member_count: usize,
-) -> bool {
-    class_tag == "296"
-        && paired_class_tag == "261"
-        && reference_count_delta == u64_from_index(class_296_symmetric::REFERENCE_COUNT)
-        && (frame_length, reference_member_count) == (450, 7)
-}
-
-pub(crate) fn is_class_296_two_sided_to_faces_layout(
-    class_tag: &str,
-    paired_class_tag: &str,
-    frame_length: u64,
-    reference_count_delta: u64,
-    reference_member_count: usize,
-) -> bool {
-    class_tag == "296"
-        && paired_class_tag == "261"
-        && reference_count_delta == u64_from_index(class_296_two_faces::REFERENCE_COUNT)
-        && (frame_length, reference_member_count) == (536, 13)
+    let (slots, end) = nullable_slots(
+        bytes,
+        operation_offset.checked_add(extrude_fields::LEN)?,
+        typed,
+    )?;
+    (end == first_side_extent_offset).then_some(slots)
 }
 
 pub(crate) fn is_class_296_two_sided_to_faces_scope(scope: &DesignParameterScope) -> bool {
-    let Some((frame_length, reference_count_offset)) = scope.canonical_name_frame_length().zip(
-        scope
-            .reference_count_offset()
-            .checked_sub(scope.byte_offset()),
-    ) else {
-        return false;
-    };
-    is_class_296_two_sided_to_faces_layout(
-        scope.class_tag.as_str(),
-        scope.paired_class_tag.as_str(),
-        frame_length,
-        reference_count_offset,
-        scope.reference_members().len(),
-    ) && scope
-        .extrude_prologue()
-        .and_then(DesignExtrudePrologue::extent)
-        == Some(DesignExtrudeExtent::TwoSidedToFaces)
+    frame_layouts::CLASS_296_TO_FACES.matches_scope(scope)
+        && scope
+            .extrude_prologue()
+            .and_then(DesignExtrudePrologue::extent)
+            == Some(DesignExtrudeExtent::TwoSidedToFaces)
 }
 
-pub(crate) fn is_class_296_legacy_one_sided_to_face_layout(
-    frame_length: u64,
-    reference_count_delta: u64,
-    reference_member_count: usize,
-) -> bool {
-    reference_count_delta == u64_from_index(class_296_legacy_to_face::REFERENCE_COUNT)
-        && (frame_length, reference_member_count) == (515, 12)
-}
-
-pub(crate) fn is_class_296_legacy_one_sided_distance_layout(
-    frame_length: u64,
-    reference_count_delta: u64,
-    reference_member_count: usize,
-) -> bool {
-    reference_count_delta == u64_from_index(class_296_legacy_distance::REFERENCE_COUNT)
-        && (frame_length, reference_member_count) == (483, 10)
+/// Whether the word 1 at offset 20 and zero bytes stand before the operation at
+/// the offset `operation`.
+fn shifted_prefix_holds(bytes: &[u8], start: usize, operation: usize) -> Option<bool> {
+    let zeros = start.checked_add(shifted_extrude::ZERO_RUN_3)?..start.checked_add(operation)?;
+    Some(
+        View::u32_le_at(bytes, start.checked_add(shifted_extrude::PREFIX_CONSTANT)?)? == 1
+            && zeros_in(bytes, zeros),
+    )
 }
 
 fn exact_compact_shifted_extrude_prologue(
@@ -553,621 +415,129 @@ fn exact_compact_shifted_extrude_prologue(
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    if View::u32_le_at(bytes, start.checked_add(compact_extrude::PREFIX_CONSTANT)?)? != 1
-        || bytes.get(
-            start.checked_add(compact_extrude::ZERO_RUN_2)?
-                ..start.checked_add(compact_extrude::OPERATION)?,
-        )? != [0; 2]
-    {
+    if !shifted_prefix_holds(bytes, start, compact_extrude::OPERATION)? {
         return None;
     }
     let operation_offset = start.checked_add(compact_extrude::OPERATION)?;
-    let operation = extrude_operation_at(bytes, operation_offset)?;
-    let direction_face_extend_offsets = [
-        start.checked_add(compact_extrude::DIRECTION)?,
-        start.checked_add(compact_extrude::FACE_EXTEND)?,
-    ];
-    let direction_face_extend_values = [
-        View::u32_le_at(bytes, direction_face_extend_offsets[0])?,
-        View::u32_le_at(bytes, direction_face_extend_offsets[1])?,
-    ];
-    if !matches!(direction_face_extend_values[0], 1 | 3) {
-        return None;
-    }
-    let first_side_offset = if reference_count_at.checked_sub(start)?
-        == compact_extrude_extent::REFERENCE_COUNT
-    {
-        start.checked_add(compact_extrude_extent::FIRST_SIDE_EXTENT)?
-    } else {
-        const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
+    let reference_count = reference_count_at.checked_sub(start)?;
+    let side_extents = frame_layouts::compact_side_extents(start, reference_count)?;
+    let prologue = frame_layouts::compact_distance(
+        Fields::read(bytes, operation_offset)?,
+        side_extents,
+        u32_pair_at(bytes, side_extents)?,
+    )?;
+    if reference_count != compact_extrude_extent::REFERENCE_COUNT {
         let normal_offset = operation_offset.checked_add(extrude_fields::PROFILE_NORMAL)?;
-        if bytes.get(operation_offset.checked_add(extrude_fields::ZERO_RUN_3)?..normal_offset)?
-            != [0; 3]
+        let zeros = operation_offset.checked_add(extrude_fields::ZERO_RUN_3)?..normal_offset;
+        unit_normal_at(bytes, normal_offset)?;
+        if !zeros_in(bytes, zeros)
+            || extrude_marked_reference_slots(bytes, prologue)?
+                .into_iter()
+                .flatten()
+                .any(|slot| !reference_members.contains(&slot))
         {
             return None;
         }
-        let normal = f64s_at::<3>(bytes, normal_offset)?;
-        if normal.iter().any(|value| !value.is_finite())
-            || (normal.iter().map(|value| value * value).sum::<f64>() - 1.0).abs()
-                > PROFILE_NORMAL_UNIT_EPS
-        {
-            return None;
-        }
-        let mut cursor = normal_offset.checked_add(24)?;
-        for _ in 0..7 {
-            match bytes.get(cursor)? {
-                0 => cursor = cursor.checked_add(1)?,
-                1 => {
-                    if !reference_members.contains(&marked_record_reference(bytes, cursor)?) {
-                        return None;
-                    }
-                    cursor = cursor.checked_add(11)?;
-                }
-                _ => return None,
-            }
-        }
-        if cursor.checked_add(
-            compact_extrude_extent::REFERENCE_COUNT - compact_extrude_extent::FIRST_SIDE_EXTENT,
-        )? != reference_count_at
-        {
-            return None;
-        }
-        cursor
-    };
-    let side_extent_discriminator_offsets = [
-        first_side_offset,
-        first_side_offset.checked_add(
-            compact_extrude_extent::SECOND_SIDE_EXTENT - compact_extrude_extent::FIRST_SIDE_EXTENT,
-        )?,
-    ];
-    let side_extent_discriminators = [
-        View::u32_le_at(bytes, side_extent_discriminator_offsets[0])?,
-        View::u32_le_at(bytes, side_extent_discriminator_offsets[1])?,
-    ];
-    if side_extent_discriminators != [1, 0] {
-        return None;
     }
-    let extent = exact_extrude_extent(direction_face_extend_values[0], side_extent_discriminators)?;
-    let direction_reversed_offset = start.checked_add(compact_extrude::DIRECTION_REVERSED)?;
-    let direction_reversed = flag_byte_at(bytes, direction_reversed_offset)?;
-    let solid_operation_offset = start.checked_add(compact_extrude::GEOMETRY_KIND)?;
-    let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
-    let start_offset = start.checked_add(compact_extrude::START_SUPPORT)?;
-    let start_support = extrude_start_at(bytes, start_offset)?;
-    Some(DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation,
-        operation_offset: u64_from_index(operation_offset),
-        direction_face_extend_values,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets: [
-            u64_from_index(side_extent_discriminator_offsets[0]),
-            u64_from_index(side_extent_discriminator_offsets[1]),
-        ],
-        extent: Some(extent),
-        direction_face_extend_offsets: [
-            u64_from_index(direction_face_extend_offsets[0]),
-            u64_from_index(direction_face_extend_offsets[1]),
-        ],
-        direction_reversed,
-        direction_reversed_offset: u64_from_index(direction_reversed_offset),
-        solid_operation,
-        solid_operation_offset: u64_from_index(solid_operation_offset),
-        start: start_support,
-        start_offset: u64_from_index(start_offset),
-    })
+    Some(prologue)
 }
 
-fn exact_compact_shifted_extrude_mixed_prologue(
+/// The compact prologues that their frame and their codes settle.
+fn exact_compact_fixed_extrude_prologue(
     bytes: &[u8],
     start: usize,
-    reference_count_at: usize,
-    reference_members: &[u32],
+    frame: ScopeFrame<'_>,
 ) -> Option<DesignExtrudePrologue> {
-    if View::u32_le_at(bytes, start.checked_add(compact_extrude::PREFIX_CONSTANT)?)? != 1
-        || bytes.get(
-            start.checked_add(compact_extrude::ZERO_RUN_2)?
-                ..start.checked_add(compact_extrude::OPERATION)?,
-        )? != [0; 2]
-        || reference_count_at.checked_sub(start)? != compact_extrude_mixed::REFERENCE_COUNT
-        || reference_members.len() != 11
-    {
-        return None;
-    }
-    let operation_offset = start.checked_add(compact_extrude::OPERATION)?;
-    let operation = extrude_operation_at(bytes, operation_offset)?;
-    let direction_face_extend_offsets = [
-        start.checked_add(compact_extrude::DIRECTION)?,
-        start.checked_add(compact_extrude::FACE_EXTEND)?,
-    ];
-    let direction_face_extend_values = [
-        View::u32_le_at(bytes, direction_face_extend_offsets[0])?,
-        View::u32_le_at(bytes, direction_face_extend_offsets[1])?,
-    ];
-    if direction_face_extend_values != [2, 0] {
-        return None;
-    }
-    let side_extent_discriminator_offsets = [
-        start.checked_add(compact_extrude_mixed::FIRST_SIDE_EXTENT)?,
-        start.checked_add(compact_extrude_mixed::SECOND_SIDE_EXTENT)?,
-    ];
-    let side_extent_discriminators = [
-        View::u32_le_at(bytes, side_extent_discriminator_offsets[0])?,
-        View::u32_le_at(bytes, side_extent_discriminator_offsets[1])?,
-    ];
-    if side_extent_discriminators != [1, 2] {
-        return None;
-    }
-    let direction_reversed_offset = start.checked_add(compact_extrude::DIRECTION_REVERSED)?;
-    let direction_reversed = flag_byte_at(bytes, direction_reversed_offset)?;
-    let solid_operation_offset = start.checked_add(compact_extrude::GEOMETRY_KIND)?;
-    let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
-    let start_offset = start.checked_add(compact_extrude::START_SUPPORT)?;
-    let start_support = extrude_start_at(bytes, start_offset)?;
-    Some(DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation,
-        operation_offset: u64::try_from(operation_offset).ok()?,
-        direction_face_extend_values,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets: [
-            u64::try_from(side_extent_discriminator_offsets[0]).ok()?,
-            u64::try_from(side_extent_discriminator_offsets[1]).ok()?,
-        ],
-        extent: Some(DesignExtrudeExtent::TwoSidedDistanceToFace),
-        direction_face_extend_offsets: [
-            u64::try_from(direction_face_extend_offsets[0]).ok()?,
-            u64::try_from(direction_face_extend_offsets[1]).ok()?,
-        ],
-        direction_reversed,
-        direction_reversed_offset: u64::try_from(direction_reversed_offset).ok()?,
-        solid_operation,
-        solid_operation_offset: u64::try_from(solid_operation_offset).ok()?,
-        start: start_support,
-        start_offset: u64::try_from(start_offset).ok()?,
-    })
-}
-
-fn exact_class_296_one_sided_to_face_extrude_prologue(
-    bytes: &[u8],
-    start: usize,
-    canonical_frame_length: usize,
-    reference_count_at: usize,
-    reference_members: &[u32],
-) -> Option<DesignExtrudePrologue> {
-    if !is_class_296_one_sided_to_face_layout(
-        u64::try_from(canonical_frame_length).ok()?,
-        u64::try_from(reference_count_at.checked_sub(start)?).ok()?,
-        reference_members.len(),
-    ) {
-        return None;
-    }
-    if View::u32_le_at(
-        bytes,
-        start.checked_add(class_296_to_face::PREFIX_CONSTANT)?,
-    )? != 1
-        || bytes.get(
-            start.checked_add(class_296_to_face::ZERO_RUN_2)?
-                ..start.checked_add(class_296_to_face::OPERATION)?,
-        )? != [0; 2]
-    {
-        return None;
-    }
-    let operation_offset = start.checked_add(class_296_to_face::OPERATION)?;
-    let operation = extrude_operation_at(bytes, operation_offset)?;
-    let direction_face_extend_offsets = [
-        start.checked_add(class_296_to_face::DIRECTION)?,
-        start.checked_add(class_296_to_face::FACE_EXTEND)?,
-    ];
-    let direction_face_extend_values = [
-        View::u32_le_at(bytes, direction_face_extend_offsets[0])?,
-        View::u32_le_at(bytes, direction_face_extend_offsets[1])?,
-    ];
-    if direction_face_extend_values[0] != 1 || !matches!(direction_face_extend_values[1], 1 | 2) {
-        return None;
-    }
-    let side_extent_discriminator_offsets = [
-        start.checked_add(class_296_to_face::FIRST_SIDE_EXTENT)?,
-        start.checked_add(class_296_to_face::SECOND_SIDE_EXTENT)?,
-    ];
-    let side_extent_discriminators = [
-        View::u32_le_at(bytes, side_extent_discriminator_offsets[0])?,
-        View::u32_le_at(bytes, side_extent_discriminator_offsets[1])?,
-    ];
-    if side_extent_discriminators != [2, 0]
-        || side_extent_discriminator_offsets[1].checked_add(4)? != reference_count_at
-    {
-        return None;
-    }
-    let direction_reversed_offset = start.checked_add(class_296_to_face::DIRECTION_REVERSED)?;
-    let direction_reversed = flag_byte_at(bytes, direction_reversed_offset)?;
-    let solid_operation_offset = start.checked_add(class_296_to_face::GEOMETRY_KIND)?;
-    let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
-    let start_offset = start.checked_add(class_296_to_face::START_SUPPORT)?;
-    let start_support = extrude_start_at(bytes, start_offset)?;
-    Some(DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation,
-        operation_offset: u64::try_from(operation_offset).ok()?,
-        direction_face_extend_values,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets: [
-            u64::try_from(side_extent_discriminator_offsets[0]).ok()?,
-            u64::try_from(side_extent_discriminator_offsets[1]).ok()?,
-        ],
-        extent: Some(DesignExtrudeExtent::OneSidedToFace),
-        direction_face_extend_offsets: [
-            u64::try_from(direction_face_extend_offsets[0]).ok()?,
-            u64::try_from(direction_face_extend_offsets[1]).ok()?,
-        ],
-        direction_reversed,
-        direction_reversed_offset: u64::try_from(direction_reversed_offset).ok()?,
-        solid_operation,
-        solid_operation_offset: u64::try_from(solid_operation_offset).ok()?,
-        start: start_support,
-        start_offset: u64::try_from(start_offset).ok()?,
-    })
-}
-
-fn exact_class_296_symmetric_distance_extrude_prologue(
-    bytes: &[u8],
-    start: usize,
-    canonical_frame_length: usize,
-    class_tag: &str,
-    paired_class_tag: &str,
-    reference_count_at: usize,
-    reference_members: &[u32],
-) -> Option<DesignExtrudePrologue> {
-    if !is_class_296_symmetric_distance_layout(
-        class_tag,
-        paired_class_tag,
-        u64::try_from(canonical_frame_length).ok()?,
-        u64::try_from(reference_count_at.checked_sub(start)?).ok()?,
-        reference_members.len(),
-    ) {
-        return None;
-    }
-    if View::u32_le_at(
-        bytes,
-        start.checked_add(class_296_symmetric::PREFIX_CONSTANT)?,
-    )? != 1
-        || bytes.get(
-            start.checked_add(class_296_symmetric::ZERO_RUN_2)?
-                ..start.checked_add(class_296_symmetric::OPERATION)?,
-        )? != [0; 2]
-    {
-        return None;
-    }
-    let operation_offset = start.checked_add(class_296_symmetric::OPERATION)?;
-    let operation = extrude_operation_at(bytes, operation_offset)?;
-    let direction_face_extend_offsets = [
-        start.checked_add(class_296_symmetric::DIRECTION)?,
-        start.checked_add(class_296_symmetric::FACE_EXTEND)?,
-    ];
-    let direction_face_extend_values = [
-        View::u32_le_at(bytes, direction_face_extend_offsets[0])?,
-        View::u32_le_at(bytes, direction_face_extend_offsets[1])?,
-    ];
-    if direction_face_extend_values != [3, 2] {
-        return None;
-    }
-    let side_extent_discriminator_offsets = [
-        start.checked_add(class_296_symmetric::FIRST_SIDE_EXTENT)?,
-        start.checked_add(class_296_symmetric::SECOND_SIDE_EXTENT)?,
-    ];
-    let side_extent_discriminators = [
-        View::u32_le_at(bytes, side_extent_discriminator_offsets[0])?,
-        View::u32_le_at(bytes, side_extent_discriminator_offsets[1])?,
-    ];
-    if side_extent_discriminators != [1, 0]
-        || side_extent_discriminator_offsets[1].checked_add(4)? != reference_count_at
-    {
-        return None;
-    }
-    let direction_reversed_offset = start.checked_add(class_296_symmetric::DIRECTION_REVERSED)?;
-    let direction_reversed = flag_byte_at(bytes, direction_reversed_offset)?;
-    let solid_operation_offset = start.checked_add(class_296_symmetric::GEOMETRY_KIND)?;
-    let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
-    let start_offset = start.checked_add(class_296_symmetric::START_SUPPORT)?;
-    let start_support = extrude_start_at(bytes, start_offset)?;
-    Some(DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation,
-        operation_offset: u64::try_from(operation_offset).ok()?,
-        direction_face_extend_values,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets: [
-            u64::try_from(side_extent_discriminator_offsets[0]).ok()?,
-            u64::try_from(side_extent_discriminator_offsets[1]).ok()?,
-        ],
-        extent: Some(DesignExtrudeExtent::SymmetricDistance),
-        direction_face_extend_offsets: [
-            u64::try_from(direction_face_extend_offsets[0]).ok()?,
-            u64::try_from(direction_face_extend_offsets[1]).ok()?,
-        ],
-        direction_reversed,
-        direction_reversed_offset: u64::try_from(direction_reversed_offset).ok()?,
-        solid_operation,
-        solid_operation_offset: u64::try_from(solid_operation_offset).ok()?,
-        start: start_support,
-        start_offset: u64::try_from(start_offset).ok()?,
-    })
+    let layout = [
+        &frame_layouts::COMPACT_DISTANCE_TO_FACE,
+        &frame_layouts::CLASS_296_TO_FACE,
+        &frame_layouts::CLASS_296_SYMMETRIC,
+    ]
+    .into_iter()
+    .find(|layout| layout.matches(frame))?;
+    shifted_prefix_holds(bytes, start, compact_extrude::OPERATION)?
+        .then(|| layout.read(bytes, start))
+        .flatten()
 }
 
 fn exact_class_296_two_sided_to_faces_extrude_prologue(
     bytes: &[u8],
     start: usize,
-    canonical_frame_length: usize,
-    class_tag: &str,
-    paired_class_tag: &str,
-    reference_count_at: usize,
+    frame: ScopeFrame<'_>,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
-
-    if !is_class_296_two_sided_to_faces_layout(
-        class_tag,
-        paired_class_tag,
-        u64::try_from(canonical_frame_length).ok()?,
-        u64::try_from(reference_count_at.checked_sub(start)?).ok()?,
-        reference_members.len(),
-    ) {
-        return None;
-    }
-    if View::u32_le_at(
-        bytes,
-        start.checked_add(class_296_two_faces::PREFIX_CONSTANT)?,
-    )? != 1
-        || bytes.get(
-            start.checked_add(class_296_two_faces::ZERO_RUN_2)?
-                ..start.checked_add(class_296_two_faces::OPERATION)?,
-        )? != [0; 2]
+    let layout = &frame_layouts::CLASS_296_TO_FACES;
+    let at = |offset: usize| start.checked_add(offset);
+    if !layout.matches(frame)
+        || !shifted_prefix_holds(bytes, start, compact_extrude::OPERATION)?
+        || !zeros_in(
+            bytes,
+            at(class_296_two_faces::ZERO_RUN_3_AFTER_START)?
+                ..at(class_296_two_faces::PROFILE_NORMAL)?,
+        )
     {
         return None;
     }
-    let operation_offset = start.checked_add(class_296_two_faces::OPERATION)?;
-    let operation = extrude_operation_at(bytes, operation_offset)?;
-    let direction_face_extend_offsets = [
-        start.checked_add(class_296_two_faces::DIRECTION)?,
-        start.checked_add(class_296_two_faces::FACE_EXTEND)?,
-    ];
-    let direction_face_extend_values = [
-        View::u32_le_at(bytes, direction_face_extend_offsets[0])?,
-        View::u32_le_at(bytes, direction_face_extend_offsets[1])?,
-    ];
-    if direction_face_extend_values[0] != 2 || !matches!(direction_face_extend_values[1], 1 | 2) {
-        return None;
-    }
-    let direction_reversed_offset = start.checked_add(class_296_two_faces::DIRECTION_REVERSED)?;
-    let direction_reversed = flag_byte_at(bytes, direction_reversed_offset)?;
-    let solid_operation_offset = start.checked_add(class_296_two_faces::GEOMETRY_KIND)?;
-    let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
-    let start_offset = start.checked_add(class_296_two_faces::START_SUPPORT)?;
-    let start_support = extrude_start_at(bytes, start_offset)?;
-    if bytes.get(
-        start.checked_add(class_296_two_faces::ZERO_RUN_3_AFTER_START)?
-            ..start.checked_add(class_296_two_faces::PROFILE_NORMAL)?,
-    )? != [0; 3]
-    {
-        return None;
-    }
-    let profile_normal = f64s_at::<3>(
+    unit_normal_at(bytes, at(class_296_two_faces::PROFILE_NORMAL)?)?;
+    let slot_end = reference_slots_end(
         bytes,
-        start.checked_add(class_296_two_faces::PROFILE_NORMAL)?,
+        at(class_296_two_faces::REFERENCE_SLOTS)?,
+        [false, false, false, true, true, true, true],
+        reference_members,
     )?;
-    let profile_normal_squared = profile_normal
-        .iter()
-        .map(|component| component * component)
-        .sum::<f64>();
-    if profile_normal
-        .iter()
-        .any(|component| !component.is_finite())
-        || (profile_normal_squared - 1.0).abs() > PROFILE_NORMAL_UNIT_EPS
-    {
-        return None;
-    }
-    let mut slot_offset = start.checked_add(class_296_two_faces::REFERENCE_SLOTS)?;
-    for expected_present in [false, false, false, true, true, true, true] {
-        let present = flag_byte_at(bytes, slot_offset)?;
-        if present != expected_present {
-            return None;
-        }
-        if present {
-            let record_index = marked_record_reference(bytes, slot_offset)?;
-            if !reference_members.contains(&record_index) {
-                return None;
-            }
-            slot_offset = slot_offset.checked_add(11)?;
-        } else {
-            slot_offset = slot_offset.checked_add(1)?;
-        }
-    }
-    if slot_offset != start.checked_add(class_296_two_faces::FIRST_SIDE_EXTENT)? {
-        return None;
-    }
-    let side_extent_discriminator_offsets = [
-        start.checked_add(class_296_two_faces::FIRST_SIDE_EXTENT)?,
-        start.checked_add(class_296_two_faces::SECOND_SIDE_EXTENT)?,
-    ];
-    let side_extent_discriminators = [
-        View::u32_le_at(bytes, side_extent_discriminator_offsets[0])?,
-        View::u32_le_at(bytes, side_extent_discriminator_offsets[1])?,
-    ];
-    if side_extent_discriminators != [2, 0]
-        || side_extent_discriminator_offsets[1].checked_add(4)? != reference_count_at
-    {
-        return None;
-    }
-    Some(DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation,
-        operation_offset: u64::try_from(operation_offset).ok()?,
-        direction_face_extend_values,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets: [
-            u64::try_from(side_extent_discriminator_offsets[0]).ok()?,
-            u64::try_from(side_extent_discriminator_offsets[1]).ok()?,
-        ],
-        extent: Some(DesignExtrudeExtent::TwoSidedToFaces),
-        direction_face_extend_offsets: [
-            u64::try_from(direction_face_extend_offsets[0]).ok()?,
-            u64::try_from(direction_face_extend_offsets[1]).ok()?,
-        ],
-        direction_reversed,
-        direction_reversed_offset: u64::try_from(direction_reversed_offset).ok()?,
-        solid_operation,
-        solid_operation_offset: u64::try_from(solid_operation_offset).ok()?,
-        start: start_support,
-        start_offset: u64::try_from(start_offset).ok()?,
-    })
+    (slot_end == at(class_296_two_faces::FIRST_SIDE_EXTENT)?)
+        .then(|| layout.read(bytes, start))
+        .flatten()
 }
 
 fn exact_class_296_legacy_one_sided_extrude_prologue(
     bytes: &[u8],
     start: usize,
-    canonical_frame_length: usize,
-    reference_count_at: usize,
+    frame: ScopeFrame<'_>,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
-
-    let (is_to_face, face_extend, first_extent) = if is_class_296_legacy_one_sided_to_face_layout(
-        u64::try_from(canonical_frame_length).ok()?,
-        u64::try_from(reference_count_at.checked_sub(start)?).ok()?,
-        reference_members.len(),
-    ) {
-        (true, 1, 2)
-    } else if is_class_296_legacy_one_sided_distance_layout(
-        u64::try_from(canonical_frame_length).ok()?,
-        u64::try_from(reference_count_at.checked_sub(start)?).ok()?,
-        reference_members.len(),
-    ) {
-        (false, 2, 1)
-    } else {
-        return None;
-    };
-    if View::u32_le_at(
-        bytes,
-        start.checked_add(class_296_legacy_prefix::PREFIX_CONSTANT)?,
-    )? != 1
-        || bytes.get(
-            start.checked_add(class_296_legacy_prefix::ZERO_BEFORE_REFERENCE)?
-                ..start.checked_add(class_296_legacy_prefix::REFERENCE)?,
-        )? != [0]
-        || !reference_members.contains(&marked_record_reference(
+    let (layout, slot_presence) = [
+        (
+            &frame_layouts::CLASS_296_LEGACY_TO_FACE,
+            [true, false, false, true, false, true, true],
+        ),
+        (
+            &frame_layouts::CLASS_296_LEGACY_DISTANCE,
+            [true, false, true, true, false, true, false],
+        ),
+    ]
+    .into_iter()
+    .find(|(layout, _)| layout.matches(frame))?;
+    let at = |offset: usize| start.checked_add(offset);
+    let reference = at(class_296_legacy_prefix::REFERENCE)?;
+    if View::u32_le_at(bytes, at(class_296_legacy_prefix::PREFIX_CONSTANT)?)? != 1
+        || !zeros_in(
             bytes,
-            start.checked_add(class_296_legacy_prefix::REFERENCE)?,
-        )?)
-        || bytes.get(
-            start
-                .checked_add(class_296_legacy_prefix::REFERENCE)?
-                .checked_add(5)?
-                ..start.checked_add(class_296_legacy_prefix::OPERATION)?,
-        )? != [0; 6]
+            at(class_296_legacy_prefix::ZERO_BEFORE_REFERENCE)?..reference,
+        )
+        || !reference_members.contains(&marked_record_reference(bytes, reference)?)
+        || !zeros_in(
+            bytes,
+            reference.checked_add(5)?..at(class_296_legacy_prefix::OPERATION)?,
+        )
+        || !zeros_in(
+            bytes,
+            at(class_296_legacy_prefix::ZERO_AFTER_START)?
+                ..at(class_296_legacy_prefix::PROFILE_NORMAL)?,
+        )
     {
         return None;
     }
-    let operation_offset = start.checked_add(class_296_legacy_prefix::OPERATION)?;
-    let operation = extrude_operation_at(bytes, operation_offset)?;
-    let direction_face_extend_offsets = [
-        start.checked_add(class_296_legacy_prefix::DIRECTION)?,
-        start.checked_add(class_296_legacy_prefix::FACE_EXTEND)?,
-    ];
-    let direction_face_extend_values = [
-        View::u32_le_at(bytes, direction_face_extend_offsets[0])?,
-        View::u32_le_at(bytes, direction_face_extend_offsets[1])?,
-    ];
-    if direction_face_extend_values != [1, face_extend] {
-        return None;
-    }
-    let direction_reversed_offset =
-        start.checked_add(class_296_legacy_prefix::DIRECTION_REVERSED)?;
-    let direction_reversed = flag_byte_at(bytes, direction_reversed_offset)?;
-    let solid_operation_offset = start.checked_add(class_296_legacy_prefix::GEOMETRY_KIND)?;
-    let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
-    let start_offset = start.checked_add(class_296_legacy_prefix::START_SUPPORT)?;
-    let start_support = extrude_start_at(bytes, start_offset)?;
-    if bytes.get(
-        start.checked_add(class_296_legacy_prefix::ZERO_AFTER_START)?
-            ..start.checked_add(class_296_legacy_prefix::PROFILE_NORMAL)?,
-    )? != [0; 3]
-    {
-        return None;
-    }
-    let profile_normal = f64s_at::<3>(
+    unit_normal_at(bytes, at(legacy_reference_normal::PROFILE_NORMAL)?)?;
+    let slot_end = reference_slots_end(
         bytes,
-        start.checked_add(legacy_reference_normal::PROFILE_NORMAL)?,
+        at(legacy_reference_normal::LEN)?,
+        slot_presence,
+        reference_members,
     )?;
-    if profile_normal.iter().any(|value| !value.is_finite())
-        || (profile_normal
-            .iter()
-            .map(|value| value * value)
-            .sum::<f64>()
-            - 1.0)
-            .abs()
-            > PROFILE_NORMAL_UNIT_EPS
-    {
-        return None;
-    }
-    let mut slot_offset = start.checked_add(legacy_reference_normal::LEN)?;
-    let slot_presence = if is_to_face {
-        [true, false, false, true, false, true, true]
-    } else {
-        [true, false, true, true, false, true, false]
-    };
-    for expected_present in slot_presence {
-        let present = flag_byte_at(bytes, slot_offset)?;
-        if present != expected_present {
-            return None;
-        }
-        if present {
-            let record_index = marked_record_reference(bytes, slot_offset)?;
-            if !reference_members.contains(&record_index) {
-                return None;
-            }
-            slot_offset = slot_offset.checked_add(11)?;
-        } else {
-            slot_offset = slot_offset.checked_add(1)?;
-        }
-    }
-    let first_side_extent_offset = start.checked_add(class_296_legacy_prefix::FIRST_SIDE_EXTENT)?;
-    if slot_offset != first_side_extent_offset
-        || View::u32_le_at(bytes, first_side_extent_offset)? != first_extent
-    {
-        return None;
-    }
-    let second_side_extent_offset = reference_count_at.checked_sub(4)?;
-    if View::u32_le_at(bytes, second_side_extent_offset)? != 0
-        || second_side_extent_offset.checked_add(4)? != reference_count_at
-    {
-        return None;
-    }
-    Some(DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation,
-        operation_offset: u64::try_from(operation_offset).ok()?,
-        direction_face_extend_values,
-        side_extent_discriminators: [first_extent, 0],
-        side_extent_discriminator_offsets: [
-            u64::try_from(first_side_extent_offset).ok()?,
-            u64::try_from(second_side_extent_offset).ok()?,
-        ],
-        extent: Some(if is_to_face {
-            DesignExtrudeExtent::OneSidedToFace
-        } else {
-            DesignExtrudeExtent::OneSidedDistance
-        }),
-        direction_face_extend_offsets: [
-            u64::try_from(direction_face_extend_offsets[0]).ok()?,
-            u64::try_from(direction_face_extend_offsets[1]).ok()?,
-        ],
-        direction_reversed,
-        direction_reversed_offset: u64::try_from(direction_reversed_offset).ok()?,
-        solid_operation,
-        solid_operation_offset: u64::try_from(solid_operation_offset).ok()?,
-        start: start_support,
-        start_offset: u64::try_from(start_offset).ok()?,
-    })
+    (slot_end == at(class_296_legacy_prefix::FIRST_SIDE_EXTENT)?)
+        .then(|| layout.read(bytes, start))
+        .flatten()
 }
 
 fn exact_legacy_distance_extrude_prologue(
@@ -1175,51 +545,33 @@ fn exact_legacy_distance_extrude_prologue(
     start: usize,
     reference_count_at: usize,
 ) -> Option<DesignExtrudePrologue> {
-    let marker_offset = start.checked_add(early_absent::ABSENT_PREFIX)?;
-    let (prefix_zero_offset, operation_offset, expected_reference_count_delta) =
-        match bytes.get(marker_offset)? {
-            0 => (None, start.checked_add(early_absent::OPERATION)?, 208),
-            1 => {
-                let prefix_value_offset = start.checked_add(early_present::PREFIX_VALUE)?;
-                let prefix_value = View::u32_le_at(bytes, prefix_value_offset)?;
-                if prefix_value != 0 {
-                    return None;
-                }
-                (
-                    Some(u64::try_from(prefix_value_offset).ok()?),
-                    start.checked_add(early_present::OPERATION)?,
-                    212,
-                )
-            }
+    let (layout, operation_offset) =
+        match bytes.get(start.checked_add(early_absent::ABSENT_PREFIX)?)? {
+            0 => (
+                &frame_layouts::EARLY_ABSENT,
+                start.checked_add(early_absent::OPERATION)?,
+            ),
+            1 if View::u32_le_at(bytes, start.checked_add(early_present::PREFIX_VALUE)?)? == 0 => (
+                &frame_layouts::EARLY_PRESENT,
+                start.checked_add(early_present::OPERATION)?,
+            ),
             _ => return None,
         };
-    if reference_count_at.checked_sub(start)? != expected_reference_count_delta {
+    let field = |offset: usize| operation_offset.checked_add(offset);
+    if View::u32_le_at(bytes, field(4)?)? != 2 {
         return None;
     }
-    let operation = extrude_operation_at(bytes, operation_offset)?;
-    let extent_kind_offset = operation_offset.checked_add(4)?;
-    let extent_kind = View::u32_le_at(bytes, extent_kind_offset)?;
-    if extent_kind != 2 {
-        return None;
-    }
-    let direction_reversed_offset = extent_kind_offset.checked_add(4)?;
-    let direction_reversed = flag_byte_at(bytes, direction_reversed_offset)?;
-    let geometry_kind_offset = direction_reversed_offset.checked_add(1)?;
-    let solid_operation = match View::u32_le_at(bytes, geometry_kind_offset)? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    Some(DesignExtrudePrologue::LegacyDistance {
-        prefix_zero_offset,
-        operation,
-        operation_offset: u64_from_index(operation_offset),
-        extent_kind_offset: u64_from_index(extent_kind_offset),
-        direction_reversed,
-        direction_reversed_offset: u64_from_index(direction_reversed_offset),
-        solid_operation,
-        solid_operation_offset: u64_from_index(geometry_kind_offset),
-    })
+    layout.complete(
+        start,
+        reference_count_at.checked_sub(start)?,
+        extrude_operation_at(bytes, operation_offset)?,
+        flag_byte_at(bytes, field(8)?)?,
+        match View::u32_le_at(bytes, field(9)?)? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        },
+    )
 }
 
 fn exact_current_extrude_prologue(
@@ -1265,8 +617,8 @@ fn exact_slotted_extrude_prologue(
     )
 }
 
-/// The current Extrude prologue of a solid one-sided distance that holds an
-/// opaque word in its target-option field. Every other form is tried first. An
+/// The current Extrude prologue of a solid distance that holds an opaque word
+/// in its target-option field. Every other form is tried first. An
 /// operation at offset 23 also starts the frame whose side extents are
 /// adjacent, which stores another field there, so that offset takes no word.
 fn exact_opaque_distance_extrude_prologue(
@@ -1293,20 +645,57 @@ fn exact_opaque_distance_extrude_prologue(
         })
 }
 
-/// Whether an Extrude whose operation starts `operation` bytes into its scope
-/// can hold an opaque word in its target-option field.
-pub(crate) fn admits_opaque_distance_word(
-    operation: usize,
-    direction_face_extend: [u32; 2],
-    side_extents: [u32; 2],
-    solid: bool,
-    start: DesignExtrudeStart,
-) -> bool {
-    operation != offset_23_extrude_prologue::OPERATION
-        && direction_face_extend == [1, 2]
-        && side_extents == [1, 0]
-        && solid
-        && start == DesignExtrudeStart::ProfilePlane
+/// The stored fields that decide whether a distance Extrude can hold an opaque
+/// word, and where.
+#[derive(Clone, Copy)]
+pub(crate) struct OpaqueDistanceWordForm {
+    /// Offset of the operation in its scope.
+    pub(crate) operation: usize,
+    /// Whether the scope spells its references in 51 bytes.
+    pub(crate) typed: bool,
+    pub(crate) direction_face_extend: [u32; 2],
+    pub(crate) side_extents: [u32; 2],
+    pub(crate) solid: bool,
+    pub(crate) start: DesignExtrudeStart,
+    /// Whether the distance tail states a symmetric measurement.
+    pub(crate) measured: bool,
+}
+
+impl OpaqueDistanceWordForm {
+    /// Whether this form can hold `word` at `place` bytes after its first-side
+    /// extent.
+    pub(crate) fn admits(self, word: NonZeroU32, place: usize) -> bool {
+        if place == extrude_extent_pair::TARGET_OPTION {
+            self.admits_target_option(word.get())
+        } else {
+            self.stores_opaque_last_word() && TYPED_LAST_WORDS.contains(&place)
+        }
+    }
+
+    fn admits_target_option(self, word: u32) -> bool {
+        self.operation != offset_23_extrude_prologue::OPERATION
+            && self.solid
+            && self.start == DesignExtrudeStart::ProfilePlane
+            && match (self.direction_face_extend, self.side_extents) {
+                ([1, 2], [1, 0]) => !self.measured,
+                ([2, 2], [1, 1]) => word == TWO_SIDED_WORD,
+                ([3, 2], [1, 0]) => self.typed && self.measured,
+                ([3, 2], [1, 1]) => self.measured,
+                _ => false,
+            }
+    }
+
+    /// Whether this is a two-sided distance.
+    fn two_sided(self) -> bool {
+        self.direction_face_extend[0] == 2 && self.side_extents == [1, 1]
+    }
+
+    /// Whether the word that ends the distance tail of this form is opaque.
+    fn stores_opaque_last_word(self) -> bool {
+        self.typed
+            && (self.two_sided()
+                || (self.direction_face_extend[0] == 1 && self.side_extents == [1, 0]))
+    }
 }
 
 /// The Extrude prologue of a typed-reference scope, which has only the
@@ -1348,13 +737,12 @@ enum PrologueSpelling {
 struct PrologueForm {
     legacy_class_415_symmetric_distance: bool,
     spelling: PrologueSpelling,
-    /// Whether a solid one-sided distance can hold any target-option word.
+    /// Whether the forms of `OpaqueDistanceWordForm` are admitted.
     opaque_distance_word: bool,
 }
 
-/// The current Extrude prologue in one reference spelling. The typed form
-/// stores the operation fields at offset 22 with no prologue reference, and
-/// its present extent slots are 51-byte typed references.
+/// The current Extrude prologue in one reference spelling. The present extent
+/// slots of the typed form are 51-byte typed references.
 fn exact_current_extrude_prologue_with(
     bytes: &[u8],
     start: usize,
@@ -1363,8 +751,6 @@ fn exact_current_extrude_prologue_with(
     form: PrologueForm,
     failure: &mut &'static str,
 ) -> Option<DesignExtrudePrologue> {
-    const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
-
     let PrologueForm {
         legacy_class_415_symmetric_distance,
         spelling,
@@ -1384,7 +770,17 @@ fn exact_current_extrude_prologue_with(
         return None;
     }
     *failure = "prologue prefix or unique referenced operation";
-    let direct_offset = if typed {
+    let names_construction_group = |at: usize| {
+        crate::bytes::typed_local_reference(bytes, at).is_some_and(|(record_index, guid)| {
+            guid == "2CA5A1CD-C99B-4C9B-91AF-57989148E841"
+                && reference_members.contains(&record_index)
+        })
+    };
+    let direct_offset = if let Some(operation) =
+        specified_color::operation_offset(bytes, start, typed)
+    {
+        operation
+    } else if typed {
         let marker = start.checked_add(shifted_typed::MARKER)?;
         if bytes.get(
             start.checked_add(typed_prologue::ZERO_RUN_11)?
@@ -1403,16 +799,20 @@ fn exact_current_extrude_prologue_with(
         } else if bytes.get(start.checked_add(shifted_typed::ZERO_RUN_9)?..marker)? == [0; 9]
             && View::u32_le_at(bytes, marker)? == 1
             && bytes.get(start.checked_add(shifted_typed::ZERO_RUN_2)?) == Some(&0)
-            && crate::bytes::typed_local_reference(
-                bytes,
+            && names_construction_group(
                 start.checked_add(typed_reference_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
             )
-            .is_some_and(|(record_index, guid)| {
-                guid == "2CA5A1CD-C99B-4C9B-91AF-57989148E841"
-                    && reference_members.contains(&record_index)
-            })
         {
             start.checked_add(typed_reference_anchor::LEN)?
+        } else if bytes.get(
+            start.checked_add(compact_typed_anchor::ZERO_RUN_10)?
+                ..start.checked_add(compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
+        )? == [0; 10]
+            && names_construction_group(
+                start.checked_add(compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
+            )
+        {
+            start.checked_add(compact_typed_anchor::LEN)?
         } else {
             return None;
         }
@@ -1450,9 +850,14 @@ fn exact_current_extrude_prologue_with(
     {
         start.checked_add(compact_extrude::OPERATION)?
     } else if bytes.get(
-        start.checked_add(offset_24_extrude_prologue::ZERO_RUN_13)?
-            ..start.checked_add(offset_24_extrude_prologue::OPERATION)?,
-    ) == Some(&[0; 13])
+        start.checked_add(offset_24_extrude_prologue::ZERO_RUN_12)?
+            ..start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG)?,
+    ) == Some(&[0; 12])
+        && flag_byte_at(
+            bytes,
+            start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG)?,
+        )
+        .is_some()
         && matches!(
             View::u32_le_at(
                 bytes,
@@ -1478,9 +883,21 @@ fn exact_current_extrude_prologue_with(
     } else {
         start.checked_add(28)?
     };
-    let reference = if typed && direct_offset == start.checked_add(typed_reference_anchor::LEN)? {
-        let reference_offset =
-            start.checked_add(typed_reference_anchor::CONSTRUCTION_GROUP_REFERENCE)?;
+    let typed_reference = [
+        (
+            typed_reference_anchor::LEN,
+            typed_reference_anchor::CONSTRUCTION_GROUP_REFERENCE,
+        ),
+        (
+            compact_typed_anchor::LEN,
+            compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
+        ),
+    ]
+    .into_iter()
+    .find(|(operation, _)| typed && start.checked_add(*operation) == Some(direct_offset))
+    .map(|(_, place)| place);
+    let reference = if let Some(place) = typed_reference {
+        let reference_offset = start.checked_add(place)?;
         let (record_index, _) = crate::bytes::typed_local_reference(bytes, reference_offset)?;
         Some((
             direct_offset,
@@ -1595,18 +1012,7 @@ fn exact_current_extrude_prologue_with(
     {
         return None;
     }
-    let profile_normal = f64s_at::<3>(bytes, profile_normal_offset)?;
-    let profile_normal_squared = profile_normal
-        .iter()
-        .map(|component| component * component)
-        .sum::<f64>();
-    if profile_normal
-        .iter()
-        .any(|component| !component.is_finite())
-        || (profile_normal_squared - 1.0).abs() > PROFILE_NORMAL_UNIT_EPS
-    {
-        return None;
-    }
+    unit_normal_at(bytes, profile_normal_offset)?;
     *failure = "nullable extent reference slots";
     let mut extent_cursor = profile_normal_offset.checked_add(24)?;
     let mut final_slot_reference = None;
@@ -1677,7 +1083,9 @@ fn exact_current_extrude_prologue_with(
         && (direct_offset == start.checked_add(compact_extrude::OPERATION)?
             || direct_offset == start.checked_add(shifted_extrude::OPERATION)?)
         && first_side_extent != 1
-        && !(any_direction && direction_face_extend_values[0] == 1 && first_side_extent == 2)
+        && !(any_direction
+            && direction_face_extend_values[0] == 1
+            && matches!(first_side_extent, 2 | 4))
         && !(any_direction
             && direction_face_extend_values[0] == 2
             && first_side_extent == 2
@@ -1782,7 +1190,9 @@ fn exact_current_extrude_prologue_with(
         let taper_at = second_side_extent_offset.checked_add(
             target_payload::SECOND_SIDE_TAPER_REFERENCE - target_payload::SECOND_SIDE_EXTENT,
         )?;
-        let offset_end = offset_at.checked_add(11)?;
+        let target_word_at = second_side_extent_offset.checked_add(
+            target_payload::SECOND_SIDE_TARGET_WORD - target_payload::SECOND_SIDE_EXTENT,
+        )?;
         let taper_end = taper_at.checked_add(11)?;
         let control = *bytes.get(second_side_extent_offset.checked_add(4)?)?;
         (View::u32_le_at(
@@ -1790,7 +1200,7 @@ fn exact_current_extrude_prologue_with(
             first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?,
         ) == Some(1)
             && matches!(control, 0 | 1)
-            && bytes.get(offset_end..taper_at) == Some(&[0; 4])
+            && matches!(View::u32_le_at(bytes, target_word_at), Some(0..=2))
             && taper_end <= reference_count_at
             && [offset_at, taper_at].into_iter().all(|at| {
                 marked_record_reference(bytes, at)
@@ -1823,31 +1233,46 @@ fn exact_current_extrude_prologue_with(
                 })
                 .flatten()
         });
+        let word_form = OpaqueDistanceWordForm {
+            operation: operation_offset.checked_sub(start)?,
+            typed,
+            direction_face_extend: direction_face_extend_values,
+            side_extents: side_extent_discriminators,
+            solid: solid_operation,
+            start: start_support,
+            measured: tail.is_some(),
+        };
+        let opaque_word = |offset: usize| {
+            let value = NonZeroU32::new(View::u32_le_at(bytes, offset)?)?;
+            let place = offset.checked_sub(first_side_extent_offset)?;
+            word_form
+                .admits(value, place)
+                .then_some(DesignExtrudeOpaqueDistanceWord {
+                    value,
+                    byte_offset: u64_from_index(offset),
+                })
+        };
+        let last_word = (word_form.stores_opaque_last_word() || word_form.two_sided())
+            .then(|| {
+                measurement_word_offset(
+                    bytes,
+                    typed,
+                    second_side_extent_offset,
+                    reference_count_at,
+                    reference_members,
+                )
+            })
+            .flatten();
         match (target_option, tail) {
-            (0, tail) => (tail, None),
+            (0, tail) => (tail, last_word.and_then(opaque_word)),
             (1, Some(tail)) if !typed => (Some(tail), None),
             (1, None) if mixed_to_face_control.is_some() => (None, None),
-            (word, None)
+            (word, tail)
                 if admits_opaque_word
-                    && operation_offset
-                        .checked_sub(start)
-                        .is_some_and(|operation| {
-                            admits_opaque_distance_word(
-                                operation,
-                                direction_face_extend_values,
-                                side_extent_discriminators,
-                                solid_operation,
-                                start_support,
-                            )
-                        }) =>
+                    && (!word_form.two_sided()
+                        || last_word.and_then(|at| View::u32_le_at(bytes, at)) == Some(word)) =>
             {
-                (
-                    None,
-                    Some(DesignExtrudeOpaqueDistanceWord {
-                        value: NonZeroU32::new(word)?,
-                        byte_offset: u64_from_index(target_option_offset),
-                    }),
-                )
+                (tail, Some(opaque_word(target_option_offset)?))
             }
             _ => return None,
         }
@@ -1985,7 +1410,7 @@ fn tapered_through_all_tail(
     })
 }
 
-pub(crate) fn assumes_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
+pub(crate) fn is_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
     matches!(
         prologue,
         DesignExtrudePrologue::ReferenceAware {
@@ -2002,6 +1427,16 @@ pub(crate) fn assumes_tapered_through_all(prologue: DesignExtrudePrologue) -> bo
     )
 }
 
+/// The target option, and the word that ends the distance tail, of a two-sided
+/// distance Extrude with face-extend option `2`.
+const TWO_SIDED_WORD: u32 = 2;
+
+/// The places of the word that ends the distance tail of a typed-reference
+/// scope, after its first-side extent: with an absent and with a present
+/// side-two taper slot.
+const TYPED_LAST_WORDS: [usize; 2] =
+    side_controls::last_words(crate::bytes::TYPED_LOCAL_REFERENCE_LEN);
+
 /// The fields after the second-side value of a two-sided or symmetric
 /// distance first side: the prefix and the control word of the second side,
 /// the nullable side-two taper slot, one zero byte, and the measurement word.
@@ -2015,6 +1450,35 @@ fn extrude_distance_tail(
     reference_members: &[u32],
     direction: u32,
 ) -> Option<DesignExtrudeDistanceTail> {
+    let measurement_offset = measurement_word_offset(
+        bytes,
+        typed,
+        second_side_extent_offset,
+        reference_count_at,
+        reference_members,
+    )?;
+    let measurement =
+        DesignExtrudeMeasurement::from_raw(View::u32_le_at(bytes, measurement_offset)?)?;
+    if (direction == 3) == (measurement == DesignExtrudeMeasurement::Sided) {
+        return None;
+    }
+    Some(DesignExtrudeDistanceTail {
+        target_option,
+        target_option_offset: u64_from_index(target_option_offset),
+        measurement,
+        measurement_offset: u64_from_index(measurement_offset),
+    })
+}
+
+/// The offset of the word that ends the distance tail of
+/// `extrude_distance_tail`, before the scope reference count.
+fn measurement_word_offset(
+    bytes: &[u8],
+    typed: bool,
+    second_side_extent_offset: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<usize> {
     let mut at = side_controls::end_of_second_fields(bytes, second_side_extent_offset)?;
     match bytes.get(at)? {
         0 => at = at.checked_add(1)?,
@@ -2037,398 +1501,185 @@ fn extrude_distance_tail(
     if bytes.get(at) != Some(&0) {
         return None;
     }
-    let measurement_offset = at.checked_add(1)?;
-    if measurement_offset.checked_add(4)? > reference_count_at {
-        return None;
-    }
-    let measurement =
-        DesignExtrudeMeasurement::from_raw(View::u32_le_at(bytes, measurement_offset)?)?;
-    if (direction == 3) == (measurement == DesignExtrudeMeasurement::Sided) {
-        return None;
-    }
-    Some(DesignExtrudeDistanceTail {
-        target_option,
-        target_option_offset: u64_from_index(target_option_offset),
-        measurement,
-        measurement_offset: u64_from_index(measurement_offset),
-    })
+    let word = at.checked_add(1)?;
+    (word.checked_add(4)? <= reference_count_at).then_some(word)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TailForm {
-    Ordered,
-    Unordered,
-    SymmetricThroughAll,
-}
-
+/// The trailing reference of a two-face-target frame.
 #[derive(Clone, Copy)]
-struct ShiftedReferenceAwareLayout {
-    frame_length: usize,
-    reference_count_offset: usize,
-    reference_member_count: usize,
-    expected_paired_class: &'static [u8; 3],
-    trailing_reference_count_offset: usize,
-    trailing_reference_offset: usize,
-    trailing_reference_padding_offset: usize,
-    guid_prefix_offset: usize,
-    second_side_extent_offset: usize,
-    tail_form: TailForm,
+struct TrailingReference {
+    count: usize,
+    reference: usize,
+    padding: usize,
+    /// Whether the reference names a member of the scope.
+    member: bool,
 }
 
 fn exact_shifted_reference_aware_extrude_prologue(
     bytes: &[u8],
     start: usize,
-    paired_at: usize,
-    canonical_frame_length: usize,
+    frame: ScopeFrame<'_>,
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
-    const CLASS_TAG_OFFSET: usize = 4;
-    const CLASS_TAG_LENGTH: usize = 3;
+    let (layout, trailing) = [
+        (
+            &frame_layouts::SHIFTED_TO_FACES,
+            Some(TrailingReference {
+                count: shifted_reference_aware::BODY_GROUP_COUNT,
+                reference: shifted_reference_aware::BODY_GROUP_REFERENCE,
+                padding: shifted_reference_aware::BODY_GROUP_GUID_PREFIX,
+                member: true,
+            }),
+        ),
+        (
+            &frame_layouts::CLASS_323_TO_FACES,
+            Some(TrailingReference {
+                count: shifted_reference_aware_323_tail::TRAILING_REFERENCE_COUNT,
+                reference: shifted_reference_aware_323_tail::TRAILING_REFERENCE,
+                padding: shifted_reference_aware_323_tail::TRAILING_REFERENCE_PADDING,
+                member: false,
+            }),
+        ),
+        (&frame_layouts::CLASS_323_SYMMETRIC, None),
+    ]
+    .into_iter()
+    .find(|(layout, _)| layout.matches(frame))?;
+    let at = |offset: usize| start.checked_add(offset);
+    if !shifted_prefix_holds(bytes, start, shifted_reference_aware::OPERATION)?
+        || !zeros_in(
+            bytes,
+            at(shifted_reference_aware::ZERO_RUN_3_AFTER_START)?
+                ..at(shifted_reference_aware::PROFILE_NORMAL)?,
+        )
+    {
+        return None;
+    }
+    unit_normal_at(bytes, at(shifted_reference_aware::PROFILE_NORMAL)?)?;
+    let slot_end = reference_slots_end(
+        bytes,
+        at(shifted_reference_aware::REFERENCE_SLOTS)?,
+        [false, false, false, true, true, true, true],
+        reference_members,
+    )?;
+    if slot_end != at(shifted_reference_aware::FIRST_SIDE_EXTENT)? {
+        return None;
+    }
+    let (tail_holds, guid) = match trailing {
+        Some(trailing) => (
+            two_face_tail_holds(bytes, start, trailing, reference_members)?,
+            at(shifted_reference_aware::BODY_GROUP_GUID_PREFIX)?,
+        ),
+        None => (
+            symmetric_through_all_tail_holds(bytes, start, reference_members)?,
+            at(shifted_reference_aware_323_symmetric::GUID_PREFIX)?,
+        ),
+    };
+    let guid_end = fixed_guid_end(bytes, guid)?;
+    (tail_holds && zeros_in(bytes, guid_end..reference_count_at))
+        .then(|| layout.read(bytes, start))
+        .flatten()
+}
 
-    let primary_class = bytes.get(
-        start.checked_add(CLASS_TAG_OFFSET)?
-            ..start.checked_add(CLASS_TAG_OFFSET + CLASS_TAG_LENGTH)?,
-    )?;
-    let has_reference_layout = |reference_count: usize, reference_count_at: usize| {
-        reference_count_at.checked_sub(start) == Some(reference_count)
-    };
-    let ordered = ShiftedReferenceAwareLayout {
-        frame_length: 538,
-        reference_count_offset: shifted_reference_aware::REFERENCE_COUNT,
-        reference_member_count: 13,
-        expected_paired_class: b"258",
-        trailing_reference_count_offset: shifted_reference_aware::BODY_GROUP_COUNT,
-        trailing_reference_offset: shifted_reference_aware::BODY_GROUP_REFERENCE,
-        trailing_reference_padding_offset: shifted_reference_aware::BODY_GROUP_REFERENCE + 11,
-        guid_prefix_offset: shifted_reference_aware::BODY_GROUP_GUID_PREFIX,
-        second_side_extent_offset: shifted_reference_aware::SECOND_SIDE_EXTENT,
-        tail_form: TailForm::Ordered,
-    };
-    let ShiftedReferenceAwareLayout {
-        frame_length,
-        reference_count_offset,
-        reference_member_count,
-        expected_paired_class,
-        trailing_reference_count_offset,
-        trailing_reference_offset,
-        trailing_reference_padding_offset,
-        guid_prefix_offset,
-        second_side_extent_offset,
-        tail_form,
-    } = match primary_class {
-        b"357" => ordered,
-        b"275" | b"361" | b"397" => ShiftedReferenceAwareLayout {
-            expected_paired_class: b"262",
-            ..ordered
-        },
-        b"349" => ShiftedReferenceAwareLayout {
-            expected_paired_class: b"266",
-            ..ordered
-        },
-        b"323"
-            if has_reference_layout(
-                shifted_reference_aware::REFERENCE_COUNT,
-                reference_count_at,
-            ) && reference_members.len() == 11 =>
-        {
-            ShiftedReferenceAwareLayout {
-                frame_length: 516,
-                reference_count_offset: shifted_reference_aware::REFERENCE_COUNT,
-                reference_member_count: 11,
-                expected_paired_class: b"263",
-                trailing_reference_count_offset:
-                    shifted_reference_aware_323_tail::TRAILING_REFERENCE_COUNT,
-                trailing_reference_offset: shifted_reference_aware_323_tail::TRAILING_REFERENCE,
-                trailing_reference_padding_offset:
-                    shifted_reference_aware_323_tail::TRAILING_REFERENCE_PADDING,
-                guid_prefix_offset: shifted_reference_aware::BODY_GROUP_GUID_PREFIX,
-                second_side_extent_offset: shifted_reference_aware::SECOND_SIDE_EXTENT,
-                tail_form: TailForm::Unordered,
-            }
-        }
-        b"323"
-            if has_reference_layout(
-                shifted_reference_aware_323_symmetric::REFERENCE_COUNT,
-                reference_count_at,
-            ) && reference_members.len() == 10 =>
-        {
-            ShiftedReferenceAwareLayout {
-                frame_length: 485,
-                reference_count_offset: shifted_reference_aware_323_symmetric::REFERENCE_COUNT,
-                reference_member_count: 10,
-                expected_paired_class: b"263",
-                trailing_reference_count_offset:
-                    shifted_reference_aware_323_symmetric::TRAILING_REFERENCE_COUNT,
-                trailing_reference_offset:
-                    shifted_reference_aware_323_symmetric::TRAILING_REFERENCE,
-                trailing_reference_padding_offset:
-                    shifted_reference_aware_323_symmetric::GUID_PREFIX,
-                guid_prefix_offset: shifted_reference_aware_323_symmetric::GUID_PREFIX,
-                second_side_extent_offset:
-                    shifted_reference_aware_323_symmetric::SECOND_SIDE_EXTENT,
-                tail_form: TailForm::SymmetricThroughAll,
-            }
-        }
-        _ => return None,
-    };
-    if reference_count_at.checked_sub(start)? != reference_count_offset
-        || reference_members.len() != reference_member_count
-        || View::u32_le_at(
-            bytes,
-            start.checked_add(shifted_reference_aware::PREFIX_CONSTANT)?,
-        )? != 1
-        || bytes.get(
-            start.checked_add(shifted_reference_aware::ZERO_RUN_3)?
-                ..start.checked_add(shifted_reference_aware::OPERATION)?,
-        )? != [0; 3]
-        || bytes.get(
-            start.checked_add(shifted_reference_aware::ZERO_RUN_3_AFTER_START)?
-                ..start.checked_add(shifted_reference_aware::PROFILE_NORMAL)?,
-        )? != [0; 3]
-    {
-        return None;
-    }
-    if canonical_frame_length != frame_length {
-        return None;
-    }
-    let paired_start = paired_at;
-    let paired_class = bytes.get(
-        paired_start.checked_add(CLASS_TAG_OFFSET)?
-            ..paired_start.checked_add(CLASS_TAG_OFFSET + CLASS_TAG_LENGTH)?,
-    )?;
-    if paired_class != expected_paired_class {
-        return None;
-    }
-    let operation_offset = start.checked_add(shifted_reference_aware::OPERATION)?;
-    let operation = extrude_operation_at(bytes, operation_offset)?;
-    let direction_face_extend_offsets = [
-        start.checked_add(shifted_reference_aware::DIRECTION)?,
-        start.checked_add(shifted_reference_aware::FACE_EXTEND)?,
-    ];
-    let direction_face_extend_values = [
-        View::u32_le_at(bytes, direction_face_extend_offsets[0])?,
-        View::u32_le_at(bytes, direction_face_extend_offsets[1])?,
-    ];
-    let expected_direction_face_extend = if tail_form == TailForm::SymmetricThroughAll {
-        [3, 0]
-    } else {
-        [2, 1]
-    };
-    if direction_face_extend_values != expected_direction_face_extend {
-        return None;
-    }
-    let direction_reversed_offset =
-        start.checked_add(shifted_reference_aware::DIRECTION_REVERSED)?;
-    let direction_reversed = flag_byte_at(bytes, direction_reversed_offset)?;
-    let solid_operation_offset = start.checked_add(shifted_reference_aware::GEOMETRY_KIND)?;
-    let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
-    let start_offset = start.checked_add(shifted_reference_aware::START_SUPPORT)?;
-    let start_support = extrude_start_at(bytes, start_offset)?;
-    let profile_normal_offset = start.checked_add(shifted_reference_aware::PROFILE_NORMAL)?;
-    let profile_normal = f64s_at::<3>(bytes, profile_normal_offset)?;
-    let profile_normal_squared = profile_normal
-        .iter()
-        .map(|component| component * component)
-        .sum::<f64>();
-    if profile_normal
-        .iter()
-        .any(|component| !component.is_finite())
-        || (profile_normal_squared - 1.0).abs() > PROFILE_NORMAL_UNIT_EPS
-    {
-        return None;
-    }
-    let mut slot_offset = start.checked_add(shifted_reference_aware::REFERENCE_SLOTS)?;
-    for expected_present in [false, false, false, true, true, true, true] {
-        let present = flag_byte_at(bytes, slot_offset)?;
-        if present != expected_present {
-            return None;
-        }
-        if present {
-            let record_index = marked_record_reference(bytes, slot_offset)?;
-            if !reference_members.contains(&record_index) {
-                return None;
-            }
-            slot_offset = slot_offset.checked_add(11)?;
-        } else {
-            slot_offset = slot_offset.checked_add(1)?;
+/// Whether the span from the first side extent to the trailing GUID holds the
+/// fixed words and the member references of a two-face-target frame.
+fn two_face_tail_holds(
+    bytes: &[u8],
+    start: usize,
+    trailing: TrailingReference,
+    reference_members: &[u32],
+) -> Option<bool> {
+    use shifted_reference_aware as tail;
+
+    let at = |offset: usize| start.checked_add(offset);
+    for reference in [
+        tail::FIRST_SIDE_OWNER_REFERENCE,
+        tail::SECOND_SIDE_OFFSET_REFERENCE,
+        tail::SECOND_SIDE_TAPER_REFERENCE,
+        tail::PROFILE_GROUP_REFERENCE,
+    ] {
+        if !reference_members.contains(&marked_record_reference(bytes, at(reference)?)?) {
+            return Some(false);
         }
     }
-    let first_side_extent_offset = start.checked_add(shifted_reference_aware::FIRST_SIDE_EXTENT)?;
-    if slot_offset != first_side_extent_offset {
-        return None;
-    }
-    let second_side_extent_offset = if tail_form == TailForm::SymmetricThroughAll {
-        start.checked_add(second_side_extent_offset)?
-    } else {
-        reference_count_at.checked_sub(4)?
-    };
-    let side_extent_discriminators = [
-        View::u32_le_at(bytes, first_side_extent_offset)?,
-        View::u32_le_at(bytes, second_side_extent_offset)?,
-    ];
-    let extent = exact_extrude_extent(direction_face_extend_values[0], side_extent_discriminators)?;
-    let expected_side_extent_discriminators = if tail_form == TailForm::SymmetricThroughAll {
-        [4, 4]
-    } else {
-        [2, 0]
-    };
-    if side_extent_discriminators != expected_side_extent_discriminators {
-        return None;
-    }
-    let ordered_tail_references_valid = if tail_form == TailForm::SymmetricThroughAll {
-        [
-            marked_record_reference(
-                bytes,
-                start.checked_add(
-                    shifted_reference_aware_323_symmetric::SYMMETRIC_EXTENT_REFERENCE,
-                )?,
-            )?,
-            marked_record_reference(
-                bytes,
-                start
-                    .checked_add(shifted_reference_aware_323_symmetric::PROFILE_GROUP_REFERENCE)?,
-            )?,
-        ]
-        .iter()
-        .all(|record_index| reference_members.contains(record_index))
-    } else {
-        [
-            marked_record_reference(
-                bytes,
-                start.checked_add(shifted_reference_aware::FIRST_SIDE_OWNER_REFERENCE)?,
-            )?,
-            marked_record_reference(
-                bytes,
-                start.checked_add(shifted_reference_aware::SECOND_SIDE_OFFSET_REFERENCE)?,
-            )?,
-            marked_record_reference(
-                bytes,
-                start.checked_add(shifted_reference_aware::SECOND_SIDE_TAPER_REFERENCE)?,
-            )?,
-            marked_record_reference(
-                bytes,
-                start.checked_add(shifted_reference_aware::PROFILE_GROUP_REFERENCE)?,
-            )?,
-        ]
-        .iter()
-        .all(|record_index| reference_members.contains(record_index))
-    };
-    let trailing_reference =
-        marked_record_reference(bytes, start.checked_add(trailing_reference_offset)?)?;
-    let trailing_reference_valid = match tail_form {
-        TailForm::Unordered => {
-            trailing_reference != 0 && !reference_members.contains(&trailing_reference)
+    for (word, value) in [
+        (tail::FIRST_SIDE_DISCRIMINANT, 1),
+        (tail::FIRST_SIDE_PAYLOAD, 2),
+        (tail::PROFILE_GROUP_COUNT, 1),
+        (trailing.count, 1),
+    ] {
+        if View::u32_le_at(bytes, at(word)?)? != value {
+            return Some(false);
         }
-        TailForm::Ordered | TailForm::SymmetricThroughAll => {
-            reference_members.contains(&trailing_reference)
+    }
+    for (from, to) in [
+        (tail::FIRST_SIDE_PADDING, tail::FIRST_SIDE_DISCRIMINANT),
+        (
+            tail::FIRST_SIDE_SEPARATOR,
+            tail::SECOND_SIDE_OFFSET_REFERENCE,
+        ),
+        (
+            tail::SECOND_SIDE_OFFSET_PADDING,
+            tail::SECOND_SIDE_TAPER_REFERENCE,
+        ),
+        (tail::SECOND_SIDE_TAPER_PADDING, tail::PROFILE_GROUP_COUNT),
+        (tail::PROFILE_GROUP_PADDING, trailing.count),
+        (trailing.padding, tail::BODY_GROUP_GUID_PREFIX),
+    ] {
+        if !zeros_in(bytes, at(from)?..at(to)?) {
+            return Some(false);
         }
-    };
-    let zero_range = |range_start: usize, range_end: usize| {
-        bytes
-            .get(start + range_start..start + range_end)
-            .is_some_and(|value| value.iter().all(|byte| *byte == 0))
-    };
-    let tail_fixed_valid = if tail_form == TailForm::SymmetricThroughAll {
-        zero_range(
-            shifted_reference_aware_323_symmetric::FIRST_SIDE_PADDING,
-            shifted_reference_aware_323_symmetric::SECOND_SIDE_EXTENT,
-        ) && View::u32_le_at(
-            bytes,
-            start + shifted_reference_aware_323_symmetric::FIRST_SIDE_EXTENT,
-        ) == Some(shifted_reference_aware_323_symmetric::FIRST_SIDE_EXTENT_VALUE)
-            && zero_range(
-                shifted_reference_aware_323_symmetric::SECOND_SIDE_PADDING,
-                shifted_reference_aware_323_symmetric::SYMMETRIC_EXTENT_REFERENCE,
-            )
-            && zero_range(
-                shifted_reference_aware_323_symmetric::SYMMETRIC_EXTENT_PADDING,
-                shifted_reference_aware_323_symmetric::PROFILE_GROUP_COUNT,
-            )
-            && View::u32_le_at(
-                bytes,
-                start + shifted_reference_aware_323_symmetric::PROFILE_GROUP_COUNT,
-            ) == Some(shifted_reference_aware_323_symmetric::PROFILE_GROUP_COUNT_VALUE)
-            && zero_range(
-                shifted_reference_aware_323_symmetric::PROFILE_GROUP_PADDING,
-                shifted_reference_aware_323_symmetric::TRAILING_REFERENCE_COUNT,
-            )
-            && View::u32_le_at(
-                bytes,
-                start + shifted_reference_aware_323_symmetric::TRAILING_REFERENCE_COUNT,
-            ) == Some(shifted_reference_aware_323_symmetric::TRAILING_REFERENCE_COUNT_VALUE)
-    } else {
-        bytes
-            .get(
-                start + shifted_reference_aware::FIRST_SIDE_PADDING
-                    ..start + shifted_reference_aware::FIRST_SIDE_DISCRIMINANT,
-            )
-            .is_some_and(|value| value == [0; 4])
-            && View::u32_le_at(
-                bytes,
-                start + shifted_reference_aware::FIRST_SIDE_DISCRIMINANT,
-            ) == Some(1)
-            && View::u32_le_at(bytes, start + shifted_reference_aware::FIRST_SIDE_PAYLOAD)
-                == Some(2)
-            && bytes.get(start + shifted_reference_aware::FIRST_SIDE_SEPARATOR) == Some(&0)
-            && bytes
-                .get(
-                    start + shifted_reference_aware::SECOND_SIDE_OFFSET_PADDING
-                        ..start + shifted_reference_aware::SECOND_SIDE_TAPER_REFERENCE,
-                )
-                .is_some_and(|value| value == [0; 4])
-            && bytes
-                .get(
-                    start + shifted_reference_aware::SECOND_SIDE_TAPER_PADDING
-                        ..start + shifted_reference_aware::PROFILE_GROUP_COUNT,
-                )
-                .is_some_and(|value| value == [0; 5])
-            && View::u32_le_at(bytes, start + shifted_reference_aware::PROFILE_GROUP_COUNT)
-                == Some(1)
-            && zero_range(
-                shifted_reference_aware::PROFILE_GROUP_PADDING,
-                trailing_reference_count_offset,
-            )
-            && View::u32_le_at(bytes, start + trailing_reference_count_offset) == Some(1)
-            && zero_range(
-                trailing_reference_padding_offset,
-                shifted_reference_aware::BODY_GROUP_GUID_PREFIX,
-            )
-    };
-    if !ordered_tail_references_valid || !trailing_reference_valid || !tail_fixed_valid {
-        return None;
     }
-    let guid_end = fixed_guid_end(bytes, start.checked_add(guid_prefix_offset)?)?;
-    let expected_guid_end = if tail_form == TailForm::SymmetricThroughAll {
-        start.checked_add(guid_prefix_offset)?.checked_add(76)?
+    let reference = marked_record_reference(bytes, at(trailing.reference)?)?;
+    let member = reference_members.contains(&reference);
+    Some(if trailing.member {
+        member
     } else {
-        second_side_extent_offset.checked_add(1)?
-    };
-    if guid_end != expected_guid_end || bytes.get(guid_end..reference_count_at)? != [0; 3] {
-        return None;
-    }
-    Some(DesignExtrudePrologue::ShiftedReferenceAware {
-        operation,
-        operation_offset: u64::try_from(operation_offset).ok()?,
-        direction_face_extend_values,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets: [
-            u64::try_from(first_side_extent_offset).ok()?,
-            u64::try_from(second_side_extent_offset).ok()?,
-        ],
-        extent,
-        direction_face_extend_offsets: [
-            u64::try_from(direction_face_extend_offsets[0]).ok()?,
-            u64::try_from(direction_face_extend_offsets[1]).ok()?,
-        ],
-        direction_reversed,
-        direction_reversed_offset: u64::try_from(direction_reversed_offset).ok()?,
-        solid_operation,
-        solid_operation_offset: u64::try_from(solid_operation_offset).ok()?,
-        start: start_support,
-        start_offset: u64::try_from(start_offset).ok()?,
+        reference != 0 && !member
     })
+}
+
+/// Whether the span from the first side extent to the trailing GUID holds the
+/// fixed words and the member references of the symmetric class-323 frame.
+fn symmetric_through_all_tail_holds(
+    bytes: &[u8],
+    start: usize,
+    reference_members: &[u32],
+) -> Option<bool> {
+    use shifted_reference_aware_323_symmetric as tail;
+
+    let at = |offset: usize| start.checked_add(offset);
+    for reference in [
+        tail::SYMMETRIC_EXTENT_REFERENCE,
+        tail::PROFILE_GROUP_REFERENCE,
+        tail::TRAILING_REFERENCE,
+    ] {
+        if !reference_members.contains(&marked_record_reference(bytes, at(reference)?)?) {
+            return Some(false);
+        }
+    }
+    for (word, value) in [
+        (tail::PROFILE_GROUP_COUNT, tail::PROFILE_GROUP_COUNT_VALUE),
+        (
+            tail::TRAILING_REFERENCE_COUNT,
+            tail::TRAILING_REFERENCE_COUNT_VALUE,
+        ),
+    ] {
+        if View::u32_le_at(bytes, at(word)?)? != value {
+            return Some(false);
+        }
+    }
+    for (from, to) in [
+        (tail::FIRST_SIDE_PADDING, tail::SECOND_SIDE_EXTENT),
+        (tail::SECOND_SIDE_PADDING, tail::SYMMETRIC_EXTENT_REFERENCE),
+        (tail::SYMMETRIC_EXTENT_PADDING, tail::PROFILE_GROUP_COUNT),
+        (tail::PROFILE_GROUP_PADDING, tail::TRAILING_REFERENCE_COUNT),
+    ] {
+        if !zeros_in(bytes, at(from)?..at(to)?) {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 pub(crate) fn exact_extrude_extent(
@@ -2450,341 +1701,198 @@ pub(crate) fn exact_extrude_extent(
     }
 }
 
+/// Which field gives the first-side extent of a one-sided or symmetric shifted
+/// legacy prologue.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LaneSource {
+    /// The scope reference count, which the reference slots do not contradict.
+    ReferenceCount,
+    /// The reference slots, which contradict the scope reference count.
+    Slots,
+}
+
 fn exact_legacy_shifted_extrude_prologue(
     bytes: &[u8],
     start: usize,
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    if View::u32_le_at(bytes, start.checked_add(shifted_extrude::PREFIX_CONSTANT)?)? != 1
-        || bytes.get(
-            start.checked_add(shifted_extrude::ZERO_RUN_3)?
-                ..start.checked_add(shifted_extrude::OPERATION)?,
-        )? != [0; 3]
-    {
-        return None;
-    }
-    let marker_offset = start.checked_add(shifted_extrude::OPERATION)?;
-    let (operation_prefix_marker_offset, field_shift) =
-        if matches!(View::u32_le_at(bytes, marker_offset), Some(1..=4)) {
-            (None, 0)
-        } else if bytes.get(marker_offset) == Some(&1)
-            && matches!(
-                View::u32_le_at(bytes, marker_offset.checked_add(1)?),
-                Some(1..=4)
-            )
-        {
-            (Some(u64_from_index(marker_offset)), 1)
-        } else {
-            return None;
-        };
-    let operation_offset = marker_offset.checked_add(field_shift)?;
-    let reference_count_delta = reference_count_at
-        .checked_sub(start)?
-        .checked_sub(field_shift)?;
-    let operation = extrude_operation_at(bytes, operation_offset)?;
-    let first_extent_offset = operation_offset.checked_add(4)?;
-    let second_extent_offset = operation_offset.checked_add(8)?;
-    let direction_face_extend_values = [
-        View::u32_le_at(bytes, first_extent_offset)?,
-        View::u32_le_at(bytes, second_extent_offset)?,
-    ];
-    if !matches!(direction_face_extend_values[0], 1..=3) {
-        return None;
-    }
-    let two_sided_offsets = || {
-        if reference_count_delta == 283 {
-            let first_parameter_at =
-                start.checked_add(shifted_283::FIRST_PARAMETER_REFERENCE + field_shift)?;
-            let first_side_extent_offset =
-                start.checked_add(shifted_283::FIRST_SIDE_EXTENT + field_shift)?;
-            let second_parameter_at =
-                start.checked_add(shifted_283::SECOND_PARAMETER_REFERENCE + field_shift)?;
-            let second_side_extent_offset =
-                start.checked_add(shifted_283::SECOND_SIDE_EXTENT + field_shift)?;
-            let compact_valid = bytes
-                .get(start.checked_add(150 + field_shift)?..first_side_extent_offset)?
-                == [0; 16]
-                && bytes.get(start.checked_add(175 + field_shift)?..second_side_extent_offset)?
-                    == [0; 6]
-                && [first_parameter_at, second_parameter_at]
-                    .into_iter()
-                    .map(|offset| marked_record_reference(bytes, offset))
-                    .all(|reference| {
-                        reference.is_some_and(|value| reference_members.contains(&value))
-                    })
-                && marked_record_reference(
-                    bytes,
-                    start.checked_add(shifted_283::TRAILING_ENTITY_REFERENCE + field_shift)?,
-                )
-                .is_some()
-                && bytes.get(
-                    start.checked_add(shifted_283::ZERO_RUN_8 + field_shift)?
-                        ..start.checked_add(shifted_283::LEN + field_shift)?,
-                )? == [0; 8];
-            if compact_valid {
-                return Some([first_side_extent_offset, second_side_extent_offset]);
-            }
-        }
-        let first_parameter_at = start.checked_add(139 + field_shift)?;
-        let first_side_extent_offset = start.checked_add(155 + field_shift)?;
-        let first_offset_at = start.checked_add(159 + field_shift)?;
-        let second_side_extent_offset = start.checked_add(178 + field_shift)?;
-        let second_parameter_at = start.checked_add(182 + field_shift)?;
-        if second_parameter_at.checked_add(11)? > reference_count_at
-            || bytes.get(start.checked_add(150 + field_shift)?..first_side_extent_offset)? != [0; 5]
-            || bytes.get(start.checked_add(170 + field_shift)?..second_side_extent_offset)?
-                != [0; 8]
-            || [first_parameter_at, first_offset_at, second_parameter_at]
-                .into_iter()
-                .map(|offset| marked_record_reference(bytes, offset))
-                .any(|reference| !reference.is_some_and(|value| reference_members.contains(&value)))
-        {
-            return None;
-        }
-        Some([first_side_extent_offset, second_side_extent_offset])
-    };
-    let candidate = |first_side_extent_offset: usize, default_second_offset: usize| {
-        if first_side_extent_offset.checked_add(4)? > reference_count_at {
-            return None;
-        }
-        let first_side_extent = View::u32_le_at(bytes, first_side_extent_offset)?;
-        let second_side_extent_offset = if first_side_extent == 2 {
-            reference_count_at.checked_sub(4)?
-        } else {
-            default_second_offset
-        };
-        if second_side_extent_offset.checked_add(4)? > reference_count_at {
-            return None;
-        }
-        let offsets = [first_side_extent_offset, second_side_extent_offset];
-        let discriminators = [
-            View::u32_le_at(bytes, offsets[0])?,
-            View::u32_le_at(bytes, offsets[1])?,
-        ];
-        let extent = exact_extrude_extent(direction_face_extend_values[0], discriminators)?;
-        Some((offsets, discriminators, extent))
-    };
-    let (side_extent_discriminator_offsets, side_extent_discriminators, extent) =
-        if direction_face_extend_values[0] == 2 {
-            let offsets = two_sided_offsets()?;
-            let discriminators = [
-                View::u32_le_at(bytes, offsets[0])?,
-                View::u32_le_at(bytes, offsets[1])?,
-            ];
-            (
-                offsets,
-                discriminators,
-                exact_extrude_extent(direction_face_extend_values[0], discriminators)?,
-            )
-        } else {
-            let (first_offset, second_offset) = match reference_count_delta {
-                262 if bytes.get(operation_offset.checked_add(extrude_fields::START_SUPPORT)?)
-                    == Some(&1) =>
-                {
-                    (
-                        offset_lane::FIRST_SIDE_EXTENT,
-                        offset_lane::SECOND_SIDE_EXTENT,
-                    )
-                }
-                252 | 262 | 263 | 692 => (106, 110),
-                272 | 276 | 283 => (
-                    offset_lane::FIRST_SIDE_EXTENT,
-                    offset_lane::SECOND_SIDE_EXTENT,
-                ),
-                294 => (116, 129),
-                _ => return None,
-            };
-            candidate(
-                start.checked_add(first_offset + field_shift)?,
-                start.checked_add(second_offset + field_shift)?,
-            )?
-        };
-    let direction_reversed_offset =
-        operation_offset.checked_add(extrude_fields::DIRECTION_REVERSED)?;
-    let direction_reversed = flag_byte_at(bytes, direction_reversed_offset)?;
-    let solid_operation_offset = operation_offset.checked_add(extrude_fields::GEOMETRY_KIND)?;
-    let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
-    let start_offset = operation_offset.checked_add(extrude_fields::START_SUPPORT)?;
-    let start = extrude_start_at(bytes, start_offset)?;
-    Some(DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset,
-        operation,
-        operation_offset: u64_from_index(operation_offset),
-        direction_face_extend_values,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets: [
-            u64_from_index(side_extent_discriminator_offsets[0]),
-            u64_from_index(side_extent_discriminator_offsets[1]),
-        ],
-        extent: Some(extent),
-        direction_face_extend_offsets: [
-            u64_from_index(first_extent_offset),
-            u64_from_index(second_extent_offset),
-        ],
-        direction_reversed,
-        direction_reversed_offset: u64_from_index(direction_reversed_offset),
-        solid_operation,
-        solid_operation_offset: u64_from_index(solid_operation_offset),
-        start,
-        start_offset: u64_from_index(start_offset),
-    })
-}
-
-#[cfg(test)]
-fn exact_class_338_two_sided_distance_extrude_prologue(
-    bytes: &[u8],
-    start: usize,
-    paired_at: usize,
-    class_tag: &str,
-    paired_class_tag: &str,
-    reference_count_at: usize,
-    reference_members: &[u32],
-) -> Option<DesignExtrudePrologue> {
-    let span = ExtrudeScopeSpan {
-        start,
-        paired_at,
-        canonical_frame_length: paired_at.checked_sub(start)?,
-    };
-    exact_class_338_two_sided_distance_extrude_prologue_with_span(
+    legacy_shifted_extrude_prologue(
         bytes,
-        span,
-        class_tag,
-        paired_class_tag,
+        start,
         reference_count_at,
         reference_members,
+        LaneSource::ReferenceCount,
     )
 }
 
-fn exact_class_338_two_sided_distance_extrude_prologue_with_span(
+/// The shifted legacy prologue whose first-side extent follows its reference
+/// slots at another offset than its reference count selects. The readers of the
+/// current layout take the forms that they admit first.
+fn exact_slot_lane_extrude_prologue(
     bytes: &[u8],
-    span: ExtrudeScopeSpan,
-    class_tag: &str,
-    paired_class_tag: &str,
+    start: usize,
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
-    let ExtrudeScopeSpan {
+    legacy_shifted_extrude_prologue(
+        bytes,
         start,
-        paired_at,
-        canonical_frame_length,
-    } = span;
+        reference_count_at,
+        reference_members,
+        LaneSource::Slots,
+    )
+}
 
-    if class_tag != "338"
-        || paired_class_tag != "262"
-        || canonical_frame_length != class_338_legacy::LEN
-        || reference_count_at.checked_sub(start)? != class_338_legacy::REFERENCE_COUNT
-        || reference_members.len() != 10
-        || bytes.get(paired_at.checked_add(4)?..paired_at.checked_add(7)?)? != b"262"
-        || View::u32_le_at(bytes, start.checked_add(class_338_legacy::PREFIX_CONSTANT)?)?
-            != class_338_legacy::PREFIX_CONSTANT_VALUE
-        || bytes.get(start.checked_add(24)?..start.checked_add(class_338_legacy::OPERATION)?)?
-            != [0; 3]
-        || bytes
-            .get(start.checked_add(42)?..start.checked_add(class_338_legacy::PROFILE_NORMAL)?)?
-            != [0; 3]
-        || bytes.get(
-            start.checked_add(class_338_legacy::NULL_SCOPE_SCALAR_LANE)?
-                ..start.checked_add(class_338_legacy::NULL_SCOPE_SCALAR_LANE + 10)?,
-        )? != [1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+/// Whether the seventh slot, which ends at `end`, names the target group that
+/// the reference ordinal of a shape target at `end` also names.
+fn states_shape_target(bytes: &[u8], end: usize, members: &[u32]) -> Option<bool> {
+    let group = marked_record_reference(bytes, end.checked_sub(11)?)?;
+    let ordinal = View::u32_le_at(bytes, end)?;
+    if !side_controls::shape_target_ordinal_admitted(ordinal) {
+        return None;
+    }
+    let ordinal = usize::try_from(ordinal).ok()?;
+    let extent = end.checked_add(extrude_target::FIRST_SIDE_EXTENT)?;
+    Some(members.get(ordinal) == Some(&group) && View::u32_le_at(bytes, extent)? == 2)
+}
+
+/// The side extents that `source` gives for a one-sided or symmetric shifted
+/// prologue. `None` when the reference slots contradict the reference count for
+/// [`LaneSource::ReferenceCount`], and when they do not for
+/// [`LaneSource::Slots`].
+fn shifted_lane(
+    bytes: &[u8],
+    shifted: &Shifted,
+    start: DesignExtrudeStart,
+    reference_members: &[u32],
+    source: LaneSource,
+) -> Option<[usize; 2]> {
+    let count_lane = shifted.lane(start)?;
+    let slots = shifted
+        .operation_offset()?
+        .checked_add(extrude_fields::LEN)?;
+    let slots_end = member_slots_end(bytes, slots, reference_members)
+        .filter(|end| slots.checked_add(7) != Some(*end));
+    if slots_end.is_some_and(|end| states_shape_target(bytes, end, reference_members) == Some(true))
+    {
+        return None;
+    }
+    let slot_lane = slots_end.and_then(|end| end.checked_sub(shifted.origin));
+    match (source, slot_lane) {
+        (LaneSource::ReferenceCount, None) => Some(count_lane),
+        (LaneSource::ReferenceCount, Some(offset)) if offset == count_lane[0] => Some(count_lane),
+        (LaneSource::Slots, Some(offset)) if offset != count_lane[0] => Shifted::SLOT_LANES
+            .into_iter()
+            .find(|[first, _]| *first == offset),
+        _ => None,
+    }
+}
+
+fn legacy_shifted_extrude_prologue(
+    bytes: &[u8],
+    start: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+    source: LaneSource,
+) -> Option<DesignExtrudePrologue> {
+    if !shifted_prefix_holds(bytes, start, shifted_extrude::OPERATION)? {
+        return None;
+    }
+    let operation = start.checked_add(shifted_extrude::OPERATION)?;
+    let marked = !matches!(View::u32_le_at(bytes, operation), Some(1..=4));
+    if marked && bytes.get(operation) != Some(&1) {
+        return None;
+    }
+    let shifted = Shifted::new(start, reference_count_at.checked_sub(start)?, marked)?;
+    let fields = Fields::read(bytes, shifted.operation_offset()?)?;
+    let side_extents = if fields.direction_face_extend_values[0] == 2 {
+        if source == LaneSource::Slots {
+            return None;
+        }
+        two_sided_shifted_extents(bytes, &shifted, reference_members)?
+    } else {
+        let lane = shifted_lane(bytes, &shifted, fields.start, reference_members, source)?;
+        let first_side = View::u32_le_at(bytes, shifted.origin.checked_add(lane[0])?)?;
+        shifted.side_extents(lane, first_side)?
+    };
+    let codes = u32_pair_at(
+        bytes,
+        frame_layouts::stream_offsets(shifted.origin, side_extents)?,
+    )?;
+    shifted.complete(fields, side_extents, codes)
+}
+
+/// The side extents of a two-sided shifted prologue, in the tail whose
+/// references and padding `bytes` hold.
+fn two_sided_shifted_extents(
+    bytes: &[u8],
+    shifted: &Shifted,
+    reference_members: &[u32],
+) -> Option<[usize; 2]> {
+    let at = |offset: usize| shifted.origin.checked_add(offset);
+    let member = |offset: usize| {
+        marked_record_reference(bytes, at(offset)?)
+            .map(|reference| reference_members.contains(&reference))
+    };
+    let [general, before_283] = shifted.two_sided_tails();
+    if let Some(side_extents @ [first, second]) = before_283 {
+        if zeros_in(bytes, at(150)?..at(first)?)
+            && zeros_in(bytes, at(175)?..at(second)?)
+            && member(shifted_283::FIRST_PARAMETER_REFERENCE) == Some(true)
+            && member(shifted_283::SECOND_PARAMETER_REFERENCE) == Some(true)
+            && marked_record_reference(bytes, at(shifted_283::TRAILING_ENTITY_REFERENCE)?).is_some()
+            && zeros_in(bytes, at(shifted_283::ZERO_RUN_8)?..at(shifted_283::LEN)?)
+        {
+            return Some(side_extents);
+        }
+    }
+    let side_extents @ [first, second] = general?;
+    (zeros_in(bytes, at(150)?..at(first)?)
+        && zeros_in(bytes, at(170)?..at(second)?)
+        && [139, 159, 182]
+            .into_iter()
+            .all(|offset| member(offset) == Some(true)))
+    .then_some(side_extents)
+}
+
+fn exact_class_338_two_sided_distance_extrude_prologue(
+    bytes: &[u8],
+    start: usize,
+    frame: ScopeFrame<'_>,
+    reference_members: &[u32],
+) -> Option<DesignExtrudePrologue> {
+    let layout = &frame_layouts::CLASS_338_TWO_SIDED;
+    if !layout.matches(frame) {
+        return None;
+    }
+    let at = |offset: usize| start.checked_add(offset);
+    let null_lane = at(class_338_legacy::NULL_SCOPE_SCALAR_LANE)?;
+    let reference_count_at = at(class_338_legacy::REFERENCE_COUNT)?;
+    if !shifted_prefix_holds(bytes, start, class_338_legacy::OPERATION)?
+        || !zeros_in(bytes, at(42)?..at(class_338_legacy::PROFILE_NORMAL)?)
+        || bytes.get(null_lane) != Some(&1)
+        || !zeros_in(bytes, null_lane.checked_add(1)?..null_lane.checked_add(10)?)
+        || !zeros_in(bytes, at(160)?..at(class_338_legacy::FIRST_SIDE_EXTENT)?)
+        || !zeros_in(bytes, at(180)?..at(class_338_legacy::SECOND_SIDE_EXTENT)?)
         || View::u32_le_at(bytes, reference_count_at)? != class_338_legacy::REFERENCE_COUNT_VALUE
     {
         return None;
     }
-    let operation_offset = start.checked_add(class_338_legacy::OPERATION)?;
-    let operation = extrude_operation_at(bytes, operation_offset)?;
-    let direction_face_extend_offsets = [
-        start.checked_add(class_338_legacy::DIRECTION)?,
-        start.checked_add(class_338_legacy::FACE_EXTEND)?,
-    ];
-    let direction_face_extend_values = [
-        View::u32_le_at(bytes, direction_face_extend_offsets[0])?,
-        View::u32_le_at(bytes, direction_face_extend_offsets[1])?,
-    ];
-    if direction_face_extend_values
-        != [
-            class_338_legacy::DIRECTION_VALUE,
-            class_338_legacy::FACE_EXTEND_VALUE,
-        ]
-    {
-        return None;
-    }
-    let direction_reversed_offset = start.checked_add(class_338_legacy::DIRECTION_REVERSED)?;
-    let direction_reversed = flag_byte_at(bytes, direction_reversed_offset)?;
-    let solid_operation_offset = start.checked_add(class_338_legacy::GEOMETRY_KIND)?;
-    let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
-    let start_offset = start.checked_add(class_338_legacy::START_SUPPORT)?;
-    let start_support = extrude_start_at(bytes, start_offset)?;
-    let profile_normal = f64s_at::<3>(bytes, start.checked_add(class_338_legacy::PROFILE_NORMAL)?)?;
-    let profile_normal_squared = profile_normal
-        .iter()
-        .map(|component| component * component)
-        .sum::<f64>();
-    if profile_normal
-        .iter()
-        .any(|component| !component.is_finite())
-        || (profile_normal_squared - 1.0).abs() > PROFILE_NORMAL_UNIT_EPS
-    {
-        return None;
-    }
+    unit_normal_at(bytes, at(class_338_legacy::PROFILE_NORMAL)?)?;
     for offset in [
         class_338_legacy::FIRST_SIDE_PARAMETER_REFERENCE,
         class_338_legacy::PROFILE_GROUP_REFERENCE,
         class_338_legacy::BODY_GROUP_REFERENCE,
     ] {
-        let record_index = marked_record_reference(bytes, start.checked_add(offset)?)?;
-        if !reference_members.contains(&record_index) {
+        if !reference_members.contains(&marked_record_reference(bytes, at(offset)?)?) {
             return None;
         }
     }
-    if bytes
-        .get(start.checked_add(160)?..start.checked_add(class_338_legacy::FIRST_SIDE_EXTENT)?)?
-        != [0; 5]
-        || View::u32_le_at(
-            bytes,
-            start.checked_add(class_338_legacy::FIRST_SIDE_EXTENT)?,
-        )? != class_338_legacy::FIRST_SIDE_EXTENT_VALUE
-        || bytes.get(
-            start.checked_add(180)?..start.checked_add(class_338_legacy::SECOND_SIDE_EXTENT)?,
-        )? != [0; 8]
-        || View::u32_le_at(
-            bytes,
-            start.checked_add(class_338_legacy::SECOND_SIDE_EXTENT)?,
-        )? != class_338_legacy::SECOND_SIDE_EXTENT_VALUE
-    {
-        return None;
-    }
-    let guid_end = fixed_guid_end(bytes, start.checked_add(class_338_legacy::GUID)?)?;
-    let expected_guid_end = start.checked_add(279)?;
-    if guid_end != expected_guid_end || bytes.get(guid_end..reference_count_at)? != [0; 3] {
-        return None;
-    }
-    Some(DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation,
-        operation_offset: u64::try_from(operation_offset).ok()?,
-        direction_face_extend_values,
-        side_extent_discriminators: [
-            class_338_legacy::FIRST_SIDE_EXTENT_VALUE,
-            class_338_legacy::SECOND_SIDE_EXTENT_VALUE,
-        ],
-        side_extent_discriminator_offsets: [
-            u64::try_from(start.checked_add(class_338_legacy::FIRST_SIDE_EXTENT)?).ok()?,
-            u64::try_from(start.checked_add(class_338_legacy::SECOND_SIDE_EXTENT)?).ok()?,
-        ],
-        extent: Some(DesignExtrudeExtent::TwoSidedDistance),
-        direction_face_extend_offsets: [
-            u64::try_from(direction_face_extend_offsets[0]).ok()?,
-            u64::try_from(direction_face_extend_offsets[1]).ok()?,
-        ],
-        direction_reversed,
-        direction_reversed_offset: u64::try_from(direction_reversed_offset).ok()?,
-        solid_operation,
-        solid_operation_offset: u64::try_from(solid_operation_offset).ok()?,
-        start: start_support,
-        start_offset: u64::try_from(start_offset).ok()?,
-    })
+    let guid_end = fixed_guid_end(bytes, at(class_338_legacy::GUID)?)?;
+    zeros_in(bytes, guid_end..reference_count_at)
+        .then(|| layout.read(bytes, start))
+        .flatten()
 }
 
 #[cfg(test)]

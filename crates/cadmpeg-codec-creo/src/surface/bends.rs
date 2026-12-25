@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Signed-basis bend compounds with positive angular lower bounds.
 
+use super::cylinder_frame_readers::rotation_radius_splits;
 use super::{PositionalCylinderFrame, EPS_SURFACE_AGREEMENT};
 use crate::{psb, scalar};
 use cadmpeg_core::decode::View;
@@ -60,7 +61,6 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
 }
 
 fn agrees(envelope: &Envelope, frame: PositionalCylinderFrame) -> Option<()> {
-    let origin = frame.frame().origin();
     let axis = frame.frame().axis();
     let u = frame.frame().ref_direction();
     let v = <[f64; 3]>::from(
@@ -71,30 +71,21 @@ fn agrees(envelope: &Envelope, frame: PositionalCylinderFrame) -> Option<()> {
         .chain(axis)
         .all(|value| matches!(value, -1.0 | 0.0 | 1.0))
         .then_some(())?;
-    let radius = frame.radius().get();
-    let scale = origin
+    let scale = frame
+        .frame()
+        .origin()
         .into_iter()
         .chain(envelope.corners.into_iter().flatten())
-        .chain([radius])
+        .chain([frame.radius().get()])
         .map(f64::abs)
         .fold(1.0, f64::max);
-    for coordinate in 0..3 {
-        let mut minimum = f64::INFINITY;
-        let mut maximum = f64::NEG_INFINITY;
-        for angle in envelope.angular {
-            for height in envelope.axial {
-                let value = origin[coordinate]
-                    + radius * (u[coordinate] * angle.cos() + v[coordinate] * angle.sin())
-                    + axis[coordinate] * height;
-                minimum = minimum.min(value);
-                maximum = maximum.max(value);
-            }
-        }
+    let patch = frame.patch_box([envelope.angular, envelope.axial]);
+    for (coordinate, computed) in patch.into_iter().enumerate() {
         let stored = [
             envelope.corners[0][coordinate].min(envelope.corners[1][coordinate]),
             envelope.corners[0][coordinate].max(envelope.corners[1][coordinate]),
         ];
-        ([minimum, maximum]
+        (computed
             .into_iter()
             .zip(stored)
             .all(|(a, b)| a.is_finite() && (a - b).abs() <= EPS_SURFACE_AGREEMENT * scale))
@@ -111,30 +102,19 @@ pub(super) fn inline_body(
     let mut view = View::over_retained(body);
     view.seek(envelope.end)?;
     (view.u8()? == psb::token::COMPOUND_CLOSE).then_some(())?;
-    let start = view.read_len();
-    let mut candidates = (start..body.len()).filter_map(|radius_start| {
-        let slots = scalar::decode_compact_plane_rotation(body.get(start..radius_start)?, cache)?
-            .ok()?
-            .get();
-        let (radius, close) =
-            scalar::decode_inline_surface_suffix_scalar(body, radius_start, cache)?;
-        view.seek(close)?;
-        (view.u8() == Some(psb::token::COMPOUND_CLOSE)).then_some(())?;
-        let [u, _, v, origin] = crate::vecmath::local_system_lanes(slots);
-        let axis = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v)),
-        );
+    let height = (envelope.axial[1] - envelope.axial[0]).abs();
+    let mut candidates = rotation_radius_splits(body, cache, view.read_len()).map(|split| {
         let frame = PositionalCylinderFrame::new(
-            origin,
-            axis,
-            u,
-            radius,
-            Some((envelope.axial[1] - envelope.axial[0]).abs()),
+            split.origin,
+            split.axis,
+            split.reference,
+            split.radius,
+            Some(height),
         );
-        Some((
+        (
             frame.filter(|frame| agrees(&envelope, *frame).is_some()),
-            close,
-        ))
+            split.close,
+        )
     });
     let result = candidates.next()?;
     candidates.next().is_none().then_some(result)

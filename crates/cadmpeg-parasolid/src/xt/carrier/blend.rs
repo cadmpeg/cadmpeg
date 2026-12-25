@@ -28,9 +28,11 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::{FinitePoint2, FiniteVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
@@ -83,7 +85,7 @@ const BLEND_SECTION_BOUNDARY_EPSILON: f64 = EPS_BLEND_EXACT_GEOMETRY;
 const BLEND_INVERSE_MIN_SWEEP: f64 = EPS_BLEND_EXACT_GEOMETRY;
 
 #[derive(Clone, Copy)]
-enum BlendSectionDomain {
+pub(super) enum BlendSectionDomain {
     Canonical,
     SourceContinuation,
 }
@@ -164,6 +166,27 @@ pub(crate) fn decoded_surface_point_with_geometry_and_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    direct_or_model_surface_point(index, surface, u, v, depth, geometry_budget, |admission| {
+        cadmpeg_ir::eval::decode::surface_point(admission, geometry, u, v)
+    })
+}
+
+/// The point that `direct` evaluates; without a value there, the point of the
+/// model carrier, then of the blend construction.
+pub(super) fn direct_or_model_surface_point(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+    direct: impl for<'slice> FnOnce(
+        cadmpeg_ir::eval::admission::EvaluationAdmission<'slice, 'slice>,
+    ) -> Result<
+        cadmpeg_ir::units::FinitePoint3,
+        EvaluationFailure<Point3>,
+    >,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
     if depth >= 32 {
         return Ok(None);
     }
@@ -171,9 +194,8 @@ pub(crate) fn decoded_surface_point_with_geometry_and_budget(
     // evaluation with no value falls back to the next route.
     let evaluated =
         match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-            .within_work_slice(geometry_budget, |admission| {
-                cadmpeg_ir::eval::decode::surface_point(admission, geometry, u, v)
-            }) {
+            .within_work_slice(geometry_budget, direct)
+        {
             Err(EvaluationFailure::NoValue) => {
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
                     .within_work_slice(geometry_budget, |admission| {
@@ -782,44 +804,6 @@ pub(super) fn blend_surface_parameters_from_grid_for_fit_and_budget(
     point: Point3,
     fit_tolerance: f64,
     grid: &[(Point2, Point3)],
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    blend_surface_parameters_from_grid_for_fit_with_section_domain_and_budget(
-        index,
-        surface,
-        point,
-        fit_tolerance,
-        grid,
-        BlendSectionDomain::Canonical,
-        geometry_budget,
-    )
-}
-
-pub(super) fn blend_surface_parameters_from_grid_for_fit_with_source_continuation_and_budget(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    point: Point3,
-    fit_tolerance: f64,
-    grid: &[(Point2, Point3)],
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    blend_surface_parameters_from_grid_for_fit_with_section_domain_and_budget(
-        index,
-        surface,
-        point,
-        fit_tolerance,
-        grid,
-        BlendSectionDomain::SourceContinuation,
-        geometry_budget,
-    )
-}
-
-fn blend_surface_parameters_from_grid_for_fit_with_section_domain_and_budget(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    point: Point3,
-    fit_tolerance: f64,
-    grid: &[(Point2, Point3)],
     section_domain: BlendSectionDomain,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
@@ -1001,8 +985,8 @@ fn refine_blend_surface_parameters_with_section_domain_and_budget(
             return Ok(None);
         };
         let alpha = signed_angle(first, second, tangent);
-        let radial = rodrigues_rotate(first, tangent, parameters.v * alpha);
-        let section_tangent = tangent.cross(radial);
+        let radial = Turn::new(tangent, parameters.v * alpha).vector(first);
+        let section_tangent = tangent.as_raw().cross(radial);
         let dv = Vector3::new(
             radius * alpha * section_tangent.x,
             radius * alpha * section_tangent.y,
@@ -1140,7 +1124,7 @@ pub(super) fn blend_surface_point_inner_with_index_and_budget(
 
 /// Ball centre, unit spine tangent, unit contact directions at the `s = 0`
 /// and `s = 1` rails, and radius.
-type BlendSurfaceFrame = (Point3, Vector3, Vector3, Vector3, f64);
+type BlendSurfaceFrame = (Point3, UnitVector3, Vector3, Vector3, f64);
 
 /// A section-ordered frame and the serialized ordinal of the support whose
 /// contact is the `s = 0` rail.
@@ -1150,6 +1134,8 @@ type BlendSectionFrame = (BlendSurfaceFrame, usize);
 const MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES: usize = 512;
 // resource-cap: MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES = N
 const MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES: usize = 512;
+// resource-cap: MAX_SURFACE_FIT_CACHE_ENTRIES = N
+const MAX_SURFACE_FIT_CACHE_ENTRIES: usize = 4096;
 // resource-cap: MAX_BLEND_SECTION_START_CACHE_ENTRIES = N
 const MAX_BLEND_SECTION_START_CACHE_ENTRIES: usize = 512;
 
@@ -1180,23 +1166,34 @@ impl BitEq for Vector3 {
     }
 }
 
-impl BitEq for (Point3, usize) {
+/// The parameter of a completed surface fit, or `None` where no parameter
+/// fits.
+#[derive(Clone, Copy)]
+pub(super) struct SurfaceFit(pub(super) Option<FinitePoint2>);
+
+impl BitEq for SurfaceFit {
     fn bit_eq(&self, other: &Self) -> bool {
-        self.0.bit_eq(&other.0) && self.1 == other.1
+        let bits = |value: &Self| value.0.map(|point| [point.u, point.v].map(f64::to_bits));
+        bits(self) == bits(other)
     }
 }
 
-impl BitEq for (BlendSectionFrame, usize) {
+impl BitEq for UnitVector3 {
     fn bit_eq(&self, other: &Self) -> bool {
-        let (((p, v1, v2, v3, r), ord), cost) = self;
-        let (((op, ov1, ov2, ov3, or), oord), ocost) = other;
+        self.as_raw().bit_eq(other.as_raw())
+    }
+}
+
+impl BitEq for BlendSectionFrame {
+    fn bit_eq(&self, other: &Self) -> bool {
+        let ((p, v1, v2, v3, r), ord) = self;
+        let ((op, ov1, ov2, ov3, or), oord) = other;
         p.bit_eq(op)
             && v1.bit_eq(ov1)
             && v2.bit_eq(ov2)
             && v3.bit_eq(ov3)
             && r.to_bits() == or.to_bits()
             && ord == oord
-            && cost == ocost
     }
 }
 
@@ -1242,6 +1239,53 @@ impl CertKeyRef<BoundaryPointKey> for BoundaryPointKeyRef<'_> {
 
     fn into_owned(self) -> BoundaryPointKey {
         (Arc::from(self.0), self.1, self.2)
+    }
+}
+
+/// A fit of one point to one NURBS surface of the model.
+#[derive(Clone, Copy)]
+pub(super) struct SurfaceFitQuery<'a> {
+    surface: &'a str,
+    point: [u64; 3],
+    seed: Option<[u64; 2]>,
+    tolerance: u64,
+}
+
+impl<'a> SurfaceFitQuery<'a> {
+    pub(super) fn new(
+        surface: &'a SurfaceId,
+        point: Point3,
+        seed: Option<Point2>,
+        tolerance: f64,
+    ) -> Self {
+        Self {
+            surface: surface.as_str(),
+            point: [point.x, point.y, point.z].map(f64::to_bits),
+            seed: seed.map(|seed| [seed.u, seed.v].map(f64::to_bits)),
+            tolerance: tolerance.to_bits(),
+        }
+    }
+}
+
+impl CertKeyRef<SurfaceFitKey> for SurfaceFitQuery<'_> {
+    fn key_hash(&self) -> u64 {
+        hash_cert_key(&(self.surface, self.point, self.seed, self.tolerance))
+    }
+
+    fn matches(&self, key: &SurfaceFitKey) -> bool {
+        key.0.as_ref() == self.surface
+            && key.1 == self.point
+            && key.2 == self.seed
+            && key.3 == self.tolerance
+    }
+
+    fn into_owned(self) -> SurfaceFitKey {
+        (
+            Arc::from(self.surface),
+            self.point,
+            self.seed,
+            self.tolerance,
+        )
     }
 }
 
@@ -1306,8 +1350,8 @@ impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
         Self {
             capacity: cadmpeg_core::decode::u64_from_index(capacity),
             slots: Vec::new(),
-            fifo: VecDeque::with_capacity(capacity),
-            buckets: HashMap::with_capacity_and_hasher(capacity, FastBuildHasher::default()),
+            fifo: VecDeque::new(),
+            buckets: HashMap::with_hasher(FastBuildHasher::default()),
             inserted: 0,
             written: 0,
             steps: Vec::new(),
@@ -1564,6 +1608,8 @@ type FrameKey = (Arc<str>, u64, bool);
 /// A boundary point certificate key: blend, spine parameter bits, and
 /// boundary.
 type BoundaryPointKey = (Arc<str>, u64, usize);
+/// A surface fit key: surface, point bits, seed bits, and tolerance bits.
+type SurfaceFitKey = (Arc<str>, [u64; 3], Option<[u64; 2]>, u64);
 
 /// The settled rail order of one blend.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1574,21 +1620,22 @@ pub(super) enum SettledRailOrder {
     Unread,
 }
 
-/// Bounded certificates for deterministic blend-geometry evaluations. A hit
-/// charges the work that the evaluation charged.
+/// Bounded certificates for deterministic blend-geometry evaluations and
+/// surface fits.
 ///
 /// Entries belong to one [`GeometryWorkBudget`] and are valid only while its
-/// model index is unchanged. Failed evaluations are not retained because a
-/// later contact seed or route may produce a valid witness.
+/// model index is unchanged. Failed blend evaluations are not retained because
+/// a later contact seed or route may produce a valid witness.
 ///
 /// A fork cache reads a frozen cache and records its reads and writes; see
 /// [`BlendSurfaceFrameCache::admits`].
 pub(super) struct BlendSurfaceFrameCache {
-    frames: Arc<Certificates<FrameKey, (BlendSectionFrame, usize)>>,
-    boundary_points: Arc<Certificates<BoundaryPointKey, (Point3, usize)>>,
+    frames: Arc<Certificates<FrameKey, BlendSectionFrame>>,
+    boundary_points: Arc<Certificates<BoundaryPointKey, Point3>>,
     /// The `s = 0` support ordinal of each blend at its last evaluated
     /// section. A blend keeps one rail order along its spine.
     section_starts: Arc<Certificates<Arc<str>, usize>>,
+    surface_fits: Arc<Certificates<SurfaceFitKey, SurfaceFit>>,
     /// Blends whose rail order was read by assumption. Clearing the
     /// certificates keeps this record.
     section_orders_assumed: BTreeSet<String>,
@@ -1612,6 +1659,7 @@ impl Default for BlendSurfaceFrameCache {
             frames: Arc::new(Certificates::new(MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES)),
             boundary_points: Arc::new(Certificates::new(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES)),
             section_starts: Arc::new(Certificates::new(MAX_BLEND_SECTION_START_CACHE_ENTRIES)),
+            surface_fits: Arc::new(Certificates::new(MAX_SURFACE_FIT_CACHE_ENTRIES)),
             section_orders_assumed: BTreeSet::new(),
             section_orders_read: BTreeMap::new(),
             settled_section_starts: Arc::new(BTreeMap::new()),
@@ -1631,6 +1679,7 @@ impl BlendSurfaceFrameCache {
                 frames: Arc::clone(&self.frames),
                 boundary_points: Arc::clone(&self.boundary_points),
                 section_starts: Arc::clone(&self.section_starts),
+                surface_fits: Arc::clone(&self.surface_fits),
                 section_orders_assumed: BTreeSet::new(),
                 section_orders_read: BTreeMap::new(),
                 settled_section_starts: Arc::clone(&self.settled_section_starts),
@@ -1647,6 +1696,7 @@ impl BlendSurfaceFrameCache {
             frames: Arc::new(Certificates::fork(&base.frames)),
             boundary_points: Arc::new(Certificates::fork(&base.boundary_points)),
             section_starts: Arc::new(Certificates::fork(&base.section_starts)),
+            surface_fits: Arc::new(Certificates::fork(&base.surface_fits)),
             section_orders_assumed: BTreeSet::new(),
             section_orders_read: BTreeMap::new(),
             settled_section_starts: Arc::new(BTreeMap::new()),
@@ -1676,6 +1726,9 @@ impl BlendSurfaceFrameCache {
             && self
                 .section_starts
                 .admits(&fork.section_starts, base.section_starts.written)
+            && self
+                .surface_fits
+                .admits(&fork.surface_fits, base.surface_fits.written)
             && fork.settled_reads.iter().all(|(surface, seen)| {
                 self.settled_section_starts.get(surface.as_ref()).copied() == *seen
             })
@@ -1712,6 +1765,11 @@ impl BlendSurfaceFrameCache {
                 Arc::try_unwrap(fork.section_starts).unwrap_or_else(|arc| (*arc).clone());
             Arc::make_mut(&mut self.section_starts).absorb(section_starts);
         }
+        if fork.surface_fits.has_writes() {
+            let surface_fits =
+                Arc::try_unwrap(fork.surface_fits).unwrap_or_else(|arc| (*arc).clone());
+            Arc::make_mut(&mut self.surface_fits).absorb(surface_fits);
+        }
         if !fork.settled_section_starts.is_empty() {
             for surface in fork.settled_section_starts.keys() {
                 self.mark_warm(surface);
@@ -1730,7 +1788,7 @@ impl BlendSurfaceFrameCache {
         surface: &SurfaceId,
         parameter: f64,
         allow_offset_contact: bool,
-    ) -> Option<(BlendSectionFrame, usize)> {
+    ) -> Option<BlendSectionFrame> {
         let base = self.base.as_deref().map(|base| base.frames.as_ref());
         let bits = parameter.to_bits();
         Arc::make_mut(&mut self.frames).get(
@@ -1745,7 +1803,6 @@ impl BlendSurfaceFrameCache {
         parameter: f64,
         allow_offset_contact: bool,
         frame: BlendSectionFrame,
-        cost: usize,
     ) {
         let key: Arc<str> = Arc::from(surface.as_str());
         if self.base.is_none() {
@@ -1755,7 +1812,7 @@ impl BlendSurfaceFrameCache {
         Arc::make_mut(&mut self.frames).insert(
             base,
             (key, parameter.to_bits(), allow_offset_contact),
-            (frame, cost),
+            frame,
         );
     }
 
@@ -1764,7 +1821,7 @@ impl BlendSurfaceFrameCache {
         surface: &SurfaceId,
         parameter: f64,
         boundary: usize,
-    ) -> Option<(Point3, usize)> {
+    ) -> Option<Point3> {
         let base = self
             .base
             .as_deref()
@@ -1780,7 +1837,6 @@ impl BlendSurfaceFrameCache {
         parameter: f64,
         boundary: usize,
         point: Point3,
-        cost: usize,
     ) {
         let key: Arc<str> = Arc::from(surface.as_str());
         if self.base.is_none() {
@@ -1793,8 +1849,18 @@ impl BlendSurfaceFrameCache {
         Arc::make_mut(&mut self.boundary_points).insert(
             base,
             (key, parameter.to_bits(), boundary),
-            (point, cost),
+            point,
         );
+    }
+
+    pub(super) fn surface_fit(&mut self, query: SurfaceFitQuery<'_>) -> Option<SurfaceFit> {
+        let base = self.base.as_deref().map(|base| base.surface_fits.as_ref());
+        Arc::make_mut(&mut self.surface_fits).get(base, query)
+    }
+
+    pub(super) fn remember_surface_fit(&mut self, query: SurfaceFitQuery<'_>, fit: SurfaceFit) {
+        let base = self.base.as_deref().map(|base| base.surface_fits.as_ref());
+        Arc::make_mut(&mut self.surface_fits).insert(base, query.into_owned(), fit);
     }
 
     fn section_start(&mut self, surface: &SurfaceId) -> Option<usize> {
@@ -1880,6 +1946,7 @@ impl BlendSurfaceFrameCache {
         Arc::make_mut(&mut self.frames).clear();
         Arc::make_mut(&mut self.boundary_points).clear();
         Arc::make_mut(&mut self.section_starts).clear();
+        Arc::make_mut(&mut self.surface_fits).clear();
         Arc::make_mut(&mut self.settled_section_starts).clear();
         Arc::make_mut(&mut self.warm_surfaces).clear();
     }
@@ -1967,7 +2034,7 @@ fn blend_surface_point_from_frame(
     v: f64,
 ) -> Point3 {
     let alpha = signed_angle(first, second, tangent);
-    let radial = rodrigues_rotate(first, tangent, v * alpha);
+    let radial = Turn::new(tangent, v * alpha).vector(first);
     Point3::new(
         center.x + radius * radial.x,
         center.y + radius * radial.y,
@@ -2375,14 +2442,10 @@ fn blend_section_frame_with_index_and_budget_and_options(
                 .blend_frame_cache()
                 .borrow_mut()
                 .get(surface, u, allow_offset_contact);
-        if let Some((frame, cost)) = cached {
-            if !geometry_budget.charge_by(cost.max(1)) {
-                return Ok(None);
-            }
-            return Ok(Some(frame));
+        if cached.is_some() {
+            return Ok(cached);
         }
     }
-    let before = geometry_budget.consumed();
     let frame = (|| -> Result<Option<BlendSectionFrame>, cadmpeg_core::decode::ResourceLimit> {
         let Some(CircularBlendDefinition {
             supports,
@@ -2400,6 +2463,7 @@ fn blend_section_frame_with_index_and_budget_and_options(
         };
         let Some(tangent) =
             model_curve_tangent_with_index_and_budget(index, spine, u, geometry_budget)?
+                .and_then(UnitVector3::new)
         else {
             return Ok(None);
         };
@@ -2427,7 +2491,7 @@ fn blend_section_frame_with_index_and_budget_and_options(
         let [Some(first), Some(second)] = directions else {
             return Ok(None);
         };
-        let start = section_start_support(first, second, tangent);
+        let start = section_start_support(first, second, *tangent.as_raw());
         let (first, second) = if start == 0 {
             (first, second)
         } else {
@@ -2442,13 +2506,12 @@ fn blend_section_frame_with_index_and_budget_and_options(
             .remember_section_start(surface, start);
     }
     if !allow_offset_contact {
-        if let (Some(frame), Some(cost)) = (frame, geometry_budget.consumed().checked_sub(before)) {
+        if let Some(frame) = frame {
             geometry_budget.blend_frame_cache().borrow_mut().remember(
                 surface,
                 u,
                 allow_offset_contact,
                 frame,
-                cost,
             );
         }
     }
@@ -2867,13 +2930,9 @@ fn blend_boundary_point_with_index_and_budget(
         .blend_frame_cache()
         .borrow_mut()
         .get_boundary_point(surface, parameter, boundary);
-    if let Some((point, cost)) = cached {
-        if !geometry_budget.charge_by(cost.max(1)) {
-            return Ok(None);
-        }
-        return Ok(Some(point));
+    if cached.is_some() {
+        return Ok(cached);
     }
-    let before = geometry_budget.consumed();
     let Some(CircularBlendDefinition {
         supports,
         spine,
@@ -2902,11 +2961,11 @@ fn blend_boundary_point_with_index_and_budget(
         depth + 1,
         geometry_budget,
     )?;
-    if let (Some(point), Some(cost)) = (point, geometry_budget.consumed().checked_sub(before)) {
+    if let Some(point) = point {
         geometry_budget
             .blend_frame_cache()
             .borrow_mut()
-            .remember_boundary_point(surface, parameter, boundary, point, cost);
+            .remember_boundary_point(surface, parameter, boundary, point);
     }
     Ok(point)
 }
@@ -3889,11 +3948,13 @@ fn rational_squared_distance_derivative<const DIMENSION: usize>(
         let squared = bernstein_product(&residual, &residual)?;
         let differentiated = bernstein_product(&residual, &derivative)?;
         residual_squared = match residual_squared {
-            Some(accumulated) => add_bernstein_polynomials(accumulated, squared),
+            Some(accumulated) => zip_bernstein_polynomials(accumulated, squared, |a, b| a + b),
             None => Some(squared),
         };
         residual_derivative = match residual_derivative {
-            Some(accumulated) => add_bernstein_polynomials(accumulated, differentiated),
+            Some(accumulated) => {
+                zip_bernstein_polynomials(accumulated, differentiated, |a, b| a + b)
+            }
             None => Some(differentiated),
         };
         if residual_squared.is_none() || residual_derivative.is_none() {
@@ -3907,7 +3968,7 @@ fn rational_squared_distance_derivative<const DIMENSION: usize>(
     };
     let first = bernstein_product(&residual_derivative, &weight)?;
     let second = bernstein_product(&residual_squared, &weight_derivative)?;
-    subtract_bernstein_polynomials(first, second)
+    zip_bernstein_polynomials(first, second, |a, b| a - b)
 }
 
 fn difference_controls(values: &[f64]) -> Vec<f64> {
@@ -3953,23 +4014,16 @@ fn binomial_coefficient(n: usize, k: usize) -> Option<f64> {
     })
 }
 
-fn add_bernstein_polynomials(first: Vec<f64>, second: Vec<f64>) -> Option<Vec<f64>> {
+/// Combine two Bernstein polynomials of one degree coefficient by coefficient.
+fn zip_bernstein_polynomials(
+    first: Vec<f64>,
+    second: Vec<f64>,
+    combine: impl Fn(f64, f64) -> f64,
+) -> Option<Vec<f64>> {
     (first.len() == second.len()).then_some(())?;
     let mut result = first;
-    for (value, addend) in result.iter_mut().zip(second) {
-        *value += addend;
-    }
-    result
-        .iter()
-        .all(|value| value.is_finite())
-        .then_some(result)
-}
-
-fn subtract_bernstein_polynomials(first: Vec<f64>, second: Vec<f64>) -> Option<Vec<f64>> {
-    (first.len() == second.len()).then_some(())?;
-    let mut result = first;
-    for (value, subtrahend) in result.iter_mut().zip(second) {
-        *value -= subtrahend;
+    for (value, other) in result.iter_mut().zip(second) {
+        *value = combine(*value, other);
     }
     result
         .iter()
@@ -4114,62 +4168,31 @@ fn subdivide_scalar_bezier_span(
 }
 
 fn scalar_bezier_value(controls: &[f64], parameter: f64, domain: [f64; 2]) -> f64 {
-    let fraction = cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1])
-        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
-    let mut inline = [0.0_f64; INLINE_BEZIER_CONTROLS];
-    let mut spilled;
-    let values: &mut [f64] = match inline.get_mut(..controls.len()) {
-        Some(values) => {
-            values.copy_from_slice(controls);
-            values
-        }
-        None => {
-            spilled = controls.to_vec();
-            &mut spilled
-        }
-    };
-    for level in 1..values.len() {
-        for index in 0..values.len() - level {
-            values[index] = (1.0 - fraction) * values[index] + fraction * values[index + 1];
-        }
-    }
-    values[0]
+    let [value] = bezier_control(controls.as_chunks::<1>().0, parameter, domain);
+    value
 }
 
-/// The control count up to which a Bezier evaluation runs in a stack buffer.
-const INLINE_BEZIER_CONTROLS: usize = 16;
-
-/// Return the residual distance of homogeneous control values to a parameter on the same span.
 pub(crate) fn homogeneous_residual_distance<const DIMENSION: usize>(
     controls: &[[f64; DIMENSION]],
     parameter: f64,
     domain: [f64; 2],
 ) -> f64 {
+    let value = bezier_control(controls, parameter, domain);
+    value[..DIMENSION - 1]
+        .iter()
+        .map(|coordinate| coordinate / value[DIMENSION - 1])
+        .fold(0.0, f64::hypot)
+}
+
+/// The value of the Bezier `controls` at `parameter` of `domain`.
+fn bezier_control<const DIMENSION: usize>(
+    controls: &[[f64; DIMENSION]],
+    parameter: f64,
+    domain: [f64; 2],
+) -> [f64; DIMENSION] {
     let fraction = cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1])
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
-    let mut inline = [[0.0_f64; DIMENSION]; INLINE_BEZIER_CONTROLS];
-    let mut spilled;
-    let values: &mut [[f64; DIMENSION]] = match inline.get_mut(..controls.len()) {
-        Some(values) => {
-            values.copy_from_slice(controls);
-            values
-        }
-        None => {
-            spilled = controls.to_vec();
-            &mut spilled
-        }
-    };
-    for level in 1..values.len() {
-        for index in 0..values.len() - level {
-            values[index] = std::array::from_fn(|axis| {
-                (1.0 - fraction) * values[index][axis] + fraction * values[index + 1][axis]
-            });
-        }
-    }
-    values[0][..DIMENSION - 1]
-        .iter()
-        .map(|value| value / values[0][DIMENSION - 1])
-        .fold(0.0, f64::hypot)
+    cadmpeg_ir::geometry::nurbs::bezier::value(controls, fraction)
 }
 
 fn closest_parameter_candidates(
@@ -4227,7 +4250,7 @@ fn lift_periodic_parameters(
     let period = domain[1] - domain[0];
     for parameter in &mut parameters {
         *parameter = if period.is_finite() {
-            super::offset::lift_periodic_parameter(*parameter, seed, period)
+            nearest_turn(*parameter, seed, period)
         } else {
             let half_period = domain[1] * 0.5 - domain[0] * 0.5;
             let shifted = [
@@ -5153,7 +5176,7 @@ fn projected_contact_parameters_with_index_and_budget(
     let tolerance = index.ir().tolerances.linear.get();
     Ok(match carrier.geometry.solved() {
         Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => fit_nurbs_surface_parameter(
-            geometry_budget.ctx,
+            surface,
             nurbs,
             center,
             None,
@@ -5274,19 +5297,20 @@ fn blend_surface_contact_direction_with_budget(
     let candidate = if within_section {
         ball_point(frame, radial)
     } else {
-        let along = radial.dot(frame.1);
+        let tangent = *frame.1.as_raw();
+        let along = radial.dot(tangent);
         let across = Vector3::new(
-            radial.x - along * frame.1.x,
-            radial.y - along * frame.1.y,
-            radial.z - along * frame.1.z,
+            radial.x - along * tangent.x,
+            radial.y - along * tangent.y,
+            radial.z - along * tangent.z,
         )
         .norm();
         let boundary_point = |v: f64| {
             let boundary = blend_surface_point_from_frame(frame, v);
             FiniteVector3::new(Vector3::new(
-                along * frame.1.x + across * (boundary.x - frame.0.x) / frame.4,
-                along * frame.1.y + across * (boundary.y - frame.0.y) / frame.4,
-                along * frame.1.z + across * (boundary.z - frame.0.z) / frame.4,
+                along * tangent.x + across * (boundary.x - frame.0.x) / frame.4,
+                along * tangent.y + across * (boundary.y - frame.0.y) / frame.4,
+                along * tangent.z + across * (boundary.z - frame.0.z) / frame.4,
             ))
             .and_then(FiniteVector3::unit_nonzero)
             .map(|direction| ball_point(frame, direction))
@@ -5431,7 +5455,7 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
         return None;
     }
     let circle_parameter = seed.map_or(phase, |seed| {
-        phase + ((seed - phase) / std::f64::consts::TAU).round() * std::f64::consts::TAU
+        nearest_turn(phase, seed, std::f64::consts::TAU)
     });
     if !circle_parameter.is_finite() {
         return None;
@@ -5468,10 +5492,7 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
         .map(|root| 2.0 * root.atan())
         .chain([0.0, std::f64::consts::PI])
         .chain(constant_distance.then_some(anchor))
-        .map(|parameter| {
-            parameter
-                + ((anchor - parameter) / std::f64::consts::TAU).round() * std::f64::consts::TAU
-        });
+        .map(|parameter| nearest_turn(parameter, anchor, std::f64::consts::TAU));
     let mut candidates = Vec::new();
     for parameter in parameters {
         if !geometry_budget.charge() {
@@ -5814,18 +5835,11 @@ pub(crate) fn closest_nurbs_curve_parameter_with_budget(
     parameters.into_iter().next()
 }
 
-fn signed_angle(first: Vector3, second: Vector3, axis: Vector3) -> f64 {
-    first.cross(second).dot(axis).atan2(first.dot(second))
-}
-
-fn rodrigues_rotate(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cross = axis.cross(vector);
-    let dot = axis.dot(vector);
-    Vector3::new(
-        vector.x * angle.cos() + cross.x * angle.sin() + axis.x * dot * (1.0 - angle.cos()),
-        vector.y * angle.cos() + cross.y * angle.sin() + axis.y * dot * (1.0 - angle.cos()),
-        vector.z * angle.cos() + cross.z * angle.sin() + axis.z * dot * (1.0 - angle.cos()),
-    )
+fn signed_angle(first: Vector3, second: Vector3, axis: UnitVector3) -> f64 {
+    first
+        .cross(second)
+        .dot(*axis.as_raw())
+        .atan2(first.dot(second))
 }
 
 /// Return the base carrier and accumulated distance of an offset lineage.

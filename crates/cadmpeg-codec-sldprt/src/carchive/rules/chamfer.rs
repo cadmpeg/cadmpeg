@@ -1,6 +1,6 @@
 //! The chamfer rule: its edges, lists, display objects and end block.
 
-use super::super::reader::{bad, Reader, Res, V};
+use super::super::reader::{bad, Reader, Res, Stop, WalkedChamfer, WalkedEntity, V};
 use super::feature::dimension::{displays, DISPLAY};
 use super::feature::{feature, isclass, lists_lead, objat, EF, FILLET_END, PMARK, SUOBLIST};
 use crate::layout::chamfer_surface_identity_lead as identity;
@@ -80,6 +80,17 @@ fn note_edge_zero_runs(r: &mut Reader<'_>, at: usize, runs: &[usize]) {
     ));
 }
 
+/// The flag byte of the edge lead of `len` bytes at the read position: the byte before `0a 01`.
+fn lead_flag(r: &Reader<'_>, len: usize) -> Option<u8> {
+    let tail = r.p + len.checked_sub(EDGE_LEAD_TAIL.len())?;
+    if tail == r.p || !r.eq(tail, &EDGE_LEAD_TAIL) {
+        return None;
+    }
+    r.byte(tail - 1).ok()
+}
+
+/// The bytes after the flag byte of a chamfered edge's lead.
+const EDGE_LEAD_TAIL: [u8; 2] = [0x0a, 0x01];
 /// The bytes `00 0a 00` that can stand before a chamfer's edge component.
 const CHAMFER_EDGE_LEAD: [u8; 3] = [0, 0x0a, 0];
 /// The zero bytes after a chamfer's last edge, before the u32 that precedes its end block.
@@ -119,37 +130,37 @@ fn identity_lead(r: &Reader<'_>) -> Option<u32> {
     lead.then_some(count)
 }
 
-/// The edge references that the counts of a chamfer's surface-identity tail list, where both counts
-/// and the objects they list read. The counts are field widths, and each listed object costs at least
-/// the u16 tag of its pointer, so a count that names more objects than the unread stream holds leaves
-/// the tail unread before the first object is read.
-fn read_identity_tail(r: &mut Reader<'_>, count: u32) -> Option<u16> {
+/// The edge references that the counts of a chamfer's surface-identity tail list. The counts are
+/// field widths, and each listed object costs at least the u16 tag of its pointer, so a count that
+/// names more objects than the unread stream holds refuses the tail before the first object is read.
+fn read_identity_tail(r: &mut Reader<'_>, count: u32) -> Res<u16> {
     r.skip(identity::LEN);
-    let remaining = r.len().checked_sub(r.p)?;
-    let count = cadmpeg_core::decode::bounded_len(u64::from(count), 2, remaining)?;
+    let count = r
+        .len()
+        .checked_sub(r.p)
+        .and_then(|left| cadmpeg_core::decode::bounded_len(u64::from(count), 2, left))
+        .ok_or(Stop::End(r.p))?;
     for _ in 0..count {
-        r.ptr(None).ok()?;
+        r.ptr(None)?;
     }
-    let refs = r.u16().ok()?;
+    let refs = r.u16()?;
     for _ in 0..refs {
-        r.ptr(None).ok()?;
+        r.ptr(None)?;
     }
-    Some(refs)
+    Ok(refs)
 }
 
 /// Whether a chamfer's surface-identity tail stands at `p`. A lead whose counts or references do
 /// not read leaves the reader where it started, so the edge lead is read in its place.
-fn identity_tail(r: &mut Reader<'_>) -> bool {
+fn identity_tail(r: &mut Reader<'_>) -> Res<bool> {
     let Some(count) = identity_lead(r) else {
-        return false;
+        return Ok(false);
     };
-    let snapshot = r.snapshot();
-    let Some(refs) = read_identity_tail(r, count) else {
-        r.restore(snapshot);
-        return false;
-    };
-    r.chamfer_identity_tails.push((count, refs));
-    true
+    let refs = r.attempt(|r| read_identity_tail(r, count))?;
+    if let Ok(refs) = refs {
+        r.chamfer_identity_tails.push((count, refs));
+    }
+    Ok(refs.is_ok())
 }
 
 /// `Chamfer_c`.
@@ -157,10 +168,17 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "Fillet_c")?;
     r.skip(58);
     r.ptr(Some(PMARK))?;
+    let lists_at = r.p;
     lists_lead(r)?;
+    let mut nulls = 0;
     while isclass(r, r.p, SUOBLIST)? {
-        r.ptr(None)?;
+        if let Some(V::List(entries)) = r.ptr(None)?.value() {
+            let null = |entry: &&V| matches!(entry, V::Ptr(pointer) if pointer.is_null());
+            nulls += entries.iter().filter(null).count();
+        }
     }
+    let mut selected = r.entities_from(lists_at);
+    selected.extend(std::iter::repeat_n(None, nulls));
     let mut dims = Vec::new();
     displays(r, &mut dims)?;
     if isclass(r, r.p, EF)? {
@@ -180,7 +198,7 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
         r.skip(2);
         displays(r, &mut dims)?;
     }
-    if identity_tail(r) {
+    if identity_tail(r)? {
         while isclass(r, r.p, SUOBLIST)? {
             r.ptr(None)?;
             displays(r, &mut dims)?;
@@ -191,9 +209,13 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     let Some(mut pre) = edge_lead(r, &mut runs)? else {
         return Err(bad(format!("chamfer form not read (EV-12) at +{}", r.p)));
     };
+    let flag = lead_flag(r, pre);
+    let mut first = None;
     loop {
         r.skip(pre);
+        let at = r.p;
         r.ptr(None)?;
+        first.get_or_insert_with(|| r.entity_in(at..r.p));
         while r.zeros(r.p, 2) && isclass(r, r.p + 2, EF)? {
             // u16 `0` and a further chamfered edge.
             r.skip(2);
@@ -217,6 +239,14 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     }
     note_edge_zero_runs(r, edge_at, &runs);
     let word = end(r)?;
+    if let (V::Str(name), Some(Some(WalkedEntity::Edge(edge)))) = (n.get("name"), first) {
+        r.chamfers.push(WalkedChamfer {
+            name: name.clone(),
+            selected,
+            edge,
+            reference: flag.map(|flag| usize::from(flag == 0)),
+        });
+    }
     n.set("word", V::from(word));
     Ok(n)
 }

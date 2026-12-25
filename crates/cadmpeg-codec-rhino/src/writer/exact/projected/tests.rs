@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::quadratic_arc;
 use std::f64::consts::{FRAC_PI_4, TAU};
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::super::{ArcAxis, Spline};
+use super::super::conic_arcs;
+use super::super::tests::stated;
 use super::{
-    product, sign_changes, split, value, Built, Piece, Projection, Support,
+    product, sign_changes, value, Built, HomogeneousSpline, Piece, Projection, Support,
     BREAK_PARAMETER_TOLERANCE, MAX_PROJECTED_PIECES,
 };
 
@@ -37,68 +39,59 @@ fn cone(slope: f64) -> Support {
 /// the axis at the angle `φ` is `c / (1 - e cos φ)`: over the homogeneous
 /// unit arc `(C, S, W)`, its lanes are `c C`, `c S`,
 /// `height (W - e C) + tilt c C` and `W - e C`.
-fn cone_cut(slope: f64, height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> Spline {
-    let half = (hi - lo) / (2.0 * f64::from(spans));
+fn cone_cut(
+    slope: f64,
+    height: f64,
+    tilt: f64,
+    spans: u32,
+    [lo, hi]: [f64; 2],
+) -> HomogeneousSpline {
     let (scale, eccentricity) = (RADIUS + slope * height, slope * tilt);
     let point = |angle: f64, weight: f64| {
         let (cos, sin) = (angle.cos(), angle.sin());
         let w = weight - eccentricity * cos;
         [scale * cos, scale * sin, height * w + tilt * scale * cos, w]
     };
-    let mut knots = vec![lo; 3];
-    let mut poles = Vec::new();
-    for span in 0..spans {
-        let start = lo + 2.0 * half * f64::from(span);
-        poles.push(point(start, 1.0));
-        poles.push(point(start + half, half.cos()));
-        if span + 1 < spans {
-            knots.extend([start + 2.0 * half; 2]);
-        }
-    }
-    poles.push(point(hi, 1.0));
-    knots.extend([hi; 3]);
-    Spline {
-        degree: 2,
-        knots,
-        poles,
-        rational: true,
-    }
+    let (knots, poles) = quadratic_arc(spans, [lo, hi], |angle, middle| {
+        point(angle, middle.unwrap_or(1.0))
+    });
+    HomogeneousSpline::new(2, knots, poles, true).expect("a spline of arcs")
 }
 
 /// `spline`, stated in the frame of `support`, in world coordinates.
-fn placed(spline: Spline, support: &Support) -> Spline {
-    let poles = spline
-        .poles
-        .iter()
-        .map(|[x, y, z, w]| {
-            std::array::from_fn(|lane| match lane {
-                3 => *w,
-                _ => {
-                    let axis = |vector: Vector3| [vector.x, vector.y, vector.z][lane];
-                    let origin = [support.origin.x, support.origin.y, support.origin.z][lane];
-                    origin * w + axis(support.x) * x + axis(support.y) * y + axis(support.z) * z
-                }
-            })
-        })
-        .collect();
-    Spline { poles, ..spline }
+fn placed(mut spline: HomogeneousSpline, support: &Support) -> HomogeneousSpline {
+    for pole in spline.poles_mut() {
+        let [x, y, z, w] = *pole;
+        *pole = std::array::from_fn(|lane| match lane {
+            3 => w,
+            _ => {
+                let axis = |vector: Vector3| [vector.x, vector.y, vector.z][lane];
+                let origin = [support.origin.x, support.origin.y, support.origin.z][lane];
+                origin * w + axis(support.x) * x + axis(support.y) * y + axis(support.z) * z
+            }
+        });
+    }
+    spline
 }
 
 /// Checks that the pcurve of `edge` on `support` over the angles `angles`,
 /// run through the support at each of 49 edge parameters, lands on the
 /// edge within `1e-9`.
-fn assert_on_support(edge: &Spline, support: &Support, angles: [f64; 2]) {
+fn assert_on_support(edge: &HomogeneousSpline, support: &Support, angles: [f64; 2]) {
     let projection = Projection::new(edge, support, 1e-9).expect("a projection");
-    let axis = ArcAxis::new(angles[0], angles[1], false).expect("an axis");
+    let arcs = conic_arcs(angles, false).expect("arcs");
     let pcurve = projection.pcurve(angles, false).expect("a pcurve");
     assert_eq!(pcurve.domain(), edge.domain());
-    assert!(pcurve.poles.iter().all(|pole| pole[3] > 0.0));
+    assert!(pcurve.poles().iter().all(|pole| pole[3] > 0.0));
     let [lo, hi] = edge.domain();
     for step in 0..=48 {
         let parameter = lo + (hi - lo) * f64::from(step) / 48.0;
         let point = at(edge, parameter);
         let patch = at(&pcurve, parameter);
-        let (angle, up) = (axis.analytic(patch[0] / patch[3]), patch[1] / patch[3]);
+        let (angle, up) = (
+            stated(arcs, false, patch[0] / patch[3]),
+            patch[1] / patch[3],
+        );
         let radius = support.radius + support.slope * up;
         let on_support = |lane: usize| {
             let axis = |vector: Vector3| [vector.x, vector.y, vector.z][lane];
@@ -118,52 +111,40 @@ fn assert_on_support(edge: &Spline, support: &Support, angles: [f64; 2]) {
 
 /// The cut of the cylinder by the plane `z = height + tilt x` over the
 /// angles `[lo, hi]`, as rational quadratic arcs of `spans` equal spans.
-fn tilted_arc(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> Spline {
+fn tilted_arc(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> HomogeneousSpline {
     bulged_arc(height, tilt, spans, [lo, hi], 1.0)
 }
 
 /// [`tilted_arc`] with the middle control point of each arc moved away
 /// from the axis by the factor `bulge`, which keeps the arc ends on the
 /// cylinder and moves its middle off it.
-fn bulged_arc(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2], bulge: f64) -> Spline {
-    let half = (hi - lo) / (2.0 * f64::from(spans));
-    let weight = half.cos();
+fn bulged_arc(
+    height: f64,
+    tilt: f64,
+    spans: u32,
+    [lo, hi]: [f64; 2],
+    bulge: f64,
+) -> HomogeneousSpline {
     let point = |angle: f64, scale: f64, weight: f64| {
         let (x, y) = (RADIUS * angle.cos() * scale, RADIUS * angle.sin() * scale);
         [x * weight, y * weight, (height + tilt * x) * weight, weight]
     };
-    let mut knots = vec![lo; 3];
-    let mut poles = Vec::new();
-    for span in 0..spans {
-        let start = lo + 2.0 * half * f64::from(span);
-        poles.push(point(start, 1.0, 1.0));
-        poles.push(point(start + half, bulge / weight, weight));
-        if span + 1 < spans {
-            knots.extend([start + 2.0 * half; 2]);
-        }
-    }
-    poles.push(point(hi, 1.0, 1.0));
-    knots.extend([hi; 3]);
-    Spline {
-        degree: 2,
-        knots,
-        poles,
-        rational: true,
-    }
+    let (knots, poles) = quadratic_arc(spans, [lo, hi], |angle, middle| match middle {
+        Some(weight) => point(angle, bulge / weight, weight),
+        None => point(angle, 1.0, 1.0),
+    });
+    HomogeneousSpline::new(2, knots, poles, true).expect("a spline of arcs")
 }
 
 /// The homogeneous point of `spline` at `parameter`.
-fn at(spline: &Spline, parameter: f64) -> [f64; 4] {
-    let [lo, hi] = spline.domain();
-    let mut knots = spline.knots.clone();
-    knots.dedup();
-    let index = knots
-        .windows(2)
-        .position(|pair| parameter <= pair[1])
-        .unwrap_or(knots.len() - 2);
-    let (from, to) = (knots[index].max(lo), knots[index + 1].min(hi));
-    let piece = spline.clamped(from, to).expect("a knot span");
-    value(&piece.poles, (parameter - from) / (to - from))
+fn at(spline: &HomogeneousSpline, parameter: f64) -> [f64; 4] {
+    let spans = spline.bezier_spans().expect("knot spans");
+    let span = spans
+        .iter()
+        .find(|span| parameter <= span.domain[1])
+        .unwrap_or(&spans[spans.len() - 1]);
+    let [from, to] = span.domain;
+    value(&span.controls, (parameter - from) / (to - from))
 }
 
 fn polynomial(roots: &[f64]) -> Vec<f64> {
@@ -199,18 +180,6 @@ fn two_crossings_in_one_piece_are_both_found() {
     );
 }
 
-#[test]
-fn a_halved_polynomial_keeps_its_values() {
-    let poles = [[1.0], [-2.0], [4.0], [0.5]];
-    let (left, right) = split(&poles, 0.25);
-    for fraction in [0.0, 0.5, 1.0] {
-        assert!((value(&left, fraction)[0] - value(&poles, 0.25 * fraction)[0]).abs() < 1e-12);
-        assert!(
-            (value(&right, fraction)[0] - value(&poles, 0.25 + 0.75 * fraction)[0]).abs() < 1e-12
-        );
-    }
-}
-
 /// A cut of the cylinder by a tilted plane, over a whole turn in three
 /// spans that do not meet the four arcs of the patch, has a pcurve at the
 /// edge's own parameter that lands on the edge.
@@ -224,15 +193,15 @@ fn a_tilted_cut_maps_onto_the_patch_parameters() {
         "{start:?} {end:?}"
     );
     assert!((start.v - 8.0).abs() < 1e-12 && (end.v - 8.0).abs() < 1e-12);
-    let axis = ArcAxis::new(0.0, TAU, false).expect("an axis");
+    let arcs = conic_arcs([0.0, TAU], false).expect("arcs");
     let pcurve = projection.pcurve([0.0, TAU], false).expect("a pcurve");
     assert_eq!(pcurve.domain(), [0.0, TAU]);
-    assert!(pcurve.poles.iter().all(|pole| pole[3] > 0.0));
+    assert!(pcurve.poles().iter().all(|pole| pole[3] > 0.0));
     for step in 0..=48 {
         let parameter = TAU * f64::from(step) / 48.0;
         let point = at(&edge, parameter);
         let patch = at(&pcurve, parameter);
-        let angle = axis.analytic(patch[0] / patch[3]);
+        let angle = stated(arcs, false, patch[0] / patch[3]);
         let turn = (point[1] / point[3]).atan2(point[0] / point[3]) - angle;
         assert!(
             (turn - (turn / TAU).round() * TAU).abs() < 1e-9,
@@ -290,16 +259,17 @@ fn a_cut_below_the_apex_in_a_moved_frame_maps_onto_the_patch_parameters() {
 fn an_edge_whose_control_point_passes_the_apex_is_halved() {
     let apex = -RADIUS / SLOPE;
     let root = 0.75_f64.sqrt();
-    let edge = Spline {
-        degree: 2,
-        knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        poles: vec![
+    let edge = HomogeneousSpline::new(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
             [1.0, 0.0, apex + 1.0 / SLOPE, 1.0],
             [-0.5, root, apex - 0.5 / SLOPE, 1.0],
             [-0.5, -root, apex + 1.0 / SLOPE, 1.0],
         ],
-        rational: false,
-    };
+        false,
+    )
+    .expect("a spline");
     assert_on_support(&edge, &cone(SLOPE), [0.0, 240.0_f64.to_radians()]);
 }
 
@@ -309,12 +279,13 @@ fn an_edge_whose_control_point_passes_the_apex_is_halved() {
 fn an_edge_at_or_past_the_apex_is_refused() {
     let apex = -RADIUS / SLOPE;
     for end in [apex, apex - 1.0] {
-        let edge = Spline {
-            degree: 1,
-            knots: vec![0.0, 0.0, 1.0, 1.0],
-            poles: vec![[RADIUS, 0.0, 0.0, 1.0], [RADIUS, 0.0, end, 1.0]],
-            rational: false,
-        };
+        let edge = HomogeneousSpline::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![[RADIUS, 0.0, 0.0, 1.0], [RADIUS, 0.0, end, 1.0]],
+            false,
+        )
+        .expect("a spline");
         assert_eq!(
             Projection::new(&edge, &cone(SLOPE), 1e-9).expect_err("a refusal"),
             "the edge has a piece that keeps a control point at or past the apex of its cone",
@@ -349,7 +320,7 @@ fn a_reversed_use_runs_the_pcurve_backward() {
 fn a_shift_moves_the_angles_by_whole_turns() {
     let edge = tilted_arc(5.0, 0.0, 1, [0.0, 1.0]);
     let mut projection = Projection::new(&edge, &cylinder(), 1e-9).expect("a projection");
-    projection.shift(-1.0);
+    projection.shift(-std::f64::consts::TAU);
     let [start, end] = projection.ends();
     assert!((start.u + TAU).abs() < 1e-12 && (end.u - 1.0 + TAU).abs() < 1e-12);
     let (u, v) = projection.hull();
@@ -361,24 +332,24 @@ fn a_shift_moves_the_angles_by_whole_turns() {
 
 #[test]
 fn an_edge_through_the_axis_is_refused() {
-    let edge = Spline {
-        degree: 1,
-        knots: vec![0.0, 0.0, 1.0, 1.0],
-        poles: vec![[-RADIUS, 0.0, 0.0, 1.0], [RADIUS, 0.0, 0.0, 1.0]],
-        rational: false,
-    };
+    let edge = HomogeneousSpline::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![[-RADIUS, 0.0, 0.0, 1.0], [RADIUS, 0.0, 0.0, 1.0]],
+        false,
+    )
+    .expect("a spline");
     assert_eq!(
         Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal"),
         "the edge has a piece that keeps a control polygon about or through the axis"
     );
 }
 
-fn built(axis: &ArcAxis) -> Built<'_> {
+fn built() -> Built {
     Built {
         radius: 1.0,
         slope: 0.0,
         tolerance: f64::MAX,
-        axis,
         joined: None,
         count: 0,
     }
@@ -389,8 +360,7 @@ fn built(axis: &ArcAxis) -> Built<'_> {
 /// coefficients, gets positive weights by halving.
 #[test]
 fn weights_that_are_not_positive_are_halved_until_they_are() {
-    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
-    let mut built = built(&axis);
+    let mut built = built();
     let poles = vec![
         [1.0, 0.0, 0.0, 1.0],
         [-1.5, 0.0, 0.0, 1.0],
@@ -398,11 +368,11 @@ fn weights_that_are_not_positive_are_halved_until_they_are() {
         [1.0, 0.0, 0.0, 1.0],
     ];
     built
-        .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+        .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
         .expect("positive weights");
     assert!(built.count > 1, "{}", built.count);
     let pcurve = built.joined.expect("a pcurve");
-    assert!(pcurve.poles.iter().all(|pole| pole[3] > 0.0));
+    assert!(pcurve.poles().iter().all(|pole| pole[3] > 0.0));
     assert_eq!(pcurve.domain(), [0.0, 1.0]);
 }
 
@@ -410,8 +380,7 @@ fn weights_that_are_not_positive_are_halved_until_they_are() {
 /// refused.
 #[test]
 fn a_denominator_with_a_root_is_refused() {
-    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
-    let mut built = built(&axis);
+    let mut built = built();
     let poles = vec![
         [1.0, 0.0, 0.0, 1.0],
         [-3.0, 0.0, 0.0, 1.0],
@@ -419,7 +388,7 @@ fn a_denominator_with_a_root_is_refused() {
         [1.0, 0.0, 0.0, 1.0],
     ];
     let refusal = built
-        .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+        .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
         .expect_err("a refusal");
     assert_eq!(
         refusal,
@@ -446,12 +415,13 @@ fn an_edge_off_the_cylinder_is_refused() {
 
 #[test]
 fn an_edge_with_a_weight_that_is_not_positive_is_refused() {
-    let edge = Spline {
-        degree: 1,
-        knots: vec![0.0, 0.0, 1.0, 1.0],
-        poles: vec![[RADIUS, 0.0, 0.0, 1.0], [0.0, -RADIUS, 0.0, -1.0]],
-        rational: true,
-    };
+    let edge = HomogeneousSpline::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![[RADIUS, 0.0, 0.0, 1.0], [0.0, -RADIUS, 0.0, -1.0]],
+        true,
+    )
+    .expect("a spline");
     assert_eq!(
         Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal"),
         "the edge has a weight that is not positive"
@@ -475,12 +445,7 @@ fn an_edge_with_as_many_knot_spans_as_the_limit_is_refused() {
             [RADIUS, 0.0, height, 1.0]
         })
         .collect();
-    let edge = Spline {
-        degree: 1,
-        knots,
-        poles,
-        rational: false,
-    };
+    let edge = HomogeneousSpline::new(1, knots, poles, false).expect("a spline");
     assert_eq!(
         Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal"),
         format!(
@@ -525,13 +490,12 @@ fn crossings_past_the_piece_limit_are_refused() {
 
 #[test]
 fn a_pcurve_past_the_piece_limit_is_refused() {
-    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
-    let mut built = built(&axis);
+    let mut built = built();
     built.count = MAX_PROJECTED_PIECES;
     let poles = [[1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 1.0, 1.0]];
     assert_eq!(
         built
-            .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+            .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
             .expect_err("a refusal"),
         format!(
             "the projected pcurve needs more pieces than the writer's limit of {MAX_PROJECTED_PIECES}"
@@ -543,8 +507,7 @@ fn a_pcurve_past_the_piece_limit_is_refused() {
 /// that it is built in, maps past the end of that arc.
 #[test]
 fn a_piece_outside_its_arc_is_refused() {
-    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
-    let mut built = built(&axis);
+    let mut built = built();
     let angle = 80.0_f64.to_radians();
     let poles = [
         [angle.cos(), angle.sin(), 0.0, 1.0],
@@ -552,7 +515,7 @@ fn a_piece_outside_its_arc_is_refused() {
     ];
     assert_eq!(
         built
-            .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+            .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
             .expect_err("a refusal"),
         "the projected pcurve leaves its arc at the edge parameter 0"
     );

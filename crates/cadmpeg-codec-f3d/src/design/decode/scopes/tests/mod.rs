@@ -11,6 +11,7 @@ mod assembly_variable_reference;
 mod chamfer_sets;
 mod combine;
 mod combine_legacy_external;
+mod combine_reference_prologues;
 mod component_pattern;
 mod copy_paste_bodies;
 mod derived_instance;
@@ -27,6 +28,7 @@ mod labeled_tail;
 mod legacy_class_397;
 mod legacy_frames;
 mod legacy_work_planes;
+mod marked_symmetric_revolve;
 mod move_reference_forms;
 mod move_transform;
 mod named_empty_label;
@@ -39,6 +41,7 @@ mod scale;
 mod shell_wall_slots;
 mod surface_offset_groups;
 mod surfaces;
+mod symmetric_boolean_revolve;
 mod thicken;
 mod thread;
 mod thread_class;
@@ -65,7 +68,7 @@ fn read_work_axis(
         scope,
         "test/BulkStream.dat",
         super::work_axes::WorkAxisRegistrations {
-            entities: &std::collections::HashMap::new(),
+            entities: &crate::design::decode::meta::StreamTypes::default(),
             classes: &std::collections::HashMap::new(),
         },
         &mut parts,
@@ -75,16 +78,31 @@ fn read_work_axis(
     evidence
 }
 
-mod fixed_kind_path_operations;
-mod fixed_kind_tail_operations;
-
-fn move_transform_type(guid: &str, version: u32) -> crate::records::entity_header::SegmentType {
-    crate::records::entity_header::SegmentType::try_new(
-        "f3d:Design/MetaStream.dat:design-type#0".into(),
-        crate::design::test_support::design_type(guid, None, version, "Fusion", vec![]),
+/// The class-331 Revolve scope `record_index` at offset 0 of `bytes`, owned by
+/// `stream`.
+fn parse_revolve_scope(
+    bytes: &[u8],
+    records: &crate::metastream::IndexedRecordOffsets,
+    record_index: u32,
+    stream: &str,
+) -> crate::records::feature::scope::DesignParameterScope {
+    let class_tag = crate::records::references::DesignClassTag::try_from("331".to_owned()).unwrap();
+    let mut scope = super::parameter_scope::parse_parameter_scope_with_type_guid(
+        bytes,
+        records,
+        record_index,
+        &class_tag,
+        0,
+        Some("E3849A15-2FC6-42A0-AF3A-2F1D7273B406"),
     )
     .unwrap()
+    .expect("Revolve scope");
+    scope.id = format!("{stream}:design-parameter-scope#0");
+    scope
 }
+
+mod fixed_kind_path_operations;
+mod fixed_kind_tail_operations;
 
 fn move_transform_types<'a>(
     row: &'a crate::records::entity_header::SegmentType,

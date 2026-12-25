@@ -202,7 +202,7 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     );
     sketch_scope.tail_flags = stored_scope.tail_flags;
     let sketch = neutral_feature(&sketch_scope);
-    natives.scopes.extend([
+    natives.scopes.extend(vec![
         scope(315),
         stored_scope,
         scope(317),
@@ -418,7 +418,7 @@ fn unreadable_configuration_document_keeps_its_sibling_document() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use std::io::{Cursor, Write};
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     let bad = "FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.bad.dsgcfg";
     zip.start_file(bad, stored).unwrap();

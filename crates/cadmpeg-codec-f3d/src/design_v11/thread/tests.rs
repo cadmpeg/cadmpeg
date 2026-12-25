@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{group, names, referring, scope, scope_at, Document, Stated};
+use crate::design_v11::records::Records;
+use crate::design_v11::StateTailsIndex;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
 use crate::records::feature::thread::DesignThreadForm;
 use cadmpeg_core::serde_erase::json;
@@ -100,6 +102,45 @@ fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
     .stated();
     assert!(whole.complete());
     assert_eq!(stated_thread(&whole).spec.length, Some(ThreadLength::Full));
+}
+
+#[test]
+fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
+    let end = |stated: &Stated| {
+        stated_thread(stated)
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("f3d:thread_end"))
+            .cloned()
+    };
+    let text = |end| {
+        let end = NonBlankString::new(end).unwrap();
+        Some(NativeOption::Text(Dimension::Literal(end)))
+    };
+    let mut stored = construction();
+    for (stored_end, name) in [
+        (DesignThreadEnd::High, "high"),
+        (DesignThreadEnd::Low, "low"),
+    ] {
+        stored.extended.as_mut().unwrap().end = Some(stored_end);
+        stored.full_length = Some(true);
+        assert_eq!(end(&document(&stored).stated()), None);
+        stored.full_length = Some(false);
+        let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
+        assert!(stated.complete() && !stated.noted(F3dLossCode::ThreadEndAssumed));
+        assert_eq!(end(&stated), text(name));
+    }
+    stored.extended = None;
+    for (form, name) in [
+        (DesignThreadForm::Standard, "high"),
+        (DesignThreadForm::StandardOwnersLeading, "low"),
+        (DesignThreadForm::CompactOwnersLeading, "high"),
+        (DesignThreadForm::CompactOwnersTrailing, "low"),
+    ] {
+        stored.form = form;
+        let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
+        assert!(stated.complete() && stated.noted(F3dLossCode::ThreadEndAssumed));
+        assert_eq!(end(&stated), text(name));
+    }
 }
 
 #[test]
@@ -271,10 +312,20 @@ fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
             .unwrap();
         scope.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:test:body#1").unwrap()];
     }
-    let scopes = [hole.clone(), thread.clone()];
-    assert_eq!(result_scope(&hole, &scopes).unwrap().record_index, 40);
-    let scopes = [hole.clone(), thread.clone(), thread.clone()];
-    assert!(result_scope(&hole, &scopes).is_none());
+    let state = |scopes: &[DesignParameterScope], histories: [&'static str; 2]| {
+        let records = Records {
+            design_parameter_scopes: scopes.to_vec(),
+            ..Default::default()
+        };
+        let tails =
+            StateTailsIndex::new(&records).tails(|id| Some(histories[usize::from(id != hole.id)]));
+        tails[&(native_stream(&hole.id).unwrap(), 10)].state
+    };
+    let pair = [hole.clone(), thread.clone()];
+    assert_eq!(state(&pair, ["one", "one"]), Some(3));
+    assert_eq!(state(&pair, ["one", "other"]), Some(2));
+    let threads = [hole.clone(), thread.clone(), thread.clone()];
+    assert_eq!(state(&threads, ["one", "one"]), Some(2));
     thread.output_bodies.clear();
-    assert!(result_scope(&hole, &[hole.clone(), thread]).is_none());
+    assert_eq!(state(&[hole.clone(), thread], ["one", "one"]), Some(2));
 }

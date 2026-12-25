@@ -8,15 +8,15 @@ use std::collections::HashSet;
 use crate::design::ParameterValue;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 use super::operation::{operands::FaceRead, Operation};
 use super::{
-    parse_enumeration, property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    parse_enumeration, parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
     PropertyParser,
 };
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::PmDcReference;
 
 pub(super) const SELECTION_TYPE: [u8; 16] = [
     0x68, 0x88, 0x8b, 0xbf, 0xd1, 0x11, 0x05, 0xaf, 0x00, 0x08, 0x47, 0xb0, 0x05, 0x24, 0xdc, 0x09,
@@ -42,16 +42,11 @@ fn parse_selection(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let faces = cursor.reference("thicken selected faces")?;
-    let parameter = cursor.reference("thicken selection parameter")?;
-    cursor.finish("thicken selection")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::ThickenSelection { faces, parameter },
-    ))
+    parse_property(source, version, "thicken selection", |cursor| {
+        let faces = cursor.reference("thicken selected faces")?;
+        let parameter = cursor.reference("thicken selection parameter")?;
+        Ok(PmDcFeaturePropertyKind::ThickenSelection { faces, parameter })
+    })
 }
 
 fn parse_control_13(
@@ -253,44 +248,19 @@ fn offset_distance<'a>(
         return Err(NativeReason::Version);
     }
     let slots = source.properties.references();
-    for (slot, family, expected_type, expected_value) in [
-        (13, PmDcFeatureEnumFamily::ThickenControl13, 3, 3),
-        (14, PmDcFeatureEnumFamily::ThickenControl14, 1, 0),
-    ] {
-        if !matches!(property(slots[slot]).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::Enumeration { family: actual, type_value, value })
-                if *actual == family && *type_value == expected_type && *value == expected_value)
-        {
-            return Err(NativeReason::Slot(slot));
-        }
-    }
+    let Selected {
+        faces,
+        cached,
+        distance,
+    } = selected_length(source, &property, &parameter, dimension)?;
     let (raw, value) = parameter(slots[12]).ok_or(NativeReason::Slot(12))?;
     if raw.model_value.get() != 10.0
         || !matches!(value, ParameterValue::Real(value) if value.get() == 10.0)
     {
         return Err(NativeReason::Slot(12));
     }
-    let members = |reference, family| match &property(reference)?.kind {
-        PmDcFeaturePropertyKind::References {
-            family: actual,
-            items,
-        } if *actual == family => Some(items.references()),
-        _ => None,
-    };
-    let selection = members(slots[0], PmDcFeatureReferenceFamily::SelectionList)
+    let faces = members(&property, faces, PmDcFeatureReferenceFamily::FaceCollection)
         .ok_or(NativeReason::Slot(0))?;
-    let [selection] = selection else {
-        return Err(NativeReason::Slot(0));
-    };
-    let Some(PmDcFeaturePropertyKind::ThickenSelection {
-        faces,
-        parameter: selected_parameter,
-    }) = property(*selection).map(|p| &p.kind)
-    else {
-        return Err(NativeReason::Slot(0));
-    };
-    let faces =
-        members(*faces, PmDcFeatureReferenceFamily::FaceCollection).ok_or(NativeReason::Slot(0))?;
     let mut indices = HashSet::new();
     let mut references = HashSet::new();
     if faces.is_empty()
@@ -315,24 +285,15 @@ fn offset_distance<'a>(
     {
         return Err(NativeReason::Slot(0));
     }
-    let dimensions = members(slots[9], PmDcFeatureReferenceFamily::FeatureDimensions)
-        .ok_or(NativeReason::Slot(9))?;
-    let [reference] = dimensions else {
-        return Err(NativeReason::Slot(9));
-    };
-    let dimension = dimension(*reference).ok_or(NativeReason::Slot(9))?;
-    if dimension.parameter.index() != selected_parameter.index() {
+    if Length::new(cached * 10.0) != Some(distance.into()) {
         return Err(NativeReason::Slot(9));
     }
-    let (raw, value) = parameter(dimension.parameter).ok_or(NativeReason::Slot(9))?;
-    let ParameterValue::Length(distance) = value else {
-        return Err(NativeReason::Slot(9));
-    };
-    if distance.get() <= 0.0 || Length::new(raw.model_value.get() * 10.0) != Some(*distance) {
-        return Err(NativeReason::Slot(9));
-    }
-    let results = members(slots[15], PmDcFeatureReferenceFamily::ObjectCollection)
-        .ok_or(NativeReason::Slot(15))?;
+    let results = members(
+        &property,
+        slots[15],
+        PmDcFeatureReferenceFamily::ObjectCollection,
+    )
+    .ok_or(NativeReason::Slot(15))?;
     let [result] = results else {
         return Err(NativeReason::Slot(15));
     };
@@ -342,7 +303,85 @@ fn offset_distance<'a>(
     ) {
         return Err(NativeReason::Slot(15));
     }
-    Ok(*distance)
+    Ok(distance.into())
+}
+
+/// The members of a reference list of one family.
+fn members<'a>(
+    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+    reference: PmDcReference,
+    family: PmDcFeatureReferenceFamily,
+) -> Option<&'a [PmDcReference]> {
+    match &property(reference)?.kind {
+        PmDcFeaturePropertyKind::References {
+            family: actual,
+            items,
+        } if *actual == family => Some(items.references()),
+        _ => None,
+    }
+}
+
+/// The selection wrapper of a thicken and the length that drives it.
+struct Selected {
+    /// The face collection of the wrapper.
+    faces: PmDcReference,
+    /// The cached value of the length parameter, in centimetres.
+    cached: f64,
+    distance: PositiveLength,
+}
+
+/// Reads slots 0, 9, 13 and 14 of a thicken with a selection wrapper: one
+/// wrapper, and one feature dimension on the parameter of that wrapper.
+fn selected_length<'a>(
+    source: &PmDcFeature,
+    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+    parameter: &impl Fn(PmDcReference) -> Option<(&'a crate::design::PmDcParameter, &'a ParameterValue)>,
+    dimension: impl Fn(PmDcReference) -> Option<&'a super::revolve::Dimension>,
+) -> Result<Selected, NativeReason> {
+    let slots = source.properties.references();
+    for (slot, family, expected_type, expected_value) in [
+        (13, PmDcFeatureEnumFamily::ThickenControl13, 3, 3),
+        (14, PmDcFeatureEnumFamily::ThickenControl14, 1, 0),
+    ] {
+        if !matches!(property(slots[slot]).map(|p| &p.kind),
+            Some(PmDcFeaturePropertyKind::Enumeration { family: actual, type_value, value })
+                if *actual == family && *type_value == expected_type && *value == expected_value)
+        {
+            return Err(NativeReason::Slot(slot));
+        }
+    }
+    let Some([selection]) = members(
+        property,
+        slots[0],
+        PmDcFeatureReferenceFamily::SelectionList,
+    ) else {
+        return Err(NativeReason::Slot(0));
+    };
+    let Some(PmDcFeaturePropertyKind::ThickenSelection {
+        faces,
+        parameter: selected,
+    }) = property(*selection).map(|p| &p.kind)
+    else {
+        return Err(NativeReason::Slot(0));
+    };
+    let Some([reference]) = members(
+        property,
+        slots[9],
+        PmDcFeatureReferenceFamily::FeatureDimensions,
+    ) else {
+        return Err(NativeReason::Slot(9));
+    };
+    let dimension = dimension(*reference)
+        .filter(|dimension| dimension.parameter.index() == selected.index())
+        .ok_or(NativeReason::Slot(9))?;
+    let Some((raw, ParameterValue::Length(distance))) = parameter(dimension.parameter) else {
+        return Err(NativeReason::Slot(9));
+    };
+    Ok(Selected {
+        faces: *faces,
+        cached: raw.model_value.get(),
+        distance: PositiveLength::try_from(*distance).map_err(|_| NativeReason::Slot(9))?,
+    })
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::test_fixtures::rename_root_stream;
 use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::serde_erase::json;
@@ -9,11 +10,11 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, Decoded};
 use crate::container::InventorContainer;
 use crate::decode::rse_native_projection;
 use crate::decode::{
-    admit_assembly_placement, admit_kernel_annotation, decode_container, project_preview_asset,
-    project_property_set_issue, project_protein_records, project_protein_state,
-    project_root_product, project_ufrx_embedded_reference, project_ufrx_external_reference,
-    project_ufrx_model_state, project_ufrx_occurrence, project_ufrx_representation,
-    project_ufrx_state, property_set_name, structural_issue, AnnotationStreams, Rejections,
+    admit_assembly_placement, decode_container, project_preview_asset, project_property_set_issue,
+    project_protein_records, project_protein_state, project_root_product,
+    project_ufrx_embedded_reference, project_ufrx_external_reference, project_ufrx_model_state,
+    project_ufrx_occurrence, project_ufrx_representation, project_ufrx_state, property_set_name,
+    structural_issue, Rejections,
 };
 
 use crate::assembly::{AssemblyInventory, AssemblyOccurrence, AssemblyPlacement};
@@ -36,6 +37,7 @@ use crate::rse::{DocumentKind, RecordFrameState, SegmentBulkState, SegmentKind, 
 use crate::test_support::test_fixtures::{fixture_with_ufrx, primary_envelope_fixture};
 use crate::test_support::test_fixtures::{push_u16, push_u32, push_utf16};
 use crate::InventorCodec;
+use cadmpeg_container::property_set::value::Value;
 
 #[test]
 fn property_set_name_is_absent_without_property_255() {
@@ -49,7 +51,11 @@ fn property_set_name_is_absent_without_property_255() {
         properties: vec![Property {
             id: 1,
             name: None,
-            value: PropertyValue::Empty { type_code: 0 },
+            value: PropertyValue::Typed {
+                type_code: 0,
+                value: Value::Empty,
+            },
+            scalar: None,
             raw: View::over_retained(&bytes),
         }],
     };
@@ -233,40 +239,6 @@ fn root_product_has_the_root_identity() {
     )
     .expect("admitted root product");
     assert_eq!(product.id.as_str(), "inventor:document:product#root");
-}
-
-#[test]
-fn kernel_annotation_is_admitted() {
-    let record = cadmpeg_asm::brep::annotations::AnnotationRecord {
-        id: cadmpeg_ir::ids::Identity::new("inventor:asm:body#one").expect("identity grammar"),
-        stream: "carrier".into(),
-        offset: 7,
-        tag: cadmpeg_asm::brep::annotations::AnnotationTag::ProceduralSurface,
-        derived_fields: vec!["definition.surface"],
-    };
-    admit_kernel_annotation(
-        &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-        &mut AnnotationStreams::default(),
-        &record,
-    )
-    .expect("admitted annotation");
-}
-
-#[test]
-fn annotations_of_one_kernel_stream_share_its_stream_name() {
-    let mut streams = AnnotationStreams::default();
-    let names = ["a", "a", "b", "a"].map(|stream| {
-        streams
-            .handle(stream)
-            .expect("stream name")
-            .name()
-            .as_str()
-            .to_owned()
-    });
-    assert_eq!(
-        names,
-        ["inventor:a", "inventor:a", "inventor:b", "inventor:a"]
-    );
 }
 
 #[test]
@@ -705,13 +677,7 @@ fn empty_external_identity_does_not_fail_file_decode() {
 fn rejected_model_state_does_not_fail_decode() {
     let decoded = decode_ufrx(|document| document.model_states[0].name.clear());
     assert_ufrx_issue(&decoded.ir, "ufrx-model-state-0", "name");
-    let namespace = decoded
-        .ir
-        .native
-        .namespace_any("inventor")
-        .expect("native namespace");
-    let ufrx = UfrxRecord::read(&crate::native::test_ctx(), namespace)
-        .expect("admitted UFRx arenas agree");
+    let ufrx = admitted_ufrx(&decoded.ir);
     assert!(ufrx.model_states().is_empty());
     assert_eq!(ufrx.external_references().len(), 1);
 }
@@ -727,13 +693,8 @@ fn rejected_representation_does_not_fail_decode() {
             .clear();
     });
     assert_ufrx_issue(&decoded.ir, "ufrx-representation", "active_design_view");
-    let namespace = decoded
-        .ir
-        .native
-        .namespace_any("inventor")
-        .expect("native namespace");
     assert!(matches!(
-        UfrxRecord::read(&crate::native::test_ctx(), namespace).expect("admitted UFRx arenas agree"),
+        admitted_ufrx(&decoded.ir),
         UfrxRecord::ParsedPrefix(payload) if payload.representation.is_none()
     ));
 }
@@ -744,13 +705,7 @@ fn rejected_embedded_reference_does_not_fail_decode() {
         document.embedded_references[0].source = document.unparsed_tail;
     });
     assert_ufrx_issue(&decoded.ir, "ufrx-embedded-reference-0", "record_len");
-    let namespace = decoded
-        .ir
-        .native
-        .namespace_any("inventor")
-        .expect("native namespace");
-    let ufrx = UfrxRecord::read(&crate::native::test_ctx(), namespace)
-        .expect("admitted UFRx arenas agree");
+    let ufrx = admitted_ufrx(&decoded.ir);
     assert!(ufrx.embedded_references().is_empty());
     assert_eq!(ufrx.external_references().len(), 1);
 }
@@ -759,13 +714,7 @@ fn rejected_embedded_reference_does_not_fail_decode() {
 fn rejected_occurrence_does_not_fail_decode() {
     let decoded = decode_ufrx(|document| document.occurrences[0].header_padding_words = 9);
     assert_ufrx_issue(&decoded.ir, "ufrx-occurrence-0", "header_padding_words");
-    let namespace = decoded
-        .ir
-        .native
-        .namespace_any("inventor")
-        .expect("native namespace");
-    let ufrx = UfrxRecord::read(&crate::native::test_ctx(), namespace)
-        .expect("admitted UFRx arenas agree");
+    let ufrx = admitted_ufrx(&decoded.ir);
     assert!(ufrx.occurrences().is_empty());
     assert_eq!(ufrx.external_references().len(), 1);
 }
@@ -892,6 +841,15 @@ fn uppercase_placement_digest_becomes_an_issue() {
     );
     assert_eq!(issues.len(), 1);
     assert!(issues[0].detail.contains("suffix_sha256"));
+}
+
+/// The `UFRx` record that the native arenas of `ir` admit.
+fn admitted_ufrx(ir: &cadmpeg_ir::document::CadIr) -> UfrxRecord {
+    let namespace = ir
+        .native
+        .namespace_any("inventor")
+        .expect("native namespace");
+    UfrxRecord::read(&crate::native::test_ctx(), namespace).expect("admitted UFRx arenas agree")
 }
 
 fn assert_ufrx_issue(ir: &cadmpeg_ir::document::CadIr, scope: &str, field: &str) {
@@ -1213,15 +1171,7 @@ fn property_section_in_an_unread_code_page_is_undecoded() {
     set.extend_from_slice(&u32::try_from(value.len()).expect("fits").to_le_bytes());
     set.extend_from_slice(value);
     let mut bytes = fixture_with_ufrx(&set);
-    let entry_start = 512 + 3 * 128;
-    let name = "ZProperty";
-    bytes[entry_start..entry_start + 64].fill(0);
-    for (index, unit) in name.encode_utf16().enumerate() {
-        let offset = entry_start + index * 2;
-        bytes[offset..offset + 2].copy_from_slice(&unit.to_le_bytes());
-    }
-    let name_len = u16::try_from((name.encode_utf16().count() + 1) * 2).expect("fits");
-    bytes[entry_start + 64..entry_start + 66].copy_from_slice(&name_len.to_le_bytes());
+    rename_root_stream(&mut bytes, "ZProperty");
     let decoded = InventorCodec
         .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("a default decode admits the property set");

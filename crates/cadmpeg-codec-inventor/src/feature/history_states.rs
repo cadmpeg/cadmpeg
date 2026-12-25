@@ -9,14 +9,16 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::ControlFlow;
 
 use cadmpeg_asm::history::{
     archived_active_record_count, decode_record_archive_with_frames,
     frame_history_chain_with_preframed, historical_record_archive, insert_only_active_record_count,
-    walk_entity_versions, ChainFraming, DeltaStateView, EntityChange, FramedSpan, HistoryChain,
-    RecordArchiveFrames,
+    walk_entity_versions, walk_entity_versions_until, ChainFraming, DeltaStateView, EntityChange,
+    FramedSpan, HistoryChain, RecordArchiveFrames,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -25,11 +27,13 @@ use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
 use super::body_selection::WrapperLink;
+use super::naming_attribute::{chain_ends_with, is_custom, leading_class, NamingAttribute};
 use super::{PmDcFeature, PmDcFeatureProperty, PmDcKernelEntityLink};
 use crate::native::ActiveCarrierRecord;
 
-/// Local work cap of one state-index read, in live records inspected. The
-/// work is the state count times the live record count.
+/// Local work cap of one state-index read: the live records of the head state,
+/// the changes that lead to each older state, and the body keys that the index
+/// holds for each state.
 // resource-cap: MAX_STATE_SCAN_WORK = 4
 pub(crate) const MAX_STATE_SCAN_WORK: usize = 1 << 24;
 
@@ -64,11 +68,8 @@ const SCHEMA_44_FAMILIES: [&str; 6] = [
     "INV_NMX_BLEND_TAG",
     "INV_NMX_FEATURE_TAG",
 ];
-/// Class-chain suffix of the schema-38, -40, and -42 naming tags.
-const NAMING_TAG_SUFFIX: &str = "NMx_Brep_tag-NamingMatching-attrib";
-/// Integers that follow the family string of a schema-44 naming tag, before
-/// the source-name count: the form 1 and the schema 44.
-const SCHEMA_44_PREFIX: [i64; 2] = [1, 44];
+/// The last classes of the schema-38, -40, and -42 naming tags.
+const NAMING_TAG_CHAIN: [&str; 3] = ["NMx_Brep_tag", "NamingMatching", "attrib"];
 
 /// One state of the chain, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,46 +137,20 @@ fn long(record: &Record, index: usize) -> Option<i64> {
     }
 }
 
-/// Source indices of the `count` pairs that start at payload position
-/// `first`. A pair is a source index and a signed name value.
-fn pairs(record: &Record, count_at: usize) -> Option<Vec<u32>> {
-    let count = usize::try_from(long(record, count_at)?).ok()?;
-    if count == 0 || count_at + 1 + count.checked_mul(2)? > record.chunk_len() {
-        return None;
-    }
-    let mut sources = Vec::with_capacity(count);
-    for pair in 0..count {
-        let at = count_at + 1 + pair * 2;
-        let source = u32::try_from(long(record, at)?).ok()?;
-        long(record, at + 1)?;
-        sources.push(source);
-    }
-    Some(sources)
-}
-
 /// The stored schema and the source indices of a naming attribute, or `None`
 /// when the record is not a naming tag of a recognized form.
 pub(crate) fn naming_tag(record: &Record) -> Option<(i64, Vec<u32>)> {
-    if record.name == "ATTRIB_CUSTOM-attrib" {
-        let Some(Token::Str(family)) = record.chunk(5) else {
-            return None;
-        };
-        if !SCHEMA_44_FAMILIES.contains(&family.as_str()) {
-            return None;
-        }
-        if SCHEMA_44_PREFIX
-            .iter()
-            .enumerate()
-            .any(|(offset, expected)| long(record, 6 + offset) != Some(*expected))
-        {
-            return None;
-        }
-        return Some((44, pairs(record, 8)?));
+    let named = is_custom(record)
+        || (leading_class(record)?.starts_with("NMx_")
+            && chain_ends_with(record, &NAMING_TAG_CHAIN));
+    if !named {
+        return None;
     }
-    if record.name.starts_with("NMx_") && record.name.ends_with(NAMING_TAG_SUFFIX) {
-        return Some((long(record, 5)?, pairs(record, 6)?));
+    let naming = NamingAttribute::of_record(record)?;
+    if naming.custom && !SCHEMA_44_FAMILIES.contains(&naming.family) {
+        return None;
     }
-    None
+    Some((naming.schema, naming.sources()?))
 }
 
 /// Class of one record, or `None` when a scan ignores it.
@@ -385,8 +360,8 @@ fn release<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) -> bool {
     false
 }
 
-/// Read the state index of a prepared chain with a work cap of `limit` live
-/// records inspected.
+/// Read the state index of a prepared chain with a work cap of `limit`, as
+/// [`MAX_STATE_SCAN_WORK`] counts it.
 pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Reading {
     let Chain {
         views,
@@ -422,7 +397,8 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
         if bounded {
             return;
         }
-        if !work.charge_by(work_units(versions.len())) {
+        let records = previous.map_or(versions.len(), |previous| views[previous].changes.len());
+        if !work.charge_by(work_units(records)) {
             bounded = true;
             return;
         }
@@ -461,6 +437,10 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
                     }
                 }
             }
+        }
+        if !work.charge_by(live.bodies.values().sum()) {
+            bounded = true;
+            return;
         }
         previous = Some(ordinal);
         scanned.push(IndexedState {
@@ -844,6 +824,39 @@ fn bind(
     record
 }
 
+/// One state of a closed chain, as a walk gives it.
+pub(crate) struct VisitedState<'v, 'c> {
+    /// Oldest-first ordinal in the chain.
+    pub(crate) ordinal: u32,
+    /// The view of the state.
+    pub(crate) view: &'c DeltaStateView<'c>,
+    /// The revision that each live slot holds in the state.
+    pub(crate) versions: &'v BTreeMap<i64, i64>,
+}
+
+/// Why a reader cuts its walk over the states of a chain.
+pub(crate) enum Cut {
+    /// The local work cap of the reader refuses the state.
+    Bounded,
+    /// The decode refuses the state.
+    Refused(CodecError),
+}
+
+impl From<CodecError> for Cut {
+    fn from(error: CodecError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+/// How far a walk over the states of a chain went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Walked {
+    /// To the oldest state that the reader asked for.
+    All,
+    /// To the state that the reader's local work cap refused.
+    Bounded,
+}
+
 /// A closed chain with its state index. The archive of historical records is
 /// built on first use, because only a nest or an evidence view reads it.
 pub(crate) struct Closed<'a> {
@@ -855,13 +868,42 @@ pub(crate) struct Closed<'a> {
     pub(crate) active_count: i64,
     /// States of the chain and the first state of each source index.
     pub(crate) index: StateIndex,
+    /// The save format version of the carrier header.
+    save_format_version: Option<u32>,
     frames: RefCell<Option<RecordArchiveFrames>>,
     archive: OnceCell<Option<HashMap<i64, Record>>>,
+    subtypes: OnceCell<SubtypeTable>,
+}
+
+/// The records of the carrier stream that a state selects from.
+#[derive(Clone, Copy)]
+pub(crate) struct Stream<'c> {
+    /// Records of every revision, by revision identifier.
+    pub(crate) archive: &'c HashMap<i64, Record>,
+    /// The subtype definitions of the stream, which `{ref N}` numbers in
+    /// every state.
+    pub(crate) subtypes: &'c SubtypeTable,
+}
+
+/// Subtype definitions of the carrier, in byte order: the active records,
+/// then the archived revisions. A `{ref N}` in a history state names
+/// definition `N` of this table, including a definition the state does not list.
+pub(crate) fn stream_subtype_table(
+    archive: &HashMap<i64, Record>,
+    save_format_version: Option<u32>,
+) -> SubtypeTable {
+    let mut records: Vec<&Record> = archive.values().collect();
+    records.sort_by_key(|record| (record.offset, record.index));
+    SubtypeTable::from_record_refs(&records).with_save_format_version(save_format_version)
 }
 
 impl<'a> Closed<'a> {
     /// Join a prepared chain to its state index.
-    pub(crate) fn new(chain: Chain<'a>, index: StateIndex) -> Self {
+    pub(crate) fn new(
+        chain: Chain<'a>,
+        index: StateIndex,
+        save_format_version: Option<u32>,
+    ) -> Self {
         let Chain {
             views,
             frames,
@@ -873,8 +915,48 @@ impl<'a> Closed<'a> {
             archived_ids,
             active_count,
             index,
+            save_format_version,
             frames: RefCell::new(Some(frames)),
             archive: OnceCell::new(),
+            subtypes: OnceCell::new(),
+        }
+    }
+
+    /// Give `visit` each state of the chain, from the newest to the one at the
+    /// ordinal `oldest`, until it cuts the walk.
+    pub(crate) fn walk_back_to<'c>(
+        &'c self,
+        oldest: u32,
+        mut visit: impl FnMut(VisitedState<'_, 'c>) -> Result<(), Cut>,
+    ) -> Result<Walked, CodecError> {
+        let mut ordinals = (0..self.views.len()).rev();
+        let mut cut = Ok(());
+        let end = walk_entity_versions_until(
+            &self.views,
+            self.active_count,
+            &self.archived_ids,
+            |place, versions| {
+                let next = ordinals.next();
+                let Some(ordinal) = next.and_then(|ordinal| u32::try_from(ordinal).ok()) else {
+                    return true;
+                };
+                cut = visit(VisitedState {
+                    ordinal,
+                    view: &self.views[place],
+                    versions,
+                });
+                cut.is_ok() && ordinal > oldest
+            },
+        );
+        debug_assert_ne!(
+            end,
+            ControlFlow::Continue(false),
+            "the state index shows that the walk closes"
+        );
+        match cut {
+            Ok(()) => Ok(Walked::All),
+            Err(Cut::Bounded) => Ok(Walked::Bounded),
+            Err(Cut::Refused(error)) => Err(error),
         }
     }
 
@@ -894,6 +976,18 @@ impl<'a> Closed<'a> {
             })
             .as_ref()
     }
+
+    /// The archive with its subtype definitions. `None` when the archive does
+    /// not close.
+    pub(crate) fn stream(&self) -> Option<Stream<'_>> {
+        let archive = self.archive()?;
+        Some(Stream {
+            archive,
+            subtypes: self
+                .subtypes
+                .get_or_init(|| stream_subtype_table(archive, self.save_format_version)),
+        })
+    }
 }
 
 /// The history of the active carrier as it was read.
@@ -907,12 +1001,58 @@ pub(crate) enum Read<'a> {
     Closed(Box<Closed<'a>>),
 }
 
+/// The history of the active carrier, framed and read when a reader first asks
+/// for it.
+pub(crate) struct History<'a> {
+    carrier: Option<&'a crate::kernel::ActiveCarrier<'a>>,
+    framing: &'a OnceCell<Framing>,
+    read: OnceCell<Read<'a>>,
+}
+
+impl<'a> History<'a> {
+    /// The history of `carrier`, whose framed chain `framing` holds.
+    pub(crate) fn new(
+        carrier: &'a crate::kernel::ActiveCarrierState<'a>,
+        framing: &'a OnceCell<Framing>,
+    ) -> Self {
+        Self {
+            carrier: match carrier {
+                crate::kernel::ActiveCarrierState::Selected(carrier) => Some(carrier),
+                _ => None,
+            },
+            framing,
+            read: OnceCell::new(),
+        }
+    }
+
+    /// The history. `active` holds the active records that the kernel decode
+    /// framed, which the first read takes.
+    pub(crate) fn read(
+        &self,
+        ctx: &DecodeContext<'_>,
+        active: Option<FramedSpan>,
+    ) -> Result<&Read<'a>, CodecError> {
+        if let Some(read) = self.read.get() {
+            return Ok(read);
+        }
+        let first = match self.carrier {
+            Some(carrier) => {
+                let framed = frame_carrier(ctx, carrier)?;
+                let framing = self.framing.get_or_init(|| framed);
+                read(ctx, carrier, framing, active)?
+            }
+            None => Read::Absent,
+        };
+        Ok(self.read.get_or_init(|| first))
+    }
+}
+
 /// Frame the `delta_state` chain of the active carrier.
-pub(crate) fn frame_carrier(
+fn frame_carrier(
     ctx: &DecodeContext<'_>,
     carrier: &crate::kernel::ActiveCarrier<'_>,
 ) -> Result<Framing, CodecError> {
-    if carrier.family != crate::kernel::KernelFamily::Asm {
+    if carrier.family != cadmpeg_asm::kernel_header::KernelFamily::Asm {
         return Ok(Framing::Absent);
     }
     let Ok(header) = carrier.header.as_ref() else {
@@ -923,7 +1063,7 @@ pub(crate) fn frame_carrier(
 
 /// Read the framed chain of the active carrier and its state index. `active`
 /// holds the active records that the kernel decode framed.
-pub(crate) fn read<'a>(
+fn read<'a>(
     ctx: &DecodeContext<'_>,
     carrier: &crate::kernel::ActiveCarrier<'a>,
     framed: &'a Framing,
@@ -945,7 +1085,11 @@ pub(crate) fn read<'a>(
     };
     Ok(
         match index_chain(&chain, carrier.schema, MAX_STATE_SCAN_WORK) {
-            Reading::Read(index) => Read::Closed(Box::new(Closed::new(*chain, index))),
+            Reading::Read(index) => Read::Closed(Box::new(Closed::new(
+                *chain,
+                index,
+                header.metadata.save_format_version,
+            ))),
             Reading::Unread(reason) => Read::Unread(UnreadChain { reason, start }),
         },
     )

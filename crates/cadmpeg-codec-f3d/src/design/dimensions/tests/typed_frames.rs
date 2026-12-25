@@ -4,6 +4,10 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 
+use super::frame_fixtures::{
+    class_tag, companion, owner, placement, COMPANION, OWNER, SKETCH_ENTITY, STREAM,
+};
+use super::millimetre_parameter;
 use super::project_dimension_constraints;
 use crate::design::dimensions::DimensionConstraintInputs;
 use crate::design::sketches::SketchConstraint;
@@ -11,109 +15,20 @@ use crate::design::sketches::{SketchConstraintDefinition, SketchEntity, SketchGe
 use crate::design::test_support::{annotation_frame, AnnotationFrameSpec};
 use crate::record_ids::neutral_sketch_id;
 use crate::records::dimensions::DesignDimensionAnnotationFrame;
-use crate::records::identity::Located;
-use crate::records::parameters::{
-    DesignParameter, DesignParameterCompanion, DesignParameterDiscriminator, DesignParameterDraft,
-    DesignParameterOwner, DesignParameterOwnerWire, DesignParameterSource,
-};
-use crate::records::references::DesignClassTag;
+use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::sketch_geometry::{
     SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
 };
-use crate::records::sketch_placement::{
-    DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
-};
+use crate::records::sketch_placement::DesignSketchPlacement;
 
-const STREAM: &str = "f3d:A";
-const SKETCH_ENTITY: u32 = 100;
-const PARAMETER: u32 = 20;
-const OWNER: u32 = 21;
-const COMPANION: u32 = 22;
 const CONTAINER: u32 = 30;
 const POINT: u32 = 40;
 /// A companion with no parameter.
 const OTHER_COMPANION: u32 = 99;
 
-fn class_tag(tag: &str) -> DesignClassTag {
-    DesignClassTag::try_from(tag.to_owned()).unwrap()
-}
-
-fn placement() -> DesignSketchPlacement {
-    DesignSketchPlacement {
-        display_name: None,
-        frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
-        id: format!("{STREAM}:design-sketch-placement#0"),
-        scope_record_index: Some(10),
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{SKETCH_ENTITY}"))
-            .unwrap(),
-        visibility: None,
-        class_tag: class_tag("356"),
-        record_index: 11,
-        paired_class_tag: class_tag("259"),
-    }
-}
-
 /// A 10 mm diameter dimension `d2`.
 fn parameter() -> DesignParameter {
-    DesignParameter::try_from(DesignParameterDraft {
-        id: format!("{STREAM}:design-parameter#{PARAMETER}"),
-        byte_offset: 0,
-        class_tag: class_tag("305"),
-        record_index: PARAMETER,
-        source_ordinal: 2,
-        source: DesignParameterSource::new(
-            "Diameter Dimension-2".into(),
-            Some(21),
-            Some(Located {
-                value: DesignParameterDiscriminator::Code0,
-                offset: 22,
-            }),
-        )
-        .unwrap(),
-        expression: "10 mm".into(),
-        expression_offset: 40,
-        source_kind_offset: 60,
-        unit: Some(crate::records::identity::RecordedValue {
-            value: "mm".into(),
-            offset: 70,
-        }),
-        name: "d2".into(),
-        name_offset: 80,
-        evaluated_value: 1.0,
-        evaluated_value_offset: 90,
-    })
-    .unwrap()
-}
-
-fn owner() -> DesignParameterOwner {
-    DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: format!("{STREAM}:design-parameter-owner#{OWNER}"),
-        byte_offset: 0,
-        frame_length: 104,
-        class_tag: class_tag("292"),
-        record_index: OWNER,
-        scope_record_index: 10,
-        local_ordinal: 0,
-        evaluated_value: 1.0,
-        evaluated_value_offset: 40,
-        parameter_record_index: PARAMETER,
-        owned_ordinal: 0,
-        variant: Some(0),
-        companion_record_index: COMPANION,
-    })
-    .unwrap()
-}
-
-fn companion() -> DesignParameterCompanion {
-    DesignParameterCompanion::unbound(
-        format!("{STREAM}:design-parameter-companion#{COMPANION}"),
-        0,
-        class_tag("408"),
-        COMPANION,
-        OWNER,
-        std::num::NonZeroU64::new(1).unwrap(),
-        42,
-    )
+    millimetre_parameter(2, "Diameter Dimension-2", "10 mm", "d2", 1.0)
 }
 
 fn point() -> SketchPoint {
@@ -188,7 +103,7 @@ impl Sketch {
         Self {
             placement,
             parameter: parameter(),
-            owner: owner(),
+            owner: owner(1.0),
             companion: companion(),
             points,
             circle,
@@ -265,8 +180,9 @@ mod merge {
     };
     use crate::design::sketches::{
         OffsetParameter, SketchConstraint, SketchConstraintDefinition, SketchDistanceMeasurement,
-        SketchLocus, SketchOffsetPair,
+        SketchOffsetPair,
     };
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
 
     const TYPED: &str = "f3d:A:design-dimension-annotation-frame#100";
     const OTHER_TYPED: &str = "f3d:A:design-dimension-annotation-frame#200";
@@ -783,7 +699,7 @@ fn a_typed_frame_binds_no_sketch_owner() {
         bind_dimension_loci(
             DimensionLocusInputs {
                 placements: &[placement()],
-                owners: &[owner()],
+                owners: &[owner(1.0)],
                 pairs: &[],
                 groups: &[],
                 annotation_frames: &[frame],

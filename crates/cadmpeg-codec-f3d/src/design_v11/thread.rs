@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, Hole, HoleShape, StandardSize, Thread, ThreadLength, ThreadSpec,
 };
@@ -18,37 +19,10 @@ use super::read::Read;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::thread::DesignThreadConstruction;
+use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadEnd};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
-
-pub(super) fn result_scope<'a>(
-    hole: &'a DesignParameterScope,
-    scopes: &'a [DesignParameterScope],
-) -> Option<&'a DesignParameterScope> {
-    use crate::records::feature::scope::DesignFeatureKind;
-
-    if hole.kind() != DesignFeatureKind::Hole {
-        return None;
-    }
-    let stream = native_stream(&hole.id)?;
-    let mut threads = scopes.iter().filter(|scope| {
-        native_stream(&scope.id) == Some(stream)
-            && scope
-                .thread_construction()
-                .and_then(|stored| stored.form.hole_reference())
-                .is_some_and(|reference| reference.value.get() == hole.record_index)
-    });
-    let thread = threads.next()?;
-    (threads.next().is_none()
-        && hole.history_state_id().is_some()
-        && thread.previous_history_state_id() == hole.history_state_id()
-        && thread.history_state_id().is_some()
-        && !hole.output_bodies.is_empty()
-        && thread.output_bodies == hole.output_bodies)
-        .then_some(thread)
-}
 
 /// A thread of the faces of its groups. A thread that names a hole is the
 /// hole's (`of_hole`).
@@ -73,11 +47,15 @@ pub(super) fn thread(
     if length.is_none() {
         source.unstated("the length");
     }
+    let mut native_options = options(stored);
+    if matches!(length, Some(ThreadLength::Blind(_))) {
+        native_options.extend(measured_end(stored, source));
+    }
     Some(FeatureOperation::Thread(Box::new(Thread {
         face,
         start: None,
         spec: spec_with_geometric_hand(stored, length, source.read),
-        native_options: options(stored),
+        native_options,
         source_settings: NativeOptions::new(),
     })))
 }
@@ -242,6 +220,34 @@ fn extent(
         Some(length) => Some(ThreadLength::Blind(length)),
         None => faces().then_some(ThreadLength::Full),
     }
+}
+
+/// The end of its face that a thread of a stored length is measured from.
+fn measured_end(
+    stored: &DesignThreadConstruction,
+    source: &mut Source<'_>,
+) -> Option<(CodecName, NativeOption)> {
+    let Some(end) = stored.end() else {
+        source.unstated("the end that the thread is measured from");
+        return None;
+    };
+    let text = match end {
+        DesignThreadEnd::High => cadmpeg_core::nonblank_literal!("high"),
+        DesignThreadEnd::Low => cadmpeg_core::nonblank_literal!("low"),
+    };
+    if stored.extended.is_none() {
+        source.assume(
+            F3dLossCode::ThreadEndAssumed,
+            format_args!(
+                "its length is read as measured from the {} end of its face, which the second byte of its construction marker states in the extended form (DR-142)",
+                text.as_str()
+            ),
+        );
+    }
+    Some((
+        cadmpeg_ir::codec_name!("f3d:thread_end"),
+        NativeOption::Text(Dimension::Literal(text)),
+    ))
 }
 
 fn options(stored: &DesignThreadConstruction) -> NativeOptions {

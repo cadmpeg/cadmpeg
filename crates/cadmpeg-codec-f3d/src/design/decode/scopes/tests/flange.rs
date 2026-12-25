@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::records::feature::sheet_metal::{DesignEdgeFlangeEdge, DesignEdgeFlangeOperation};
 use crate::test_support::write_marked_reference;
+use cadmpeg_test_support::bytes::put_u32;
 
 const EPS_BEND_RADIUS: f64 = 1.0e-12;
 
@@ -27,6 +29,87 @@ struct EdgeFlangeFrame {
     bytes: Vec<u8>,
     paired_at: usize,
     thickness_copy_offset: u64,
+}
+
+/// Record indices that an `EdgeFlange` frame resolves, with one entry per edge.
+#[derive(Clone, Copy)]
+struct EdgeRecords<const N: usize> {
+    wrappers: [u32; N],
+    groups: [u32; N],
+    operands: [u32; N],
+    aggregate_group: u32,
+    aggregate_operands: [u32; N],
+    height_owner: u32,
+    angle_owner: u32,
+    settings: u32,
+}
+
+#[track_caller]
+fn decode_edge_flange(
+    frame: &EdgeFlangeFrame,
+    (class_tag, paired_class_tag): (&str, &str),
+    references: &[u32],
+    form: &str,
+) -> DesignEdgeFlangeOperation {
+    crate::design::decode::scopes::sheet_metal::exact_edge_flange_operation(
+        &frame.bytes,
+        0,
+        frame.paired_at,
+        class_tag,
+        paired_class_tag,
+        references,
+    )
+    .expect(form)
+}
+
+#[track_caller]
+fn assert_edge_records<const N: usize>(
+    operation: &DesignEdgeFlangeOperation,
+    expected: EdgeRecords<N>,
+) {
+    let edges = || operation.selection.shape().edges();
+    assert_eq!(
+        edges().map(|edge| edge.wrapper).collect::<Vec<_>>(),
+        expected.wrappers
+    );
+    assert_eq!(
+        edges()
+            .map(|edge| edge.group_record_index.get())
+            .collect::<Vec<_>>(),
+        expected.groups
+    );
+    assert_eq!(
+        edges()
+            .map(DesignEdgeFlangeEdge::operand_record_index)
+            .collect::<Vec<_>>(),
+        expected.operands
+    );
+    assert_eq!(
+        operation.selection.aggregate_group_record_index(),
+        expected.aggregate_group
+    );
+    assert_eq!(
+        edges()
+            .map(|edge| edge.aggregate_operand_record_index)
+            .collect::<Vec<_>>(),
+        expected.aggregate_operands
+    );
+    assert_eq!(operation.height_owner_record_index, expected.height_owner);
+    assert_eq!(operation.angle_owner_record_index, expected.angle_owner);
+    assert_eq!(operation.settings_record_index, expected.settings);
+}
+
+/// Write the result rows at their 15-byte stride.
+fn write_result_rows(
+    bytes: &mut [u8],
+    first_reference: usize,
+    first_trailer: usize,
+    rows: &[(u32, u32)],
+) {
+    for (ordinal, &(record_index, trailer)) in rows.iter().enumerate() {
+        write_marked_reference(bytes, first_reference + ordinal * 15, record_index);
+        put_u32(bytes, first_trailer + ordinal * 15, trailer);
+    }
 }
 
 #[test]
@@ -89,56 +172,25 @@ fn edge_flange_scope_resolves_every_role_from_its_marked_slot() {
         edge_group: 251,
     });
 
-    let operation = crate::design::decode::scopes::sheet_metal::exact_edge_flange_operation(
-        &frame.bytes,
-        0,
-        frame.paired_at,
-        "414",
-        "258",
+    let operation = decode_edge_flange(
+        &frame,
+        ("414", "258"),
         &references,
-    )
-    .expect("decode the exact edge flange operation")
-    .expect("fixed EdgeFlange operation");
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.wrapper)
-            .collect::<Vec<_>>(),
-        [201]
+        "fixed EdgeFlange operation",
     );
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.group_record_index.get())
-            .collect::<Vec<_>>(),
-        [251]
+    assert_edge_records(
+        &operation,
+        EdgeRecords {
+            wrappers: [201],
+            groups: [251],
+            operands: [254],
+            aggregate_group: 240,
+            aggregate_operands: [243],
+            height_owner: 204,
+            angle_owner: 218,
+            settings: 207,
+        },
     );
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(crate::records::feature::sheet_metal::DesignEdgeFlangeEdge::operand_record_index)
-            .collect::<Vec<_>>(),
-        [254]
-    );
-    assert_eq!(operation.selection.aggregate_group_record_index(), 240);
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.aggregate_operand_record_index)
-            .collect::<Vec<_>>(),
-        [243]
-    );
-    assert_eq!(operation.height_owner_record_index, 204);
-    assert_eq!(operation.angle_owner_record_index, 218);
-    assert_eq!(operation.settings_record_index, 207);
     assert!((operation.thickness_copy.get() - 0.25).abs() < EPS_BEND_RADIUS);
     assert_eq!(operation.thickness_copy_offset, frame.thickness_copy_offset);
     assert_eq!(
@@ -186,16 +238,12 @@ fn edge_flange_scope_reads_the_shifted_header_form() {
             edge_group: 251,
         });
 
-        let operation = crate::design::decode::scopes::sheet_metal::exact_edge_flange_operation(
-            &frame.bytes,
-            0,
-            frame.paired_at,
-            "414",
-            "258",
+        let operation = decode_edge_flange(
+            &frame,
+            ("414", "258"),
             &references,
-        )
-        .expect("decode the exact edge flange operation")
-        .expect("fixed EdgeFlange operation");
+            "fixed EdgeFlange operation",
+        );
         assert_eq!(
             operation.bend_position,
             crate::records::feature::sheet_metal::DesignBendPosition::Adjacent
@@ -223,56 +271,25 @@ fn legacy_edge_flange_scope_reads_both_classed_single_edge_forms() {
     let references = [201, 204, 207, 218, 240, 243, 251, 254];
     for (class_tag, paired_class_tag) in [("325", "258"), ("334", "257")] {
         let frame = legacy_edge_flange_frame();
-        let operation = crate::design::decode::scopes::sheet_metal::exact_edge_flange_operation(
-            &frame.bytes,
-            0,
-            frame.paired_at,
-            class_tag,
-            paired_class_tag,
+        let operation = decode_edge_flange(
+            &frame,
+            (class_tag, paired_class_tag),
             &references,
-        )
-        .expect("decode the exact edge flange operation")
-        .expect("legacy classed EdgeFlange operation");
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.wrapper)
-                .collect::<Vec<_>>(),
-            [201]
+            "legacy classed EdgeFlange operation",
         );
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.group_record_index.get())
-                .collect::<Vec<_>>(),
-            [251]
+        assert_edge_records(
+            &operation,
+            EdgeRecords {
+                wrappers: [201],
+                groups: [251],
+                operands: [254],
+                aggregate_group: 240,
+                aggregate_operands: [243],
+                height_owner: 204,
+                angle_owner: 218,
+                settings: 207,
+            },
         );
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(crate::records::feature::sheet_metal::DesignEdgeFlangeEdge::operand_record_index)
-                .collect::<Vec<_>>(),
-            [254]
-        );
-        assert_eq!(operation.selection.aggregate_group_record_index(), 240);
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.aggregate_operand_record_index)
-                .collect::<Vec<_>>(),
-            [243]
-        );
-        assert_eq!(operation.height_owner_record_index, 204);
-        assert_eq!(operation.angle_owner_record_index, 218);
-        assert_eq!(operation.settings_record_index, 207);
         assert!((operation.thickness_copy.get() - 0.254).abs() < EPS_BEND_RADIUS);
         assert_eq!(operation.thickness_copy_offset, 138);
         assert_eq!(
@@ -295,56 +312,25 @@ fn legacy_edge_flange_scope_reads_classed_full_edge_multi_edge_forms() {
     let references = [201, 204, 207, 210, 213, 216, 219, 222, 225, 228, 231, 234];
     for (class_tag, paired_class_tag) in [("325", "258"), ("334", "257"), ("364", "261")] {
         let frame = legacy_multi_edge_flange_frame();
-        let operation = crate::design::decode::scopes::sheet_metal::exact_edge_flange_operation(
-            &frame.bytes,
-            0,
-            frame.paired_at,
-            class_tag,
-            paired_class_tag,
+        let operation = decode_edge_flange(
+            &frame,
+            (class_tag, paired_class_tag),
             &references,
-        )
-        .expect("decode the exact edge flange operation")
-        .expect("legacy classed multi-edge EdgeFlange operation");
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.wrapper)
-                .collect::<Vec<_>>(),
-            [201, 210]
+            "legacy classed multi-edge EdgeFlange operation",
         );
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.group_record_index.get())
-                .collect::<Vec<_>>(),
-            [204, 213]
+        assert_edge_records(
+            &operation,
+            EdgeRecords {
+                wrappers: [201, 210],
+                groups: [204, 213],
+                operands: [207, 216],
+                aggregate_group: 225,
+                aggregate_operands: [228, 231],
+                height_owner: 219,
+                angle_owner: 222,
+                settings: 234,
+            },
         );
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(crate::records::feature::sheet_metal::DesignEdgeFlangeEdge::operand_record_index)
-                .collect::<Vec<_>>(),
-            [207, 216]
-        );
-        assert_eq!(operation.selection.aggregate_group_record_index(), 225);
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.aggregate_operand_record_index)
-                .collect::<Vec<_>>(),
-            [228, 231]
-        );
-        assert_eq!(operation.height_owner_record_index, 219);
-        assert_eq!(operation.angle_owner_record_index, 222);
-        assert_eq!(operation.settings_record_index, 234);
         assert!((operation.thickness_copy.get() - 0.254).abs() < EPS_BEND_RADIUS);
         assert_eq!(operation.thickness_copy_offset, 165);
         assert_eq!(
@@ -368,55 +354,25 @@ fn legacy_edge_flange_scope_reads_class364_per_edge_width_form() {
         201, 204, 207, 210, 213, 216, 219, 222, 225, 228, 231, 234, 237, 240,
     ];
     let frame = legacy_class364_per_edge_width_flange_frame();
-    let operation = crate::design::decode::scopes::sheet_metal::exact_edge_flange_operation(
-        &frame.bytes,
-        0,
-        frame.paired_at,
-        "364",
-        "261",
+    let operation = decode_edge_flange(
+        &frame,
+        ("364", "261"),
         &references,
-    )
-    .expect("decode the exact edge flange operation")
-    .expect("legacy class-364 per-edge width EdgeFlange operation");
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.wrapper)
-            .collect::<Vec<_>>(),
-        [201, 213]
+        "legacy class-364 per-edge width EdgeFlange operation",
     );
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.group_record_index.get())
-            .collect::<Vec<_>>(),
-        [204, 216]
+    assert_edge_records(
+        &operation,
+        EdgeRecords {
+            wrappers: [201, 213],
+            groups: [204, 216],
+            operands: [207, 219],
+            aggregate_group: 231,
+            aggregate_operands: [234, 237],
+            height_owner: 225,
+            angle_owner: 228,
+            settings: 240,
+        },
     );
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(crate::records::feature::sheet_metal::DesignEdgeFlangeEdge::operand_record_index)
-            .collect::<Vec<_>>(),
-        [207, 219]
-    );
-    assert_eq!(operation.selection.aggregate_group_record_index(), 231);
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.aggregate_operand_record_index)
-            .collect::<Vec<_>>(),
-        [234, 237]
-    );
-    assert_eq!(operation.height_owner_record_index, 225);
-    assert_eq!(operation.angle_owner_record_index, 228);
     assert_eq!(
         operation
             .selection
@@ -426,7 +382,6 @@ fn legacy_edge_flange_scope_reads_class364_per_edge_width_form() {
             .collect::<Vec<_>>(),
         vec![210, 222]
     );
-    assert_eq!(operation.settings_record_index, 240);
     assert_eq!(
         operation.selection.shape().mode(),
         crate::records::feature::sheet_metal::DesignEdgeWidthMode::SymmetricPerEdge
@@ -442,52 +397,24 @@ fn legacy_edge_flange_scope_reads_class325_two_sided_per_edge_form() {
     ];
     let frame = legacy_class325_two_sided_per_edge_flange_frame();
     for (class_tag, paired_class_tag) in [("325", "258"), ("334", "257")] {
-        let operation = crate::design::decode::scopes::sheet_metal::exact_edge_flange_operation(
-            &frame.bytes,
-            0,
-            frame.paired_at,
-            class_tag,
-            paired_class_tag,
+        let operation = decode_edge_flange(
+            &frame,
+            (class_tag, paired_class_tag),
             &references,
-        )
-        .expect("decode the exact edge flange operation")
-        .expect("legacy two-sided per-edge EdgeFlange operation");
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.wrapper)
-                .collect::<Vec<_>>(),
-            [201, 213]
+            "legacy two-sided per-edge EdgeFlange operation",
         );
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.group_record_index.get())
-                .collect::<Vec<_>>(),
-            [204, 216]
-        );
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(crate::records::feature::sheet_metal::DesignEdgeFlangeEdge::operand_record_index)
-                .collect::<Vec<_>>(),
-            [207, 219]
-        );
-        assert_eq!(operation.selection.aggregate_group_record_index(), 231);
-        assert_eq!(
-            operation
-                .selection
-                .shape()
-                .edges()
-                .map(|edge| edge.aggregate_operand_record_index)
-                .collect::<Vec<_>>(),
-            [243, 246]
+        assert_edge_records(
+            &operation,
+            EdgeRecords {
+                wrappers: [201, 213],
+                groups: [204, 216],
+                operands: [207, 219],
+                aggregate_group: 231,
+                aggregate_operands: [243, 246],
+                height_owner: 225,
+                angle_owner: 228,
+                settings: 240,
+            },
         );
         assert_eq!(
             operation
@@ -508,9 +435,6 @@ fn legacy_edge_flange_scope_reads_class325_two_sided_per_edge_form() {
             },
             vec![[210, 222], [234, 237]]
         );
-        assert_eq!(operation.height_owner_record_index, 225);
-        assert_eq!(operation.angle_owner_record_index, 228);
-        assert_eq!(operation.settings_record_index, 240);
         assert_eq!(
             operation.selection.shape().mode(),
             crate::records::feature::sheet_metal::DesignEdgeWidthMode::TwoSidesPerEdge
@@ -524,56 +448,25 @@ fn legacy_edge_flange_scope_reads_class325_two_sided_per_edge_form() {
 fn legacy_edge_flange_scope_reads_class286_single_edge_form() {
     let references = [201, 204, 207, 218, 240, 243, 251, 254];
     let frame = legacy_class286_single_edge_flange_frame();
-    let operation = crate::design::decode::scopes::sheet_metal::exact_edge_flange_operation(
-        &frame.bytes,
-        0,
-        frame.paired_at,
-        "286",
-        "258",
+    let operation = decode_edge_flange(
+        &frame,
+        ("286", "258"),
         &references,
-    )
-    .expect("decode the exact edge flange operation")
-    .expect("legacy class-286 EdgeFlange operation");
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.wrapper)
-            .collect::<Vec<_>>(),
-        [201]
+        "legacy class-286 EdgeFlange operation",
     );
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.group_record_index.get())
-            .collect::<Vec<_>>(),
-        [251]
+    assert_edge_records(
+        &operation,
+        EdgeRecords {
+            wrappers: [201],
+            groups: [251],
+            operands: [254],
+            aggregate_group: 240,
+            aggregate_operands: [243],
+            height_owner: 204,
+            angle_owner: 218,
+            settings: 207,
+        },
     );
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(crate::records::feature::sheet_metal::DesignEdgeFlangeEdge::operand_record_index)
-            .collect::<Vec<_>>(),
-        [254]
-    );
-    assert_eq!(operation.selection.aggregate_group_record_index(), 240);
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.aggregate_operand_record_index)
-            .collect::<Vec<_>>(),
-        [243]
-    );
-    assert_eq!(operation.height_owner_record_index, 204);
-    assert_eq!(operation.angle_owner_record_index, 218);
-    assert_eq!(operation.settings_record_index, 207);
     assert!((operation.thickness_copy.get() - 0.25).abs() < EPS_BEND_RADIUS);
     assert_eq!(operation.thickness_copy_offset, 142);
     assert_eq!(
@@ -604,52 +497,24 @@ fn legacy_edge_flange_scope_reads_class286_extended_two_sided_per_edge_form() {
         255, 258, 261, 264, 267, 270, 273, 276, 279, 282,
     ];
     let frame = legacy_class286_extended_two_sided_per_edge_flange_frame();
-    let operation = crate::design::decode::scopes::sheet_metal::exact_edge_flange_operation(
-        &frame.bytes,
-        0,
-        frame.paired_at,
-        "286",
-        "258",
+    let operation = decode_edge_flange(
+        &frame,
+        ("286", "258"),
         &references,
-    )
-    .expect("decode the exact edge flange operation")
-    .expect("legacy extended class-286 EdgeFlange operation");
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.wrapper)
-            .collect::<Vec<_>>(),
-        [201, 213]
+        "legacy extended class-286 EdgeFlange operation",
     );
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.group_record_index.get())
-            .collect::<Vec<_>>(),
-        [204, 216]
-    );
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(crate::records::feature::sheet_metal::DesignEdgeFlangeEdge::operand_record_index)
-            .collect::<Vec<_>>(),
-        [207, 219]
-    );
-    assert_eq!(operation.selection.aggregate_group_record_index(), 231);
-    assert_eq!(
-        operation
-            .selection
-            .shape()
-            .edges()
-            .map(|edge| edge.aggregate_operand_record_index)
-            .collect::<Vec<_>>(),
-        [279, 282]
+    assert_edge_records(
+        &operation,
+        EdgeRecords {
+            wrappers: [201, 213],
+            groups: [204, 216],
+            operands: [207, 219],
+            aggregate_group: 231,
+            aggregate_operands: [279, 282],
+            height_owner: 225,
+            angle_owner: 228,
+            settings: 240,
+        },
     );
     assert_eq!(
         operation
@@ -682,9 +547,6 @@ fn legacy_edge_flange_scope_reads_class286_extended_two_sided_per_edge_form() {
         operation.selection.shape().mode(),
         crate::records::feature::sheet_metal::DesignEdgeWidthMode::TwoSidesPerEdge
     );
-    assert_eq!(operation.settings_record_index, 240);
-    assert_eq!(operation.height_owner_record_index, 225);
-    assert_eq!(operation.angle_owner_record_index, 228);
     assert!((operation.thickness_copy.get() - 0.254).abs() < EPS_BEND_RADIUS);
     assert_eq!(operation.thickness_copy_offset, 169);
 }
@@ -717,7 +579,6 @@ fn edge_flange_scope_refuses_a_frame_whose_group_operand_is_absent() {
             "258",
             &references,
         )
-        .expect("decode the exact edge flange operation")
         .is_none()
     );
 }
@@ -729,16 +590,12 @@ fn edge_flange_scope_reads_the_single_edge_to_object_form() {
     let references = [201, 204, 207, 218, 221, 224, 240, 243, 251, 254, 270];
     for header_shift in [0usize, 4] {
         let frame = edge_flange_to_object_frame(header_shift);
-        let operation = crate::design::decode::scopes::sheet_metal::exact_edge_flange_operation(
-            &frame.bytes,
-            0,
-            frame.paired_at,
-            "414",
-            "258",
+        let operation = decode_edge_flange(
+            &frame,
+            ("414", "258"),
             &references,
-        )
-        .expect("decode the exact edge flange operation")
-        .expect("fixed to-object EdgeFlange operation");
+            "fixed to-object EdgeFlange operation",
+        );
         assert_eq!(
             operation
                 .selection
@@ -791,7 +648,6 @@ fn edge_flange_scope_refuses_a_to_object_frame_with_a_table_reference_pair() {
             "258",
             &[201, 204, 207, 218, 221, 224, 240, 243, 251, 254, 270],
         )
-        .expect("decode the exact edge flange operation")
         .is_none()
     );
 }
@@ -914,29 +770,42 @@ fn legacy_multi_edge_flange_frame() -> EdgeFlangeFrame {
 
     let paired_at = 591;
     let mut bytes = vec![0; paired_at];
-    bytes[layout::BEND_POSITION..layout::BEND_POSITION + 4].copy_from_slice(&2u32.to_le_bytes());
-    bytes[layout::EDGE_COUNT..layout::EDGE_COUNT + 4].copy_from_slice(&2u32.to_le_bytes());
+    put_u32(&mut bytes, layout::BEND_POSITION, 2);
+    put_u32(&mut bytes, layout::EDGE_COUNT, 2);
     write_marked_reference(&mut bytes, layout::EDGE_WRAPPER_ONE_REFERENCE, 201);
     write_marked_reference(&mut bytes, layout::EDGE_WRAPPER_TWO_REFERENCE, 210);
     write_marked_reference(&mut bytes, layout::SETTINGS_REFERENCE, 234);
-    bytes[layout::HEIGHT_DATUM..layout::HEIGHT_DATUM + 4].copy_from_slice(&2u32.to_le_bytes());
+    put_u32(&mut bytes, layout::HEIGHT_DATUM, 2);
     write_marked_reference(&mut bytes, layout::ANGLE_OWNER_REFERENCE, 222);
     write_marked_reference(&mut bytes, layout::HEIGHT_OWNER_REFERENCE, 219);
-    bytes[layout::REFERENCE_SIDE..layout::REFERENCE_SIDE + 4].copy_from_slice(&4u32.to_le_bytes());
+    put_u32(&mut bytes, layout::REFERENCE_SIDE, 4);
     bytes[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
         .copy_from_slice(&0.254f64.to_le_bytes());
-    bytes[layout::RESULT_COUNT..layout::RESULT_COUNT + 4].copy_from_slice(&3u32.to_le_bytes());
-    write_marked_reference(&mut bytes, layout::RESULT_ONE_REFERENCE, 501);
-    bytes[layout::RESULT_ONE_TRAILER..layout::RESULT_ONE_TRAILER + 4]
-        .copy_from_slice(&1u32.to_le_bytes());
-    write_marked_reference(&mut bytes, layout::RESULT_TWO_REFERENCE, 502);
-    bytes[layout::RESULT_TWO_TRAILER..layout::RESULT_TWO_TRAILER + 4]
-        .copy_from_slice(&1u32.to_le_bytes());
-    write_marked_reference(&mut bytes, layout::RESULT_THREE_REFERENCE, 503);
-    bytes[layout::RESULT_THREE_TRAILER..layout::RESULT_THREE_TRAILER + 4]
-        .copy_from_slice(&0u32.to_le_bytes());
-    bytes[layout::RESULT_SEPARATOR..layout::RESULT_SEPARATOR + 4]
-        .copy_from_slice(&1u32.to_le_bytes());
+    put_u32(&mut bytes, layout::RESULT_COUNT, 3);
+    for (reference_at, trailer_at, record_index, trailer) in [
+        (
+            layout::RESULT_ONE_REFERENCE,
+            layout::RESULT_ONE_TRAILER,
+            501,
+            1,
+        ),
+        (
+            layout::RESULT_TWO_REFERENCE,
+            layout::RESULT_TWO_TRAILER,
+            502,
+            1,
+        ),
+        (
+            layout::RESULT_THREE_REFERENCE,
+            layout::RESULT_THREE_TRAILER,
+            503,
+            0,
+        ),
+    ] {
+        write_marked_reference(&mut bytes, reference_at, record_index);
+        put_u32(&mut bytes, trailer_at, trailer);
+    }
+    put_u32(&mut bytes, layout::RESULT_SEPARATOR, 1);
     write_marked_reference(&mut bytes, layout::AGGREGATE_GROUP_REFERENCE, 225);
     write_marked_reference(&mut bytes, layout::EDGE_GROUP_ONE_REFERENCE, 204);
     write_marked_reference(&mut bytes, layout::EDGE_GROUP_TWO_REFERENCE, 213);
@@ -954,31 +823,25 @@ fn legacy_class364_per_edge_width_flange_frame() -> EdgeFlangeFrame {
 
     let paired_at = 643;
     let mut bytes = vec![0; paired_at];
-    bytes[layout::BEND_POSITION..layout::BEND_POSITION + 4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[layout::EDGE_COUNT..layout::EDGE_COUNT + 4].copy_from_slice(&2u32.to_le_bytes());
+    put_u32(&mut bytes, layout::BEND_POSITION, 3);
+    put_u32(&mut bytes, layout::EDGE_COUNT, 2);
     write_marked_reference(&mut bytes, layout::EDGE_WRAPPER_ONE_REFERENCE, 201);
     write_marked_reference(&mut bytes, layout::EDGE_WRAPPER_TWO_REFERENCE, 213);
     write_marked_reference(&mut bytes, layout::SETTINGS_REFERENCE, 240);
-    bytes[layout::HEIGHT_DATUM..layout::HEIGHT_DATUM + 4].copy_from_slice(&2u32.to_le_bytes());
+    put_u32(&mut bytes, layout::HEIGHT_DATUM, 2);
     write_marked_reference(&mut bytes, layout::ANGLE_OWNER_REFERENCE, 228);
     write_marked_reference(&mut bytes, layout::HEIGHT_OWNER_REFERENCE, 225);
-    bytes[layout::REFERENCE_SIDE..layout::REFERENCE_SIDE + 4].copy_from_slice(&4u32.to_le_bytes());
+    put_u32(&mut bytes, layout::REFERENCE_SIDE, 4);
     bytes[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
         .copy_from_slice(&0.254f64.to_le_bytes());
-    bytes[layout::RESULT_COUNT..layout::RESULT_COUNT + 4].copy_from_slice(&5u32.to_le_bytes());
-    for (ordinal, (record_index, trailer)) in
-        [(501u32, 1u32), (502, 1), (503, 1), (504, 1), (505, 0)]
-            .into_iter()
-            .enumerate()
-    {
-        let result_offset = layout::RESULT_ONE_REFERENCE + ordinal * 15;
-        write_marked_reference(&mut bytes, result_offset, record_index);
-        bytes[layout::RESULT_ONE_TRAILER + ordinal * 15
-            ..layout::RESULT_ONE_TRAILER + ordinal * 15 + 4]
-            .copy_from_slice(&trailer.to_le_bytes());
-    }
-    bytes[layout::RESULT_SEPARATOR..layout::RESULT_SEPARATOR + 4]
-        .copy_from_slice(&1u32.to_le_bytes());
+    put_u32(&mut bytes, layout::RESULT_COUNT, 5);
+    write_result_rows(
+        &mut bytes,
+        layout::RESULT_ONE_REFERENCE,
+        layout::RESULT_ONE_TRAILER,
+        &[(501, 1), (502, 1), (503, 1), (504, 1), (505, 0)],
+    );
+    put_u32(&mut bytes, layout::RESULT_SEPARATOR, 1);
     write_marked_reference(&mut bytes, layout::AGGREGATE_GROUP_REFERENCE, 231);
     write_marked_reference(&mut bytes, layout::EDGE_GROUP_ONE_REFERENCE, 204);
     write_marked_reference(&mut bytes, layout::EDGE_GROUP_TWO_REFERENCE, 216);
@@ -995,31 +858,25 @@ fn legacy_class325_two_sided_per_edge_flange_frame() -> EdgeFlangeFrame {
 
     let paired_at = 669;
     let mut bytes = vec![0; paired_at];
-    bytes[layout::BEND_POSITION..layout::BEND_POSITION + 4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[layout::EDGE_COUNT..layout::EDGE_COUNT + 4].copy_from_slice(&2u32.to_le_bytes());
+    put_u32(&mut bytes, layout::BEND_POSITION, 3);
+    put_u32(&mut bytes, layout::EDGE_COUNT, 2);
     write_marked_reference(&mut bytes, layout::EDGE_WRAPPER_ONE_REFERENCE, 201);
     write_marked_reference(&mut bytes, layout::EDGE_WRAPPER_TWO_REFERENCE, 213);
     write_marked_reference(&mut bytes, layout::SETTINGS_REFERENCE, 240);
-    bytes[layout::HEIGHT_DATUM..layout::HEIGHT_DATUM + 4].copy_from_slice(&2u32.to_le_bytes());
+    put_u32(&mut bytes, layout::HEIGHT_DATUM, 2);
     write_marked_reference(&mut bytes, layout::ANGLE_OWNER_REFERENCE, 228);
     write_marked_reference(&mut bytes, layout::HEIGHT_OWNER_REFERENCE, 225);
-    bytes[layout::REFERENCE_SIDE..layout::REFERENCE_SIDE + 4].copy_from_slice(&4u32.to_le_bytes());
+    put_u32(&mut bytes, layout::REFERENCE_SIDE, 4);
     bytes[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
         .copy_from_slice(&0.254f64.to_le_bytes());
-    bytes[layout::RESULT_COUNT..layout::RESULT_COUNT + 4].copy_from_slice(&5u32.to_le_bytes());
-    for (ordinal, (record_index, trailer)) in
-        [(501u32, 1u32), (502, 1), (503, 1), (504, 1), (505, 0)]
-            .into_iter()
-            .enumerate()
-    {
-        let result_offset = layout::RESULT_ONE_REFERENCE + ordinal * 15;
-        write_marked_reference(&mut bytes, result_offset, record_index);
-        bytes[layout::RESULT_ONE_TRAILER + ordinal * 15
-            ..layout::RESULT_ONE_TRAILER + ordinal * 15 + 4]
-            .copy_from_slice(&trailer.to_le_bytes());
-    }
-    bytes[layout::RESULT_SEPARATOR..layout::RESULT_SEPARATOR + 4]
-        .copy_from_slice(&1u32.to_le_bytes());
+    put_u32(&mut bytes, layout::RESULT_COUNT, 5);
+    write_result_rows(
+        &mut bytes,
+        layout::RESULT_ONE_REFERENCE,
+        layout::RESULT_ONE_TRAILER,
+        &[(501, 1), (502, 1), (503, 1), (504, 1), (505, 0)],
+    );
+    put_u32(&mut bytes, layout::RESULT_SEPARATOR, 1);
     write_marked_reference(&mut bytes, layout::AGGREGATE_GROUP_REFERENCE, 231);
     write_marked_reference(&mut bytes, layout::EDGE_GROUP_ONE_REFERENCE, 204);
     write_marked_reference(&mut bytes, layout::EDGE_GROUP_TWO_REFERENCE, 216);
@@ -1037,21 +894,20 @@ fn legacy_class286_single_edge_flange_frame() -> EdgeFlangeFrame {
 
     let paired_at = 483;
     let mut bytes = vec![0; paired_at];
-    bytes[layout::BEND_POSITION..layout::BEND_POSITION + 4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[layout::EDGE_COUNT..layout::EDGE_COUNT + 4].copy_from_slice(&1u32.to_le_bytes());
+    put_u32(&mut bytes, layout::BEND_POSITION, 3);
+    put_u32(&mut bytes, layout::EDGE_COUNT, 1);
     write_marked_reference(&mut bytes, layout::EDGE_WRAPPER_REFERENCE, 201);
     write_marked_reference(&mut bytes, layout::SETTINGS_REFERENCE, 207);
-    bytes[layout::HEIGHT_DATUM..layout::HEIGHT_DATUM + 4].copy_from_slice(&2u32.to_le_bytes());
+    put_u32(&mut bytes, layout::HEIGHT_DATUM, 2);
     write_marked_reference(&mut bytes, layout::ANGLE_OWNER_REFERENCE, 218);
     write_marked_reference(&mut bytes, layout::HEIGHT_OWNER_REFERENCE, 204);
-    bytes[layout::REFERENCE_SIDE..layout::REFERENCE_SIDE + 4].copy_from_slice(&4u32.to_le_bytes());
+    put_u32(&mut bytes, layout::REFERENCE_SIDE, 4);
     bytes[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
         .copy_from_slice(&0.25f64.to_le_bytes());
-    bytes[layout::RESULT_COUNT..layout::RESULT_COUNT + 4].copy_from_slice(&1u32.to_le_bytes());
+    put_u32(&mut bytes, layout::RESULT_COUNT, 1);
     write_marked_reference(&mut bytes, layout::RESULT_REFERENCE, 501);
-    bytes[layout::RESULT_TRAILER..layout::RESULT_TRAILER + 4].copy_from_slice(&0u32.to_le_bytes());
-    bytes[layout::RESULT_SEPARATOR..layout::RESULT_SEPARATOR + 4]
-        .copy_from_slice(&1u32.to_le_bytes());
+    put_u32(&mut bytes, layout::RESULT_TRAILER, 0);
+    put_u32(&mut bytes, layout::RESULT_SEPARATOR, 1);
     write_marked_reference(&mut bytes, layout::AGGREGATE_GROUP_REFERENCE, 240);
     write_marked_reference(&mut bytes, layout::EDGE_GROUP_REFERENCE, 251);
 
@@ -1068,31 +924,25 @@ fn legacy_class286_extended_two_sided_per_edge_flange_frame() -> EdgeFlangeFrame
 
     let paired_at = 801;
     let mut bytes = vec![0; paired_at];
-    bytes[layout::BEND_POSITION..layout::BEND_POSITION + 4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[layout::EDGE_COUNT..layout::EDGE_COUNT + 4].copy_from_slice(&2u32.to_le_bytes());
+    put_u32(&mut bytes, layout::BEND_POSITION, 3);
+    put_u32(&mut bytes, layout::EDGE_COUNT, 2);
     write_marked_reference(&mut bytes, layout::EDGE_WRAPPER_ONE_REFERENCE, 201);
     write_marked_reference(&mut bytes, layout::EDGE_WRAPPER_TWO_REFERENCE, 213);
     write_marked_reference(&mut bytes, layout::SETTINGS_REFERENCE, 240);
-    bytes[layout::HEIGHT_DATUM..layout::HEIGHT_DATUM + 4].copy_from_slice(&2u32.to_le_bytes());
+    put_u32(&mut bytes, layout::HEIGHT_DATUM, 2);
     write_marked_reference(&mut bytes, layout::ANGLE_OWNER_REFERENCE, 228);
     write_marked_reference(&mut bytes, layout::HEIGHT_OWNER_REFERENCE, 225);
-    bytes[layout::REFERENCE_SIDE..layout::REFERENCE_SIDE + 4].copy_from_slice(&4u32.to_le_bytes());
+    put_u32(&mut bytes, layout::REFERENCE_SIDE, 4);
     bytes[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
         .copy_from_slice(&0.254f64.to_le_bytes());
-    bytes[layout::RESULT_COUNT..layout::RESULT_COUNT + 4].copy_from_slice(&5u32.to_le_bytes());
-    for (ordinal, (record_index, trailer)) in
-        [(501u32, 1u32), (502, 1), (503, 1), (504, 1), (505, 0)]
-            .into_iter()
-            .enumerate()
-    {
-        let result_offset = layout::RESULT_ONE_REFERENCE + ordinal * 15;
-        write_marked_reference(&mut bytes, result_offset, record_index);
-        bytes[layout::RESULT_ONE_TRAILER + ordinal * 15
-            ..layout::RESULT_ONE_TRAILER + ordinal * 15 + 4]
-            .copy_from_slice(&trailer.to_le_bytes());
-    }
-    bytes[layout::RESULT_SEPARATOR..layout::RESULT_SEPARATOR + 4]
-        .copy_from_slice(&1u32.to_le_bytes());
+    put_u32(&mut bytes, layout::RESULT_COUNT, 5);
+    write_result_rows(
+        &mut bytes,
+        layout::RESULT_ONE_REFERENCE,
+        layout::RESULT_ONE_TRAILER,
+        &[(501, 1), (502, 1), (503, 1), (504, 1), (505, 0)],
+    );
+    put_u32(&mut bytes, layout::RESULT_SEPARATOR, 1);
     write_marked_reference(&mut bytes, layout::AGGREGATE_GROUP_REFERENCE, 231);
     write_marked_reference(&mut bytes, layout::EDGE_GROUP_ONE_REFERENCE, 204);
     write_marked_reference(&mut bytes, layout::EDGE_GROUP_TWO_REFERENCE, 216);
@@ -1121,7 +971,6 @@ fn legacy_edge_flange_result_table_rejects_each_duplicate_without_heap_growth() 
             "258",
             &references,
         )
-        .expect("decode the exact edge flange operation")
     };
     assert!(decode(&frame.bytes).is_some());
     for ordinal in 1..5 {

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reuse indexes over immutable inputs within one projection pass.
 
-use std::collections::HashMap;
+use crate::history_records::fast_map::FastMap;
 use std::marker::PhantomData;
 
 pub(super) struct SnapshotCache<'a, T, I> {
-    entries: HashMap<*const T, I>,
+    entries: FastMap<*const T, I>,
     inputs: PhantomData<&'a T>,
 }
 
 impl<T, I> Default for SnapshotCache<'_, T, I> {
     fn default() -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: FastMap::default(),
             inputs: PhantomData,
         }
     }

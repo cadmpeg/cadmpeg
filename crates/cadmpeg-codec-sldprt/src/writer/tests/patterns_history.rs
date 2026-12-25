@@ -1,77 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
+use crate::test_support::assert_edit_declined;
+use crate::test_support::write_with_dimension;
 use cadmpeg_core::serde_erase::json;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
-use crate::test_support::history::resolved_feature_classes_with_ids;
+use crate::test_support::decode_bytes;
+use crate::test_support::design::assert_native;
+use crate::test_support::design::feature;
+use crate::test_support::design::parameter;
 use crate::test_support::history::resolved_features_payload;
 use crate::test_support::history::resolved_features_payload_with_names;
 use crate::test_support::history::sldprt_with_body_and_history;
 use crate::test_support::history::sldprt_with_body_and_resolved_features;
+use crate::test_support::history::sldprt_with_keyword_classes;
+use crate::test_support::history::sldprt_with_keywords;
+use crate::test_support::history::with_history;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::native::update_sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::pmi::pmi_semantic_payload_record;
-use crate::SldprtCodec;
 
 const EPS_VALUE: f64 = 1.0e-12;
-
-fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
-}
-
-fn parameter<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|stored| stored.as_str() == name)
-        })
-        .unwrap()
-}
-
-fn assert_native(
-    ir: &cadmpeg_ir::CadIr,
-    name: &str,
-    properties: &[(&str, &str)],
-    dimensions: &[(&str, &str)],
-) {
-    let native = sldprt_native(ir);
-    let record = native
-        .feature_histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .find(|record| record.name == name)
-        .unwrap();
-    assert_eq!(
-        feature(ir, name)
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(record.id.as_str())
-    );
-    for &(key, value) in properties {
-        assert_eq!(record.properties.get(key).map(String::as_str), Some(value));
-    }
-    for &(key, value) in dimensions {
-        assert_eq!(record.parameters.get(key).map(String::as_str), Some(value));
-    }
-}
 
 fn decoded_object_names(payload: &[u8], parent: &str) -> Vec<crate::records::FeatureInputName> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -93,21 +45,12 @@ fn decode_reads_all_pattern_forms() {
         },
         selection::{PickTarget, Picks},
     };
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords>
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords>
             <Feature Name="Seed" Type="NativeSeed" id="7"/>
             <Pattern Name="Rows" Type="LinearPattern" id="18" Seeds="7" Direction="1,0,0"><Dimension Name="Count">3</Dimension><Dimension Name="Spacing">10mm</Dimension></Pattern>
             <Pattern Name="Ring" Type="CircularPattern" id="19" Seeds="7" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,0,1"><Dimension Name="Count">4</Dimension><Dimension Name="Angle">360deg</Dimension></Pattern>
             <Mirror Name="Reflect" Type="Mirror" id="20" Seeds="7" PlaneOrigin="5mm,0mm,0mm" PlaneNormal="1,0,0"/>
-        </Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+        </Keywords>"#));
     let ir = decoded.ir();
     let seed = &feature(ir, "Seed").id;
     for name in ["Rows", "Ring", "Reflect"] {
@@ -131,7 +74,7 @@ fn decode_reads_all_pattern_forms() {
         panic!("ring")
     };
     assert!(
-        matches!(&ring.layout, PatternLayout::Circular(layout) if matches!(&layout.angular.spacing, Spacing::Fit { count: Some(Dimension::Parameter(_)) }))
+        matches!(&ring.layout, PatternLayout::Circular(layout) if matches!(&layout.angular.spacing, Spacing::Span { count: Some(Dimension::Parameter(_)), span: Some(Dimension::Parameter(_)) }))
     );
     assert!(
         matches!(&feature(ir, "Reflect").definition.operation, FeatureOperation::Pattern(pattern) if matches!(pattern.layout, PatternLayout::Mirror(_)))
@@ -172,16 +115,7 @@ fn decode_reads_sparse_curve_driven_pattern() {
         ops::shared::{PatternLayout, Spacing},
         parameter::ParameterValue,
     };
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Curve Pattern1" Type="CrvPattern" id="169"><Dimension Name="D3">397.6</Dimension><Dimension Name="D1">16</Dimension></Feature></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords><Feature Name="Curve Pattern1" Type="CrvPattern" id="169"><Dimension Name="D3">397.6</Dimension><Dimension Name="D1">16</Dimension></Feature></Keywords>"#));
     let ir = decoded.ir();
     let FeatureOperation::Pattern(pattern) = &feature(ir, "Curve Pattern1").definition.operation
     else {
@@ -210,21 +144,8 @@ fn decode_reads_sparse_localized_linear_pattern() {
         ops::shared::{PatternLayout, Spacing},
         parameter::ParameterValue,
     };
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension><Dimension Name="D3">2.54</Dimension></Feature></Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("moLPattern_c", "MatrizL1", 132)]),
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let source = with_history(sldprt_with_body(&triangle_body()), br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension><Dimension Name="D3">2.54</Dimension></Feature></Keywords>"#, &[("moLPattern_c", "MatrizL1", 132)]);
+    let decoded = decode_bytes(source);
     let ir = decoded.ir();
     let FeatureOperation::Pattern(pattern) = &feature(ir, "MatrizL1").definition.operation else {
         panic!("pattern")
@@ -247,18 +168,7 @@ fn decode_reads_sparse_localized_linear_pattern() {
 #[test]
 fn decode_reads_pattern_count_pmi() {
     use cadmpeg_ir::design::parameter::ParameterValue;
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension><Dimension Name="D3">2.54</Dimension></Feature></Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("moLPattern_c", "MatrizL1", 132)]),
-    ));
+    let mut source = with_history(sldprt_with_body(&triangle_body()), br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension><Dimension Name="D3">2.54</Dimension></Feature></Keywords>"#, &[("moLPattern_c", "MatrizL1", 132)]);
     source.extend(make_block(
         0x0021_0049,
         "Contents/PMISemanticDataDB",
@@ -290,14 +200,9 @@ fn decode_reads_pattern_count_pmi() {
         .collect();
     assert_eq!(pmi_dates, [0x0021_0049, 0x0021_004a]);
 
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
+    ));
     let ir = decoded.ir();
     assert_eq!(parameter(ir, "D1").value, Some(ParameterValue::Integer(15)));
     assert_eq!(parameter(ir, "D2").value, Some(ParameterValue::Integer(1)));
@@ -318,27 +223,10 @@ fn semantic_writer_retains_unresolved_native_pattern_construction() {
         ops::shared::{PatternLayout, Spacing},
         selection::Picks,
     };
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_bytes(sldprt_with_keyword_classes(
         br#"<Keywords><Feature Name="Unknown pattern" Type="Custom" id="132"/></Keywords>"#,
+        &[("moLPattern_c", "Unknown pattern", 132)],
     ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("moLPattern_c", "Unknown pattern", 132)]),
-    ));
-
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let FeatureOperation::Pattern(pattern) = &feature(decoded.ir(), "Unknown pattern")
         .definition
@@ -373,16 +261,7 @@ fn decode_reads_generic_pattern_type() {
         feature::FeatureOperation,
         ops::shared::{PatternLayout, Spacing},
     };
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Seed" Type="NativeSeed" id="61"/><Pattern Name="Rows" Type="CustomPattern" id="62" PatternType="Linear" Seeds="61" Direction="1,0,0"><Dimension Name="Count">2</Dimension><Dimension Name="Spacing">4mm</Dimension></Pattern></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords><Feature Name="Seed" Type="NativeSeed" id="61"/><Pattern Name="Rows" Type="CustomPattern" id="62" PatternType="Linear" Seeds="61" Direction="1,0,0"><Dimension Name="Count">2</Dimension><Dimension Name="Spacing">4mm</Dimension></Pattern></Keywords>"#));
     let ir = decoded.ir();
     let FeatureOperation::Pattern(pattern) = &feature(ir, "Rows").definition.operation else {
         panic!("pattern")
@@ -404,20 +283,12 @@ fn decode_reads_generic_pattern_type() {
 
 #[test]
 fn decode_reads_typed_sweep() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords>
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords>
             <Sketch Name="ProfileA" Type="Sketch" id="21"/>
             <Sketch Name="Path" Type="Sketch" id="22"/>
             <Sketch Name="ProfileB" Type="Sketch" id="23"/>
             <Sweep Name="Pipe" Type="Sweep" id="24" Profile="21" Path="22" Operation="NewBody"><Dimension Name="Scale">1.5</Dimension><Dimension Name="Twist">90deg</Dimension></Sweep>
-        </Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+        </Keywords>"#));
     let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let ir = decoded.ir();
     assert!(matches!(
@@ -434,20 +305,12 @@ fn decode_reads_typed_sweep() {
 
 #[test]
 fn decode_reads_sparse_surface_sweep() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
         br#"<Keywords><Feature Name="Surface-Sweep1" Type="Surface-Sweep" id="137"/></Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("moSweep_c", "Surface-Sweep1", 137)]),
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+        &[("moSweep_c", "Surface-Sweep1", 137)],
+    );
+    let decoded = decode_bytes(source);
     let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     assert!(matches!(
         feature(decoded.ir(), "Surface-Sweep1").definition.operation,
@@ -458,26 +321,10 @@ fn decode_reads_sparse_surface_sweep() {
 
 #[test]
 fn semantic_writer_retains_native_solid_sweep_with_unresolved_operation() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_bytes(sldprt_with_keyword_classes(
         br#"<Keywords><Feature Name="Operacion1" Type="Personalizado" id="137"/></Keywords>"#,
+        &[("moSweep_c", "Operacion1", 137)],
     ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("moSweep_c", "Operacion1", 137)]),
-    ));
-
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     feature(decoded.ir(), "Operacion1");
     decoded.ir_mut().design.features[0].name = Some("Renamed sweep".into());
@@ -493,22 +340,14 @@ fn semantic_writer_retains_native_solid_sweep_with_unresolved_operation() {
 
 #[test]
 fn decode_reads_typed_loft() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords>
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords>
             <Sketch Name="SectionA" Type="Sketch" id="31"/>
             <Sketch Name="SectionB" Type="Sketch" id="32"/>
             <Sketch Name="SectionC" Type="Sketch" id="33"/>
             <Sketch Name="GuideA" Type="Sketch" id="34"/>
             <Sketch Name="GuideB" Type="Sketch" id="36"/>
             <Loft Name="Transition" Type="Loft" id="35" Profiles="31,32,33" Guides="34" Operation="NewBody" Closed="false"/>
-        </Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+        </Keywords>"#));
     let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let ir = decoded.ir();
     assert!(matches!(
@@ -530,21 +369,13 @@ fn decode_reads_typed_loft() {
 
 #[test]
 fn semantic_writer_retains_unresolved_native_loft_construction() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let source = sldprt_with_keywords(
         br#"<Keywords><Loft Name="Unknown loft" Type="Custom" id="151"/></Keywords>"#,
-    ));
+    );
 
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
+    ));
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     feature(decoded.ir(), "Unknown loft");
     decoded.ir_mut().design.features[0].name = Some("Renamed loft".into());
@@ -559,10 +390,7 @@ fn semantic_writer_retains_unresolved_native_loft_construction() {
 
 #[test]
 fn decode_reads_boundary_boss_as_loft() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_bytes(sldprt_with_keywords(
         br#"<Keywords>
             <Sketch Name="SectionA" Type="Sketch" id="41"/>
             <Sketch Name="SectionB" Type="Sketch" id="42"/>
@@ -570,9 +398,6 @@ fn decode_reads_boundary_boss_as_loft() {
             <Boundary Name="Pocket" Type="BoundaryCut" id="44" Profiles="41,42"/>
         </Keywords>"#,
     ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let ir = decoded.ir();
     for name in ["Blend", "Pocket"] {
@@ -586,21 +411,11 @@ fn decode_reads_boundary_boss_as_loft() {
 
 #[test]
 fn semantic_writer_retains_partial_native_rib_construction() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Rib Name="Unknown web" Type="Rib" id="42" Direction="0,1,0"><Dimension Name="Thickness">NaNmm</Dimension><Dimension Name="Draft">NaNrad</Dimension></Rib></Keywords>"#,
-    ));
+    let source = sldprt_with_keywords(br#"<Keywords><Rib Name="Unknown web" Type="Rib" id="42" Direction="0,1,0"><Dimension Name="Thickness">NaNmm</Dimension><Dimension Name="Draft">NaNrad</Dimension></Rib></Keywords>"#);
 
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
+    ));
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     assert!(matches!(
         feature(decoded.ir(), "Unknown web").definition.operation,
@@ -620,15 +435,7 @@ fn semantic_writer_retains_partial_native_rib_construction() {
 
 #[test]
 fn decode_reads_typed_rib() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="RibProfile" Type="Sketch" id="41"/><Rib Name="Web" Type="Rib" id="42" Profile="41" Direction="0,1,0" BothSides="false" Operation="Join"><Dimension Name="Thickness">2mm</Dimension><Dimension Name="Draft">5deg</Dimension></Rib></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords><Sketch Name="RibProfile" Type="Sketch" id="41"/><Rib Name="Web" Type="Rib" id="42" Profile="41" Direction="0,1,0" BothSides="false" Operation="Join"><Dimension Name="Thickness">2mm</Dimension><Dimension Name="Draft">5deg</Dimension></Rib></Keywords>"#));
     let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let ir = decoded.ir();
     assert!(matches!(
@@ -650,12 +457,7 @@ fn decode_reads_typed_rib() {
 
 #[test]
 fn semantic_writer_preserves_parametric_history() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body_and_history(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_body_and_history(&triangle_body()));
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
@@ -679,9 +481,7 @@ fn semantic_writer_preserves_parametric_history() {
         &mut encoded,
     )
     .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let regenerated = decode_bytes(encoded);
 
     let native = sldprt_native(regenerated.ir());
     let history = &native.feature_histories[0];
@@ -699,14 +499,9 @@ fn semantic_writer_preserves_parametric_history() {
 
 #[test]
 fn semantic_writer_applies_design_edits_beside_geometry_edits() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &sldprt_with_body_and_history(&triangle_body()),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &sldprt_with_body_and_history(&triangle_body()),
+    ));
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     {
         let mut ir_edit = decoded.ir_mut();
@@ -721,13 +516,7 @@ fn semantic_writer_applies_design_edits_beside_geometry_edits() {
         );
     }
 
-    crate::test_support::set_dimension(
-        &mut decoded.ir_mut(),
-        "Depth",
-        18.0,
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
-    );
-    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
+    let regenerated = write_with_dimension(&mut decoded, "Depth", 18.0);
 
     assert_eq!(
         sldprt_native(regenerated.ir()).feature_histories[0].features[0].parameters["Depth"],
@@ -740,25 +529,17 @@ fn semantic_writer_applies_design_edits_beside_geometry_edits() {
 
 #[test]
 fn semantic_writer_accepts_matching_resolved_feature_edits() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let mut source = sldprt_with_keywords(
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
-    ));
+    );
     source.extend(make_block(
         0x45,
         "Contents/Config-0-ResolvedFeatures",
         &resolved_features_payload(&[0]),
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
+    ));
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     {
         let mut ir_edit = decoded.ir_mut();
@@ -773,13 +554,7 @@ fn semantic_writer_accepts_matching_resolved_feature_edits() {
         });
     }
 
-    crate::test_support::set_dimension(
-        &mut decoded.ir_mut(),
-        "D1",
-        50.0,
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
-    );
-    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
+    let regenerated = write_with_dimension(&mut decoded, "D1", 50.0);
     assert!(
         matches!(parameter(regenerated.ir(), "D1").value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 50.0).abs() < EPS_VALUE)
     );
@@ -799,9 +574,7 @@ fn semantic_writer_patches_resolved_feature_sketch_types() {
     );
 
     let source = sldprt_with_body_and_resolved_features(&triangle_body(), &[0, 1, 2, 3, 9]);
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let native = sldprt_native(decoded.ir());
     assert_eq!(native.feature_input_lanes.len(), 1);
@@ -953,9 +726,7 @@ fn semantic_writer_patches_resolved_feature_sketch_types() {
             .count(),
         1
     );
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let regenerated = decode_bytes(encoded);
     let entity = &sldprt_native(regenerated.ir()).feature_input_lanes[0].sketch_entities[1];
     assert_eq!(
         entity.kind(),
@@ -978,34 +749,19 @@ fn semantic_writer_patches_resolved_feature_sketch_types() {
 
 #[test]
 fn semantic_writer_patch_declines_edited_feature_input_class_index() {
-    let source = sldprt_with_body_and_resolved_features(&triangle_body(), &[0]);
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    update_sldprt_native(&mut decoded.ir_mut(), |native| {
-        native.feature_input_lanes[0].classes[0].name = "sgOtherHandle".into();
-    });
-    assert!(crate::resolved_features::validate::validate_native(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
-        decoded.ir()
-    )
-    .unwrap()
-    .iter()
-    .any(|finding| finding.message.contains("class index does not match")));
-
-    let error =
-        crate::test_support::plan_inherited_write_declined(decoded.ir(), decoded.source_fidelity());
-    assert!(error.contains("class index does not match"));
+    assert_edit_declined(
+        sldprt_with_body_and_resolved_features(&triangle_body(), &[0]),
+        |native| {
+            native.feature_input_lanes[0].classes[0].name = "sgOtherHandle".into();
+        },
+        "class index does not match",
+    );
 }
 
 #[test]
 fn semantic_writer_rewrites_feature_input_name_values() {
     let source = sldprt_with_body_and_resolved_features(&triangle_body(), &[0]);
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     let native = sldprt_native(decoded.ir());
     let lane = &native.feature_input_lanes[0];
     let scalars = lane.scalars.len();
@@ -1040,9 +796,7 @@ fn semantic_writer_rewrites_feature_input_name_values() {
 #[test]
 fn semantic_writer_refuses_a_feature_input_name_value_that_disagrees_with_its_payload() {
     let source = sldprt_with_body_and_resolved_features(&triangle_body(), &[0]);
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     let native = sldprt_native(decoded.ir());
     let mut lane = native.feature_input_lanes[0].clone();
     lane.names[1].value = "Depth".into();
@@ -1067,109 +821,57 @@ fn semantic_writer_refuses_a_feature_input_name_value_that_disagrees_with_its_pa
 
 #[test]
 fn semantic_writer_patch_declines_edited_feature_input_scalar_index() {
-    let source = sldprt_with_body_and_resolved_features(&triangle_body(), &[0]);
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    update_sldprt_native(&mut decoded.ir_mut(), |native| {
-        native.feature_input_lanes[0].scalars[0].value =
-            Some(cadmpeg_ir::scalar::FiniteReal::new(0.050).expect("finite test scalar"));
-    });
-    assert!(crate::resolved_features::validate::validate_native(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
-        decoded.ir()
-    )
-    .unwrap()
-    .iter()
-    .any(|finding| finding.message.contains("scalar index does not match")));
+    assert_edit_declined(
+        sldprt_with_body_and_resolved_features(&triangle_body(), &[0]),
+        |native| {
+            native.feature_input_lanes[0].scalars[0].value =
+                Some(cadmpeg_ir::scalar::FiniteReal::new(0.050).expect("finite test scalar"));
+        },
+        "scalar index does not match",
+    );
+}
 
-    let error =
-        crate::test_support::plan_inherited_write_declined(decoded.ir(), decoded.source_fidelity());
-    assert!(error.contains("scalar index does not match"));
+/// Sets `D1` to `millimetres` in a document of `keywords` and the lane payload
+/// `lane`, then reads the value back from the model and from the lane scalar.
+#[track_caller]
+fn assert_d1_edit_reaches_the_lane(keywords: &[u8], lane: &[u8], millimetres: f64, metres: f64) {
+    let mut source = sldprt_with_keywords(keywords);
+    source.extend(make_block(0x45, "Contents/Config-0-ResolvedFeatures", lane));
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
+    ));
+    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
+    let regenerated = write_with_dimension(&mut decoded, "D1", millimetres);
+    let parameter = parameter(regenerated.ir(), "D1");
+    assert!(
+        matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - millimetres).abs() < EPS_VALUE)
+    );
+    let native = sldprt_native(regenerated.ir());
+    assert!(native
+        .feature_input_lanes
+        .iter()
+        .flat_map(|lane| &lane.scalars)
+        .any(|scalar| scalar.value.unwrap().get() == metres));
 }
 
 #[test]
 fn semantic_writer_updates_linked_resolved_feature_scalar() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    assert_d1_edit_reaches_the_lane(
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
         &resolved_features_payload(&[0]),
-    ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    crate::test_support::set_dimension(
-        &mut decoded.ir_mut(),
-        "D1",
         50.0,
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
+        0.05,
     );
-    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
-    let parameter = parameter(regenerated.ir(), "D1");
-    assert!(
-        matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 50.0).abs() < EPS_VALUE)
-    );
-    let native = sldprt_native(regenerated.ir());
-    assert!(native
-        .feature_input_lanes
-        .iter()
-        .flat_map(|lane| &lane.scalars)
-        .any(|scalar| scalar.value.unwrap().get() == 0.05));
 }
 
 #[test]
 fn semantic_writer_types_resolved_relation_scalar() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    assert_d1_edit_reaches_the_lane(
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
         &resolved_features_payload_with_names(&[0], &["Sketch1", "D1"]),
-    ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    crate::test_support::set_dimension(
-        &mut decoded.ir_mut(),
-        "D1",
         500.0,
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
+        0.5,
     );
-    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
-    let parameter = parameter(regenerated.ir(), "D1");
-    assert!(
-        matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 500.0).abs() < EPS_VALUE)
-    );
-    let native = sldprt_native(regenerated.ir());
-    assert!(native
-        .feature_input_lanes
-        .iter()
-        .flat_map(|lane| &lane.scalars)
-        .any(|scalar| scalar.value.unwrap().get() == 0.5));
 }
 
 mod renames;

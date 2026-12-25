@@ -14,23 +14,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::frames::frame_transform;
 use super::super::records::DesignRecords;
 use super::super::warning;
-use crate::design::construction::{AxisValue, PlaneValue};
+use crate::design::construction::FrameValue;
 use crate::design::container::Container;
-use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
-use crate::design::ops::assembly::{
-    MirrorComponents, MirrorOrientation, MirrorPivot, MirrorReversal, Place, PlacementBase,
-};
+use crate::design::ops::assembly::{mirrored_placement, MirrorComponents, Place, PlacementBase};
 use crate::design::ops::body::{ScaleFactors, TransformStep, Transformation};
 use crate::design::refs::Member;
 use crate::design::selection::{PickContext, PickTarget, Picks, StepRef};
-use crate::math::portable::Portable;
 use crate::math::Vector3;
 use crate::report::check::Finding;
-use crate::transform::Transform;
+use crate::transform::{Transform, Turn};
 
 /// The document's linear and angular tolerances.
 #[derive(Clone, Copy)]
@@ -65,7 +60,7 @@ pub(super) fn check_placements(index: &DesignRecords<'_>, findings: &mut Vec<Fin
         .iter()
         .map(|occurrence| (occurrence.id.as_str(), occurrence.prototype.as_str()))
         .collect();
-    for (holder, _, definition) in index.feature_definitions() {
+    for (holder, _, definition) in index.ir.design.feature_definitions() {
         match &definition.operation {
             FeatureOperation::TransformBodies(transform) => {
                 check_transformation(holder, &transform.transformation, within, findings);
@@ -127,7 +122,7 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
             distance,
         } => {
             let direction = direction.resolved.map(Vector3::from)?;
-            translation(direction.scale(literal(distance.as_ref()?)?.get()))
+            translation(direction.scale(distance.as_ref()?.literal()?.get()))
         }
         TransformStep::Components {
             frame: Some(frame),
@@ -135,9 +130,9 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
         } => {
             let frame = frame.resolved.as_ref()?;
             let [x, y, z] = [
-                literal(delta[0].as_ref()?)?.get(),
-                literal(delta[1].as_ref()?)?.get(),
-                literal(delta[2].as_ref()?)?.get(),
+                delta[0].as_ref()?.literal()?.get(),
+                delta[1].as_ref()?.literal()?.get(),
+                delta[2].as_ref()?.literal()?.get(),
             ];
             translation(
                 Vector3::from(frame.x_axis).scale(x)
@@ -149,11 +144,14 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
             translation(to.resolved?.get().vector_from(from.resolved?.get()))
         }
         TransformStep::Rotate { axis, angle } => {
-            rotation(axis.resolved.as_ref()?, literal(angle.as_ref()?)?.get())
+            let axis = axis.resolved.as_ref()?;
+            Turn::new(axis.direction, angle.as_ref()?.literal()?.get())
+                .transform(axis.origin.get())
+                .map(Transform::from)
         }
         TransformStep::FrameToFrame { from, to } => {
-            let from = frame_transform(from.resolved.as_ref()?)?;
-            let to = frame_transform(to.resolved.as_ref()?)?;
+            let from = from.resolved.as_ref()?.to_transform();
+            let to = to.resolved.as_ref()?.to_transform();
             to.compose(from.try_inverse_affine().ok()?).ok()
         }
         TransformStep::Fixed(transform) => Some(*transform),
@@ -181,7 +179,7 @@ fn check_place(
         .placement
         .as_ref()
         .and_then(|placement| placement.resolved.as_ref())
-        .and_then(frame_transform)
+        .map(FrameValue::to_transform)
     else {
         return;
     };
@@ -213,12 +211,10 @@ fn check_place(
     }
 }
 
-/// A result with no orientation is its seed's placement reflected across the
-/// plane; a `SeedAxes` copy about the seed's origin is that reflection with
-/// the seed reversed along its axes. A seed is read where its pick names an
-/// occurrence of the scope's own definition. An opposite-hand result that
-/// places another definition is not checked: that definition's geometry holds
-/// the reflection, so its placement is proper.
+/// A seed is read where its pick names an occurrence of the scope's own
+/// definition. An opposite-hand result that places another definition is not
+/// checked: that definition's geometry holds the reflection, so its placement
+/// is proper.
 fn check_mirror(
     holder: &str,
     mirror: &MirrorComponents,
@@ -227,21 +223,13 @@ fn check_mirror(
     within: Within,
     findings: &mut Vec<Finding>,
 ) {
-    let Some(reflection) = mirror.plane.resolved.as_ref().and_then(reflection) else {
+    let Some(plane) = &mirror.plane.resolved else {
         return;
     };
     let Picks::Named(seeds) = &mirror.seeds.picks else {
         return;
     };
     for (seed, result) in seeds.as_slice().iter().zip(&mirror.results) {
-        let reversal = match &result.orientation {
-            None => Transform::identity(),
-            Some(MirrorOrientation::SeedAxes {
-                reversed,
-                about: Some(MirrorPivot::Origin),
-            }) => reversal(*reversed),
-            Some(_) => continue,
-        };
         let (PickTarget::Component, Some(PickContext::Occurrence(path))) =
             (&seed.target, &seed.context)
         else {
@@ -265,14 +253,15 @@ fn check_mirror(
         ) else {
             continue;
         };
-        let Some(composed) = reflection
-            .compose(*seed_transform)
-            .and_then(|reflected| reflected.compose(reversal))
-            .ok()
-        else {
+        let Some(placement) = mirrored_placement(
+            plane,
+            result.orientation.as_ref(),
+            *seed_transform,
+            *transform,
+        ) else {
             continue;
         };
-        if !within.agree(*transform, composed) {
+        if !within.agree(*transform, placement) {
             warning(
                 findings,
                 holder,
@@ -326,7 +315,7 @@ fn check_containers(index: &DesignRecords<'_>, within: Within, findings: &mut Ve
         else {
             continue;
         };
-        let Some(resolved) = placement.resolved.as_ref().and_then(frame_transform) else {
+        let Some(resolved) = placement.resolved.as_ref().map(FrameValue::to_transform) else {
             continue;
         };
         let mut components = members.iter().filter_map(|member| match member {
@@ -355,13 +344,6 @@ fn check_containers(index: &DesignRecords<'_>, within: Within, findings: &mut Ve
     }
 }
 
-fn literal<T: Copy>(dimension: &Dimension<T>) -> Option<T> {
-    match dimension {
-        Dimension::Literal(value) => Some(*value),
-        Dimension::Parameter(_) | Dimension::Negated(_) => None,
-    }
-}
-
 fn translation(by: Vector3) -> Option<Transform> {
     Transform::affine([
         [1.0, 0.0, 0.0, by.x],
@@ -370,84 +352,20 @@ fn translation(by: Vector3) -> Option<Transform> {
     ])
 }
 
-/// A turn by `angle` about `axis`, right-handed about its direction.
-fn rotation(axis: &AxisValue, angle: f64) -> Option<Transform> {
-    let k = Vector3::from(axis.direction);
-    let (sin, cos) = angle.portable_sin_cos();
-    let linear = [[0usize, 1, 2], [0, 1, 2], [0, 1, 2]];
-    let component = |v: Vector3, i: usize| [v.x, v.y, v.z][i];
-    let mut rows = [[0.0; 4]; 3];
-    for (row, columns) in linear.iter().enumerate() {
-        for &column in columns {
-            let identity = if row == column { 1.0 } else { 0.0 };
-            let cross = match (row, column) {
-                (0, 1) => -k.z,
-                (0, 2) => k.y,
-                (1, 0) => k.z,
-                (1, 2) => -k.x,
-                (2, 0) => -k.y,
-                (2, 1) => k.x,
-                _ => 0.0,
-            };
-            rows[row][column] = cos * identity
-                + sin * cross
-                + (1.0 - cos) * component(k, row) * component(k, column);
-        }
-    }
-    let about = Transform::affine(rows)?;
-    let origin = axis.origin.get();
-    let to = translation(Vector3::new(origin.x, origin.y, origin.z))?;
-    let from = translation(Vector3::new(-origin.x, -origin.y, -origin.z))?;
-    to.compose(about).ok()?.compose(from).ok()
-}
-
-/// The reflection across `plane`.
-fn reflection(plane: &PlaneValue) -> Option<Transform> {
-    let n = Vector3::from(plane.normal);
-    let origin = plane.origin.get();
-    let offset = 2.0 * (origin.x * n.x + origin.y * n.y + origin.z * n.z);
-    let component = |i: usize| [n.x, n.y, n.z][i];
-    let mut rows = [[0.0; 4]; 3];
-    for (row, values) in rows.iter_mut().enumerate() {
-        for (column, value) in values.iter_mut().take(3).enumerate() {
-            let identity = if row == column { 1.0 } else { 0.0 };
-            *value = identity - 2.0 * component(row) * component(column);
-        }
-        values[3] = offset * component(row);
-    }
-    Transform::affine(rows)
-}
-
-/// The reversal of the seed's own axes through its origin.
-fn reversal(reversed: MirrorReversal) -> Transform {
-    let signs = match reversed {
-        MirrorReversal::X => [-1.0, 1.0, 1.0],
-        MirrorReversal::Y => [1.0, -1.0, 1.0],
-        MirrorReversal::Z => [1.0, 1.0, -1.0],
-        MirrorReversal::All => [-1.0, -1.0, -1.0],
-    };
-    Transform::affine([
-        [signs[0], 0.0, 0.0, 0.0],
-        [0.0, signs[1], 0.0, 0.0],
-        [0.0, 0.0, signs[2], 0.0],
-    ])
-    .unwrap_or_default()
-}
-
 /// A scale with literal factors, applied in the placed definition's own axes.
 fn scale_transform(scale: &ScaleFactors) -> Option<Transform> {
     let [x, y, z] = match scale {
         ScaleFactors::Uniform(factor) => {
-            let factor = literal(factor)?.get();
+            let factor = factor.literal()?.get();
             [factor; 3]
         }
         ScaleFactors::PerAxis {
             factors,
             frame: None,
         } => [
-            literal(factors[0].as_ref()?)?.get(),
-            literal(factors[1].as_ref()?)?.get(),
-            literal(factors[2].as_ref()?)?.get(),
+            factors[0].as_ref()?.literal()?.get(),
+            factors[1].as_ref()?.literal()?.get(),
+            factors[2].as_ref()?.literal()?.get(),
         ],
         ScaleFactors::PerAxis { frame: Some(_), .. } => return None,
     };

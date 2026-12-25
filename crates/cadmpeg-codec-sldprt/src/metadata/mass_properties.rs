@@ -198,14 +198,7 @@ pub(crate) fn append(
 }
 
 fn property_configuration_index(name: &str) -> Option<u32> {
-    let digits = name.strip_prefix(PROPERTY_PREFIX)?;
-    if digits.is_empty()
-        || !digits.bytes().all(|byte| byte.is_ascii_digit())
-        || (digits.len() > 1 && digits.starts_with('0'))
-    {
-        return None;
-    }
-    digits.parse().ok()
+    super::canonical_decimal(name.strip_prefix(PROPERTY_PREFIX)?)
 }
 
 fn saved_measures(attribute: &SourceAttribute) -> Option<SavedMeasures> {

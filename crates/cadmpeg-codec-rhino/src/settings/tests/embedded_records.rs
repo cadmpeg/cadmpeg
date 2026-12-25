@@ -255,7 +255,7 @@ fn rendering_attributes_parse_object_mapping_and_future_suffix() {
         &mut warnings,
     )
     .expect("object reader consumes mapping channels and leaves the suffix bounded");
-    assert_eq!(range, 0..bytes.len());
+    assert_eq!(range.range, 0..bytes.len());
     assert!(warnings.is_empty());
 }
 
@@ -310,27 +310,43 @@ fn rendering_attributes_accept_nonempty_obsolete_material_mapping_channels() {
         &mut warnings,
     )
     .expect("valid obsolete material mapping channels are consumed");
-    assert_eq!(range, 0..bytes.len());
+    assert_eq!(range.range, 0..bytes.len());
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// The empty model attributes child of a direct version 8 record.
+fn model_attributes() -> Vec<u8> {
+    crc_chunk(ArchiveVersion::V8, 0x4000_8002, &[])
+}
+
+/// The body of a direct version 8 record: its version words and its model
+/// attributes child.
+fn v8_record_body(major: i32, minor: i32) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend(major.to_le_bytes());
+    body.extend(minor.to_le_bytes());
+    body.extend(model_attributes());
+    body
+}
+
+/// The record chunk of `body`, whose checksum excludes the model attributes child.
+fn v8_record_chunk(body: &[u8]) -> Vec<u8> {
+    #[allow(clippy::single_range_in_vec_init)] // The range is one checksum child.
+    crc_chunk_excluding(
+        ArchiveVersion::V8,
+        0x4000_8000,
+        body,
+        std::slice::from_ref(&(8..8 + model_attributes().len())),
+    )
 }
 
 #[test]
 fn future_linetype_extension_stops_at_unknown_code() {
     let archive = ArchiveVersion::V8;
-    let model_attributes = crc_chunk(archive, 0x4000_8002, &[]);
-    let mut body = Vec::new();
-    body.extend(2_i32.to_le_bytes());
-    body.extend(4_i32.to_le_bytes());
-    body.extend(&model_attributes);
+    let mut body = v8_record_body(2, 4);
     body.extend(0_i32.to_le_bytes());
     body.extend([7, 0xaa, 0xbb, 0, 0xde]);
-    #[allow(clippy::single_range_in_vec_init)] // The range is one checksum child.
-    let chunk = crc_chunk_excluding(
-        archive,
-        0x4000_8000,
-        &body,
-        std::slice::from_ref(&(8..8 + model_attributes.len())),
-    );
+    let chunk = v8_record_chunk(&body);
     let mut reader = BoundedReader::new(&chunk, 0, chunk.len()).expect("bounded linetype");
     let mut warnings = Diagnostics::new();
     let descriptor = settings::parse_direct_linetype(&chunk, &mut reader, archive, &mut warnings)
@@ -343,23 +359,14 @@ fn future_linetype_extension_stops_at_unknown_code() {
 #[test]
 fn embedded_linetype_accepts_unset_and_future_segment_tags() {
     let archive = ArchiveVersion::V8;
-    let model_attributes = crc_chunk(archive, 0x4000_8002, &[]);
-    let mut body = Vec::new();
-    body.extend(2_i32.to_le_bytes());
-    body.extend(4_i32.to_le_bytes());
-    body.extend(&model_attributes);
+    let mut body = v8_record_body(2, 4);
     body.extend(2_i32.to_le_bytes());
     body.extend(1.5_f64.to_le_bytes());
     body.extend(0xffff_ffff_u32.to_le_bytes());
     body.extend(2.5_f64.to_le_bytes());
     body.extend(7_u32.to_le_bytes());
     body.push(0);
-    let chunk = crc_chunk_excluding(
-        archive,
-        0x4000_8000,
-        &body,
-        std::slice::from_ref(&(8..8 + model_attributes.len())),
-    );
+    let chunk = v8_record_chunk(&body);
     let mut reader = BoundedReader::new(&chunk, 0, chunk.len()).expect("bounded linetype");
     let mut warnings = Diagnostics::new();
     let descriptor = settings::parse_direct_linetype(&chunk, &mut reader, archive, &mut warnings)
@@ -396,24 +403,14 @@ fn legacy_embedded_linetype_accepts_unset_and_future_segment_tags() {
 #[test]
 fn linetype_out_of_order_id_leaves_value_at_boundary() {
     let archive = ArchiveVersion::V8;
-    let model_attributes = crc_chunk(archive, 0x4000_8002, &[]);
-    let mut body = Vec::new();
-    body.extend(2_i32.to_le_bytes());
-    body.extend(4_i32.to_le_bytes());
-    body.extend(&model_attributes);
+    let mut body = v8_record_body(2, 4);
     body.extend(0_i32.to_le_bytes());
     body.push(3);
     body.extend(2.0_f64.to_le_bytes());
     // Item 1 follows item 3. The source cascade consumes the ID and closes;
     // the one-byte value has no generic width.
     body.extend([1, 0xaa]);
-    #[allow(clippy::single_range_in_vec_init)] // The range is one checksum child.
-    let chunk = crc_chunk_excluding(
-        archive,
-        0x4000_8000,
-        &body,
-        std::slice::from_ref(&(8..8 + model_attributes.len())),
-    );
+    let chunk = v8_record_chunk(&body);
     let mut reader = BoundedReader::new(&chunk, 0, chunk.len()).expect("bounded linetype");
     let mut warnings = Diagnostics::new();
     settings::parse_direct_linetype(&chunk, &mut reader, archive, &mut warnings)
@@ -425,19 +422,9 @@ fn linetype_out_of_order_id_leaves_value_at_boundary() {
 #[test]
 fn future_section_style_extension_stops_at_unknown_code() {
     let archive = ArchiveVersion::V8;
-    let model_attributes = crc_chunk(archive, 0x4000_8002, &[]);
-    let mut body = Vec::new();
-    body.extend(1_i32.to_le_bytes());
-    body.extend(4_i32.to_le_bytes());
-    body.extend(&model_attributes);
+    let mut body = v8_record_body(1, 4);
     body.extend([12, 0xaa, 0xbb, 0, 0xde]);
-    #[allow(clippy::single_range_in_vec_init)] // The range is one checksum child.
-    let chunk = crc_chunk_excluding(
-        archive,
-        0x4000_8000,
-        &body,
-        std::slice::from_ref(&(8..8 + model_attributes.len())),
-    );
+    let chunk = v8_record_chunk(&body);
     let mut reader = BoundedReader::new(&chunk, 0, chunk.len()).expect("bounded section style");
     let mut warnings = Diagnostics::new();
     let descriptor =
@@ -451,23 +438,13 @@ fn future_section_style_extension_stops_at_unknown_code() {
 #[test]
 fn section_style_out_of_order_id_leaves_value_at_boundary() {
     let archive = ArchiveVersion::V8;
-    let model_attributes = crc_chunk(archive, 0x4000_8002, &[]);
-    let mut body = Vec::new();
-    body.extend(1_i32.to_le_bytes());
-    body.extend(1_i32.to_le_bytes());
-    body.extend(&model_attributes);
+    let mut body = v8_record_body(1, 1);
     body.push(5);
     body.extend(2.0_f64.to_le_bytes());
     // The source reader has passed item 1 after consuming item 5. It reads
     // this ID and closes the anonymous chunk; the value has no generic width.
     body.extend([1, 0xaa]);
-    #[allow(clippy::single_range_in_vec_init)] // The range is one checksum child.
-    let chunk = crc_chunk_excluding(
-        archive,
-        0x4000_8000,
-        &body,
-        std::slice::from_ref(&(8..8 + model_attributes.len())),
-    );
+    let chunk = v8_record_chunk(&body);
     let mut reader = BoundedReader::new(&chunk, 0, chunk.len()).expect("bounded section style");
     let mut warnings = Diagnostics::new();
     settings::parse_direct_section_style(&chunk, &mut reader, archive, &mut warnings)

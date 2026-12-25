@@ -97,6 +97,10 @@ impl CodecBackend for UsdCodec {
         Ok(detect::confidence(prefix.window()))
     }
 
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| usdz::is_layer_name(name))
+    }
+
     fn inspect_impl(
         &self,
         ctx: &DecodeContext<'_>,
@@ -149,7 +153,9 @@ impl EncoderBackend for UsdCodec {
         let binary = target
             .synthesized_row()
             .is_some_and(|(_, entry)| entry.id == dialect::registry_ids::USD_USDC_0_8_0);
-        let (mut body, members, stored) = writer::plan(ctx, input, &target, packaged, binary)?;
+        let spool = (!packaged && !binary).then_some(input.spool).flatten();
+        let (mut body, members, stored) =
+            writer::plan(ctx, input, &target, packaged, binary, spool)?;
         if binary {
             let (bytes, left_out) = crate_layer(ctx, &body.bytes, stored)?;
             body.bytes = bytes;

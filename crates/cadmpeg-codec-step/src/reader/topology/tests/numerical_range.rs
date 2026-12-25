@@ -6,11 +6,11 @@ use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::math::Point2;
 
 fn with_context<T>(run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits policy");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        b"",
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        run,
+    )
 }
 fn plane() -> (cadmpeg_ir::CadIr, SurfaceId) {
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -29,6 +29,21 @@ fn plane() -> (cadmpeg_ir::CadIr, SurfaceId) {
     });
     (ir, id)
 }
+/// The fit of `pcurve` over [-1, 1] to the declared ends (0, 0, 0) and (7, 7, 7).
+#[track_caller]
+fn declared_fit(ir: &cadmpeg_ir::CadIr, id: &SurfaceId, pcurve: &PcurveGeometry) -> Option<f64> {
+    pcurve_declared_endpoint_fit_directed(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &ModelIndex::new_model_only(ir),
+        id,
+        pcurve,
+        [-1., 1.],
+        Point3::new(0., 0., 0.),
+        Point3::new(7., 7., 7.),
+    )
+    .expect("compute the pcurve declared endpoint fit directed")
+}
+
 #[test]
 fn numerical_0922b_pcurve_knot_units() {
     let (ir, id) = plane();
@@ -305,7 +320,8 @@ fn numerical_0922b_pcurve_retains_finite_seed_when_step_overflows() {
             &id,
             &pcurve,
             Point3::new(1e200, 0., 0.),
-            0.
+            0.,
+            COINCIDENCE_TOLERANCE,
         )
         .expect("compute the mapped pcurve closest"),
         Some((1e200, 0.))
@@ -331,7 +347,6 @@ fn a_declared_pcurve_fit_with_an_overflowing_end_is_measured_at_its_finite_end()
     // On the plane at x = MAX, the line end u = MAX has no finite point and
     // the start u = -MAX maps to the model origin.
     let (ir, id) = plane_at(f64::MAX);
-    let index = ModelIndex::new_model_only(&ir);
     let pcurve = PcurveGeometry::Line(
         cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
             Point2::new(0., 0.),
@@ -339,19 +354,7 @@ fn a_declared_pcurve_fit_with_an_overflowing_end_is_measured_at_its_finite_end()
         )
         .unwrap(),
     );
-    assert_eq!(
-        pcurve_declared_endpoint_fit_directed(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &index,
-            &id,
-            &pcurve,
-            [-1., 1.],
-            Point3::new(0., 0., 0.),
-            Point3::new(7., 7., 7.),
-        )
-        .expect("compute the pcurve declared endpoint fit directed"),
-        Some(0.)
-    );
+    assert_eq!(declared_fit(&ir, &id, &pcurve), Some(0.));
 }
 
 #[test]
@@ -384,6 +387,7 @@ fn the_mapped_pcurve_search_halves_a_step_whose_point_overflows() {
         &parabola,
         target,
         1e152,
+        COINCIDENCE_TOLERANCE,
     )
     .expect("compute the mapped pcurve closest")
     .unwrap();
@@ -415,7 +419,6 @@ fn a_declared_pcurve_fit_with_an_overflowing_placed_end_misses_by_an_infinite_di
         )
         .unwrap(),
     ));
-    let index = ModelIndex::new_model_only(&ir);
     let pcurve = PcurveGeometry::Line(
         cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
             Point2::new(0., 0.),
@@ -423,19 +426,7 @@ fn a_declared_pcurve_fit_with_an_overflowing_placed_end_misses_by_an_infinite_di
         )
         .unwrap(),
     );
-    assert_eq!(
-        pcurve_declared_endpoint_fit_directed(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &index,
-            &id,
-            &pcurve,
-            [-1., 1.],
-            Point3::new(0., 0., 0.),
-            Point3::new(7., 7., 7.),
-        )
-        .expect("compute the pcurve declared endpoint fit directed"),
-        Some(f64::INFINITY)
-    );
+    assert_eq!(declared_fit(&ir, &id, &pcurve), Some(f64::INFINITY));
 }
 
 #[test]
@@ -443,7 +434,6 @@ fn a_declared_pcurve_fit_with_an_overflowing_line_end_is_measured_at_its_finite_
     // The line reaches u = MAX + MAX at its end, which the plane maps to no
     // finite point, and u = 0 at its start, which it maps to the origin.
     let (ir, id) = plane();
-    let index = ModelIndex::new_model_only(&ir);
     let pcurve = PcurveGeometry::Line(
         cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
             Point2::new(f64::MAX, 0.),
@@ -451,19 +441,7 @@ fn a_declared_pcurve_fit_with_an_overflowing_line_end_is_measured_at_its_finite_
         )
         .unwrap(),
     );
-    assert_eq!(
-        pcurve_declared_endpoint_fit_directed(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &index,
-            &id,
-            &pcurve,
-            [-1., 1.],
-            Point3::new(0., 0., 0.),
-            Point3::new(7., 7., 7.),
-        )
-        .expect("compute the pcurve declared endpoint fit directed"),
-        Some(0.)
-    );
+    assert_eq!(declared_fit(&ir, &id, &pcurve), Some(0.));
 }
 
 #[test]
@@ -501,6 +479,7 @@ fn certified_pcurve_endpoint_does_not_repeat_tangents_or_seed_searches() {
         &pcurve,
         Point3::new(0.0, 0.0, 1.0),
         0.0,
+        COINCIDENCE_TOLERANCE,
     )
     .unwrap()
     .unwrap();

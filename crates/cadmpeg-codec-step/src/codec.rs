@@ -94,6 +94,10 @@ impl CodecBackend for StepCodec {
         })
     }
 
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| archive::is_root_name(name))
+    }
+
     fn inspect_impl(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -559,14 +563,9 @@ pub(crate) fn is_part26_hdf5(bytes: &[u8]) -> bool {
 }
 
 pub(crate) fn is_part28_xml(bytes: &[u8]) -> bool {
-    let bytes = &bytes[..bytes.len().min(4096)];
-    let Some((name, attributes)) = xml_root_start_tag(bytes) else {
+    let Some((local_name, attributes)) = xml_root(bytes) else {
         return false;
     };
-    let local_name = name
-        .iter()
-        .rposition(|byte| *byte == b':')
-        .map_or(name, |separator| &name[separator + 1..]);
     if local_name.eq_ignore_ascii_case(b"iso_10303_28")
         || ascii_starts_with(local_name, b"iso_10303_28_")
     {
@@ -594,6 +593,18 @@ fn ascii_starts_with(value: &[u8], prefix: &[u8]) -> bool {
             .iter()
             .zip(prefix)
             .all(|(value, prefix)| value.eq_ignore_ascii_case(prefix))
+}
+
+/// The local name and attributes of the root element within the first 4096
+/// bytes.
+fn xml_root(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let bytes = &bytes[..bytes.len().min(4096)];
+    let (name, attributes) = xml_root_start_tag(bytes)?;
+    let local_name = name
+        .iter()
+        .rposition(|byte| *byte == b':')
+        .map_or(name, |separator| &name[separator + 1..]);
+    Some((local_name, attributes))
 }
 
 fn xml_root_start_tag(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
@@ -730,14 +741,9 @@ fn xml_attribute_value(
 }
 
 pub(crate) fn is_ap242_bo_model_xml(bytes: &[u8]) -> bool {
-    let bytes = &bytes[..bytes.len().min(4096)];
-    let Some((name, attributes)) = xml_root_start_tag(bytes) else {
+    let Some((local_name, attributes)) = xml_root(bytes) else {
         return false;
     };
-    let local_name = name
-        .iter()
-        .rposition(|byte| *byte == b':')
-        .map_or(name, |separator| &name[separator + 1..]);
     // BM-03: the published namespace must be bound on the Uos document
     // element. Text, comments, schemaLocation values, and local names do not
     // identify the alternate encoding.

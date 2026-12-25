@@ -12,6 +12,7 @@ use crate::geometry::{
 };
 use crate::math::{Point3, Vector3};
 use crate::scalar::PositiveReal;
+use crate::test_support::with_depth_limit;
 use crate::transform::Transform;
 use cadmpeg_core::serde_erase::json;
 
@@ -58,16 +59,14 @@ fn radii_that_round_to_one_value_keep_the_ellipse_order() {
         .expect("the scaled radii keep their order");
     assert_eq!(scaled_radii(&scaled), [48.26, 48.26]);
 
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     for scale_value in [25.4, 1000.0, 0.1, 0.0254, 3.0e-7] {
         let mut minor = 1.0e-3_f64;
         for _ in 0..4096 {
             let major = f64::from_bits(minor.to_bits() + 1);
             let [scaled_major, scaled_minor] = scaled_radii(
                 &ellipse(major, minor)
-                    .scaled(
-                        &cadmpeg_core::decode::test_support::service_decode_context(),
-                        scale(scale_value),
-                    )
+                    .scaled(&ctx, scale(scale_value))
                     .expect("fixture scaling admission")
                     .expect("a positive scale keeps the order of two admitted radii"),
             );
@@ -543,18 +542,6 @@ fn a_scaled_polygonal_surface_keeps_its_triangles_and_refuses_only_overflow() {
             .expect("fixture scaling admission"),
         refusal("chordal_deflection must be finite and non-negative")
     );
-}
-
-fn with_depth_limit<T>(
-    depth: u64,
-    run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
-) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth;
-    let (ctx, _) =
-        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).expect("root");
-    run(&ctx)
 }
 
 fn scaling_curve(x: f64, rational: bool) -> SolvedCurveGeometry {

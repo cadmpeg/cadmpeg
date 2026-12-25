@@ -113,17 +113,7 @@ fn a_fixed_line_states_a_fixed_relation_of_its_entity() {
         })
         .collect::<Vec<_>>();
     assert_eq!(stated, [(entity.id(), Some(fixed.as_str()))]);
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code != F3dLossCode::SketchFixedLineUnprojected.kind()));
-    let assumed = losses
-        .iter()
-        .filter(|loss| loss.code == F3dLossCode::SketchFixedLineAssumed.kind())
-        .collect::<Vec<_>>();
-    assert_eq!(assumed.len(), 1, "{losses:?}");
-    assert!(assumed[0]
-        .message
-        .starts_with(&format!("1 planar sketch line(s) in {scope} store")));
+    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
@@ -132,9 +122,6 @@ fn a_fixed_line_without_a_planar_entity_keeps_its_unprojected_loss() {
     let curves = [line(&scope, 10, 43, true)];
     let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
     assert!(sketches.constraints.is_empty());
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code != F3dLossCode::SketchFixedLineAssumed.kind()));
     let unprojected = losses
         .iter()
         .filter(|loss| loss.code == F3dLossCode::SketchFixedLineUnprojected.kind())
@@ -143,6 +130,64 @@ fn a_fixed_line_without_a_planar_entity_keeps_its_unprojected_loss() {
     assert!(unprojected[0]
         .message
         .starts_with(&format!("1 planar sketch line(s) in {scope} store")));
+}
+
+fn circle(scope: &str, record_index: u32, owner: u32, fixed: bool) -> SketchCurveIdentity {
+    SketchCurveIdentity {
+        geometry: Some(
+            SketchCurveGeometry::arc(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                f64::from(record_index),
+                0.0,
+                std::f64::consts::TAU,
+            )
+            .unwrap(),
+        ),
+        ..line(scope, record_index, owner, fixed)
+    }
+}
+
+#[test]
+fn a_fixed_circle_states_a_fixed_relation_of_its_entity() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let curves = [circle(&scope, 10, 42, true), circle(&scope, 11, 42, false)];
+    let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
+    let fixed = format!("{scope}:curve#10");
+    let entity = sketches
+        .entities
+        .iter()
+        .find(|entity| entity.native_ref.as_deref() == Some(fixed.as_str()))
+        .expect("the circle projects");
+    let stated = sketches
+        .constraints
+        .iter()
+        .filter_map(|constraint| match &constraint.definition {
+            SketchConstraintDefinition::Fixed { entity } => {
+                Some((entity, constraint.native_ref.as_deref()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(stated, [(entity.id(), Some(fixed.as_str()))]);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_fixed_circle_without_a_planar_entity_keeps_its_unprojected_loss() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let curves = [circle(&scope, 10, 43, true)];
+    let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
+    assert!(sketches.constraints.is_empty());
+    let unprojected = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::SketchFixedLineUnprojected.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(unprojected.len(), 1);
+    assert!(unprojected[0]
+        .message
+        .starts_with(&format!("1 circular sketch curve(s) in {scope} store")));
 }
 
 #[test]

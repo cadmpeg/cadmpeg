@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Integration tests for STEP length-unit reporting and assumed-default losses.
 
-use std::io::Cursor;
-
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::Severity;
 use serde_json::Value;
 
 use crate::loss::StepLossCode;
+use crate::test_support::exchange::decode_source;
 use crate::StepCodec;
 
 fn decode_exchange(data_section: &str) -> DecodeResult {
@@ -19,12 +18,7 @@ fn decode_exchange(data_section: &str) -> DecodeResult {
          FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\n\
          ENDSEC;\nDATA;\n{data_section}\nENDSEC;\nEND-ISO-10303-21;\n"
     );
-    StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.as_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode inline STEP exchange")
+    decode_source(source.as_bytes())
 }
 
 fn step_length_unit_json(result: &DecodeResult) -> Value {
@@ -327,4 +321,29 @@ fn step_writer_marks_si_millimetre_length_units_regenerated_and_drops_others() {
     assert_eq!(omitted.len(), 1);
     assert!(omitted[0].message.contains("length_units"));
     assert!(omitted[0].message.contains("millimetres"));
+}
+
+/// An exchange with an empty DATA section states no length and no angle, so no
+/// unit is missing from it.
+#[test]
+fn an_exchange_without_instances_has_no_unit_to_assume() {
+    let reported = |records: &str| {
+        let result = decode_exchange(records);
+        [
+            StepLossCode::DocumentLengthUnitAssumed,
+            StepLossCode::DocumentAngleUnitUnresolved,
+        ]
+        .map(|code| {
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == code.kind())
+        })
+    };
+    assert_eq!(reported(""), [false, false]);
+    assert_eq!(
+        reported("#1=CARTESIAN_POINT('',(1.,0.,0.));\n"),
+        [true, true]
+    );
 }

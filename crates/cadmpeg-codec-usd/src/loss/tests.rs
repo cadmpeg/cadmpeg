@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
-
 use super::UsdLossCode;
 
 /// Value-level golden: the stable string form of every code, pinned.
@@ -12,6 +10,7 @@ fn code_strings_are_pinned() {
         codes,
         [
             "source.dialect-unverified",
+            "metadata.header-controls-omitted",
             "composition.sublayers-not-composed",
             "composition.external-arc",
             "composition.layer-unavailable",
@@ -53,7 +52,9 @@ fn code_strings_are_pinned() {
             "physics.property-not-transferred",
             "export.vertex-precision",
             "export.face-not-written",
+            "export.mesh-coarse",
             "export.curve-not-written",
+            "export.curve-range-not-written",
             "export.channel-not-written",
             "export.display-mesh-not-written",
             "export.mesh-role-unresolved",
@@ -72,6 +73,8 @@ fn code_strings_are_pinned() {
             "export.group-face-not-written",
             "export.occurrence-state-not-written",
             "export.reference-not-written",
+            "export.edge-range-assumed",
+            "export.vertex-tolerance-widened",
         ]
     );
 }
@@ -79,18 +82,10 @@ fn code_strings_are_pinned() {
 /// Codes are unique and use the stable `family.detail` kebab shape.
 #[test]
 fn codes_are_unique_and_well_formed() {
-    let mut seen = BTreeSet::new();
-    for code in UsdLossCode::ALL {
-        let text = code.code();
-        assert!(seen.insert(text), "duplicate code {text}");
-        let (family, detail) = text.split_once('.').expect("family.detail shape");
-        assert!(!family.is_empty() && !detail.is_empty());
-        assert!(
-            text.bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'.' || byte == b'-'),
-            "code {text} is not lowercase kebab"
-        );
-    }
+    cadmpeg_test_support::losses::assert_codes_well_formed(
+        UsdLossCode::ALL.iter().map(|code| code.code()),
+        u8::is_ascii_lowercase,
+    );
 }
 
 /// The note builder fixes severity from the code.

@@ -8,10 +8,12 @@ use cadmpeg_core::CodecError;
 const BLOCK_MODE: u8 = 0x80;
 const CLEAR: u16 = 256;
 
+/// Expands one stream. `expected_length` is the length that the container
+/// declares for the expansion, or `None` where it declares none.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     data: &[u8],
-    expected_length: usize,
+    expected_length: Option<usize>,
 ) -> Result<Option<Vec<u8>>, CodecError> {
     if data.get(unix_compress::MAGIC..unix_compress::FLAGS) != Some(&[0x1f, 0x9d]) {
         return Ok(None);
@@ -28,7 +30,9 @@ pub(crate) fn decode(
     }
     let block_mode = flags & BLOCK_MODE != 0;
     let dictionary_limit = 1usize << max_bits;
-    let mut output = ctx.begin_expand(ExpandSpec::Exact(u64_from_index(expected_length)))?;
+    let mut output = ctx.begin_expand(expected_length.map_or(ExpandSpec::Unknown, |length| {
+        ExpandSpec::Exact(u64_from_index(length))
+    }))?;
     let mut prefix = ctx.alloc_filled(dictionary_limit, 0u16, "creo LZW prefix slots")?;
     let mut suffix = ctx.alloc_filled(dictionary_limit, 0u8, "creo LZW suffix slots")?;
     for (value, slot) in suffix.iter_mut().take(256).enumerate() {
@@ -51,7 +55,7 @@ pub(crate) fn decode(
     let Ok(mut final_byte) = u8::try_from(first) else {
         return Ok(None);
     };
-    if expected_length == 0 {
+    if expected_length == Some(0) {
         return Ok(None);
     }
     output.write(&[final_byte])?;
@@ -80,7 +84,7 @@ pub(crate) fn decode(
             written = written
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("Creo LZW expansion length overflows"))?;
-            if written > expected_length {
+            if expected_length.is_some_and(|expected| written > expected) {
                 return Err(CodecError::malformed(
                     "Creo LZW expansion exceeds its TOC length",
                 ));
@@ -123,7 +127,7 @@ pub(crate) fn decode(
         else {
             return Ok(None);
         };
-        if next_written > expected_length {
+        if expected_length.is_some_and(|expected| next_written > expected) {
             return Err(CodecError::malformed(
                 "Creo LZW expansion exceeds its TOC length",
             ));
@@ -145,7 +149,7 @@ pub(crate) fn decode(
         old_code = input_code;
     }
 
-    if written != expected_length {
+    if expected_length.is_some_and(|expected| written != expected) {
         return Err(CodecError::malformed(
             "Creo LZW expansion does not equal its TOC length",
         ));
@@ -235,17 +239,7 @@ impl<'a> CodeReader<'a> {
 
 #[cfg(test)]
 mod tests {
-    fn codes(values: &[u16]) -> Vec<u8> {
-        let mut bytes = vec![0; values.len().saturating_mul(9).div_ceil(8)];
-        for (index, value) in values.iter().copied().enumerate() {
-            for bit in 0..9 {
-                bytes[(index * 9 + bit) / 8] |= u8::try_from((value >> bit) & 1)
-                    .expect("required invariant")
-                    << ((index * 9 + bit) % 8);
-            }
-        }
-        bytes
-    }
+    use crate::test_support::nine_bit_codes;
 
     use super::CLEAR;
 
@@ -254,7 +248,7 @@ mod tests {
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
             .expect("test stream is admitted");
-        match super::decode(&ctx, data, expected_length) {
+        match super::decode(&ctx, data, Some(expected_length)) {
             Ok(value) => value,
             Err(cadmpeg_core::CodecError::Malformed(_)) => None,
             Err(error) => panic!("test stream resource refusal: {error}"),
@@ -273,10 +267,10 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&stream, &arena, &policy)
             .expect("small compressed input is admitted");
         assert_eq!(
-            super::decode(&ctx, &stream, 3).expect("first section is admitted"),
+            super::decode(&ctx, &stream, Some(3)).expect("first section is admitted"),
             Some(b"ABC".to_vec())
         );
-        let error = super::decode(&ctx, &stream, 3)
+        let error = super::decode(&ctx, &stream, Some(3))
             .expect_err("second section exceeds the remaining two bytes");
         assert!(matches!(
             error,
@@ -295,6 +289,17 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_without_a_declared_length_expands_to_its_last_code() {
+        let stream = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
+        crate::decode::with_service_context(|ctx| {
+            assert_eq!(
+                super::decode(ctx, &stream, None).expect("bounded expansion"),
+                Some(b"ABC".to_vec())
+            );
+        });
+    }
+
+    #[test]
     fn rejects_invalid_header_flags() {
         assert_eq!(decode(&[0x1f, 0x9d, 0x08], 0), None);
         assert_eq!(decode(&[0x1f, 0x9d, 0x30], 0), None);
@@ -308,7 +313,7 @@ mod tests {
     #[test]
     fn non_block_mode_starts_with_literal_dictionary_slot_256() {
         let mut stream = vec![0x1f, 0x9d, 0x10];
-        stream.extend(codes(&[u16::from(b'A'), u16::from(b'A'), 256]));
+        stream.extend(nine_bit_codes(&[u16::from(b'A'), u16::from(b'A'), 256]));
         assert_eq!(decode(&stream, 4), Some(b"AAAA".to_vec()));
     }
 
@@ -360,10 +365,10 @@ mod tests {
     #[test]
     fn block_mode_clear_reserves_the_clear_code() {
         let mut stream = vec![0x1f, 0x9d, 0x90];
-        let mut first_block = codes(&[u16::from(b'A'), CLEAR]);
+        let mut first_block = nine_bit_codes(&[u16::from(b'A'), CLEAR]);
         first_block.resize(9, 0);
         stream.extend(first_block);
-        stream.extend(codes(&[u16::from(b'B'), u16::from(b'C'), 257]));
+        stream.extend(nine_bit_codes(&[u16::from(b'B'), u16::from(b'C'), 257]));
         assert_eq!(decode(&stream, 5), Some(b"ABCBC".to_vec()));
     }
     #[test]
@@ -371,7 +376,7 @@ mod tests {
         let stream = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
         crate::decode::with_service_context(|ctx| {
             assert!(matches!(
-                super::decode(ctx, &stream, 1),
+                super::decode(ctx, &stream, Some(1)),
                 Err(cadmpeg_core::CodecError::Malformed(_))
             ));
         });
@@ -380,10 +385,10 @@ mod tests {
     #[test]
     fn lzw_rejects_invalid_code_after_declared_prefix() {
         let mut stream = vec![0x1f, 0x9d, 0x10];
-        stream.extend(codes(&[65, 400]));
+        stream.extend(nine_bit_codes(&[65, 400]));
         crate::decode::with_service_context(|ctx| {
             assert!(matches!(
-                super::decode(ctx, &stream, 1),
+                super::decode(ctx, &stream, Some(1)),
                 Err(cadmpeg_core::CodecError::Malformed(_))
             ));
         });
@@ -394,7 +399,7 @@ mod tests {
         let stream = [0x1f, 0x9d, 0x10, 0x41, 0x80];
         crate::decode::with_service_context(|ctx| {
             assert!(matches!(
-                super::decode(ctx, &stream, 1),
+                super::decode(ctx, &stream, Some(1)),
                 Err(cadmpeg_core::CodecError::Malformed(_))
             ));
         });
@@ -402,13 +407,13 @@ mod tests {
     #[test]
     fn lzw_rejects_invalid_clear_literal_after_declared_prefix() {
         let mut stream = vec![0x1f, 0x9d, 0x90];
-        let mut first_block = codes(&[u16::from(b'A'), CLEAR]);
+        let mut first_block = nine_bit_codes(&[u16::from(b'A'), CLEAR]);
         first_block.resize(9, 0);
         stream.extend(first_block);
-        stream.extend(codes(&[CLEAR]));
+        stream.extend(nine_bit_codes(&[CLEAR]));
         crate::decode::with_service_context(|ctx| {
             assert!(matches!(
-                super::decode(ctx, &stream, 1),
+                super::decode(ctx, &stream, Some(1)),
                 Err(cadmpeg_core::CodecError::Malformed(_))
             ));
         });

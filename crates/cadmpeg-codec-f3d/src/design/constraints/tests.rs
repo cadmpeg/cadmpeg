@@ -22,28 +22,24 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
+/// A degree one NURBS segment between `poles` with weights 1 and 2.
+fn weighted_segment(poles: [Point2; 2]) -> SketchGeometry {
+    SketchGeometry::Curve(PlanarCurve::Nurbs(
+        PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            poles.to_vec(),
+            Some(vec![1.0, 2.0]),
+            false,
+        )
+        .unwrap(),
+    ))
+}
+
 #[test]
 fn translated_nurbs_match_borrowed_rational_poles() {
-    let source = SketchGeometry::Curve(PlanarCurve::Nurbs(
-        PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(1.0, 0.0), Point2::new(2.0, 0.0)],
-            Some(vec![1.0, 2.0]),
-            false,
-        )
-        .unwrap(),
-    ));
-    let shifted = SketchGeometry::Curve(PlanarCurve::Nurbs(
-        PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(4.0, 5.0), Point2::new(5.0, 5.0)],
-            Some(vec![1.0, 2.0]),
-            false,
-        )
-        .unwrap(),
-    ));
+    let source = weighted_segment([Point2::new(1.0, 0.0), Point2::new(2.0, 0.0)]);
+    let shifted = weighted_segment([Point2::new(4.0, 5.0), Point2::new(5.0, 5.0)]);
     assert!(translated_sketch_geometry_matches(
         &source,
         &shifted,
@@ -53,26 +49,8 @@ fn translated_nurbs_match_borrowed_rational_poles() {
 
 #[test]
 fn rotated_nurbs_match_borrowed_rational_poles() {
-    let source = SketchGeometry::Curve(PlanarCurve::Nurbs(
-        PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(1.0, 0.0), Point2::new(2.0, 0.0)],
-            Some(vec![1.0, 2.0]),
-            false,
-        )
-        .unwrap(),
-    ));
-    let rotated = SketchGeometry::Curve(PlanarCurve::Nurbs(
-        PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(0.0, 1.0), Point2::new(0.0, 2.0)],
-            Some(vec![1.0, 2.0]),
-            false,
-        )
-        .unwrap(),
-    ));
+    let source = weighted_segment([Point2::new(1.0, 0.0), Point2::new(2.0, 0.0)]);
+    let rotated = weighted_segment([Point2::new(0.0, 1.0), Point2::new(0.0, 2.0)]);
     assert!(super::rotated_sketch_geometry_matches(
         &source,
         &rotated,
@@ -572,163 +550,38 @@ fn rectangular_pattern_transfers_two_instances_in_both_distance_forms() {
     }
 }
 
-#[test]
-fn circular_pattern_resolves_full_and_partial_instance_distributions() {
-    let entity = |id: &str, geometry| {
-        crate::design::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            geometry,
-        )
-    };
-    let center = entity(
-        "generated:test:point#center",
-        SketchGeometry::point(Point2::new(2.0, -3.0)).unwrap(),
-    );
-    let circle = |id: &str, angle: f64| {
-        entity(
-            id,
-            SketchGeometry::circle(
-                Point2::new(2.0 + 5.0 * angle.cos(), -3.0 + 5.0 * angle.sin()),
-                cadmpeg_ir::scalar::Length::new(0.75).unwrap(),
-            )
-            .unwrap(),
-        )
-    };
-    let seed = circle("generated:test:circle#seed", 0.0);
-    let middle = circle("generated:test:circle#middle", std::f64::consts::FRAC_PI_2);
-    let last = circle("generated:test:circle#last", std::f64::consts::PI);
-    let relation = |angle| {
-        SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-            id: "f3d:native:sketch-relation#circular".into(),
-            record_index: 10,
-            class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
-                .unwrap(),
-            byte_offset: 0,
-            state_offset: 0,
-            owner_reference: 1,
-            owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
-            auxiliary_references: crate::records::identity::ReferenceRun::located(
-                vec![20, 21]
-                    .into_iter()
-                    .map(|value| crate::records::identity::Located { value, offset: 0 })
-                    .collect(),
-            ),
-            rectangular_counted_reference_count: None,
-            members: (vec![
-                SketchRelationMember::from_index(1),
-                SketchRelationMember::from_index(2),
-                SketchRelationMember::from_index(3),
-                SketchRelationMember::from_index(4),
-            ])
-            .try_into()
-            .expect("uniform member resolution"),
-            owner_reference_offset: 0,
-            definition: crate::records::sketch_relations::SketchRelationDefinition::new(
-                0x1000_0000,
-                Some(
-                    crate::records::sketch_relations::SketchPatternDefinition::Circular {
-                        angle_parameter: Some(20),
-                        count_parameter: Some(21),
-                        evaluated_angle: cadmpeg_ir::scalar::FiniteReal::new(angle).unwrap(),
-                        evaluated_count:
-                            crate::records::sketch_relations::SketchPatternCount::try_from(3)
-                                .unwrap(),
-                    },
-                ),
-            )
-            .expect("valid relation definition"),
-            entity_genesis: None,
-            return_members: (vec![
-                SketchRelationReturnMember::from_index(2),
-                SketchRelationReturnMember::from_index(3),
-                SketchRelationReturnMember::from_index(4),
-                SketchRelationReturnMember::from_index(1),
-            ])
-            .try_into()
-            .expect("uniform member resolution"),
-            raw_bytes: crate::test_support::sketch_relations::circular_pattern_record(
-                angle,
-                3,
-                &[],
-            ),
-        })
-        .unwrap()
-    };
-    let members = [&center, &seed, &middle, &last];
-    let returned = [&seed, &middle, &last, &center];
-    let Some(SketchConstraintDefinition::CircularPattern { pattern }) = exact_circular_pattern(
-        &relation(std::f64::consts::PI),
-        "native",
-        &[],
-        &members,
-        &returned,
-    ) else {
-        panic!("partial circular pattern did not resolve");
-    };
-    assert_eq!(&pattern.center, center.id());
-    assert_eq!(pattern.angle.get(), std::f64::consts::PI);
-    assert_eq!((pattern.instances.len() + 1), 3);
-    // The seed is not an instance, so the instance list carries only the
-    // rotations after it.
-    assert_eq!(pattern.seed, std::slice::from_ref(seed.id()));
-    assert_eq!(
-        pattern
-            .instances
-            .iter()
-            .map(|instance| instance.angle.get())
-            .collect::<Vec<_>>(),
-        [std::f64::consts::FRAC_PI_2, std::f64::consts::PI]
-    );
-
-    let full_middle = circle(
-        "generated:test:circle#full-middle",
-        std::f64::consts::TAU / 3.0,
-    );
-    let full_last = circle(
-        "generated:test:circle#full-last",
-        2.0 * std::f64::consts::TAU / 3.0,
-    );
-    let full_members = [&center, &seed, &full_middle, &full_last];
-    let full_returned = [&seed, &full_middle, &full_last, &center];
-    assert!(matches!(
-        exact_circular_pattern(&relation(std::f64::consts::TAU), "native", &[], &full_members, &full_returned),
-        Some(SketchConstraintDefinition::CircularPattern { ref pattern })
-            if scalar_close(pattern.instances[0].angle.get(), std::f64::consts::TAU / 3.0)
-    ));
+fn circular_entity(id: &str, geometry: SketchGeometry) -> crate::design::sketches::SketchEntity {
+    crate::design::sketches::SketchEntity::new(
+        SketchEntityId::mint(id).unwrap(),
+        SketchId::mint("generated:test:sketch#0").unwrap(),
+        geometry,
+    )
 }
 
-#[test]
-fn circular_pattern_resolves_independently_of_relation_ordinals() {
-    let entity = |id: &str, geometry| {
-        crate::design::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            geometry,
-        )
-    };
-    let center = entity(
+/// The centre point of the circular pattern fixtures, at `(2, -3)`.
+fn circular_center() -> crate::design::sketches::SketchEntity {
+    circular_entity(
         "generated:test:point#center",
         SketchGeometry::point(Point2::new(2.0, -3.0)).unwrap(),
-    );
-    let circle = |id: &str, angle: f64| {
-        entity(
-            id,
-            SketchGeometry::circle(
-                Point2::new(2.0 + 5.0 * angle.cos(), -3.0 + 5.0 * angle.sin()),
-                cadmpeg_ir::scalar::Length::new(0.75).unwrap(),
-            )
-            .unwrap(),
+    )
+}
+
+/// A circle at `angle` on the radius 5 orbit of the circular pattern centre.
+fn orbit_circle(id: &str, angle: f64) -> crate::design::sketches::SketchEntity {
+    circular_entity(
+        id,
+        SketchGeometry::circle(
+            Point2::new(2.0 + 5.0 * angle.cos(), -3.0 + 5.0 * angle.sin()),
+            cadmpeg_ir::scalar::Length::new(0.75).unwrap(),
         )
-    };
-    let seed = circle("generated:test:circle#seed", 0.0);
-    let middle = circle("generated:test:circle#middle", std::f64::consts::TAU / 3.0);
-    let last = circle(
-        "generated:test:circle#last",
-        2.0 * std::f64::consts::TAU / 3.0,
-    );
-    // Ordinals are all zero; geometry must still partition the members.
-    let relation = SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+        .unwrap(),
+    )
+}
+
+/// A three-instance circular pattern relation over members 1 to 4 that stores
+/// `angle`.
+fn circular_relation(angle: f64) -> SketchRelation {
+    SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#circular".into(),
         record_index: 10,
         class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
@@ -758,8 +611,7 @@ fn circular_pattern_resolves_independently_of_relation_ordinals() {
                 crate::records::sketch_relations::SketchPatternDefinition::Circular {
                     angle_parameter: Some(20),
                     count_parameter: Some(21),
-                    evaluated_angle: cadmpeg_ir::scalar::FiniteReal::new(std::f64::consts::TAU)
-                        .unwrap(),
+                    evaluated_angle: cadmpeg_ir::scalar::FiniteReal::new(angle).unwrap(),
                     evaluated_count:
                         crate::records::sketch_relations::SketchPatternCount::try_from(3).unwrap(),
                 },
@@ -775,13 +627,71 @@ fn circular_pattern_resolves_independently_of_relation_ordinals() {
         ])
         .try_into()
         .expect("uniform member resolution"),
-        raw_bytes: crate::test_support::sketch_relations::circular_pattern_record(
-            std::f64::consts::TAU,
-            3,
-            &[],
-        ),
+        raw_bytes: crate::test_support::sketch_relations::circular_pattern_record(angle, 3, &[]),
     })
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn circular_pattern_resolves_full_and_partial_instance_distributions() {
+    let center = circular_center();
+    let seed = orbit_circle("generated:test:circle#seed", 0.0);
+    let middle = orbit_circle("generated:test:circle#middle", std::f64::consts::FRAC_PI_2);
+    let last = orbit_circle("generated:test:circle#last", std::f64::consts::PI);
+    let members = [&center, &seed, &middle, &last];
+    let returned = [&seed, &middle, &last, &center];
+    let Some(SketchConstraintDefinition::CircularPattern { pattern }) = exact_circular_pattern(
+        &circular_relation(std::f64::consts::PI),
+        "native",
+        &[],
+        &members,
+        &returned,
+    ) else {
+        panic!("partial circular pattern did not resolve");
+    };
+    assert_eq!(&pattern.center, center.id());
+    assert_eq!(pattern.angle.get(), std::f64::consts::PI);
+    assert_eq!((pattern.instances.len() + 1), 3);
+    // The seed is not an instance, so the instance list carries only the
+    // rotations after it.
+    assert_eq!(pattern.seed, std::slice::from_ref(seed.id()));
+    assert_eq!(
+        pattern
+            .instances
+            .iter()
+            .map(|instance| instance.angle.get())
+            .collect::<Vec<_>>(),
+        [std::f64::consts::FRAC_PI_2, std::f64::consts::PI]
+    );
+
+    let full_middle = orbit_circle(
+        "generated:test:circle#full-middle",
+        std::f64::consts::TAU / 3.0,
+    );
+    let full_last = orbit_circle(
+        "generated:test:circle#full-last",
+        2.0 * std::f64::consts::TAU / 3.0,
+    );
+    let full_members = [&center, &seed, &full_middle, &full_last];
+    let full_returned = [&seed, &full_middle, &full_last, &center];
+    assert!(matches!(
+        exact_circular_pattern(&circular_relation(std::f64::consts::TAU), "native", &[], &full_members, &full_returned),
+        Some(SketchConstraintDefinition::CircularPattern { ref pattern })
+            if scalar_close(pattern.instances[0].angle.get(), std::f64::consts::TAU / 3.0)
+    ));
+}
+
+#[test]
+fn circular_pattern_resolves_independently_of_relation_ordinals() {
+    let center = circular_center();
+    let seed = orbit_circle("generated:test:circle#seed", 0.0);
+    let middle = orbit_circle("generated:test:circle#middle", std::f64::consts::TAU / 3.0);
+    let last = orbit_circle(
+        "generated:test:circle#last",
+        2.0 * std::f64::consts::TAU / 3.0,
+    );
+    // Ordinals are all zero; geometry must still partition the members.
+    let relation = circular_relation(std::f64::consts::TAU);
     let members = [&center, &seed, &middle, &last];
     let returned = [&seed, &middle, &last, &center];
     let Some(SketchConstraintDefinition::CircularPattern { pattern }) =
@@ -974,6 +884,16 @@ fn genesis_lane_point(
     lanes: &[usize],
     entity_genesis: Option<u64>,
 ) -> SketchPoint {
+    point_with_curves(scope, record_index, lanes, entity_genesis, Vec::new())
+}
+
+fn point_with_curves(
+    scope: &str,
+    record_index: u32,
+    lanes: &[usize],
+    entity_genesis: Option<u64>,
+    incident_curves: Vec<u32>,
+) -> SketchPoint {
     let mut record_form = SketchPointRecordForm::version11(
         u64::from(record_index),
         SketchPointClosure::Selector2State1,
@@ -993,9 +913,7 @@ fn genesis_lane_point(
         class_tag: DesignClassTag::try_from("256".to_owned()).unwrap(),
         byte_offset: u64::from(record_index),
         coordinate_offset: 141,
-        companion: SketchPointCompanion {
-            incident_curves: Vec::new(),
-        },
+        companion: SketchPointCompanion { incident_curves },
         record_form,
         paired_reference: 0,
         coordinates: Point2::new(f64::from(record_index), 1.0),
@@ -1039,7 +957,7 @@ fn a_fixed_point_that_projects_states_a_fixed_relation_and_its_assumed_loss() {
         fixed.definition
     );
     assert_eq!(fixed.native_ref.as_deref(), Some(points[0].id.as_str()));
-    let losses = fixed_point_losses(&points, &entities, &[]);
+    let losses = fixed_point_losses(&points, &[], &entities, &[]);
     let [assumed] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1056,7 +974,7 @@ fn a_fixed_point_that_projects_to_no_entity_keeps_its_unprojected_loss() {
     let entities = [point_entity("generated:test:entity#other", 0.0)
         .with_native_ref(Some(format!("{scope}:sketch-point#21")))];
     assert!(fixed_relations(&points, &entities).is_empty());
-    let losses = fixed_point_losses(&points, &entities, &[]);
+    let losses = fixed_point_losses(&points, &[], &entities, &[]);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1072,7 +990,7 @@ fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss
     let points = [fixed_lane_point(&scope, 20, true, None)];
     let entities = points.each_ref().map(projected_point_entity);
     assert!(fixed_relations(&points, &entities).is_empty());
-    let losses = fixed_point_losses(&points, &entities, &[]);
+    let losses = fixed_point_losses(&points, &[], &entities, &[]);
     let [unassigned] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1080,6 +998,54 @@ fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss
         unassigned.code,
         F3dLossCode::SketchFixedLaneUnassigned.kind()
     );
+}
+
+/// A point outside the fixed form takes lane 3 from its curves when each of
+/// them is a fixed curve of its stream.
+#[test]
+fn a_lane_three_point_that_ends_only_fixed_curves_has_no_unassigned_loss() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let other = crate::ids::native_scope("FusionAssetName[Active]/Design2/BulkStream.dat");
+    let curve = |scope: &str, record_index: u32, fixed: Option<bool>| {
+        crate::records::sketch_geometry::SketchCurveIdentity {
+            fixed,
+            ..crate::test_support::sketch_curve_identity(
+                format!("{scope}:sketch-curve-identity#{record_index}"),
+                record_index,
+                42,
+                "375",
+                u64::from(record_index),
+                0,
+            )
+        }
+    };
+    let curves = [
+        curve(&scope, 30, Some(true)),
+        curve(&scope, 31, Some(true)),
+        curve(&scope, 32, Some(false)),
+        curve(&scope, 33, None),
+        curve(&other, 34, Some(true)),
+    ];
+    for (incident, charged) in [
+        (vec![30], false),
+        (vec![30, 31], false),
+        (vec![], true),
+        (vec![30, 32], true),
+        (vec![30, 33], true),
+        (vec![34], true),
+        (vec![35], true),
+    ] {
+        let point = point_with_curves(&scope, 20, &[3], None, incident.clone());
+        let losses = fixed_point_losses(&[point], &curves, &[], &[]);
+        assert_eq!(
+            losses.len(),
+            usize::from(charged),
+            "{incident:?}: {losses:#?}"
+        );
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code == F3dLossCode::SketchFixedLaneUnassigned.kind()));
+    }
 }
 
 fn spatial_point(point: &SketchPoint) -> crate::design::sketches::SpatialSketchEntity {
@@ -1146,7 +1112,7 @@ fn a_fixed_point_of_a_spatial_sketch_states_a_fixed_relation_and_its_assumed_los
         relation.definition
     );
     assert_eq!(relation.native_ref.as_deref(), Some(points[0].id.as_str()));
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &[], &fixed);
     let [assumed] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1162,7 +1128,7 @@ fn a_spatial_fixed_point_that_sets_another_flag_lane_keeps_its_unprojected_loss(
     let entities = points.each_ref().map(spatial_point);
     let fixed = spatial_fixed_point_constraints(&points, &[], &entities, &[]);
     assert!(fixed.is_empty(), "{fixed:#?}");
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &[], &fixed);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1207,7 +1173,7 @@ fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
     });
     let fixed = spatial_fixed_point_constraints(&points, &[], &entities, &[native]);
     assert!(fixed.is_empty(), "{fixed:#?}");
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &[], &fixed);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1245,7 +1211,7 @@ fn a_spatial_fixed_point_that_a_relation_names_keeps_its_unprojected_loss() {
     let entities = points.each_ref().map(spatial_point);
     let fixed = spatial_fixed_point_constraints(&points, &[relation], &entities, &[]);
     assert!(fixed.is_empty(), "{fixed:#?}");
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &[], &fixed);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };

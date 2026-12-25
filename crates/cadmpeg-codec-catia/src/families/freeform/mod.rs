@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Freeform decode route composing a5a8 and consolidated NURBS record carriers.
-//! Source face counts use FBB rows, surface rosters, and census face identities.
+//! Source face counts use FBB rows, surface rosters, census face identities,
+//! and non-datum consolidated class-`5f` records outside axis-system groups.
 //! Consolidated plane carriers supply support geometry without face ownership.
 
 pub(in crate::families) mod owner_pcurves;
 pub(in crate::families) mod standard_carriers;
+pub(crate) mod surface_caches;
 pub(in crate::families) mod weighted_edges;
 mod weighted_plane;
 
@@ -13,7 +15,9 @@ use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -30,6 +34,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Region, Sense, Shell, Vertex,
@@ -38,31 +43,43 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+mod bezier;
 mod owned_patch;
 mod parameter_cache;
-mod rolling_ball_patch;
+pub(crate) mod rolling_ball_patch;
 #[cfg(test)]
 mod standard_carriers_tests;
 
 use crate::assemble::{
-    annotate, insert_unresolved_carrier_loss, link_payload_carriers, neutral_model_is_admissible,
-    preserve_raw_payload, quintic_jet_pcurve,
+    annotate, give_up_faces, inadmissible_faces, insert_unresolved_carrier_loss,
+    link_payload_carriers, neutral_model_is_admissible, preserve_raw_payload, quintic_jet_pcurve,
 };
 use crate::assemble::{cgm_source, cgm_source_key};
 use crate::container::{self, ContainerScan};
+use crate::families::b5::graph::body_groups::B5BodyGroup;
 use crate::families::b5::graph::controls::{
     B5EdgeTerminalControl, B5FramingControl, B5VertexIncidenceControl,
 };
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::{identity_statement, CatiaLossCode};
-use crate::math::distance;
 
 const EPS_TORUS_FRAME: f64 = 1.0e-12;
 const EPS_APEX_ALIGNMENT: f64 = 1.0e-12;
 // resource-cap: MAX_PATCH_RECORD_VISITS_PER_RECORD = 4
 const MAX_PATCH_RECORD_VISITS_PER_RECORD: usize = 64;
+
+/// The parameter at `fraction` of an interval, exact at both ends.
+fn interval_parameter([lo, hi]: [f64; 2], fraction: f64) -> f64 {
+    if fraction == 0.0 {
+        lo
+    } else if fraction == 1.0 {
+        hi
+    } else {
+        (hi - lo).mul_add(fraction, lo)
+    }
+}
 
 #[derive(Clone)]
 struct FreeformSurfaceCarrier {
@@ -205,36 +222,31 @@ pub(super) fn append_consolidated_revolutions(
             index,
             ProceduralSurfaceId::mint,
         )?;
-        let surface_construction_id = procedural_id.clone();
-        let cache = match &torus_geometry {
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus))) => {
-                SolvedSurfaceGeometry::Torus(*torus)
-            }
-            _ => SolvedSurfaceGeometry::Unknown { record: None },
-        };
+        let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
         admission.charge()?;
-        ir.geometry.surfaces.push(Surface {
-            id: surface,
-            geometry: SurfaceGeometry::Procedural {
-                construction: surface_construction_id,
-                cache: Some(cache),
-            },
-            source_object: None,
-        });
         admission.charge()?;
-        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-            procedural_id,
-            ProceduralSurfaceDefinition::Revolution(RevolutionSurfaceConstruction::legacy(
-                directrix,
-                (revolution.origin, revolution.axis.into()),
-                revolution.angular_interval,
-                Some(revolution.angular_range),
-                Some(revolution.profile_range),
-                false,
-                None,
-            )),
-            None,
-        ));
+        ir.geometry
+            .add_constructed_surface(
+                Surface {
+                    id: surface,
+                    geometry: torus_geometry.clone().unwrap_or(unknown),
+                    source_object: None,
+                },
+                ProceduralSurface::new(
+                    procedural_id,
+                    ProceduralSurfaceDefinition::Revolution(RevolutionSurfaceConstruction::legacy(
+                        directrix,
+                        (revolution.origin, revolution.axis.into()),
+                        revolution.angular_interval,
+                        Some(revolution.angular_range),
+                        Some(revolution.profile_range),
+                        false,
+                        None,
+                    )),
+                    None,
+                ),
+            )
+            .map_err(cadmpeg_core::CodecError::malformed)?;
         if let Some(geometry) = torus_geometry {
             bindings.push(ConsolidatedRevolutionBinding {
                 geometry,
@@ -308,6 +320,135 @@ fn loop_metadata_counts<'a>(
     })
 }
 
+/// One give-up for each distinct class-`5f` face of a graph that does not close.
+fn unclosed_face_losses(faces: &[u32]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let faces = faces
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(|object_id| {
+            cadmpeg_ir::ids::Identity::compose(
+                &cadmpeg_ir::identity_namespace!("catia", "b5", "face"),
+                object_id,
+            )
+        });
+    give_up_faces(
+        faces,
+        CatiaLossCode::TopologyB5GraphUnclosed,
+        "the face/loop/pcurve/edge graph did not close",
+    )
+    .collect()
+}
+
+/// Non-datum class-`5f` consolidated face records outside axis-system groups.
+fn consolidated_face_count(
+    data: &[u8],
+    sources: &[Vec<crate::wire::records::SourceExtent>],
+    records: &[crate::wire::records::ConsolidatedRecord],
+) -> usize {
+    use crate::families::b5::graph::AXIS_SYSTEM_CARRIERS;
+    use crate::families::consolidated::allocation::AllocationJournal;
+    use crate::families::freeform::owned_patch::sheet_group::shown_wires::{
+        is_axis_system_group, leading_count,
+    };
+    use crate::wire::bytes::allocation_reference;
+    use crate::wire::records::{ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag};
+    use cadmpeg_core::decode::WorkBudget;
+    // resource-cap: MAX_AXIS_MEMBER_READS_PER_RECORD = 4
+    const MAX_AXIS_MEMBER_READS_PER_RECORD: usize = 16;
+    const REF_BYTES: usize = 5;
+
+    let candidates = records
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| {
+            record.family() == Family::B && record.class() == 0x5f && record.flag() == Flag::Flag03
+        })
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        return 0;
+    }
+    let journal = AllocationJournal::with_sources(data, sources, records);
+    let Some(budget_limit) = records.len().checked_mul(MAX_AXIS_MEMBER_READS_PER_RECORD) else {
+        return 0;
+    };
+    let budget = WorkBudget::new(budget_limit.max(1 << 12));
+    let mut members_cache = std::collections::HashMap::<usize, Option<Vec<usize>>>::new();
+    let mut members = |index: usize| -> Option<Vec<usize>> {
+        if let Some(cached) = members_cache.get(&index) {
+            return cached.clone();
+        }
+        let parsed = (|| {
+            let record = records.get(index)?;
+            let head = record.payload_prefix(data, sources, 3)?;
+            let (count, mut at) = leading_count(&head)?;
+            if !budget.charge_by(count) {
+                return None;
+            }
+            let prefix_len = at.checked_add(count.checked_mul(REF_BYTES)?)?;
+            let payload = record.payload_prefix(data, sources, prefix_len)?;
+            (0..count)
+                .map(|_| {
+                    let target = journal
+                        .resolve_reference(index, allocation_reference(&payload, &mut at)?)?;
+                    journal.index(target.source_index(), target.source_range().start)
+                })
+                .collect()
+        })();
+        members_cache.insert(index, parsed.clone());
+        parsed
+    };
+    let mut axis_faces = HashSet::new();
+    let mut checked_sheets = HashSet::new();
+    for (group, record) in records.iter().enumerate() {
+        if record.family() != Family::B || record.class() != 0x5b || record.flag() != Flag::Flag13 {
+            continue;
+        }
+        let Some(start) = group.checked_sub(AXIS_SYSTEM_CARRIERS.len()) else {
+            continue;
+        };
+        if !records[start..group]
+            .iter()
+            .all(|carrier| carrier.family() == Family::B)
+            || !records[start..group]
+                .iter()
+                .map(crate::wire::records::ConsolidatedRecord::class)
+                .eq(AXIS_SYSTEM_CARRIERS)
+        {
+            continue;
+        }
+        let Some(mut group_members) = members(group) else {
+            continue;
+        };
+        group_members.sort_unstable();
+        group_members.dedup();
+        for member in group_members {
+            let sheet = &records[member];
+            if sheet.family() != Family::B
+                || sheet.class() != 0x61
+                || sheet.flag() != Flag::Flag03
+                || !checked_sheets.insert((group, member))
+            {
+                continue;
+            }
+            let Some(faces) = members(member) else {
+                continue;
+            };
+            let is_axes = is_axis_system_group(records, group, &faces, |face| {
+                members(face).and_then(|refs| refs.first().copied())
+            });
+            if is_axes {
+                axis_faces.extend(faces);
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|index| !axis_faces.contains(index))
+        .count()
+}
+
 pub(super) fn try_decode_freeform_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -329,8 +470,15 @@ pub(super) fn try_decode_freeform_surfaces(
         let selection_budget = cadmpeg_core::decode::WorkBudget::new(
             crate::families::b5::graph::MAX_OBJECT_STREAM_SELECTION_WORK,
         );
+        let shown_groups = admitted!(container::body_selection::shown(ctx, scan));
+        let shown_ids = shown_groups
+            .iter()
+            .flatten()
+            .filter_map(|&id| u32::try_from(id).ok())
+            .collect::<std::collections::HashSet<_>>();
         let object_selection = crate::families::b5::graph::select_object_stream_population(
             &logical_streams,
+            &shown_ids,
             Some(&selection_budget),
         );
         let (
@@ -340,6 +488,8 @@ pub(super) fn try_decode_freeform_surfaces(
             object_source,
             object_frames,
             selected_object_records,
+            body_groups,
+            excluded_groups,
             census_object_records,
         ) = match object_selection {
             crate::families::b5::graph::ObjectStreamSelection::Exhausted { run_count } => (
@@ -349,6 +499,8 @@ pub(super) fn try_decode_freeform_surfaces(
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
+                Vec::new(),
+                0,
                 Vec::new(),
             ),
             crate::families::b5::graph::ObjectStreamSelection::Unselected {
@@ -361,15 +513,29 @@ pub(super) fn try_decode_freeform_surfaces(
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
+                Vec::new(),
+                0,
                 census_records,
             ),
             crate::families::b5::graph::ObjectStreamSelection::Selected {
                 source,
                 frames,
                 records,
+                groups,
+                excluded_groups,
                 census_records,
                 run_count,
-            } => (run_count, 1, false, source, frames, records, census_records),
+            } => (
+                run_count,
+                1,
+                false,
+                source,
+                frames,
+                records,
+                groups,
+                excluded_groups,
+                census_records,
+            ),
         };
         drop(logical_streams);
         let sources = container::consolidated_record_sources(scan);
@@ -383,8 +549,7 @@ pub(super) fn try_decode_freeform_surfaces(
             &object_source,
             &selected_object_records,
             &object_frames,
-            true,
-            Some(&selection_budget),
+            crate::families::b5::graph::B5GraphScope::Topology,
             refusal,
         ) {
             Ok(graph) => graph,
@@ -507,15 +672,17 @@ pub(super) fn try_decode_freeform_surfaces(
         } else {
             None
         };
-        let b2_nurbs_curves = crate::families::b2::records::b2_nurbs_curves_from_records(
+        let b2_nurbs_curves = crate::families::spline_record::space_splines_from_records(
             &scan.data,
             &consolidated_records,
+            crate::wire::records::ConsolidatedFamily::B,
             refusal,
         );
         let b2_nurbs_curve_count = b2_nurbs_curves.len();
-        let a5_nurbs_curves = crate::families::a5a8::records::a5_nurbs_curves_from_records(
+        let a5_nurbs_curves = crate::families::spline_record::space_splines_from_records(
             &scan.data,
             &consolidated_records,
+            crate::wire::records::ConsolidatedFamily::A,
             refusal,
         );
         let a5_nurbs_curve_count = a5_nurbs_curves.len();
@@ -537,33 +704,35 @@ pub(super) fn try_decode_freeform_surfaces(
         let resolved_consolidated_revolution_count = resolved_consolidated_revolutions.len();
         let b2_spatial_circle_count = b2_spatial_circles.len();
         let no_a8_jets = if fallback_surfaces.as_ref().is_some_and(Vec::is_empty) {
-            let jets = crate::families::a5a8::records::a8_freeform_curves(&scan.data);
+            let jets = crate::families::a5a8::records::a8_freeform_curves(
+                &scan.data,
+                crate::families::object_frames::object_stream_frames(&scan.data),
+            );
             jets.is_empty()
         } else {
             false
         };
-        let b2_plane_carrier_count =
-            crate::families::b2::records::b2_plane_carriers_from_records(
-                &scan.data,
-                &consolidated_records,
-            )
-            .len();
+        let b2_plane_carrier_count = crate::families::b2::records::b2_plane_carriers_from_records(
+            &scan.data,
+            &consolidated_records,
+        )
+        .len();
         let planar_two_edge_candidate = b2_plane_carrier_count == 1
-                && [
-                    crate::wire::records::ConsolidatedFamily::A,
-                    crate::wire::records::ConsolidatedFamily::B,
-                ]
-                .into_iter()
-                .map(|family| {
-                    crate::wire::records::family_pcurves_from_records(
-                        &scan.data,
-                        &consolidated_records,
-                        family,
-                    )
-                    .len()
-                })
-                .sum::<usize>()
-                    == 2;
+            && [
+                crate::wire::records::ConsolidatedFamily::A,
+                crate::wire::records::ConsolidatedFamily::B,
+            ]
+            .into_iter()
+            .map(|family| {
+                crate::wire::records::family_pcurves_from_records(
+                    &scan.data,
+                    &consolidated_records,
+                    family,
+                )
+                .len()
+            })
+            .sum::<usize>()
+                == 2;
         if no_a8_jets
             && b2_nurbs_curves.is_empty()
             && a5_nurbs_curves.is_empty()
@@ -597,55 +766,170 @@ pub(super) fn try_decode_freeform_surfaces(
             Ok(index) => index,
             Err(error) => return Some(Err(error)),
         };
-        // The graph is released before model validation. Keep the record identities the
-        // topology loss notes must name.
-        let b5_face_object_ids = (b5_graph
-            .iter()
-            .flat_map(|graph| graph.faces.iter().map(|face| face.object_id)))
-        .collect::<Vec<_>>();
         let census_face_object_ids = (census_object_records
             .iter()
             .filter(|record| crate::families::b5::graph::is_valid_face_record(record))
             .map(|record| record.object_id))
         .collect::<Vec<_>>();
-        let mut topology_ir = CadIr::empty();
-        let mut topology_annotations = AnnotationBuilder::new().copy_transaction();
         let payload_stream = if scan.brep.is_some() {
             "MainDataStream+SurfacicReps"
         } else {
             "CATPart"
         };
-        admitted!(annotate(
-            &mut topology_annotations,
-            &payload_id,
-            payload_stream,
-            0,
-            scan.variant.id(),
-            Exactness::Unknown
-        ));
-        let topology_transferred = if let Some(graph) = b5_graph.take() {
-            let transferred = match crate::families::b5::transfer::transfer(
-                &mut topology_ir,
-                &mut topology_annotations,
-                &graph,
+        let payload_annotations = || {
+            let mut annotations = AnnotationBuilder::new().copy_transaction();
+            annotate(
+                &mut annotations,
                 &payload_id,
-                refusal,
-                &mut admission,
-            ) {
-                Ok(transferred) => transferred,
-                Err(error) => return Some(Err(error)),
-            };
-            drop(graph);
-            if transferred {
-                match neutral_model_is_admissible(ctx, &mut topology_ir, &unknowns) {
-                    Ok(admissible) => admissible,
-                    Err(limit) => return Some(Err(limit)),
+                payload_stream,
+                0,
+                scan.variant.id(),
+                Exactness::Unknown,
+            )?;
+            Ok::<_, cadmpeg_core::CodecError>(annotations)
+        };
+        let mut topology_ir = CadIr::empty();
+        let mut topology_annotations = admitted!(payload_annotations());
+        // The graph is released before model validation. Keep the record identities the
+        // topology loss notes must name.
+        let (placed_faces, mut gauged_faces) = b5_graph
+            .as_ref()
+            .map(|graph| (graph.placed_faces(), graph.gauged_faces()))
+            .unwrap_or_default();
+        let mut gapped_vertices = BTreeSet::new();
+        let b5_faces = match b5_graph.take() {
+            Some(graph) if body_groups.is_empty() => {
+                let faces = graph
+                    .faces
+                    .iter()
+                    .map(|face| face.object_id)
+                    .collect::<Vec<_>>();
+                let transferred = admitted!(crate::families::b5::transfer::transfer(
+                    &mut topology_ir,
+                    &mut topology_annotations,
+                    &graph,
+                    &payload_id,
+                    refusal,
+                    &mut admission,
+                )) && admitted!(neutral_model_is_admissible(
+                    ctx,
+                    &mut topology_ir,
+                    &unknowns
+                ));
+                gapped_vertices = graph.gapped_vertices();
+                crate::families::b5::transfer::GroupTransfer {
+                    transferred: if transferred { faces } else { Vec::new() },
+                    refused: Vec::new(),
+                    refused_alone: BTreeSet::new(),
                 }
-            } else {
-                false
             }
+            Some(mut graph) => {
+                let mut groups = body_groups.iter().collect::<Vec<_>>();
+                let mut inadmissible = Vec::new();
+                let base_faces = graph.faces.clone();
+                let base_loops = graph.loops.clone();
+                let base_chart_senses = graph.chart_senses.clone();
+                loop {
+                    let mut attempt_refusal = crate::nurbs::LaneRefusals::new();
+                    let attempt = ctx.scratch(object_source.len(), |scratch| {
+                        let mut attempt_ir = CadIr::empty();
+                        let mut attempt_annotations = payload_annotations()?;
+                        let mut attempt_admission =
+                            crate::families::FamilyEntityAdmission::new(scratch);
+                        let transfer = crate::families::b5::transfer::transfer_groups(
+                            &mut attempt_ir,
+                            &mut attempt_annotations,
+                            &mut graph,
+                            &groups,
+                            &payload_id,
+                            &mut attempt_refusal,
+                            &mut attempt_admission,
+                        )?;
+                        let named_faces = if transfer.transferred.is_empty() {
+                            None
+                        } else {
+                            inadmissible_faces(scratch, &mut attempt_ir, &unknowns)?
+                        };
+                        Ok((
+                            transfer,
+                            named_faces,
+                            attempt_ir,
+                            attempt_annotations,
+                            attempt_admission.admitted(),
+                        ))
+                    });
+                    let (
+                        mut transfer,
+                        named_faces,
+                        attempt_ir,
+                        attempt_annotations,
+                        attempt_admitted,
+                    ) = match attempt {
+                        Ok(Ok(value)) => value,
+                        Ok(Err(limit)) => return Some(Err(limit.into())),
+                        Err(error) => return Some(Err(error)),
+                    };
+                    if let Some(faces) = named_faces {
+                        let (kept, removed) =
+                            groups
+                                .into_iter()
+                                .partition::<Vec<&B5BodyGroup>, _>(|group| {
+                                    group.faces.iter().all(|&face| {
+                                        crate::resource::compose_u32_id(
+                                            &cadmpeg_ir::identity_namespace!("catia", "b5", "face"),
+                                            face,
+                                            FaceId::mint,
+                                        )
+                                        .is_ok_and(|id| !faces.contains(&id))
+                                    })
+                                });
+                        if !removed.is_empty() {
+                            inadmissible
+                                .extend(removed.iter().flat_map(|group| group.faces.iter()));
+                            let mut next_kept = Vec::new();
+                            for group in kept {
+                                if transfer.refused_alone.contains(&group.object_id) {
+                                    inadmissible.extend(&group.faces);
+                                } else {
+                                    next_kept.push(group);
+                                }
+                            }
+                            groups = next_kept;
+                            graph.faces.clone_from(&base_faces);
+                            graph.loops.clone_from(&base_loops);
+                            graph.chart_senses.clone_from(&base_chart_senses);
+                            continue;
+                        }
+                        transfer.refused.append(&mut transfer.transferred);
+                    }
+                    refusal.extend(attempt_refusal.take_notes());
+                    if !transfer.transferred.is_empty() {
+                        admitted!(admission
+                            .charge_count(attempt_admitted, "admit CATIA B5 topology entity"));
+                        topology_ir = attempt_ir;
+                        topology_annotations = attempt_annotations;
+                    }
+                    transfer.refused.append(&mut inadmissible);
+                    gapped_vertices = graph.gapped_vertices();
+                    gauged_faces = graph.gauged_faces();
+                    break transfer;
+                }
+            }
+            None => crate::families::b5::transfer::GroupTransfer {
+                transferred: Vec::new(),
+                refused: body_groups
+                    .iter()
+                    .flat_map(|group| group.faces.iter().copied())
+                    .collect(),
+                refused_alone: BTreeSet::new(),
+            },
+        };
+        let topology_transferred = !b5_faces.transferred.is_empty();
+        // Without body groups, one unclosed face gives up the whole graph.
+        let unclosed_faces = if body_groups.is_empty() && !topology_transferred {
+            &census_face_object_ids
         } else {
-            false
+            &b5_faces.refused
         };
         if topology_transferred {
             ir = topology_ir;
@@ -700,9 +984,13 @@ pub(super) fn try_decode_freeform_surfaces(
         ) {
             return Some(Err(error));
         }
-        if let Err(error) =
-            append_a8_rolling_ball_pools(&mut ir, &mut annotations, &scan.data, &mut admission)
-        {
+        if let Err(error) = append_a8_rolling_ball_pools(
+            &mut ir,
+            &mut annotations,
+            &scan.data,
+            refusal,
+            &mut admission,
+        ) {
             return Some(Err(error));
         }
         owned_carriers.extend(admitted!(append_a5_rolling_ball_pools(
@@ -713,12 +1001,23 @@ pub(super) fn try_decode_freeform_surfaces(
             refusal,
             &mut admission,
         )));
-        let body_selection = admitted!(container::body_selection::read(ctx, scan, &sources));
+        let consolidated_shown =
+            if crate::families::b5::graph::body_groups::holds_group(&object_frames, &shown_ids) {
+                None
+            } else {
+                shown_groups
+            };
+        let body_selection = admitted!(container::body_selection::bind(
+            scan,
+            &sources,
+            consolidated_shown
+        ));
         let owned_patch_outcome = if topology_transferred {
             owned_patch::OwnedPatchOutcome {
                 loss: None,
                 complete_exact: false,
                 selection_resolved: false,
+                shown_wires: None,
                 referenced_tensors: std::collections::BTreeSet::new(),
             }
         } else {
@@ -740,12 +1039,13 @@ pub(super) fn try_decode_freeform_surfaces(
         let owned_patch_complete =
             owned_patch_outcome.complete_exact && census_face_object_ids.is_empty();
         refusal.extend(scoped_carrier_refusals.unscoped);
-        let scope_a5_refusals = owned_patch_outcome.selection_resolved || owned_patch_complete;
-        for (pos, notes) in scoped_carrier_refusals.by_a5_offset {
-            if !scope_a5_refusals || owned_patch_outcome.referenced_tensors.contains(&pos) {
-                refusal.extend(notes);
-            }
-        }
+        extend_scoped_a5_refusals(
+            refusal,
+            scoped_carrier_refusals.by_a5_offset,
+            owned_patch_outcome.selection_resolved || owned_patch_complete,
+            owned_patch_complete,
+            &owned_patch_outcome.referenced_tensors,
+        );
         if owned_patch_complete {
             let referenced_surfaces = ir
                 .geometry
@@ -796,7 +1096,7 @@ pub(super) fn try_decode_freeform_surfaces(
             ));
             for profile in &line_profiles {
                 let id = profile.curve.id.clone();
-                standalone_wires.push((id, profile.range, profile.pos));
+                standalone_wires.push((id, Some(profile.range), profile.pos));
             }
             if let Err(error) = append_consolidated_line_profiles(
                 &mut ir,
@@ -808,107 +1108,120 @@ pub(super) fn try_decode_freeform_surfaces(
             }
         }
         if !owned_patch_complete {
-        for curve in b2_nurbs_curves {
-            let id = admitted!(crate::resource::compose_index_id(
-                &cadmpeg_ir::identity_namespace!("catia", "b2", "nurbs-curve"),
-                ir.geometry.curves.len(),
-                CurveId::mint
-            ));
-            let parameter_range = curve.geometry.full_knot_endpoints();
-            admitted!(annotate(
-                &mut annotations,
-                &id,
-                "consolidated_b2_03_16",
-                u64_from_index(curve.pos),
-                format_args!("header_token:{:08x}", curve.header_token),
-                Exactness::ByteExact
-            ));
-            admitted!(admission.charge());
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.geometry)),
-                source_object: Some(admitted!(cgm_source_key(
-                    "b2-nurbs-curve-frame",
-                    format_args!("{:010}", curve.pos)
-                ))),
-            });
-            standalone_wires.push((id, parameter_range.endpoints(), curve.pos));
-        }
-        for curve in a5_nurbs_curves {
-            let id = admitted!(crate::resource::compose_index_id(
-                &cadmpeg_ir::identity_namespace!("catia", "a5", "nurbs-curve"),
-                ir.geometry.curves.len(),
-                CurveId::mint
-            ));
-            let parameter_range = curve.geometry.full_knot_endpoints();
-            admitted!(annotate(
-                &mut annotations,
-                &id,
-                "consolidated_a5_13_16",
-                u64_from_index(curve.pos),
-                format_args!("header_token:{:08x}", curve.header_token),
-                Exactness::ByteExact
-            ));
-            admitted!(admission.charge());
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.geometry)),
-                source_object: Some(admitted!(cgm_source_key(
-                    "a5-nurbs-curve-frame",
-                    format_args!("{:010}", curve.pos)
-                ))),
-            });
-            standalone_wires.push((id, parameter_range.endpoints(), curve.pos));
-        }
-        for circle in b2_spatial_circles {
-            let id = admitted!(crate::resource::compose_index_id(
-                &cadmpeg_ir::identity_namespace!("catia", "b2", "circle"),
-                ir.geometry.curves.len(),
-                CurveId::mint
-            ));
-            let parameter_range = [
-                circle.range.lower() / circle.radius.get(),
-                circle.range.upper() / circle.radius.get(),
-            ];
-            admitted!(annotate(
-                &mut annotations,
-                &id,
-                "consolidated_b2_03_0f",
-                u64_from_index(circle.pos),
-                format_args!(
-                    "header_token:{:08x}:range:{:?}:chart_shift:{}",
-                    circle.header_token,
-                    circle.range.endpoints(),
-                    circle.chart_shift.get()
-                ),
-                Exactness::ByteExact
-            ));
-            admitted!(admission.charge());
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                        circle.center,
-                        circle.frame,
-                        circle.radius,
+            for curve in b2_nurbs_curves {
+                let id = admitted!(crate::resource::compose_index_id(
+                    &cadmpeg_ir::identity_namespace!("catia", "b2", "nurbs-curve"),
+                    ir.geometry.curves.len(),
+                    CurveId::mint
+                ));
+                admitted!(annotate(
+                    &mut annotations,
+                    &id,
+                    "consolidated_b2_03_16",
+                    u64_from_index(curve.pos),
+                    format_args!("header_token:{:08x}", curve.header_token),
+                    Exactness::ByteExact
+                ));
+                admitted!(admission.charge());
+                ir.geometry.curves.push(Curve {
+                    parameter_range: None,
+                    id: id.clone(),
+                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.spline.nurbs)),
+                    source_object: Some(admitted!(cgm_source_key(
+                        "b2-nurbs-curve-frame",
+                        format_args!("{:010}", curve.pos)
+                    ))),
+                });
+                standalone_wires.push((id, curve.spline.range, curve.pos));
+            }
+            for curve in a5_nurbs_curves {
+                let id = admitted!(crate::resource::compose_index_id(
+                    &cadmpeg_ir::identity_namespace!("catia", "a5", "nurbs-curve"),
+                    ir.geometry.curves.len(),
+                    CurveId::mint
+                ));
+                admitted!(annotate(
+                    &mut annotations,
+                    &id,
+                    "consolidated_a5_13_16",
+                    u64_from_index(curve.pos),
+                    format_args!("header_token:{:08x}", curve.header_token),
+                    Exactness::ByteExact
+                ));
+                admitted!(admission.charge());
+                ir.geometry.curves.push(Curve {
+                    parameter_range: None,
+                    id: id.clone(),
+                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.spline.nurbs)),
+                    source_object: Some(admitted!(cgm_source_key(
+                        "a5-nurbs-curve-frame",
+                        format_args!("{:010}", curve.pos)
+                    ))),
+                });
+                standalone_wires.push((id, curve.spline.range, curve.pos));
+            }
+            for circle in b2_spatial_circles {
+                let id = admitted!(crate::resource::compose_index_id(
+                    &cadmpeg_ir::identity_namespace!("catia", "b2", "circle"),
+                    ir.geometry.curves.len(),
+                    CurveId::mint
+                ));
+                let parameter_range = [
+                    circle.range.lower() / circle.radius.get(),
+                    circle.range.upper() / circle.radius.get(),
+                ];
+                admitted!(annotate(
+                    &mut annotations,
+                    &id,
+                    "consolidated_b2_03_0f",
+                    u64_from_index(circle.pos),
+                    format_args!(
+                        "header_token:{:08x}:range:{:?}:chart_shift:{}",
+                        circle.header_token,
+                        circle.range.endpoints(),
+                        circle.chart_shift.get()
                     ),
-                )),
-                source_object: Some(admitted!(cgm_source_key(
-                    "b2-spatial-circle-frame",
-                    format_args!("{:010}", circle.pos)
-                ))),
-            });
-            standalone_wires.push((id, parameter_range, circle.pos));
+                    Exactness::ByteExact
+                ));
+                admitted!(admission.charge());
+                ir.geometry.curves.push(Curve {
+                    parameter_range: None,
+                    id: id.clone(),
+                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                        cadmpeg_ir::geometry::analytic::CircleCurve::new(
+                            circle.center,
+                            circle.frame,
+                            circle.radius,
+                        ),
+                    )),
+                    source_object: Some(admitted!(cgm_source_key(
+                        "b2-spatial-circle-frame",
+                        format_args!("{:010}", circle.pos)
+                    ))),
+                });
+                standalone_wires.push((id, Some(parameter_range), circle.pos));
+            }
         }
-        }
-        let wire_topology_transferred = if !topology_transferred
+        let standalone_population = !topology_transferred
             && ir.geometry.surfaces.is_empty()
             && standalone_wires.len() == ir.geometry.curves.len()
-            && !standalone_wires.is_empty()
-        {
+            && !standalone_wires.is_empty();
+        let shown_wires = owned_patch_outcome.shown_wires;
+        let standalone_wires = standalone_wires
+            .into_iter()
+            .filter(|(_, _, position)| {
+                shown_wires
+                    .as_ref()
+                    .is_none_or(|shown| shown.curves.contains(position))
+            })
+            .filter_map(|(id, range, position)| {
+                if standalone_population && range.is_none() {
+                    refusal.push_free_curve_limits(position);
+                }
+                Some((id, range?, position))
+            })
+            .collect::<Vec<_>>();
+        let wire_topology_transferred = if standalone_population && !standalone_wires.is_empty() {
             match attach_standalone_wires(
                 &mut ir,
                 &mut annotations,
@@ -927,19 +1240,90 @@ pub(super) fn try_decode_freeform_surfaces(
             )),
             None => None,
         };
-        let source_face_count = scan.census.fbb_face_rows
-            .max(surface_roster_census.as_ref().map_or(0, |census| census.records))
-            .max(census_face_object_ids.len());
+        let source_face_count = scan
+            .census
+            .fbb_face_rows
+            .max(
+                surface_roster_census
+                    .as_ref()
+                    .map_or(0, |census| census.records),
+            )
+            .max(census_face_object_ids.len())
+            .max(consolidated_face_count(
+                &scan.data,
+                &sources,
+                &consolidated_records,
+            ));
+        let shown_wires_transferred =
+            shown_wires
+                .as_ref()
+                .map_or(wire_topology_transferred, |shown| {
+                    shown.unread_groups == 0
+                        && shown.curves.iter().all(|shown| {
+                            standalone_wires
+                                .iter()
+                                .any(|(_, _, position)| position == shown)
+                        })
+                        && (standalone_wires.is_empty() || wire_topology_transferred)
+                });
+        let face_graph_missing =
+            standalone_population && source_face_count > ir.geometry.faces.len();
         let mut losses = Vec::new();
         let mut given_up = Vec::new();
-        if !wire_topology_transferred && !owned_patch_complete {
+        if !(standalone_population && (shown_wires_transferred || face_graph_missing))
+            && !owned_patch_complete
+        {
             if topology_transferred {
-                losses.push((CatiaLossCode::TopologyB5GaugeSubstituted).note(format!(
-                "B5 topology was transferred. Its carrier-relative face-sense choices \
-             and inferred body kind do not establish outward-shell orientation or source body dimension. Gauged b5 03 5f face records, by object id ({}): {}.",
-                b5_face_object_ids.len(),
-                identity_statement(&b5_face_object_ids)
-            )));
+                let gauged = b5_faces
+                    .transferred
+                    .iter()
+                    .copied()
+                    .filter(|face| gauged_faces.contains(face))
+                    .collect::<Vec<_>>();
+                if !gauged.is_empty() {
+                    losses.push(CatiaLossCode::TopologyB5GaugeSubstituted.note(format!(
+                        "No b5 03 61 roster states the sense of these faces. The stored loop \
+                         traversal and the opposite uses of shared edges select it, which does \
+                         not establish an outward shell. b5 03 5f face records, by object id \
+                         ({}): {}.",
+                        gauged.len(),
+                        identity_statement(&gauged)
+                    )));
+                }
+                if let Some(body) = body_groups.iter().find(|body| !body.shown) {
+                    losses.push(CatiaLossCode::TopologyB5HiddenBodyAssumed.note(format!(
+                        "The visible-body list names no result body. The one body root of the \
+                         object stream, b5 13 5b group {}, transferred as a hidden body.",
+                        body.object_id
+                    )));
+                }
+                if !gapped_vertices.is_empty() {
+                    let vertices = gapped_vertices.iter().copied().collect::<Vec<_>>();
+                    losses.push(CatiaLossCode::TopologyB5VertexGapAssumed.note(format!(
+                        "The pcurves that meet at a vertex end more than 0.01 mm apart. The \
+                         vertex is at the point that most of them share, or the first station \
+                         when none agree within 0.001 mm, and its tolerance is the gap. b5 03 5d \
+                         vertex records, by object id ({}): {}.",
+                        vertices.len(),
+                        identity_statement(&vertices)
+                    )));
+                }
+                let placed = b5_faces
+                    .transferred
+                    .iter()
+                    .copied()
+                    .filter(|face| placed_faces.contains(face))
+                    .collect::<Vec<_>>();
+                if !placed.is_empty() {
+                    losses.push(CatiaLossCode::GeometrySurfaceCopyAssumed.note(format!(
+                        "A b5 03 3d record copies another surface under a rotation and a \
+                         translation. b5 03 5f face records on such a surface, by object id \
+                         ({}): {}.",
+                        placed.len(),
+                        identity_statement(&placed)
+                    )));
+                }
+                losses.extend(unclosed_face_losses(unclosed_faces));
             } else if object_stream_selection_exhausted {
                 let why = CatiaLossCode::TopologyObjectStreamWorkSliceExhausted.note(format!(
                     "The object-stream graph exceeds the bounded frame-index and \
@@ -957,45 +1341,43 @@ pub(super) fn try_decode_freeform_surfaces(
                 } else {
                     losses.push(why);
                 }
-            } else if !ir.geometry.faces.is_empty() || census_face_object_ids.is_empty() {
+            } else if !ir.geometry.faces.is_empty() || unclosed_faces.is_empty() {
                 losses.push((CatiaLossCode::TopologyB5GraphUnclosed).note(format!(
                     "Object-stream and consolidated NURBS carriers were decoded, but the \
              face/loop/pcurve/edge graph did not close. Unclosed b5 03 5f face records, by object \
              id ({}): {}. The records stay inside retained record {payload_id}.",
-                    census_face_object_ids.len(),
-                    identity_statement(&census_face_object_ids)
+                    unclosed_faces.len(),
+                    identity_statement(unclosed_faces)
                 )));
             } else {
                 // Owned-patch faces are keyed by roster position, not by b5
                 // face record, so the b5 face records are given up only where
                 // the route states no face. Each give-up names its face and
                 // the unclosed graph, so no note repeats them.
-                let face_records = census_face_object_ids
-                    .iter()
-                    .collect::<std::collections::BTreeSet<_>>();
-                let code = CatiaLossCode::TopologyB5GraphUnclosed.kind();
-                losses.extend(face_records.into_iter().map(|object_id| {
-                    cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                        cadmpeg_ir::ids::Identity::compose(
-                            &cadmpeg_ir::identity_namespace!("catia", "b5", "face"),
-                            object_id,
-                        ),
-                        cadmpeg_ir::unknown::part::Cause::Undecoded,
-                        format_args!("{code}: the face/loop/pcurve/edge graph did not close"),
-                    )
-                    .loss()
-                }));
+                losses.extend(unclosed_face_losses(unclosed_faces));
             }
         }
-        if wire_topology_transferred && source_face_count > ir.geometry.faces.len() {
+        if face_graph_missing {
             losses.push(CatiaLossCode::TopologyGraphNotBuilt.note(format!(
-                "Standalone wires were transferred, but the source face population has at least \
+                "The source face population has at least \
                  {source_face_count} face(s) and {} face(s) were transferred. The face boundary \
                  graph was not built.",
                 ir.geometry.faces.len(),
             )));
         }
         losses.extend(owned_patch_loss);
+        if excluded_groups != 0 && (!body_groups.is_empty() || !topology_transferred) {
+            losses.push(
+                CatiaLossCode::TopologyUnselectedBodiesRetained
+                    .note(format!(
+                        "{excluded_groups} closed class-5b body group(s) of the object stream \
+                         are not named by the visible-body list and were omitted under the \
+                         assumption that each is an earlier state or a hidden body. The records \
+                         stay inside retained record {payload_id}."
+                    ))
+                    .with_count(u64_from_index(excluded_groups)),
+            );
+        }
         insert_unresolved_carrier_loss(&ir, &mut losses);
         if let Err(error) =
             link_payload_carriers(&ir, &mut unknowns[payload_index], &mut annotations)
@@ -1210,15 +1592,19 @@ pub(super) fn try_decode_freeform_surfaces(
         Some(Ok(FamilyOutput {
             ir,
             report: {
-let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true));
-body.coverage = coverage;
-body.losses = losses;
-body
-},
+                let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
+                    true,
+                ));
+                body.coverage = coverage;
+                body.losses = losses;
+                body
+            },
             annotations,
             unknowns,
             given_up,
             admitted_model_entities: admission.admitted(),
+            face_families: crate::face_family::FaceFamilies::default(),
         }))
     })()
     .transpose()
@@ -1313,16 +1699,13 @@ fn attach_standalone_wires(
         )?;
         edge_ids.push(id);
     }
-    let shell_owner_id = shell_id.clone();
-    let shell_region_id = region_id.clone();
     if edge_ids.is_empty() {
         return Ok(false);
     }
-    let shell = Shell::with_members(shell_id, shell_region_id, edge_ids, Vec::new());
     for key in [
         cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
         cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
-        cadmpeg_ir::annotations::AnnotationKey::from(&shell_owner_id),
+        cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
     ] {
         annotate(
             annotations,
@@ -1404,24 +1787,18 @@ fn attach_standalone_wires(
             tolerance: None,
         });
     }
-    admission.charge()?;
-    let region_body_id = body_id.clone();
-    ir.geometry.bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::Wire,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    admission.charge()?;
-    let region_shells = vec![shell_owner_id];
-    ir.geometry
-        .regions
-        .push(Region::new(region_id, region_body_id, region_shells));
-    admission.charge()?;
-    ir.geometry.shells.push(shell);
+    for _ in 0..3 {
+        admission.charge()?;
+    }
+    ir.geometry.push_wire_body(
+        WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        },
+        edge_ids,
+        Vec::new(),
+    );
     Ok(true)
 }
 
@@ -1429,6 +1806,30 @@ fn attach_standalone_wires(
 struct ScopedCarrierRefusals {
     unscoped: Vec<cadmpeg_ir::report::loss::LossNote>,
     by_a5_offset: BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>,
+}
+
+fn surface_lane_charge_survives_scope(note: &cadmpeg_ir::report::loss::LossNote) -> bool {
+    note.code == CatiaLossCode::GeometrySurfaceWeightGridInferred.kind()
+        || note.code == CatiaLossCode::GeometryNurbsDegree4InteriorInferred.kind()
+}
+
+/// A resolved sheet selection drops A5 notes whose tensor it does not name.
+/// An unmarked weight grid and a degree-4 interior stay attached to a sheet
+/// that remains in the model. A complete patch prunes that sheet and its notes.
+fn extend_scoped_a5_refusals(
+    refusal: &mut crate::nurbs::LaneRefusals,
+    notes_by_offset: BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>,
+    scope_unreferenced: bool,
+    patch_complete: bool,
+    referenced_tensors: &std::collections::BTreeSet<usize>,
+) {
+    for (pos, notes) in notes_by_offset {
+        if !scope_unreferenced || referenced_tensors.contains(&pos) {
+            refusal.extend(notes);
+        } else if !patch_complete {
+            refusal.extend(notes.into_iter().filter(surface_lane_charge_survives_scope));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1472,7 +1873,7 @@ fn freeform_surface_carriers_scoped(
             let pos = sources
                 .get(record.source_index())
                 .and_then(|extents| {
-                    owned_patch::sheet_group::file_offset(extents, record.source_range().start)
+                    crate::wire::records::physical_offset(extents, record.source_range().start)
                 })
                 .unwrap_or_else(|| record.byte_offset());
             scoped.by_a5_offset.entry(pos).or_default().extend(notes);
@@ -1834,6 +2235,9 @@ fn append_a5_rolling_ball_pools(
         .ok_or_else(|| cadmpeg_core::CodecError::malformed("CATIA patch work budget overflow"))?;
     let patch_budget = WorkBudget::new(patch_limit);
     for jet in crate::families::a5a8::records::a5_freeform_curves_from_records(data, records) {
+        if jet.tail_flag_inferred {
+            refusal.push_rolling_tail_flag_inferred(jet.pos);
+        }
         for second_limit in [false, true] {
             let Some(curve) = crate::families::a5a8::records::rolling_ball_limit_curve(
                 &jet,
@@ -2244,22 +2648,25 @@ fn attach_closed_two_edge_face(
             geometry: closed.edges[index].geometry.clone(),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
         });
+        let against = (index == 0 || !same_order) == reverse_loop;
+        let pcurve_use = PcurveUse::over(
+            pcurve_ids[index].clone(),
+            closed.edges[index].range,
+            against,
+        )
+        .map_err(cadmpeg_core::CodecError::malformed)?;
         admission.charge()?;
         ir.geometry.coedges.push(Coedge {
             id: coedge_ids[index].clone(),
             owner_loop: loop_id.clone(),
             edge: edge_ids[index].clone(),
             radial_next: coedge_ids[index].clone(),
-            sense: if (index == 0 || !same_order) == reverse_loop {
+            sense: if against {
                 Sense::Reversed
             } else {
                 Sense::Forward
             },
-            pcurves: vec![PcurveUse {
-                pcurve: pcurve_ids[index].clone(),
-                isoparametric: None,
-                parameter_range: None,
-            }],
+            pcurves: vec![pcurve_use],
             use_curve: None,
         });
     }
@@ -2424,7 +2831,9 @@ pub(super) fn append_freeform_surface_pools(
         admission,
     )?;
 
-    for guide in crate::families::a5a8::records::a5_guide_curves_from_records(data, records) {
+    for guide in
+        crate::families::a5a8::records::a5_guide_curves_from_records(data, sources, records)
+    {
         let solution = {
             let mut points = Vec::new();
             let mut first = Vec::new();
@@ -2484,7 +2893,7 @@ pub(super) fn append_freeform_surface_pools(
 
     append_a5_rolling_ball_pools(ir, annotations, data, records, refusal, admission)?;
 
-    append_a8_rolling_ball_pools(ir, annotations, data, admission)?;
+    append_a8_rolling_ball_pools(ir, annotations, data, refusal, admission)?;
     let counts = append_resolved_consolidated_surface_curves(
         ir,
         annotations,
@@ -2504,66 +2913,14 @@ pub(super) fn append_freeform_surface_pools(
 
 type ConsolidatedCarrierKey = (usize, Option<u64>);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct RevolutionChart {
-    pub(super) v0: f64,
-    pub(super) v1: f64,
-    pub(super) span: f64,
-    pub(super) segments: usize,
-}
-
-impl RevolutionChart {
-    pub(super) fn map_v(self, v: f64) -> f64 {
-        let v_span = self.v1 - self.v0;
-        if !v.is_finite() || v_span <= 0.0 || self.segments == 0 {
-            return v;
-        }
-        let seg_count_f = match self.segments {
-            1 => 1.0,
-            2 => 2.0,
-            3 => 3.0,
-            _ => 4.0,
-        };
-        let seg_v = v_span / seg_count_f;
-        let seg_angle = self.span / seg_count_f;
-        let half = 0.5 * seg_angle;
-        let tan_quarter = (0.5 * half).tan();
-        if !tan_quarter.is_finite() || tan_quarter.abs() <= f64::EPSILON {
-            return v;
-        }
-        let mut seg_f = match self.segments {
-            1 => 0.0,
-            2 => 1.0,
-            3 => 2.0,
-            _ => 3.0,
-        };
-        for candidate in 0..self.segments {
-            let cand_f = match candidate {
-                0 => 0.0,
-                1 => 1.0,
-                2 => 2.0,
-                _ => 3.0,
-            };
-            if v < self.v0 + (cand_f + 1.0) * seg_v {
-                seg_f = cand_f;
-                break;
-            }
-        }
-        let seg_start = self.v0 + seg_f * seg_v;
-        let frac = (v - seg_start) / seg_v;
-        let delta = (frac - 0.5) * seg_angle;
-        let warped_frac = 0.5 * (1.0 + (0.5 * delta).tan() / tan_quarter);
-        seg_start + warped_frac * seg_v
-    }
-}
-
 enum ConsolidatedCarrierChart<'a> {
     Identity,
     Cylinder {
         radius: f64,
     },
     Sphere {
-        radius: f64,
+        /// Scale of both angles. It can differ from the radius of the sphere.
+        construction_radius: f64,
     },
     Cone {
         cone: &'a crate::families::b2::records::B2Cone,
@@ -2571,7 +2928,13 @@ enum ConsolidatedCarrierChart<'a> {
     Torus {
         torus: &'a crate::families::b2::records::B2Torus,
     },
-    Revolution(RevolutionChart),
+    /// A rolling-ball section whose stored V is an arc length.
+    RollingBall {
+        /// Stored V at the second rail.
+        arc_length: f64,
+    },
+    /// The angle of a revolution over the stored V.
+    Revolution(RationalArc),
     /// Plane isometry carrying a stored chart onto a target plane's chart.
     Rigid {
         /// Row-major linear part.
@@ -2605,13 +2968,19 @@ impl ConsolidatedCarrierChart<'_> {
         match self {
             Self::Identity => [u, v],
             Self::Cylinder { radius } => [u / radius, v],
-            Self::Sphere { radius } => [u / radius, v / radius],
+            Self::Sphere {
+                construction_radius,
+            } => [u / construction_radius, v / construction_radius],
             Self::Cone { cone } => [
-                u / cone.angular_scale.get(),
-                (v - cone.slant_range.lower()) * cone.half_angle.get().cos(),
+                cone.azimuth_sense() * u / cone.angular_scale.get(),
+                (v - cone.slant_range.lower()) * cone.axial_per_slant(),
             ],
-            Self::Torus { torus } => [u / torus.major_scale.get(), v / torus.minor_scale.get()],
-            Self::Revolution(rev) => [u, rev.map_v(v)],
+            Self::Torus { torus } => [
+                torus.azimuth_sense() * u / torus.major_scale.get(),
+                v / torus.minor_scale.get(),
+            ],
+            Self::RollingBall { arc_length } => [u, v / arc_length],
+            Self::Revolution(turn) => [u, turn.parameter_from_even(v)],
             Self::Rigid { linear, offset } => [
                 linear[0][0] * u + linear[0][1] * v + offset[0],
                 linear[1][0] * u + linear[1][1] * v + offset[1],
@@ -2623,12 +2992,18 @@ impl ConsolidatedCarrierChart<'_> {
         match self {
             Self::Identity | Self::Revolution(_) => [u, v],
             Self::Cylinder { radius } => [u / radius, v],
-            Self::Sphere { radius } => [u / radius, v / radius],
+            Self::Sphere {
+                construction_radius,
+            } => [u / construction_radius, v / construction_radius],
             Self::Cone { cone } => [
-                u / cone.angular_scale.get(),
-                v * cone.half_angle.get().cos(),
+                cone.azimuth_sense() * u / cone.angular_scale.get(),
+                v * cone.axial_per_slant(),
             ],
-            Self::Torus { torus } => [u / torus.major_scale.get(), v / torus.minor_scale.get()],
+            Self::Torus { torus } => [
+                torus.azimuth_sense() * u / torus.major_scale.get(),
+                v / torus.minor_scale.get(),
+            ],
+            Self::RollingBall { arc_length } => [u, v / arc_length],
             Self::Rigid { linear, .. } => [
                 linear[0][0] * u + linear[0][1] * v,
                 linear[1][0] * u + linear[1][1] * v,
@@ -2779,6 +3154,13 @@ fn append_resolved_consolidated_surface_curves(
             .and_then(|face| face_tolerances.get(*face).copied().flatten());
         coedge_face_tolerances.push(tolerance);
     }
+    let mut procedures = HashMap::<_, Vec<_>>::new();
+    for (index, procedure) in ir.geometry.procedural_curves.iter().enumerate() {
+        procedures
+            .entry(&procedure.id)
+            .or_default()
+            .push((index, procedure));
+    }
     let mut attachable_edges = Vec::new();
     for (edge_index, edge) in ir.geometry.edges.iter().enumerate() {
         let candidate = (|| {
@@ -2786,19 +3168,13 @@ fn append_resolved_consolidated_surface_curves(
             let curve_index = *curve_indices.get(curve_id)?;
             let CurveGeometry::Procedural {
                 construction,
-                cache: Some(cache),
+                cache: None | Some(SolvedCurveGeometry::Unknown { .. }),
             } = &ir.geometry.curves[curve_index].geometry
             else {
                 return None;
             };
-            if !matches!(cache, SolvedCurveGeometry::Unknown { .. }) {
-                return None;
-            }
             let mut procedure_match = None;
-            for (index, procedure) in ir.geometry.procedural_curves.iter().enumerate() {
-                if procedure.id != *construction {
-                    continue;
-                }
+            for &(index, procedure) in procedures.get(construction)? {
                 let ProceduralCurveDefinition::Intersection { context, .. } =
                     procedure.definition()
                 else {
@@ -3040,7 +3416,7 @@ fn append_resolved_consolidated_surface_curves(
                     crate::families::b2::records::b2_sphere_geometry(sphere),
                     None,
                     ConsolidatedCarrierChart::Sphere {
-                        radius: sphere.radius.get(),
+                        construction_radius: sphere.construction_radius.get(),
                     },
                     "consolidated_b2_03_2a_sphere",
                     cadmpeg_ir::identity_namespace!("catia", "consolidated", "sphere"),
@@ -3553,6 +3929,7 @@ fn append_resolved_consolidated_surface_curves(
                     binding_counts.partner_face_pcurve_pairs += 1;
                 }
                 binding_counts.standard_face_pcurves += partner_pcurves.coedges.len();
+                // Each geometry already runs in the direction of its coedge.
                 for (coedge_index, geometry) in partner_pcurves.coedges {
                     let pcurve_id = crate::resource::compose_index_id(
                         &cadmpeg_ir::identity_namespace!(
@@ -3585,11 +3962,12 @@ fn append_resolved_consolidated_surface_curves(
                         ),
                     });
                     ir.geometry.coedges[coedge_index].pcurves.push(
-                        cadmpeg_ir::topology::PcurveUse {
-                            pcurve: pcurve_id,
-                            isoparametric: None,
-                            parameter_range: None,
-                        },
+                        PcurveUse::over(
+                            pcurve_id,
+                            resolved.block.parameters.range.endpoints(),
+                            false,
+                        )
+                        .map_err(cadmpeg_core::CodecError::malformed)?,
                     );
                     annotations.derived(&ir.geometry.coedges[coedge_index].id, "pcurves")?;
                 }
@@ -3843,7 +4221,6 @@ fn pcurve_lift_reaches_endpoints(
     if matches!(surface, SolvedSurfaceGeometry::Unknown { .. }) {
         return Ok(false);
     }
-    // A non-finite lift is measured as a finite one is.
     let lift = |parameter| {
         let uv = match cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
@@ -3862,9 +4239,9 @@ fn pcurve_lift_reaches_endpoints(
     let (Some(start), Some(end)) = (lift(range[0])?, lift(range[1])?) else {
         return Ok(false);
     };
-    let forward = distance(start, endpoints[0]).max(distance(end, endpoints[1]));
-    let reversed = distance(start, endpoints[1]).max(distance(end, endpoints[0]));
-    Ok(forward.min(reversed) <= allowance)
+    Ok(EndMisses::of_known_images([start, end], endpoints)
+        .within(allowance)
+        .is_some())
 }
 
 fn unique_endpoint_pair_match<T>(
@@ -3872,11 +4249,9 @@ fn unique_endpoint_pair_match<T>(
     candidates: impl Iterator<Item = (T, [Point3; 2])>,
 ) -> Option<(T, bool)> {
     const TOLERANCE: f64 = 2e-3;
-    let close = |left: Point3, right: Point3| distance(left, right) < TOLERANCE;
     let mut matches = candidates.filter_map(|(identity, endpoints)| {
-        let forward = close(loci[0], endpoints[0]) && close(loci[1], endpoints[1]);
-        let reversed = close(loci[0], endpoints[1]) && close(loci[1], endpoints[0]);
-        (forward != reversed).then_some((identity, reversed))
+        let sense = EndMisses::new(loci, endpoints).within(TOLERANCE)?.sense()?;
+        Some((identity, sense == Sense::Reversed))
     });
     let winner = matches.next()?;
     matches.next().is_none().then_some(winner)
@@ -4115,13 +4490,18 @@ fn append_a8_rolling_ball_pools(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     data: &[u8],
+    refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    for jet in crate::families::a5a8::records::a8_freeform_curves(data) {
+    for jet in crate::families::a5a8::records::a8_freeform_curves(
+        data,
+        crate::families::object_frames::object_stream_frames(data),
+    ) {
         let Some(definition) = crate::families::a5a8::records::rolling_ball_jet_definition(&jet)
         else {
             continue;
         };
+        jet.charge_assumptions(refusal);
         let surface_id = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "a8-rolling-ball", "surf"),
             ir.geometry.surfaces.len(),
@@ -4173,6 +4553,9 @@ fn append_a8_rolling_ball_pools(
 }
 
 #[cfg(test)]
+mod unselected_tests;
+
+#[cfg(test)]
 mod tests {
 
     use super::{
@@ -4217,6 +4600,39 @@ mod tests {
             let mut admission = super::FamilyEntityAdmission::new(ctx);
             run(&mut admission)
         })
+    }
+
+    /// The codes that a pool charges for a jet whose first station has a chord
+    /// of 0.005 and states `angle`.
+    fn pooled_rolling_ball_codes(angle: f64) -> Vec<String> {
+        let mut bytes = crate::test_support::test_a5a8::a8_freeform_curve_stream();
+        let chord = 0.005_f64;
+        for (at, value) in [(60, chord.cos()), (68, chord.sin()), (108, angle)] {
+            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut ir = CadIr::empty();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        with_admission(|admission| {
+            super::append_a8_rolling_ball_pools(
+                &mut ir,
+                &mut AnnotationBuilder::new(),
+                &bytes,
+                &mut refusal,
+                admission,
+            )
+        })
+        .expect("append the pool");
+        assert_eq!(ir.geometry.procedural_surfaces.len(), 1);
+        let notes = refusal.take_notes();
+        notes.iter().map(|note| note.code.to_string()).collect()
+    }
+
+    #[test]
+    fn a_pooled_rolling_ball_charges_the_angle_of_its_chord() {
+        assert!(pooled_rolling_ball_codes(0.005).is_empty());
+        let codes = pooled_rolling_ball_codes(0.0);
+        assert_eq!(codes.len(), 1);
+        assert!(codes[0].ends_with("geometry.rolling-ball-angle-assumed"));
     }
 
     #[test]
@@ -4318,7 +4734,7 @@ mod tests {
 
     #[test]
     fn typed_face_counts_partition_the_parsed_record_identities() {
-        use crate::families::b5::graph::{parse, parse_from_records, B5Record};
+        use crate::families::b5::graph::{parse, parse_from_records, B5GraphScope, B5Record};
         use crate::test_support::test_b5::{append_b5_record, b5_closed_triangle_stream};
 
         let mut bytes = b5_closed_triangle_stream();
@@ -4358,8 +4774,7 @@ mod tests {
                 &[],
                 std::slice::from_ref(&record),
                 &[],
-                false,
-                None,
+                B5GraphScope::Carriers,
                 &mut crate::nurbs::LaneRefusals::new()
             ))
             .expect("parse from records")
@@ -4371,8 +4786,7 @@ mod tests {
                 &[],
                 &[record.clone(), record],
                 &[],
-                false,
-                None,
+                B5GraphScope::Carriers,
                 &mut crate::nurbs::LaneRefusals::new()
             ))
             .expect("parse from records")
@@ -4389,6 +4803,7 @@ mod tests {
 
         let selection = crate::families::b5::graph::select_object_stream_population(
             &[unrelated, topology.clone()],
+            &std::collections::HashSet::new(),
             None,
         );
         assert_eq!(selection.run_count(), 2);
@@ -4409,6 +4824,7 @@ mod tests {
 
         let selection = crate::families::b5::graph::select_object_stream_population(
             &[float_stream.clone(), topology.clone()],
+            &std::collections::HashSet::new(),
             None,
         );
         assert!(selection.selected());
@@ -4429,6 +4845,7 @@ mod tests {
         let topology = crate::test_support::test_b5::b5_closed_triangle_stream();
         let selection = crate::families::b5::graph::select_object_stream_population(
             &[topology.clone(), topology],
+            &std::collections::HashSet::new(),
             None,
         );
 
@@ -4442,8 +4859,11 @@ mod tests {
         let topology = crate::test_support::test_b5::b5_closed_triangle_stream();
         let budget = cadmpeg_core::decode::WorkBudget::new(1);
 
-        let selection =
-            crate::families::b5::graph::select_object_stream_population(&[topology], Some(&budget));
+        let selection = crate::families::b5::graph::select_object_stream_population(
+            &[topology],
+            &std::collections::HashSet::new(),
+            Some(&budget),
+        );
 
         assert_eq!(selection.run_count(), 1);
         assert!(!selection.selected());
@@ -4486,6 +4906,85 @@ mod tests {
         });
     }
 
+    /// A `b2 03 16` polyline over the knots 0, 1, and 3 with poles at `x`
+    /// equal to the knot.
+    fn free_spline(marker: &[u8], ordinals: [u8; 2], limits: [f64; 2]) -> Vec<u8> {
+        let mut payload = [&[0x05, 0x0d][..], marker].concat();
+        payload.extend([0.0_f64, 1.0, 3.0].map(f64::to_le_bytes).concat());
+        payload.push(0x01);
+        for x in [0.0_f64, 1.0, 3.0] {
+            payload.extend([x, 0.0, 0.0].map(f64::to_le_bytes).concat());
+        }
+        payload.extend(ordinals.map(|ordinal| 4 * ordinal + 1));
+        payload.extend(
+            [limits[0], limits[1], 1.0, 0.0]
+                .map(f64::to_le_bytes)
+                .concat(),
+        );
+        payload.extend([0x00, 0x07]);
+        let length = u8::try_from(payload.len()).expect("a short record");
+        [&[0xb2, 0x03, 0x16, length, 0x05][..], &payload].concat()
+    }
+
+    #[test]
+    fn a_free_spline_becomes_a_wire_between_its_stored_limits() {
+        for (splines, wires, unresolved) in [
+            (
+                vec![free_spline(&[0x0c], [1, 2], [0.25, 0.5])],
+                &[[0.25, 1.5]][..],
+                0,
+            ),
+            (
+                vec![free_spline(&[0x08, 0x05], [1, 1], [0.0, 2.0])],
+                &[[1.0, 3.0]],
+                0,
+            ),
+            (vec![free_spline(&[0x0c], [1, 2], [0.0, 3.0])], &[], 1),
+            (
+                vec![
+                    free_spline(&[0x0c], [1, 2], [0.0, 3.0]),
+                    free_spline(&[0x0c], [1, 2], [0.0, 2.0]),
+                ],
+                &[[0.0, 3.0]],
+                1,
+            ),
+        ] {
+            let bytes = crate::test_support::test_container::standard_catpart_from_streams(
+                &[],
+                &splines.concat(),
+            );
+            crate::test_support::with_service_context(|ctx| {
+                let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
+                let mut refusal = crate::nurbs::LaneRefusals::new();
+                let output = super::try_decode_freeform_surfaces(ctx, &scan, &mut refusal)
+                    .expect("freeform transfer")
+                    .expect("standalone wire route");
+                let geometry = &output.ir.geometry;
+                assert_eq!(geometry.curves.len(), splines.len());
+                assert_eq!(geometry.edges.len(), wires.len());
+                for (edge, wire) in geometry.edges.iter().zip(wires) {
+                    let range = edge.param_range().expect("a bounded edge").get();
+                    assert_eq!(range, *wire);
+                    let ends = edge.ends.as_ref().expect("two ends");
+                    for (id, x) in [&ends.start, &ends.end].into_iter().zip(range) {
+                        let vertex = geometry.vertices.iter().find(|vertex| vertex.id == *id);
+                        let point = &vertex.expect("a stored vertex").point;
+                        let point = geometry.points.iter().find(|stored| stored.id == *point);
+                        assert_eq!(
+                            point.expect("a stored point").position().get(),
+                            Point3::new(x, 0.0, 0.0)
+                        );
+                    }
+                }
+                let notes = refusal.take_notes();
+                assert_eq!(notes.len(), unresolved);
+                assert!(notes.iter().all(|note| {
+                    note.code == crate::loss::CatiaLossCode::GeometryParameterRangeInvalid.kind()
+                }));
+            });
+        }
+    }
+
     #[test]
     fn standalone_wires_report_missing_fbb_faces() {
         standalone_wire_face_losses(
@@ -4516,6 +5015,20 @@ mod tests {
     #[test]
     fn standalone_wires_without_face_evidence_have_no_face_loss() {
         standalone_wire_face_losses(&[], &[], false);
+    }
+
+    #[test]
+    fn standalone_wires_report_missing_consolidated_non_datum_faces() {
+        let mut face = vec![0xb2, 0x03, 0x5f, 0x04, 0x05, 0x82, 0x05, 0x03, 0x05];
+        face.extend(crate::test_support::test_b2::b2_plane_carrier_stream());
+        standalone_wire_face_losses(&[], &face, true);
+    }
+
+    #[test]
+    fn standalone_wires_with_datum_face_have_no_face_loss() {
+        let mut datum = vec![0xb2, 0x83, 0x5f, 0x04, 0x05, 0x82, 0x05, 0x03, 0x05];
+        datum.extend(crate::test_support::test_b2::b2_plane_carrier_stream());
+        standalone_wire_face_losses(&[], &datum, false);
     }
 
     #[test]
@@ -5948,16 +6461,60 @@ mod tests {
         assert!(outcome.referenced_tensors.contains(&selected_a5_phys));
         assert!(!outcome.referenced_tensors.contains(&excluded_a5_phys));
 
+        let excluded = scoped
+            .by_a5_offset
+            .get_mut(&excluded_a5_phys)
+            .expect("excluded sheet notes");
+        excluded.push(
+            crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred
+                .note("unmarked weight grid on the excluded sheet"),
+        );
+        excluded.push(
+            crate::loss::CatiaLossCode::GeometryNurbsDegree4InteriorInferred
+                .note("degree-4 interior on the excluded sheet"),
+        );
+        let parked = scoped.by_a5_offset.clone();
+
         let mut scoped_notes = crate::nurbs::LaneRefusals::new();
-        for (pos, notes) in scoped.by_a5_offset {
-            if !outcome.selection_resolved || outcome.referenced_tensors.contains(&pos) {
-                scoped_notes.extend(notes);
-            }
-        }
+        super::extend_scoped_a5_refusals(
+            &mut scoped_notes,
+            scoped.by_a5_offset,
+            outcome.selection_resolved,
+            false,
+            &outcome.referenced_tensors,
+        );
         let retained = scoped_notes.take_notes();
-        assert_eq!(retained.len(), 1);
         assert_eq!(
-            retained[0].code,
+            retained
+                .iter()
+                .filter(|note| {
+                    note.code
+                        == crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred
+                            .kind()
+                })
+                .count(),
+            1
+        );
+        assert!(retained.iter().any(|note| {
+            note.code == crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred.kind()
+        }));
+        assert!(retained.iter().any(|note| {
+            note.code == crate::loss::CatiaLossCode::GeometryNurbsDegree4InteriorInferred.kind()
+        }));
+        assert_eq!(retained.len(), 3);
+
+        let mut completed = crate::nurbs::LaneRefusals::new();
+        super::extend_scoped_a5_refusals(
+            &mut completed,
+            parked,
+            true,
+            true,
+            &outcome.referenced_tensors,
+        );
+        let completed_notes = completed.take_notes();
+        assert_eq!(completed_notes.len(), 1);
+        assert_eq!(
+            completed_notes[0].code,
             crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.kind()
         );
     }

@@ -8,6 +8,7 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::decode::body::decode_stream;
 use crate::design::decode::dimension_frames::CompanionBounds;
+use crate::design::decode::scopes::sheet_metal_rule::rule_values;
 use crate::design::decode::text::design_record_id;
 use crate::ids::{self, native_stream};
 use crate::layout::design_parameter_comment_discriminated_prefix as comment_prefix;
@@ -33,7 +34,9 @@ use crate::records::{
     decal::DesignRecordHeader,
     entity_header::DesignEntityHeader,
     feature::scope::DesignParameterScope,
-    parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner},
+    parameters::{
+        DesignParameter, DesignParameterCompanion, DesignParameterKind, DesignParameterOwner,
+    },
     recipes::ConstructionRecipe,
 };
 use cadmpeg_core::decode::u64_from_index;
@@ -96,9 +99,11 @@ pub(crate) struct DecodedParameters {
     /// Per-stream counts of decoded parameters whose nine-byte or ten-byte
     /// expression trailer sets the driven flag.
     pub(crate) driven_flags: Vec<StreamParameterCount>,
-    /// Per-stream counts of decoded compact null-owner parameters.
+    /// Per-stream counts of decoded compact null-owner parameters of which no
+    /// flag states why they have no owner.
     pub(crate) null_owners: Vec<StreamParameterCount>,
-    /// Per-stream counts of decoded parameters with a set header flag.
+    /// Per-stream counts of decoded parameters with a set header flag that no
+    /// sheet-metal rule holds.
     pub(crate) header_flags: Vec<StreamParameterCount>,
 }
 
@@ -126,8 +131,8 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
         let mut unparsed_frames = Vec::new();
         let mut trailer_flag_count = 0usize;
         let mut driven_flag_count = 0usize;
-        let mut null_owner_count = 0usize;
-        let mut header_flag_count = 0usize;
+        let mut unowned = Vec::new();
+        let mut header_flagged = Vec::new();
         while let Some(at) = next_indexed_record_offset(bytes, position) {
             let end = next_indexed_record_offset(bytes, at + 11).unwrap_or(bytes.len());
             let frame = &bytes[at..end];
@@ -148,13 +153,27 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
                 let compact_null_owner = parsed.compact_null_owner;
                 let header_flag = parsed.header_flag;
                 match locate_design_parameter(parsed, &entry.name, at) {
-                    Some(parameter) => {
+                    Some(mut parameter) => {
                         emitted_record_indices.insert(record_index);
+                        let detached = trailer_flags.detached
+                            && parameter.kind() != DesignParameterKind::User
+                            && parameter
+                                .owner_record_index()
+                                .is_none_or(|owner| tail_targets.registers_no(owner));
+                        if detached {
+                            parameter.mark_detached();
+                        }
                         out.push(parameter);
-                        trailer_flag_count += usize::from(trailer_flags.uninterpreted);
+                        trailer_flag_count += usize::from(
+                            trailer_flags.uninterpreted || (trailer_flags.detached && !detached),
+                        );
                         driven_flag_count += usize::from(trailer_flags.assumed_driven);
-                        null_owner_count += usize::from(compact_null_owner);
-                        header_flag_count += usize::from(header_flag);
+                        if compact_null_owner && !detached {
+                            unowned.push(record_index);
+                        }
+                        if header_flag {
+                            header_flagged.push(record_index);
+                        }
                     }
                     None => unparsed_frames.push(at..end),
                 }
@@ -168,6 +187,11 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
                 }
                 position = at + 1;
             }
+        }
+        if !header_flagged.is_empty() {
+            let held = rule_thickness_parameters(scan, &entry.name, bytes)?;
+            header_flagged.retain(|record| !held.contains(record));
+            unowned.retain(|record| !held.contains(record));
         }
         if !unparsed_frames.is_empty() {
             unparsed.push(UnparsedParameterRecords {
@@ -187,16 +211,16 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
                 count: driven_flag_count,
             });
         }
-        if null_owner_count != 0 {
+        if !unowned.is_empty() {
             null_owners.push(StreamParameterCount {
                 stream: entry.name.clone(),
-                count: null_owner_count,
+                count: unowned.len(),
             });
         }
-        if header_flag_count != 0 {
+        if !header_flagged.is_empty() {
             header_flags.push(StreamParameterCount {
                 stream: entry.name.clone(),
-                count: header_flag_count,
+                count: header_flagged.len(),
             });
         }
     }
@@ -209,6 +233,35 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
         null_owners,
         header_flags,
     })
+}
+
+/// The parameters that the sheet-metal rule records of the Design `BulkStream`
+/// `stream` hold.
+fn rule_thickness_parameters(
+    scan: &ContainerScan,
+    stream: &str,
+    bytes: &[u8],
+) -> Result<HashSet<u32>, CodecError> {
+    let Some(meta) = super::meta::metadata_for_bulk_stream(scan, stream)? else {
+        return Ok(HashSet::new());
+    };
+    let types = meta
+        .types
+        .iter()
+        .flat_map(|row| {
+            row.entities
+                .values()
+                .map(|entity| (*entity, (row.type_guid.as_str(), row.version)))
+        })
+        .collect::<super::meta::StreamTypes<'_>>();
+    let records = scan.design_record_offsets(stream)?;
+    Ok(types
+        .keys()
+        .filter_map(|index| {
+            let index = u32::try_from(*index).ok()?;
+            rule_values(bytes, &records, &types, index).map(|rule| rule.thickness_parameter)
+        })
+        .collect())
 }
 
 /// Design parameter parsed in frame-relative coordinates.
@@ -245,9 +298,13 @@ pub(in crate::design) struct ParsedDesignParameter {
 #[derive(Clone, Copy, Default)]
 struct TrailerFlagNotes {
     /// Whether the expression trailer sets a flag the decoder does not
-    /// interpret: a compact opaque, third, or fourth flag, or a flag byte of a nine-byte or
-    /// ten-byte trailer that `DiscriminatedTrailer.uninterpreted` names.
+    /// interpret: a compact opaque or third flag, or a flag byte of a
+    /// nine-byte, ten-byte or wide trailer that the `uninterpreted` field of
+    /// `DiscriminatedTrailer` or `WideTrailerFlags` names.
     uninterpreted: bool,
+    /// Whether the fourth flag is set, which states that no record holds the
+    /// parameter.
+    detached: bool,
     /// Whether the driven flag of a nine-byte or ten-byte trailer is set.
     assumed_driven: bool,
 }
@@ -470,6 +527,9 @@ enum DiscriminatedTrailerLength {
 /// The position of the driven flag among the five flag bytes of the
 /// nine-byte and ten-byte expression trailers (f3d-open-items.md DR-144).
 pub(crate) const DRIVEN_FLAG: usize = 1;
+/// The position of the flag that states that no record holds the parameter
+/// among those five bytes.
+const DETACHED_FLAG: usize = 3;
 
 /// Flags of a nine-byte or ten-byte discriminated expression trailer.
 #[derive(Clone, Copy)]
@@ -478,9 +538,9 @@ struct DiscriminatedTrailer {
     text: bool,
     /// The driven flag of a parameter that is not a document parameter.
     record: crate::records::parameters::DesignParameterFlags,
-    /// Whether another of the four flag bytes before the document flag is
-    /// set, or the driven flag of a document parameter.
-    uninterpreted: bool,
+    /// The other flags. The driven flag of a document parameter is not
+    /// interpreted.
+    notes: TrailerFlagNotes,
     document: bool,
 }
 
@@ -510,9 +570,11 @@ fn discriminated_trailer(
     }
     let driven_at = flags + DRIVEN_FLAG;
     let mut uninterpreted = false;
-    for at in (flags..document).filter(|at| *at != driven_at) {
+    let detached_at = flags + DETACHED_FLAG;
+    for at in (flags..document).filter(|at| ![driven_at, detached_at].contains(at)) {
         uninterpreted |= trailer_flag(bytes, at)?;
     }
+    let detached = trailer_flag(bytes, detached_at)?;
     let driven = trailer_flag(bytes, driven_at)?;
     let document = trailer_flag(bytes, document)?;
     Some(DiscriminatedTrailer {
@@ -523,9 +585,13 @@ fn discriminated_trailer(
         },
         record: crate::records::parameters::DesignParameterFlags {
             driven: driven && !document,
-            favorite: false,
+            ..Default::default()
         },
-        uninterpreted: uninterpreted || (driven && document),
+        notes: TrailerFlagNotes {
+            uninterpreted: uninterpreted || (driven && document),
+            detached,
+            assumed_driven: driven && !document,
+        },
         document,
     })
 }
@@ -543,14 +609,15 @@ fn trailer_flag(bytes: &[u8], at: usize) -> Option<bool> {
 struct WideTrailerFlags {
     record: crate::records::parameters::DesignParameterFlags,
     text: bool,
+    /// The first flag byte (f3d-open-items.md DR-144) and the detached flag.
+    notes: TrailerFlagNotes,
     document: bool,
 }
 
 /// Flags of the wide expression trailer that starts `bytes`.
 fn wide_expression_trailer_flags(bytes: &[u8]) -> Option<WideTrailerFlags> {
-    if bytes.get(wide_trailer::ZERO_RUN_5..wide_trailer::DRIVEN) != Some(&[0; 5][..])
+    if bytes.get(wide_trailer::ZERO_RUN_4..wide_trailer::FIRST_FLAG) != Some(&[0; 4][..])
         || bytes.get(wide_trailer::RESERVED_7) != Some(&wide_trailer::RESERVED_7_VALUE)
-        || bytes.get(wide_trailer::RESERVED_9) != Some(&wide_trailer::RESERVED_9_VALUE)
     {
         return None;
     }
@@ -558,28 +625,33 @@ fn wide_expression_trailer_flags(bytes: &[u8]) -> Option<WideTrailerFlags> {
         record: crate::records::parameters::DesignParameterFlags {
             driven: trailer_flag(bytes, wide_trailer::DRIVEN)?,
             favorite: trailer_flag(bytes, wide_trailer::FAVORITE)?,
+            ..Default::default()
         },
         text: trailer_flag(bytes, wide_trailer::TEXT)?,
+        notes: TrailerFlagNotes {
+            uninterpreted: trailer_flag(bytes, wide_trailer::FIRST_FLAG)?,
+            detached: trailer_flag(bytes, wide_trailer::DETACHED_FLAG)?,
+            assumed_driven: false,
+        },
         document: trailer_flag(bytes, wide_trailer::DOCUMENT)?,
     })
 }
 
-fn compact_owned_trailer_flags(trailer: &[u8]) -> Option<(bool, bool)> {
+/// The driven flag of a compact owned expression trailer and its other flags.
+fn compact_owned_trailer_flags(trailer: &[u8]) -> Option<(bool, TrailerFlagNotes)> {
     if trailer.len() != compact_trailer::LEN || trailer.get(compact_trailer::ZERO) != Some(&0) {
         return None;
     }
-    trailer_flag(trailer, compact_trailer::THIRD_FLAG)?;
-    trailer_flag(trailer, compact_trailer::FOURTH_FLAG)?;
+    let opaque = trailer_flag(trailer, compact_trailer::OPAQUE_FLAG)?;
+    let third = trailer_flag(trailer, compact_trailer::THIRD_FLAG)?;
     Some((
         trailer_flag(trailer, compact_trailer::DRIVEN)?,
-        trailer_flag(trailer, compact_trailer::OPAQUE_FLAG)?,
+        TrailerFlagNotes {
+            uninterpreted: opaque || third,
+            detached: trailer_flag(trailer, compact_trailer::DETACHED_FLAG)?,
+            assumed_driven: false,
+        },
     ))
-}
-
-fn compact_owned_trailer_sets_a_later_flag(trailer: &[u8]) -> bool {
-    [compact_trailer::THIRD_FLAG, compact_trailer::FOURTH_FLAG]
-        .iter()
-        .any(|&at| trailer.get(at) == Some(&1))
 }
 
 /// Parse the discriminated or ordinary compact owned form. `shift` counts the
@@ -635,7 +707,7 @@ fn parse_header_form(
         && family_discriminator.is_some_and(|value| matches!(value.code(), 0 | 2 | 4 | 5 | 6)))
     .then(|| wide_expression_trailer_flags(expression_trailer))
     .flatten()
-    .filter(|wide| wide.document == owner_record_index.is_none());
+    .filter(|wide| !wide.document || owner_record_index.is_none());
     let extended_kind = if wide_flags.is_some() {
         lp_utf16_bounded(payload, expression_end + wide_trailer::LEN, 1..=256)
     } else {
@@ -664,7 +736,6 @@ fn parse_header_form(
         Some(value) => value,
         None => parameter_text!(payload, source_kind_at, 1..=256),
     };
-    let compact_flag = compact_flags.is_some_and(|(_, opaque)| opaque);
     let (document_flag, text) = match (wide_flags, flagged) {
         (Some(wide), _) => (wide.document, wide.text),
         (None, Some(flagged)) => (flagged.document, flagged.text),
@@ -679,7 +750,7 @@ fn parse_header_form(
         (Some(wide), _) => wide.record,
         (None, Some((driven, _))) => crate::records::parameters::DesignParameterFlags {
             driven,
-            favorite: false,
+            ..Default::default()
         },
         (None, None) => flagged.map_or_else(
             crate::records::parameters::DesignParameterFlags::default,
@@ -751,12 +822,11 @@ fn parse_header_form(
             value: text_value,
             offset: FrameRelative(i128::from(u64_from_index(source_kind_end + 4))),
         }),
-        trailer_flags: TrailerFlagNotes {
-            uninterpreted: compact_flag
-                || (compact_flags.is_some()
-                    && compact_owned_trailer_sets_a_later_flag(expression_trailer))
-                || flagged.is_some_and(|flagged| flagged.uninterpreted),
-            assumed_driven: flagged.is_some_and(|flagged| flagged.record.driven),
+        trailer_flags: match (wide_flags, compact_flags, flagged) {
+            (Some(wide), ..) => wide.notes,
+            (None, Some((_, notes)), _) => notes,
+            (None, None, Some(flagged)) => flagged.notes,
+            (None, None, None) => TrailerFlagNotes::default(),
         },
         compact_null_owner: false,
         header_flag: false,
@@ -806,6 +876,7 @@ fn parse_comment_discriminated_parameter(
     let flags = crate::records::parameters::DesignParameterFlags {
         driven: trailer_flag(trailer, comment_trailer::DRIVEN)?,
         favorite: trailer_flag(trailer, comment_trailer::FAVORITE)?,
+        ..Default::default()
     };
     let document = trailer_flag(trailer, comment_trailer::DOCUMENT)?;
     if document && owner_record_index.is_some() {
@@ -871,7 +942,9 @@ fn parse_comment_discriminated_parameter(
 /// 22 through 29 zero, which also read as a discriminator at offset 22.
 fn wide_discriminated_parameter(payload: &[u8]) -> bool {
     let discriminator_at = prefix::FAMILY_DISCRIMINATOR + WIDE_DISCRIMINATED_SHIFT;
-    payload.get(prefix::ZERO_RUN_10..discriminator_at) == Some(&[0; 15])
+    payload.get(prefix::ZERO_RUN_10..prefix::HEADER_FLAG) == Some(&[0; 10])
+        && payload.get(prefix::FAMILY_DISCRIMINATOR..discriminator_at)
+            == Some(&[0; WIDE_DISCRIMINATED_SHIFT])
         && View::u32_le_at(payload, discriminator_at).is_some_and(|value| {
             crate::records::parameters::DesignParameterDiscriminator::try_from(u64::from(value))
                 .is_ok()
@@ -972,7 +1045,7 @@ fn compact_trailer_parameter(
     let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
     let expression_trailer_end = expression_end.checked_add(CLASS_287_EXPRESSION_TRAILER_LEN)?;
     let expression_trailer = payload.get(expression_end..expression_trailer_end)?;
-    let (compact_flag, document) = match expression_trailer {
+    let (detached, document) = match expression_trailer {
         [0, 0, 0, flag @ (0 | 1), 0] => (*flag == 1, false),
         trailer
             if trailer == TYPED_DOCUMENT_EXPRESSION_TRAILER
@@ -1031,8 +1104,8 @@ fn compact_trailer_parameter(
         flags: crate::records::parameters::DesignParameterFlags::default(),
         text_value: None,
         trailer_flags: TrailerFlagNotes {
-            uninterpreted: compact_flag,
-            assumed_driven: false,
+            detached,
+            ..Default::default()
         },
         compact_null_owner: owner_record_index.is_none() && !document,
         header_flag: false,
@@ -1053,6 +1126,14 @@ struct ParameterTailTargets {
 }
 
 impl ParameterTailTargets {
+    /// Whether the type table of the stream registers no record `record`.
+    fn registers_no(&self, record: u32) -> bool {
+        let record = u64::from(record);
+        let registered = [&self.collections, &self.others];
+        registered.iter().any(|records| !records.is_empty())
+            && registered.iter().all(|records| !records.contains(&record))
+    }
+
     /// Whether `frame` is shaped as a parameter record by its parameter tail.
     fn marks_parameter_frame(&self, frame: &[u8]) -> bool {
         parameter_tail_collection(frame).is_some_and(|target| {
@@ -2378,6 +2459,87 @@ pub(crate) fn bind_parameter_companion_payloads<S: std::hash::BuildHasher>(
         );
     }
     bound
+}
+
+/// End the payload of each companion at its first Position scope without
+/// ordered references when none of `followers`, the id and the byte offset of
+/// each construction recipe and typed dimension frame, starts between that
+/// scope and the end of the payload.
+pub(crate) fn end_payloads_at_a_position<'f>(
+    companions: Vec<DesignParameterCompanion>,
+    bounds: &CompanionBounds<'_>,
+    followers: impl Iterator<Item = (&'f str, u64)>,
+) -> Vec<DesignParameterCompanion> {
+    let mut offsets = HashMap::<_, Vec<_>>::new();
+    for (id, offset) in followers {
+        if let Some(stream) = native_stream(id) {
+            offsets.entry(stream).or_default().push(offset);
+        }
+    }
+    let position = |companion: &DesignParameterCompanion| {
+        let stream = native_stream(companion.id())?;
+        let payload = payload_interval(companion)?;
+        let position = bounds.first_position(stream, payload.clone())?;
+        let followed = offsets.get(stream).is_some_and(|offsets| {
+            offsets
+                .iter()
+                .any(|offset| (position..payload.end).contains(offset))
+        });
+        (!followed).then_some(position)
+    };
+    companions
+        .into_iter()
+        .map(|companion| match position(&companion) {
+            Some(position) => companion.with_payload_end(position),
+            None => companion,
+        })
+        .collect()
+}
+
+/// The number of bound companions of each stream scope whose payload holds a
+/// parameter (f3d-open-items.md DR-4322).
+pub(crate) fn companions_past_a_parameter(
+    companions: &[DesignParameterCompanion],
+    bounds: &CompanionBounds<'_>,
+) -> std::collections::BTreeMap<String, usize> {
+    companions_past(companions, |stream, payload| {
+        bounds.passes_a_parameter(stream, payload)
+    })
+}
+
+/// The number of bound companions of each stream scope whose payload holds a
+/// Position scope without ordered references (f3d-open-items.md DR-4471).
+pub(crate) fn companions_past_a_position(
+    companions: &[DesignParameterCompanion],
+    bounds: &CompanionBounds<'_>,
+) -> std::collections::BTreeMap<String, usize> {
+    companions_past(companions, |stream, payload| {
+        bounds.first_position(stream, payload).is_some()
+    })
+}
+
+fn companions_past(
+    companions: &[DesignParameterCompanion],
+    passes: impl Fn(&str, std::ops::Range<u64>) -> bool,
+) -> std::collections::BTreeMap<String, usize> {
+    let mut counts = std::collections::BTreeMap::new();
+    for companion in companions {
+        let (Some(stream), Some(payload)) =
+            (native_stream(companion.id()), payload_interval(companion))
+        else {
+            continue;
+        };
+        if passes(stream, payload) {
+            *counts.entry(stream.to_owned()).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+fn payload_interval(companion: &DesignParameterCompanion) -> Option<std::ops::Range<u64>> {
+    let payload = companion.payload()?;
+    let start = payload.byte_offset();
+    Some(start..start.checked_add(payload.byte_length())?)
 }
 
 /// The entity headers, scope preambles and construction recipes that cut and

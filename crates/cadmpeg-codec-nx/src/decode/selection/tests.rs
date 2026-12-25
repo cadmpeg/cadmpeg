@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the active-body selection.
 
+use crate::test_support::assert_valid_ir;
+use crate::test_support::decode_prt;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::ids::{BodyId, LoopId, VertexId};
-use cadmpeg_ir::topology::{Loop, LoopBoundary, Vertex};
+use cadmpeg_ir::topology::{FaceLoops, Loop, LoopBoundary, Vertex};
 
 use super::{
     body_preselection, has_plain_beside_partition_streams, plain_history_images,
@@ -32,6 +34,9 @@ fn pruning_keeps_the_vertex_of_a_vertex_loop() {
             pcurves: Vec::new(),
         },
     });
+    let loops = &mut ir.geometry.faces[0].loops;
+    let ids = ir.geometry.loops.last().map(|loop_| loop_.id.clone());
+    *loops = FaceLoops::unspecified(loops.stated().cloned().chain(ids).collect());
     let selected: BTreeSet<_> = ir
         .geometry
         .bodies
@@ -47,15 +52,12 @@ fn pruning_keeps_the_vertex_of_a_vertex_loop() {
 
 #[test]
 fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::ids::{BodyId, PointId, RegionId, ShellId, VertexId};
     use cadmpeg_ir::topology::{Body, BodyKind, Point, Region, Shell, Vertex};
 
     let stream = crate::test_support::test_streams::vertex_loop_topology_partition_stream(40);
     let file = crate::test_support::test_prt::prt_with_partition(&stream);
-    let decoded = crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .expect("decode");
+    let decoded = decode_prt(file);
     let mut ir = decoded.ir().clone();
     let kept = ir.geometry.bodies[0].id.clone();
     let (vertex, _) = ir
@@ -117,9 +119,7 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
         .points
         .iter()
         .any(|point| point.id == kept_vertex.point));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(&ir).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(&ir);
 }
 
 fn bodies(ids: &[&str]) -> Vec<BodyId> {

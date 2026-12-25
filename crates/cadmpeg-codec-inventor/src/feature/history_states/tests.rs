@@ -1,49 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::records::entity_head;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
+use cadmpeg_asm::test_support::carrier::{put_int, put_name, put_state, INT, REF};
+use cadmpeg_asm::test_support::sab::record;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::*;
 use crate::feature::body_selection::WrapperLink;
-use crate::feature::tests::{reference, test_feature, test_header};
-use crate::feature::{
-    PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcKernelEntityLinkPayload,
-    KERNEL_ENTITY_LINK_TYPE, SURFACE_BODY_TYPE,
-};
+use crate::feature::tests::{body_entity_link, test_feature, test_header};
+use crate::feature::{PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, SURFACE_BODY_TYPE};
 use crate::pmdc::PmDcReference;
 use crate::record_identity::{Located, RecordTypeId};
 
 const FAMILY_TAG: &str =
     "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib";
 
-fn record(name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index: 0,
-        name: name.to_owned(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
-}
-
-/// The five common attribute fields.
-fn common() -> Vec<Token> {
-    vec![
-        Token::Ref(-1),
-        Token::Long(-1),
-        Token::Ref(-1),
-        Token::Ref(-1),
-        Token::Ref(1),
-    ]
-}
-
 fn tagged(name: &str, rest: &[Token]) -> Record {
-    let mut tokens = common();
+    let mut tokens = entity_head(1);
     tokens.extend_from_slice(rest);
-    record(name, tokens)
+    record(0, name, tokens)
 }
 
 fn longs(values: &[i64]) -> Vec<Token> {
@@ -84,13 +63,13 @@ fn naming_tag_refuses_forms_outside_the_pair_layout() {
     assert_eq!(naming_sources(&short), None);
     let negative_source = tagged(FAMILY_TAG, &longs(&[38, 1, -2, -1]));
     assert_eq!(naming_sources(&negative_source), None);
-    let mut reference_name = common();
+    let mut reference_name = entity_head(1);
     reference_name.extend(longs(&[38, 1, 24]));
     reference_name.push(Token::Ref(3));
-    assert_eq!(naming_sources(&record(FAMILY_TAG, reference_name)), None);
-    let mut no_schema = common();
+    assert_eq!(naming_sources(&record(0, FAMILY_TAG, reference_name)), None);
+    let mut no_schema = entity_head(1);
     no_schema.push(Token::Ref(3));
-    assert_eq!(naming_sources(&record(FAMILY_TAG, no_schema)), None);
+    assert_eq!(naming_sources(&record(0, FAMILY_TAG, no_schema)), None);
 }
 
 #[test]
@@ -127,6 +106,38 @@ fn schema_44_tag_lists_every_source_of_its_pairs() {
 }
 
 #[test]
+fn a_tag_that_the_history_section_name_wraps_has_the_form_of_its_own_name() {
+    let wrapped = |mut record: Record| {
+        let chain = record
+            .name
+            .split('-')
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let (leaf, classes) = chain.split_last().expect("name chain");
+        let mut tokens: Vec<_> = classes
+            .iter()
+            .map(|class| Token::SubIdent(class.clone().into()))
+            .collect();
+        tokens.push(Token::Ident(leaf.clone().into()));
+        tokens.extend(record.tokens.iter().cloned());
+        record.name = "End-of-ASM-History-Section".into();
+        record.tokens = tokens.into();
+        record
+    };
+    let values = [38, 1, 24, -1, 3, 0, 1];
+    assert_eq!(
+        naming_tag(&wrapped(custom("INV_NMX_GEN_TAG", &[1, 44, 1, 60, -1]))),
+        Some((44, vec![60]))
+    );
+    assert_eq!(
+        naming_tag(&wrapped(tagged(FAMILY_TAG, &longs(&values)))),
+        Some((38, vec![24]))
+    );
+    let other = "NMx_Matched_Entity-NamingMatching-attrib";
+    assert_eq!(naming_tag(&wrapped(tagged(other, &longs(&values)))), None);
+}
+
+#[test]
 fn schema_44_tag_refuses_other_families_and_forms() {
     let body = [1, 44, 1, 60, -1];
     for family in [
@@ -153,22 +164,22 @@ fn schema_44_tag_refuses_other_families_and_forms() {
         naming_sources(&custom("INV_NMX_GEN_TAG", &[1, 44, 1, 60])),
         None
     );
-    let mut numeric_family = common();
+    let mut numeric_family = entity_head(1);
     numeric_family.extend(longs(&[7, 1, 44, 1, 60, -1]));
     assert_eq!(
-        naming_sources(&record("ATTRIB_CUSTOM-attrib", numeric_family)),
+        naming_sources(&record(0, "ATTRIB_CUSTOM-attrib", numeric_family)),
         None
     );
 }
 
 #[test]
 fn body_records_classify_by_key() {
-    let body = |key| record("body", vec![Token::Ref(-1), Token::Long(key)]);
+    let body = |key| record(0, "body", vec![Token::Ref(-1), Token::Long(key)]);
     assert_eq!(classify(&body(7)), Some(Class::Body(7)));
     assert_eq!(classify(&body(-1)), None);
-    assert_eq!(classify(&record("body", vec![Token::Ref(-1)])), None);
+    assert_eq!(classify(&record(0, "body", vec![Token::Ref(-1)])), None);
     assert_eq!(
-        classify(&record("face", vec![Token::Ref(-1), Token::Long(7)])),
+        classify(&record(0, "face", vec![Token::Ref(-1), Token::Long(7)])),
         None
     );
 }
@@ -184,18 +195,6 @@ fn body_records_classify_by_key() {
 
 const BINARY_FILE_8_LEN: usize = 47;
 const BINARY_FILE_4_LEN: usize = 31;
-
-fn put_int(out: &mut Vec<u8>, width: RefWidth, tag: u8, value: i64) {
-    out.push(tag);
-    match width {
-        RefWidth::Four => out.extend_from_slice(
-            &i32::try_from(value)
-                .expect("fixture value fits i32")
-                .to_le_bytes(),
-        ),
-        RefWidth::Eight => out.extend_from_slice(&value.to_le_bytes()),
-    }
-}
 
 fn header(width: RefWidth) -> Vec<u8> {
     let (magic, len): (&[u8], usize) = match width {
@@ -214,21 +213,12 @@ fn header(width: RefWidth) -> Vec<u8> {
     bytes
 }
 
-fn put_name(out: &mut Vec<u8>, name: &str) {
-    let parts: Vec<&str> = name.split('-').collect();
-    for (index, part) in parts.iter().enumerate() {
-        out.push(if index + 1 == parts.len() { 0x0d } else { 0x0e });
-        out.push(u8::try_from(part.len()).expect("fixture name fits a byte"));
-        out.extend_from_slice(part.as_bytes());
-    }
-}
-
 fn put_record(out: &mut Vec<u8>, width: RefWidth, name: &str, tokens: &[Token]) {
     put_name(out, name);
     for token in tokens {
         match token {
-            Token::Long(value) => put_int(out, width, 0x04, *value),
-            Token::Ref(value) => put_int(out, width, 0x0c, *value),
+            Token::Long(value) => put_int(out, width, INT, *value),
+            Token::Ref(value) => put_int(out, width, REF, *value),
             Token::Str(text) => {
                 out.push(0x07);
                 out.push(u8::try_from(text.len()).expect("fixture string fits a byte"));
@@ -240,45 +230,14 @@ fn put_record(out: &mut Vec<u8>, width: RefWidth, name: &str, tokens: &[Token]) 
     out.push(0x11);
 }
 
-/// A `delta_state` record with one board of `(old, new)` changes.
-fn put_state(
-    out: &mut Vec<u8>,
-    width: RefWidth,
-    id: i64,
-    previous: i64,
-    next: i64,
-    node: i64,
-    changes: &[(i64, i64)],
-) {
-    put_name(out, "delta_state");
-    for value in [id, 1, 0] {
-        put_int(out, width, 0x04, value);
-    }
-    for value in [previous, next, node, -1, -1] {
-        put_int(out, width, 0x0c, value);
-    }
-    out.push(0x0b);
-    put_int(out, width, 0x04, 1);
-    put_int(out, width, 0x0c, node);
-    put_int(out, width, 0x04, 1);
-    for &(old, new) in changes {
-        put_int(out, width, 0x04, 1);
-        put_int(out, width, 0x0c, old);
-        put_int(out, width, 0x0c, new);
-    }
-    put_int(out, width, 0x04, 0);
-    put_int(out, width, 0x04, 0);
-    out.push(0x11);
-}
-
 fn tag_5_tokens() -> Vec<Token> {
-    let mut tokens = common();
+    let mut tokens = entity_head(1);
     tokens.extend(longs(&[38, 1, 5, -1, 0]));
     tokens
 }
 
 fn tag_6_tokens() -> Vec<Token> {
-    let mut tokens = common();
+    let mut tokens = entity_head(1);
     tokens.push(Token::Str("INV_NMX_GEN_TAG".to_owned()));
     tokens.extend(longs(&[1, 44, 1, 6, -1, 2]));
     tokens
@@ -299,12 +258,12 @@ fn carrier(width: RefWidth, flaw: Break) -> Vec<u8> {
     put_record(&mut out, width, "body", &[Token::Ref(-1), Token::Long(7)]);
     put_record(&mut out, width, FAMILY_TAG, &tag_5_tokens());
     put_record(&mut out, width, "ATTRIB_CUSTOM-attrib", &tag_6_tokens());
-    put_state(&mut out, width, 13, -1, 1, 0, &[(-1, 3)]);
+    put_state(&mut out, width, (13, -1, 1, 0), &[(-1, 3)]);
     let middle = out.len();
-    put_state(&mut out, width, 12, 0, 2, 1, &[(4, 1), (-1, 2)]);
+    put_state(&mut out, width, (12, 0, 2, 1), &[(4, 1), (-1, 2)]);
     put_record(&mut out, width, "body", &[Token::Ref(-1), Token::Long(9)]);
     let oldest: &[(i64, i64)] = if flaw.open_chain { &[] } else { &[(-1, 1)] };
-    put_state(&mut out, width, 11, 1, -1, 2, oldest);
+    put_state(&mut out, width, (11, 1, -1, 2), oldest);
     if flaw.bad_header {
         // The identifier name of the record is 13 bytes; the tag of the first
         // header integer follows it.
@@ -354,6 +313,46 @@ fn the_state_index_gives_the_oldest_state_of_each_source_in_both_reference_width
     }
 }
 
+#[test]
+fn a_walk_gives_the_states_from_the_newest_to_the_oldest_that_it_is_asked_for() {
+    let width = RefWidth::Eight;
+    let bytes = carrier(width, Break::default());
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
+    let Framing::Framed(framed) = frame_chain(&ctx, &bytes, width).expect("frame") else {
+        panic!("the chain frames");
+    };
+    let Prepared::Ready(chain) = prepare(&ctx, &framed, &bytes, width, None).expect("prepare")
+    else {
+        panic!("the chain closes");
+    };
+    let Reading::Read(index) = index_chain(&chain, 44, MAX_STATE_SCAN_WORK) else {
+        panic!("the chain reads");
+    };
+    let closed = Closed::new(*chain, index, None);
+    let visited = |oldest| {
+        let mut states = Vec::new();
+        let walked = closed.walk_back_to(oldest, |state| {
+            states.push((state.ordinal, state.view.state_id));
+            Ok(())
+        });
+        assert_eq!(walked.expect("walk"), Walked::All);
+        states
+    };
+    assert_eq!(visited(0), [(2, 13), (1, 12), (0, 11)]);
+    assert_eq!(visited(1), [(2, 13), (1, 12)]);
+
+    let mut seen = 0;
+    let walked = closed.walk_back_to(0, |_| {
+        seen += 1;
+        Err(Cut::Bounded)
+    });
+    assert_eq!((walked.expect("walk"), seen), (Walked::Bounded, 1));
+    let refused = closed.walk_back_to(0, |_| Err(CodecError::malformed("a state").into()));
+    assert!(matches!(refused, Err(CodecError::Malformed(_))));
+}
+
 /// The fixture of [`carrier`] where the tag of source 6 leaves the middle
 /// state and an archived copy of it is live again in the oldest state.
 fn returning_tag_carrier(width: RefWidth) -> Vec<u8> {
@@ -362,11 +361,11 @@ fn returning_tag_carrier(width: RefWidth) -> Vec<u8> {
     put_record(&mut out, width, "body", &[Token::Ref(-1), Token::Long(7)]);
     put_record(&mut out, width, FAMILY_TAG, &tag_5_tokens());
     put_record(&mut out, width, "ATTRIB_CUSTOM-attrib", &tag_6_tokens());
-    put_state(&mut out, width, 13, -1, 1, 0, &[(-1, 3)]);
-    put_state(&mut out, width, 12, 0, 2, 1, &[(4, 1), (-1, 2), (5, -1)]);
+    put_state(&mut out, width, (13, -1, 1, 0), &[(-1, 3)]);
+    put_state(&mut out, width, (12, 0, 2, 1), &[(4, 1), (-1, 2), (5, -1)]);
     put_record(&mut out, width, "body", &[Token::Ref(-1), Token::Long(9)]);
     put_record(&mut out, width, "ATTRIB_CUSTOM-attrib", &tag_6_tokens());
-    put_state(&mut out, width, 11, 1, -1, 2, &[(-1, 1), (-1, 5)]);
+    put_state(&mut out, width, (11, 1, -1, 2), &[(-1, 1), (-1, 5)]);
     out
 }
 
@@ -432,6 +431,22 @@ fn a_scan_over_the_work_cap_is_bounded() {
     let bytes = carrier(RefWidth::Eight, Break::default());
     assert_eq!(
         read(&bytes, RefWidth::Eight, 1),
+        Some(Reading::Unread(Unread::Bounded))
+    );
+}
+
+#[test]
+fn a_scan_charges_an_older_state_for_its_changes_and_body_keys() {
+    let bytes = carrier(RefWidth::Eight, Break::default());
+    // The head state holds four records, one change leads to the middle state
+    // and two to the oldest, and each state holds one body.
+    let work = (4 + 1) + (1 + 1) + (2 + 1);
+    assert!(matches!(
+        read(&bytes, RefWidth::Eight, work),
+        Some(Reading::Read(_))
+    ));
+    assert_eq!(
+        read(&bytes, RefWidth::Eight, work - 1),
         Some(Reading::Unread(Unread::Bounded))
     );
 }
@@ -583,24 +598,6 @@ fn a_stated_result_key_records_the_sole_body_at_the_oldest_state() {
     assert_eq!(bound.result_key, Some(9));
 }
 
-fn link(ordinal: u32, entity_id: u32) -> PmDcKernelEntityLink {
-    Located::new(
-        PmDcKernelEntityLinkPayload {
-            save_version_major: 18,
-            header_value: 0,
-            header_id: 77,
-            selection_source: 0,
-            state: 0,
-            body: reference(1),
-            entity_id,
-            entity_type: 42,
-        },
-        RecordTypeId::from_bytes(KERNEL_ENTITY_LINK_TYPE),
-        token(),
-        ordinal,
-    )
-}
-
 fn token() -> cadmpeg_ir::ids::IdentityKey {
     cadmpeg_ir::identity_key!("fixture")
 }
@@ -689,7 +686,10 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
     let plain = source(4, 6, &[]);
     let untagged = source(5, 77, &[]);
     let wrappers = [10, 11, 12, 13].map(wrapper_property);
-    let links = [link(20, 9), link(21, 7)];
+    let links = [
+        body_entity_link(token(), 20, 9),
+        body_entity_link(token(), 21, 7),
+    ];
     let model = [
         node(&split, "Split"),
         node(&base, "Base"),
@@ -799,7 +799,7 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
 fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
     let split = source(1, 5, &[]);
     let wrappers = [wrapper_property(10)];
-    let links = [link(20, 9)];
+    let links = [body_entity_link(token(), 20, 9)];
     let model = [node(&split, "Split")];
     let joins = [wrapper_link(&wrappers[0], &links[0])];
     let split_id = split.id();
@@ -869,14 +869,14 @@ fn the_join_records_a_stated_result_key_that_is_the_sole_body() {
     };
     // The wrapper joins to key 7, which state 1 holds: source 5 first appears
     // in state 1.
-    let kernel_link = link(20, 7);
+    let kernel_link = body_entity_link(token(), 20, 7);
     let joins = [wrapper_link(wrapper, &kernel_link)];
     let records = join_with(std::slice::from_ref(&kernel_link), &joins);
     assert_eq!(records[0].binding, Binding::Bound);
     assert_eq!(records[0].result_key, Some(7));
     // A wrapper that joins to key 9, which no body record of state 1 has,
     // states nothing.
-    let far_link = link(21, 9);
+    let far_link = body_entity_link(token(), 21, 9);
     let far_joins = [wrapper_link(wrapper, &far_link)];
     let records = join_with(std::slice::from_ref(&far_link), &far_joins);
     assert_eq!(records[0].binding, Binding::Bound);
@@ -1044,7 +1044,7 @@ fn losses_count_unbound_split_and_base_features_and_unread_chains() {
 fn result_wrapper_link_supplies_a_non_base_feature_body_key() {
     let feature = source(1, 6, &[]);
     let wrappers = [wrapper_property(10)];
-    let links = [link(20, 7)];
+    let links = [body_entity_link(token(), 20, 7)];
     let joins = [wrapper_link(&wrappers[0], &links[0])];
     let model = [node(&feature, "Extrude")];
     let operations = BTreeMap::from([(feature.id(), extrude_record())]);

@@ -416,7 +416,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#168",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#135"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "other",
@@ -443,7 +446,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#168",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#136"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "other",
@@ -470,7 +476,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#168",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#134"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "other",
@@ -497,7 +506,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "6.28318530717959[rad]"
+                "text": "360[deg]"
               }
             }
           },
@@ -519,12 +528,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "rad"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 6.28318530717959
@@ -2010,6 +2013,7 @@
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -2235,7 +2239,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -2561,7 +2565,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "ceca9902d42fc634be7a1827d5e8d1d643033b4179d1b365b23ca83563344ee2",
+    "content_digest": "6bef0d9cbd28bb18aa6deb5eabc49d9e7f9f0ef8752106880b8e7819e530ad1e",
     "decode_digest": "280a3641d93431b621ae25c16ef4e3354dcdcc805991e68874cd75f46497eadd",
     "file_digests": {},
     "retained_records": {},

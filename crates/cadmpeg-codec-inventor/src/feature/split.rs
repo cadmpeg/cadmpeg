@@ -1,23 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Split feature property grammars and projection.
 
+use std::collections::HashSet;
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::PmDcReference;
+use crate::record_identity::RecordTypeId;
 
+use super::motion::BODY_SELECTION_TYPE;
 use super::operation::Operation;
 use super::result::FeatureResult;
 use super::{
-    parse_enumeration, property, ClassId, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel,
-    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
-    PmDcFeatureReferenceFamily, ProjectionIndex, PropertyParser,
+    parse_enumeration, parse_property, ClassId, PmDcFeature, PmDcFeatureEnumFamily,
+    PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
+    PmDcFeatureReferenceFamily, ProjectionIndex, PropertyParser, BOUNDARY_PATCH_TYPE, FEATURE_TYPE,
+    PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE,
 };
 
 pub(crate) mod face;
-pub(crate) mod plane_trim;
 pub(crate) mod trim;
 
 pub(crate) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
@@ -32,7 +36,7 @@ const TOOL_SKETCH: u16 = 1;
 const TOOL_WORK_PLANE: u16 = 2;
 /// Slot-3 tool value that selects the slot-8 surface-body wrapper.
 const TOOL_SURFACE: u16 = 3;
-/// Slot of the two-body result collection.
+/// Slot of the solid-split result collection.
 const RESULT_SLOT: usize = 9;
 
 pub(crate) const SPLIT_ENUM_TYPE: [u8; 16] = [
@@ -51,6 +55,105 @@ pub(crate) fn property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         TOOL_ENUM_TYPE => Some(parse_tool_enum),
         SPLIT_BOOLEAN_TYPE => Some(parse_split_boolean),
         _ => None,
+    }
+}
+
+/// The ten slots of a split with the usual feature record type.
+fn slots(source: &PmDcFeature) -> Option<&[PmDcReference; 10]> {
+    if source.properties.marker() != 2
+        || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
+    {
+        return None;
+    }
+    source.properties.references().try_into().ok()
+}
+
+/// The operand records of a split, read through qualified references.
+struct Operands<R>(R);
+
+impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
+    /// The record a qualified `reference` names, when it has `type_id`.
+    fn record(
+        &self,
+        reference: PmDcReference,
+        type_id: [u8; 16],
+    ) -> Option<&'a PmDcFeatureProperty> {
+        if !reference.qualified() {
+            return None;
+        }
+        let property = (self.0)(reference.index())?;
+        (property.identity.type_id == RecordTypeId::from_bytes(type_id)).then_some(property)
+    }
+
+    /// The value of an auxiliary enumeration that states `expected_type`.
+    fn enumeration(
+        &self,
+        reference: PmDcReference,
+        type_id: [u8; 16],
+        expected_type: i16,
+    ) -> Option<u16> {
+        match self.record(reference, type_id)?.kind {
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Auxiliary,
+                type_value,
+                value,
+            } if type_value == expected_type => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The value of a Boolean with no name and a zero name value.
+    fn unnamed_boolean(&self, reference: PmDcReference, type_id: [u8; 16]) -> Option<bool> {
+        match &self.record(reference, type_id)?.kind {
+            PmDcFeaturePropertyKind::Boolean {
+                name,
+                name_value: 0,
+                value,
+            } if name.is_empty() => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The entries of a type-2 reference list of `expected` family.
+    fn references(
+        &self,
+        reference: PmDcReference,
+        type_id: [u8; 16],
+        expected: PmDcFeatureReferenceFamily,
+    ) -> Option<&'a [PmDcReference]> {
+        match &self.record(reference, type_id)?.kind {
+            PmDcFeaturePropertyKind::References { family, items }
+                if *family == expected && items.marker() == 2 =>
+            {
+                Some(items.references())
+            }
+            _ => None,
+        }
+    }
+
+    /// The one entry of the body selection in the target slot.
+    fn target(&self, inputs: PmDcReference) -> Option<PmDcReference> {
+        match self.references(
+            inputs,
+            BODY_SELECTION_TYPE,
+            PmDcFeatureReferenceFamily::BodySelection,
+        )? {
+            [target] => Some(*target),
+            _ => None,
+        }
+    }
+
+    /// The id of a surface-body wrapper that names a body without a qualifier.
+    fn body(&self, reference: PmDcReference) -> Option<String> {
+        let property = self.record(reference, SURFACE_BODY_TYPE)?;
+        match property.kind {
+            PmDcFeaturePropertyKind::SurfaceBody { body }
+                if body.index() != 0 && !body.qualified() =>
+            {
+                Some(property.id())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -111,9 +214,7 @@ pub(crate) fn noted<'a>(
         };
     let mode = enumeration(mode, 3).ok_or(NativeReason::Control(0))?;
     if mode == 1 {
-        return trim::definition(source, &resolve)
-            .or_else(|| plane_trim::definition(source, &resolve, &plane))
-            .ok_or(NativeReason::Mode(1));
+        return trim::definition(source, &resolve, &plane, &sketch).ok_or(NativeReason::Mode(1));
     }
     if mode == 2 {
         return face::definition(source, &resolve, &plane, &sketch).ok_or(NativeReason::Mode(2));
@@ -136,16 +237,17 @@ pub(crate) fn noted<'a>(
     ) {
         return Err(NativeReason::Control(6));
     }
+    let tool_value = enumeration(tool_kind, 4);
     let PmDcFeaturePropertyKind::References {
         family: PmDcFeatureReferenceFamily::BoundaryPatch,
-        items: patches,
+        items: patch_items,
     } = &resolve(patches.index())
         .ok_or(NativeReason::Selection(4))?
         .kind
     else {
         return Err(NativeReason::Selection(4));
     };
-    if !patches.references().is_empty() {
+    if !patch_items.references().is_empty() && tool_value != Some(TOOL_SKETCH) {
         return Err(NativeReason::Selection(4));
     }
     let body = |reference: PmDcReference| {
@@ -174,15 +276,26 @@ pub(crate) fn noted<'a>(
     else {
         return Err(NativeReason::Selection(9));
     };
-    let [first, second] = outputs.references() else {
-        return Err(NativeReason::Selection(9));
-    };
-    if body(*first).ok_or(NativeReason::Selection(9))?
-        == body(*second).ok_or(NativeReason::Selection(9))?
-    {
+    if outputs.references().len() < 2 {
         return Err(NativeReason::Selection(9));
     }
-    let tool = match enumeration(tool_kind, 4).ok_or(NativeReason::Control(3))? {
+    let mut distinct = HashSet::new();
+    for output in outputs.references() {
+        if !distinct.insert(body(*output).ok_or(NativeReason::Selection(9))?) {
+            return Err(NativeReason::Selection(9));
+        }
+    }
+    let tool = match tool_value.ok_or(NativeReason::Control(3))? {
+        TOOL_SKETCH
+            if !work_plane.qualified()
+                && work_plane.index() == 0
+                && !surface.qualified()
+                && surface.index() == 0 =>
+        {
+            let (native, curves) =
+                sketch_selection(*patches, &resolve, &sketch).ok_or(NativeReason::Selection(4))?;
+            super::operation::SplitTool::Sketch { native, curves }
+        }
         TOOL_WORK_PLANE if surface.index() == 0 => super::operation::SplitTool::Plane {
             plane: plane(work_plane.record_ordinal().ok_or(NativeReason::Tool)?)
                 .ok_or(NativeReason::Tool)?,
@@ -203,10 +316,51 @@ pub(crate) fn noted<'a>(
     })
 }
 
+/// The sketch tool that the slot-4 boundary patch selects: its record id and
+/// the sketch curves of its distinct profile selections.
+fn sketch_selection<'a>(
+    patches: PmDcReference,
+    resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
+    sketch: impl Fn(&[PmDcReference]) -> Option<Vec<SketchEntityId>>,
+) -> Option<(String, Vec<SketchEntityId>)> {
+    let records = Operands(resolve);
+    let items = records.references(
+        patches,
+        BOUNDARY_PATCH_TYPE,
+        PmDcFeatureReferenceFamily::BoundaryPatch,
+    )?;
+    if items.is_empty() {
+        return None;
+    }
+    let mut distinct = HashSet::new();
+    let mut links = Vec::with_capacity(items.len());
+    for reference in items {
+        if !distinct.insert(reference.index()) {
+            return None;
+        }
+        let PmDcFeaturePropertyKind::ProfileSelection {
+            entity_link,
+            value: 0,
+        } = records.record(*reference, PROFILE_SELECTION_TYPE)?.kind
+        else {
+            return None;
+        };
+        if !entity_link.qualified() || entity_link.index() == 0 {
+            return None;
+        }
+        links.push(entity_link);
+    }
+    let native = records.record(patches, BOUNDARY_PATCH_TYPE)?.id();
+    Some((native, sketch(&links)?))
+}
+
 pub(crate) fn output_slot(operation: &Operation) -> usize {
     if matches!(
         operation,
-        Operation::SplitFace { .. } | Operation::Trim { .. } | Operation::TrimAtPlane { .. }
+        Operation::SplitFace { .. }
+            | Operation::Trim { .. }
+            | Operation::TrimAtPlane { .. }
+            | Operation::TrimAtSketch { .. }
     ) {
         7
     } else {
@@ -335,24 +489,81 @@ pub(super) fn project(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
-    if matches!(operation, Operation::SplitFace { .. }) {
-        if face::controls_assumed(source) {
-            losses.push(crate::loss::InventorLossCode::FeatureSplitFaceControlsAssumed.note(
-                "Applied the segment-major-19 Split face-control reading: retain every resulting face region.",
-            ));
-        }
-        losses.push(crate::loss::InventorLossCode::FeatureSplitFaceSelectionNative.note(
-            "Retained Split target faces as a native collection with historical face selectors.",
-        ));
-    }
-    if matches!(operation, Operation::Trim { .. }) {
-        losses.push(
-            crate::loss::InventorLossCode::FeatureSplitTrimSideNative
-                .note("Retained the Split surface-trim kept side natively."),
-        );
-    }
+    charge_assumptions(source, &operation, index, losses);
     index.note_operation(&source.id(), operation);
     Some(Ok(result))
+}
+
+/// The losses of an admitted split: each assumed reading and each operand that
+/// stays native.
+fn charge_assumptions(
+    source: &PmDcFeature,
+    operation: &Operation,
+    index: &ProjectionIndex<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    use crate::loss::InventorLossCode as Code;
+    const SKETCH_TOOL: &str =
+        "Read the Split sketch tool as the selected curves projected along the sketch normal.";
+    let mut charge = |code: Code, message: &str| losses.push(code.note(message));
+    match operation {
+        Operation::SplitFace { .. } => {
+            if face::controls_assumed(source) {
+                charge(
+                    Code::FeatureSplitFaceControlsAssumed,
+                    "Applied the segment-major-19 Split face-control reading: retain every resulting face region.",
+                );
+            }
+            if face::count_assumed(source, index) {
+                charge(
+                    Code::FeatureSplitFaceCountAssumed,
+                    "Read every face item of the Split face collection as a selected face.",
+                );
+            }
+            charge(
+                Code::FeatureSplitFaceSelectionNative,
+                "Retained Split target faces as a native collection with historical face selectors.",
+            );
+        }
+        Operation::Trim { .. } => {
+            if trim::version_assumed(source) {
+                charge(
+                    Code::FeatureSplitTrimVersionAssumed,
+                    "Applied the segment-major-19 Split surface-trim form to another segment major version.",
+                );
+            }
+            charge(
+                Code::FeatureSplitTrimSideAssumed,
+                "Read the Split surface-trim side Boolean against the oriented normal of the surface tool.",
+            );
+        }
+        Operation::TrimAtSketch { .. } => {
+            charge(Code::FeatureSplitSketchToolAssumed, SKETCH_TOOL);
+            charge(
+                Code::FeatureSplitTrimSideNative,
+                "Retained the Split sketch-trim kept side natively.",
+            );
+        }
+        Operation::SplitBody { tool, .. } => {
+            if matches!(tool, super::operation::SplitTool::Sketch { .. }) {
+                charge(Code::FeatureSplitSketchToolAssumed, SKETCH_TOOL);
+            }
+            if super::references(
+                source,
+                RESULT_SLOT,
+                PmDcFeatureReferenceFamily::ObjectCollection,
+                index,
+            )
+            .is_some_and(|results| results.references().len() > 2)
+            {
+                charge(
+                    Code::FeatureSplitResultCountAssumed,
+                    "Read more than two Split result bodies as the pieces of one solid split.",
+                );
+            }
+        }
+        _ => {}
+    }
 }
 
 fn parse_split_boolean(
@@ -360,38 +571,33 @@ fn parse_split_boolean(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    // Segment major versions with class-offset words store no name and no
-    // name value.
-    let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
-        0
-    } else {
-        let name_count = cursor.u32("split Boolean name count")?;
-        let name_value = cursor.u32("split Boolean name value")?;
-        if name_count != 0 || name_value != 0 {
-            return Err(CodecError::malformed(
-                "Inventor PmDc split Boolean requires an empty name and zero name value",
-            ));
+    parse_property(source, version, "split Boolean", |cursor| {
+        // Segment major versions with class-offset words store no name and no
+        // name value.
+        let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+            0
+        } else {
+            let name_count = cursor.u32("split Boolean name count")?;
+            let name_value = cursor.u32("split Boolean name value")?;
+            if name_count != 0 || name_value != 0 {
+                return Err(CodecError::malformed(
+                    "Inventor PmDc split Boolean requires an empty name and zero name value",
+                ));
+            }
+            name_value
+        };
+        let raw = cursor.u8("split Boolean value")?;
+        if raw > 1 {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor PmDc split Boolean value is {raw}"
+            )));
         }
-        name_value
-    };
-    let raw = cursor.u8("split Boolean value")?;
-    if raw > 1 {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor PmDc split Boolean value is {raw}"
-        )));
-    }
-    cursor.finish("split Boolean")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Boolean {
+        Ok(PmDcFeaturePropertyKind::Boolean {
             name: String::new(),
             name_value,
             value: raw != 0,
-        },
-    ))
+        })
+    })
 }
 
 fn parse_split_enum(
@@ -430,25 +636,70 @@ fn checked_enumeration(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{SPLIT_BOOLEAN_TYPE, SPLIT_ENUM_TYPE, TOOL_ENUM_TYPE};
+    use crate::feature::tests::reference;
     use crate::feature::{
         feature_property_parser, PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
         PmDcFeaturePropertyPayload,
     };
-    use crate::test_support::test_fixtures::{content_at, parse};
+    use crate::feature::{PmDcFeature, PmDcFeatureProperty};
+    use crate::pmdc::PmDcReference;
+    use crate::record_identity::RecordTypeId;
+    use crate::test_support::split::set_slot;
+    use crate::test_support::test_fixtures::{parse, stamped_content};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
 
-    fn header(version: u8) -> Vec<u8> {
-        let stamps: &[i32] = match version {
-            15..=22 => &[],
-            23 => &[-1],
-            _ => &[-1, 7],
-        };
-        content_at(9, version, stamps)
+    /// The record that the one-based `index` names among `properties`.
+    pub(super) fn property_by_index<'a>(
+        properties: &'a [crate::feature::PmDcFeatureProperty],
+    ) -> impl Fn(u32) -> Option<&'a crate::feature::PmDcFeatureProperty> {
+        move |index| {
+            properties
+                .iter()
+                .find(|property| property.identity.record_ordinal + 1 == index)
+        }
+    }
+
+    /// Asserts that `refuses` holds for the record of `fixture` after a change
+    /// of one slot index, one slot qualifier, the type of the property at one
+    /// of `positions`, or the record type.
+    #[track_caller]
+    pub(super) fn assert_checks_slots_and_types(
+        fixture: impl Fn() -> (PmDcFeature, Vec<PmDcFeatureProperty>),
+        refuses: impl Fn(&PmDcFeature, &[PmDcFeatureProperty]) -> bool,
+        positions: &[usize],
+    ) {
+        for slot in 0..10 {
+            let (mut source, properties) = fixture();
+            let old = source.properties.references()[slot];
+            let replacement = if old.index() == 0 {
+                reference(62)
+            } else {
+                reference(0)
+            };
+            set_slot(&mut source, slot, replacement);
+            assert!(refuses(&source, &properties), "slot {slot}");
+            let (mut source, properties) = fixture();
+            let old = source.properties.references()[slot];
+            set_slot(
+                &mut source,
+                slot,
+                PmDcReference::new(old.index(), !old.qualified()).expect("reference"),
+            );
+            assert!(refuses(&source, &properties), "qualifier {slot}");
+        }
+        for &position in positions {
+            let (source, mut properties) = fixture();
+            properties[position].identity.type_id = RecordTypeId::from_bytes([0; 16]);
+            assert!(refuses(&source, &properties), "type {position}");
+        }
+        let (mut source, properties) = fixture();
+        source.identity.type_id = RecordTypeId::from_bytes([0; 16]);
+        assert!(refuses(&source, &properties));
     }
 
     fn enumeration(version: u8, type_value: i16, value: u16) -> Vec<u8> {
-        let mut bytes = header(version);
+        let mut bytes = stamped_content(9, version, 7);
         bytes.extend_from_slice(&type_value.to_le_bytes());
         bytes.extend_from_slice(&value.to_le_bytes());
         bytes
@@ -531,7 +782,7 @@ pub(crate) mod tests {
             feature_property_parser(SPLIT_BOOLEAN_TYPE).expect("registered Boolean parser");
         for version in [15, 22, 23, 25, 28, 31] {
             for raw in 0..=u8::MAX {
-                let mut bytes = header(version);
+                let mut bytes = stamped_content(9, version, 7);
                 bytes.extend_from_slice(&0u32.to_le_bytes());
                 bytes.extend_from_slice(&0u32.to_le_bytes());
                 bytes.push(raw);
@@ -578,7 +829,7 @@ pub(crate) mod tests {
             feature_property_parser(SPLIT_BOOLEAN_TYPE).expect("registered Boolean parser");
         for version in [15, 22, 23, 25, 28, 31] {
             for (name_count, name_value) in [(1u32, 0u32), (u32::MAX, 0), (0, 1), (0, u32::MAX)] {
-                let mut bytes = header(version);
+                let mut bytes = stamped_content(9, version, 7);
                 bytes.extend_from_slice(&name_count.to_le_bytes());
                 bytes.extend_from_slice(&name_value.to_le_bytes());
                 bytes.push(1);
@@ -589,7 +840,7 @@ pub(crate) mod tests {
             }
         }
         for (name, name_value) in [("a", 0u32), ("", 1), ("a", 1)] {
-            let mut bytes = header(19);
+            let mut bytes = stamped_content(9, 19, 7);
             bytes.extend_from_slice(
                 &u32::try_from(name.len())
                     .expect("short synthetic name")
@@ -610,7 +861,7 @@ pub(crate) mod tests {
             feature_property_parser(SPLIT_BOOLEAN_TYPE).expect("registered Boolean parser");
         for version in [15, 22, 23, 25, 28, 31] {
             let mut bytes = vec![0; 7];
-            bytes.extend_from_slice(&header(version));
+            bytes.extend_from_slice(&stamped_content(9, version, 7));
             let body = bytes.len();
             bytes.extend_from_slice(&[0; 9]);
             for (offset, width, operation) in [
@@ -636,6 +887,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) mod solid {
+        use super::property_by_index;
         use crate::feature::maps::BodyForm;
         use crate::feature::operation::{Operation, SplitTool};
         use cadmpeg_ir::design::ids::FeatureId;
@@ -646,21 +898,9 @@ pub(crate) mod tests {
             PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
             PmDcFeatureReferenceFamily,
         };
+        use crate::test_support::reference_list::packed_list;
 
         const PLANE: u32 = 50;
-
-        fn list(values: &[u32]) -> crate::pmdc::PmDcReferenceList {
-            crate::pmdc::PmDcReferenceList::new(
-                2,
-                (!values.is_empty()).then_some(crate::pmdc::PmDcListMetadata::U32([1, 0])),
-                values
-                    .iter()
-                    .copied()
-                    .map(crate::pmdc::PmDcReference::from_packed)
-                    .collect(),
-            )
-            .expect("synthetic packed reference list")
-        }
 
         fn enumeration(type_value: i16, value: u16) -> PmDcFeaturePropertyKind {
             PmDcFeaturePropertyKind::Enumeration {
@@ -691,8 +931,12 @@ pub(crate) mod tests {
         /// body, and the two result bodies. Ordinal `base` + 11 is a surface
         /// tool.
         pub(crate) fn properties_at(base: u32, tool: u16) -> Vec<PmDcFeatureProperty> {
-            let packed =
-                |values: &[u32]| list(&values.iter().map(|value| value + base).collect::<Vec<_>>());
+            let packed = |values: &[u32]| {
+                packed_list(
+                    1,
+                    &values.iter().map(|value| value + base).collect::<Vec<_>>(),
+                )
+            };
             vec![
                 test_property(base + 1, enumeration(3, 3)),
                 test_property(base + 2, boolean(false)),
@@ -701,7 +945,7 @@ pub(crate) mod tests {
                     base + 4,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                        items: list(&[]),
+                        items: packed_list(1, &[]),
                     },
                 ),
                 test_property(base + 5, boolean(true)),
@@ -779,11 +1023,7 @@ pub(crate) mod tests {
         ) -> Result<Operation, crate::feature::split::NativeReason> {
             noted(
                 source,
-                |index| {
-                    properties
-                        .iter()
-                        .find(|property| property.identity.record_ordinal + 1 == index)
-                },
+                property_by_index(properties),
                 |ordinal| (ordinal == PLANE).then(plane_id),
                 |_| None,
             )
@@ -921,7 +1161,7 @@ pub(crate) mod tests {
                                 12,
                                 PmDcFeaturePropertyKind::References {
                                     family: PmDcFeatureReferenceFamily::FaceCollection,
-                                    items: list(&[14]),
+                                    items: packed_list(1, &[14]),
                                 },
                             ));
                             slots.push((2, 12));
@@ -966,7 +1206,7 @@ pub(crate) mod tests {
                     3,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                        items: list(&[8]),
+                        items: packed_list(1, &[8]),
                     },
                 ),
                 (4, enumeration(3, 3)),
@@ -974,42 +1214,42 @@ pub(crate) mod tests {
                     5,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::BodySelection,
-                        items: list(&[]),
+                        items: packed_list(1, &[]),
                     },
                 ),
                 (
                     5,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::BodySelection,
-                        items: list(&[9, 10]),
+                        items: packed_list(1, &[9, 10]),
                     },
                 ),
                 (
                     5,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::ObjectCollection,
-                        items: list(&[9]),
+                        items: packed_list(1, &[9]),
                     },
                 ),
                 (
                     6,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::ObjectCollection,
-                        items: list(&[10]),
+                        items: packed_list(1, &[10]),
                     },
                 ),
                 (
                     6,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::ObjectCollection,
-                        items: list(&[10, 10]),
+                        items: packed_list(1, &[10, 10]),
                     },
                 ),
                 (
                     6,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::ObjectCollection,
-                        items: list(&[10, 2]),
+                        items: packed_list(1, &[10, 2]),
                     },
                 ),
                 (7, boolean(true)),

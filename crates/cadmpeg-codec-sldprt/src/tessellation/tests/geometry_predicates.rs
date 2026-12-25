@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{
-    chordal_hole_constraint, circular_outer_and_holes, is_simple_polygon, planar_arc_segments,
-    polygon_contains, triangulate_polygon, CircularHole, PlanarHole, EPS_DISPLAY_QUANTIZATION,
+    chordal_hole_constraint, circular_outer_and_holes, planar_arc_segments, polygon_contains,
+    triangulate_polygon, CircularHole, PlanarHole, TrimPolygon, EPS_DISPLAY_QUANTIZATION,
     MAX_PLANAR_TRIM_ARC_SEGMENTS,
 };
 use cadmpeg_core::decode::WorkBudget;
@@ -20,9 +20,13 @@ fn numerical_audit_tessellation_keeps_small_crossings_and_triangles() {
             EPS_DISTANCE
         ));
         let p = [Point2::new(0., 0.), Point2::new(d, 0.), Point2::new(0., d)];
-        assert!(is_simple_polygon(&p, EPS_DISTANCE));
+        assert!(TrimPolygon::new(p.to_vec()).is_simple(EPS_DISTANCE));
         assert_eq!(
-            triangulate_polygon(&p, EPS_DISTANCE, &WorkBudget::new(usize::MAX)),
+            triangulate_polygon(
+                &TrimPolygon::new(p.to_vec()),
+                EPS_DISTANCE,
+                &WorkBudget::new(usize::MAX)
+            ),
             Some(vec![p])
         );
         let square = [
@@ -32,9 +36,13 @@ fn numerical_audit_tessellation_keeps_small_crossings_and_triangles() {
             Point2::new(0., d),
         ];
         assert_eq!(
-            triangulate_polygon(&square, EPS_DISTANCE, &WorkBudget::new(usize::MAX))
-                .unwrap()
-                .len(),
+            triangulate_polygon(
+                &TrimPolygon::new(square.to_vec()),
+                EPS_DISTANCE,
+                &WorkBudget::new(usize::MAX)
+            )
+            .unwrap()
+            .len(),
             2
         );
     }
@@ -49,7 +57,7 @@ fn numerical_audit_tessellation_keeps_translated_area() {
                 .map(cadmpeg_ir::scalar::FiniteReal::get),
             Some(2.)
         );
-        assert!(is_simple_polygon(&p, EPS_DISTANCE));
+        assert!(TrimPolygon::new(p.to_vec()).is_simple(EPS_DISTANCE));
     }
 }
 
@@ -64,9 +72,9 @@ fn planar_trim_accepts_concave_simple_loops_and_rejects_crossings() {
         Point2::new(2.0, 2.0),
         Point2::new(0.0, 2.0),
     ];
-    assert!(is_simple_polygon(&concave, CONTAINMENT_TOLERANCE));
+    assert!(TrimPolygon::new(concave.clone()).is_simple(CONTAINMENT_TOLERANCE));
     assert!(PlanarHole::polygon(
-        concave.clone(),
+        TrimPolygon::new(concave.clone()),
         CONTAINMENT_TOLERANCE,
         &WorkBudget::new(usize::MAX)
     )
@@ -87,13 +95,13 @@ fn planar_trim_accepts_concave_simple_loops_and_rejects_crossings() {
         CONTAINMENT_TOLERANCE
     ));
 
-    let crossing = vec![
+    let crossing = [
         Point2::new(0.0, 0.0),
         Point2::new(4.0, 4.0),
         Point2::new(0.0, 4.0),
         Point2::new(4.0, 0.0),
     ];
-    assert!(!is_simple_polygon(&crossing, CONTAINMENT_TOLERANCE));
+    assert!(!TrimPolygon::new(crossing.to_vec()).is_simple(CONTAINMENT_TOLERANCE));
 }
 
 const EPS_FOLLOWUP_ARC_SAGITTA: f64 = 1e-9;
@@ -174,4 +182,51 @@ fn circular_planar_bounds_choose_one_enclosing_outer() {
         },
     ];
     assert!(circular_outer_and_holes(&ambiguous, EPS_DISPLAY_QUANTIZATION).is_none());
+}
+
+#[test]
+fn boundaries_meet_where_an_edge_pair_intersects() {
+    let ring = |center: Point2, radius: f64, ripple: f64, count: u32| {
+        (0..count)
+            .map(|index| {
+                let angle = f64::from(index) * std::f64::consts::TAU / f64::from(count);
+                let reach = radius * (1.0 + ripple * (5.0 * angle).sin());
+                Point2::new(
+                    center.u + reach * angle.cos(),
+                    center.v + reach * angle.sin(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = ring(Point2::new(0.0, 0.0), 1.0, 0.2, 37);
+    let mut answers = [0, 0];
+    for step in 0..24_u32 {
+        for radius in [0.1, 0.5, 1.0, 1.4, 3.0] {
+            let center = Point2::new(f64::from(step) * 0.11, f64::from(step) * 0.07);
+            let second = ring(center, radius, 0.1, 23);
+            for tolerance in [0.0, EPS_DISTANCE, 0.05] {
+                let edges = |ring: &[Point2]| {
+                    (0..ring.len())
+                        .map(|index| [ring[index], ring[(index + 1) % ring.len()]])
+                        .collect::<Vec<_>>()
+                };
+                let expected = edges(&first).iter().any(|[a, b]| {
+                    edges(&second)
+                        .iter()
+                        .any(|[c, d]| segments_intersect(*a, *b, *c, *d, tolerance))
+                });
+                assert_eq!(
+                    super::super::boundaries_meet(
+                        &TrimPolygon::new(first.clone()),
+                        &TrimPolygon::new(second.clone()),
+                        tolerance,
+                        &WorkBudget::new(first.len() * second.len() + first.len() + second.len()),
+                    ),
+                    Some(expected)
+                );
+                answers[usize::from(expected)] += 1;
+            }
+        }
+    }
+    assert!(answers.iter().all(|count| *count > 0));
 }

@@ -86,11 +86,7 @@ pub(super) fn feature(
     }
     let midplane = features::required_boolean(source, "midplane")?;
     let flip = features::required_boolean(source, "flipWall")?;
-    let reversed = if features::parameter(source, "oppositeExtrudeDirection").is_ok() {
-        features::required_boolean(source, "oppositeExtrudeDirection")?
-    } else {
-        features::required_boolean(source, "oppositeDirection")?
-    };
+    let reversed = features::required_boolean(source, features::extrude_reversal_key(source))?;
     usage.account(&[
         "bodyType",
         "domain",
@@ -293,26 +289,18 @@ pub(super) fn feature(
             return Err("two-sided open thin offsets are unresolved".into());
         }
     };
-    let symmetric = features::enabled(source, "symmetric")?;
+    let symmetric = features::symmetric_extrude(source)?;
     let depth = || -> Reading<_> {
         let value = features::length(source, "depth", history)?;
         dimension(source, "depth", Length::new(value))
     };
     usage.account(&["depth"]);
     let span = match features::value(source, "endBound") {
-        Some("BLIND") if symmetric => Span::Symmetric {
-            amount: Some(depth()?),
-            measure: Some(SymmetricMeasure::Total),
-            limit: None,
-        },
-        Some("BLIND") => Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Amount(depth()?)),
-        },
-        Some("THROUGH_ALL") => Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::ThroughAll),
-        },
+        Some("BLIND" | "SYMMETRIC") if symmetric => {
+            Span::symmetric(depth()?, SymmetricMeasure::Total)
+        }
+        Some("BLIND") => Span::one_side(Limit::Amount(depth()?)),
+        Some("THROUGH_ALL") => Span::one_side(Limit::ThroughAll),
         _ => return Err("thin termination is unresolved".into()),
     };
     usage.account(&[

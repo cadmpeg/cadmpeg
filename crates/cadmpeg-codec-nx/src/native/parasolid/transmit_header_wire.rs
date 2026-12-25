@@ -75,17 +75,13 @@ impl TryFrom<TransmitHeaderWire> for ParasolidDeltasTransmitHeader {
 #[cfg(test)]
 mod tests {
     use super::ParasolidDeltasTransmitHeader;
-    use cadmpeg_core::serde_erase::json;
+    use crate::test_support::test_wire::assert_borrowed_wire;
+    use crate::test_support::test_wire::assert_wire_native_limit;
 
     #[test]
     fn header_wire_emits_zero_offset_and_rejects_displaced_header() {
         let json = r#"{"id":"header","stream_ordinal":0,"description":"Transmit (deltas)","schema":"SCH_3501171_35102_13006","maximum_node_type":239,"user_field_size":0,"byte_len":42,"sha256":"d04b98f48e8f8bcc15c6ae5ac050801cd6dcfd428fb5f9e65c4e16e7807340fa","inflated_offset":0}"#;
-        let header: ParasolidDeltasTransmitHeader = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&header).unwrap(), json);
-        assert_eq!(
-            json::to_vec(&header).unwrap(),
-            json::to_vec(&super::TransmitHeaderWire::from(header.clone())).unwrap()
-        );
+        assert_borrowed_wire::<ParasolidDeltasTransmitHeader, super::TransmitHeaderWire>(json);
         let displaced = json.replace("\"inflated_offset\":0", "\"inflated_offset\":1");
         assert!(
             serde_json::from_str::<ParasolidDeltasTransmitHeader>(&displaced)
@@ -98,10 +94,6 @@ mod tests {
     #[test]
     fn transmit_header_native_limit_refuses_before_state_copy() {
         let json = r#"{"id":"nx:parasolid:transmit-header#0","stream_ordinal":0,"description":"Transmit (deltas)","schema":"SCH_3501171_35102_13006","maximum_node_type":239,"user_field_size":0,"byte_len":42,"sha256":"d04b98f48e8f8bcc15c6ae5ac050801cd6dcfd428fb5f9e65c4e16e7807340fa","inflated_offset":0}"#;
-        let header: ParasolidDeltasTransmitHeader = serde_json::from_str(json).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &header,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        assert_wire_native_limit::<ParasolidDeltasTransmitHeader>(json);
     }
 }

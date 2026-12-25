@@ -172,14 +172,9 @@ pub(in crate::reader) fn attach(
             members: container_members,
         });
         ir.design.scopes.push(DesignScope {
-            definition,
             roots: vec![container],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
             current,
-            unproduced: BTreeSet::default(),
-            unstated: None,
+            ..DesignScope::new(definition)
         });
     }
     losses
@@ -366,10 +361,7 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
                 lengths_along_normal: Some(Dimension::Literal(false)),
             }),
             origin: Some(ExtrudeOrigin::ProfilePlane),
-            span: Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(literal(Length::new(*depth))?)),
-            }),
+            span: Some(Span::one_side(Limit::Amount(literal(Length::new(*depth))?))),
             draft: None,
             fit: None,
             outside: None,
@@ -384,10 +376,7 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
             profile: profile_pick(*area),
             loops: None,
             axis: Some(fixed_axis(axis)?),
-            span: Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(literal(Angle::new(*angle))?)),
-            }),
+            span: Some(Span::one_side(Limit::Amount(literal(Angle::new(*angle))?))),
             fit: None,
             output: new_solid(),
             native_options: NativeOptions::new(),
@@ -433,13 +422,8 @@ fn profile_pick<O: MemberOrder>(area: u64) -> Selection<O> {
     single(
         Anchor::Current,
         Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
             native: Some(step_name(area)),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         },
     )
 }
@@ -451,27 +435,14 @@ fn operand_pick<O: MemberOrder>(operand: u64, csg: &CsgData) -> Selection<O> {
         let feature = feature_id(operand);
         return single(
             Anchor::Pinned(Position::After(Member::Feature(feature.clone()))),
-            Picked {
-                target: PickTarget::FeatureResult(feature),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            },
+            Picked::new(PickTarget::FeatureResult(feature)),
         );
     }
     single(
         Anchor::Current,
         Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
             native: Some(step_name(operand)),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         },
     )
 }
@@ -524,15 +495,10 @@ fn fixed_frame(frame: &Frame, shift: Option<f64>) -> Option<Construction<kinds::
 /// The placement, or `None` where it resolves to the identity, which a
 /// placement with no binding does not state.
 fn stated(placement: Construction<kinds::Frame>) -> Option<Construction<kinds::Frame>> {
-    let identity = placement.resolved.as_ref().is_some_and(|frame| {
-        let origin = frame.origin.get();
-        origin.x == 0.0
-            && origin.y == 0.0
-            && origin.z == 0.0
-            && frame.x_axis == UnitVector3::X_AXIS
-            && frame.y_axis == UnitVector3::Y_AXIS
-            && frame.z_axis == UnitVector3::Z_AXIS
-    });
+    let identity = placement
+        .resolved
+        .as_ref()
+        .is_some_and(FrameValue::is_identity);
     (!identity).then_some(placement)
 }
 

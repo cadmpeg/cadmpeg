@@ -37,6 +37,8 @@ use crate::writer::generate::records::ParameterRecords;
 pub(super) const FIRST_IDENTITY: u64 = 300;
 /// The feature-family name of the scope.
 const FAMILY: &str = "Base Feature";
+/// The display name of the one item of the family.
+pub(super) const ITEM_NAME: &str = "Base Feature1";
 /// The GUID the scope frame stores before its scope-reference count.
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 /// The counter the timeline context keeps for the `Base Feature` family.
@@ -91,10 +93,10 @@ struct PlannedBody<'a> {
     edges: usize,
 }
 
-/// The persistent identity of the `Base Feature` after `items` `Sketch` and
-/// `WorkPlane` items.
-fn persistent_id(items: usize) -> Result<u64, CodecError> {
-    u64::try_from(items)
+/// The persistent identity of a `Base Feature` or swept scope after
+/// `preceding` timeline items; a swept scope owns it and the next.
+pub(super) fn persistent_id(preceding: usize) -> Result<u64, CodecError> {
+    u64::try_from(preceding)
         .ok()
         .and_then(|items| FIRST_IDENTITY.checked_add(items))
         .ok_or_else(|| CodecError::NotImplemented("persistent identity overflow".into()))
@@ -253,7 +255,7 @@ impl BaseFeaturePlan<'_> {
 
     /// Name each result body and each face it stores in the B-rep stream
     /// (f3d.md §3.1, "Names in the B-rep of a Base Feature"): the body group
-    /// `(3, "I", j, 0, 0)` and the face group `(digits(t), t, [-I])` of the
+    /// `(len(I), "I", j, 0, 0)` and the face group `(len(t), t, [-I])` of the
     /// scope's persistent identity `I`.
     /// Returns the losses of the face numbering of later bodies.
     pub(super) fn stamp(&self, native: &mut F3dNative) -> Result<Vec<LossNote>, CodecError> {
@@ -285,6 +287,7 @@ impl BaseFeaturePlan<'_> {
                         token: cadmpeg_core::text::NonBlankString::new(text)
                             .ok_or_else(|| CodecError::Malformed("face token".into()))?,
                         token_integer: 0,
+                        discriminator: 0,
                         design_references: vec![-reference],
                         ordinal: 0,
                     });

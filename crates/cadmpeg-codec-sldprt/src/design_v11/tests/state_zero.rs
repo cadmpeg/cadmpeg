@@ -53,22 +53,18 @@ pub(crate) fn read_fixture(diameter: f64) -> (CadIr, DesignRead) {
 pub(crate) fn read_fixture_for(ir: CadIr) -> (CadIr, DesignRead) {
     use crate::design_read::nodes::{Node, Profile, Role};
     use crate::design_read::relations::{
-        SketchConstraint, SketchConstraintDefinitionInput as Kind, SketchLocus, SketchNativeOperand,
+        SketchConstraint, SketchConstraintDefinitionInput as Kind, SketchNativeOperand,
     };
     use crate::design_read::sketches::{
         Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
         SketchPlacement, SketchProfiles,
     };
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     use cadmpeg_ir::scalar::Length;
 
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let histories = &native.feature_histories;
     let mut nodes = crate::design_read::nodes::read(
         histories,
@@ -280,12 +276,7 @@ fn project_read_with_loss(
     read: &DesignRead,
     outside: &HashSet<SketchEntityId>,
 ) -> (Extrude, super::super::typed::Typed<'static>) {
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(ir);
     let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
     let definition = ir.design.scopes[0].definition.clone();
     let entries = super::super::parameters::Entries::new(
@@ -304,7 +295,7 @@ fn project_read_with_loss(
             &crate::resolved_features::datums::Datums::default(),
             Hops::default(),
             super::objects(&native.feature_histories, &native.feature_input_lanes),
-            ir.tolerances.angular.get(),
+            ir.tolerances,
         ),
         &mut timeline,
         &entries,
@@ -350,7 +341,10 @@ fn project_read_with_loss(
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = std::mem::take(&mut typed.sketches.records);
-    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
+    cadmpeg_ir::design::projection::name_sketch_owners(
+        &mut ir.design,
+        &cadmpeg_ir::codec_id!("sldprt"),
+    );
     ir.design.sketch_entities = std::mem::take(&mut typed.sketches.entities);
     ir.design.sketch_constraints = std::mem::take(&mut typed.sketches.constraints);
     (extrude, typed)

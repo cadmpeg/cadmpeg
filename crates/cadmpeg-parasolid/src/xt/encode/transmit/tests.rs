@@ -3,29 +3,13 @@
 
 use super::{write_transmit_stream, TRANSMIT_DESCRIPTION, TRANSMIT_SCHEMA};
 use crate::records::{PrimaryRead, PrimaryRecords};
+use crate::test_support::derived::{derived_model, linear_sweep};
+use crate::test_support::mesh::profile;
 use offset_fixture::offset;
-
-/// The emitter profile of the transmit writer tests.
-fn transmit_profile() -> crate::xt::encode::EmitterProfile<'static> {
-    crate::xt::encode::EmitterProfile {
-        schema: crate::xt::encode::SchemaDiscriminant::SchSw33103,
-        length_scale: 0.001,
-        body_resolution_size: 1000.0,
-        body_linear_resolution: 1.0e-8,
-        first_use_marker: Some(0xff),
-        terminator: None,
-        refused_body_kinds: &[],
-        color_attribute_family: "SDL/TYSA_COLOUR",
-        color_attribute_code: 8001,
-        product_label: "XT",
-        derived_seam_curve_prefix: None,
-        line_edge_trims: true,
-    }
-}
 
 #[test]
 fn a_written_length_reads_back_to_its_millimetre_value() {
-    let profile = transmit_profile();
+    let profile = profile();
     let reader_scale = profile.length_scale.recip();
     let lengths = (1..=20_000_i32).map(|step| {
         let metres = f64::from(step) * 0.000_731_9 - 7.3;
@@ -46,14 +30,14 @@ fn a_written_length_reads_back_to_its_millimetre_value() {
 
 fn cube_stream() -> Vec<u8> {
     let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
-    let profile = transmit_profile();
+    let profile = profile();
     write_transmit_stream(&ir, &profile).expect("the cube states a transmit stream")
 }
 
 fn coloured_cube_stream() -> Vec<u8> {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     ir.geometry.faces[0].color = cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 1.0);
-    let profile = transmit_profile();
+    let profile = profile();
     write_transmit_stream(&ir, &profile).expect("the cube states a transmit stream")
 }
 
@@ -103,11 +87,7 @@ fn a_transmit_stream_states_the_reference_header() {
 #[test]
 fn a_coloured_cube_writes_its_attribute_family() {
     let stream = coloured_cube_stream();
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     let framed: Vec<(u16, usize, usize)> = records
         .nodes()
         .map(|node| (node.kind(), node.range().start, node.range().end))
@@ -411,19 +391,25 @@ fn a_written_stream_walks_by_the_transmit_field_lists() {
     assert!(widths(12).is_some());
 }
 
+/// The example cube whose first coedge runs along a line pcurve over [0, 1].
 fn pcurve_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::topology::PcurveUse;
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
+    let mut ends = crate::test_support::pcurve::first_coedge_ends(&ir).expect("the coedge ends");
+    if ir.geometry.coedges[0].sense == cadmpeg_ir::topology::Sense::Reversed {
+        ends.reverse();
+    }
+    let [start, end] = ends;
     let pcurve_id =
         cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#line").expect("identity grammar");
     ir.geometry.pcurves.push(Pcurve {
         id: pcurve_id.clone(),
         geometry: PcurveGeometry::Line(
             LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                cadmpeg_ir::math::Point2::new(10.0, 0.0),
+                start,
+                cadmpeg_ir::math::Point2::new(end.u - start.u, end.v - start.v),
             )
             .expect("line pcurve"),
         ),
@@ -441,7 +427,7 @@ fn pcurve_model() -> cadmpeg_ir::document::CadIr {
 
 fn pcurve_stream() -> Vec<u8> {
     let ir = pcurve_model();
-    let profile = transmit_profile();
+    let profile = profile();
     write_transmit_stream(&ir, &profile).expect("the pcurve states a transmit stream")
 }
 
@@ -566,24 +552,20 @@ fn carrier_model() -> cadmpeg_ir::document::CadIr {
 
 fn carrier_stream() -> Vec<u8> {
     let ir = carrier_model();
-    let profile = transmit_profile();
+    let profile = profile();
     write_transmit_stream(&ir, &profile).expect("the carriers state a transmit stream")
 }
 
 fn circle_pcurve_stream() -> Vec<u8> {
     let ir = crate::test_support::pcurve::diameter_circle_pcurve_cube();
-    let profile = transmit_profile();
+    let profile = profile();
     write_transmit_stream(&ir, &profile).expect("the circular pcurve states a transmit stream")
 }
 
 #[test]
 fn a_circular_parameter_space_curve_states_its_record_family() {
     let stream = circle_pcurve_stream();
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     assert_eq!(
         records.stop_offset(),
         None,
@@ -654,13 +636,9 @@ fn extended_model() -> cadmpeg_ir::document::CadIr {
 #[test]
 fn a_free_vertex_shell_and_local_curve_state_their_records() {
     let ir = extended_model();
-    let profile = transmit_profile();
+    let profile = profile();
     let stream = write_transmit_stream(&ir, &profile).expect("the extended model writes");
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     assert_eq!(records.stop_offset(), None, "every extended record frames");
     let kinds: Vec<u16> = records.nodes().map(|node| node.kind()).collect();
     assert!(
@@ -687,11 +665,7 @@ fn a_free_vertex_shell_and_local_curve_state_their_records() {
 #[test]
 fn a_parameter_space_curve_states_its_record_family() {
     let stream = pcurve_stream();
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     assert_eq!(records.stop_offset(), None, "the pcurve records frame");
     let kinds: Vec<u16> = records.nodes().map(|node| node.kind()).collect();
     for expected in [133_u16, 134, 135, 136, 137] {
@@ -715,13 +689,9 @@ fn a_pcurve_range_trims_a_use_that_states_no_range() {
                 }),
                 None,
             );
-        let stream = write_transmit_stream(&ir, &transmit_profile())
-            .expect("the pcurve states a transmit stream");
-        let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-            PrimaryRead::Framed(records) => records,
-            PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-            PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-        };
+        let stream =
+            write_transmit_stream(&ir, &profile()).expect("the pcurve states a transmit stream");
+        let records = framed(&stream);
         records
             .nodes()
             .filter(|node| node.kind() == crate::records::node_type::TRIMMED_CURVE)
@@ -733,11 +703,7 @@ fn a_pcurve_range_trims_a_use_that_states_no_range() {
 #[test]
 fn a_nurbs_and_analytic_carrier_family_states_its_records() {
     let stream = carrier_stream();
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     assert_eq!(records.stop_offset(), None, "every carrier record frames");
     let kinds: Vec<u16> = records.nodes().map(|node| node.kind()).collect();
     for expected in [
@@ -761,9 +727,49 @@ fn a_bounded_nurbs_edge_states_its_interval_as_a_trimmed_curve() {
         .expect("the NURBS curve")
         .id
         .clone();
+    let points = curve_points(&ir, &curve, [0.25, 0.75]);
     let (graph, trimmed) = bounded_edge_trim(ir, curve, [0.25, 0.75]);
     assert_eq!(trimmed.state.parameters(), [0.25, 0.75]);
+    assert_trim_points(&points, &trimmed);
     assert!(graph.get(NodeKind::BCurve, trimmed.state.basis()).is_some());
+}
+
+/// The points of the curve `id` of `ir` at `parameters`.
+fn curve_points(
+    ir: &cadmpeg_ir::document::CadIr,
+    id: &cadmpeg_ir::ids::CurveId,
+    parameters: [f64; 2],
+) -> [cadmpeg_ir::math::Point3; 2] {
+    let curve = ir
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id == *id)
+        .expect("the curve");
+    parameters.map(|parameter| {
+        cadmpeg_ir::eval::decode::curve_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &curve.geometry,
+            parameter,
+        )
+        .expect("a curve point")
+        .get()
+    })
+}
+
+/// Asserts that the ends of `trimmed` are `points` within the linear
+/// resolution of the format.
+fn assert_trim_points(
+    points: &[cadmpeg_ir::math::Point3; 2],
+    trimmed: &crate::xt::topology::TrimmedCurve,
+) {
+    for (point, stated) in points.iter().zip(trimmed.state.points()) {
+        let stated = cadmpeg_ir::math::Point3::from(stated);
+        assert!(
+            cadmpeg_ir::math::Point3::distance(*point, stated) <= super::LINEAR_RESOLUTION_MM,
+            "{point:?} is written as {stated:?}"
+        );
+    }
 }
 
 /// The trimmed curve that the first edge of `ir` states when it bounds the
@@ -783,7 +789,7 @@ fn bounded_edge_trim(
         curve,
         cadmpeg_ir::topology::ParameterInterval::new(interval).expect("an interval"),
     );
-    let stream = write_transmit_stream(&ir, &transmit_profile()).expect("the edge states a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the edge states a stream");
     let graph = read_back(&stream);
     let [trimmed] = graph.trimmed_curves()[..] else {
         panic!("one trimmed curve")
@@ -803,7 +809,9 @@ fn a_bounded_line_edge_states_its_interval_in_metres() {
         .curve()
         .expect("a line")
         .clone();
+    let points = curve_points(&ir, &curve, [2.0, 10.0]);
     let (graph, trimmed) = bounded_edge_trim(ir, curve, [2.0, 10.0]);
+    assert_trim_points(&points, &trimmed);
     let parameters = trimmed.state.parameters();
     assert!((parameters[0] - 0.002).abs() <= 1.0e-15);
     assert!((parameters[1] - 0.010).abs() <= 1.0e-15);
@@ -822,7 +830,9 @@ fn bounded_circle_and_ellipse_edges_state_their_intervals_in_radians() {
         (count - 2, NodeKind::Ellipse),
     ] {
         let curve = ir.geometry.curves[index].id.clone();
+        let points = curve_points(&ir, &curve, [-0.5, 2.0]);
         let (graph, trimmed) = bounded_edge_trim(ir.clone(), curve, [-0.5, 2.0]);
+        assert_trim_points(&points, &trimmed);
         assert_eq!(trimmed.state.parameters(), [-0.5, 2.0]);
         assert!(graph.get(node_kind, trimmed.state.basis()).is_some());
     }
@@ -834,7 +844,7 @@ fn an_unbounded_edge_states_no_trimmed_curve() {
     for edge in &mut ir.geometry.edges {
         edge.set_param_range(None);
     }
-    let stream = write_transmit_stream(&ir, &transmit_profile()).expect("the cube states a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the cube states a stream");
     assert!(read_back(&stream).trimmed_curves().is_empty());
 }
 
@@ -842,7 +852,7 @@ fn an_unbounded_edge_states_no_trimmed_curve() {
 fn a_face_tolerance_states_its_metre_value() {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     ir.geometry.faces[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.025);
-    let stream = write_transmit_stream(&ir, &transmit_profile()).expect("the cube states a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the cube states a stream");
     let tolerances: Vec<f64> = read_back(&stream)
         .of_kind(crate::xt::node_kind::NodeKind::Face)
         .filter_map(crate::xt::topology::Node::face_fields)
@@ -899,11 +909,7 @@ fn a_point_node_states_its_base_fields() {
 #[test]
 fn every_written_node_frames_under_the_base_schema() {
     let stream = cube_stream();
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     let framed: Vec<(u16, usize, usize)> = records
         .nodes()
         .map(|node| (node.kind(), node.range().start, node.range().end))
@@ -931,148 +937,157 @@ fn every_written_node_frames_under_the_base_schema() {
 /// Tolerance of a parameter-space coordinate evaluated on a written circle.
 const CIRCLE_UV_TOLERANCE: f64 = 1.0e-12;
 
+/// Check that the written B-spline of `geometry`, the harmonic curve
+/// `center + cos t axes[0] + sin t axes[1]`, has four quarter arcs from `start`
+/// and the point of the curve at each mapped angle of the turn.
+fn assert_written_turn(
+    geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+    center: [f64; 2],
+    axes: [[f64; 2]; 2],
+    start: f64,
+) {
+    let turn = std::f64::consts::TAU;
+    let (nurbs, parameters) =
+        super::reference_spline(geometry, &"turn", [start, start + turn], &profile())
+            .expect("a written turn");
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let expected: Vec<f64> = [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0]
+        .into_iter()
+        .map(|index| start + index * quarter)
+        .collect();
+    let knots = nurbs.knots().as_slice();
+    assert_eq!(knots.len(), expected.len());
+    assert!(knots
+        .iter()
+        .zip(&expected)
+        .all(|(knot, expected)| (knot - expected).abs() <= CIRCLE_UV_TOLERANCE));
+    let written = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
+        nurbs: nurbs.into_owned(),
+    };
+    for step in 0..=16_u8 {
+        let angle = start + turn * f64::from(step) / 16.0;
+        let expected = [0, 1]
+            .map(|lane| center[lane] + angle.cos() * axes[0][lane] + angle.sin() * axes[1][lane]);
+        let point = cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &written,
+            parameters.written(angle),
+        )
+        .expect("a pcurve point");
+        assert!(
+            (point.u - expected[0]).abs() <= CIRCLE_UV_TOLERANCE
+                && (point.v - expected[1]).abs() <= CIRCLE_UV_TOLERANCE,
+            "start {start}, angle {angle}: {point:?} != {expected:?}"
+        );
+    }
+}
+
 #[test]
 fn quarter_arcs_evaluate_the_circle_at_the_mapped_angle() {
-    use super::{quarter_arc_poles, PcurveParameters};
+    use cadmpeg_ir::geometry::pcurve::{CirclePcurve, PcurveGeometry};
     use cadmpeg_ir::math::Point2;
 
     let center = [0.5, -2.0];
     let axes = [[0.6, 0.8], [-0.8, 0.6]];
     let radius = 3.0;
     let quarter = std::f64::consts::FRAC_PI_2;
+    let [x_axis, y_axis] = axes.map(|[u, v]| Point2::new(u, v));
+    let circle = PcurveGeometry::Circle(
+        CirclePcurve::try_new(Point2::new(center[0], center[1]), x_axis, y_axis, radius)
+            .expect("a circle"),
+    );
     for start in [0.0, -quarter, 3.0 * quarter] {
-        let (points, weights): (Vec<Point2>, Vec<f64>) = quarter_arc_poles(
-            center,
-            axes.map(|axis| axis.map(|value| radius * value)),
-            start,
-            4,
-        )
-        .into_iter()
-        .map(|([u, v], weight)| (Point2::new(u, v), weight))
-        .unzip();
-        let knots: Vec<f64> = [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0]
-            .into_iter()
-            .map(|index| start + index * quarter)
-            .collect();
-        let parameters = PcurveParameters::QuarterArcs { start, arcs: 4 };
-        for step in 0..=16_u8 {
-            let angle = start + std::f64::consts::TAU * f64::from(step) / 16.0;
-            let expected = [
-                center[0] + radius * (angle.cos() * axes[0][0] + angle.sin() * axes[1][0]),
-                center[1] + radius * (angle.cos() * axes[0][1] + angle.sin() * axes[1][1]),
-            ];
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let policy = cadmpeg_core::decode::DecodePolicy::service();
-            let (ctx, _) =
-                cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-                    .expect("a decode context");
-            let point = cadmpeg_ir::eval::nurbs_pcurve_uv(
-                &ctx,
-                2,
-                &knots,
-                &points,
-                Some(&weights),
-                parameters.written(angle),
-            )
-            .expect("a circle point")
-            .get();
-            assert!(
-                (point.u - expected[0]).abs() <= CIRCLE_UV_TOLERANCE
-                    && (point.v - expected[1]).abs() <= CIRCLE_UV_TOLERANCE,
-                "start {start}, angle {angle}: {point:?} != {expected:?}"
-            );
-        }
+        let scaled = axes.map(|axis| axis.map(|value| radius * value));
+        assert_written_turn(&circle, center, scaled, start);
     }
-}
-
-/// Evaluate a parameter-space B-spline at `parameter`.
-fn written_pcurve_uv(
-    degree: u32,
-    knots: &[f64],
-    poles: &[([f64; 2], f64)],
-    rational: bool,
-    parameter: f64,
-) -> cadmpeg_ir::math::Point2 {
-    use cadmpeg_ir::math::Point2;
-
-    let (points, weights): (Vec<Point2>, Vec<f64>) = poles
-        .iter()
-        .map(|([u, v], weight)| (Point2::new(*u, *v), *weight))
-        .unzip();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("a decode context");
-    cadmpeg_ir::eval::nurbs_pcurve_uv(
-        &ctx,
-        degree,
-        knots,
-        &points,
-        rational.then_some(weights.as_slice()),
-        parameter,
-    )
-    .expect("a pcurve point")
-    .get()
 }
 
 #[test]
 fn quarter_arcs_evaluate_a_skew_harmonic_curve_at_the_mapped_angle() {
-    use super::{quarter_arc_poles, PcurveParameters};
+    use cadmpeg_ir::geometry::pcurve::{HarmonicPcurve, PcurveGeometry};
+    use cadmpeg_ir::math::Point2;
 
     let center = [1.5, 0.25];
     let axes = [[2.0, 0.5], [-0.3, 0.7]];
     let quarter = std::f64::consts::FRAC_PI_2;
+    let [cosine, sine] = axes.map(|[u, v]| Point2::new(u, v));
+    let harmonic = PcurveGeometry::Harmonic(
+        HarmonicPcurve::try_new(Point2::new(center[0], center[1]), cosine, sine)
+            .expect("a harmonic curve"),
+    );
     for start in [0.0, -quarter, 2.0 * quarter] {
-        let poles = quarter_arc_poles(center, axes, start, 4);
-        let knots: Vec<f64> = [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0]
-            .into_iter()
-            .map(|index| start + index * quarter)
-            .collect();
-        let parameters = PcurveParameters::QuarterArcs { start, arcs: 4 };
-        for step in 0..=16_u8 {
-            let angle = start + std::f64::consts::TAU * f64::from(step) / 16.0;
-            let expected = [
-                center[0] + angle.cos() * axes[0][0] + angle.sin() * axes[1][0],
-                center[1] + angle.cos() * axes[0][1] + angle.sin() * axes[1][1],
-            ];
-            let point = written_pcurve_uv(2, &knots, &poles, true, parameters.written(angle));
-            assert!(
-                (point.u - expected[0]).abs() <= CIRCLE_UV_TOLERANCE
-                    && (point.v - expected[1]).abs() <= CIRCLE_UV_TOLERANCE,
-                "start {start}, angle {angle}: {point:?} != {expected:?}"
-            );
-        }
+        assert_written_turn(&harmonic, center, axes, start);
     }
 }
 
 #[test]
-fn a_parabola_segment_keeps_the_parabola_parameter() {
-    use super::parabola_poles;
-
-    let vertex = [0.5, -1.0];
-    let axes = [[0.6, 0.8], [-0.8, 0.6]];
-    let focal = 0.75;
-    let extent = [-1.25, 2.5];
-    let poles: Vec<([f64; 2], f64)> = parabola_poles(vertex, axes, focal, extent)
-        .into_iter()
-        .map(|pole| (pole, 1.0))
-        .collect();
-    let knots = [
-        extent[0], extent[0], extent[0], extent[1], extent[1], extent[1],
-    ];
-    for step in 0..=8_u8 {
-        let t = extent[0] + (extent[1] - extent[0]) * f64::from(step) / 8.0;
-        let axial = t * t / (4.0 * focal);
-        let expected = [
-            vertex[0] + axial * axes[0][0] + t * axes[1][0],
-            vertex[1] + axial * axes[0][1] + t * axes[1][1],
-        ];
-        let point = written_pcurve_uv(2, &knots, &poles, false, t);
-        assert!(
-            (point.u - expected[0]).abs() <= CIRCLE_UV_TOLERANCE
-                && (point.v - expected[1]).abs() <= CIRCLE_UV_TOLERANCE,
-            "t {t}: {point:?} != {expected:?}"
+fn a_harmonic_curve_is_written_from_the_quarter_angle_below_its_use() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    for (extent, first, arcs) in [
+        ([0.1, 0.2], 0.0, 4.0),
+        ([-0.1, 0.2], -1.0, 4.0),
+        ([0.1, 0.1 + std::f64::consts::TAU], 0.0, 5.0),
+        ([2.0 * quarter, 10.0 * quarter], 2.0, 8.0),
+    ] {
+        assert_eq!(
+            super::quarter_range(extent),
+            Some([first * quarter, first * quarter + arcs * quarter])
         );
+    }
+    assert_eq!(super::quarter_range([0.1, 8.0 * quarter + 0.1]), None);
+}
+
+/// A placed line and a placed circle are B-splines as their bases are.
+#[test]
+fn a_placed_pcurve_is_written_through_its_placement() {
+    use cadmpeg_ir::geometry::pcurve::{CirclePcurve, LinePcurve, PcurveGeometry, PlacedPcurve};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::transform::Transform2;
+
+    let line = PcurveGeometry::Line(
+        LinePcurve::try_new(Point2::new(1.0, 2.0), Point2::new(0.5, -1.0)).expect("a line"),
+    );
+    let circle = PcurveGeometry::Circle(
+        CirclePcurve::try_new(
+            Point2::new(1.0, 2.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            2.0,
+        )
+        .expect("a circle"),
+    );
+    for basis in [line, circle] {
+        let placed = PcurveGeometry::Transformed(
+            PlacedPcurve::try_new(
+                Box::new(basis),
+                Transform2::affine([[0.0, -2.0, 3.0], [1.0, 0.0, 4.0]]).expect("a finite map"),
+            )
+            .expect("a placed pcurve"),
+        );
+        let (nurbs, parameters) =
+            super::reference_spline(&placed, &"placed", [0.25, 1.25], &profile())
+                .expect("a written placed pcurve");
+        let written = PcurveGeometry::Nurbs {
+            nurbs: nurbs.into_owned(),
+        };
+        for parameter in [0.25, 0.5, 1.25] {
+            let [expected, actual] = [
+                (&placed, parameter),
+                (&written, parameters.written(parameter)),
+            ]
+            .map(|(geometry, parameter)| {
+                cadmpeg_ir::eval::decode::pcurve_uv(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    geometry,
+                    parameter,
+                )
+                .expect("a pcurve point")
+            });
+            assert!(
+                (expected.u - actual.u).abs() <= CIRCLE_UV_TOLERANCE
+                    && (expected.v - actual.v).abs() <= CIRCLE_UV_TOLERANCE
+            );
+        }
     }
 }
 
@@ -1135,13 +1150,8 @@ fn blend_model(
 #[test]
 fn a_rolling_ball_blend_states_its_blend_surf_fields() {
     let ir = blend_model(2.0, None);
-    let stream =
-        write_transmit_stream(&ir, &transmit_profile()).expect("the blend states a stream");
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let stream = write_transmit_stream(&ir, &profile()).expect("the blend states a stream");
+    let records = framed(&stream);
     assert_eq!(records.stop_offset(), None, "every node frames");
     let blend = records
         .nodes()
@@ -1184,8 +1194,7 @@ fn a_rolling_ball_blend_states_its_blend_surf_fields() {
 #[test]
 fn a_negative_blend_radius_states_a_negative_first_range() {
     let ir = blend_model(-2.0, None);
-    let stream =
-        write_transmit_stream(&ir, &transmit_profile()).expect("the blend states a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the blend states a stream");
     let PrimaryRead::Framed(records) = PrimaryRecords::read_source(&stream).expect("frames") else {
         panic!("the transmit header is not primary");
     };
@@ -1199,8 +1208,7 @@ fn a_negative_blend_radius_states_a_negative_first_range() {
 #[test]
 fn a_zero_radius_blend_states_the_signed_zero_ranges_of_an_edge_canal() {
     let ir = blend_model(0.0, None);
-    let stream =
-        write_transmit_stream(&ir, &transmit_profile()).expect("the edge canal states a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the edge canal states a stream");
     let PrimaryRead::Framed(records) = PrimaryRecords::read_source(&stream).expect("frames") else {
         panic!("the transmit header is not primary");
     };
@@ -1215,7 +1223,7 @@ fn a_zero_radius_blend_states_the_signed_zero_ranges_of_an_edge_canal() {
 #[test]
 fn a_blend_without_a_support_surface_is_refused() {
     let ir = blend_model(2.0, Some([None, None]));
-    let error = write_transmit_stream(&ir, &transmit_profile()).expect_err("no support surface");
+    let error = write_transmit_stream(&ir, &profile()).expect_err("no support surface");
     let cadmpeg_core::CodecError::NotImplemented(reason) = error else {
         panic!("the refusal is not a writer refusal: {error:?}");
     };
@@ -1242,13 +1250,8 @@ fn a_blend_whose_radius_sign_disagrees_with_its_first_support_states_the_side_si
             .len(),
         1
     );
-    let stream =
-        write_transmit_stream(&ir, &transmit_profile()).expect("the blend states its sides");
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let stream = write_transmit_stream(&ir, &profile()).expect("the blend states its sides");
+    let records = framed(&stream);
     let blend = records
         .nodes()
         .find(|node| node.kind() == crate::records::node_type::BLEND_SURF)
@@ -1365,7 +1368,7 @@ fn surface_curve_model_with(
 #[test]
 fn a_surface_curve_on_part_of_its_pcurve_states_a_trimmed_curve() {
     let kinds = |range: [f64; 2]| {
-        let stream = write_transmit_stream(&surface_curve_model(range), &transmit_profile())
+        let stream = write_transmit_stream(&surface_curve_model(range), &profile())
             .expect("the surface curve states a stream");
         let PrimaryRead::Framed(records) = PrimaryRecords::read_source(&stream).expect("frames")
         else {
@@ -1382,6 +1385,37 @@ fn a_surface_curve_on_part_of_its_pcurve_states_a_trimmed_curve() {
 }
 
 #[test]
+fn a_trimmed_surface_curve_states_its_end_points_on_the_support() {
+    let ir = surface_curve_model([0.5, 1.5]);
+    let id = ir
+        .geometry
+        .curves
+        .last()
+        .expect("the surface curve")
+        .id
+        .clone();
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let points = [0.5, 1.5].map(|parameter| {
+        cadmpeg_ir::eval::model_curve_point_by_id(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &index,
+            &id,
+            parameter,
+        )
+        .expect("a surface-curve point")
+        .get()
+    });
+    let stream = write_transmit_stream(&ir, &profile()).expect("a stream");
+    let graph = read_back(&stream);
+    let trimmed = graph
+        .trimmed_curves()
+        .into_iter()
+        .find(|trimmed| trimmed.state.parameters() == [0.5, 1.5])
+        .expect("the trim of the surface curve");
+    assert_trim_points(&points, &trimmed);
+}
+
+#[test]
 fn a_pcurve_on_a_procedural_surface_states_unscaled_parameters() {
     use super::{pcurve_unit_class, serialized_pcurve_uv};
     let ir = blend_model(2.0, None);
@@ -1392,7 +1426,7 @@ fn a_pcurve_on_a_procedural_surface_states_unscaled_parameters() {
         .expect("the blend surface")
         .geometry;
     let plane = &ir.geometry.surfaces[0].geometry;
-    let profile = transmit_profile();
+    let profile = profile();
     let uv = [0.25, 3.0];
     assert_eq!(
         serialized_pcurve_uv(pcurve_unit_class(blend), &profile, uv),
@@ -1412,38 +1446,6 @@ const METRE_ROUND_TRIP_TOLERANCE: f64 = 1.0e-12;
 
 fn example_cube() -> cadmpeg_ir::document::CadIr {
     cadmpeg_ir::examples::unit_cube().expect("the example cube")
-}
-
-/// `ir` with one more cacheless procedural surface over `definition`.
-fn derived_model(
-    mut ir: cadmpeg_ir::document::CadIr,
-    definition: impl FnOnce(
-        &cadmpeg_ir::document::CadIr,
-    )
-        -> cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition,
-) -> cadmpeg_ir::document::CadIr {
-    use cadmpeg_ir::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
-    let ordinal = ir.geometry.procedural_surfaces.len();
-    let construction =
-        cadmpeg_ir::ids::ProceduralSurfaceId::mint(format!("test:model:derived#{ordinal}"))
-            .expect("identity grammar");
-    let surface = cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:derived-surf#{ordinal}"))
-        .expect("identity grammar");
-    let definition = definition(&ir);
-    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-        construction.clone(),
-        definition,
-        None,
-    ));
-    ir.geometry.surfaces.push(Surface {
-        id: surface,
-        geometry: SurfaceGeometry::Procedural {
-            construction,
-            cache: None,
-        },
-        source_object: None,
-    });
-    ir
 }
 
 fn framed(stream: &[u8]) -> PrimaryRecords<'_> {
@@ -1472,24 +1474,10 @@ fn indices_of(records: &PrimaryRecords<'_>, kind: u16) -> Vec<u32> {
         .collect()
 }
 
-fn linear_sweep(
-    ir: &cadmpeg_ir::document::CadIr,
-    direction: [f64; 3],
-) -> cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition {
-    cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::LinearSweep(
-        cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
-            ir.geometry.curves[0].id.clone(),
-            cadmpeg_ir::math::Vector3::new(direction[0], direction[1], direction[2]),
-        )
-        .expect("a sweep direction"),
-    )
-}
-
 #[test]
 fn a_linear_sweep_states_its_swept_surf_fields_and_reads_back() {
     let ir = derived_model(example_cube(), |ir| linear_sweep(ir, [0.0, 0.6, 0.8]));
-    let stream =
-        write_transmit_stream(&ir, &transmit_profile()).expect("the sweep states a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the sweep states a stream");
     let records = framed(&stream);
     assert_eq!(records.stop_offset(), None, "every node frames");
     let swept = records
@@ -1526,7 +1514,7 @@ fn an_axis_revolution_states_a_full_spun_surf_and_reads_back() {
             .expect("an admitted axis"),
         )
     });
-    let stream = write_transmit_stream(&ir, &transmit_profile()).expect("the spin states a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the spin states a stream");
     let records = framed(&stream);
     assert_eq!(records.stop_offset(), None, "every node frames");
     let spun = records
@@ -1594,8 +1582,7 @@ fn an_offset_of_an_axis_revolution_states_the_distance_along_the_profile_then_an
             true,
         )
     });
-    let stream =
-        write_transmit_stream(&ir, &transmit_profile()).expect("the offset states a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the offset states a stream");
     let read = read_back(&stream).offset_surfaces();
     let [offset] = read.as_slice() else {
         panic!("one offset surface reads back");
@@ -1643,7 +1630,7 @@ fn a_face_on_an_axis_revolution_states_the_sense_against_the_profile_then_angle_
     ir.geometry.faces[0].sense = Sense::Forward;
     ir.geometry.faces[1].surface = offset_surface;
     ir.geometry.faces[1].sense = Sense::Reversed;
-    let stream = write_transmit_stream(&ir, &transmit_profile()).expect("the faces state a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the faces state a stream");
     let records = framed(&stream);
     let faces: Vec<u8> = records
         .nodes()
@@ -1678,8 +1665,7 @@ fn an_offset_of_a_derived_surface_states_its_offset_surf_fields_and_reads_back()
     let ir = derived_model(example_cube(), |ir| linear_sweep(ir, [0.0, 0.0, 1.0]));
     let swept = ir.geometry.surfaces.last().expect("the sweep").id.clone();
     let ir = derived_model(ir, |_| offset(swept, -2.5, None, true));
-    let stream =
-        write_transmit_stream(&ir, &transmit_profile()).expect("the offset states a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the offset states a stream");
     let records = framed(&stream);
     assert_eq!(records.stop_offset(), None, "every node frames");
     let node = records
@@ -1706,7 +1692,7 @@ fn an_offset_with_a_parameter_sense_is_refused() {
     let ir = derived_model(example_cube(), |ir| {
         offset(ir.geometry.surfaces[0].id.clone(), 1.0, Some(1), true)
     });
-    let error = write_transmit_stream(&ir, &transmit_profile())
+    let error = write_transmit_stream(&ir, &profile())
         .expect_err("an OFFSET_SURF states no parameter sense");
     assert!(error.to_string().contains("parameter sense"), "{error}");
 }
@@ -1716,8 +1702,7 @@ fn an_offset_bounded_at_its_support_domain_states_an_offset_surf() {
     let ir = derived_model(example_cube(), |ir| {
         offset(ir.geometry.surfaces[0].id.clone(), 1.0, None, false)
     });
-    let stream =
-        write_transmit_stream(&ir, &transmit_profile()).expect("the offset states a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the offset states a stream");
     let [read] = read_back(&stream).offset_surfaces()[..] else {
         panic!("one offset surface reads back");
     };
@@ -1758,8 +1743,7 @@ fn a_surface_curve_on_a_swept_surface_names_its_swept_surf() {
         construction,
         cache: None,
     };
-    let stream =
-        write_transmit_stream(&ir, &transmit_profile()).expect("the surface curve states a stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("the surface curve states a stream");
     let records = framed(&stream);
     let [swept] = indices_of(&records, crate::records::node_type::SWEPT_SURF)[..] else {
         panic!("one SWEPT_SURF node");
@@ -1773,11 +1757,8 @@ fn a_surface_curve_on_a_swept_surface_names_its_swept_surf() {
 
 #[test]
 fn a_periodic_pcurve_admits_a_surface_curve_range_beyond_one_period() {
-    let stream = write_transmit_stream(
-        &surface_curve_model_with([-0.5, 1.5], true, 1),
-        &transmit_profile(),
-    )
-    .expect("a periodic pcurve wraps the trimmed interval");
+    let stream = write_transmit_stream(&surface_curve_model_with([-0.5, 1.5], true, 1), &profile())
+        .expect("a periodic pcurve wraps the trimmed interval");
     let records = framed(&stream);
     assert!(records
         .nodes()
@@ -1786,7 +1767,7 @@ fn a_periodic_pcurve_admits_a_surface_curve_range_beyond_one_period() {
 
 #[test]
 fn a_degree_one_pcurve_admits_a_surface_curve_range_beyond_its_domain() {
-    let stream = write_transmit_stream(&surface_curve_model([-0.5, 2.5]), &transmit_profile())
+    let stream = write_transmit_stream(&surface_curve_model([-0.5, 2.5]), &profile())
         .expect("a degree-1 pcurve extends as its line");
     let records = framed(&stream);
     assert!(records
@@ -1796,11 +1777,8 @@ fn a_degree_one_pcurve_admits_a_surface_curve_range_beyond_its_domain() {
 
 #[test]
 fn a_curved_open_pcurve_range_beyond_its_domain_states_the_decoded_trim() {
-    let stream = write_transmit_stream(
-        &surface_curve_model_with([0.5, 2.5], false, 2),
-        &transmit_profile(),
-    )
-    .expect("the trim interval is written as decoded");
+    let stream = write_transmit_stream(&surface_curve_model_with([0.5, 2.5], false, 2), &profile())
+        .expect("the trim interval is written as decoded");
     let records = framed(&stream);
     let trim = records
         .nodes()

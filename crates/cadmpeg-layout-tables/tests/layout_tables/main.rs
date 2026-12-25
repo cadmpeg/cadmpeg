@@ -67,6 +67,7 @@ const EXPECTED_FORMATS: &[&str] = &[
     "ironcad",
     "nx",
     "parasolid",
+    "property_set",
     "protein",
     "rhino",
     "sldprt",
@@ -651,6 +652,7 @@ fn section_bodies(markdown: &str) -> BTreeMap<String, String> {
 // ---------------------------------------------------------------------------
 
 struct Context {
+    code_files: BTreeMap<String, std::io::Result<String>>,
     root: PathBuf,
     /// Spec path -> section number -> normalized body.
     specs: BTreeMap<String, BTreeMap<String, String>>,
@@ -663,6 +665,7 @@ impl Context {
         Self {
             root,
             specs: BTreeMap::new(),
+            code_files: BTreeMap::new(),
             dialects: None,
         }
     }
@@ -1049,14 +1052,16 @@ fn validate(ctx: &mut Context, path: &Path, file: &LayoutFile) -> Vec<String> {
                     format!("{at}: code check path `{}` names a test file", check.path),
                 );
             }
-            let path = ctx.root.join(&check.path);
-            match read_text(&path) {
+            let source = ctx.code_files.entry(check.path.clone()).or_insert_with(|| {
+                read_text(&ctx.root.join(&check.path)).map(|text| normalize(&text))
+            });
+            match source {
                 Err(e) => push(
                     &mut errors,
                     format!("{at}: code check cannot read `{}`: {e}", check.path),
                 ),
                 Ok(text) => {
-                    if !normalize(&text).contains(&normalize(&check.contains)) {
+                    if !text.contains(&normalize(&check.contains)) {
                         push(
                             &mut errors,
                             format!(
@@ -1492,7 +1497,13 @@ fn generated_layout_code_matches_the_tables() {
                         "{}: format must match the mapping key",
                         table.display()
                     );
-                    let mut rendered = emit_layout_rs(file, root.join(relative).parent().unwrap())?;
+                    let source_root = root
+                        .join(relative)
+                        .ancestors()
+                        .find(|directory| directory.join("lib.rs").is_file())
+                        .unwrap_or_else(|| panic!("{relative}: no crate root above it"))
+                        .to_owned();
+                    let mut rendered = emit_layout_rs(file, &source_root)?;
                     if *format == "asm" {
                         assert!(
                             rendered.contains("`coedge`"),

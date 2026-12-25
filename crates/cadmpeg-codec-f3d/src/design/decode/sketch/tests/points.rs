@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::curves::curve_record_head;
 use crate::design::decode::sketch::{
     decode_derived_sketch_point_record, decode_sketch_point_companion, decode_sketch_point_record,
     is_derived_sketch_point_type, SKETCH_CONTAINER_TYPE_GUID, SKETCH_POINT_COMPANION_TYPE,
@@ -149,6 +150,19 @@ fn point_record_parser_closes_every_versioned_three_coordinate_form() {
         )
         .is_none());
     }
+}
+
+#[test]
+fn a_point_reads_its_identity_beside_another_property() {
+    let plain = tagged_point_payload(11, false, 0, 1, false);
+    let extended = crate::test_support::with_another_property(&plain, 21);
+    let [expected, point] = [plain, extended].map(|payload| {
+        decode_sketch_point_record(&payload, 11).expect("synthetic version-11 point")
+    });
+    assert_eq!(point.record_form, expected.record_form);
+    assert_eq!(point.record_form.persistent_id(), Some(500));
+    assert_eq!(point.coordinates, expected.coordinates);
+    assert_eq!(point.paired_reference, expected.paired_reference);
 }
 
 #[test]
@@ -438,16 +452,7 @@ fn group_stream(members: &[u32], group_owner: u32) -> (Vec<u8>, crate::metastrea
     let group = geometry_group(members, group_owner);
     let mut owner = Vec::new();
     push_header(&mut owner, "260", OWNER);
-    let mut curve = Vec::new();
-    push_header(&mut curve, "261", 60);
-    curve.extend_from_slice(&[0; 9]);
-    curve.push(1);
-    curve.extend_from_slice(&2u32.to_le_bytes());
-    for (name, value) in [("crv_primary_id", 700u64), ("crv_secondary_id", 0)] {
-        lp_ascii(&mut curve, name);
-        lp_ascii(&mut curve, "IntrinsicMetaTypeuint64");
-        curve.extend_from_slice(&value.to_le_bytes());
-    }
+    let mut curve = curve_record_head("261", 60, 700);
     push_reference(&mut curve, 50, None);
     let mut bytes = Vec::new();
     let mut records = Vec::new();
@@ -577,6 +582,24 @@ fn unreadable_group_keeps_point_and_curve_values_without_its_owner_join() {
     ] {
         geometry.extend_from_slice(&value.to_le_bytes());
     }
+    geometry.extend_from_slice(&[0, 0]);
+    geometry.extend_from_slice(&[0; 7]);
+    geometry.extend_from_slice(&0u32.to_le_bytes());
+    geometry.push(1);
+    geometry.extend_from_slice(&0u32.to_le_bytes());
+    geometry.push(1);
+    geometry.extend_from_slice(&[0; 12]);
+    geometry.extend_from_slice(&1.0f32.to_le_bytes());
+    geometry.extend_from_slice(&1.0f32.to_le_bytes());
+    geometry.push(0);
+    geometry.extend_from_slice(&0u32.to_le_bytes());
+    meta.types.push(crate::design::test_support::design_type(
+        crate::design::decode::sketch::SKETCH_CURVE_BASE_TYPE.0,
+        None,
+        9,
+        crate::design::decode::sketch::SKETCH_CURVE_BASE_TYPE.1,
+        Vec::new(),
+    ));
     let owner_at = bytes.len() - 11;
     bytes.splice(owner_at..owner_at, geometry);
     let group_start = usize::try_from(meta.records[2].bulk_offset).unwrap();
@@ -730,7 +753,7 @@ fn sketch_geometry_group_does_not_create_legacy_sketch_header() {
         &[(50, 0)],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
         .unwrap();
@@ -835,5 +858,48 @@ fn version_eleven_selector_one_state_one_closes_both_reference_forms() {
         let mut extended = payload;
         extended.push(0);
         assert!(decode_sketch_point_record(&extended, 11).is_none());
+    }
+}
+
+#[test]
+fn a_legacy_sketch_header_does_not_depend_on_the_name_of_the_asset_folder() {
+    use std::io::{Cursor, Write};
+    let bulk = geometry_group(&[41, 60], OWNER);
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(
+            "11111111-2222-3333-4444-555555555555",
+            "",
+            0,
+            "MSketch",
+            &[50],
+        )],
+        &[(50, 0)],
+    );
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+    for (name, bytes) in [("BulkStream", &bulk), ("MetaStream", &meta)] {
+        zip.start_file(
+            format!("FusionAssetName[Active]/Design1/{name}.dat"),
+            stored,
+        )
+        .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    let archive = zip.finish().unwrap().into_inner();
+    let renamed =
+        crate::test_support::zip_fixture::with_design_asset_base(&archive, "Fusion Asset: 100%");
+    for archive in [archive, renamed] {
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let headers = crate::design::decode::sketch::decode_entity_headers(scan).unwrap();
+            let [header] = headers.as_slice() else {
+                panic!("one legacy sketch header: {headers:#?}")
+            };
+            assert_eq!(header.entity_id.suffix(), 50);
+            assert_eq!(
+                header.member_values().copied().collect::<Vec<_>>(),
+                [41, 60]
+            );
+        });
     }
 }

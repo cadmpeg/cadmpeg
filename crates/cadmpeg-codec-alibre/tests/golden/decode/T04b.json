@@ -429,7 +429,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#312",
-                                        "index": 2,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#255"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -440,7 +443,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#312",
-                                        "index": 3,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#256"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -642,7 +648,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#312",
-                "index": 4,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#257"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -718,7 +727,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#312",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#254"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -801,7 +813,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#312",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#256"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -859,7 +874,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#317",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#261"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -885,7 +903,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#312",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#255"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -911,7 +932,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#317",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#259"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -937,7 +961,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#315",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#258"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -963,7 +990,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "5[mm]"
+                "text": "0.1968503937007874[in]"
               }
             }
           },
@@ -1053,12 +1080,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 5.0
@@ -1072,7 +1093,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -1162,12 +1183,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -1181,7 +1196,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "2[mm]"
+                "text": "0.078740157480315[in]"
               }
             }
           },
@@ -1203,12 +1218,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 2.0
@@ -1222,7 +1231,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "4[mm]"
+                "text": "0.15748031496063[in]"
               }
             }
           },
@@ -1312,12 +1321,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 4.0
@@ -8812,6 +8815,7 @@
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -9495,7 +9499,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state Extrude2: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -9507,7 +9511,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude5: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state Extrude5: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -9519,7 +9523,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude7: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state Extrude7: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -9531,7 +9535,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -11330,7 +11334,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4bd9cc5e18587b50da1aa1711cc8450b767c25877cdac798c7dcc82b572a0cab",
+    "content_digest": "a34720bd17aab7b1012ff8ef1920fc05cb01142307416d2b2218b79ed6e455ba",
     "decode_digest": "ad0a80884e56ced3ebd492d31337393331fb6229070b8a41d5f68aaa40a16c77",
     "file_digests": {},
     "retained_records": {},

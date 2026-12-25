@@ -13,6 +13,7 @@ pub(crate) fn angle(token: u8) -> Option<f64> {
         0x14 => Some(3.0 * FRAC_PI_2),
         0x15 => Some(-PI),
         0x16 => Some(-FRAC_PI_2),
+        0x17 => Some(-2.0 * PI),
         _ => None,
     }
 }
@@ -27,6 +28,9 @@ pub(crate) fn run(
     let token = view.u8()?;
     if let Some(value) = angle(token) {
         return Some((value, 1, cursor + 1));
+    }
+    if token == 0x04 {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), 1, cursor + 1));
     }
     if token == 0x00 {
         let literal = view.u8()?;
@@ -109,6 +113,11 @@ mod tests {
     }
 
     #[test]
+    fn angular_stream_reads_negative_full_turn_constant() {
+        assert_eq!(super::angle(0x17), Some(-2.0 * std::f64::consts::PI));
+    }
+
+    #[test]
     fn angular_stream_reads_full_width_41_as_negative() {
         let raw = (-0.75_f64).to_be_bytes();
         let body = [&[0x41][..], &raw[1..]].concat();
@@ -117,6 +126,16 @@ mod tests {
         assert_eq!(
             (value.to_bits(), repeat, end),
             (0xbfe8_0000_0000_0000, 1, 8)
+        );
+    }
+
+    #[test]
+    fn angular_stream_reads_direct_near_one_literal() {
+        let (value, repeat, end) =
+            run(&[0x04], 0, None, &ScalarCache::default()).expect("direct near-one angular scalar");
+        assert_eq!(
+            (value.to_bits(), repeat, end),
+            (0x3fef_ffff_ffff_ffff, 1, 1)
         );
     }
 

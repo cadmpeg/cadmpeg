@@ -8,6 +8,7 @@ use super::{
     stage_brep, stage_extrusion_caps, transform_decoded_curve, transform_surface, with_expand,
     with_expand_bytes, BrepDraft, BrepTransferInput, BrepTransferKind, CandidateError,
     CommittedExtrusionBoundary, DecodeContext, ObjectDisplay, ReferenceFailure, ReportBuckets,
+    ShellGrouping,
 };
 use crate::chunks::ArchiveVersion;
 use crate::loss::Diagnostics;
@@ -36,6 +37,7 @@ use cadmpeg_ir::{Exactness, SourceObjectAssociation};
 mod candidate_annotations;
 mod carrier_copy;
 mod given_up;
+mod hidden_layers;
 mod local_limits;
 mod polycurve_continuity;
 
@@ -57,18 +59,68 @@ fn decoded_nurbs(curve: NurbsCurve) -> crate::curves::DecodedCurve {
     )
 }
 
+/// Runs `f` under the service policy after `configure` changes its limits.
+fn with_service_policy<R>(
+    scan: &crate::container::Scan<'_>,
+    configure: impl FnOnce(&mut cadmpeg_core::decode::DecodePolicy),
+    f: impl FnOnce(crate::mesh::MeshExpand<'_>) -> R,
+) -> R {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    configure(&mut policy);
+    let (ctx, root) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(scan.data, &arena, &policy)
+            .expect("test scan fits the root limit");
+    f(crate::mesh::MeshExpand::new(&ctx, root))
+}
+
 fn with_entity_limit<R>(
     scan: &crate::container::Scan<'_>,
     limit: u64,
     f: impl FnOnce(crate::mesh::MeshExpand<'_>) -> R,
 ) -> R {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_entities = limit;
-    let (ctx, root) =
-        cadmpeg_core::decode::DecodeContext::from_root_bytes(scan.data, &arena, &policy)
-            .expect("test scan fits the root limit");
-    f(crate::mesh::MeshExpand::new(&ctx, root))
+    with_service_policy(scan, |policy| policy.limits.max_entities = limit, f)
+}
+
+#[track_caller]
+fn assert_refused(error: &cadmpeg_core::CodecError, operation: &str) {
+    assert!(
+        matches!(
+            error,
+            cadmpeg_core::CodecError::ResourceLimit(refusal)
+                if refusal.operation == operation
+        ),
+        "unexpected refusal: {error}"
+    );
+}
+
+/// The decode of `scan` refuses an entity limit of `refused` and admits one
+/// more entity, where `check` reads the decoded document. Returns the refusal.
+#[track_caller]
+fn entity_limit_boundary(
+    scan: &crate::container::Scan<'_>,
+    refused: u64,
+    check: impl FnOnce(&CadIr),
+) -> cadmpeg_core::CodecError {
+    let refusal = with_entity_limit(scan, refused, |expand| {
+        let mut context = DecodeContext::new(RhinoCodec.native_token(), scan, expand)
+            .expect("transaction admitted");
+        let result = context.decode_geometry();
+        assert!(
+            result.is_err(),
+            "points: {}, warnings: {:?}",
+            context.session.document().geometry.points.len(),
+            context.report.phase_warnings
+        );
+        result.expect_err("the entities exceed the limit")
+    });
+    with_entity_limit(scan, refused + 1, |expand| {
+        let mut context = DecodeContext::new(RhinoCodec.native_token(), scan, expand)
+            .expect("transaction admitted");
+        context.decode_geometry().expect("the entities fit");
+        check(context.session.document());
+    });
+    refusal
 }
 
 #[test]
@@ -81,29 +133,14 @@ fn point_commit_propagates_entity_limit() {
     );
     let mut scan = scan_with_objects(&[object]);
     set_test_units(&mut scan, 1.0);
-    let refusal = with_entity_limit(&scan, 4, |expand| {
-        let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
-            .expect("transaction admitted");
-        let result = context.decode_geometry();
-        assert!(
-            result.is_err(),
-            "points: {}, warnings: {:?}",
-            context.session.document().geometry.points.len(),
-            context.report.phase_warnings
-        );
-        result.expect_err("five point entities exceed four")
+    let refusal = entity_limit_boundary(&scan, 4, |session| {
+        assert_eq!(session.geometry.points.len(), 1);
     });
     assert!(matches!(
         refusal,
         cadmpeg_core::CodecError::ResourceLimit(ref limit)
             if limit.operation == "rhino_instance_entities"
     ));
-    with_entity_limit(&scan, 5, |expand| {
-        let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
-            .expect("transaction admitted");
-        context.decode_geometry().expect("five point entities fit");
-        assert_eq!(context.session.document().geometry.points.len(), 1);
-    });
 }
 
 #[test]
@@ -115,24 +152,14 @@ fn mesh_commit_propagates_entity_limit() {
         &crate::test_support::test_dump::mesh_payload(),
     );
     let scan = scan_with_objects(&[object]);
-    let refusal = with_entity_limit(&scan, 0, |expand| {
-        let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
-            .expect("transaction admitted");
-        context
-            .decode_geometry()
-            .expect_err("mesh tessellation exceeds zero entities")
+    let refusal = entity_limit_boundary(&scan, 0, |session| {
+        assert_eq!(session.model.tessellations.len(), 1);
     });
     assert!(matches!(
         refusal,
         cadmpeg_core::CodecError::ResourceLimit(ref limit)
             if limit.operation == "rhino_instance_entities"
     ));
-    with_entity_limit(&scan, 1, |expand| {
-        let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
-            .expect("transaction admitted");
-        context.decode_geometry().expect("mesh tessellation fits");
-        assert_eq!(context.session.document().model.tessellations.len(), 1);
-    });
 }
 
 #[test]
@@ -140,26 +167,17 @@ fn transaction_source_record_bytes_refuse_retained_limit() {
     let scan = scan_with_objects(&[object_record(ArchiveVersion::V5, 1, POINT_CLASS)]);
     let length = scan.objects[0].range().len();
     assert!(length > 0);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_retained_bytes = cadmpeg_core::decode::u64_from_index(length - 1);
-    let (ctx, root) =
-        cadmpeg_core::decode::DecodeContext::from_root_bytes(scan.data, &arena, &policy)
-            .expect("test scan fits the root limit");
-    let error = DecodeContext::new(
-        RhinoCodec.native_token(),
+    with_service_policy(
         &scan,
-        crate::mesh::MeshExpand::new(&ctx, root),
-    )
-    .err()
-    .expect("source record bytes exceed the retained limit");
-    assert!(
-        matches!(
-            &error,
-            cadmpeg_core::CodecError::ResourceLimit(refusal)
-                if refusal.operation == "Rhino source record bytes"
-        ),
-        "unexpected transaction refusal: {error}"
+        |policy| {
+            policy.limits.max_retained_bytes = cadmpeg_core::decode::u64_from_index(length - 1);
+        },
+        |expand| {
+            let error = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+                .err()
+                .expect("source record bytes exceed the retained limit");
+            assert_refused(&error, "Rhino source record bytes");
+        },
     );
     assert!(with_expand(&scan, |expand| DecodeContext::new(
         RhinoCodec.native_token(),
@@ -193,6 +211,21 @@ fn point_cloud_commits_one_vertex() {
     });
 }
 
+/// A point at the origin whose source object is `object_id`.
+fn associated_point(id: &str, object_id: &str) -> Point {
+    Point::new(
+        id.try_into().expect("valid id"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite point"),
+        Some(SourceObjectAssociation {
+            geometry_role: None,
+            format: cadmpeg_ir::codec_id!("rhino"),
+            object_id: cadmpeg_core::text::NonBlankString::new(object_id)
+                .expect("nonblank source id"),
+            instance_path: Vec::new(),
+        }),
+    )
+}
+
 #[test]
 fn candidate_validation_propagates_entity_limit() {
     let scan = scan_with_objects(&[]);
@@ -201,17 +234,9 @@ fn candidate_validation_propagates_entity_limit() {
             .expect("transaction admitted");
         context
             .validate_candidate(|candidate, _| {
-                candidate.geometry.points.push(Point::new(
-                    "rhino:test:point#limited".try_into().expect("valid id"),
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                        .expect("finite point"),
-                    Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("rhino"),
-                        object_id: cadmpeg_core::text::NonBlankString::new("point-limited")
-                            .expect("nonblank source id"),
-                        instance_path: Vec::new(),
-                    }),
+                candidate.geometry.points.push(associated_point(
+                    "rhino:test:point#limited",
+                    "point-limited",
                 ));
             })
             .expect_err("candidate entity exceeds zero")
@@ -296,18 +321,15 @@ fn hatch_plane_places_and_scales_plane_space_loops_once() {
         ),
     };
     let mut curve = decoded_nurbs(line_nurbs(0.0, 2.0, false));
-    with_expand_bytes(&[], |expand| {
-        transform_decoded_curve(
-            expand.ctx(),
-            &mut curve,
-            hatch_plane_transform(
-                &plane,
-                crate::test_support::millimeter_scale(10.0),
-                "rhino hatch record #test",
-            )
-            .expect("a finite plane states a transform"),
+    transform_decoded_curve(
+        &mut curve,
+        hatch_plane_transform(
+            &plane,
+            crate::test_support::millimeter_scale(10.0),
+            "rhino hatch record #test",
         )
-    })
+        .expect("a finite plane states a transform"),
+    )
     .expect("required invariant");
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) = curve.reported_geometry() else {
         panic!("hatch loop must remain NURBS");
@@ -339,10 +361,7 @@ fn instance_line_transform_keeps_component_division_and_collapse_refusal() {
     ])
     .expect("finite affine transform");
     let mut decoded = line();
-    with_expand_bytes(&[], |expand| {
-        transform_decoded_curve(expand.ctx(), &mut decoded, transform)
-    })
-    .expect("transformed line");
+    transform_decoded_curve(&mut decoded, transform).expect("transformed line");
     let CurveGeometry::Solved(SolvedCurveGeometry::Line(transformed_line)) =
         decoded.reported_geometry()
     else {
@@ -352,11 +371,7 @@ fn instance_line_transform_keeps_component_division_and_collapse_refusal() {
         transformed_line.origin().get(),
         Point3::new(6.0, 11.0, 18.0)
     );
-    let delta = Vector3::new(
-        (1.0 + 0.6) * 2.0 + 4.0 - 6.0,
-        (2.0 + 0.8) * 3.0 + 5.0 - 11.0,
-        0.0,
-    );
+    let delta = Vector3::new(0.6 * 2.0, 0.8 * 3.0, 0.0);
     let length = delta.norm();
     assert_eq!(
         [
@@ -376,9 +391,7 @@ fn instance_line_transform_keeps_component_division_and_collapse_refusal() {
     ])
     .expect("finite collapsed transform");
     assert!(matches!(
-        with_expand_bytes(&[], |expand| {
-            transform_decoded_curve(expand.ctx(), &mut collapsed, zero_linear)
-        }),
+        transform_decoded_curve(&mut collapsed, zero_linear),
         Err(ReferenceFailure::Semantic(message))
             if message == "instance line transform collapsed its direction"
     ));
@@ -413,16 +426,12 @@ fn instance_plane_transform_keeps_component_division() {
         [0.0, 0.0, 4.0, 6.0],
     ])
     .expect("finite affine transform");
-    transform_surface(&mut surface, transform).expect("transformed plane");
+    transform_surface(&mut surface.geometry, transform).expect("transformed plane");
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry else {
         panic!("plane remains solved");
     };
     assert_eq!(plane.origin().get(), Point3::new(6.0, 11.0, 18.0));
-    let delta = Vector3::new(
-        (1.0 + 0.6) * 2.0 + 4.0 - 6.0,
-        (2.0 + 0.8) * 3.0 + 5.0 - 11.0,
-        0.0,
-    );
+    let delta = Vector3::new(0.6 * 2.0, 0.8 * 3.0, 0.0);
     let length = delta.norm();
     let reference = plane.frame().reference().as_raw();
     assert_eq!(
@@ -740,13 +749,13 @@ fn edge_proxy_reversal_normalizes_endpoints_and_keeps_an_ascending_range() {
         trims: Vec::new(),
         tolerance: crate::brep::BrepTolerance::new(0.0).expect("valid source tolerance"),
     };
-    assert_eq!(edge_param_range(&edge), [3.0, 7.0]);
+    assert_eq!(edge_param_range(&edge, None), [3.0, 7.0]);
     assert_eq!(edge_vertices(&edge, &resolved), [0, 1]);
     let reversed = crate::brep::RawBrepEdge {
         proxy_reversed: true,
         ..edge
     };
-    assert_eq!(edge_param_range(&reversed), [3.0, 7.0]);
+    assert_eq!(edge_param_range(&reversed, None), [3.0, 7.0]);
     assert_eq!(edge_vertices(&reversed, &resolved), [1, 0]);
 }
 
@@ -763,9 +772,42 @@ fn polymorphic_object_geometry_starts_with_v2() {
     assert!(ArchiveVersion::V8.is_chunked());
 }
 
+/// The shell grouping of one face with the sides `face_sides`.
+fn group_region_shells(
+    face_sides: Vec<crate::brep::RawBrepFaceSide>,
+    regions: Vec<crate::brep::RawBrepRegion>,
+) -> ShellGrouping {
+    let raw = region_raw(face_sides, regions);
+    with_expand_bytes(&[], |expand| {
+        region_shell_groups(expand.ctx(), &raw, &region_resolved(&raw), &[0])
+            .expect("shell-group allocation")
+    })
+}
+
+/// The shells of `grouping` have the regions `regions` and the faces `faces`.
+#[track_caller]
+fn assert_shells(grouping: &ShellGrouping, regions: &[usize], faces: &[Vec<usize>]) {
+    assert_eq!(
+        grouping
+            .shells
+            .iter()
+            .map(|shell| shell.region)
+            .collect::<Vec<_>>(),
+        regions
+    );
+    assert_eq!(
+        grouping
+            .shells
+            .iter()
+            .map(|shell| shell.faces.clone())
+            .collect::<Vec<_>>(),
+        faces
+    );
+}
+
 #[test]
 fn representable_region_uses_bounded_membership_and_serialized_direction() {
-    let raw = region_raw(
+    let grouping = group_region_shells(
         vec![
             crate::brep::RawBrepFaceSide {
                 index: 0,
@@ -784,33 +826,14 @@ fn representable_region_uses_bounded_membership_and_serialized_direction() {
         ],
         vec![region(0), region(1)],
     );
-    let grouping = with_expand_bytes(&[], |expand| {
-        region_shell_groups(expand.ctx(), &raw, &region_resolved(&raw), &[0])
-            .expect("shell-group allocation")
-    });
     assert!(!grouping.fallback);
     assert_eq!(grouping.face_groups, vec![0]);
-    assert_eq!(
-        grouping
-            .shells
-            .iter()
-            .map(|shell| shell.region)
-            .collect::<Vec<_>>(),
-        vec![1]
-    );
-    assert_eq!(
-        grouping
-            .shells
-            .iter()
-            .map(|shell| shell.faces.clone())
-            .collect::<Vec<_>>(),
-        vec![vec![0]]
-    );
+    assert_shells(&grouping, &[1], &[vec![0]]);
 }
 
 #[test]
 fn two_bounded_regions_sharing_one_face_use_deterministic_incidence_fallback() {
-    let raw = region_raw(
+    let grouping = group_region_shells(
         vec![
             crate::brep::RawBrepFaceSide {
                 index: 0,
@@ -829,27 +852,8 @@ fn two_bounded_regions_sharing_one_face_use_deterministic_incidence_fallback() {
         ],
         vec![region(0), region(1), region(1)],
     );
-    let grouping = with_expand_bytes(&[], |expand| {
-        region_shell_groups(expand.ctx(), &raw, &region_resolved(&raw), &[0])
-            .expect("shell-group allocation")
-    });
     assert!(grouping.fallback);
-    assert_eq!(
-        grouping
-            .shells
-            .iter()
-            .map(|shell| shell.region)
-            .collect::<Vec<_>>(),
-        vec![0]
-    );
-    assert_eq!(
-        grouping
-            .shells
-            .iter()
-            .map(|shell| shell.faces.clone())
-            .collect::<Vec<_>>(),
-        vec![vec![0]]
-    );
+    assert_shells(&grouping, &[0], &[vec![0]]);
 }
 
 #[test]
@@ -869,11 +873,7 @@ fn c2_polycurve_merges_clamped_rational_segments_in_parent_domain() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = with_expand_bytes(&[], |expand| {
-        c2_curve_to_nurbs_join(expand.ctx(), compound, 0)
-    })
-    .expect("merge")
-    .curve;
+    let merged = c2_curve_to_nurbs_join(compound, 0).expect("merge").curve;
     assert_eq!(
         merged.knots().as_slice(),
         vec![10.0, 10.0, 20.0, 40.0, 40.0]
@@ -906,7 +906,7 @@ fn recursive_c2_polycurve_preserves_nested_parent_parameterization() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = with_expand_bytes(&[], |expand| c2_curve_to_nurbs_join(expand.ctx(), outer, 0))
+    let merged = c2_curve_to_nurbs_join(outer, 0)
         .expect("nested merge")
         .curve;
     assert_eq!(merged.knots().as_slice(), vec![5.0, 5.0, 7.0, 9.0, 9.0]);
@@ -938,11 +938,9 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = with_expand_bytes(&[], |expand| {
-        c2_curve_to_nurbs_join(expand.ctx(), compound, 0)
-    })
-    .expect("degree elevation")
-    .curve;
+    let merged = c2_curve_to_nurbs_join(compound, 0)
+        .expect("degree elevation")
+        .curve;
     assert_eq!(merged.degree(), 2);
     assert_eq!(merged.control_points().len(), 5);
     assert_eq!(
@@ -1555,35 +1553,26 @@ fn appending_a_descending_link_batch_merges_once() {
 fn source_record_links_refuse_retained_limit() {
     let scan = scan_with_objects(&[object_record(ArchiveVersion::V5, 1, POINT_CLASS)]);
     let length = scan.objects[0].range().len();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_retained_bytes = cadmpeg_core::decode::u64_from_index(length + 16);
-    let (ctx, root) =
-        cadmpeg_core::decode::DecodeContext::from_root_bytes(scan.data, &arena, &policy)
-            .expect("test scan fits the root limit");
-    let mut context = DecodeContext::new(
-        RhinoCodec.native_token(),
+    with_service_policy(
         &scan,
-        crate::mesh::MeshExpand::new(&ctx, root),
-    )
-    .expect("source record bytes fit the retained limit");
-    context
-        .append_link(0, "rhino:curve#1")
-        .expect("a short link fits the retained limit");
-    let error = context
-        .append_link(0, "rhino:curve#with-a-long-identity")
-        .expect_err("the link copy exceeds the retained limit");
-    assert!(
-        matches!(
-            &error,
-            cadmpeg_core::CodecError::ResourceLimit(refusal)
-                if refusal.operation == "Rhino source record link"
-        ),
-        "unexpected refusal: {error}"
-    );
-    assert_eq!(
-        context.unknown(0).expect("required invariant").links(),
-        ["rhino:curve#1"]
+        |policy| {
+            policy.limits.max_retained_bytes = cadmpeg_core::decode::u64_from_index(length + 16);
+        },
+        |expand| {
+            let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+                .expect("source record bytes fit the retained limit");
+            context
+                .append_link(0, "rhino:curve#1")
+                .expect("a short link fits the retained limit");
+            let error = context
+                .append_link(0, "rhino:curve#with-a-long-identity")
+                .expect_err("the link copy exceeds the retained limit");
+            assert_refused(&error, "Rhino source record link");
+            assert_eq!(
+                context.unknown(0).expect("required invariant").links(),
+                ["rhino:curve#1"]
+            );
+        },
     );
 }
 

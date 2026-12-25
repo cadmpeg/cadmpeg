@@ -392,7 +392,8 @@ pub(crate) struct DesignBodyBinding {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) selector_ordinal: bool,
     /// The record indices of the `Combine`, Remove, and join `Extrude` scopes
-    /// that consume the pair's history-only body, ascending.
+    /// that consume the pair's history-only body, and of the timeline items
+    /// that own such a Remove scope, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) consumers: Vec<u64>,
 }
@@ -520,7 +521,8 @@ pub(crate) struct DesignBodyBindingWire {
     /// The selectors of the pair's blob's body maps are read as ordinals.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) selector_ordinal: bool,
-    /// The record indices of the scopes that consume the history-only body.
+    /// The record indices of the scopes that consume the history-only body,
+    /// and of the timeline items that own them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) consumers: Vec<u64>,
 }
@@ -609,6 +611,10 @@ impl DesignBodyBinding {
     pub(crate) fn blob_name(&self) -> &str {
         &self.blob_name
     }
+    /// The B-rep body that the pair names: its blob and its selector there.
+    pub(crate) fn brep_body(&self) -> (&str, u64) {
+        (&self.blob_name, self.asm_body_key)
+    }
     pub(crate) fn blob_name_offset(&self) -> u64 {
         self.blob_name_offset
     }
@@ -638,7 +644,7 @@ impl From<DesignBodyBinding> for DesignBodyBindingWire {
     }
 }
 
-/// Design browser-node visibility joined to one solved ASM body.
+/// Design display state joined to one solved ASM body.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "BodyVisibilityWire")]
 pub(crate) struct BodyVisibility {
@@ -649,9 +655,44 @@ pub(crate) struct BodyVisibility {
     pub(crate) asm_body_key_offset: u64,
     asm_body_key: u64,
     pub(crate) entity_suffix: u64,
-    /// Entity ID of the body-visibility browser node that carries `visible`.
+    /// Entity ID of the body-visibility browser node, whose hidden flag is at
+    /// `byte_offset`.
     pub(crate) browser_node_entity: u64,
+    /// The browser node does not hide the body.
     pub(crate) visible: bool,
+    /// The display members of the body-presentation record of the body.
+    pub(crate) display: Option<BodyDisplay>,
+}
+
+/// The display members of a body-presentation record.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+pub(crate) struct BodyDisplay {
+    /// Offset of the display flag in the Design `BulkStream`.
+    pub(crate) flag_offset: u64,
+    /// The display flag shows the body.
+    pub(crate) shown: bool,
+    /// The opacity of the body, from `0` to `1`.
+    pub(crate) opacity: f32,
+    /// The type version of the record.
+    pub(crate) record_version: u32,
+}
+
+impl BodyDisplay {
+    /// Whether the members come from the record version with a settled meaning.
+    pub(crate) fn is_settled(self) -> bool {
+        self.record_version == crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
+    }
+
+    /// Whether the members change the display of the body and come from a
+    /// record version without a settled meaning.
+    pub(crate) fn is_assumed(self) -> bool {
+        !self.is_settled() && (!self.shown || self.opacity < 1.0)
+    }
+}
+
+/// Whether a body shows whose browser node and display members are given.
+pub(crate) fn body_is_shown(node_visible: bool, display: Option<BodyDisplay>) -> bool {
+    node_visible && display.is_none_or(|display| display.shown)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -665,7 +706,15 @@ pub(crate) struct BodyVisibilityWire {
     pub(crate) entity_suffix: u64,
     pub(crate) browser_node_entity: u64,
     pub(crate) visible: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_body_display"
+    )]
+    pub(crate) display: Option<BodyDisplay>,
 }
+
+cadmpeg_core::named_optional_field!(deserialize_body_display, BodyDisplay, "display");
 
 impl TryFrom<BodyVisibilityWire> for BodyVisibility {
     type Error = String;
@@ -680,6 +729,12 @@ impl TryFrom<BodyVisibilityWire> for BodyVisibility {
             entity_suffix: wire.entity_suffix,
             browser_node_entity: wire.browser_node_entity,
             visible: wire.visible,
+            display: match wire.display {
+                Some(display) if !(0.0..=1.0).contains(&display.opacity) => {
+                    return Err("body opacity must be in [0, 1]".into());
+                }
+                display => display,
+            },
         })
     }
 }
@@ -699,7 +754,7 @@ impl BodyVisibility {
 impl Serialize for BodyVisibility {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut record = serializer.serialize_struct("BodyVisibility", 9)?;
+        let mut record = serializer.serialize_struct("BodyVisibility", 10)?;
         record.serialize_field("id", self.id.text())?;
         record.serialize_field("body", &self.body)?;
         record.serialize_field("stream", self.stream.as_str())?;
@@ -709,6 +764,9 @@ impl Serialize for BodyVisibility {
         record.serialize_field("entity_suffix", &self.entity_suffix)?;
         record.serialize_field("browser_node_entity", &self.browser_node_entity)?;
         record.serialize_field("visible", &self.visible)?;
+        if let Some(display) = &self.display {
+            record.serialize_field("display", display)?;
+        }
         record.end()
     }
 }
@@ -726,13 +784,14 @@ impl From<BodyVisibility> for BodyVisibilityWire {
             entity_suffix: value.entity_suffix,
             browser_node_entity: value.browser_node_entity,
             visible: value.visible,
+            display: value.display,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::serde_erase::json;
 
     use super::{DesignBodyBinding, DesignBodyBindingWire, DesignBodyBounds, DesignBodyBoundsWire};
@@ -750,6 +809,7 @@ mod tests {
             entity_suffix: 1,
             browser_node_entity: 2,
             visible: true,
+            display: None,
         })
         .unwrap();
         let arena = DecodeArena::new();
@@ -811,41 +871,12 @@ mod tests {
     #[test]
     fn body_bounds_native_retained_limit_refuses_before_binding_ids_clone() {
         let bounds = bounds_fixture();
-        let needed = json::to_vec(&bounds).unwrap().len();
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-        let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        super::BODY_BOUNDS_CLONE_COUNT.with(|count| count.set(0));
-        let error = namespace
-            .set_arena(
-                &limited,
-                "design_body_bounds",
-                std::slice::from_ref(&bounds),
-            )
-            .unwrap_err();
-        super::BODY_BOUNDS_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-        assert!(matches!(
-            cadmpeg_core::CodecError::from(error),
-            cadmpeg_core::CodecError::ResourceLimit(limit)
-                if limit.dimension == ResourceDimension::RetainedBytes
-                    && limit.operation == "serialize native record"
-        ));
-
-        let (service, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        namespace
-            .set_arena(
-                &service,
-                "design_body_bounds",
-                std::slice::from_ref(&bounds),
-            )
-            .unwrap();
-        assert_eq!(
-            json::to_value(&namespace.arenas()["design_body_bounds"][0]).unwrap(),
-            json::to_value(&bounds).unwrap()
+        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+            &bounds,
+            "design_body_bounds",
+            &super::BODY_BOUNDS_CLONE_COUNT,
         );
+        assert_eq!(stored, json::to_value(&bounds).unwrap());
     }
 
     #[test]
@@ -861,41 +892,12 @@ mod tests {
     #[test]
     fn body_binding_native_retained_limit_refuses_before_stream_clone() {
         let binding = binding_fixture();
-        let needed = json::to_vec(&binding).unwrap().len();
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-        let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        super::BODY_BINDING_CLONE_COUNT.with(|count| count.set(0));
-        let error = namespace
-            .set_arena(
-                &limited,
-                "design_body_bindings",
-                std::slice::from_ref(&binding),
-            )
-            .unwrap_err();
-        super::BODY_BINDING_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-        assert!(matches!(
-            cadmpeg_core::CodecError::from(error),
-            cadmpeg_core::CodecError::ResourceLimit(limit)
-                if limit.dimension == ResourceDimension::RetainedBytes
-                    && limit.operation == "serialize native record"
-        ));
-
-        let (service, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        namespace
-            .set_arena(
-                &service,
-                "design_body_bindings",
-                std::slice::from_ref(&binding),
-            )
-            .unwrap();
-        assert_eq!(
-            json::to_value(&namespace.arenas()["design_body_bindings"][0]).unwrap(),
-            json::to_value(&binding).unwrap()
+        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+            &binding,
+            "design_body_bindings",
+            &super::BODY_BINDING_CLONE_COUNT,
         );
+        assert_eq!(stored, json::to_value(&binding).unwrap());
     }
     #[test]
     fn body_member_rejects_unbound_native_identity() {
@@ -970,6 +972,12 @@ mod tests {
         let wire = cadmpeg_core::json!({"id":"f3d:Breps/BREP.synthetic.smbh:body-visibility#3", "body":"f3d:brep:entity#1", "stream":"Design/BulkStream.dat", "byte_offset":10, "asm_body_key_offset":20, "asm_body_key":3, "entity_suffix":7, "browser_node_entity":8, "visible":true});
         let visibility: super::BodyVisibility = json::from_value(wire.clone()).unwrap();
         assert_eq!(json::to_value(&visibility).unwrap(), wire);
+        let mut displayed = wire.clone();
+        displayed["display"] = cadmpeg_core::json!({"flag_offset":30, "shown":false, "opacity":0.5, "record_version":19});
+        let visibility: super::BodyVisibility = json::from_value(displayed.clone()).unwrap();
+        assert_eq!(json::to_value(&visibility).unwrap(), displayed);
+        displayed["display"]["opacity"] = cadmpeg_core::json!(1.5);
+        assert!(json::from_value::<super::BodyVisibility>(displayed).is_err());
         for (field, value) in [
             ("id", ""),
             ("id", "f3d:Breps/BREP.synthetic.smbh:body-visibility#4"),
@@ -986,4 +994,5 @@ mod tests {
     }
 }
 
+pub(crate) mod by_entity;
 mod identity_rewrite;

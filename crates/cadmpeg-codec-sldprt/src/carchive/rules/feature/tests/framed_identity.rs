@@ -99,7 +99,7 @@ fn an_intersect_block_reads_the_identity_lists_it_opens_with() {
     let (result, end) = read_object(&bytes, Some(16000), |reader| {
         read = Some(reader.ptr(None));
         classes = reader.trace.iter().map(|t| t.class.to_string()).collect();
-        known.clone_from(&reader.known);
+        known = reader.known.clone().into_map();
         Ok(V::None)
     });
     assert!(result.is_ok());

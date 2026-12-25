@@ -92,13 +92,7 @@ fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
     };
     let mut unowned = Vec::new();
     if !geometry.procedural_surfaces.is_empty() {
-        let surfaces =
-            crate::hash::procedural_owners(geometry.surfaces.iter().filter_map(|carrier| {
-                carrier
-                    .geometry
-                    .procedural_construction()
-                    .map(|construction| (construction.as_str(), &carrier.id))
-            }));
+        let surfaces = geometry.procedural_surface_owners();
         unowned.extend(
             geometry
                 .procedural_surfaces
@@ -108,12 +102,7 @@ fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
         );
     }
     if !geometry.procedural_curves.is_empty() {
-        let curves = crate::hash::procedural_owners(geometry.curves.iter().filter_map(|carrier| {
-            carrier
-                .geometry
-                .procedural_construction()
-                .map(|construction| (construction.as_str(), &carrier.id))
-        }));
+        let curves = geometry.procedural_curve_owners();
         unowned.extend(
             geometry
                 .procedural_curves
@@ -196,7 +185,7 @@ fn stored_deltas_mut(ir: &mut CadIr) -> Vec<(Seed, &mut Topology)> {
 /// with an equal copy, so the state holds what the source stored, and the
 /// construction has its one owning carrier in the delta (§5.4).
 fn adopt_base_owners(ir: &mut CadIr) {
-    use crate::design::edit::states::{ids, record_ref_id};
+    use crate::design::edit::states::ids;
 
     let mut adopted: Vec<(Seed, Topology)> = Vec::new();
     for (state, delta) in stored_deltas(ir) {
@@ -213,12 +202,7 @@ fn adopt_base_owners(ir: &mut CadIr) {
             continue;
         };
         let mut excluded = ids(&delta.records);
-        excluded.extend(
-            delta
-                .removed
-                .iter()
-                .map(|record| record_ref_id(record).to_owned()),
-        );
+        excluded.extend(delta.removed.iter().map(|record| record.id().to_owned()));
         let mut carriers = Topology::default();
         for construction in &unowned {
             let field = match &construction.arena {

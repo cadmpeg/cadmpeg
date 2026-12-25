@@ -42,6 +42,7 @@ mod configuration;
 mod configured;
 mod eval;
 pub(crate) mod history;
+mod install;
 pub(crate) mod listed;
 mod members;
 mod removal;
@@ -56,7 +57,6 @@ mod tests;
 
 pub use symmetric::SymmetricStartPolicy;
 
-use crate::design::container::Container;
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::Node;
 use crate::design::feature::FeatureDefinition;
@@ -74,19 +74,20 @@ use crate::CadIr;
 pub use configured::{ConfiguredFeature, ConfiguredOccurrence, ConfiguredParameter};
 pub use effective::ResolvedOccurrence;
 pub use eval::{cache_value, evaluate, kind_value, EvalError, Value};
-pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type};
+pub(crate) use eval::{check_types, kind_type, ExpressionSite, Type};
 pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
 pub(crate) use history::ContainerOrder;
 pub use history::{DependencyEdgeKind, DependencyNode};
+pub use states::ExtentIndex;
 
 /// Whether a decoded parameter expression type-checks against its declared
 /// kind (§5.13). Each reference must have a known neutral kind. No cache is
 /// required, and this check does not evaluate the expression.
 #[must_use]
-pub fn parameter_expression_matches<'a>(
-    node: &Node<ParameterRef>,
+pub fn parameter_expression_matches<'a, R>(
+    node: &Node<R>,
     kind: &ValueKind,
-    kind_of: &dyn Fn(&ParameterRef) -> Option<&'a ValueKind>,
+    kind_of: &dyn Fn(&R) -> Option<&'a ValueKind>,
 ) -> bool {
     check_types(node, ExpressionSite::Parameter, &|reference| {
         kind_of(reference)
@@ -531,15 +532,6 @@ impl Editor<'_> {
         configuration: &ConfigurationId,
     ) -> Result<(), EditError> {
         self.apply(|document| document.set_active_configuration(scope, configuration))
-    }
-}
-
-fn container_members(container: &Container) -> Vec<&Member> {
-    match container {
-        Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-            members.iter().collect()
-        }
     }
 }
 

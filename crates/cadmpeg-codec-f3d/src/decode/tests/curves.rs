@@ -19,6 +19,9 @@ use std::io::{Cursor, Read};
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use crate::test_support::round_trip::{
+    decode_smbh, into_source_less, rewrite_and_decode, write_and_decode,
+};
 use crate::test_support::smbh_curves_fixture::{
     synthetic_geometry_with_analytic_offset_supports_smbh,
     synthetic_geometry_with_cacheless_helix_curve_smbh,
@@ -32,11 +35,12 @@ use crate::test_support::smbh_curves_fixture::{
     synthetic_geometry_with_subset_curve_smbh, synthetic_geometry_with_surface_curve_smbh,
     synthetic_geometry_with_surface_intersection_smbh, synthetic_geometry_with_surface_offset_smbh,
     synthetic_geometry_with_two_sided_offset_curve_smbh,
-    synthetic_geometry_with_vector_offset_curve_smbh, with_legacy_subtype,
+    synthetic_geometry_with_vector_offset_curve_smbh,
 };
 use crate::test_support::smbh_surfaces_fixture::{
     synthetic_exact_spl_sur_smbh, synthetic_exact_spl_sur_with_decoy_sense_smbh,
 };
+use crate::test_support::tokens_fixture::renamed_generated_subtype;
 use crate::test_support::tokens_fixture::{push_tagged_i64, t_dbl};
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
@@ -434,20 +438,47 @@ fn generated_law_intcurve_decodes_and_writes_recursive_formulas() {
         }));
 }
 
+/// The degree-one NURBS curve from `start` to `end` over `[first, last]`.
+#[track_caller]
+fn linear_nurbs(
+    [first, last]: [f64; 2],
+    [start, end]: [cadmpeg_ir::math::Point3; 2],
+) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
+    cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        1,
+        vec![first, first, last, last],
+        vec![start, end],
+        None,
+        false,
+    )
+    .expect("valid linear curve")
+}
+
+/// Replace the geometry of the curve `id` with `segment`.
+#[track_caller]
+fn set_nurbs(
+    ir: &mut cadmpeg_ir::CadIr,
+    id: &cadmpeg_ir::ids::CurveId,
+    segment: cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    missing: &str,
+) {
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == *id)
+        .expect(missing)
+        .geometry =
+        cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(segment));
+}
+
 #[test]
 fn generated_vector_offset_curve_decodes_and_writes_source_less() {
     use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, VectorOffsetRoles};
 
-    let result = EditableDecodeResult::from(
-        F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(
-                    &synthetic_geometry_with_vector_offset_curve_smbh(),
-                )),
-                &DecodeOptions::default(),
-            )
-            .expect("generated vector-offset decode"),
-    );
+    let result = EditableDecodeResult::from(decode_smbh(
+        &synthetic_geometry_with_vector_offset_curve_smbh(),
+        "generated vector-offset decode",
+    ));
     let procedural = &result.ir().geometry.procedural_curves[0];
     let ProceduralCurveDefinition::VectorOffset(definition_payload) = procedural.definition()
     else {
@@ -516,12 +547,12 @@ fn generated_vector_offset_curve_decodes_and_writes_source_less() {
         .set_cache_fit_tolerance(Some(0.015))
         .unwrap();
     let edited_definition = edited.geometry.procedural_curves[0].definition().clone();
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, result.source_fidelity(), &mut regenerated)
-        .expect("vector-offset regeneration");
-    let regenerated = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated vector-offset decode");
+    let regenerated = rewrite_and_decode(
+        &edited,
+        result.source_fidelity(),
+        "vector-offset regeneration",
+        "regenerated vector-offset decode",
+    );
     assert_eq!(
         regenerated.ir().geometry.procedural_curves[0].definition(),
         &edited_definition
@@ -533,15 +564,7 @@ fn generated_vector_offset_curve_decodes_and_writes_source_less() {
         Some(0.015)
     );
 
-    let (mut source_less, _, _) = result.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(result);
     let source_id = match source_less.geometry.procedural_curves[0].definition() {
         ProceduralCurveDefinition::VectorOffset(definition_payload) => {
             let source = definition_payload.source();
@@ -549,33 +572,23 @@ fn generated_vector_offset_curve_decodes_and_writes_source_less() {
         }
         _ => panic!("unexpected branch"),
     };
-    source_less
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == source_id)
-        .expect("vector-offset source carrier")
-        .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-            1,
-            vec![-2.0, -2.0, 5.0, 5.0],
-            vec![
+    set_nurbs(
+        &mut source_less,
+        &source_id,
+        linear_nurbs(
+            [-2.0, 5.0],
+            [
                 cadmpeg_ir::math::Point3::new(-9.0, 2.0, 3.0),
                 cadmpeg_ir::math::Point3::new(5.0, 9.0, -0.5),
             ],
-            None,
-            false,
-        )
-        .unwrap(),
-    ));
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less vector-offset encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less vector-offset round trip");
+        ),
+        "vector-offset source carrier",
+    );
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less vector-offset encode",
+        "source-less vector-offset round trip",
+    );
     let ProceduralCurveDefinition::VectorOffset(definition_payload) =
         &round_trip.ir().geometry.procedural_curves[0].definition()
     else {
@@ -622,14 +635,10 @@ fn generated_vector_offset_curve_decodes_and_writes_source_less() {
 fn generated_subset_curve_decodes_edits_and_writes_source_less() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 
-    let result = EditableDecodeResult::from(
-        F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&synthetic_geometry_with_subset_curve_smbh())),
-                &DecodeOptions::default(),
-            )
-            .expect("generated subset decode"),
-    );
+    let result = EditableDecodeResult::from(decode_smbh(
+        &synthetic_geometry_with_subset_curve_smbh(),
+        "generated subset decode",
+    ));
     let ProceduralCurveDefinition::Subset(definition_payload) =
         &result.ir().geometry.procedural_curves[0].definition()
     else {
@@ -682,26 +691,18 @@ fn generated_subset_curve_decodes_edits_and_writes_source_less() {
         }
     });
     let expected_edit = edited.geometry.procedural_curves[0].definition().clone();
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, result.source_fidelity(), &mut regenerated)
-        .expect("subset regeneration");
-    let regenerated = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated subset decode");
+    let regenerated = rewrite_and_decode(
+        &edited,
+        result.source_fidelity(),
+        "subset regeneration",
+        "regenerated subset decode",
+    );
     assert_eq!(
         regenerated.ir().geometry.procedural_curves[0].definition(),
         &expected_edit
     );
 
-    let (mut source_less, _, _) = result.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(result);
     let source_id = match source_less.geometry.procedural_curves[0].definition() {
         ProceduralCurveDefinition::Subset(definition_payload) => {
             let source = definition_payload.source();
@@ -709,33 +710,23 @@ fn generated_subset_curve_decodes_edits_and_writes_source_less() {
         }
         _ => panic!("unexpected branch"),
     };
-    source_less
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == source_id)
-        .expect("subset source carrier")
-        .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-            1,
-            vec![-1.5, -1.5, 3.5, 3.5],
-            vec![
+    set_nurbs(
+        &mut source_less,
+        &source_id,
+        linear_nurbs(
+            [-1.5, 3.5],
+            [
                 cadmpeg_ir::math::Point3::new(8.5, 23.0, 29.25),
                 cadmpeg_ir::math::Point3::new(13.5, 13.0, 31.75),
             ],
-            None,
-            false,
-        )
-        .unwrap(),
-    ));
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less subset encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less subset round trip");
+        ),
+        "subset source carrier",
+    );
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less subset encode",
+        "source-less subset round trip",
+    );
     let ProceduralCurveDefinition::Subset(definition_payload) =
         &round_trip.ir().geometry.procedural_curves[0].definition()
     else {
@@ -760,19 +751,13 @@ fn generated_subset_curve_decodes_edits_and_writes_source_less() {
         .expect("round-trip subset source");
     assert_eq!(
         source_curve.geometry,
-        cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                1,
-                vec![-1.5, -1.5, 3.5, 3.5],
-                vec![
-                    cadmpeg_ir::math::Point3::new(8.5, 23.0, 29.25),
-                    cadmpeg_ir::math::Point3::new(13.5, 13.0, 31.75),
-                ],
-                None,
-                false,
-            )
-            .expect("valid subset source curve")
-        ))
+        cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(linear_nurbs(
+            [-1.5, 3.5],
+            [
+                cadmpeg_ir::math::Point3::new(8.5, 23.0, 29.25),
+                cadmpeg_ir::math::Point3::new(13.5, 13.0, 31.75),
+            ],
+        )))
     );
 }
 
@@ -903,12 +888,7 @@ fn generated_spline_carriers_write_explicit_forward_sense() {
 #[test]
 fn generated_intcurve_sense_uses_token_adjacent_to_subtype() {
     let decode_curve = |smbh: Vec<u8>| {
-        let result = F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&smbh)),
-                &DecodeOptions::default(),
-            )
-            .expect("generated exact intcurve decode");
+        let result = decode_smbh(&smbh, "generated exact intcurve decode");
         let curve_id = result
             .ir()
             .geometry
@@ -934,12 +914,7 @@ fn generated_intcurve_sense_uses_token_adjacent_to_subtype() {
 #[test]
 fn generated_spline_surface_sense_uses_token_adjacent_to_subtype() {
     let decode_surface = |smbh: Vec<u8>| {
-        let result = F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&smbh)),
-                &DecodeOptions::default(),
-            )
-            .expect("generated exact spline-surface decode");
+        let result = decode_smbh(&smbh, "generated exact spline-surface decode");
         let surface_id = result
             .ir()
             .geometry
@@ -976,67 +951,67 @@ fn generated_legacy_intcurve_aliases_decode_and_write_canonically() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 
     let cases = [
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_consistent_exact_curve_smbh(),
             "exact_int_cur",
             "exactcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_vector_offset_curve_smbh(),
             "offset_int_cur",
             "offsetintcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_subset_curve_smbh(),
             "subset_int_cur",
             "subsetintcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_analytic_offset_supports_smbh(),
             "off_int_cur",
             "offintcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_offset_smbh(),
             "off_surf_int_cur",
             "offsurfintcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_projection_smbh(),
             "proj_int_cur",
             "projcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_intersection_smbh(),
             "int_int_cur",
             "surfintcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_spring_smbh(),
             "spring_int_cur",
             "blndsprngcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_curve_smbh("blend_int_cur"),
             "blend_int_cur",
             "bldcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_curve_smbh("surf_int_cur"),
             "surf_int_cur",
             "surfcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_curve_smbh("par_int_cur"),
             "par_int_cur",
             "parcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_curve_smbh("skin_int_cur"),
             "skin_int_cur",
             "d5c2_cur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_silhouette_smbh("para_silh_int_cur", None),
             "para_silh_int_cur",
             "parasil",
@@ -1539,7 +1514,7 @@ fn generated_embedded_offset_supports_decode_and_write_source_less() {
             expected_context,
             *expected_payload.discontinuity_flag(),
             expected_payload.offsets().get(),
-            None,
+            expected_payload.legacy_cache(),
         )
         .unwrap();
     assert_eq!(

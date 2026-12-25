@@ -18,6 +18,7 @@ use cadmpeg_measure::value::{BoxValue, Measured, Point, Quantity, Range, Scalar,
 use serde::Serialize;
 
 use super::args::Level;
+use crate::digits::{number, significant};
 use crate::query::cell;
 
 /// The serialized name of a unit-like enum value.
@@ -444,47 +445,6 @@ pub(super) fn tsv(report: &MeasureReport, level: Level) -> String {
     text
 }
 
-/// A number with 12 significant digits.
-pub(super) fn number(value: f64) -> String {
-    significant(value, 11)
-}
-
-/// `value` with `1 + precision` significant digits, trailing zeros removed
-/// and `-0` printed as `0`.
-fn significant(value: f64, precision: u8) -> String {
-    if !value.is_finite() {
-        return value.to_string();
-    }
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    let scientific = format!("{value:.*e}", usize::from(precision));
-    let Some((mantissa, exponent)) = scientific.split_once('e') else {
-        return scientific;
-    };
-    let Ok(exponent) = exponent.parse::<i32>() else {
-        return scientific;
-    };
-    if (-5..=i32::from(precision)).contains(&exponent) {
-        let Ok(decimals) = usize::try_from(i32::from(precision) - exponent) else {
-            return scientific;
-        };
-        let fixed = format!("{value:.decimals$}");
-        if fixed.contains('.') {
-            fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
-        } else {
-            fixed
-        }
-    } else {
-        let mantissa = if mantissa.contains('.') {
-            mantissa.trim_end_matches('0').trim_end_matches('.')
-        } else {
-            mantissa
-        };
-        format!("{mantissa}e{exponent}")
-    }
-}
-
 fn errors<T>(measured: &Measured<T>) -> String {
     let numeric = measured.numeric_error().get();
     let model = measured.model_uncertainty().get();
@@ -501,61 +461,55 @@ fn errors<T>(measured: &Measured<T>) -> String {
     format!("{numeric}{model}")
 }
 
-fn unavailable_text<T>(quantity: &Quantity<T>) -> Option<String> {
-    quantity.unavailable().map(|unavailable| {
-        format!(
+/// `render` of a measured value, else the reason the quantity has none.
+fn quantity_text<T>(quantity: &Quantity<T>, render: impl FnOnce(&Measured<T>) -> String) -> String {
+    match quantity {
+        Quantity::Measured(measured) => render(measured),
+        Quantity::Unavailable(unavailable) => format!(
             "unavailable  {} ({}): {}",
             unavailable.reason().code(),
             name(&unavailable.category()),
             unavailable.message()
+        ),
+    }
+}
+
+fn scalar_text(quantity: &Quantity<Scalar>, unit: &str) -> String {
+    quantity_text(quantity, |measured| {
+        let value = measured.value().value.get();
+        let degrees = if unit == "rad" {
+            format!(" ({}°)", significant(value.to_degrees(), 5))
+        } else {
+            String::new()
+        };
+        format!(
+            "{} {unit}{degrees}  {}{}{}",
+            number(value),
+            name(&measured.method()),
+            reading_text(measured),
+            errors(measured)
         )
     })
 }
 
-fn scalar_text(quantity: &Quantity<Scalar>, unit: &str) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let value = measured.value().value.get();
-    let degrees = if unit == "rad" {
-        format!(" ({}°)", significant(value.to_degrees(), 5))
-    } else {
-        String::new()
-    };
-    format!(
-        "{} {unit}{degrees}  {}{}{}",
-        number(value),
-        name(&measured.method()),
-        reading_text(measured),
-        errors(measured)
-    )
-}
-
 /// A point with its unit, or a direction when `unit` is empty.
 fn point_text(quantity: &Quantity<Point>, unit: &str) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let point = measured.value().value.get();
-    let unit = if unit.is_empty() {
-        String::new()
-    } else {
-        format!(" {unit}")
-    };
-    format!(
-        "({}, {}, {}){unit}  {}{}",
-        number(point.x),
-        number(point.y),
-        number(point.z),
-        name(&measured.method()),
-        reading_text(measured)
-    )
+    quantity_text(quantity, |measured| {
+        let point = measured.value().value.get();
+        let unit = if unit.is_empty() {
+            String::new()
+        } else {
+            format!(" {unit}")
+        };
+        format!(
+            "({}, {}, {}){unit}  {}{}",
+            number(point.x),
+            number(point.y),
+            number(point.z),
+            name(&measured.method()),
+            reading_text(measured)
+        )
+    })
 }
 
 /// A point value's coordinates with its unit.
@@ -571,26 +525,22 @@ fn point_value(value: &Point, unit: &str) -> String {
 
 /// A symmetric tensor as `xx yy zz xy yz zx` with its unit.
 fn tensor_text(quantity: &Quantity<Tensor>, unit: &str) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let entries: Vec<String> = measured
-        .value()
-        .value
-        .entries()
-        .iter()
-        .zip(["xx", "yy", "zz", "xy", "yz", "zx"])
-        .map(|(entry, name)| format!("{name} {}", number(*entry)))
-        .collect();
-    format!(
-        "{} {unit}  {}{}",
-        entries.join(", "),
-        name(&measured.method()),
-        errors(measured)
-    )
+    quantity_text(quantity, |measured| {
+        let entries: Vec<String> = measured
+            .value()
+            .value
+            .entries()
+            .iter()
+            .zip(["xx", "yy", "zz", "xy", "yz", "zx"])
+            .map(|(entry, name)| format!("{name} {}", number(*entry)))
+            .collect();
+        format!(
+            "{} {unit}  {}{}",
+            entries.join(", "),
+            name(&measured.method()),
+            errors(measured)
+        )
+    })
 }
 
 fn moments_text(moments: &[Quantity<Scalar>; 3]) -> String {
@@ -607,25 +557,21 @@ fn axes_text(axes: &[Quantity<Point>; 3]) -> String {
 }
 
 fn box_text(quantity: &Quantity<BoxValue>) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let value = measured.value();
-    let (min, max) = (value.min.get(), value.max.get());
-    format!(
-        "({}, {}, {}) .. ({}, {}, {}) mm  {}{}",
-        number(min.x),
-        number(min.y),
-        number(min.z),
-        number(max.x),
-        number(max.y),
-        number(max.z),
-        name(&value.kind),
-        reading_text(measured)
-    )
+    quantity_text(quantity, |measured| {
+        let value = measured.value();
+        let (min, max) = (value.min.get(), value.max.get());
+        format!(
+            "({}, {}, {}) .. ({}, {}, {}) mm  {}{}",
+            number(min.x),
+            number(min.y),
+            number(min.z),
+            number(max.x),
+            number(max.y),
+            number(max.z),
+            name(&value.kind),
+            reading_text(measured)
+        )
+    })
 }
 
 /// The corners of a box value.
@@ -671,59 +617,51 @@ fn candidates_text<T>(
 }
 
 fn range_text(quantity: &Quantity<Range>, unit: &str) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let (min, max) = (measured.value().min.get(), measured.value().max.get());
-    let degrees = if unit == "rad" {
+    quantity_text(quantity, |measured| {
+        let (min, max) = (measured.value().min.get(), measured.value().max.get());
+        let degrees = if unit == "rad" {
+            format!(
+                " ({}° .. {}°)",
+                significant(min.to_degrees(), 5),
+                significant(max.to_degrees(), 5)
+            )
+        } else {
+            String::new()
+        };
         format!(
-            " ({}° .. {}°)",
-            significant(min.to_degrees(), 5),
-            significant(max.to_degrees(), 5)
+            "{} .. {} {unit}{degrees}  {}{}{}",
+            number(min),
+            number(max),
+            name(&measured.method()),
+            reading_text(measured),
+            errors(measured)
         )
-    } else {
-        String::new()
-    };
-    format!(
-        "{} .. {} {unit}{degrees}  {}{}{}",
-        number(min),
-        number(max),
-        name(&measured.method()),
-        reading_text(measured),
-        errors(measured)
-    )
+    })
 }
 
 fn sweep_text(quantity: &Quantity<Sweep>) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let sweep = measured.value();
-    let value = sweep.value.get();
-    let coverage = if sweep.full {
-        "full".to_owned()
-    } else {
-        let intervals: Vec<String> = sweep
-            .intervals
-            .iter()
-            .map(|[start, end]| format!("[{}, {}]", number(start.get()), number(end.get())))
-            .collect();
-        intervals.join(" ")
-    };
-    format!(
-        "{} rad ({}°) {coverage}  {}{}{}",
-        number(value),
-        significant(value.to_degrees(), 5),
-        name(&measured.method()),
-        reading_text(measured),
-        errors(measured)
-    )
+    quantity_text(quantity, |measured| {
+        let sweep = measured.value();
+        let value = sweep.value.get();
+        let coverage = if sweep.full {
+            "full".to_owned()
+        } else {
+            let intervals: Vec<String> = sweep
+                .intervals
+                .iter()
+                .map(|[start, end]| format!("[{}, {}]", number(start.get()), number(end.get())))
+                .collect();
+            intervals.join(" ")
+        };
+        format!(
+            "{} rad ({}°) {coverage}  {}{}{}",
+            number(value),
+            significant(value.to_degrees(), 5),
+            name(&measured.method()),
+            reading_text(measured),
+            errors(measured)
+        )
+    })
 }
 
 fn line(out: &mut impl Write, label: &str, value: &str) -> io::Result<()> {
@@ -1243,21 +1181,4 @@ pub(super) fn text(out: &mut impl Write, report: &MeasureReport) -> io::Result<(
             if work.exhausted() { ", exhausted" } else { "" }
         ),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::significant;
-
-    #[test]
-    fn numbers_print_with_significant_digits() {
-        assert_eq!(significant(1_884.955_592_153_875_8, 11), "1884.95559215");
-        assert_eq!(significant(30.0, 11), "30");
-        assert_eq!(significant(-0.0, 11), "0");
-        assert_eq!(significant(-1.0e-17, 11), "-1e-17");
-        assert_eq!(significant(3.7e-13, 0), "4e-13");
-        assert_eq!(significant(std::f64::consts::TAU, 11), "6.28318530718");
-        assert_eq!(significant(90.000_000_000_001, 5), "90");
-        assert_eq!(significant(1.0e15, 11), "1e15");
-    }
 }

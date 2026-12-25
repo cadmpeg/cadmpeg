@@ -9,6 +9,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::report::export::ExportReport;
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
@@ -30,7 +31,74 @@ mod reported_writes;
 mod ring_bands;
 mod schedule;
 mod seam_periods;
+mod swept;
 mod targets;
+
+/// A document with one quadratic NURBS curve of three poles over `knots`.
+fn single_quadratic_curve(id: &str, knots: Vec<f64>, periodic: bool, expectation: &str) -> CadIr {
+    let mut ir = CadIr::empty();
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
+        parameter_range: None,
+        id: cadmpeg_ir::ids::CurveId::mint(id).expect("identity grammar"),
+        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(
+                cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                    2,
+                    knots,
+                    vec![
+                        Point3::new(0.0, 0.0, 0.0),
+                        Point3::new(1.0, 1.0, 0.0),
+                        Point3::new(2.0, 0.0, 0.0),
+                    ],
+                    None,
+                    periodic,
+                )
+                .expect(expectation),
+            ),
+        ),
+        source_object: None,
+    });
+    ir
+}
+
+/// One planar triangle face with legs of length two on the x and y axes.
+fn right_triangle_sheet() -> CadIr {
+    polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(0.0, 2.0, 0.0),
+    ])
+}
+
+/// Writes one point at (1, 2, 3) with the identity `id` as a version 8 archive
+/// and decodes the archive.
+fn decoded_point(id: &str) -> cadmpeg_test_support::EditableDecodeResult {
+    let mut source = CadIr::empty();
+    source
+        .geometry
+        .points
+        .push(cadmpeg_ir::topology::Point::new(
+            cadmpeg_ir::ids::PointId::mint(id).expect("identity grammar"),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+                .expect("a finite position is a point"),
+            None,
+        ));
+    let (_, decoded) = write_and_decode(&source, RhinoArchiveVersion::V8);
+    cadmpeg_test_support::EditableDecodeResult::from(decoded)
+}
+
+/// Writing `decoded` keeps its point and names the omitted native record.
+#[track_caller]
+fn assert_record_omitted(decoded: &cadmpeg_test_support::EditableDecodeResult, omitted: &str) {
+    let (rewritten, losses) = written(decoded.ir());
+    assert_eq!(rewritten.geometry.points.len(), 1);
+    assert!(
+        losses.iter().any(
+            |loss| loss.starts_with("export/native.records-omitted") && loss.contains(omitted)
+        ),
+        "{losses:?}"
+    );
+}
 
 #[test]
 fn frame_admission_refuses_nonfinite_axes() {
@@ -49,21 +117,30 @@ fn empty_point_cloud_cannot_emit_infinite_bounds() {
     assert!(super::point_cloud_payload(&[]).is_err());
 }
 
-/// Writes `ir` as archive version 8 and reads the archive back: the decoded
-/// document and each write loss as `namespace/code: message`.
-fn written(ir: &CadIr) -> (CadIr, Vec<String>) {
+/// Writes `ir` as `version` and reads the archive back.
+#[track_caller]
+fn write_and_decode(
+    ir: &CadIr,
+    version: RhinoArchiveVersion,
+) -> (ExportReport, cadmpeg_ir::codec::DecodeResult) {
     let mut bytes = Vec::new();
     let report = RhinoCodec
         .plan(
-            cadmpeg_ir::codec::write::EncodeInput::new(ir, None).with_target(
-                TargetRequest::Explicit(RhinoArchiveVersion::V8.descriptor().id.as_str()),
-            ),
+            cadmpeg_ir::codec::write::EncodeInput::new(ir, None)
+                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
         )
         .and_then(|plan| plan.write_to(&mut bytes))
         .expect("the writer writes the document");
     let decoded = RhinoCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("the written archive decodes");
+    (report, decoded)
+}
+
+/// Writes `ir` as archive version 8 and reads the archive back: the decoded
+/// document and each write loss as `namespace/code: message`.
+fn written(ir: &CadIr) -> (CadIr, Vec<String>) {
+    let (report, decoded) = write_and_decode(ir, RhinoArchiveVersion::V8);
     let losses = report
         .losses
         .iter()
@@ -79,17 +156,7 @@ fn assert_planar_sheet_round_trip(ir: &CadIr, loop_count: usize, edge_count: usi
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                cadmpeg_ir::codec::write::EncodeInput::new(ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(ir, version);
         assert!(
             decoded
                 .report()
@@ -845,13 +912,108 @@ fn planar_tetrahedron() -> CadIr {
     ir
 }
 
-fn rectangular_nurbs_patch() -> CadIr {
+/// Restates the first face of `ir` as a weighted bilinear NURBS patch over
+/// `points`, with NURBS edges and line pcurves on its first four coedges. `name`
+/// labels the pcurve identities.
+fn state_nurbs_patch(ir: &mut CadIr, points: [Point3; 4], name: &str) {
     use cadmpeg_ir::geometry::{
         nurbs::{NurbsCurve, NurbsSurface},
         pcurve::{Pcurve, PcurveGeometry},
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
 
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![2.0, 2.0, 5.0, 5.0], false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                1,
+                vec![7.0, 7.0, 11.0, 11.0],
+                false,
+            ),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
+                vec![vec![points[0], points[3]], vec![points[1], points[2]]],
+                Some(vec![1.0, 0.8, 1.2, 1.0])
+                    .map(|values| values.chunks(2_usize).map(<[_]>::to_vec).collect()),
+            ),
+            false,
+        )
+        .unwrap_or_else(|error| panic!("valid {name} surface: {error}")),
+    ));
+    let edge_data = [
+        (
+            [20.0, 23.0],
+            vec![points[0], points[1]],
+            vec![1.0, 1.2],
+            cadmpeg_ir::math::Point2::new(-18.0, 7.0),
+            cadmpeg_ir::math::Point2::new(1.0, 0.0),
+        ),
+        (
+            [30.0, 32.0],
+            vec![points[1], points[2]],
+            vec![1.2, 1.0],
+            cadmpeg_ir::math::Point2::new(5.0, -53.0),
+            cadmpeg_ir::math::Point2::new(0.0, 2.0),
+        ),
+        (
+            [40.0, 43.0],
+            vec![points[2], points[3]],
+            vec![1.0, 0.8],
+            cadmpeg_ir::math::Point2::new(45.0, 11.0),
+            cadmpeg_ir::math::Point2::new(-1.0, 0.0),
+        ),
+        (
+            [50.0, 52.0],
+            vec![points[3], points[0]],
+            vec![0.8, 1.0],
+            cadmpeg_ir::math::Point2::new(2.0, 111.0),
+            cadmpeg_ir::math::Point2::new(0.0, -2.0),
+        ),
+    ];
+    for (index, (domain, control_points, weights, origin, direction)) in
+        edge_data.into_iter().enumerate()
+    {
+        ir.geometry.edges[index].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
+            ir.geometry.edges[index].curve().cloned(),
+            Some(domain),
+        )
+        .unwrap();
+        ir.geometry.curves[index].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                1,
+                vec![domain[0], domain[0], domain[1], domain[1]],
+                control_points,
+                Some(weights),
+                false,
+            )
+            .unwrap_or_else(|error| panic!("valid {name} edge: {error}")),
+        ));
+        let id: cadmpeg_ir::ids::PcurveId = format!("cadir:model:pcurve#{name}.{index}")
+            .try_into()
+            .expect("valid identity");
+        ir.geometry.pcurves.push(Pcurve {
+            id: id.clone(),
+            geometry: PcurveGeometry::Line(
+                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(origin, direction).unwrap(),
+            ),
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
+                None,
+                Some(cadmpeg_ir::units::FiniteVector::new(domain).expect("finite fixture range")),
+                Some(
+                    cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001)
+                        .expect("finite non-negative fixture tolerance"),
+                ),
+            ),
+        });
+        ir.geometry.coedges[index].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
+            pcurve: id,
+            isoparametric: None,
+            parameter_range: None,
+        }];
+    }
+    ir.finalize();
+}
+
+fn rectangular_nurbs_patch() -> CadIr {
     let points = [
         Point3::new(0.0, 0.0, 0.0),
         Point3::new(3.0, 0.0, 0.0),
@@ -859,105 +1021,11 @@ fn rectangular_nurbs_patch() -> CadIr {
         Point3::new(0.0, 2.0, 0.0),
     ];
     let mut ir = polygon_sheet(&points);
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-        NurbsSurface::from_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![2.0, 2.0, 5.0, 5.0], false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                1,
-                vec![7.0, 7.0, 11.0, 11.0],
-                false,
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                vec![vec![points[0], points[3]], vec![points[1], points[2]]],
-                Some(vec![1.0, 0.8, 1.2, 1.0])
-                    .map(|values| values.chunks(2_usize).map(<[_]>::to_vec).collect()),
-            ),
-            false,
-        )
-        .expect("valid patch surface"),
-    ));
-    let edge_data = [
-        (
-            [20.0, 23.0],
-            vec![points[0], points[1]],
-            vec![1.0, 1.2],
-            cadmpeg_ir::math::Point2::new(-18.0, 7.0),
-            cadmpeg_ir::math::Point2::new(1.0, 0.0),
-        ),
-        (
-            [30.0, 32.0],
-            vec![points[1], points[2]],
-            vec![1.2, 1.0],
-            cadmpeg_ir::math::Point2::new(5.0, -53.0),
-            cadmpeg_ir::math::Point2::new(0.0, 2.0),
-        ),
-        (
-            [40.0, 43.0],
-            vec![points[2], points[3]],
-            vec![1.0, 0.8],
-            cadmpeg_ir::math::Point2::new(45.0, 11.0),
-            cadmpeg_ir::math::Point2::new(-1.0, 0.0),
-        ),
-        (
-            [50.0, 52.0],
-            vec![points[3], points[0]],
-            vec![0.8, 1.0],
-            cadmpeg_ir::math::Point2::new(2.0, 111.0),
-            cadmpeg_ir::math::Point2::new(0.0, -2.0),
-        ),
-    ];
-    for (index, (domain, control_points, weights, origin, direction)) in
-        edge_data.into_iter().enumerate()
-    {
-        ir.geometry.edges[index].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
-            ir.geometry.edges[index].curve().cloned(),
-            Some(domain),
-        )
-        .unwrap();
-        ir.geometry.curves[index].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-            NurbsCurve::from_lanes(
-                1,
-                vec![domain[0], domain[0], domain[1], domain[1]],
-                control_points,
-                Some(weights),
-                false,
-            )
-            .expect("valid patch edge"),
-        ));
-        let id: cadmpeg_ir::ids::PcurveId = format!("cadir:model:pcurve#patch.{index}")
-            .try_into()
-            .expect("valid identity");
-        ir.geometry.pcurves.push(Pcurve {
-            id: id.clone(),
-            geometry: PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(origin, direction).unwrap(),
-            ),
-            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
-                None,
-                Some(cadmpeg_ir::units::FiniteVector::new(domain).expect("finite fixture range")),
-                Some(
-                    cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001)
-                        .expect("finite non-negative fixture tolerance"),
-                ),
-            ),
-        });
-        ir.geometry.coedges[index].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        }];
-    }
-    ir.finalize();
+    state_nurbs_patch(&mut ir, points, "patch");
     ir
 }
 
 fn mixed_plane_nurbs_sheet() -> CadIr {
-    use cadmpeg_ir::geometry::{
-        nurbs::{NurbsCurve, NurbsSurface},
-        pcurve::{Pcurve, PcurveGeometry},
-        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-    };
-
     let mut ir = adjacent_quad_sheet();
     let points = [
         Point3::new(0.0, 0.0, 0.0),
@@ -965,95 +1033,7 @@ fn mixed_plane_nurbs_sheet() -> CadIr {
         Point3::new(1.0, 1.0, 0.0),
         Point3::new(0.0, 1.0, 0.0),
     ];
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-        NurbsSurface::from_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![2.0, 2.0, 5.0, 5.0], false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                1,
-                vec![7.0, 7.0, 11.0, 11.0],
-                false,
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                vec![vec![points[0], points[3]], vec![points[1], points[2]]],
-                Some(vec![1.0, 0.8, 1.2, 1.0])
-                    .map(|values| values.chunks(2_usize).map(<[_]>::to_vec).collect()),
-            ),
-            false,
-        )
-        .expect("valid mixed surface"),
-    ));
-    let edge_data = [
-        (
-            [20.0, 23.0],
-            vec![points[0], points[1]],
-            vec![1.0, 1.2],
-            cadmpeg_ir::math::Point2::new(-18.0, 7.0),
-            cadmpeg_ir::math::Point2::new(1.0, 0.0),
-        ),
-        (
-            [30.0, 32.0],
-            vec![points[1], points[2]],
-            vec![1.2, 1.0],
-            cadmpeg_ir::math::Point2::new(5.0, -53.0),
-            cadmpeg_ir::math::Point2::new(0.0, 2.0),
-        ),
-        (
-            [40.0, 43.0],
-            vec![points[2], points[3]],
-            vec![1.0, 0.8],
-            cadmpeg_ir::math::Point2::new(45.0, 11.0),
-            cadmpeg_ir::math::Point2::new(-1.0, 0.0),
-        ),
-        (
-            [50.0, 52.0],
-            vec![points[3], points[0]],
-            vec![0.8, 1.0],
-            cadmpeg_ir::math::Point2::new(2.0, 111.0),
-            cadmpeg_ir::math::Point2::new(0.0, -2.0),
-        ),
-    ];
-    for (index, (domain, control_points, weights, origin, direction)) in
-        edge_data.into_iter().enumerate()
-    {
-        ir.geometry.edges[index].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
-            ir.geometry.edges[index].curve().cloned(),
-            Some(domain),
-        )
-        .unwrap();
-        ir.geometry.curves[index].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-            NurbsCurve::from_lanes(
-                1,
-                vec![domain[0], domain[0], domain[1], domain[1]],
-                control_points,
-                Some(weights),
-                false,
-            )
-            .expect("valid mixed edge"),
-        ));
-        let id: cadmpeg_ir::ids::PcurveId = format!("cadir:model:pcurve#mixed.{index}")
-            .try_into()
-            .expect("valid identity");
-        ir.geometry.pcurves.push(Pcurve {
-            id: id.clone(),
-            geometry: PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(origin, direction).unwrap(),
-            ),
-            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
-                None,
-                Some(cadmpeg_ir::units::FiniteVector::new(domain).expect("finite fixture range")),
-                Some(
-                    cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001)
-                        .expect("finite non-negative fixture tolerance"),
-                ),
-            ),
-        });
-        ir.geometry.coedges[index].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        }];
-    }
-    ir.finalize();
+    state_nurbs_patch(&mut ir, points, "mixed");
     ir
 }
 

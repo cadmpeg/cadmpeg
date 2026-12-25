@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Focused validation checks for topology.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -394,6 +395,11 @@ pub(super) fn check_references_with<'ir>(
             ref_error(findings, v.id.as_str(), "point", v.point.as_str());
         }
     }
+    let mut triangle_groups: HashMap<
+        &str,
+        HashSet<&str, crate::index::FastBuildHasher>,
+        crate::index::FastBuildHasher,
+    > = HashMap::default();
     for binding in &ir.model.appearance_bindings {
         use crate::appearance::AppearanceTarget;
 
@@ -477,10 +483,15 @@ pub(super) fn check_references_with<'ir>(
             } => match ids.tessellations(tessellation.as_str(), crate::index::StandardIndex) {
                 None => ref_error(findings, &owner(), "tessellation", tessellation.as_str()),
                 Some(mesh)
-                    if !mesh
-                        .triangle_groups()
-                        .iter()
-                        .any(|candidate| candidate.source_id.as_deref() == Some(group)) =>
+                    if !triangle_groups
+                        .entry(tessellation.as_str())
+                        .or_insert_with(|| {
+                            mesh.triangle_groups()
+                                .iter()
+                                .filter_map(|candidate| candidate.source_id.as_deref())
+                                .collect()
+                        })
+                        .contains(group.as_str()) =>
                 {
                     ref_error(findings, &owner(), "triangle group", group);
                 }
@@ -613,7 +624,7 @@ pub(super) fn check_references_with<'ir>(
             CurveGeometry::Solved(_) => {}
         }
     }
-    composite::check(ctx, ir, findings)?;
+    composite::check(ir, findings);
     for procedural in &ir.geometry.procedural_surfaces {
         match procedural.definition() {
             ProceduralSurfaceDefinition::Exact(..) => {}

@@ -18,14 +18,17 @@
 //! each enclosing object, so two variants under one path are two shapes. The
 //! codec-private `/native` subtree is free-form by design and is skipped.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use cadmpeg_core::serde_erase::from_json_value;
 use cadmpeg_ir::CadIr;
 use serde_json::{Map, Value};
 
 use crate::unknown_keys::{
-    grafted_document, member_graft, normalise, object_at_mut, Step, FREE_FORM_SHAPES,
+    grafted_document, member_graft, normalise, object_at_mut, origin, rebase, value_at, Step,
+    FREE_FORM_SHAPES,
 };
 
 /// The keys every shape is seen with, and the shapes already probed.
@@ -45,7 +48,7 @@ impl SpellingSweep {
     /// every later [`Self::sweep`].
     pub fn learn(&mut self, ir: &Value) {
         for node in nodes(ir) {
-            if let Some(fields) = node_object(ir, &node.path) {
+            if let Some(fields) = value_at(ir, &node.path).and_then(Value::as_object) {
                 self.keys
                     .entry(node.shape)
                     .or_default()
@@ -75,26 +78,21 @@ impl SpellingSweep {
             accepting.insert("its canonical text does not write back byte for byte".to_owned());
         }
         let empty = cadmpeg_ir::hash::finite_json::to_json_value(&CadIr::empty())?;
-        for node in nodes(ir) {
-            let Some(fields) = node_object(ir, &node.path) else {
+        let nodes = nodes(ir);
+        let mut grafts = Grafts::new(ir, &empty, read, canonical);
+        for node in &nodes {
+            let Some(fields) = value_at(ir, &node.path).and_then(Value::as_object) else {
                 continue;
             };
             let signature = signature(&node.shape, fields);
             if !self.probed.insert(signature) {
                 continue;
             }
-            let reads_back = |graft: &Value| from_json_value::<CadIr>(graft).is_ok();
-            let (document, path) = grafted_document(ir, &empty, &node.path)
-                .filter(|(graft, _)| reads_back(graft))
-                .or_else(|| {
-                    member_graft(ir, &empty, &node.path)
-                        .filter(reads_back)
-                        .map(|graft| (graft, node.path.clone()))
-                })
-                .unwrap_or_else(|| {
-                    self.fallbacks += 1;
-                    (ir.clone(), node.path.clone())
-                });
+            let (graft, path) = grafts.of(&node.path).unwrap_or_else(|| {
+                self.fallbacks += 1;
+                (Rc::clone(&grafts.whole), node.path.clone())
+            });
+            let document = &graft.document;
             let at = normalise(&node.path);
             let free_form = FREE_FORM_SHAPES.contains(&at.as_str());
             if !free_form {
@@ -113,19 +111,14 @@ impl SpellingSweep {
                         format!("{at}: `{key}` written null")
                     });
                 }
-                let baseline = std::cell::LazyCell::new(|| {
-                    from_json_value::<CadIr>(&document)
-                        .ok()
-                        .and_then(|ir| canonical_text(&ir).ok())
-                });
                 for (key, value) in fields {
                     if is_empty_collection(value) {
                         let mut edited = document.clone();
                         object_at_mut(&mut edited, &path)?.remove(key);
                         let parsed = from_json_value::<CadIr>(&edited);
                         if value.is_object() {
-                            if let (Some(original), Ok(ir)) = (baseline.as_ref(), &parsed) {
-                                if canonical_text(ir).is_ok_and(|changed| *original != changed) {
+                            if let (Some(original), Ok(ir)) = (graft.baseline(), &parsed) {
+                                if canonical_text(ir).is_ok_and(|changed| original != changed) {
                                     continue;
                                 }
                             }
@@ -139,7 +132,7 @@ impl SpellingSweep {
             }
             if let Some(key) = fields.keys().next() {
                 let mut text = String::new();
-                write_repeating(&document, &path, key, &mut text);
+                write_repeating(document, &path, key, &mut text);
                 self.probes += 1;
                 if serde_json::from_str::<CadIr>(&text).is_ok() {
                     accepting.insert(format!("{at}: `{key}` stated twice"));
@@ -159,6 +152,85 @@ impl SpellingSweep {
         if from_json_value::<CadIr>(document).is_ok() {
             accepting.insert(edit());
         }
+    }
+}
+
+/// A document that nodes are edited in, which reads back as `read`.
+struct Graft {
+    document: Value,
+    read: CadIr,
+    baseline: OnceCell<Option<String>>,
+}
+
+impl Graft {
+    fn read_back(document: Value) -> Option<Rc<Self>> {
+        let read = from_json_value::<CadIr>(&document).ok()?;
+        Some(Rc::new(Self {
+            document,
+            read,
+            baseline: OnceCell::new(),
+        }))
+    }
+
+    /// The canonical text of the unedited document.
+    fn baseline(&self) -> Option<&str> {
+        self.baseline
+            .get_or_init(|| canonical_text(&self.read).ok())
+            .as_deref()
+    }
+}
+
+/// The documents that the nodes of one swept document share.
+struct Grafts<'a> {
+    ir: &'a Value,
+    empty: &'a Value,
+    /// The graft of the last array element asked for. The nodes of one element
+    /// follow each other in a sweep.
+    element: Option<(&'a [Step], Option<Rc<Graft>>)>,
+    /// The graft of each top-level member. `None` states a graft that does not
+    /// read back, here and in `element`.
+    members: HashMap<&'a Step, Option<Rc<Graft>>>,
+    whole: Rc<Graft>,
+}
+
+impl<'a> Grafts<'a> {
+    fn new(ir: &'a Value, empty: &'a Value, read: CadIr, canonical: String) -> Self {
+        Self {
+            ir,
+            empty,
+            element: None,
+            members: HashMap::new(),
+            whole: Rc::new(Graft {
+                document: ir.clone(),
+                read,
+                baseline: OnceCell::from(Some(canonical)),
+            }),
+        }
+    }
+
+    /// The first graft of the node at `path` that reads back, that of its
+    /// array element or that of its top-level member, with the path that
+    /// reaches the node inside it.
+    fn of(&mut self, path: &'a [Step]) -> Option<(Rc<Graft>, Vec<Step>)> {
+        let Some(member) = path.first() else {
+            return Some((Rc::clone(&self.whole), Vec::new()));
+        };
+        let origin = origin(path);
+        if matches!(origin.last(), Some(Step::Index(_))) {
+            if self.element.as_ref().is_none_or(|(at, _)| *at != origin) {
+                let graft = grafted_document(self.ir, self.empty, origin)
+                    .and_then(|(graft, _)| Graft::read_back(graft));
+                self.element = Some((origin, graft));
+            }
+            if let Some((_, Some(graft))) = &self.element {
+                return Some((Rc::clone(graft), rebase(path)));
+            }
+        }
+        self.members
+            .entry(member)
+            .or_insert_with(|| Graft::read_back(member_graft(self.ir, self.empty, path)?))
+            .clone()
+            .map(|graft| (graft, path.to_vec()))
     }
 }
 
@@ -212,18 +284,6 @@ fn collect(value: &Value, path: &mut Vec<Step>, shape: &mut String, found: &mut 
         _ => {}
     }
     shape.truncate(parent);
-}
-
-fn node_object<'a>(ir: &'a Value, path: &[Step]) -> Option<&'a Map<String, Value>> {
-    let mut node = ir;
-    for step in path {
-        node = match (step, node) {
-            (Step::Key(key), Value::Object(fields)) => fields.get(key)?,
-            (Step::Index(index), Value::Array(items)) => items.get(*index)?,
-            _ => return None,
-        };
-    }
-    node.as_object()
 }
 
 /// The shape with the keys the object states, marking each empty collection.

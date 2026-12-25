@@ -19,23 +19,25 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LoopNesting, NativeOptions, SolidOutput,
+    BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, NativeOptions, SolidOutput,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+    Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+
+use cadmpeg_test_support::design;
 
 use super::super::item::{Decision, Item};
 use super::super::parameters::OwnedParameter;
@@ -48,6 +50,8 @@ use super::{
     loss, neutral, number, parameter, parameter_id, reference, root, write, write_bytes,
     write_bytes_as,
 };
+
+use crate::loss::F3dLossCode;
 
 mod body;
 
@@ -158,25 +162,6 @@ fn profile_on(plane: Plane, corners: &[(f64, f64)], centreline: Option<f64>) -> 
     sketch
 }
 
-fn selection(target: PickTarget) -> OrderedSelection {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(vec![Picked {
-                target,
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
-            .expect("one pick"),
-        ),
-        native: None,
-    }
-}
-
 /// The `+z` axis through the origin.
 fn z_axis() -> AxisValue {
     AxisValue {
@@ -194,9 +179,9 @@ fn axis(line: &str) -> Construction<cadmpeg_ir::design::construction::kinds::Axi
                 subject: Subject::Whole,
                 relation: Relation::Coincident,
             }),
-            reference: Some(InputReference::Picks(selection(PickTarget::SketchEntity(
-                entity_id("profile", line),
-            )))),
+            reference: Some(InputReference::Picks(design::picked(
+                PickTarget::SketchEntity(entity_id("profile", line)),
+            ))),
             value: None,
             reversed: None,
         }],
@@ -219,7 +204,7 @@ fn turn(angle: f64) -> Span<Angle> {
 
 fn revolve(axis: Option<Construction<cadmpeg_ir::design::construction::kinds::Axis>>) -> Revolve {
     Revolve {
-        profile: selection(PickTarget::Sketch(super::sketch::sketch_id("profile"))),
+        profile: design::picked(PickTarget::Sketch(super::sketch::sketch_id("profile"))),
         loops: None,
         axis,
         span: Some(turn(TAU)),
@@ -641,6 +626,32 @@ fn an_arc_about_the_axis_sweeps_a_sphere_and_one_off_it_a_torus() {
 }
 
 #[test]
+fn each_line_of_a_double_cone_finds_its_own_cone() {
+    // The triangle (0, -3), (3, 0), (0, 3): two cones with one base circle,
+    // where the radius of the one falls along the axis and the other rises.
+    let corners = [(0.0, -3.0), (3.0, 0.0), (0.0, 3.0)];
+    let cone = |half_angle: f64| {
+        SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                3.0,
+                1.0,
+                half_angle,
+            )
+            .expect("cone"),
+        )
+    };
+    let ir = design(
+        faces_only(vec![cone(TAU / 8.0), cone(-TAU / 8.0)]),
+        profile(&corners, None),
+        revolve(Some(axis("l2"))),
+    );
+    assert_eq!(decided(&ir), Ok(2));
+}
+
+#[test]
 fn each_row_outside_the_slice_names_its_reason() {
     let with = |change: fn(&mut Revolve)| {
         let mut operation = revolve(Some(axis("axis")));
@@ -665,11 +676,11 @@ fn each_row_outside_the_slice_names_its_reason() {
         reason("its axis is not established")
     );
     assert_eq!(
-        with(|revolve| revolve.loops = Some(LoopNesting::Alternate)),
-        reason("its profile states a loop nesting or a fit, which the writer does not write")
+        with(|revolve| revolve.loops = Some(LoopNesting::Independent)),
+        reason("the profile's loop nesting is not established as alternating")
     );
-    // An axis whose one input another decoder did not read, beside its
-    // resolved value.
+    // An axis whose one input another decoder did not read, with no resolved
+    // value.
     assert_eq!(
         with(|revolve| {
             if let Some(axis) = &mut revolve.axis {
@@ -683,6 +694,7 @@ fn each_row_outside_the_slice_names_its_reason() {
                     value: None,
                     reversed: None,
                 };
+                axis.resolved = None;
             }
         }),
         reason("its axis input is not read")
@@ -736,6 +748,69 @@ fn each_row_outside_the_slice_names_its_reason() {
             revolve(Some(axis("axis")))
         )),
         reason("its faces do not match its profile")
+    );
+}
+
+#[test]
+fn a_revolve_that_states_the_default_nesting_is_written() {
+    let with = |loops| {
+        let mut operation = revolve(Some(axis("axis")));
+        operation.loops = loops;
+        decided(&design(
+            revolved(&tube()),
+            profile(&tube(), Some(0.0)),
+            operation,
+        ))
+    };
+    let unstated = with(None);
+    assert_eq!(unstated, Ok(4));
+    assert_eq!(with(Some(LoopNesting::Alternate)), unstated);
+    assert_eq!(with(Some(LoopNesting::OneLevel)), unstated);
+}
+
+#[test]
+fn a_revolve_whose_axis_input_has_no_role_is_built_from_the_axis_value() {
+    let mut operation = revolve(Some(axis("axis")));
+    if let Some(axis) = &mut operation.axis {
+        axis.inputs[0].role = None;
+        axis.inputs[0].reference = Some(InputReference::Picks(design::picked(
+            PickTarget::SketchFrame {
+                sketch: super::sketch::sketch_id("profile"),
+                entity: PrincipalEntity::YAxis,
+            },
+        )));
+    }
+    let ir = design(revolved(&tube()), profile(&tube(), Some(0.0)), operation);
+    assert_eq!(decided(&ir), Ok(4));
+    let (report, _) = write(&ir);
+    let omitted = loss(
+        &report,
+        &F3dLossCode::WriterDesignRecordOmitted.kind().to_string(),
+    )
+    .join("\n");
+    assert!(omitted.contains("1 direction or axis input"), "{omitted}");
+}
+
+#[test]
+fn a_written_revolve_reports_the_native_options_it_does_not_store() {
+    let mut operation = revolve(Some(axis("axis")));
+    operation.native_options.insert(
+        cadmpeg_ir::codec_name!("fcstd:FuseOrder"),
+        NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::text::NonBlankString::new("BaseFirst").expect("text"),
+        )),
+    );
+    let ir = design(revolved(&tube()), profile(&tube(), Some(0.0)), operation);
+    assert_eq!(decided(&ir), Ok(4));
+    let (report, _) = write(&ir);
+    let omitted = loss(
+        &report,
+        &F3dLossCode::WriterDesignRecordOmitted.kind().to_string(),
+    )
+    .join("\n");
+    assert!(
+        omitted.contains("test:design:feature#revolve fcstd:FuseOrder"),
+        "{omitted}"
     );
 }
 

@@ -17,13 +17,20 @@ use profile_inputs::recover_profile_inputs;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use crate::archive::{ClassIndexScan, ObjectStream};
 use cadmpeg_core::decode::{DecodeContext, View};
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod declaration;
+mod layered_map;
 pub(crate) mod reader;
+pub(crate) mod references;
 pub(crate) mod rules;
+pub(crate) mod word;
+
+use layered_map::LayeredMap;
 
 /// The first map index that a class tag states in its long form.
 const LONG_TAG_INDEX_FROM: u32 = 0x7fff;
@@ -71,10 +78,48 @@ pub(crate) struct Walk {
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// Walked `moFaceRef_c` face references, in stream order.
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
+    /// What each component of a reference names, with the position after it, in stream order.
+    pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
+    /// What the components of each object list of a fillet name, by the tag position of the list.
+    pub(crate) fillet_lists: Vec<reader::WalkedList>,
+    /// The edge references whose every entry has a list, by the place of their marker.
+    pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     /// Every `moEndSpec_c` object read, in stream order.
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
+    /// Where each component in an assembly context stands.
+    pub(crate) contexts: Vec<reader::WalkedContext>,
     /// The modeled threads read.
     pub(crate) threads: Vec<reader::WalkedThread>,
+    /// The name of each flat pattern read and the list of its fixed face.
+    pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
+    /// The sketch lines that references name and hold.
+    pub(crate) lines: Vec<reader::WalkedLine>,
+    /// The values of the cosmetic threads read, in stream order.
+    pub(crate) thread_values: Vec<reader::ThreadValues>,
+    /// Where each thin wall spec starts, and its wall type.
+    pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The counted lists of references read, in stream order.
+    pub(crate) reference_lists: Vec<references::ReferenceList>,
+    /// The chamfers read.
+    pub(crate) chamfers: Vec<reader::WalkedChamfer>,
+    /// Where the closing word of each combine stands, and that word.
+    pub(crate) combine_words: Vec<(usize, u32)>,
+    /// The macro features that take the mesh of another feature, with the number of that feature,
+    /// and those that hold a mesh of their own.
+    pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
+    /// The lengths that `moDisplayDistanceDim_c` objects show, in metres, each with the position of its
+    /// object, and none for a display object of another class.
+    pub(crate) displayed: Vec<(usize, Option<f64>)>,
+    /// The numbers of the child features that each feature object names, by its own number.
+    pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
+    /// The surface extensions read, in stream order.
+    pub(crate) extensions: Vec<reader::WalkedExtension>,
+    /// The body mirrors whose plane names one entity, in stream order.
+    pub(crate) mirrors: Vec<reader::WalkedMirror>,
+    /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
+    pub(crate) starts: Vec<reader::WalkedStart>,
+    /// Where the start type of each `moFromEndSpec_c` object read stands, and that type.
+    pub(crate) start_types: Vec<(usize, u32)>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
     /// Class names known from `Config-N` and walked declarations, by u16 map tag.
@@ -90,6 +135,11 @@ pub(crate) struct Walk {
     pub(crate) native_body_lists: Vec<reader::V>,
     /// The body identifiers each hole wizard cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
+    /// The identifiers of the bodies that each named feature makes in its body head.
+    pub(crate) made_bodies: Vec<(String, Vec<u32>)>,
+    /// The object identifier of each hole whose scope lists bodies, where the list starts, and
+    /// its count.
+    pub(crate) hole_targets: Vec<(u32, usize, usize)>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
     /// The offset of the suppression flag of each feature block read whose
     /// twelve bytes follow its inputs, with the object identifier of its named
@@ -209,6 +259,11 @@ pub(crate) struct PatternSeeds {
     pub(crate) body_sources: Option<(usize, usize)>,
     /// The position of the serialized axis pointer.
     pub(crate) axis_reference: Option<usize>,
+    /// What the axis reference names.
+    pub(crate) axis_entity: Option<reader::WalkedEntity>,
+    /// What the direction references of a linear pattern name, first and second
+    /// direction.
+    pub(crate) directions: [Option<reader::WalkedEntity>; 2],
     /// The native values of a body pattern.
     pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
     /// The feature source id of the mirror pattern's `moCompRefPlane_c`.
@@ -220,8 +275,8 @@ pub(crate) struct PatternSeeds {
 /// The seeds of `lists`, named through `positions` and `names`.
 fn pattern_seeds(
     lists: &[reader::PatternSeedList],
-    positions: &HashMap<u32, usize>,
-    names: &HashMap<usize, String>,
+    positions: &LayeredMap<u32, usize>,
+    names: &LayeredMap<usize, String>,
 ) -> Vec<PatternSeeds> {
     lists
         .iter()
@@ -243,6 +298,8 @@ fn pattern_seeds(
             body_sources: list.body_sources,
             axis_line: list.axis_line,
             axis_reference: list.axis_reference,
+            axis_entity: list.axis_entity.clone(),
+            directions: list.directions.clone(),
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
             reverse: list.reverse,
@@ -265,7 +322,7 @@ pub(crate) struct SketchProfile {
 /// The profile bodies of `bodies` whose holding object was read to its end.
 fn sketch_profiles(
     bodies: &[reader::ProfileBody],
-    ends: &HashMap<usize, usize>,
+    ends: &LayeredMap<usize, usize>,
 ) -> Vec<SketchProfile> {
     bodies
         .iter()
@@ -406,6 +463,11 @@ fn read<'b>(
             status = Status::Stop(refusal);
         }
     }
+    let reference_lists = references::lists(&r);
+    let made_bodies = r.made_bodies.iter();
+    let made_bodies = made_bodies
+        .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
+        .collect();
     let known_tags = r
         .known
         .iter()
@@ -433,7 +495,25 @@ fn read<'b>(
         sweeps: r.sweeps,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
+        edge_refs: r.edge_refs,
+        entities: r.entity_reads,
+        contexts: r.contexts,
+        fillet_lists: r.fillet_lists,
         threads: r.threads,
+        flat_faces: r.flat_faces,
+        lines: r.lines,
+        thread_values: r.thread_values,
+        reference_lists,
+        thin_walls: r.thin_walls,
+        chamfers: r.chamfers,
+        combine_words: r.combine_words,
+        mesh_sources: r.mesh_sources,
+        displayed: r.displayed,
+        feature_children: r.feature_children,
+        extensions: r.extensions,
+        mirrors: r.mirrors,
+        starts: r.starts,
+        start_types: r.start_types,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
         long_tags,
@@ -445,8 +525,10 @@ fn read<'b>(
         base_bodies: r.base_bodies,
         marks: r.marks,
         jumped: r.jumped,
-        native_body_lists: r.native_body_lists.into_map(),
+        native_body_lists: Arc::unwrap_or_clone(r.native_body_lists),
         hole_scopes: r.hole_scopes,
+        made_bodies,
+        hole_targets: r.hole_targets,
         cabinet_tails: r.cabinet_tails,
         block_flags: r.block_flags,
         scale_tails: r.scale_tails,
@@ -573,19 +655,18 @@ pub(crate) fn configuration_map(
     let Some(count) = crate::archive::resolved_features_count(resolved) else {
         return Ok(None);
     };
-    let exact = exact_class_index_map(ctx, config, resolved, count, ver)?;
+    let stream = ObjectStream::new(config, resolved, ctx);
+    let exact = exact_class_index_map(ctx, config, &stream, count, ver)?;
     Ok(Some(match exact {
         ExactMap::Read(map) | ExactMap::Seeded(map) => {
             Ok((crate::archive::ClassIndexMap::stated(map), true))
         }
-        ExactMap::None => match crate::archive::class_index_scan(config, count, resolved, ctx)? {
-            Ok(map) => Ok((map, true)),
-            Err(reached) => {
-                match crate::archive::count_matched_class_index_map(config, count, resolved, ctx)? {
-                    Some(map) => Ok((crate::archive::ClassIndexMap::stated(map), false)),
-                    None => Err(reached),
-                }
+        ExactMap::None => match crate::archive::scan_object_stream(&stream, count)? {
+            ClassIndexScan::Reconciled(map) => Ok((map, true)),
+            ClassIndexScan::Ended { reached, classes } if reached == i64::from(count) => {
+                Ok((crate::archive::ClassIndexMap::stated(classes), false))
             }
+            ClassIndexScan::Ended { reached, .. } => Err(reached),
         },
     }))
 }
@@ -826,7 +907,7 @@ enum ExactMap {
 fn exact_class_index_map(
     ctx: &DecodeContext<'_>,
     config: &[u8],
-    resolved: &[u8],
+    stream: &ObjectStream<'_, '_, '_>,
     count: u32,
     ver: Option<u32>,
 ) -> Result<ExactMap, cadmpeg_core::CodecError> {
@@ -852,9 +933,7 @@ fn exact_class_index_map(
             known: known_map(checkpoint),
             next: checkpoint.counter,
         };
-        if let Some(map) =
-            crate::archive::seeded_class_index_map(config, count, resolved, ctx, seed)?
-        {
+        if let Some(map) = crate::archive::seeded_class_index_map(stream, count, seed)? {
             return Ok(ExactMap::Seeded(map));
         }
     }

@@ -1,6 +1,8 @@
 use crate::families::standard::decode::edge_geometry::build_standard_edge_curve;
+use crate::families::standard::decode::tests::standard_pcurve_geometry;
 use crate::families::standard::records::StandardCurveSupport;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -12,31 +14,9 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Point;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::HashMap;
-
-fn standard_pcurve_geometry(
-    surface: &SurfaceGeometry,
-    support: &StandardCurveSupport,
-    start: Point3,
-    end: Point3,
-    witness: Option<cadmpeg_ir::units::FinitePoint3>,
-    edge_curve: Option<&CurveGeometry>,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<(cadmpeg_ir::geometry::pcurve::PcurveGeometry, [f64; 2])> {
-    crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::edge_geometry::standard_pcurve_geometry(
-            ctx,
-            surface,
-            support,
-            (start, end),
-            witness,
-            edge_curve,
-            refusal,
-        )
-    })
-    .expect("compute the standard pcurve geometry")
-}
 
 #[test]
 fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() {
@@ -162,7 +142,7 @@ fn unknown_standard_circle_carrier_does_not_create_a_sphere_pcurve() {
 #[test]
 fn analytic_membership_preserves_radial_distance_at_large_axial_offsets() {
     use crate::families::standard::decode::edge_geometry::circle_axis_from_carrier;
-    use crate::families::standard::decode::point_on_surface_if_supported;
+    use crate::families::standard::decode::edge_geometry::point_on_surface;
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, SphereSurface};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let axis = Vector3::new(0.0, 0.0, 1.0);
@@ -172,20 +152,20 @@ fn analytic_membership_preserves_radial_distance_at_large_axial_offsets() {
     ));
     for axial in [0.0, 1e8, 1e200] {
         assert_eq!(
-            point_on_surface_if_supported(
+            point_on_surface(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 Point3::new(1.0, 0.0, axial),
                 &cylinder
             ),
-            Ok(Some(true))
+            Ok(true)
         );
         assert_eq!(
-            point_on_surface_if_supported(
+            point_on_surface(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 Point3::new(2.0, 0.0, axial),
                 &cylinder
             ),
-            Ok(Some(false))
+            Ok(false)
         );
     }
     let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
@@ -273,6 +253,85 @@ fn numerical_seventh_short_witnessed_arc_retains_its_sweep() {
     assert_eq!(
         range(&geometry, point(0.0), point(0.0), Some(point(1.0))),
         Some([0.0, std::f64::consts::TAU])
+    );
+}
+
+#[test]
+fn a_circle_about_the_axis_of_a_torus_passes_its_witness() {
+    let torus = cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+        2.0,
+    )
+    .expect("valid TorusSurface fixture");
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus));
+    let latitude = 0.5_f64;
+    let support = StandardCurveSupport {
+        pos: 12,
+        tag: 7,
+        faces: [0, 1],
+        geometry: super::checked_circle(
+            Point3::new(0.0, 0.0, 2.0 * latitude.sin()),
+            10.0 + 2.0 * latitude.cos(),
+        ),
+    };
+    let point = |angle: f64, latitude: f64| {
+        let radius = 10.0 + 2.0 * latitude.cos();
+        Point3::new(
+            radius * angle.cos(),
+            radius * angle.sin(),
+            2.0 * latitude.sin(),
+        )
+    };
+    // The stored points lie beside the circle by less than the tolerance of a point.
+    for noise in [1e-9, -1e-9] {
+        let (pcurve, range) = standard_pcurve_geometry(
+            &surface,
+            &support,
+            point(0.0, latitude + noise),
+            point(1.0, latitude - noise),
+            FinitePoint3::new(point(4.0, latitude)),
+            None,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+        .expect("a circle about the axis has a pcurve");
+        let PcurveGeometry::Line(line) = pcurve else {
+            panic!("a circle about the axis runs at a constant latitude");
+        };
+        let turned = line.direction().as_raw().u * (range[1] - range[0]);
+        assert!(
+            (turned - (1.0 - std::f64::consts::TAU)).abs() <= 1e-8,
+            "the arc turns by {turned}"
+        );
+    }
+}
+
+#[test]
+fn a_closed_ellipse_edge_spans_one_turn_from_its_vertex() {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+        )
+        .expect("valid test ellipse"),
+    ));
+    let vertex = Point3::new(0.0, 1.0, 0.0);
+    let witness = Point3::new(0.0, -1.0, 0.0);
+    assert_eq!(
+        crate::families::standard::decode::edge_geometry::standard_analytic_curve_parameter_range(
+            &geometry,
+            vertex,
+            vertex,
+            Some(witness)
+        ),
+        Some([FRAC_PI_2, FRAC_PI_2 + TAU])
     );
 }
 

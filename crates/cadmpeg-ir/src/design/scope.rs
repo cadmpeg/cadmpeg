@@ -12,10 +12,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::configuration::{ArrangementRef, ParameterOverride};
+use super::container::{Container, UnorderedKind};
 use super::evaluation::CurrentState;
-use super::ids::{ArrangementId, ContainerId};
-use super::refs::ConfigurationRef;
-use crate::design::ids::{ConfigurationId, ParameterId};
+use super::feature::Feature;
+use super::ids::{ArrangementId, ConfigurationId, ContainerId, ParameterId};
+use super::refs::{ConfigurationRef, Member};
+use crate::document::{CadIr, Design};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 
 /// The design of one product definition.
@@ -61,8 +63,73 @@ pub struct DesignScope {
     pub unstated: Option<crate::topology::Unstated>,
 }
 
+impl DesignScope {
+    /// The scope of `definition` with no design.
+    #[must_use]
+    pub fn new(definition: ProductDefinitionId) -> Self {
+        Self {
+            definition,
+            roots: Vec::new(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        }
+    }
+}
+
+impl Design {
+    /// Adds `features` and the unordered group `id` that lists them: records
+    /// of a source that states no order between them.
+    pub fn add_feature_group(&mut self, id: ContainerId, features: Vec<Feature>) {
+        self.containers.push(Container::Unordered {
+            id,
+            name: None,
+            kind: UnorderedKind::Group,
+            members: features
+                .iter()
+                .map(|feature| Member::Feature(feature.id.clone()))
+                .collect(),
+        });
+        self.features.extend(features);
+    }
+}
+
+impl CadIr {
+    /// The design scope of `definition`. A document without one takes a scope
+    /// after its others that states no design, and as unproduced the bodies
+    /// that the document holds for it.
+    pub fn scope_entry(&mut self, definition: &ProductDefinitionId) -> &mut DesignScope {
+        let scopes = &self.design.scopes;
+        let held = scopes
+            .iter()
+            .position(|scope| &scope.definition == definition);
+        let at = held.unwrap_or_else(|| {
+            let mut scope = DesignScope::new(definition.clone());
+            scope.unproduced = self.unproduced_bodies(&scope);
+            self.design.scopes.push(scope);
+            self.design.scopes.len() - 1
+        });
+        &mut self.design.scopes[at]
+    }
+
+    /// Adds `features` as the unordered group `id` at the root of the design
+    /// scope of `definition`: assembly records that belong to no part history.
+    pub fn add_scope_group(
+        &mut self,
+        definition: &ProductDefinitionId,
+        id: ContainerId,
+        features: Vec<Feature>,
+    ) {
+        self.design.add_feature_group(id.clone(), features);
+        self.scope_entry(definition).roots.push(id);
+    }
+}
+
 /// The base design state of one occurrence.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -97,6 +164,56 @@ pub struct OccurrenceDesign {
     /// by parameter of the prototype's scope.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub parameters: BTreeMap<ParameterId, ParameterOverride>,
+}
+
+impl OccurrenceDesign {
+    /// The state of an occurrence of which the source states only that it
+    /// fixes it in place.
+    #[must_use]
+    pub fn grounded() -> Self {
+        Self {
+            grounded: Some(true),
+            ..Self::default()
+        }
+    }
+}
+
+impl CadIr {
+    /// The design scope a writer writes as the design of the document: the
+    /// one scope, or of several that of a definition that no occurrence
+    /// places, a root definition ([`ProductDefinition::is_root`]) before
+    /// another, else that of a placed root definition. `None` where every
+    /// scope of several is that of a placed component.
+    ///
+    /// [`ProductDefinition::is_root`]: crate::products::ProductDefinition::is_root
+    #[must_use]
+    pub fn root_scope(&self) -> Option<&DesignScope> {
+        let scopes = match self.design.scopes.as_slice() {
+            [] => return None,
+            [only] => return Some(only),
+            scopes => scopes,
+        };
+        let placed = crate::products::placed_definitions(&self.model);
+        let roots: BTreeSet<&ProductDefinitionId> = self
+            .model
+            .product_definitions
+            .iter()
+            .filter(|definition| definition.is_root())
+            .map(|definition| &definition.id)
+            .collect();
+        scopes
+            .iter()
+            .map(|scope| {
+                let definition = &scope.definition;
+                (
+                    (placed.contains(definition), !roots.contains(definition)),
+                    scope,
+                )
+            })
+            .filter(|(order, _)| *order != (true, true))
+            .min_by_key(|(order, _)| *order)
+            .map(|(_, scope)| scope)
+    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");

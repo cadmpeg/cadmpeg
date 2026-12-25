@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::expr::{ExpressionToken, UnaryOp};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchConstraint};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, Length, NonNegativeReal};
 
 use super::*;
 use crate::curve::CurveExpressionQuantity;
@@ -222,7 +223,7 @@ fn a_negative_stored_number_is_a_negated_literal() {
         **operand,
         Node::Number {
             value: NonNegativeReal::new(2.5).expect("magnitude"),
-            unit: single(UnitSymbol::Mm),
+            unit: UnitSymbol::Mm.into(),
         }
     );
 }
@@ -261,7 +262,7 @@ fn a_bracketed_unit_and_a_declared_unit_name_the_literal_unit() {
     );
     let projected = project_one(&declared(assignment(2, "span", "2", length(50.8)), "inch"));
     assert_eq!(neutral_text(&projected), "2[in]");
-    assert_eq!(projected.unit, Some(single(UnitSymbol::In)));
+    assert_eq!(projected.unit, Some(UnitSymbol::In.into()));
 }
 
 /// §5.12: the kind is the declared quantity, also where no value is read.
@@ -269,7 +270,7 @@ fn a_bracketed_unit_and_a_declared_unit_name_the_literal_unit() {
 fn a_relation_without_a_value_has_the_quantity_of_its_declared_unit() {
     let projected = project_one(&declared(assignment(1, "span", "x+1", None), "inch"));
     assert_eq!(projected.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert_eq!(projected.unit, Some(single(UnitSymbol::In)));
+    assert_eq!(projected.unit, Some(UnitSymbol::In.into()));
     assert_eq!(projected.value, None);
     let projected = project_one(&assignment(2, "count", "x+1", None));
     assert_eq!(projected.kind, None, "a relation with no unit and no value");
@@ -465,15 +466,11 @@ fn the_parameters_that_hold_a_cycle_as_text_are_named_in_one_note() {
 
 #[test]
 fn the_names_a_relation_leaves_out_as_a_cycle_are_named_in_the_note() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
     let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x04r=a\0a=r\0theta=t*360\0z=1\0"
         .to_vec();
     let data = crate::test_support::build_prt("c", &[("DEPDB_DATA", payload)]);
-    let result = crate::CreoCodec
-        .decode(&mut std::io::Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let [r, a, _, _] = result.ir().design.parameters.as_slice() else {
         panic!("four curve-expression parameters");
     };
@@ -508,6 +505,15 @@ fn a_relation_that_states_every_dependency_has_no_note() {
 
 /// A section dimension takes its row in its definition's dimension table,
 /// and the dimensions of an owner fed by two tables state no position.
+/// The position the projection gives each of `parameters`.
+fn positions(parameters: &[Parameter]) -> Vec<Option<u32>> {
+    let (projected, _) = project_all(parameters, UnitSymbol::Mm);
+    projected
+        .iter()
+        .map(|parameter| parameter.position)
+        .collect()
+}
+
 #[test]
 fn a_section_dimension_is_placed_by_its_table_row() {
     let placed = |key, table, place| {
@@ -521,13 +527,6 @@ fn a_section_dimension_is_placed_by_its_table_row() {
         }
         parameter
     };
-    let positions = |parameters: &[Parameter]| {
-        let (projected, _) = project_all(parameters, UnitSymbol::Mm);
-        projected
-            .iter()
-            .map(|parameter| parameter.position)
-            .collect::<Vec<_>>()
-    };
     assert_eq!(
         positions(&[placed(1, 7, 1), placed(2, 7, 0)]),
         [Some(1), Some(0)]
@@ -536,32 +535,21 @@ fn a_section_dimension_is_placed_by_its_table_row() {
 }
 
 #[test]
-fn curve_assignments_keep_source_order_not_dependency_order() {
-    let placed = |key, offset, ordinal| {
+fn curve_assignments_keep_source_order() {
+    let placed = |key, offset| {
         let mut parameter = assignment(key, &format!("p{key}"), "1", real(1.0));
-        parameter.ordinal = ordinal;
         if let ParameterSource::Assignment { assignment, .. } = &mut parameter.source {
             assignment.offset = offset;
         }
         parameter
     };
-    let positions = |parameters: &[Parameter]| {
-        let (projected, _) = project_all(parameters, UnitSymbol::Mm);
-        projected
-            .iter()
-            .map(|parameter| parameter.position)
-            .collect::<Vec<_>>()
-    };
     assert_eq!(
-        positions(&[placed(1, 20, 0), placed(2, 10, 1)]),
+        positions(&[placed(1, 20), placed(2, 10)]),
         [Some(1), Some(0)]
     );
+    assert_eq!(positions(&[placed(1, 10), placed(2, 10)]), [None, None]);
     assert_eq!(
-        positions(&[placed(1, 10, 0), placed(2, 10, 1)]),
-        [None, None]
-    );
-    assert_eq!(
-        positions(&[placed(1, 10, 0), read(2, 1, length(1.0))]),
+        positions(&[placed(1, 10), read(2, 1, length(1.0))]),
         [None, None]
     );
 }

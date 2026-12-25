@@ -65,13 +65,18 @@ fn procedural_owner_maps_agree_with_the_owner_scan() {
 
 #[test]
 fn procedural_curve_attachment_moves_the_solved_carrier_into_the_cache() {
+    let point_curve = || {
+        SolvedCurveGeometry::Degenerate(crate::geometry::analytic::DegenerateCurve::new(
+            crate::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
+        ))
+    };
     let build = || {
         let owner = CurveId::mint("test:model:curve#charged").expect("valid curve identity");
         let mut geometry = Topology::default();
         geometry.curves.push(Curve {
             parameter_range: None,
             id: owner.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+            geometry: CurveGeometry::Solved(point_curve()),
             source_object: None,
         });
         let procedural = ProceduralCurve::new(
@@ -83,13 +88,10 @@ fn procedural_curve_attachment_moves_the_solved_carrier_into_the_cache() {
     };
     let (mut geometry, owner, procedural) = build();
     assert!(geometry.add_procedural_curve(&owner, procedural).is_ok());
-    assert!(matches!(
-        geometry.curves[0].geometry,
-        CurveGeometry::Procedural {
-            cache: Some(SolvedCurveGeometry::Unknown { record: None }),
-            ..
-        }
-    ));
+    assert_eq!(
+        geometry.curves[0].geometry.solved_cache(),
+        Some(&point_curve())
+    );
     assert_eq!(geometry.procedural_curves.len(), 1);
 }
 
@@ -632,27 +634,6 @@ fn current_document_excludes_source_byte_accounting() {
     assert!(json.get("byte_ledger").is_none());
 }
 
-fn parameter(id: &str) -> crate::design::parameter::DesignParameter {
-    crate::design::parameter::DesignParameter {
-        id: crate::design::ids::ParameterId::mint(id).unwrap(),
-        scope: crate::ids::ProductDefinitionId::mint("test:model:product-definition#root").unwrap(),
-        owner: None,
-        position: None,
-        name: None,
-        kind: None,
-        unit: None,
-        definition: crate::design::parameter::ParameterDefinition::Driven,
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
-        native_ref: None,
-    }
-}
-
 fn with_scope(ir: &CadIr, scope: serde_json::Value) -> String {
     let mut value = json::to_value(ir).unwrap();
     value["scope"] = scope;
@@ -783,7 +764,10 @@ fn a_design_record_outside_the_scope_is_kept_on_set_and_on_write() {
     ir.set_scope(ContentScope::geometry());
     ir.design
         .parameters
-        .push(parameter("synthetic:test:parameter#depth"));
+        .push(crate::test_support::driven_parameter(
+            crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+            crate::ids::ProductDefinitionId::mint("test:model:product-definition#root").unwrap(),
+        ));
     let violation = ScopeViolation::Populated {
         arena: ArenaName::parse("design.parameters").unwrap(),
     };

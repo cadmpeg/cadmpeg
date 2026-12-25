@@ -12,18 +12,7 @@ use crate::native::NativeRecord;
 /// The id and the delta records of each evaluation and process state of `ir`
 /// that has content.
 pub(crate) fn deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &Topology)> {
-    let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
-        Some((
-            evaluation.id.as_str(),
-            &evaluation.content.as_ref()?.delta.records,
-        ))
-    });
-    let states = ir
-        .process
-        .states
-        .iter()
-        .filter_map(|state| Some((state.id.as_str(), &state.content.as_ref()?.delta.records)));
-    evaluations.chain(states)
+    crate::give_up::stored(ir).map(|(id, delta)| (id, &delta.records))
 }
 
 /// The `(qualifier, record)` ids of each record of each delta of [`deltas`].
@@ -67,7 +56,7 @@ pub(crate) fn design_and_process_records_set(ir: &CadIr) -> HashSet<&str, FastBu
 
 /// The ids of the records of `ir` that an annotation key names as an entity:
 /// the records of each arena and the native records.
-fn entities(ir: &CadIr) -> BTreeSet<&str> {
+fn entities(ir: &CadIr) -> impl Iterator<Item = &str> {
     let arenas = ir
         .arenas()
         .record_ids()
@@ -80,7 +69,7 @@ fn entities(ir: &CadIr) -> BTreeSet<&str> {
         .flat_map(|namespace| namespace.arenas().values())
         .flatten()
         .map(NativeRecord::id);
-    arenas.chain(native).collect()
+    arenas.chain(native)
 }
 
 /// The records of one document that an annotation key can name.
@@ -93,7 +82,7 @@ impl<'ir> Named<'ir> {
     /// The records of `ir` in memory.
     fn of(ir: &'ir CadIr) -> Self {
         Self {
-            entities: entities(ir),
+            entities: entities(ir).collect(),
             deltas: delta_records(ir),
         }
     }
@@ -196,12 +185,23 @@ impl Annotations {
         self.exactness.retain(|key, _| !removed.names(key));
     }
 
+    /// Removes the annotations of the entity `id`.
+    pub fn remove_record(&mut self, id: &str) {
+        self.provenance.remove(id);
+        self.exactness.remove(id);
+    }
+
     /// Retains each key whose [`AnnotationKey::owner`] is a record of `ir`
     /// (a record of an arena or a native record) or a record `retained`
     /// keeps. The annotations of each record a decoder dropped leave with it
     /// (§3.3).
     pub fn retain_records_of(&mut self, ir: &CadIr, mut retained: impl FnMut(&str) -> bool) {
-        let named = entities(ir);
-        self.retain_entities(|owner| named.contains(owner) || retained(owner));
+        let mut named: Option<HashSet<&str, FastBuildHasher>> = None;
+        self.retain_entities(|owner| {
+            retained(owner)
+                || named
+                    .get_or_insert_with(|| entities(ir).collect())
+                    .contains(owner)
+        });
     }
 }

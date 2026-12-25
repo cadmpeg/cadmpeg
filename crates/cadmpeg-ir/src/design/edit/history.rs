@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::wire::{record_reads, Reads, StateRead};
-use super::{container_members, EditError};
+use super::EditError;
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::{ContainerId, FeatureId, ParameterId};
@@ -78,7 +78,7 @@ impl History {
             ) {
                 history.unstated.insert(id.clone());
             }
-            let members: Vec<Member> = container_members(container).into_iter().cloned().collect();
+            let members: Vec<Member> = container.members().into_iter().cloned().collect();
             for (index, member) in members.iter().enumerate() {
                 let step = Step {
                     container: container.id().clone(),
@@ -158,14 +158,9 @@ impl History {
         let (ContainerOrder::Ordered, members) = self.members(step.container.as_str())? else {
             return None;
         };
-        let previous = members
-            .get(..step.index)?
-            .iter()
-            .rev()
-            .find(|member| matches!(member, Member::Feature(_)));
-        Some(previous.map_or_else(
-            || Position::Start(step.container.clone()),
-            |member| Position::After(member.clone()),
+        Some(Position::after_members(
+            &step.container,
+            members.get(..step.index)?,
         ))
     }
 
@@ -229,6 +224,60 @@ impl History {
             }
         }
         false
+    }
+
+    /// The definition whose scope holds the state that `anchor` names.
+    fn scope_at(&self, anchor: Anchor<'_>) -> Option<&ProductDefinitionId> {
+        let container = match anchor {
+            Anchor::Input(member) | Anchor::At(Position::After(member)) => match member {
+                Member::Feature(_) => return self.scope_of(member),
+                Member::Container(id) => id,
+            },
+            Anchor::At(Position::Start(id)) => id,
+        };
+        self.roots
+            .get(container.as_str())
+            .or_else(|| self.scope_of(&Member::Container(container.clone())))
+    }
+
+    /// Every feature that the state `anchor` names can contain.
+    fn features_in(&self, anchor: Anchor<'_>) -> Vec<FeatureId> {
+        match self.extent(anchor) {
+            Some(Extent::Root(root)) => self.features_of(root),
+            Some(Extent::Path(steps, inclusive)) => {
+                self.features_held(&steps, inclusive).into_iter().collect()
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// The features whose paths the steps hold ([`Self::holds`]). Each lies
+    /// under a member that its container lists before one of the steps, under
+    /// any member of a container of unstated order, or, where `inclusive`,
+    /// under the member of the last step.
+    fn features_held(&self, steps: &[Step], inclusive: bool) -> BTreeSet<FeatureId> {
+        let mut found = BTreeSet::new();
+        for (level, step) in steps.iter().enumerate() {
+            let Some((_, members)) = self.members(step.container.as_str()) else {
+                continue;
+            };
+            let end = inclusive && level + 1 == steps.len();
+            for (index, member) in members.iter().enumerate() {
+                let before = match step.order {
+                    ContainerOrder::Ordered => index < step.index,
+                    ContainerOrder::Unstated => true,
+                    ContainerOrder::Unordered => false,
+                };
+                if before || (end && index == step.index) {
+                    found.extend(self.features_of(member));
+                }
+            }
+        }
+        found.retain(|feature| {
+            self.path(&Member::Feature(feature.clone()))
+                .is_some_and(|own| Self::holds(steps, inclusive, own))
+        });
+        found
     }
 
     pub(super) fn evaluation_depends(

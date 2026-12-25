@@ -4,20 +4,12 @@
 use crate::document::CadIr;
 use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use crate::report::check::{Check, Finding};
+use crate::test_support::root_file_source;
 use crate::transform::Transform;
-
-fn source() -> crate::document::SourceMeta {
-    crate::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("test:root"),
-        )),
-        std::collections::BTreeMap::new(),
-    )
-}
 
 /// A decoded document: one that a root file holds.
 fn decoded() -> CadIr {
-    CadIr::decoded(source())
+    CadIr::decoded(root_file_source())
 }
 
 fn root(id: &str) -> ProductDefinition {
@@ -25,9 +17,8 @@ fn root(id: &str) -> ProductDefinition {
 }
 
 fn root_findings(ir: &CadIr) -> Vec<Finding> {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();
-    super::super::check_products(&ctx, ir, &mut findings).unwrap();
+    super::super::check_products(ir, &mut findings);
     findings
         .into_iter()
         .filter(|finding| finding.message.contains("root definition"))
@@ -146,7 +137,7 @@ fn a_component_file_or_an_embedded_top_is_no_root() {
         Storage::Embedded,
         Storage::File {
             document: ExternalDocument::path("pin.f3d"),
-            source: Some(source()),
+            source: Some(root_file_source()),
         },
     ] {
         let mut ir = decoded();

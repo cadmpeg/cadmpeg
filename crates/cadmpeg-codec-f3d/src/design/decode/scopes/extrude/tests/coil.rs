@@ -2,6 +2,7 @@
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
+use super::{close_scope_record, legacy_shifted, parse_scope_at_start, ShiftedSides};
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
 use crate::records::decal::DesignRecordHeader;
@@ -9,7 +10,90 @@ use crate::records::feature::extrude::DesignExtrudeExtent;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::extrude::DesignExtrudePrologue;
 use crate::records::feature::extrude::DesignExtrudeStart;
-use crate::test_support::lp_utf16;
+use crate::test_support::{lp_utf16, push_marked_reference, write_marked_reference};
+
+/// Append a counted table of marked references.
+fn push_reference_table(bytes: &mut Vec<u8>, references: &[u32]) {
+    bytes.extend_from_slice(
+        &(u32::try_from(references.len()).expect("fixture value fits u32")).to_le_bytes(),
+    );
+    for reference in references {
+        push_marked_reference(bytes, *reference);
+    }
+}
+
+/// The class-304 compact shifted prologue of record 12, up to its reference
+/// count. `words` are the operation, direction and face-extension words.
+fn compact_shifted_fixture(
+    reference_count_offset: usize,
+    operation_offset: usize,
+    words: [u32; 3],
+    side_extent_offsets: [usize; 2],
+    second_side_extent: u32,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"304");
+    bytes.extend_from_slice(&12u32.to_le_bytes());
+    bytes.resize(reference_count_offset, 0);
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    for (ordinal, word) in words.into_iter().enumerate() {
+        let at = operation_offset + ordinal * 4;
+        bytes[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    bytes[operation_offset + 12] = 0;
+    bytes[operation_offset + 13] = 1;
+    bytes[operation_offset + 14] = 0;
+    for (at, extent) in side_extent_offsets.into_iter().zip([1, second_side_extent]) {
+        bytes[at..at + 4].copy_from_slice(&extent.to_le_bytes());
+    }
+    bytes
+}
+
+const CLASS_323_RECORD_INDEX: u32 = 1535;
+
+/// The prefix that the class-323 reference-aware scopes share, zero-filled up
+/// to `reference_count_at`: the operation block, the +Z profile normal and the
+/// four present reference slots.
+fn class_323_fixture(
+    reference_count_at: usize,
+    operation: u32,
+    direction: u32,
+    face_extend: u32,
+) -> Vec<u8> {
+    use crate::layout::shifted_reference_aware_extrude_scope_prefix as layout;
+
+    let mut bytes = vec![0; reference_count_at];
+    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
+    bytes[4..7].copy_from_slice(b"323");
+    bytes[7..11].copy_from_slice(&CLASS_323_RECORD_INDEX.to_le_bytes());
+    bytes[layout::PREFIX_CONSTANT..layout::PREFIX_CONSTANT + 4]
+        .copy_from_slice(&1u32.to_le_bytes());
+    bytes[layout::OPERATION..layout::OPERATION + 4].copy_from_slice(&operation.to_le_bytes());
+    bytes[layout::DIRECTION..layout::DIRECTION + 4].copy_from_slice(&direction.to_le_bytes());
+    bytes[layout::FACE_EXTEND..layout::FACE_EXTEND + 4].copy_from_slice(&face_extend.to_le_bytes());
+    bytes[layout::GEOMETRY_KIND] = 1;
+    for (component, value) in [0.0_f64, 0.0, 1.0].into_iter().enumerate() {
+        let offset = layout::PROFILE_NORMAL + component * std::mem::size_of::<f64>();
+        bytes[offset..offset + std::mem::size_of::<f64>()].copy_from_slice(&value.to_le_bytes());
+    }
+    for (slot, record_index) in [55, 66, 22, 111].into_iter().enumerate() {
+        write_marked_reference(
+            &mut bytes,
+            layout::REFERENCE_SLOTS + 3 + slot * 11,
+            record_index,
+        );
+    }
+    bytes
+}
+
+/// Append the reference table, the label and the paired header of a class-323
+/// reference-aware scope.
+fn close_class_323_scope(bytes: &mut Vec<u8>, references: &[u32]) {
+    push_reference_table(bytes, references);
+    bytes.extend_from_slice(&5u32.to_le_bytes());
+    close_scope_record(bytes, "Extrude", 77, 31, *b"263", CLASS_323_RECORD_INDEX);
+}
 
 #[test]
 fn extrude_scope_discriminators_follow_optional_indexed_reference() {
@@ -116,19 +200,9 @@ fn extrude_scope_discriminators_follow_optional_indexed_reference() {
                 bytes[reference_at + 1..reference_at + 5].copy_from_slice(&55u32.to_le_bytes());
             }
         }
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.push(1);
-        bytes.extend_from_slice(&reference_padding.map_or(55, |_| 77_u32).to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
+        push_reference_table(&mut bytes, &[reference_padding.map_or(55, |_| 77_u32)]);
         bytes.extend_from_slice(&7u32.to_le_bytes());
-        lp_utf16(&mut bytes, kind);
-        let mut tail = [0; 78];
-        tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-        tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&tail);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"261");
-        bytes.extend_from_slice(&12u32.to_le_bytes());
+        close_scope_record(&mut bytes, kind, 78, 31, *b"261", 12);
         if let Some((side_extents, widened)) = legacy_side_extents {
             if widened && direction_face_extend.0 != 2 {
                 bytes[106..110].copy_from_slice(&1u32.to_le_bytes());
@@ -152,19 +226,12 @@ fn extrude_scope_discriminators_follow_optional_indexed_reference() {
             bytes[second_extent_at..second_extent_at + 4]
                 .copy_from_slice(&side_extents.1.to_le_bytes());
         }
-        let header = DesignRecordHeader {
-            id: "generated:scope-header#0".into(),
-            record_index: 12,
-            class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                .unwrap(),
-            byte_offset: 0,
-        };
         parse_parameter_scope_with_type_guid(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            header.record_index,
-            &header.class_tag,
-            header.byte_offset,
+            12,
+            &crate::records::references::DesignClassTag::try_from("301".to_owned()).unwrap(),
+            0,
             Some("DD405BC2-D673-44F0-8833-5CB2A1C186C7"),
         )
         .unwrap()
@@ -464,6 +531,13 @@ fn extrude_scope_discriminators_follow_optional_indexed_reference() {
             .and_then(DesignExtrudePrologue::extent),
         Some(DesignExtrudeExtent::OneSidedDistance)
     );
+    assert!(matches!(
+        shifted_distance.extrude_prologue(),
+        Some(DesignExtrudePrologue::LegacyShifted {
+            side_extent_discriminator_offsets: [106, 110],
+            ..
+        })
+    ));
     let shifted_symmetric = scope(
         "Extrude",
         4,
@@ -866,35 +940,10 @@ fn legacy_distance_extrude_scope_decodes_nullable_prefix_forms() {
         bytes[operation_offset + 8] = 1;
         bytes[operation_offset + 9..operation_offset + 13]
             .copy_from_slice(&geometry_kind.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.push(1);
-        bytes.extend_from_slice(&55u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
+        push_reference_table(&mut bytes, &[55]);
         bytes.extend_from_slice(&7u32.to_le_bytes());
-        lp_utf16(&mut bytes, "Extrude");
-        let mut tail = [0; 78];
-        tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-        tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&tail);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"261");
-        bytes.extend_from_slice(&12u32.to_le_bytes());
-        let header = DesignRecordHeader {
-            id: "generated:scope-header#0".into(),
-            record_index: 12,
-            class_tag: crate::records::references::DesignClassTag::try_from("376".to_owned())
-                .unwrap(),
-            byte_offset: 0,
-        };
-        parse_parameter_scope(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            header.record_index,
-            &header.class_tag,
-            header.byte_offset,
-        )
-        .unwrap()
-        .unwrap()
+        close_scope_record(&mut bytes, "Extrude", 78, 31, *b"261", 12);
+        parse_scope_at_start(&bytes, 12, "376").unwrap()
     };
 
     assert_eq!(
@@ -932,76 +981,39 @@ fn compact_shifted_extrude_scope_decodes_one_sided_distance() {
     const SECOND_SIDE_EXTENT_OFFSET: usize = 109;
     const OPERATION_OFFSET: usize = 26;
 
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"304");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
-    bytes.resize(REFERENCE_COUNT_OFFSET, 0);
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[OPERATION_OFFSET..OPERATION_OFFSET + 4].copy_from_slice(&4u32.to_le_bytes());
-    bytes[OPERATION_OFFSET + 4..OPERATION_OFFSET + 8].copy_from_slice(&1u32.to_le_bytes());
-    bytes[OPERATION_OFFSET + 8..OPERATION_OFFSET + 12].copy_from_slice(&2u32.to_le_bytes());
-    bytes[OPERATION_OFFSET + 12] = 0;
-    bytes[OPERATION_OFFSET + 13] = 1;
-    bytes[OPERATION_OFFSET + 14] = 0;
-    bytes[FIRST_SIDE_EXTENT_OFFSET..FIRST_SIDE_EXTENT_OFFSET + 4]
-        .copy_from_slice(&1u32.to_le_bytes());
-    bytes[SECOND_SIDE_EXTENT_OFFSET..SECOND_SIDE_EXTENT_OFFSET + 4]
-        .copy_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&55u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
+    let mut bytes = compact_shifted_fixture(
+        REFERENCE_COUNT_OFFSET,
+        OPERATION_OFFSET,
+        [4, 1, 2],
+        [FIRST_SIDE_EXTENT_OFFSET, SECOND_SIDE_EXTENT_OFFSET],
+        0,
+    );
+    push_reference_table(&mut bytes, &[55]);
     bytes.extend_from_slice(&7u32.to_le_bytes());
-    lp_utf16(&mut bytes, "Extrude");
-    let mut tail = [0; 78];
-    tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-    tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"261");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
+    close_scope_record(&mut bytes, "Extrude", 78, 31, *b"261", 12);
 
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#0".into(),
-        record_index: 12,
-        class_tag: crate::records::references::DesignClassTag::try_from("304".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    let scope = parse_parameter_scope(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        header.record_index,
-        &header.class_tag,
-        header.byte_offset,
-    )
-    .unwrap()
-    .expect("compact shifted Extrude scope");
+    let scope = parse_scope_at_start(&bytes, 12, "304").expect("compact shifted Extrude scope");
     assert_eq!(
         scope.reference_count_offset(),
         u64_from_index(REFERENCE_COUNT_OFFSET)
     );
     assert_eq!(
         scope.extrude_prologue(),
-        Some(DesignExtrudePrologue::LegacyShifted {
-            operation_prefix_marker_offset: None,
-            operation: DesignExtrudeOperation::NewBody,
-            operation_offset: u64_from_index(OPERATION_OFFSET),
-            direction_face_extend_values: [1, 2],
-            side_extent_discriminators: [1, 0],
-            side_extent_discriminator_offsets: [
-                u64_from_index(FIRST_SIDE_EXTENT_OFFSET),
-                u64_from_index(SECOND_SIDE_EXTENT_OFFSET),
-            ],
-            extent: Some(DesignExtrudeExtent::OneSidedDistance),
-            direction_face_extend_offsets: [30, 34],
-            direction_reversed: false,
-            direction_reversed_offset: 38,
-            solid_operation: true,
-            solid_operation_offset: 39,
-            start: DesignExtrudeStart::ProfilePlane,
-            start_offset: 40,
-        })
+        Some(legacy_shifted(
+            u64_from_index(OPERATION_OFFSET),
+            DesignExtrudeOperation::NewBody,
+            [1, 2],
+            false,
+            DesignExtrudeStart::ProfilePlane,
+            &ShiftedSides {
+                discriminators: [1, 0],
+                offsets: [
+                    u64_from_index(FIRST_SIDE_EXTENT_OFFSET),
+                    u64_from_index(SECOND_SIDE_EXTENT_OFFSET),
+                ],
+                extent: DesignExtrudeExtent::OneSidedDistance
+            }
+        ))
     );
 }
 
@@ -1015,55 +1027,18 @@ fn compact_shifted_extrude_scope_decodes_mixed_distance_to_face() {
         3225, 3228, 3234, 3237, 3730, 3733, 3737, 3740, 3744, 3747, 3752,
     ];
 
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"304");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
-    bytes.resize(REFERENCE_COUNT_OFFSET, 0);
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[OPERATION_OFFSET..OPERATION_OFFSET + 4].copy_from_slice(&1u32.to_le_bytes());
-    bytes[OPERATION_OFFSET + 4..OPERATION_OFFSET + 8].copy_from_slice(&2u32.to_le_bytes());
-    bytes[OPERATION_OFFSET + 8..OPERATION_OFFSET + 12].copy_from_slice(&0u32.to_le_bytes());
-    bytes[OPERATION_OFFSET + 12] = 0;
-    bytes[OPERATION_OFFSET + 13] = 1;
-    bytes[OPERATION_OFFSET + 14] = 0;
-    bytes[FIRST_SIDE_EXTENT_OFFSET..FIRST_SIDE_EXTENT_OFFSET + 4]
-        .copy_from_slice(&1u32.to_le_bytes());
-    bytes[SECOND_SIDE_EXTENT_OFFSET..SECOND_SIDE_EXTENT_OFFSET + 4]
-        .copy_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(
-        &(u32::try_from(reference_members.len()).expect("fixture value fits u32")).to_le_bytes(),
+    let mut bytes = compact_shifted_fixture(
+        REFERENCE_COUNT_OFFSET,
+        OPERATION_OFFSET,
+        [1, 2, 0],
+        [FIRST_SIDE_EXTENT_OFFSET, SECOND_SIDE_EXTENT_OFFSET],
+        2,
     );
-    for reference in reference_members {
-        bytes.push(1);
-        bytes.extend_from_slice(&reference.to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
-    }
+    push_reference_table(&mut bytes, &reference_members);
     bytes.extend_from_slice(&7u32.to_le_bytes());
-    lp_utf16(&mut bytes, "Extrude");
-    let mut tail = [0; 78];
-    tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-    tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"261");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
+    close_scope_record(&mut bytes, "Extrude", 78, 31, *b"261", 12);
 
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#0".into(),
-        record_index: 12,
-        class_tag: crate::records::references::DesignClassTag::try_from("304".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    let scope = parse_parameter_scope(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        header.record_index,
-        &header.class_tag,
-        header.byte_offset,
-    )
-    .unwrap()
-    .expect("compact mixed Extrude scope");
+    let scope = parse_scope_at_start(&bytes, 12, "304").expect("compact mixed Extrude scope");
     assert_eq!(
         scope.reference_count_offset(),
         u64_from_index(REFERENCE_COUNT_OFFSET)
@@ -1078,25 +1053,21 @@ fn compact_shifted_extrude_scope_decodes_mixed_distance_to_face() {
     );
     assert_eq!(
         scope.extrude_prologue(),
-        Some(DesignExtrudePrologue::LegacyShifted {
-            operation_prefix_marker_offset: None,
-            operation: DesignExtrudeOperation::Join,
-            operation_offset: u64_from_index(OPERATION_OFFSET),
-            direction_face_extend_values: [2, 0],
-            side_extent_discriminators: [1, 2],
-            side_extent_discriminator_offsets: [
-                u64_from_index(FIRST_SIDE_EXTENT_OFFSET),
-                u64_from_index(SECOND_SIDE_EXTENT_OFFSET),
-            ],
-            extent: Some(DesignExtrudeExtent::TwoSidedDistanceToFace),
-            direction_face_extend_offsets: [30, 34],
-            direction_reversed: false,
-            direction_reversed_offset: 38,
-            solid_operation: true,
-            solid_operation_offset: 39,
-            start: DesignExtrudeStart::ProfilePlane,
-            start_offset: 40,
-        })
+        Some(legacy_shifted(
+            u64_from_index(OPERATION_OFFSET),
+            DesignExtrudeOperation::Join,
+            [2, 0],
+            false,
+            DesignExtrudeStart::ProfilePlane,
+            &ShiftedSides {
+                discriminators: [1, 2],
+                offsets: [
+                    u64_from_index(FIRST_SIDE_EXTENT_OFFSET),
+                    u64_from_index(SECOND_SIDE_EXTENT_OFFSET),
+                ],
+                extent: DesignExtrudeExtent::TwoSidedDistanceToFace
+            }
+        ))
     );
 }
 
@@ -1156,35 +1127,13 @@ fn legacy_class_415_symmetric_distance_scope_decodes_both_frame_lengths() {
             put_reference(&mut bytes, offset, *record_index);
         }
         bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_utf16(&mut bytes, "Extrude");
-        let mut tail = [0; 78];
-        tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-        tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&tail);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"265");
-        bytes.extend_from_slice(&RECORD_INDEX.to_le_bytes());
+        close_scope_record(&mut bytes, "Extrude", 78, 31, *b"265", RECORD_INDEX);
         assert_eq!(bytes.len(), frame_length + 11);
         bytes
     };
 
     let parse = |bytes: &[u8], class_tag: &str| {
-        let header = DesignRecordHeader {
-            id: "generated:scope-header#0".into(),
-            record_index: RECORD_INDEX,
-            class_tag: crate::records::references::DesignClassTag::try_from(class_tag.to_owned())
-                .unwrap(),
-            byte_offset: 0,
-        };
-        parse_parameter_scope(
-            bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-            header.record_index,
-            &header.class_tag,
-            header.byte_offset,
-        )
-        .unwrap()
-        .expect("class-415 scope envelope")
+        parse_scope_at_start(bytes, RECORD_INDEX, class_tag).expect("class-415 scope envelope")
     };
 
     for (reference_members, frame_length, operation) in [
@@ -1331,35 +1280,14 @@ fn legacy_class_415_one_sided_scope_decodes_distinct_extent_lanes() {
             bytes.extend_from_slice(&[0; 6]);
         }
         bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_utf16(&mut bytes, "Extrude");
-        let mut tail = [0; 78];
-        tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-        tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&tail);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"265");
-        bytes.extend_from_slice(&RECORD_INDEX.to_le_bytes());
+        close_scope_record(&mut bytes, "Extrude", 78, 31, *b"265", RECORD_INDEX);
         assert_eq!(bytes.len(), frame_length + 11);
         bytes
     };
 
     let parse = |bytes: &[u8]| {
-        let header = DesignRecordHeader {
-            id: "generated:scope-header#0".into(),
-            record_index: RECORD_INDEX,
-            class_tag: crate::records::references::DesignClassTag::try_from("415".to_owned())
-                .unwrap(),
-            byte_offset: 0,
-        };
-        parse_parameter_scope(
-            bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-            header.record_index,
-            &header.class_tag,
-            header.byte_offset,
-        )
-        .unwrap()
-        .expect("class-415 one-sided scope envelope")
+        parse_scope_at_start(bytes, RECORD_INDEX, "415")
+            .expect("class-415 one-sided scope envelope")
     };
 
     let to_face = parse(&make_bytes(true, &TO_FACE_REFERENCES));
@@ -1483,35 +1411,14 @@ fn shifted_reference_aware_extrude_scope_decodes_538_byte_face_targets() {
                 put_reference(&mut bytes, offset, record_index);
             }
             bytes.extend_from_slice(&5u32.to_le_bytes());
-            lp_utf16(&mut bytes, "Extrude");
-            let mut tail = [0; 77];
-            tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-            tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-            bytes.extend_from_slice(&tail);
-            bytes.extend_from_slice(&3u32.to_le_bytes());
-            bytes.extend_from_slice(paired_class);
-            bytes.extend_from_slice(&RECORD_INDEX.to_le_bytes());
+            close_scope_record(&mut bytes, "Extrude", 77, 31, *paired_class, RECORD_INDEX);
             assert_eq!(bytes.len(), FRAME_LENGTH + 11);
             bytes
         };
 
     let parse = |bytes: &[u8], class_tag: &str| {
-        let header = DesignRecordHeader {
-            id: "generated:scope-header#0".into(),
-            record_index: RECORD_INDEX,
-            class_tag: crate::records::references::DesignClassTag::try_from(class_tag.to_owned())
-                .unwrap(),
-            byte_offset: 0,
-        };
-        parse_parameter_scope(
-            bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-            header.record_index,
-            &header.class_tag,
-            header.byte_offset,
-        )
-        .unwrap()
-        .expect("shifted reference-aware Extrude scope")
+        parse_scope_at_start(bytes, RECORD_INDEX, class_tag)
+            .expect("shifted reference-aware Extrude scope")
     };
 
     for (class_tag, primary_class, paired_class) in [
@@ -1547,47 +1454,20 @@ fn shifted_reference_aware_extrude_scope_decodes_538_byte_face_targets() {
 
     let mut invalid_class_397 = make_bytes(b"397", b"262", 2);
     invalid_class_397[135..139].copy_from_slice(&3u32.to_le_bytes());
-    let invalid_scope = parse_parameter_scope(
-        &invalid_class_397,
-        &crate::design::test_support::indexed_record_offsets_for_test(&invalid_class_397),
-        RECORD_INDEX,
-        &crate::records::references::DesignClassTag::try_from("397".to_owned()).unwrap(),
-        0,
-    )
-    .unwrap()
-    .expect("class-397 scope envelope remains parseable");
+    let invalid_scope = parse_scope_at_start(&invalid_class_397, RECORD_INDEX, "397")
+        .expect("class-397 scope envelope remains parseable");
     assert!(invalid_scope.extrude_prologue().is_none());
 
     let mut invalid_tail = make_bytes(b"357", b"258", 2);
     invalid_tail[135..139].copy_from_slice(&3u32.to_le_bytes());
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#0".into(),
-        record_index: RECORD_INDEX,
-        class_tag: crate::records::references::DesignClassTag::try_from("357".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    let invalid_scope = parse_parameter_scope(
-        &invalid_tail,
-        &crate::design::test_support::indexed_record_offsets_for_test(&invalid_tail),
-        header.record_index,
-        &header.class_tag,
-        header.byte_offset,
-    )
-    .unwrap()
-    .expect("scope envelope remains parseable");
+    let invalid_scope = parse_scope_at_start(&invalid_tail, RECORD_INDEX, "357")
+        .expect("scope envelope remains parseable");
     assert!(invalid_scope.extrude_prologue().is_none());
 
     let mut invalid_class = make_bytes(b"349", b"266", 2);
     invalid_class[FRAME_LENGTH + 4..FRAME_LENGTH + 7].copy_from_slice(b"259");
-    let invalid_scope = parse_parameter_scope(
-        &invalid_class,
-        &crate::design::test_support::indexed_record_offsets_for_test(&invalid_class),
-        RECORD_INDEX,
-        &crate::records::references::DesignClassTag::try_from("349".to_owned()).unwrap(),
-        0,
-    )
-    .unwrap()
-    .expect("scope envelope remains parseable");
+    let invalid_scope = parse_scope_at_start(&invalid_class, RECORD_INDEX, "349")
+        .expect("scope envelope remains parseable");
     assert!(invalid_scope.extrude_prologue().is_none());
 
     let prefix_length = 17;
@@ -1622,37 +1502,12 @@ fn shifted_reference_aware_extrude_scope_decodes_516_byte_class_323_face_targets
     use crate::layout::shifted_reference_aware_extrude_scope_prefix as layout;
 
     const FRAME_LENGTH: usize = 516;
-    const RECORD_INDEX: u32 = 1535;
     const REFERENCE_MEMBERS: [u32; 11] = [11, 22, 33, 44, 55, 66, 77, 88, 99, 111, 122];
 
-    let put_reference = |bytes: &mut [u8], offset: usize, record_index: u32| {
-        bytes[offset] = 1;
-        bytes[offset + 1..offset + 5].copy_from_slice(&record_index.to_le_bytes());
-    };
-    let mut bytes = vec![0; layout::REFERENCE_COUNT];
-    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"323");
-    bytes[7..11].copy_from_slice(&RECORD_INDEX.to_le_bytes());
-    bytes[layout::PREFIX_CONSTANT..layout::PREFIX_CONSTANT + 4]
-        .copy_from_slice(&1u32.to_le_bytes());
-    bytes[layout::OPERATION..layout::OPERATION + 4].copy_from_slice(&4u32.to_le_bytes());
-    bytes[layout::DIRECTION..layout::DIRECTION + 4].copy_from_slice(&2u32.to_le_bytes());
-    bytes[layout::FACE_EXTEND..layout::FACE_EXTEND + 4].copy_from_slice(&1u32.to_le_bytes());
-    bytes[layout::GEOMETRY_KIND] = 1;
-    for (component, value) in [0.0_f64, 0.0, 1.0].into_iter().enumerate() {
-        let offset = layout::PROFILE_NORMAL + component * std::mem::size_of::<f64>();
-        bytes[offset..offset + std::mem::size_of::<f64>()].copy_from_slice(&value.to_le_bytes());
-    }
-    for (slot, record_index) in [55, 66, 22, 111].into_iter().enumerate() {
-        put_reference(
-            &mut bytes,
-            layout::REFERENCE_SLOTS + 3 + slot * 11,
-            record_index,
-        );
-    }
+    let mut bytes = class_323_fixture(layout::REFERENCE_COUNT, 4, 2, 1);
     bytes[layout::FIRST_SIDE_EXTENT..layout::FIRST_SIDE_EXTENT + 4]
         .copy_from_slice(&2u32.to_le_bytes());
-    put_reference(
+    write_marked_reference(
         &mut bytes,
         layout::FIRST_SIDE_OWNER_REFERENCE,
         REFERENCE_MEMBERS[0],
@@ -1661,66 +1516,37 @@ fn shifted_reference_aware_extrude_scope_decodes_516_byte_class_323_face_targets
         .copy_from_slice(&1u32.to_le_bytes());
     bytes[layout::FIRST_SIDE_PAYLOAD..layout::FIRST_SIDE_PAYLOAD + 4]
         .copy_from_slice(&2u32.to_le_bytes());
-    put_reference(
+    write_marked_reference(
         &mut bytes,
         layout::SECOND_SIDE_OFFSET_REFERENCE,
         REFERENCE_MEMBERS[2],
     );
-    put_reference(
+    write_marked_reference(
         &mut bytes,
         layout::SECOND_SIDE_TAPER_REFERENCE,
         REFERENCE_MEMBERS[3],
     );
     bytes[layout::PROFILE_GROUP_COUNT..layout::PROFILE_GROUP_COUNT + 4]
         .copy_from_slice(&1u32.to_le_bytes());
-    put_reference(
+    write_marked_reference(
         &mut bytes,
         layout::PROFILE_GROUP_REFERENCE,
         REFERENCE_MEMBERS[7],
     );
     bytes[class_323_tail::TRAILING_REFERENCE_COUNT..class_323_tail::TRAILING_REFERENCE_COUNT + 4]
         .copy_from_slice(&1u32.to_le_bytes());
-    put_reference(&mut bytes, class_323_tail::TRAILING_REFERENCE, 9001);
+    write_marked_reference(&mut bytes, class_323_tail::TRAILING_REFERENCE, 9001);
     let mut guid = Vec::new();
     lp_utf16(&mut guid, "00000000-0000-0000-0000-000000000000");
     let guid_end = layout::SECOND_SIDE_EXTENT + 1;
     assert_eq!(guid.len(), guid_end - layout::BODY_GROUP_GUID_PREFIX);
     bytes[layout::BODY_GROUP_GUID_PREFIX..guid_end].copy_from_slice(&guid);
 
-    bytes.extend_from_slice(
-        &(u32::try_from(REFERENCE_MEMBERS.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    for record_index in REFERENCE_MEMBERS {
-        let offset = bytes.len();
-        bytes.resize(offset + 11, 0);
-        put_reference(&mut bytes, offset, record_index);
-    }
-    bytes.extend_from_slice(&5u32.to_le_bytes());
-    lp_utf16(&mut bytes, "Extrude");
-    let mut tail = [0; 77];
-    tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-    tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"263");
-    bytes.extend_from_slice(&RECORD_INDEX.to_le_bytes());
+    close_class_323_scope(&mut bytes, &REFERENCE_MEMBERS);
     assert_eq!(bytes.len(), FRAME_LENGTH + 11);
 
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#0".into(),
-        record_index: RECORD_INDEX,
-        class_tag: crate::records::references::DesignClassTag::try_from("323".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    let scope = parse_parameter_scope(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        header.record_index,
-        &header.class_tag,
-        header.byte_offset,
-    )
-    .unwrap()
-    .expect("shifted reference-aware class-323 Extrude scope");
+    let scope = parse_scope_at_start(&bytes, CLASS_323_RECORD_INDEX, "323")
+        .expect("shifted reference-aware class-323 Extrude scope");
     assert_eq!(scope.frame_length(), u64_from_index(FRAME_LENGTH));
     assert_eq!(
         scope.reference_count_offset(),
@@ -1755,28 +1581,15 @@ fn shifted_reference_aware_extrude_scope_decodes_516_byte_class_323_face_targets
     invalid_trailing_reference
         [class_323_tail::TRAILING_REFERENCE + 1..class_323_tail::TRAILING_REFERENCE + 5]
         .copy_from_slice(&REFERENCE_MEMBERS[5].to_le_bytes());
-    let invalid_scope = parse_parameter_scope(
-        &invalid_trailing_reference,
-        &crate::design::test_support::indexed_record_offsets_for_test(&invalid_trailing_reference),
-        header.record_index,
-        &header.class_tag,
-        header.byte_offset,
-    )
-    .unwrap()
-    .expect("scope envelope remains parseable");
+    let invalid_scope =
+        parse_scope_at_start(&invalid_trailing_reference, CLASS_323_RECORD_INDEX, "323")
+            .expect("scope envelope remains parseable");
     assert!(invalid_scope.extrude_prologue().is_none());
 
     let mut invalid_class = bytes;
     invalid_class[FRAME_LENGTH + 4..FRAME_LENGTH + 7].copy_from_slice(b"259");
-    let invalid_scope = parse_parameter_scope(
-        &invalid_class,
-        &crate::design::test_support::indexed_record_offsets_for_test(&invalid_class),
-        header.record_index,
-        &header.class_tag,
-        header.byte_offset,
-    )
-    .unwrap()
-    .expect("scope envelope remains parseable");
+    let invalid_scope = parse_scope_at_start(&invalid_class, CLASS_323_RECORD_INDEX, "323")
+        .expect("scope envelope remains parseable");
     assert!(invalid_scope.extrude_prologue().is_none());
 }
 
@@ -1786,53 +1599,28 @@ fn shifted_reference_aware_extrude_scope_decodes_485_byte_class_323_symmetric_th
     use crate::layout::shifted_reference_aware_extrude_scope_prefix as layout;
 
     const FRAME_LENGTH: usize = 485;
-    const RECORD_INDEX: u32 = 1535;
     const REFERENCE_MEMBERS: [u32; 10] = [11, 22, 33, 44, 55, 66, 77, 88, 99, 111];
 
-    let put_reference = |bytes: &mut [u8], offset: usize, record_index: u32| {
-        bytes[offset] = 1;
-        bytes[offset + 1..offset + 5].copy_from_slice(&record_index.to_le_bytes());
-    };
-    let mut bytes = vec![0; symmetric::REFERENCE_COUNT];
-    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"323");
-    bytes[7..11].copy_from_slice(&RECORD_INDEX.to_le_bytes());
-    bytes[layout::PREFIX_CONSTANT..layout::PREFIX_CONSTANT + 4]
-        .copy_from_slice(&1u32.to_le_bytes());
-    bytes[layout::OPERATION..layout::OPERATION + 4].copy_from_slice(&2u32.to_le_bytes());
-    bytes[layout::DIRECTION..layout::DIRECTION + 4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[layout::FACE_EXTEND..layout::FACE_EXTEND + 4].copy_from_slice(&0u32.to_le_bytes());
-    bytes[layout::GEOMETRY_KIND] = 1;
-    for (component, value) in [0.0_f64, 0.0, 1.0].into_iter().enumerate() {
-        let offset = layout::PROFILE_NORMAL + component * std::mem::size_of::<f64>();
-        bytes[offset..offset + std::mem::size_of::<f64>()].copy_from_slice(&value.to_le_bytes());
-    }
-    for (slot, record_index) in [55, 66, 22, 111].into_iter().enumerate() {
-        put_reference(
-            &mut bytes,
-            layout::REFERENCE_SLOTS + 3 + slot * 11,
-            record_index,
-        );
-    }
+    let mut bytes = class_323_fixture(symmetric::REFERENCE_COUNT, 2, 3, 0);
     bytes[symmetric::FIRST_SIDE_EXTENT..symmetric::FIRST_SIDE_EXTENT + 4]
         .copy_from_slice(&symmetric::FIRST_SIDE_EXTENT_VALUE.to_le_bytes());
     bytes[symmetric::SECOND_SIDE_EXTENT..symmetric::SECOND_SIDE_EXTENT + 4]
         .copy_from_slice(&symmetric::SECOND_SIDE_EXTENT_VALUE.to_le_bytes());
-    put_reference(
+    write_marked_reference(
         &mut bytes,
         symmetric::SYMMETRIC_EXTENT_REFERENCE,
         REFERENCE_MEMBERS[0],
     );
     bytes[symmetric::PROFILE_GROUP_COUNT..symmetric::PROFILE_GROUP_COUNT + 4]
         .copy_from_slice(&symmetric::PROFILE_GROUP_COUNT_VALUE.to_le_bytes());
-    put_reference(
+    write_marked_reference(
         &mut bytes,
         symmetric::PROFILE_GROUP_REFERENCE,
         REFERENCE_MEMBERS[2],
     );
     bytes[symmetric::TRAILING_REFERENCE_COUNT..symmetric::TRAILING_REFERENCE_COUNT + 4]
         .copy_from_slice(&symmetric::TRAILING_REFERENCE_COUNT_VALUE.to_le_bytes());
-    put_reference(
+    write_marked_reference(
         &mut bytes,
         symmetric::TRAILING_REFERENCE,
         REFERENCE_MEMBERS[3],
@@ -1845,41 +1633,12 @@ fn shifted_reference_aware_extrude_scope_decodes_485_byte_class_323_symmetric_th
     );
     bytes[symmetric::GUID_PREFIX..symmetric::REFERENCE_COUNT_PADDING].copy_from_slice(&guid);
 
-    bytes.extend_from_slice(
-        &(u32::try_from(REFERENCE_MEMBERS.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    for record_index in REFERENCE_MEMBERS {
-        let offset = bytes.len();
-        bytes.resize(offset + 11, 0);
-        put_reference(&mut bytes, offset, record_index);
-    }
-    bytes.extend_from_slice(&5u32.to_le_bytes());
-    lp_utf16(&mut bytes, "Extrude");
-    let mut tail = [0; 77];
-    tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-    tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"263");
-    bytes.extend_from_slice(&RECORD_INDEX.to_le_bytes());
+    close_class_323_scope(&mut bytes, &REFERENCE_MEMBERS);
     assert_eq!(bytes.len(), FRAME_LENGTH + 11);
 
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#0".into(),
-        record_index: RECORD_INDEX,
-        class_tag: crate::records::references::DesignClassTag::try_from("323".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
     let parse = |bytes: &[u8]| {
-        parse_parameter_scope(
-            bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-            header.record_index,
-            &header.class_tag,
-            header.byte_offset,
-        )
-        .unwrap()
-        .expect("shifted reference-aware symmetric Extrude scope")
+        parse_scope_at_start(bytes, CLASS_323_RECORD_INDEX, "323")
+            .expect("shifted reference-aware symmetric Extrude scope")
     };
     let scope = parse(&bytes);
     assert_eq!(scope.frame_length(), u64_from_index(FRAME_LENGTH));
@@ -1894,10 +1653,7 @@ fn shifted_reference_aware_extrude_scope_decodes_485_byte_class_323_symmetric_th
             operation_offset: u64_from_index(layout::OPERATION),
             direction_face_extend_values: [3, 0],
             side_extent_discriminators: [4, 4],
-            side_extent_discriminator_offsets: [
-                u64_from_index(symmetric::FIRST_SIDE_EXTENT),
-                u64_from_index(symmetric::SECOND_SIDE_EXTENT),
-            ],
+            side_extent_discriminator_offsets: [116, 129],
             extent: DesignExtrudeExtent::SymmetricThroughAll,
             direction_face_extend_offsets: [
                 u64_from_index(layout::DIRECTION),

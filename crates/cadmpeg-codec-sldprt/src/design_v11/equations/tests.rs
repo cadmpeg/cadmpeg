@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::design::parameter;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -355,7 +356,7 @@ fn a_line_is_a_quoted_name_an_expression_and_a_trailing_comment() {
     assert_eq!(line::parse("\"D1\" 2"), Parsed::Malformed);
     assert_eq!(line::parse("\"D1\" = \"open"), Parsed::Malformed);
     assert_eq!(line::parse("\"D1\" = 'comment only"), Parsed::Malformed);
-    assert_eq!(line::quoted("a \"b\""), "\"a \"\"b\"\"\"");
+    assert_eq!(crate::equation::quoted("a \"b\""), "\"a \"\"b\"\"\"");
 }
 
 fn id(name: &str) -> ParameterId {
@@ -473,8 +474,14 @@ fn an_expression_outside_the_grammar_or_its_kind_has_no_tree() {
     assert_eq!(translated("(\"L\"", length, mm), None);
     let deep = "(".repeat(100) + "\"L\"" + &")".repeat(100);
     assert_eq!(translated(&deep, length, mm), None);
-    let long = "\"L\"".to_owned() + &" + \"B\"".repeat(200);
-    assert_eq!(translated(&long, length, mm), None);
+}
+
+#[test]
+fn a_long_run_of_terms_is_one_sum() {
+    let text = "\"L\"".to_owned() + &" + \"B\"".repeat(200);
+    let tree = "$0".to_owned() + &" + $1".repeat(200);
+    let millimetres = Some(UnitSymbol::Mm);
+    assert_eq!(translated(&text, Quantity::LENGTH, millimetres), Some(tree));
 }
 
 const KEYWORDS: &[u8] = br#"<Keywords Name="Bracket">
@@ -515,20 +522,6 @@ fn decode_keywords(keywords: &[u8], streams: &[(&str, Vec<u8>)]) -> (CadIr, Vec<
     (result.ir().clone(), result.report().losses.clone())
 }
 
-fn parameter<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .map(cadmpeg_core::text::NonBlankString::as_str)
-                == Some(name)
-        })
-        .unwrap()
-}
-
 fn reference_to(parameter: &DesignParameter) -> ParameterRef {
     ParameterRef {
         target: RefTarget::Parameter(parameter.id.clone()),
@@ -553,12 +546,23 @@ fn source_tokens(parameter: &DesignParameter) -> &[ExpressionToken<ParameterRef>
     tokens
 }
 
+/// The text and the reference of a parameter whose text is that reference.
+fn bare_source(parameter: &DesignParameter) -> (&str, &ParameterRef) {
+    let ParameterDefinition::Expression(Expression::Source {
+        tokens, unplaced, ..
+    }) = &parameter.definition
+    else {
+        panic!("{:?} is not source", parameter.definition);
+    };
+    let ([ExpressionToken::Text(text)], [reference]) = (tokens.as_slice(), unplaced.as_slice())
+    else {
+        panic!("{:?} is not one reference", parameter.definition);
+    };
+    (text, reference)
+}
+
 fn messages(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
 
 fn design_findings(ir: &CadIr) -> Vec<Finding> {
@@ -845,8 +849,8 @@ fn an_integer_parameter_takes_the_rounded_line_unless_it_links_an_integer() {
         ("round($0 * 3)".to_owned(), vec![reference_to(width)])
     );
     assert_eq!(
-        source_tokens(disagreeing),
-        [ExpressionToken::Text("\"W\"".into())],
+        bare_source(disagreeing),
+        ("\"W\"", &reference_to(width)),
         "round(2.5) is 3, not the stored 2"
     );
     assert_eq!(

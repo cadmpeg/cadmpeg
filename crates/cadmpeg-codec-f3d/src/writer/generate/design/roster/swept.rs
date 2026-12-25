@@ -7,7 +7,7 @@
 
 use cadmpeg_core::CodecError;
 
-use super::super::base_feature::{timestamp_table, DURATION, EPOCH, FIRST_IDENTITY};
+use super::super::base_feature::{timestamp_table, DURATION, EPOCH};
 use super::super::extrude::profile::ProfileLoop;
 use super::super::frames::DesignRecords;
 use super::super::history::NULL_STATE;
@@ -73,8 +73,8 @@ impl ScopeRecords {
     }
 }
 
-/// An operand group, its identity wrapper, its item-tail companion and its
-/// record-timestamp table.
+/// An operand group, its identity wrapper, and the two records after it: its
+/// record-timestamp table and its item-tail companion.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct GroupRecords {
     pub(in crate::writer::generate::design) record: u32,
@@ -90,15 +90,15 @@ impl GroupRecords {
     ) -> Result<Self, CodecError> {
         Ok(Self {
             record: take(types::OPERAND_GROUP)?,
-            wrapper: take(types::PLACEMENT_TRACKING_FLAG)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
             stamps: take(types::RECORD_TIMESTAMPS)?,
+            companion: take(types::ITEM_TAIL_COMPANION)?,
+            wrapper: take(types::PLACEMENT_TRACKING_FLAG)?,
         })
     }
 }
 
-/// The start record, its selection identity, its item-tail companion and
-/// its record-timestamp table.
+/// The start record, its selection identity, and the two records after it:
+/// its record-timestamp table and its item-tail companion.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct StartRecords {
     pub(in crate::writer::generate::design) record: u32,
@@ -115,9 +115,9 @@ impl StartRecords {
     ) -> Result<Self, CodecError> {
         Ok(Self {
             record: take(row)?,
-            identity: take(types::SELECTION_IDENTITY)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
             stamps: take(types::RECORD_TIMESTAMPS)?,
+            companion: take(types::ITEM_TAIL_COMPANION)?,
+            identity: take(types::SELECTION_IDENTITY)?,
         })
     }
 }
@@ -241,17 +241,6 @@ pub(super) fn allocator<'r>(
         rows.push((index, row));
         Ok(index)
     }
-}
-
-/// The persistent identity of a swept scope after `preceding` timeline
-/// items; the scope owns it and the next.
-pub(in crate::writer::generate::design) fn persistent_id(
-    preceding: usize,
-) -> Result<u64, CodecError> {
-    u64::try_from(preceding)
-        .ok()
-        .and_then(|items| FIRST_IDENTITY.checked_add(items))
-        .ok_or_else(|| CodecError::NotImplemented("persistent identity overflow".into()))
 }
 
 /// The class tags of the records [`Swept`] writes.

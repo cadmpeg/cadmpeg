@@ -2,6 +2,7 @@
 //! The give-up of a record: the part it leaves, the records it drops, and
 //! the records it states in a partial form.
 
+use crate::test_support::bare_feature;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +14,7 @@ mod lost_product_members;
 mod release_lost_ids;
 
 use super::{give_up, release_lost, take, Arena, References, Released, Seed};
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::document::CadIr;
 use crate::ids::{FaceId, Identity};
 use crate::report::loss::LossNote;
@@ -371,22 +372,10 @@ fn a_given_up_face_marks_its_shell_and_a_given_up_region_marks_its_body() {
 
 /// A design feature named `name` with `operation`.
 fn feature(name: &str, operation: serde_json::Value) -> Feature {
-    Feature {
-        unstated: None,
-        id: crate::design::ids::FeatureId::mint(format!("test:design:feature#{name}")).unwrap(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: json::from_value(operation).unwrap(),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(
+        crate::design::ids::FeatureId::mint(format!("test:design:feature#{name}")).unwrap(),
+        json::from_value(operation).unwrap(),
+    )
 }
 
 #[test]
@@ -1000,6 +989,39 @@ fn a_carrier_on_a_lost_construction_states_its_retained_cache() {
     }
 }
 
+/// A carrier given up keeps its construction. It states no cache, and an
+/// `Unknown` one where the construction states the fit of a cache (§3.3).
+#[test]
+fn a_given_up_carrier_keeps_its_construction_and_the_place_of_a_fitted_cache() {
+    use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    for fit in [None, Some(0.5)] {
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let mut spine: crate::geometry::ProceduralCurve = json::from_value(json!({
+            "id": "test:geometry:procedural-curve#spine",
+            "definition": {"kind": "unknown"}
+        }))
+        .unwrap();
+        spine.set_cache_fit_tolerance(fit).unwrap();
+        let owner = ir.geometry.curves.last_mut().unwrap();
+        owner.attach(&spine).unwrap();
+        assert!(owner.geometry.solved_cache().is_some());
+        let owner = owner.id.clone();
+        ir.geometry.procedural_curves.push(spine.clone());
+        let (outcome, _) = run(&mut ir, seed("geometry", "curves", owner.as_str()));
+        assert_eq!(outcome.marked, BTreeSet::from([owner.to_string()]));
+        assert!(outcome.dropped.is_empty(), "{outcome:?}");
+        assert_eq!(
+            super::records(&ir.geometry.curves, owner.as_str())[0].geometry,
+            CurveGeometry::Procedural {
+                construction: spine.id.clone(),
+                cache: fit.map(|_| SolvedCurveGeometry::Unknown { record: None }),
+            }
+        );
+        assert_eq!(ir.geometry.procedural_curves, [spine]);
+    }
+}
+
 /// A carrier whose construction stays and whose cache alone names a
 /// given-up record loses only its cache (§3.3).
 #[test]
@@ -1467,7 +1489,7 @@ fn assert_base_withdrawn(ir: &CadIr) {
     let removed: BTreeSet<String> = delta(ir)
         .removed
         .iter()
-        .map(|record| crate::design::edit::states::record_ref_id(record).to_owned())
+        .map(|record| record.id().to_owned())
         .collect();
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(removed, ids);
@@ -1850,35 +1872,6 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
             BTreeSet::from([body.to_owned(), target.to_owned()])
         );
     }
-}
-
-/// A `native_ref` names a native record at any depth of a record, as a
-/// field or as the key of a map; a label whose text is `native_ref` names
-/// nothing (§2).
-#[test]
-fn a_native_ref_names_its_text_at_any_depth() {
-    let value = json!({
-        "native_ref": "test:native:a#1",
-        "label": "native_ref",
-        "nested": {
-            "native_ref": "test:native:b#1",
-            "items": [{"native_ref": "test:native:c#1"}, "native_ref"],
-            "count": {"native_ref": 3},
-        },
-    });
-    let mut found = BTreeSet::new();
-    super::native_refs::visit(&value, &mut |text: &str| {
-        found.insert(text.to_owned());
-    })
-    .unwrap();
-    assert_eq!(
-        found,
-        BTreeSet::from([
-            "test:native:a#1".to_owned(),
-            "test:native:b#1".to_owned(),
-            "test:native:c#1".to_owned(),
-        ])
-    );
 }
 
 /// What one release of lost ids did: by id, the records it dropped and

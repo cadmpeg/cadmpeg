@@ -2,6 +2,7 @@
 //! STEP target resolution and export reporting.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
@@ -9,7 +10,9 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::native::NativeToken;
 
-use crate::export::{write_step_outcome_overlay, EdgeRecoveryOverlay};
+use crate::export::{
+    write_step_outcome_overlay, write_step_outcome_overlay_sink, EdgeRecoveryOverlay,
+};
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 use crate::StepCodec;
@@ -39,14 +42,28 @@ pub(crate) fn plan(
     let sampled_agreements = recovered.sampled_agreements;
     let sampled_fits = recovered.sampled_fits;
     let residual_limit = recovered.residual_limit;
-    let outcome = write_step_outcome_overlay(
-        input.ir,
-        &mut bytes,
-        schema,
-        &codec.options,
-        recovered.overlay,
-        context,
-    )?;
+    let (outcome, spooled_digest) = if let Some(spool) = input.spool {
+        let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
+        let outcome = write_step_outcome_overlay_sink(
+            input.ir,
+            &mut sink,
+            schema,
+            &codec.options,
+            recovered.overlay,
+            context,
+        )?;
+        (outcome, Some(sink.finish()))
+    } else {
+        let outcome = write_step_outcome_overlay(
+            input.ir,
+            &mut bytes,
+            schema,
+            &codec.options,
+            recovered.overlay,
+            context,
+        )?;
+        (outcome, None)
+    };
     let mut losses = outcome.losses;
     if !sampled_agreements.is_empty() {
         losses.push(StepLossCode::EdgePcurveAgreementSampled.note(format!(
@@ -109,7 +126,10 @@ pub(crate) fn plan(
         );
         body.losses = losses;
         body.notes = outcome.notes;
-        body
+        match spooled_digest {
+            Some(digest) => body.with_spooled(digest),
+            None => body,
+        }
     })
 }
 
@@ -330,31 +350,23 @@ fn check_replaced_agreements_on(
         })
         .map(|(idx, _)| idx)
         .collect();
-    let mut agreements = vec![None; replaced_pairs.len()];
-    if workers > 1 && !cfg!(target_arch = "wasm32") && eligible_indices.len() >= 2 {
-        let forks = context.fork_each(workers, &eligible_indices, |fork_ctx, &pair_idx| {
+    let checked = context.try_map_ordered_with(
+        Schedule::at_once(workers),
+        &eligible_indices,
+        |ctx, &pair_idx| {
             let (orig_ordinal, doc_ordinal) = replaced_pairs[pair_idx];
-            check_one(fork_ctx, orig_ordinal, doc_ordinal).ok()
-        });
-        for (&pair_idx, fork) in eligible_indices.iter().zip(forks) {
-            if !context.commit_fork(&fork) {
-                break;
-            }
-            agreements[pair_idx] = Some(fork.value);
-        }
+            check_one(ctx, orig_ordinal, doc_ordinal)
+        },
+    )?;
+    let mut agreements = vec![None; replaced_pairs.len()];
+    for (&pair_idx, disagrees) in eligible_indices.iter().zip(checked) {
+        agreements[pair_idx] = Some(disagrees);
     }
 
     let mut restore = Vec::new();
     for (pair_idx, &(orig_ordinal, doc_ordinal)) in replaced_pairs.iter().enumerate() {
         let original = &ir.geometry.edges[orig_ordinal];
-        let unknown = original
-            .curve()
-            .is_some_and(|id| prep.unknown_curves.contains(id));
-        if !unknown && recovered_edges.contains(&original.id) {
-            let disagrees = match agreements[pair_idx] {
-                Some(disagrees) => disagrees,
-                None => check_one(context, orig_ordinal, doc_ordinal)?,
-            };
+        if let Some(disagrees) = agreements[pair_idx] {
             if !disagrees || sampled_fit_set.contains(&original.id) {
                 recovered_edges.remove(&original.id);
             }
@@ -602,11 +614,15 @@ pub(crate) fn recover_tolerant_edges_overlay(
         .into_iter()
         .filter(|coedge| recovered_edges.contains(&coedge.edge))
         .collect::<Vec<_>>();
-    let extra_curves = if document.geometry.curves.len() > initial_curve_len {
-        document.geometry.curves.split_off(initial_curve_len)
-    } else {
-        Vec::new()
-    };
+    // The recovery adds a curve before the check above can reject it.
+    let used: HashSet<_, FastBuildHasher> = edge_overrides
+        .iter()
+        .filter_map(cadmpeg_ir::topology::Edge::curve)
+        .collect();
+    let extra_curves = (document.geometry.curves.into_iter())
+        .skip(initial_curve_len)
+        .filter(|curve| used.contains(&curve.id))
+        .collect();
     Ok(EdgeRecoveryOverlayPlan {
         overlay: EdgeRecoveryOverlay {
             recovered_edges,
@@ -665,8 +681,8 @@ pub(crate) fn recover_tolerant_edges<'a>(
 ///
 /// `Builder::note_unrepresented` in `export.rs` charges a specific loss for
 /// every arena or record the graph does not carry. Arenas charged as a whole
-/// are `Dropped`. Design records are counted there from `design`, so the
-/// wrapper does not charge them again.
+/// are `Dropped`, the design features among them, whose joints have a loss of
+/// their own.
 fn coverage(schema: StepSchema) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let ap242 = |supported: bool| if supported { Written } else { Reported };
@@ -705,7 +721,10 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         physics_scenes: Omitted,
         solver_settings: Omitted,
         declared_measures: Reported,
-        design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Dropped),
+        design: cadmpeg_ir::codec::write::DesignArenaDispositions {
+            features: Dropped,
+            ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
+        },
         process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 }

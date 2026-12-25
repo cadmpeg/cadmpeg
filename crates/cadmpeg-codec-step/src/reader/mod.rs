@@ -12,6 +12,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{Identity, UnknownId};
 use cadmpeg_ir::native::NativeToken;
@@ -25,7 +28,7 @@ use cadmpeg_ir::{SourceFidelity, SourceObjectAssociation};
 use crate::dialect::StepDialect;
 use crate::ids;
 use crate::loss::StepLossCode;
-use crate::parse::{self, Exchange, ParseDiagnostic, RawRecord, Value};
+use crate::parse::{self, Exchange, ParseDiagnostic, PartialRecord, RawRecord, Value};
 
 use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
 use self::claims::Claims;
@@ -41,13 +44,16 @@ pub(crate) mod geometry;
 mod groups;
 mod header;
 mod index;
+mod management;
 mod ownership;
+mod placement2;
 mod plant_dimensions;
 pub(crate) mod pmi;
 pub(crate) mod presentation;
 pub(crate) mod product;
 mod reference;
 mod representation;
+mod source_entities;
 pub(crate) mod tessellation;
 pub(crate) mod topology;
 mod torus_sheet;
@@ -215,7 +221,8 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             body.losses.push(loss);
         }
 
-        let typed_records = header::add_protocol_attributes(exchange, &mut attributes);
+        let typed_records =
+            header::add_protocol_attributes(exchange, &mut attributes, &mut body.losses);
         Self {
             ir,
             matched: primary,
@@ -521,6 +528,14 @@ fn decode_exchange_mode(
         &mut session.ir,
         session.ctx,
     )?;
+    session.charge_pending_ir_entities("step_management_decode")?;
+    let management = management::decode(
+        exchange,
+        &product.value,
+        &mut session.ir,
+        session.ctx,
+        &mut session.admitted_ir_entities,
+    )?;
     if !session.ir.geometry.points.is_empty()
         || !session.ir.geometry.curves.is_empty()
         || !session.ir.geometry.surfaces.is_empty()
@@ -545,6 +560,7 @@ fn decode_exchange_mode(
     session.absorb(&mut pmi);
     session.absorb(&mut validation);
     session.absorb(&mut user_attributes);
+    session.typed_records.append(management);
 
     session.charge_pending_ir_entities("step_drawing_decode")?;
     let mut drawing = drawing::decode(
@@ -606,6 +622,15 @@ fn decode_exchange_mode(
             }
         }
     }
+    let mut unread_carrier_ids = BTreeSet::new();
+    for (carrier, record) in unread_carriers(&mut session.ir) {
+        if let Some(id) = source_record_id(record.as_str()) {
+            // Another stage can claim the instance for a use of its own.
+            session.typed_records.remove(id);
+        }
+        unread_carrier_ids.insert(carrier.to_owned());
+    }
+    claim_styled_representations(exchange, &mut session.typed_records);
     let (instances, instance_losses) = give_up_instances(
         input,
         exchange,
@@ -649,7 +674,20 @@ fn decode_exchange_mode(
                         .map_err(CodecError::malformed)?;
                 }
             }
+            if unread_carrier_ids.contains(unknown_id.as_str()) {
+                // An instance of the entity CURVE or SURFACE derives the
+                // identity of its own carrier.
+                unknown_id = UnknownId::mint(format!("step:file:retained-data#{id}"))
+                    .map_err(CodecError::malformed)?;
+            }
             opaque_ids.insert(id, unknown_id);
+        }
+        for (_, record) in unread_carriers(&mut session.ir) {
+            if let Some(stored) =
+                source_record_id(record.as_str()).and_then(|id| opaque_ids.get(&id))
+            {
+                record.clone_from(stored);
+            }
         }
 
         for (&id, record) in exchange.records() {
@@ -706,8 +744,7 @@ fn decode_exchange_mode(
             .map(|span| (span, false))
             .chain(omitted_spans.iter().map(|span| (span, true)))
         {
-            let bytes = retained_source_copy(
-                session.ctx,
+            let bytes = session.ctx.retained_copy(
                 &input[span.clone()],
                 if omitted {
                     "step_omitted_record"
@@ -732,11 +769,9 @@ fn decode_exchange_mode(
         }
         for source in opaque_sources {
             untyped_ids.push(source.unknown_id.clone());
-            let bytes = retained_source_copy(
-                session.ctx,
-                &input[source.span.clone()],
-                "step_opaque_record",
-            )?;
+            let bytes = session
+                .ctx
+                .retained_copy(&input[source.span.clone()], "step_opaque_record")?;
             let mut links = Vec::new();
             for id in source.links {
                 if let Some(unknown_id) = opaque_ids.get(&id) {
@@ -756,11 +791,9 @@ fn decode_exchange_mode(
             ));
         }
         for (index, signature) in signature_spans.into_iter().enumerate() {
-            let bytes = retained_source_copy(
-                session.ctx,
-                &input[signature.clone()],
-                "step_signature_record",
-            )?;
+            let bytes = session
+                .ctx
+                .retained_copy(&input[signature.clone()], "step_signature_record")?;
             counts
                 .entry(String::from("SIGNATURE"))
                 .or_default()
@@ -788,10 +821,13 @@ fn decode_exchange_mode(
             opaque,
             session.ctx,
         )?;
-        for part in given_up.into_iter().chain(instances) {
-            // discarded-value: each part's loss is reported when it is given up.
-            let _ = part.commit(session.ctx, &mut session.ir, &mut source_fidelity)?;
-        }
+        // discarded-value: each part's loss is reported when it is given up.
+        let _ = GivenUpPart::commit_all(
+            given_up.into_iter().chain(instances),
+            session.ctx,
+            &mut session.ir,
+            &mut source_fidelity,
+        )?;
         for id in untyped_ids {
             source_fidelity.mark_untyped(id.as_str(), [ArenaClass::Model])?;
         }
@@ -835,6 +871,34 @@ fn decode_exchange_mode(
     }
     session.charge_pending_ir_entities("step_admit_ir_entities")?;
     Ok(session.into_result(source_fidelity, opaque_offsets))
+}
+
+/// Claims each `MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` that
+/// states only the set of its styled items: its name is blank, and the decode
+/// reads its context and every item.
+fn claim_styled_representations(exchange: &Exchange, claims: &mut Claims) {
+    const NAME: &str = "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION";
+    for (id, record) in exchange.entities(NAME) {
+        let [name, items, context] = record.parameters() else {
+            continue;
+        };
+        let blank = matches!(string_text(exchange, name, id, "representation name"),
+            Ok(Some(name)) if name.trim().is_empty());
+        let claimed = |value: &Value| {
+            value
+                .reference()
+                .is_some_and(|member| claims.contains(member))
+        };
+        if record.simple_name() == Some(NAME)
+            && blank
+            && claimed(context)
+            && items
+                .list()
+                .is_some_and(|items| !items.is_empty() && items.iter().all(claimed))
+        {
+            claims.insert(id);
+        }
+    }
 }
 
 /// Gives up each statement the parser could not read or keep as one part,
@@ -1123,16 +1187,6 @@ fn give_up_instances(
         });
     }
     Ok((parts, losses))
-}
-
-/// Copy source bytes that the decoded document keeps as an opaque record.
-fn retained_source_copy(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    operation: &'static str,
-) -> Result<Vec<u8>, CodecError> {
-    ctx.retain_bytes(u64_from_index(bytes.len()), operation)?;
-    Ok(bytes.to_vec())
 }
 
 fn insert_retained_identity(identities: &mut BTreeSet<String>, identity: &str) {
@@ -1452,38 +1506,15 @@ fn record_closure(
                 .iter()
                 .flat_map(|partial| partial.parameters.iter())
             {
-                queue_closure_references(value, &mut closure, &mut pending, ctx)?;
+                for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
+                    if closure.insert(id) {
+                        pending.push(id);
+                    }
+                })?;
             }
         }
     }
     Ok(closure)
-}
-
-fn queue_closure_references(
-    value: &Value,
-    closure: &mut ClosureIds,
-    pending: &mut Vec<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_reference_walk")?;
-
-    match value {
-        Value::Reference(id) => {
-            if closure.insert(*id) {
-                pending.push(*id);
-            }
-        }
-        Value::List(values) => {
-            for value in values {
-                queue_closure_references(value, closure, pending, ctx)?;
-            }
-        }
-        Value::Typed(_, value) => {
-            queue_closure_references(value, closure, pending, ctx)?;
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 /// The referenced carriers and coordinates that retention reads, and for
@@ -1537,6 +1568,8 @@ impl ReferencedRecords<'_> {
     }
 }
 
+/// Only unowned carriers and untransferred coordinates need reference storage.
+/// Reuse carrier positions to read existing model ownership without another index.
 fn referenced_record_ids<'a>(
     exchange: &'a Exchange,
     ir: &CadIr,
@@ -1603,35 +1636,12 @@ fn referenced_record_ids<'a>(
             .iter()
             .flat_map(|partial| partial.parameters.iter())
         {
-            collect_source_references(parameter, typed_source, &mut note, ctx)?;
+            for_each_reference(parameter, ctx, "step_reference_walk", &mut |id| {
+                note(id, typed_source);
+            })?;
         }
     }
     Ok(references)
-}
-
-/// Only unowned carriers and untransferred coordinates need reference storage.
-/// Reuse carrier positions to read existing model ownership without another index.
-fn collect_source_references(
-    value: &Value,
-    typed_source: bool,
-    note: &mut impl FnMut(u64, bool),
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_reference_walk")?;
-
-    match value {
-        Value::Reference(id) => note(*id, typed_source),
-        Value::List(values) => {
-            for value in values {
-                collect_source_references(value, typed_source, note, ctx)?;
-            }
-        }
-        Value::Typed(_, value) => {
-            collect_source_references(value, typed_source, note, ctx)?;
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 /// The instances of one opaque entity type: how many, and the byte offset of
@@ -1682,6 +1692,30 @@ fn opaque_record_id(id: u64, record: &RawRecord) -> Result<UnknownId, CodecError
     let identity = Identity::new(text)
         .map_err(|_| CodecError::WrongFormat("invalid STEP opaque identity".into()))?;
     Ok(UnknownId::from(identity))
+}
+
+/// The identity of each curve and surface carrier whose geometry is not read,
+/// with the opaque record it names.
+fn unread_carriers(ir: &mut CadIr) -> impl Iterator<Item = (&str, &mut UnknownId)> {
+    let curves = ir.geometry.curves.iter_mut().filter_map(|curve| {
+        let CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+            record: Some(record),
+        }) = &mut curve.geometry
+        else {
+            return None;
+        };
+        Some((curve.id.as_str(), record))
+    });
+    let surfaces = ir.geometry.surfaces.iter_mut().filter_map(|surface| {
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            record: Some(record),
+        }) = &mut surface.geometry
+        else {
+            return None;
+        };
+        Some((surface.id.as_str(), record))
+    });
+    curves.chain(surfaces)
 }
 
 fn record_targets(
@@ -1750,10 +1784,10 @@ fn byte_accounting(
             format_args!("file signature at byte {}", signature.start),
         )?;
     }
-    let mut lexer = crate::lex::Lexer::new(input, ctx);
+    let mut lexer = crate::parse::exchange_lexer(input, ctx);
     // The exchange already owns typed admission. This pass accounts the exact
     // spans of bounded source literals, including unreadable metadata.
-    lexer.set_literal_admission(crate::lex::LiteralAdmission::Metadata);
+    lexer.set_literal_admission(cadmpeg_ir::part21::lex::LiteralAdmission::Metadata);
     let draft = lexer.is_draft();
     let mut omitted = exchange
         .retained_statement_spans()
@@ -1883,7 +1917,7 @@ fn claim_trivia(
             )?;
             at += 1;
         } else if let Some(after_print_control) = (byte == b'\\')
-            .then(|| crate::lex::print_control_end(input, at))
+            .then(|| cadmpeg_ir::part21::lex::print_control_end(input, at))
             .flatten()
         {
             if after_print_control > end {
@@ -1955,25 +1989,36 @@ fn string_text(
         .map_err(|error| format!("STEP record #{record_id} has an invalid {field} string: {error}"))
 }
 
+/// Visits each entity reference in `value`. Each value takes one nesting level
+/// under `operation`.
+fn for_each_reference(
+    value: &Value,
+    ctx: &DecodeContext<'_>,
+    operation: &'static str,
+    visit: &mut impl FnMut(u64),
+) -> Result<(), CodecError> {
+    let _nested = ctx.enter_nested(operation)?;
+    match value {
+        Value::Reference(id) => visit(*id),
+        Value::List(values) => {
+            for value in values {
+                for_each_reference(value, ctx, operation, visit)?;
+            }
+        }
+        Value::Typed(_, value) => for_each_reference(value, ctx, operation, visit)?,
+        _ => {}
+    }
+    Ok(())
+}
+
 fn collect_references(
     value: &Value,
     output: &mut BTreeSet<u64>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_reference_walk")?;
-    match value {
-        Value::Reference(id) => {
-            output.insert(*id);
-        }
-        Value::List(values) => {
-            for value in values {
-                collect_references(value, output, ctx)?;
-            }
-        }
-        Value::Typed(_, value) => collect_references(value, output, ctx)?,
-        _ => {}
-    }
-    Ok(())
+    for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
+        output.insert(id);
+    })
 }
 
 /// Record accessors shared by the reader submodules.
@@ -1981,7 +2026,7 @@ trait RecordExt {
     fn simple_name(&self) -> Option<&str>;
     fn parameters(&self) -> &[Value];
     fn parameter(&self, index: usize) -> Option<&Value>;
-    fn partial(&self, name: &str) -> Option<&crate::parse::PartialRecord>;
+    fn partial(&self, name: &str) -> Option<&PartialRecord>;
 }
 
 impl RecordExt for RawRecord {
@@ -1994,7 +2039,7 @@ impl RecordExt for RawRecord {
     fn parameter(&self, index: usize) -> Option<&Value> {
         self.partials.first().parameters.get(index)
     }
-    fn partial(&self, name: &str) -> Option<&crate::parse::PartialRecord> {
+    fn partial(&self, name: &str) -> Option<&PartialRecord> {
         self.partials.iter().find(|partial| partial.name == name)
     }
 }
@@ -2065,7 +2110,67 @@ fn named_parameter<'a>(record: &'a RawRecord, name: &str, index: usize) -> Optio
     record.partial(name)?.parameters.get(index)
 }
 
-fn record_values(record: &RawRecord) -> impl Iterator<Item = &Value> {
+/// The partial names of a surface curve instance.
+const SURFACE_CURVE_NAMES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
+
+/// The first of `names` that `record` states as a partial. A complex instance
+/// states every type it inherits, so `names` lists a subtype before its
+/// supertypes when the most specific type must govern.
+fn entity_type<'a>(record: &RawRecord, names: &[&'a str]) -> Option<&'a str> {
+    names
+        .iter()
+        .copied()
+        .find(|name| record.partial(name).is_some())
+}
+
+/// The partial of the first of `names` that `record` states.
+fn first_partial<'a>(record: &'a RawRecord, names: &[&str]) -> Option<&'a PartialRecord> {
+    names.iter().find_map(|name| record.partial(name))
+}
+
+/// An attribute of a simple instance at `simple_index`. A complex instance
+/// gives the first value that `read` accepts in the first of `names` it states.
+fn inherited_attribute<'a, T>(
+    record: &'a RawRecord,
+    simple_index: usize,
+    names: &[&str],
+    read: impl Fn(&'a Value) -> Option<T>,
+) -> Option<T> {
+    if record.partials.len() == 1 {
+        return record.parameter(simple_index).and_then(read);
+    }
+    first_partial(record, names)?
+        .parameters
+        .iter()
+        .find_map(read)
+}
+
+/// The pcurves a surface curve lists. `complex_list` finds the list in the
+/// surface curve partial of a complex instance, which states it second and
+/// holds no other list.
+fn listed_pcurves<'a>(
+    record: &'a RawRecord,
+    complex_list: impl FnOnce(&'a PartialRecord) -> Option<&'a Value>,
+) -> impl Iterator<Item = u64> + 'a {
+    let value = if record.partials.len() == 1 {
+        record.parameter(2)
+    } else {
+        first_partial(record, &SURFACE_CURVE_NAMES).and_then(complex_list)
+    };
+    value
+        .and_then(ValueExt::list)
+        .filter(|values| values.iter().all(|value| value.reference().is_some()))
+        .into_iter()
+        .flatten()
+        .filter_map(ValueExt::reference)
+}
+
+/// The last entity reference in `values`.
+fn last_reference<'a>(values: impl DoubleEndedIterator<Item = &'a Value>) -> Option<u64> {
+    values.filter_map(ValueExt::reference).next_back()
+}
+
+fn record_values(record: &RawRecord) -> impl DoubleEndedIterator<Item = &Value> {
     record
         .partials
         .iter()

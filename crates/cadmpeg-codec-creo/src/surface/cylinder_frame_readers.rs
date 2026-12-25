@@ -5,8 +5,8 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 use super::{
     type24_round_edge_separator_end, type24_round_edge_shell_end, PositionalCylinderFrame,
-    EPS_CYLINDER_GEOMETRY_MIN, EPS_CYLINDER_GEOMETRY_RELATIVE, EPS_INLINE_WITNESS,
-    EPS_SUPPORT_ORTHOGONALITY, EPS_SURFACE_AGREEMENT, EPS_SURFACE_NONZERO,
+    EPS_CYLINDER_GEOMETRY_MIN, EPS_CYLINDER_GEOMETRY_RELATIVE, EPS_SUPPORT_ORTHOGONALITY,
+    EPS_SURFACE_AGREEMENT, EPS_SURFACE_NONZERO,
 };
 use crate::psb;
 use crate::scalar;
@@ -86,41 +86,17 @@ pub(crate) fn bounded_rotation_cylinder_frame(
     let [.., origin] = local_system_lanes(slots.get());
     let (reference, axis) = scalar::rotation_plane_axes(slots.as_raw())?;
     let axis_index = exact_coordinate_axis(axis)?;
-    let v = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-    );
-    let lower = bounds[0].rem_euclid(std::f64::consts::TAU);
-    let upper = lower + bounds[2] - bounds[0];
-    for coordinate in 0..3 {
-        let first = corners[coordinate];
-        let second = corners[coordinate + 3];
+    let mut frame =
+        PositionalCylinderFrame::new(origin, axis, reference, radius, Some(bounds[3] - bounds[1]))?;
+    let bounds = [[bounds[0], bounds[2]], [bounds[1], bounds[3]]];
+    for (coordinate, computed) in frame.patch_box(bounds).into_iter().enumerate() {
+        let (first, second) = (corners[coordinate], corners[coordinate + 3]);
+        let stored = [first.min(second), first.max(second)];
         if coordinate == axis_index {
-            let expected_first = origin[coordinate] + axis[coordinate] * bounds[1];
-            let expected_second = origin[coordinate] + axis[coordinate] * bounds[3];
-            ((super::inline_close(first, expected_first)
-                && super::inline_close(second, expected_second))
-                || (super::inline_close(first, expected_second)
-                    && super::inline_close(second, expected_first)))
+            (super::inline_close(stored[0], computed[0])
+                && super::inline_close(stored[1], computed[1]))
             .then_some(())?;
         } else {
-            let at = |angle: f64| {
-                radius * (reference[coordinate] * angle.cos() + v[coordinate] * angle.sin())
-            };
-            let mut radial_min = at(lower).min(at(upper));
-            let mut radial_max = at(lower).max(at(upper));
-            let stationary = v[coordinate].atan2(reference[coordinate]);
-            for angle in [stationary, stationary + std::f64::consts::PI] {
-                let lifted = lower + (angle - lower).rem_euclid(std::f64::consts::TAU);
-                if lifted <= upper + EPS_INLINE_WITNESS {
-                    radial_min = radial_min.min(at(lifted));
-                    radial_max = radial_max.max(at(lifted));
-                }
-            }
-            let computed = [
-                origin[coordinate] + radial_min,
-                origin[coordinate] + radial_max,
-            ];
-            let stored = [first.min(second), first.max(second)];
             let tolerance = EPS_SURFACE_AGREEMENT * origin[coordinate].abs().max(radius).max(1.0);
             [first, second]
                 .into_iter()
@@ -133,9 +109,7 @@ pub(crate) fn bounded_rotation_cylinder_frame(
                 .then_some(())?;
         }
     }
-    let mut frame =
-        PositionalCylinderFrame::new(origin, axis, reference, radius, Some(bounds[3] - bounds[1]))?;
-    frame.parameter_bounds = Some([[bounds[0], bounds[2]], [bounds[1], bounds[3]]]);
+    frame.parameter_bounds = Some(bounds);
     Some(frame)
 }
 
@@ -2131,17 +2105,26 @@ pub(crate) fn rotation_cylinder_parameter_bounds(
     super::bends::parameter_bounds(body, frame)
 }
 
-pub(super) fn decode_rotation_cylinder_body(
-    body: &[u8],
-    cache: &scalar::ScalarCache,
-) -> Option<(Option<PositionalCylinderFrame>, usize)> {
-    let envelope = rotation_cylinder_envelope(body, cache)?;
+/// The parts of a cylinder frame that a compact rotation and its radius state.
+pub(super) struct RotationRadiusSplit {
+    pub(super) origin: [f64; 3],
+    pub(super) axis: [f64; 3],
+    pub(super) reference: [f64; 3],
+    pub(super) radius: f64,
+    /// Offset of the compound close after the radius.
+    pub(super) close: usize,
+}
+
+/// Every split of `body` from `start` into a compact plane rotation, an inline
+/// radius and a compound close.
+pub(super) fn rotation_radius_splits<'a>(
+    body: &'a [u8],
+    cache: &'a scalar::ScalarCache,
+    start: usize,
+) -> impl Iterator<Item = RotationRadiusSplit> + 'a {
     let mut view = cadmpeg_core::decode::View::over_retained(body);
-    view.seek(envelope.end)?;
-    (view.u8() == Some(psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let local_start = view.read_len();
-    let mut candidates = (local_start..body.len()).filter_map(|radius_start| {
-        let slots = scalar::decode_compact_plane_rotation(&body[local_start..radius_start], cache)?
+    (start..body.len()).filter_map(move |radius_start| {
+        let slots = scalar::decode_compact_plane_rotation(body.get(start..radius_start)?, cache)?
             .ok()?
             .get();
         let (radius, close) =
@@ -2152,15 +2135,35 @@ pub(super) fn decode_rotation_cylinder_body(
         let axis = <[f64; 3]>::from(
             cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v)),
         );
-        let frame = PositionalCylinderFrame::new(
+        Some(RotationRadiusSplit {
             origin,
             axis,
-            u,
+            reference: u,
             radius,
-            Some((envelope.axial[1] - envelope.axial[0]).abs()),
+            close,
+        })
+    })
+}
+
+pub(super) fn decode_rotation_cylinder_body(
+    body: &[u8],
+    cache: &scalar::ScalarCache,
+) -> Option<(Option<PositionalCylinderFrame>, usize)> {
+    let envelope = rotation_cylinder_envelope(body, cache)?;
+    let mut view = cadmpeg_core::decode::View::over_retained(body);
+    view.seek(envelope.end)?;
+    (view.u8() == Some(psb::token::COMPOUND_CLOSE)).then_some(())?;
+    let height = (envelope.axial[1] - envelope.axial[0]).abs();
+    let mut candidates = rotation_radius_splits(body, cache, view.read_len()).filter_map(|split| {
+        let frame = PositionalCylinderFrame::new(
+            split.origin,
+            split.axis,
+            split.reference,
+            split.radius,
+            Some(height),
         )?;
         let frame = rotation_cylinder_envelope_agrees(&envelope, frame).map(|()| frame);
-        Some((frame, close))
+        Some((frame, split.close))
     });
     let result = candidates.next()?;
     candidates.next().is_none().then_some(result)

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{
+    assert_lossless, assert_valid_model, decode, first_nurbs_surface, mentions, nurbs_surface_at,
+};
 use cadmpeg_test_support::edit;
 
-use std::io::Cursor;
-
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::Codec;
-use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
@@ -16,7 +16,7 @@ use crate::test_support::test_drawing_and_trimming::test_surface_domains::altern
 use crate::test_support::test_drawing_and_trimming::test_surface_domains::asymmetric_parameter_domain_surface_file;
 use crate::test_support::test_drawing_and_trimming::test_surface_domains::subrange_nurbs_surface_file;
 use crate::test_support::test_owned::owned_test_file_with_global_and_line_fonts;
-use crate::test_support::test_owned::OwnedTestEntity;
+use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
 use crate::test_support::test_surface_fixtures::degree_zero_nurbs_surface_file;
 use crate::test_support::test_surface_fixtures::multispan_degree_zero_nurbs_surface_file;
@@ -25,51 +25,26 @@ use crate::test_support::test_surface_fixtures::offset_cylinder_file;
 use crate::test_support::test_surface_fixtures::offset_plane_file;
 use crate::test_support::test_surface_fixtures::offset_plane_file_with_indicator;
 
-use crate::IgesCodec;
-
 use super::super::homogeneous_curve_boundary_matches;
 use super::type128_surface_with_closure;
 
 #[test]
 fn decode_accepts_asymmetric_nurbs_surface_parameter_domains() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(asymmetric_parameter_domain_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(asymmetric_parameter_domain_surface_file());
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 }
 
 #[test]
 fn decode_rejects_permuted_nurbs_surface_parameter_domains() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(alternate_asymmetric_parameter_domain_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(alternate_asymmetric_parameter_domain_surface_file());
     assert!(result.ir().geometry.surfaces.is_empty());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("u parameter range")));
+    assert!(mentions(result.report(), "u parameter range"));
 }
 
 #[test]
 fn decode_retains_nurbs_surface_parameter_subranges() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(subrange_nurbs_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(subrange_nurbs_surface_file());
 
     let procedural = result
         .ir()
@@ -117,12 +92,7 @@ fn decode_retains_nurbs_surface_parameter_subranges() {
 #[test]
 fn decode_solves_signed_analytic_offset_surfaces() {
     for (indicator_z, expected_z) in [(1.0, 2.0), (-1.0, -2.0)] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(offset_plane_file(indicator_z, 2.0)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(offset_plane_file(indicator_z, 2.0));
 
         let offset = result
             .ir()
@@ -159,12 +129,7 @@ fn decode_solves_signed_analytic_offset_surfaces() {
 #[test]
 fn decode_uses_the_cylinder_normal_at_the_designated_parameters() {
     for (indicator_x, expected_radius) in [(1.0, 12.0), (-1.0, 8.0)] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(offset_cylinder_file(indicator_x)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(offset_cylinder_file(indicator_x));
         let surface = result
             .ir()
             .geometry
@@ -181,15 +146,44 @@ fn decode_uses_the_cylinder_normal_at_the_designated_parameters() {
         };
         let radius = cylinder_surface.radius().get();
         assert_eq!(radius, expected_radius);
-        assert!(
-            result.report().losses.is_empty(),
-            "{:#?}",
-            result.report().losses
-        );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_lossless(&result);
+        assert_valid_model(result.ir());
     }
+}
+
+/// The support of the second offset is the first offset, 2 outside a cylinder
+/// of radius 10. The second one lies 5 inside it.
+#[test]
+fn decode_solves_an_offset_of_an_offset_surface() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(116, 0, "ORIGIN", "00010000", "116,0,0,0,0;"),
+        OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
+        OwnedTestEntity::new(192, 0, "CYLINDER", "00010000", "192,1,3,10;"),
+        OwnedTestEntity::new(140, 0, "OUTER", "00010000", "140,1,0,0,2,5;"),
+        OwnedTestEntity::new(140, 0, "INNER", "00000000", "140,-1,0,0,5,7;"),
+    ]));
+    let geometry = &result.ir().geometry;
+    let surface = geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == "iges:model:surface#D9")
+        .expect("the offset of the offset");
+    let Some(SolvedSurfaceGeometry::Cylinder(cylinder)) = surface.geometry.solved_cache() else {
+        panic!("{:?}", surface.geometry);
+    };
+    assert_eq!(cylinder.radius().get(), 7.0);
+    let offset = geometry
+        .procedural_surfaces
+        .iter()
+        .find(|row| geometry.procedural_surface_owner(&row.id) == Some(&surface.id))
+        .expect("the construction of the offset");
+    let ProceduralSurfaceDefinition::Offset(offset) = offset.definition() else {
+        panic!("{:?}", offset.definition());
+    };
+    assert_eq!(offset.support().as_str(), "iges:model:surface#D7");
+    assert_eq!(offset.distance().get(), -5.0);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -199,17 +193,12 @@ fn decode_applies_declared_real_significance_to_offset_surface_indicators() {
         (("0", "0", ".99999949"), false),
         (("0", "0", ".9999999D0"), false),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(offset_plane_file_with_indicator(
-                    components.0,
-                    components.1,
-                    components.2,
-                    2.0,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(offset_plane_file_with_indicator(
+            components.0,
+            components.1,
+            components.2,
+            2.0,
+        ));
 
         let offset = result
             .ir()
@@ -230,12 +219,7 @@ fn decode_applies_declared_real_significance_to_offset_surface_indicators() {
 
 #[test]
 fn decode_rejects_a_unit_offset_indicator_that_is_not_the_designated_normal() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(offset_plane_file_with_indicator(".6", ".8", "0", 2.0)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(offset_plane_file_with_indicator(".6", ".8", "0", 2.0));
 
     assert!(result
         .ir()
@@ -243,27 +227,14 @@ fn decode_rejects_a_unit_offset_indicator_that_is_not_the_designated_normal() {
         .surfaces
         .iter()
         .all(|surface| surface.id.as_str() != "iges:model:surface#D3"));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("not the support normal")));
+    assert!(mentions(result.report(), "not the support normal"));
 }
 
 #[test]
 fn decode_projects_a_bspline_surface_with_u_major_control_order() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(nurbs_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(nurbs_surface_file());
 
-    let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected a NURBS surface carrier");
-    };
+    let nurbs = first_nurbs_surface(&result);
     assert_eq!((nurbs.u_degree(), nurbs.v_degree()), (1, 1));
     assert_eq!((nurbs.u_count(), nurbs.v_count()), (2, 2));
     assert_eq!(
@@ -276,92 +247,47 @@ fn decode_projects_a_bspline_surface_with_u_major_control_order() {
         ]
     );
     assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            nurbs,
-            0.25,
-            0.75
-        )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        nurbs_surface_at(nurbs, 0.25, 0.75),
         Ok(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0))
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_projects_a_degree_zero_bspline_surface() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(degree_zero_nurbs_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(degree_zero_nurbs_surface_file());
 
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected a NURBS surface carrier");
-    };
+    let surface = first_nurbs_surface(&result);
     assert_eq!((surface.u_degree(), surface.v_degree()), (0, 0));
     assert_eq!((surface.u_count(), surface.v_count()), (1, 1));
     assert_eq!(surface.u_knots().as_slice(), [0.0, 1.0]);
     assert_eq!(surface.v_knots().as_slice(), [0.0, 1.0]);
     assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            surface,
-            0.25,
-            0.75
-        )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        nurbs_surface_at(surface, 0.25, 0.75),
         Ok(Point3::new(1.0, 2.0, 3.0))
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_projects_multispan_degree_zero_bspline_surface() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(multispan_degree_zero_nurbs_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(multispan_degree_zero_nurbs_surface_file());
 
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected a NURBS surface carrier");
-    };
+    let surface = first_nurbs_surface(&result);
     assert_eq!((surface.u_degree(), surface.v_degree()), (0, 0));
     assert_eq!((surface.u_count(), surface.v_count()), (2, 1));
     assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            surface,
-            0.5,
-            0.5
-        )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        nurbs_surface_at(surface, 0.5, 0.5),
         Ok(Point3::new(1.0, 2.0, 3.0))
     );
     assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            surface,
-            1.5,
-            0.5
-        )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        nurbs_surface_at(surface, 1.5, 0.5),
         Ok(Point3::new(4.0, 5.0, 6.0))
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -370,17 +296,12 @@ fn decode_recovers_type128_closure_claims_in_iges_4_and_5_0() {
         b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H900101.000000,0.001,1000.0,6Hauthor,3Horg,6,0;".as_slice(),
         b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H900101.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;".as_slice(),
     ] {
-        let invalid = IgesCodec
-            .decode(
-                &mut Cursor::new(type128_surface_with_closure(
+        let invalid = decode(type128_surface_with_closure(
                     global,
                     1,
                     0,
                     "0,0,0,1,0,0,0,1,0,1,0,0",
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+                ));
         assert_eq!(invalid.ir().geometry.surfaces.len(), 1);
         assert!(invalid
             .report()
@@ -392,14 +313,9 @@ fn decode_recovers_type128_closure_claims_in_iges_4_and_5_0() {
             (1, 0, "0,0,0,0,0,0,0,1,0,0,1,0"),
             (0, 1, "0,0,0,1,0,0,0,0,0,1,0,0"),
         ] {
-            let valid = IgesCodec
-                .decode(
-                    &mut Cursor::new(type128_surface_with_closure(
+            let valid = decode(type128_surface_with_closure(
                         global, closed_u, closed_v, poles,
-                    )),
-                    &DecodeOptions::default(),
-                )
-                .unwrap();
+                    ));
             assert_eq!(valid.ir().geometry.surfaces.len(), 1);
             assert!(!valid
                 .report()
@@ -440,14 +356,7 @@ fn rational_boundary_comparison_accepts_projectively_scaled_curves() {
         }
         .unwrap();
         assert_eq!(
-            homogeneous_curve_boundary_matches(
-                &first,
-                &scaled,
-                [0.0, 1.0],
-                0.0,
-                &cadmpeg_core::decode::test_support::service_decode_context()
-            )
-            .unwrap(),
+            homogeneous_curve_boundary_matches(&first, &scaled, [0.0, 1.0], 0.0,),
             Some(true)
         );
         scaled
@@ -464,14 +373,7 @@ fn rational_boundary_comparison_accepts_projectively_scaled_curves() {
             })
             .unwrap();
         assert_eq!(
-            homogeneous_curve_boundary_matches(
-                &first,
-                &scaled,
-                [0.0, 1.0],
-                0.0,
-                &cadmpeg_core::decode::test_support::service_decode_context()
-            )
-            .unwrap(),
+            homogeneous_curve_boundary_matches(&first, &scaled, [0.0, 1.0], 0.0,),
             Some(false)
         );
     });
@@ -494,22 +396,11 @@ fn decode_applies_rational_surface_weight_declaration_in_iges_4_and_5_0() {
             let parameters = format!(
                 "128,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,1,1,{weights},0,0,0,1,0,0,1,0,1,1,0,1,0,1,0,1;"
             );
-            let result = IgesCodec
-                .decode(
-                    &mut Cursor::new(owned_test_file_with_global_and_line_fonts(
-                        &[OwnedTestEntity {
-                            entity_type: 128,
-                            form: 0,
-                            label: "SURFACE".into(),
-                            status: "00000000",
-                            parameters,
-                        }],
+            let result = decode(owned_test_file_with_global_and_line_fonts(
+                        &[OwnedTestEntity::new(128, 0, "SURFACE", "00000000", parameters)],
                         global,
                         &[(1, 1)],
-                    )),
-                    &DecodeOptions::default(),
-                )
-                .unwrap();
+                    ));
 
             assert_eq!(result.ir().geometry.surfaces.len(), 1);
             if projected {
@@ -593,14 +484,7 @@ fn numerical_followup_closure_uses_every_span_control_and_weight_scale() {
         let a = NurbsCurve::from_lanes(2, knots.clone(), first, None, false).unwrap();
         let b = NurbsCurve::from_lanes(2, knots, second, None, false).unwrap();
         assert_eq!(
-            homogeneous_curve_boundary_matches(
-                &a,
-                &b,
-                [0., 2.],
-                0.,
-                &cadmpeg_core::decode::test_support::service_decode_context()
-            )
-            .unwrap(),
+            homogeneous_curve_boundary_matches(&a, &b, [0., 2.], 0.,),
             Some(false)
         );
         for weight in [1., 1e-200, 1e200] {
@@ -621,25 +505,11 @@ fn numerical_followup_closure_uses_every_span_control_and_weight_scale() {
             )
             .unwrap();
             assert_eq!(
-                homogeneous_curve_boundary_matches(
-                    &a,
-                    &b,
-                    [0., 1.],
-                    0.001,
-                    &cadmpeg_core::decode::test_support::service_decode_context()
-                )
-                .unwrap(),
+                homogeneous_curve_boundary_matches(&a, &b, [0., 1.], 0.001,),
                 Some(false)
             );
             assert_eq!(
-                homogeneous_curve_boundary_matches(
-                    &a,
-                    &a,
-                    [0., 1.],
-                    0.,
-                    &cadmpeg_core::decode::test_support::service_decode_context()
-                )
-                .unwrap(),
+                homogeneous_curve_boundary_matches(&a, &a, [0., 1.], 0.,),
                 Some(true)
             );
         }
@@ -674,10 +544,7 @@ fn numerical_followup_ruled_rails_align_across_overflowing_knot_domains() {
             false,
         )
         .unwrap();
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let pairs = super::super::aligned_homogeneous_spans(&first, &second, &ctx)
-            .unwrap()
-            .unwrap();
+        let pairs = super::super::aligned_homogeneous_spans(&first, &second).unwrap();
         assert_eq!(pairs.len(), 2);
         for (index, (a, b)) in pairs.into_iter().enumerate() {
             assert_eq!(a.controls.len(), 2);

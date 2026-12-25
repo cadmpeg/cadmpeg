@@ -9,27 +9,24 @@
 //! through the `bounds` and `allowed` parameters rather than sharing one
 //! unified policy.
 
-use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_core::text::is_guid_hyphenated;
 use std::ops::RangeInclusive;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
+pub(crate) mod property_block;
 pub(crate) mod reference_fields;
 pub(crate) mod utf16;
 use utf16::Utf16View;
 
-/// Read a signed little-endian integer with a four- or eight-byte width.
-pub(crate) fn int_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<i64> {
-    match width {
-        RefWidth::Four => Some(i64::from(View::i32_le_at(bytes, offset)?)),
-        RefWidth::Eight => View::i64_le_at(bytes, offset),
-    }
-}
+/// The least length of a property of a design record: two empty names and a
+/// Boolean value.
+pub(crate) const MIN_PROPERTY_LEN: usize = 9;
 
 /// Read a u32-length-prefixed byte slice and return it with the end offset.
-fn lp_u32_bytes_at(bytes: &[u8], offset: usize) -> Option<(&[u8], usize)> {
+pub(crate) fn lp_u32_bytes_at(bytes: &[u8], offset: usize) -> Option<(&[u8], usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, offset)?).ok()?;
     let start = offset.checked_add(4)?;
     let end = start.checked_add(length)?;
@@ -55,6 +52,22 @@ pub(crate) fn f64s_at<const N: usize>(bytes: &[u8], offset: usize) -> Option<[f6
         *value = view.f64_le()?;
     }
     Some(values)
+}
+
+/// Read sixteen little-endian `f64` values at `offset` as a row-major matrix.
+pub(crate) fn matrix_rows_at(bytes: &[u8], offset: usize) -> Option<[[f64; 4]; 4]> {
+    let mut view = View::over_retained(bytes);
+    view.seek(offset)?;
+    take_matrix_rows(&mut view)
+}
+
+/// Take sixteen little-endian `f64` values as a row-major matrix.
+pub(crate) fn take_matrix_rows(view: &mut View<'_>) -> Option<[[f64; 4]; 4]> {
+    let mut rows = [[0.0; 4]; 4];
+    for cell in rows.iter_mut().flatten() {
+        *cell = view.f64_le()?;
+    }
+    Some(rows)
 }
 
 /// Read `N` consecutive little-endian `f64` values at `offset`, or `None`
@@ -159,12 +172,7 @@ pub(crate) fn take_lp_utf8(bytes: &[u8], at: &mut usize) -> Option<String> {
 /// truncation moves `at` nowhere and is a refusal rather than a short read
 /// every following offset inherits.
 pub(crate) fn skip_lp_u32_bytes(bytes: &[u8], at: &mut usize) -> Option<()> {
-    let mut view = View::over_retained(bytes);
-    view.seek(*at)?;
-    let length = usize::try_from(view.u32_le()?).ok()?;
-    view.skip(length)?;
-    *at = view.position();
-    Some(())
+    take_lp_u32_bytes(bytes, at).map(|_| ())
 }
 
 /// One reference member of a Fusion segment record
@@ -380,18 +388,6 @@ pub(crate) fn local_reference_target(bytes: &[u8], at: usize, typed: bool) -> Op
     }
 }
 
-/// Whether `value` is a 36-character hyphenated hexadecimal GUID.
-pub(crate) fn is_guid_hyphenated(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-}
-
 /// Whether `value` is 36 to 38 characters of alphanumerics, `-`, and `_`.
 pub(crate) fn is_guid_relaxed(value: &str) -> bool {
     matches!(value.len(), 36..=38)
@@ -402,15 +398,7 @@ pub(crate) fn is_guid_relaxed(value: &str) -> bool {
 
 /// Whether the first 36 bytes of `value` form a hyphenated hexadecimal GUID.
 pub(crate) fn is_guid_prefix(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() >= 36
-        && bytes[..36].iter().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                *byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
+    value.get(..36).is_some_and(is_guid_hyphenated)
 }
 
 /// Encode `value` as a u32-code-unit-prefixed UTF-16LE byte sequence, the form

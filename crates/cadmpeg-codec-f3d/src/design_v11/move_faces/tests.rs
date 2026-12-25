@@ -21,10 +21,7 @@ fn move_scope(rows: [[f64; 4]; 4], table: &[u32]) -> DesignParameterScope {
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(table.to_vec());
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let DesignScopePayloadMut::MoveFace(slot) = scope.payload_mut() else {
@@ -135,6 +132,32 @@ fn a_quarter_turn_about_a_line_states_its_axis_and_angle() {
     assert!((angle.get().abs() - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
     let origin = axis.origin.get();
     assert!((origin.x - 10.0).abs() < 1e-9 && origin.y.abs() < 1e-9);
+}
+
+#[test]
+fn a_half_turn_about_a_negative_axis_states_its_axis_and_angle() {
+    // 180 degrees about -Z through the point (1, 2, 0) cm, with the sine that
+    // `sin(PI)` leaves.
+    let (sine, cosine) = std::f64::consts::PI.sin_cos();
+    let rows = [
+        [cosine, sine, 0.0, 2.0],
+        [-sine, cosine, 0.0, 4.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let (moved, _, _) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
+    let [TransformStep::Rotate {
+        axis,
+        angle: Some(Dimension::Literal(angle)),
+    }] = moved.transformation.steps.as_slice()
+    else {
+        panic!("expected one rotation")
+    };
+    let axis = axis.resolved.as_ref().expect("resolved axis");
+    assert!((axis.direction.as_raw().z.abs() - 1.0).abs() < 1e-12);
+    assert!((angle.get().abs() - std::f64::consts::PI).abs() < 1e-9);
+    let origin = axis.origin.get();
+    assert!((origin.x - 10.0).abs() < 1e-9 && (origin.y - 20.0).abs() < 1e-9);
 }
 
 #[test]
@@ -290,10 +313,7 @@ fn offset_faces_state_their_group_and_signed_distance_in_millimetres() {
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![GROUP_RECORD, 101, 102]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let DesignScopePayloadMut::OffsetFaces(slot) = scope.payload_mut() else {

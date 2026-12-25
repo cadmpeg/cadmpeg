@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::families::b5::graph::tests::object_stream_pcurve;
+use crate::families::b5::graph::tests::{object_stream_pcurve, parse_extrusion_surface};
 use crate::families::b5::graph::{
     analytic_offset_magnitude_agrees, counted_cardinality, is_referenced_geometry_class,
-    parse_extrusion_surface, parse_offset_surface, parse_profile, parse_sphere_great_circle_pcurve,
-    parse_surface, surface_alias_target, B5ExtrusionDirectrix, B5ExtrusionSurface, B5OffsetSurface,
+    parse_offset_surface, parse_profile, parse_sphere_great_circle_pcurve, parse_surface,
+    surface_alias_target, B5ExtrusionDirectrix, B5ExtrusionSurface, B5OffsetSurface,
     B5OpaquePcurve, B5Pcurve, B5PcurveParameterization, B5Profile, B5Record,
     B5SphereGreatCirclePcurve, B5Surface,
 };
@@ -47,6 +47,7 @@ fn rational_arc_pcurve(
         radius,
         parameter_range,
         angle_range,
+        stations: &[],
     })
 }
 
@@ -67,7 +68,7 @@ fn circle_pcurve_rejects_unbounded_subdivision_counts() {
         object_id: 0,
         payload,
     };
-    assert!(parse_circle_pcurve(&record).is_none());
+    assert!(parse_circle_pcurve(&record, &[]).is_none());
 }
 
 #[test]
@@ -104,21 +105,18 @@ fn rational_arc_pcurve_retains_an_interior_knot_in_a_wide_parameter_range() {
 fn sparse_reference_tokens_fill_selected_id_bytes() {
     let mut position = 0;
     assert_eq!(
-        wire::tokens::object_ref(&[0x28, 0x34, 0x02], &mut position, true),
+        wire::tokens::object_ref(&[0x28, 0x34, 0x02], &mut position),
         Some(0x02_0034)
     );
     assert_eq!(position, 3);
     position = 0;
     assert_eq!(
-        wire::tokens::object_ref(&[0x20, 0x07], &mut position, true),
+        wire::tokens::object_ref(&[0x20, 0x07], &mut position),
         Some(0x07_0000)
     );
     assert_eq!(position, 2);
     position = 0;
-    assert_eq!(
-        wire::tokens::object_ref(&[0x8b], &mut position, true),
-        Some(11)
-    );
+    assert_eq!(wire::tokens::object_ref(&[0x8b], &mut position), Some(11));
     assert_eq!(position, 1);
 }
 
@@ -156,7 +154,7 @@ fn revolution_surface_requires_complete_sparse_reference_chart() {
         (142, 1.0),
         (150, 1.0),
         (158, 0.0),
-        (167, 2.0 * std::f64::consts::PI),
+        (167, std::f64::consts::PI),
     ] {
         payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
@@ -189,9 +187,17 @@ fn revolution_surface_requires_complete_sparse_reference_chart() {
     let mut wrong_lead = record.clone();
     wrong_lead.payload[0] = 0x80;
     assert_eq!(parse_surface(&wrong_lead), None);
-    let mut wrong_half_period = record;
-    wrong_half_period.payload[167..175].copy_from_slice(&1.0f64.to_le_bytes());
-    assert_eq!(parse_surface(&wrong_half_period), None);
+    let mut away_from_zero = record.clone();
+    away_from_zero.payload[100..108].copy_from_slice(&1.0f64.to_le_bytes());
+    away_from_zero.payload[167..175].copy_from_slice(&(std::f64::consts::PI + 0.5).to_le_bytes());
+    assert!(matches!(
+        parse_surface(&away_from_zero),
+        Some(B5Surface::Revolution { angular_range, .. })
+            if angular_range.endpoints() == [1.0, 2.0 * std::f64::consts::PI]
+    ));
+    let mut over_one_turn = record;
+    over_one_turn.payload[134..142].copy_from_slice(&0.5f64.to_le_bytes());
+    assert_eq!(parse_surface(&over_one_turn), None);
 }
 
 #[test]
@@ -671,13 +677,47 @@ fn torus_surface_separates_geometric_radii_from_chart_scales() {
     assert_eq!(parse_surface(&malformed), None);
     let mut left_handed = record.clone();
     left_handed.payload[89..97].copy_from_slice(&(-1.0f64).to_le_bytes());
-    assert_eq!(parse_surface(&left_handed), None);
+    let Some(B5Surface::Torus {
+        frame, direction_y, ..
+    }) = parse_surface(&left_handed)
+    else {
+        panic!("torus with an opposite axis");
+    };
+    assert_eq!(frame.axis().as_raw().z, -1.0);
+    assert_eq!(frame.reference().as_raw().x, 1.0);
+    assert_eq!(direction_y.get(), [0.0, 1.0, 0.0]);
+    let mut skewed = record.clone();
+    skewed.payload[73..81].copy_from_slice(&1.0f64.to_le_bytes());
+    assert_eq!(parse_surface(&skewed), None);
     let mut wrong_lead = record.clone();
     wrong_lead.payload[0] = 0x81;
     assert_eq!(parse_surface(&wrong_lead), None);
-    let mut nonzero_tail = record;
+    let mut full_turn_shift = record.clone();
+    full_turn_shift.payload[193..201].copy_from_slice(&(-std::f64::consts::TAU).to_le_bytes());
+    assert_eq!(parse_surface(&full_turn_shift), parse_surface(&record));
+    let mut nonzero_tail = record.clone();
     nonzero_tail.payload[200] = 1;
     assert_eq!(parse_surface(&nonzero_tail), None);
+
+    let mut crossing = record;
+    let limit = (-0.5_f64).acos();
+    for (offset, value) in [
+        (97, 1.0),
+        (105, 2.0),
+        (145, -1.0),
+        (153, 2.0),
+        (161, -limit),
+        (169, limit),
+    ] {
+        crossing.payload[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
+    }
+    assert!(matches!(
+        parse_surface(&crossing),
+        Some(B5Surface::Torus { minor_angular_domain, .. })
+            if minor_angular_domain.endpoints() == [-limit, limit]
+    ));
+    crossing.payload[169..177].copy_from_slice(&(limit + 0.1).to_le_bytes());
+    assert_eq!(parse_surface(&crossing), None);
 }
 
 #[test]
@@ -757,7 +797,7 @@ fn line_pcurve_decodes_every_complete_mode() {
         }
     };
 
-    let general = parse_line_pcurve(&record(0x01, &[2.0, 3.0, 4.0, -2.0, 1.0, 5.0]))
+    let general = parse_line_pcurve(&record(0x01, &[2.0, 3.0, 4.0, -2.0, 1.0, 5.0]), &[])
         .expect("general line pcurve");
     assert_eq!(general.surface, 2);
     assert_eq!(
@@ -765,15 +805,15 @@ fn line_pcurve_decodes_every_complete_mode() {
         crate::test_support::test_b5::finite_lane(&[1.0, 5.0])
     );
     assert_eq!(general.control_points, [[6.0, 1.0], [22.0, -7.0]]);
-    let tiny = parse_line_pcurve(&record(0x01, &[0.0, 0.0, 1e-200, -1e-200, 1.0, 5.0]))
+    let tiny = parse_line_pcurve(&record(0x01, &[0.0, 0.0, 1e-200, -1e-200, 1.0, 5.0]), &[])
         .expect("tiny nonzero line direction");
     assert_eq!(tiny.control_points, [[1e-200, -1e-200], [5e-200, -5e-200]]);
     let mut wrong_family = record(0x01, &[2.0, 3.0, 4.0, -2.0, 1.0, 5.0]);
     wrong_family.family = 0xa8;
-    assert!(parse_line_pcurve(&wrong_family).is_none());
+    assert!(parse_line_pcurve(&wrong_family, &[]).is_none());
 
     let constant_u =
-        parse_line_pcurve(&record(0x05, &[3.0, -2.0, 7.0])).expect("constant-U pcurve");
+        parse_line_pcurve(&record(0x05, &[3.0, -2.0, 7.0]), &[]).expect("constant-U pcurve");
     assert_eq!(
         constant_u.distinct_knots,
         crate::test_support::test_b5::finite_lane(&[-2.0, 7.0])
@@ -781,12 +821,21 @@ fn line_pcurve_decodes_every_complete_mode() {
     assert_eq!(constant_u.control_points, [[3.0, -2.0], [3.0, 7.0]]);
 
     let constant_v =
-        parse_line_pcurve(&record(0x09, &[3.0, -2.0, 7.0])).expect("constant-V pcurve");
+        parse_line_pcurve(&record(0x09, &[3.0, -2.0, 7.0]), &[]).expect("constant-V pcurve");
     assert_eq!(
         constant_v.distinct_knots,
         crate::test_support::test_b5::finite_lane(&[-2.0, 7.0])
     );
     assert_eq!(constant_v.control_points, [[-2.0, 3.0], [7.0, 3.0]]);
+
+    let stations = crate::test_support::test_b5::finite_lane(&[-9.0, 7.0, 12.0]);
+    let widened = parse_line_pcurve(&record(0x09, &[3.0, -2.0, 7.0]), &stations)
+        .expect("stations outside the stored interval");
+    assert_eq!(
+        widened.distinct_knots,
+        crate::test_support::test_b5::finite_lane(&[-9.0, 12.0])
+    );
+    assert_eq!(widened.control_points, [[-9.0, 3.0], [12.0, 3.0]]);
 }
 
 #[test]
@@ -805,13 +854,13 @@ fn line_pcurve_rejects_degenerate_or_unclosed_payloads() {
         }
     };
 
-    assert!(parse_line_pcurve(&record(0x01, &[2.0, 3.0, 0.0, 0.0, 1.0, 5.0])).is_none());
-    assert!(parse_line_pcurve(&record(0x05, &[3.0, 2.0, 2.0])).is_none());
-    assert!(parse_line_pcurve(&record(0x0d, &[3.0, -2.0, 7.0])).is_none());
+    assert!(parse_line_pcurve(&record(0x01, &[2.0, 3.0, 0.0, 0.0, 1.0, 5.0]), &[]).is_none());
+    assert!(parse_line_pcurve(&record(0x05, &[3.0, 2.0, 2.0]), &[]).is_none());
+    assert!(parse_line_pcurve(&record(0x0d, &[3.0, -2.0, 7.0]), &[]).is_none());
 
     let mut tailed = record(0x09, &[3.0, -2.0, 7.0]);
     tailed.payload.push(0);
-    assert!(parse_line_pcurve(&tailed).is_none());
+    assert!(parse_line_pcurve(&tailed, &[]).is_none());
 }
 
 #[test]
@@ -830,7 +879,7 @@ fn circle_pcurve_preserves_arc_length_parameterization() {
         object_id: 0x1235,
         payload,
     };
-    let pcurve = parse_circle_pcurve(&record).expect("circle pcurve");
+    let pcurve = parse_circle_pcurve(&record, &[]).expect("circle pcurve");
     assert_eq!(pcurve.surface, 0x1234);
     assert_eq!(pcurve.degree, 2);
     assert_eq!(
@@ -850,123 +899,209 @@ fn circle_pcurve_preserves_arc_length_parameterization() {
     assert!((pcurve.control_points[4][0] + 2.0).abs() < 1.0e-12);
     let mut wrong_family = record;
     wrong_family.family = 0xa8;
-    assert!(parse_circle_pcurve(&wrong_family).is_none());
+    assert!(parse_circle_pcurve(&wrong_family, &[]).is_none());
 }
 
-#[test]
-fn class_1a_pcurve_uses_diameter_period_parameterization() {
+/// A class-`1a` arc about `(3, 4)`.
+fn ellipse_record(
+    semi_axes: [f64; 2],
+    rotation: f64,
+    range: [f64; 2],
+    orientation: f64,
+    period_origin: f64,
+) -> B5Record {
     let mut payload = vec![0x81, 0x18, 0x34, 0x12];
     for value in [3.0_f64, 4.0] {
         payload.extend_from_slice(&value.to_le_bytes());
     }
     payload.extend_from_slice(&[0x05, 0x05]);
     for value in [
-        2.0_f64,
-        0.0,
-        std::f64::consts::FRAC_PI_2,
-        0.0,
-        std::f64::consts::PI,
-        1.0,
-        2.0 * std::f64::consts::PI,
+        semi_axes[0],
+        semi_axes[1],
+        rotation,
+        range[0],
+        range[1],
+        orientation,
+        period_origin,
     ] {
         payload.extend_from_slice(&value.to_le_bytes());
     }
-    let record = B5Record {
+    B5Record {
         offset: 0,
         family: 0xb5,
         class: 0x1a,
         object_id: 0x1235,
         payload,
-    };
-    let pcurve = parse_class_1a_pcurve(&record).expect("class-1a pcurve");
+    }
+}
+
+/// A class-`1a` arc with radii 4 and 3 and a major direction at a right angle
+/// to U.
+fn turned_ellipse(range: [f64; 2], orientation: f64, period_origin: f64) -> B5Record {
+    ellipse_record(
+        [4.0, 3.0],
+        std::f64::consts::FRAC_PI_2,
+        range,
+        orientation,
+        period_origin,
+    )
+}
+
+/// A class-`1a` half turn from station zero.
+fn half_ellipse(semi_axes: [f64; 2], rotation: f64, orientation: f64) -> B5Record {
+    let end = std::f64::consts::PI * semi_axes[0].hypot(semi_axes[1]);
+    ellipse_record(semi_axes, rotation, [0.0, end], orientation, -0.5 * end)
+}
+
+#[test]
+fn class_1a_pcurve_is_a_rotated_ellipse_in_the_scaled_angle() {
+    let half_turn = 5.0 * std::f64::consts::PI;
+    let pcurve = parse_class_1a_pcurve(
+        &half_ellipse([4.0, 3.0], std::f64::consts::FRAC_PI_2, 1.0),
+        &[],
+    )
+    .expect("class-1a pcurve");
     assert_eq!(pcurve.surface, 0x1234);
-    assert_eq!(
-        pcurve.distinct_knots,
-        crate::test_support::test_b5::finite_lane(&[
-            0.0,
-            std::f64::consts::FRAC_PI_2,
-            std::f64::consts::PI
-        ])
-    );
     assert_eq!(pcurve.multiplicities, [3, 2, 3]);
-    assert_eq!(pcurve.control_points.len(), 5);
-    assert_eq!(evaluate_pcurve(&pcurve, 0.0), Some([4.0, 4.0]));
-    let end = evaluate_pcurve(&pcurve, std::f64::consts::PI).expect("end point");
-    assert!((end[0] - 2.0).abs() < 1.0e-12);
-    assert!((end[1] - 4.0).abs() < 1.0e-12);
+    for (parameter, expected) in [
+        (0.0, [3.0, 8.0]),
+        (0.5 * half_turn, [0.0, 4.0]),
+        (half_turn, [3.0, 0.0]),
+    ] {
+        let point = evaluate_pcurve(&pcurve, parameter).expect("ellipse point");
+        assert!((point[0] - expected[0]).abs() < 1.0e-12, "{parameter}");
+        assert!((point[1] - expected[1]).abs() < 1.0e-12, "{parameter}");
+    }
+    let reversed = parse_class_1a_pcurve(&half_ellipse([4.0, 3.0], 0.0, -1.0), &[])
+        .and_then(|pcurve| evaluate_pcurve(&pcurve, 0.5 * half_turn))
+        .expect("reversed ellipse point");
+    assert!((reversed[0] - 3.0).abs() < 1.0e-12);
+    assert!((reversed[1] - 1.0).abs() < 1.0e-12);
+}
 
-    let diameter = 1e-200_f64;
-    let period = std::f64::consts::PI * diameter;
-    let mut tiny = record.clone();
-    tiny.payload[22..30].copy_from_slice(&diameter.to_le_bytes());
-    tiny.payload[54..62].copy_from_slice(&(period * 0.5).to_le_bytes());
-    tiny.payload[70..78].copy_from_slice(&period.to_le_bytes());
-    assert!(parse_class_1a_pcurve(&tiny).is_some());
-
-    let wrong_period = 1e-13_f64;
-    tiny.payload[54..62].copy_from_slice(&(wrong_period * 0.5).to_le_bytes());
-    tiny.payload[70..78].copy_from_slice(&wrong_period.to_le_bytes());
-    assert!(parse_class_1a_pcurve(&tiny).is_none());
-
-    let mut wrong_family = record;
+#[test]
+fn class_1a_pcurve_requires_its_period_origin_and_both_half_axes() {
+    let mut other_origin = half_ellipse([4.0, 3.0], 0.0, 1.0);
+    let at = other_origin.payload.len() - 8;
+    other_origin.payload[at..].copy_from_slice(&0.0_f64.to_le_bytes());
+    assert!(parse_class_1a_pcurve(&other_origin, &[]).is_none());
+    assert!(parse_class_1a_pcurve(&half_ellipse([4.0, 0.0], 0.0, 1.0), &[]).is_none());
+    assert!(parse_class_1a_pcurve(&half_ellipse([4.0, 3.0], 0.0, 2.0), &[]).is_none());
+    let mut wrong_family = half_ellipse([4.0, 3.0], 0.0, 1.0);
     wrong_family.family = 0xa8;
-    assert!(parse_class_1a_pcurve(&wrong_family).is_none());
+    assert!(parse_class_1a_pcurve(&wrong_family, &[]).is_none());
 }
 
 #[test]
-fn class_1a_pcurve_accepts_a_finite_nonzero_diameter() {
-    for diameter in [1e-200_f64, 1e200] {
-        let period = std::f64::consts::PI * diameter;
-        let mut payload = vec![0x81, 0x82];
-        for value in [0.0_f64, 0.0] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        payload.extend_from_slice(&[0x05, 0x05]);
-        for value in [
-            diameter,
-            0.0,
-            std::f64::consts::FRAC_PI_2,
-            0.0,
-            period * 0.25,
-            1.0,
-            period,
-        ] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        let record = B5Record {
-            offset: 0,
-            family: 0xb5,
-            class: 0x1a,
-            object_id: 7,
-            payload,
-        };
-        let pcurve = parse_class_1a_pcurve(&record).expect("class-1a pcurve");
-        assert_eq!(
-            pcurve.control_points[0],
-            crate::test_support::test_b5::finite_vector([diameter * 0.5, 0.0])
-        );
+fn an_arc_has_its_native_parameter_at_each_station() {
+    let scale = 5.0;
+    let half_turn = scale * std::f64::consts::PI;
+    let record = turned_ellipse([0.0, half_turn], 1.0, -0.5 * half_turn);
+    let angles = [0.3_f64, 1.9];
+    let stations = crate::test_support::test_b5::finite_lane(&[
+        0.0,
+        angles[0] * scale,
+        angles[1] * scale,
+        half_turn,
+    ]);
+    let pcurve = parse_class_1a_pcurve(&record, &stations).expect("ellipse pcurve");
+    for angle in angles {
+        let point = evaluate_pcurve(&pcurve, angle * scale).expect("point of the ellipse");
+        assert!((point[0] - (3.0 - 3.0 * angle.sin())).abs() < 1.0e-12);
+        assert!((point[1] - (4.0 + 4.0 * angle.cos())).abs() < 1.0e-12);
     }
 }
 
-#[test]
-fn noncanonical_class_1a_payload_remains_opaque() {
-    let mut payload = vec![0x81, 0x82];
-    for value in [0.0_f64, 0.0] {
-        payload.extend_from_slice(&value.to_le_bytes());
+/// The unit plane `x = 0` with U along Y and V along Z.
+fn unit_plane_record(object_id: u32) -> B5Record {
+    use crate::layout::b5_plane_payload as layout;
+    let mut payload = vec![0; layout::LEN];
+    payload[layout::LEAD] = 0x80;
+    for offset in [
+        layout::DIRECTION_U + 8,
+        layout::DIRECTION_V + 16,
+        layout::FIXED_VALUES,
+        layout::FIXED_VALUES + 8,
+        layout::U_RANGE + 8,
+        layout::V_RANGE + 8,
+    ] {
+        payload[offset..offset + 8].copy_from_slice(&1.0_f64.to_le_bytes());
     }
-    payload.extend_from_slice(&[0x05, 0x05]);
-    for value in [2.0_f64, 0.0, 1.0, 0.0, 1.0, 1.0, 3.0] {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    let record = B5Record {
+    B5Record {
         offset: 0,
         family: 0xb5,
-        class: 0x1a,
+        class: 0x27,
+        object_id,
+        payload,
+    }
+}
+
+#[test]
+fn a_curve_over_an_ellipse_of_a_plane_is_a_revolution_profile() {
+    let scale = 5.0;
+    let half_turn = scale * std::f64::consts::PI;
+    let ellipse = turned_ellipse([0.0, half_turn], 1.0, -0.5 * half_turn);
+    let plane = unit_plane_record(0x1234);
+    let mut payload = vec![0x81, 0x18, 0x35, 0x12, 0x81, 0x01];
+    for value in [1.0, 9.0, 0.0_f64] {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    payload.push(0x01);
+    let wrapper = B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x24,
         object_id: 7,
         payload,
     };
-    assert!(parse_class_1a_pcurve(&record).is_none());
-    assert!(parse_opaque_pcurve(&record).is_some());
+    let by_id = HashMap::from([(0x1234, &plane), (0x1235, &ellipse), (7, &wrapper)]);
+    let Some(B5Profile::Conic {
+        center,
+        directions,
+        scale: profile_scale,
+        parameter_range,
+    }) = super::super::plane_conic_profile(&wrapper, &by_id, &BTreeMap::new())
+    else {
+        panic!("conic profile");
+    };
+    assert_eq!(parameter_range.endpoints(), [1.0, 9.0]);
+    assert!((profile_scale.get() - scale).abs() < 1.0e-12);
+    let center = center.get();
+    for angle in [0.0_f64, 0.7, 2.5] {
+        let point = [
+            [center.x, center.y, center.z],
+            directions[0].get().into(),
+            directions[1].get().into(),
+        ];
+        let [x, y, z] = [0, 1, 2].map(|axis| {
+            point[0][axis]
+                + profile_scale.get()
+                    * (angle.cos() * point[1][axis] + angle.sin() * point[2][axis])
+        });
+        assert!(x.abs() < 1.0e-12);
+        assert!((y - (3.0 - 3.0 * angle.sin())).abs() < 1.0e-12);
+        assert!((z - (4.0 + 4.0 * angle.cos())).abs() < 1.0e-12);
+    }
+}
+
+#[test]
+fn a_class_1a_payload_outside_the_ellipse_grammar_remains_opaque() {
+    let half_turn = 5.0 * std::f64::consts::PI;
+    let domain_start = -0.5 * half_turn;
+    let accepted = turned_ellipse([0.0, half_turn], 1.0, domain_start);
+    assert!(parse_opaque_pcurve(&accepted).is_none());
+    let mut wrong_family = accepted;
+    wrong_family.family = 0xa8;
+    assert!(parse_class_1a_pcurve(&wrong_family, &[]).is_none());
+    for record in [
+        turned_ellipse([0.0, half_turn], 0.5, domain_start),
+        turned_ellipse([0.0, half_turn], 1.0, 0.0),
+        turned_ellipse([half_turn, 0.0], 1.0, domain_start),
+        turned_ellipse([0.0, 3.0 * half_turn], 1.0, 0.5 * half_turn),
+    ] {
+        assert!(parse_class_1a_pcurve(&record, &[]).is_none());
+        assert!(parse_opaque_pcurve(&record).is_some());
+    }
 }
 
 #[test]
@@ -1097,6 +1232,7 @@ fn class_1d_pcurve_decodes_a_sphere_great_circle_plane() {
             chart_scale: crate::test_support::test_b5::positive(chart_scale),
             slope: crate::test_support::test_b5::finite(-0.75),
             phase: crate::test_support::test_b5::finite(-1.25),
+            reflected: None,
         })
     );
 
@@ -1137,6 +1273,119 @@ fn class_1d_pcurve_decodes_a_sphere_great_circle_plane() {
 }
 
 #[test]
+fn an_equator_reflected_class_1d_pcurve_reverses_the_latitude() {
+    let scale = 8.0;
+    let sphere = B5Surface::Sphere {
+        center: crate::test_support::test_b5::point([0.0; 3]),
+        frame: crate::test_support::test_b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        direction_y: crate::test_support::test_b5::unit([0.0, 1.0, 0.0]),
+        radius: crate::test_support::test_b5::positive_length(5.0),
+        azimuth_range: crate::test_support::test_b5::increasing([0.0, 1.5]),
+        latitude_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
+        construction_radius: crate::test_support::test_b5::positive_length(scale),
+        chart_origin: crate::test_support::test_b5::finite(0.0),
+    };
+    let push = |bytes: &mut Vec<u8>, values: &[f64]| {
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    };
+    let mut expression = vec![0x05, 0x81];
+    push(&mut expression, &[0.0, 1.0, 0.0]);
+    expression.push(0x1d);
+    push(&mut expression, &[scale, 0.75, -1.0 / scale, 0.5, 0.0]);
+    let bounds = [0.0, scale, 0.0, std::f64::consts::TAU * scale];
+    let record = |tail: &[u8]| {
+        let mut payload = vec![0x81, 0x82];
+        push(&mut payload, &bounds);
+        payload.extend_from_slice(tail);
+        B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x1d,
+            object_id: 7,
+            payload,
+        }
+    };
+    let reflected = |v_selector: [f64; 3]| {
+        let mut tail = vec![0x11, 0x82];
+        push(&mut tail, &[1.0, 0.0, 0.0]);
+        tail.extend_from_slice(&expression);
+        tail.extend_from_slice(&[0x11, 0x82]);
+        push(&mut tail, &v_selector);
+        tail.extend_from_slice(&expression);
+        record(&tail)
+    };
+    let principal = parse_sphere_great_circle_pcurve(&record(&expression), &sphere)
+        .expect("principal great circle");
+    let opposite = parse_sphere_great_circle_pcurve(&reflected([0.0, -1.0, 0.0]), &sphere)
+        .expect("reflected great circle");
+    for parameter in [0.0, 3.0, scale] {
+        let parameter = crate::test_support::test_b5::finite(parameter);
+        let point = |pcurve| {
+            crate::test_support::test_b5::coordinates(
+                super::super::sphere_great_circle_point(pcurve, &sphere, parameter)
+                    .expect("point of the great circle"),
+            )
+        };
+        let [above, below] = [point(&principal), point(&opposite)];
+        for (left, right) in above.into_iter().zip([below[0], below[1], -below[2]]) {
+            assert!((left - right).abs() < 1.0e-12);
+        }
+    }
+    let unknown = reflected([0.0, 1.0, 0.0]);
+    assert!(parse_sphere_great_circle_pcurve(&unknown, &sphere).is_none());
+    assert!(parse_opaque_pcurve(&unknown).is_none());
+
+    // Reflected curve with direction = -1 and nonzero chart_shift uses intrinsic t bounds.
+    let shift = 2.0;
+    let mut shifted_expr = vec![0x05, 0x81];
+    push(&mut shifted_expr, &[shift, -1.0, 0.0]);
+    shifted_expr.push(0x1d);
+    push(
+        &mut shifted_expr,
+        &[scale, 0.75, 1.0 / scale, 0.5 - shift / scale, 0.0],
+    );
+    let mut shifted_tail = vec![0x11, 0x82];
+    push(&mut shifted_tail, &[1.0, 0.0, 0.0]);
+    shifted_tail.extend_from_slice(&shifted_expr);
+    shifted_tail.extend_from_slice(&[0x11, 0x82]);
+    push(&mut shifted_tail, &[0.0, -1.0, 0.0]);
+    shifted_tail.extend_from_slice(&shifted_expr);
+    let shifted_record = record(&shifted_tail);
+    let shifted = parse_sphere_great_circle_pcurve(&shifted_record, &sphere)
+        .expect("shifted reversed great circle");
+    assert_eq!(
+        shifted
+            .reflected
+            .map(|(dir, range)| (dir.get(), range.endpoints())),
+        Some((-1.0, [shift - scale, shift]))
+    );
+    let at_u0 = super::super::sphere_great_circle_point(
+        &shifted,
+        &sphere,
+        crate::test_support::test_b5::finite(shift),
+    )
+    .expect("point at U = u_min");
+    let at_u0_principal = super::super::sphere_great_circle_point(
+        &principal,
+        &sphere,
+        crate::test_support::test_b5::finite(0.0),
+    )
+    .expect("principal point at U = 0");
+    let [c0, c1] = [at_u0, at_u0_principal].map(crate::test_support::test_b5::coordinates);
+    assert!((c0[0] - c1[0]).abs() < 1.0e-12);
+    assert!((c0[1] - c1[1]).abs() < 1.0e-12);
+    assert!((c0[2] + c1[2]).abs() < 1.0e-12);
+    assert!(super::super::sphere_great_circle_point(
+        &shifted,
+        &sphere,
+        crate::test_support::test_b5::finite(shift + 0.5),
+    )
+    .is_none());
+}
+
+#[test]
 fn surface_aliases_require_their_complete_class_layout() {
     let alias = B5Record {
         offset: 0,
@@ -1167,105 +1416,6 @@ fn surface_aliases_require_their_complete_class_layout() {
     let mut truncated_chart_alias = chart_alias;
     truncated_chart_alias.payload.pop();
     assert_eq!(surface_alias_target(&truncated_chart_alias), None);
-}
-
-#[test]
-fn offset_surface_separates_result_carrier_source_and_bounds() {
-    let carrier = B5Surface::Plane {
-        origin: crate::test_support::test_b5::point([0.0; 3]),
-        frame: crate::test_support::test_b5::plane_frame([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        direction_v: crate::test_support::test_b5::exact_unit([0.0, 1.0, 0.0]),
-        u_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-        v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-    };
-    let source = B5Surface::Plane {
-        origin: crate::test_support::test_b5::point([0.0, 0.0, 0.5]),
-        frame: crate::test_support::test_b5::plane_frame([0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]),
-        direction_v: crate::test_support::test_b5::exact_unit([-1.0, 0.0, 0.0]),
-        u_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-        v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-    };
-    let surfaces = BTreeMap::from([(2, carrier), (3, source)]);
-    let mut payload = vec![0x82, 0x82, 0x83];
-    payload.extend_from_slice(&(-0.5f64).to_le_bytes());
-    payload.push(0x15);
-    for value in [-2.0f64, 3.0, -4.0, 5.0] {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x30,
-        object_id: 9,
-        payload,
-    };
-    assert_eq!(
-        parse_offset_surface(&record, &surfaces, &BTreeMap::new(), &HashMap::new()),
-        Some(B5OffsetSurface {
-            object_id: 9,
-            carrier_surface: 2,
-            source_surface: 3,
-            distance: crate::test_support::test_b5::finite(-0.5),
-            carrier_kind: crate::families::b5::graph::B5OffsetCarrierKind::Plane,
-            parameter_bounds: crate::test_support::test_b5::increasing_bounds([
-                [-2.0, 3.0],
-                [-4.0, 5.0]
-            ]),
-        })
-    );
-}
-
-#[test]
-fn offset_surface_accepts_a_sphere_result_carrier() {
-    let carrier = B5Surface::Sphere {
-        center: crate::test_support::test_b5::point([0.0; 3]),
-        frame: crate::test_support::test_b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-        direction_y: crate::test_support::test_b5::unit([0.0, 1.0, 0.0]),
-        radius: crate::test_support::test_b5::positive_length(2.0),
-        azimuth_range: crate::test_support::test_b5::increasing([0.0, 1.0]),
-        latitude_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-        construction_radius: crate::test_support::test_b5::positive_length(2.0),
-        chart_origin: crate::test_support::test_b5::finite(-2.0),
-    };
-    let source = B5Surface::Sphere {
-        center: crate::test_support::test_b5::point([0.0; 3]),
-        frame: crate::test_support::test_b5::frame([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
-        direction_y: crate::test_support::test_b5::unit([-1.0, 0.0, 0.0]),
-        radius: crate::test_support::test_b5::positive_length(8.5),
-        azimuth_range: crate::test_support::test_b5::increasing([0.0, 1.0]),
-        latitude_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-        construction_radius: crate::test_support::test_b5::positive_length(8.5),
-        chart_origin: crate::test_support::test_b5::finite(-2.0),
-    };
-    let surfaces = BTreeMap::from([(2, carrier), (3, source)]);
-    let mut payload = vec![0x82, 0x82, 0x83];
-    payload.extend_from_slice(&(-6.5_f64).to_le_bytes());
-    payload.push(0x09);
-    for value in [0.0_f64, 2.0, -2.0, 4.0] {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x30,
-        object_id: 9,
-        payload,
-    };
-
-    assert_eq!(
-        parse_offset_surface(&record, &surfaces, &BTreeMap::new(), &HashMap::new()),
-        Some(B5OffsetSurface {
-            object_id: 9,
-            carrier_surface: 2,
-            source_surface: 3,
-            distance: crate::test_support::test_b5::finite(-6.5),
-            carrier_kind: crate::families::b5::graph::B5OffsetCarrierKind::Sphere,
-            parameter_bounds: crate::test_support::test_b5::increasing_bounds([
-                [0.0, 2.0],
-                [-2.0, 4.0]
-            ]),
-        })
-    );
 }
 
 #[test]
@@ -1306,8 +1456,7 @@ fn cone_frames_admit_the_native_distance_band_on_either_side_of_the_axis() {
             payload,
         })
     };
-    // One component 1.5e-12 from the cross product: inside the 2e-12
-    // distance, on either side of the axis. The carrier holds the stored
+    // One component 1.5e-12 from the cross product, on either side of the axis. The carrier holds the stored
     // axis and direction_x.
     for axis in [[0.0, 1.5e-12, 1.0], [0.0, -1.5e-12, -1.0]] {
         let Some(B5Surface::Cone {
@@ -1327,8 +1476,8 @@ fn cone_frames_admit_the_native_distance_band_on_either_side_of_the_axis() {
         );
         assert_eq!(surface.radius().get(), 4.0 + 2.0 * 0.25_f64.cos());
     }
-    // Two components 1.5e-12 from the cross product: about 2.1e-12 away.
-    assert_eq!(cone([1.5e-12, 1.5e-12, 1.0]), None);
+    assert!(cone([5.0e-8, 0.0, 1.0]).is_some());
+    assert_eq!(cone([2.0e-7, 0.0, 1.0]), None);
     // An apex whose axis point at the slant start overflows keeps the record
     // and has no carrier.
     let mut overflow = payload.clone();
@@ -1345,216 +1494,6 @@ fn cone_frames_admit_the_native_distance_band_on_either_side_of_the_axis() {
         }),
         Some(B5Surface::Cone { surface: None, .. })
     ));
-}
-
-#[test]
-fn offset_surface_does_not_infer_cone_construction_from_result_class() {
-    let carrier = B5Surface::Cone {
-        origin: crate::test_support::test_b5::point([0.0; 3]),
-        frame: crate::test_support::test_b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-        direction_y: crate::test_support::test_b5::unit([0.0, 1.0, 0.0]),
-        radial_angle: crate::test_support::test_b5::positive_angle(0.25),
-        reference_radius: crate::test_support::test_b5::finite(0.0),
-        slant_shift: crate::test_support::test_b5::finite(0.0),
-        angular_range: crate::test_support::test_b5::increasing([0.0, std::f64::consts::TAU]),
-        slant_range: crate::test_support::test_b5::increasing([-2.0, 4.0]),
-        angular_scale: crate::test_support::test_b5::positive(3.0),
-        angular_domain: crate::test_support::test_b5::increasing([0.0, std::f64::consts::TAU]),
-        surface: None,
-    };
-    let surfaces = BTreeMap::from([(2, carrier)]);
-    let mut payload = vec![0x82, 0x82, 0x83];
-    payload.extend_from_slice(&1.5_f64.to_le_bytes());
-    payload.push(0x11);
-    for value in [-3.0_f64, 3.0, -2.0, 4.0] {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x30,
-        object_id: 9,
-        payload,
-    };
-
-    assert_eq!(
-        parse_offset_surface(&record, &surfaces, &BTreeMap::new(), &HashMap::new()),
-        None
-    );
-}
-
-#[test]
-fn analytic_offset_gate_requires_coaxial_equal_family_carriers() {
-    let plane = |origin| B5Surface::Plane {
-        origin: crate::test_support::test_b5::point(origin),
-        frame: crate::test_support::test_b5::plane_frame([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        direction_v: crate::test_support::test_b5::exact_unit([0.0, 1.0, 0.0]),
-        u_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-        v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-    };
-    let tiny = 1e-200_f64;
-    assert!(analytic_offset_magnitude_agrees(
-        &plane([0.0, 0.0, tiny]),
-        &plane([0.0; 3]),
-        tiny
-    ));
-    assert!(!analytic_offset_magnitude_agrees(
-        &plane([0.0, 0.0, tiny]),
-        &plane([0.0; 3]),
-        1e-13
-    ));
-
-    let cylinder = |origin, radius| B5Surface::Cylinder {
-        origin: crate::test_support::test_b5::point(origin),
-        frame: crate::test_support::test_b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-        radius: crate::test_support::test_b5::positive_length(radius),
-        u_range: crate::test_support::test_b5::increasing([0.0, std::f64::consts::TAU * radius]),
-        v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-        angular_scale: crate::test_support::test_b5::finite(radius),
-        chart_origin: crate::test_support::test_b5::finite(0.0),
-    };
-    assert!(analytic_offset_magnitude_agrees(
-        &cylinder([0.0, 0.0, 4.0], 3.0),
-        &cylinder([0.0; 3], 5.0),
-        -2.0
-    ));
-    assert!(!analytic_offset_magnitude_agrees(
-        &cylinder([0.25, 0.0, 4.0], 3.0),
-        &cylinder([0.0; 3], 5.0),
-        -2.0
-    ));
-    assert!(analytic_offset_magnitude_agrees(
-        &cylinder([0.0, 0.0, tiny], 2.0 * tiny),
-        &cylinder([0.0; 3], tiny),
-        tiny
-    ));
-    assert!(!analytic_offset_magnitude_agrees(
-        &cylinder([0.0, 0.0, tiny], 2.0 * tiny),
-        &cylinder([0.0; 3], tiny),
-        1e-13
-    ));
-    assert!(!analytic_offset_magnitude_agrees(
-        &cylinder([tiny, 0.0, tiny], 2.0 * tiny),
-        &cylinder([0.0; 3], tiny),
-        tiny
-    ));
-
-    let torus = |center, major_radius, minor_radius| B5Surface::Torus {
-        center: crate::test_support::test_b5::point(center),
-        frame: crate::test_support::test_b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-        direction_y: crate::test_support::test_b5::exact_unit([0.0, 1.0, 0.0]),
-        major_radius: crate::test_support::test_b5::positive_length(major_radius),
-        minor_radius: crate::test_support::test_b5::positive_length(minor_radius),
-        major_angular_range: crate::test_support::test_b5::increasing([0.0, std::f64::consts::TAU]),
-        major_angular_domain: crate::test_support::test_b5::increasing([
-            0.0,
-            std::f64::consts::TAU,
-        ]),
-        minor_angular_range: crate::test_support::test_b5::increasing([0.0, std::f64::consts::TAU]),
-        minor_angular_domain: crate::test_support::test_b5::increasing([
-            0.0,
-            std::f64::consts::TAU,
-        ]),
-        major_scale: crate::test_support::test_b5::positive(major_radius),
-        minor_scale: crate::test_support::test_b5::positive(minor_radius),
-    };
-    assert!(analytic_offset_magnitude_agrees(
-        &torus([0.0; 3], 8.0, 3.0),
-        &torus([0.0; 3], 8.0, 2.5),
-        0.5
-    ));
-    assert!(!analytic_offset_magnitude_agrees(
-        &torus([0.0; 3], 9.0, 3.0),
-        &torus([0.0; 3], 8.0, 2.5),
-        0.5
-    ));
-    assert!(!analytic_offset_magnitude_agrees(
-        &torus([0.0; 3], 2.0 * tiny, 2.0 * tiny),
-        &torus([0.0; 3], tiny, tiny),
-        tiny
-    ));
-
-    let sphere = |center, radius| B5Surface::Sphere {
-        center: crate::test_support::test_b5::point(center),
-        frame: crate::test_support::test_b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-        direction_y: crate::test_support::test_b5::unit([0.0, 1.0, 0.0]),
-        radius: crate::test_support::test_b5::positive_length(radius),
-        azimuth_range: crate::test_support::test_b5::increasing([0.0, 1.0]),
-        latitude_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-        construction_radius: crate::test_support::test_b5::positive_length(radius),
-        chart_origin: crate::test_support::test_b5::finite(0.0),
-    };
-    assert!(analytic_offset_magnitude_agrees(
-        &sphere([0.0; 3], 2.0 * tiny),
-        &sphere([0.0; 3], tiny),
-        tiny
-    ));
-    assert!(!analytic_offset_magnitude_agrees(
-        &sphere([1e-13, 0.0, 0.0], 2.0 * tiny),
-        &sphere([0.0; 3], tiny),
-        tiny
-    ));
-}
-
-#[test]
-fn offset_surface_accepts_an_identity_checked_class_31_cache() {
-    assert!(is_referenced_geometry_class(0xb5, 0x31));
-    let source = B5Surface::Nurbs(
-        NurbsSurface::from_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                [cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0); 4]
-                    .chunks(2_usize)
-                    .map(<[_]>::to_vec)
-                    .collect(),
-                None,
-            ),
-            false,
-        )
-        .expect("valid bilinear NURBS"),
-    );
-    let surfaces = BTreeMap::from([(3, source.clone()), (4, source)]);
-    let mut cache_payload = vec![0x81, 0x84];
-    for value in [-0.5f64, -2.0, -4.0, 3.0, 5.0] {
-        cache_payload.extend_from_slice(&value.to_le_bytes());
-    }
-    let cache = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x31,
-        object_id: 2,
-        payload: cache_payload,
-    };
-    let records = HashMap::from([(2, &cache)]);
-    let mut payload = vec![0x82, 0x82, 0x83];
-    payload.extend_from_slice(&(-0.5f64).to_le_bytes());
-    payload.push(0x01);
-    for value in [-2.0f64, 3.0, -4.0, 5.0] {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x30,
-        object_id: 9,
-        payload,
-    };
-
-    assert_eq!(
-        parse_offset_surface(&record, &surfaces, &BTreeMap::new(), &records),
-        Some(B5OffsetSurface {
-            object_id: 9,
-            carrier_surface: 2,
-            source_surface: 3,
-            distance: crate::test_support::test_b5::finite(-0.5),
-            carrier_kind: crate::families::b5::graph::B5OffsetCarrierKind::Cache,
-            parameter_bounds: crate::test_support::test_b5::increasing_bounds([
-                [-2.0, 3.0],
-                [-4.0, 5.0]
-            ]),
-        })
-    );
 }
 
 #[test]
@@ -1599,7 +1538,7 @@ fn extrusion_surface_uses_complete_sampled_map_reference_lift() {
         payload: directrix_payload,
     };
     let records = HashMap::from([(2, &wrapper), (3, &pcurve), (5, &directrix)]);
-    let pcurves = BTreeMap::from([(4, object_stream_pcurve(7, vec![10.0, 20.0], None))]);
+    let pcurves = BTreeMap::from([(4, object_stream_pcurve(7, vec![10.0, 20.0], 0))]);
     let mut payload = vec![0x81, 0x85];
     for value in [0.0f64, 0.0, 1.0, -2.0, 6.0, 1.0, 0.0, -3.0, 4.0] {
         payload.extend_from_slice(&value.to_le_bytes());
@@ -1619,8 +1558,8 @@ fn extrusion_surface_uses_complete_sampled_map_reference_lift() {
             object_id: 8,
             direction: crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
             parameter_bounds: crate::test_support::test_b5::increasing_bounds([
-                [-2.0, 6.0],
-                [-3.0, 4.0]
+                [-3.0, 4.0],
+                [-2.0, 6.0]
             ]),
             directrix: B5ExtrusionDirectrix::SurfaceCurve {
                 object_id: 5,
@@ -1677,24 +1616,21 @@ fn extrusion_surface_uses_complete_sampled_map_reference_lift() {
     let candidates = HashMap::from([(2, &wrapper), (3, &pcurve), (5, &incomplete)]);
     assert!(parse_extrusion_surface(&record, &candidates, &pcurves).is_none());
 
-    // A sampled-map reference gauge does not inherit the class-24 jet-origin translation.
+    // The limits of a sampled map do not count the arcs of its support pcurve.
     let mut shifted_map = record.clone();
     shifted_map.payload[58..66].copy_from_slice(&10.0_f64.to_le_bytes());
     shifted_map.payload[66..74].copy_from_slice(&17.0_f64.to_le_bytes());
     let jet_records = HashMap::from([(2, &wrapper), (5, &directrix)]);
-    let mut jet_pcurves = BTreeMap::from([(4, object_stream_pcurve(7, vec![10.0, 20.0], None))]);
-    jet_pcurves.insert(3, object_stream_pcurve(6, vec![-3.0, 4.0], Some(7.0)));
+    let mut jet_pcurves = BTreeMap::from([(4, object_stream_pcurve(7, vec![10.0, 20.0], 0))]);
+    jet_pcurves.insert(3, object_stream_pcurve(6, vec![-3.0, 4.0], 0));
     assert!(parse_extrusion_surface(&record, &jet_records, &jet_pcurves).is_some());
     assert!(parse_extrusion_surface(&shifted_map, &jet_records, &jet_pcurves).is_none());
 
     jet_pcurves.insert(
         3,
-        object_stream_pcurve(6, vec![-3.0, -1.25, 0.5, 2.25, 4.0], Some(1.75)),
+        object_stream_pcurve(6, vec![-3.0, -1.25, 0.5, 2.25, 4.0], 0),
     );
     assert!(parse_extrusion_surface(&record, &jet_records, &jet_pcurves).is_some());
-    shifted_map.payload[66..74].copy_from_slice(&11.75_f64.to_le_bytes());
-    let tail = shifted_map.payload.len() - 2;
-    shifted_map.payload[tail..].copy_from_slice(&[0x05, 0x11]);
     assert!(parse_extrusion_surface(&shifted_map, &jet_records, &jet_pcurves).is_none());
 
     let directrix_lower_bound = 2 + 7 * 8;
@@ -1714,64 +1650,24 @@ fn extrusion_surface_uses_complete_sampled_map_reference_lift() {
         "the active interval must remain inside the directrix domain"
     );
 
-    for controls in [[0x05, 0x05], [0x01, 0x29], [0x05, 0x29]] {
-        let mut candidate = record.clone();
-        let tail = candidate.payload.len() - 2;
-        candidate.payload[tail..].copy_from_slice(&controls);
-        assert!(
-            parse_extrusion_surface(&candidate, &records, &pcurves).is_some(),
-            "terminal controls {controls:02x?}"
-        );
-    }
-    for controls in [
-        [0x01, 0x05],
-        [0x05, 0x09],
-        [0x05, 0x11],
-        [0x05, 0x15],
-        [0x05, 0x19],
-        [0x01, 0x09],
-        [0x01, 0x15],
-        [0x01, 0x19],
-        [0x09, 0x29],
-    ] {
-        let mut candidate = record.clone();
+    for controls in [[0x01, 0x29], [0x05, 0x29], [0x05, 0x11]] {
+        let mut candidate = trimmed_interval.clone();
         let tail = candidate.payload.len() - 2;
         candidate.payload[tail..].copy_from_slice(&controls);
         assert_eq!(
-            parse_extrusion_surface(&candidate, &records, &pcurves),
-            None,
-            "terminal controls {controls:02x?}"
+            parse_extrusion_surface(&candidate, &records, &pcurves)
+                .map(|extrusion| extrusion.parameter_bounds[0].endpoints()),
+            Some([-3.0, 4.0]),
+            "limits in more than one arc of a sampled map keep its complete range {controls:02x?}"
         );
     }
-}
-
-#[test]
-fn point_cell_refuses_positive_spatial_overflow() {
-    let point =
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(f64::MAX, 0.0, 0.0))
-            .expect("finite point");
-    let result = super::super::point_index(&[point]);
-    assert!(matches!(
-        result,
-        Err(cadmpeg_core::CodecError::Malformed { .. })
-    ));
-}
-
-#[test]
-fn point_cell_refuses_negative_spatial_overflow() {
-    let point =
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(-f64::MAX, 0.0, 0.0))
-            .expect("finite point");
-    let result = super::super::point_index(&[point]);
-    assert!(matches!(
-        result,
-        Err(cadmpeg_core::CodecError::Malformed { .. })
-    ));
-}
-
-#[test]
-fn point_cell_refuses_nonfinite_coordinate() {
-    assert_eq!(super::super::point_cell([f64::NAN, 0.0, 0.0]), None);
+    let mut descending_arcs = record.clone();
+    let tail = descending_arcs.payload.len() - 2;
+    descending_arcs.payload[tail..].copy_from_slice(&[0x09, 0x05]);
+    assert_eq!(
+        parse_extrusion_surface(&descending_arcs, &records, &pcurves),
+        None
+    );
 }
 
 #[test]
@@ -1810,7 +1706,7 @@ fn sampled_map_offset_uses_active_reference_range_inside_full_pcurve_domain() {
         payload,
     };
     let records = HashMap::from([(1, &line), (4, &map)]);
-    let pcurves = BTreeMap::from([(2, object_stream_pcurve(7, vec![2.0, 3.0], None))]);
+    let pcurves = BTreeMap::from([(2, object_stream_pcurve(7, vec![2.0, 3.0], 0))]);
     let parsed = crate::test_support::with_service_context(|ctx| {
         super::super::parse_extrusion_directrix(ctx, &offset, &records, &pcurves)
     })
@@ -1832,15 +1728,15 @@ fn sampled_map_offset_uses_active_reference_range_inside_full_pcurve_domain() {
         object_id: 9,
         direction: crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
         parameter_bounds: crate::test_support::test_b5::increasing_bounds([
-            [0.0, 1.0],
             [0.25, 0.75],
+            [0.0, 1.0],
         ]),
         directrix: *source,
     };
     let carrier_extrusion = B5ExtrusionSurface {
         object_id: 10,
         direction: source_extrusion.direction,
-        parameter_bounds: crate::test_support::test_b5::increasing_bounds([[0.0, 1.0], [2.0, 3.0]]),
+        parameter_bounds: crate::test_support::test_b5::increasing_bounds([[2.0, 3.0], [0.0, 1.0]]),
         directrix: parsed,
     };
     assert!(super::super::extrusion_offset_construction_agrees(
@@ -1859,3 +1755,4 @@ fn sampled_map_offset_uses_active_reference_range_inside_full_pcurve_domain() {
 }
 
 mod circle;
+mod offsets;

@@ -1,40 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::records::entity_head;
 use std::collections::HashSet;
 
 use cadmpeg_asm::history::EntityChange;
 use cadmpeg_asm::sab::{Record, Token};
+use cadmpeg_asm::test_support::sab::record;
 
 use super::{decide_record_level, decide_with_reach, StepChange, StepEffect};
 
-fn record(name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index: 0,
-        name: name.to_owned(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
-}
-
-/// The five common attribute fields of an attribute record.
-fn common() -> Vec<Token> {
-    vec![
-        Token::Ref(-1),
-        Token::Long(-1),
-        Token::Ref(-1),
-        Token::Ref(-1),
-        Token::Ref(1),
-    ]
-}
-
 fn attrib(name: &str) -> Record {
-    let mut tokens = common();
+    let mut tokens = entity_head(1);
     tokens.push(Token::Long(38));
-    record(name, tokens)
+    record(0, name, tokens)
 }
 
 fn body(key: i64, attrib_ref: i64) -> Record {
     record(
+        0,
         "body",
         vec![
             Token::Ref(attrib_ref),
@@ -47,6 +29,7 @@ fn body(key: i64, attrib_ref: i64) -> Record {
 
 fn face(attrib_ref: i64, surface: i64) -> Record {
     record(
+        0,
         "face",
         vec![
             Token::Ref(attrib_ref),
@@ -113,10 +96,26 @@ fn attribute_only_step_classes_attributes_only() {
 }
 
 #[test]
+fn a_changed_attribute_value_classes_attributes_only() {
+    let name = "NMx_Generated_Brep_tag-NMx_Brep_tag-NamingMatching-attrib";
+    let (before, mut after) = (attrib(name), attrib(name));
+    after.tokens = [&before.tokens[..], &[Token::Long(39)]].concat().into();
+    let steps = vec![update(90, Some(&before), Some(&after))];
+    assert_eq!(
+        decide_record_level(&steps, &keys(&[1])),
+        Some(StepEffect::AttributesOnly)
+    );
+    assert_eq!(
+        decide_record_level(&[update(90, Some(&before), None)], &keys(&[1])),
+        None
+    );
+}
+
+#[test]
 fn step_touching_geometry_is_not_attribute_only() {
     let tag = attrib("NMx_Generated_Brep_tag-NMx_Brep_tag-NamingMatching-attrib");
-    let plane_before = record("plane", vec![Token::Ref(-1), Token::Long(0)]);
-    let plane_after = record("plane", vec![Token::Ref(-1), Token::Long(1)]);
+    let plane_before = record(0, "plane", vec![Token::Ref(-1), Token::Long(0)]);
+    let plane_after = record(0, "plane", vec![Token::Ref(-1), Token::Long(1)]);
     let steps = vec![
         insert(90, Some(&tag)),
         update(40, Some(&plane_before), Some(&plane_after)),
@@ -183,7 +182,7 @@ fn step_outside_the_part_solid_reach_touches_no_part_solid() {
 
 #[test]
 fn inserted_record_inside_the_reach_changes_the_solid() {
-    let plane = record("plane", vec![Token::Ref(-1), Token::Long(0)]);
+    let plane = record(0, "plane", vec![Token::Ref(-1), Token::Long(0)]);
     let steps = vec![insert(50, Some(&plane))];
     let effect = decide_with_reach(&steps, &slots(&[50]), &slots(&[1, 2]));
     assert_eq!(effect, StepEffect::ChangesSolid);
@@ -255,7 +254,7 @@ fn a_step_effect_walk_over_its_work_cap_leaves_the_feature_unclassified() {
         first: HashMap::new(),
         schema_mismatch: BTreeSet::new(),
     };
-    let closed = Closed::new(chain, index);
+    let closed = Closed::new(chain, index, None);
     let feature = "inventor:pmdc:feature#segment-1";
     let records = vec![FeatureHistoryState {
         id: "inventor:pmdc:feature-history-state#segment-1".to_owned(),

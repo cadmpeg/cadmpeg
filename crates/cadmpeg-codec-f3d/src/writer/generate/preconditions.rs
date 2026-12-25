@@ -2,15 +2,13 @@
 //! Source-less pre-write validators for the neutral `CadIr` and its F3D native
 //! extension.
 
-use cadmpeg_core::decode::index_from_u32;
-
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::native::F3dNative;
 use crate::records::{
     entity_header::SegmentType,
     sketch_geometry::SketchCurveGeometry,
-    sketch_links::{PersistentDesignLink, PersistentSubentityTag},
+    sketch_links::faults::{design_link_faults, subentity_tag_faults, LinkFault},
 };
 use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantEdgeTail, TolerantVertexTail};
 use cadmpeg_core::CodecError;
@@ -18,6 +16,7 @@ use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 
 use super::reduce::{DroppedRecords, Unwritable};
 pub(super) fn validate_source_less_procedural_carriers(target: &CadIr) -> Result<(), CodecError> {
@@ -218,15 +217,6 @@ fn source_less_design_record_type<'a>(
         )));
     }
     Ok(design_type)
-}
-
-fn design_type_matches(design_type: &SegmentType, expected: (&str, u32, &str)) -> bool {
-    design_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(expected.0)
-        && design_type.version == expected.1
-        && design_type.module == expected.2
 }
 
 /// The record indices that a sketch-module entity header names in its
@@ -504,7 +494,9 @@ pub(super) fn unwritable_link_records(target: &CadIr, native: &F3dNative) -> Opt
             "of sketch-curve links that name an edge, a coedge or a vertex the document does not hold",
             unresolved,
         )
-    }) {
+    })
+    .or_else(|| unwritable_persistent_links(target, native))
+    {
         return Some(unwritable);
     }
     let bodies = target
@@ -522,6 +514,37 @@ pub(super) fn unwritable_link_records(target: &CadIr, native: &F3dNative) -> Opt
             .map(|visibility| visibility.id().to_owned())
             .collect(),
     )
+}
+
+/// The persistent links and tags that the generic-tag attributes of the
+/// written entities cannot hold.
+fn unwritable_persistent_links(target: &CadIr, native: &F3dNative) -> Option<Unwritable> {
+    let mut unresolved = BTreeSet::new();
+    let mut unnumbered = BTreeSet::new();
+    for fault in design_link_faults(&target.geometry, &native.persistent_design_links)
+        .into_iter()
+        .chain(subentity_tag_faults(
+            &target.geometry,
+            &native.persistent_subentity_tags,
+        ))
+    {
+        match fault {
+            LinkFault::Target(id) => {
+                unresolved.insert(id.to_owned());
+            }
+            LinkFault::Ordinals(ids) => unnumbered.extend(ids.into_iter().map(str::to_owned)),
+        }
+    }
+    Unwritable::of(
+        "of persistent links that name a body, a face or an edge the document does not hold",
+        unresolved,
+    )
+    .or_else(|| {
+        Unwritable::of(
+            "of persistent links whose group numbers have a gap (an attribute stores its groups without a number)",
+            unnumbered,
+        )
+    })
 }
 
 /// The body visibilities that name the body or the Design entity of an
@@ -1045,10 +1068,8 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             unregistered.insert(id);
             continue;
         };
-        if !design_type_matches(
-            point_type,
-            crate::design::decode::sketch::CURRENT_SKETCH_POINT_TYPE,
-        ) || point.record_form().class_version() != point_type.version
+        if !point_type.is_registered_as(crate::design::decode::sketch::CURRENT_SKETCH_POINT_TYPE)
+            || point.record_form().class_version() != point_type.version
             || !matches!(
                 point.record_form(),
                 crate::records::sketch_geometry::SketchPointRecordForm::Version11 {
@@ -1085,10 +1106,8 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             || typed.contains(&companion)
             || paired.get(&companion) != Some(&1)
             || registrations(companion, &|design_type: &SegmentType| {
-                design_type_matches(
-                    design_type,
-                    crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE,
-                )
+                design_type
+                    .is_registered_as(crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE)
             }) != 1
         {
             companions.insert(id);
@@ -1122,7 +1141,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             }
             Some(SketchCurveGeometry::Ellipse { .. }) | None => None,
         };
-        if !expected.is_some_and(|expected| design_type_matches(curve_type, expected)) {
+        if !expected.is_some_and(|expected| curve_type.is_registered_as(expected)) {
             other_form.insert(id);
             continue;
         }
@@ -1357,11 +1376,9 @@ pub(super) fn validate_source_less_history_graph(
             None => {}
         }
     }
-    if native
-        .asm_histories
-        .iter()
-        .any(|history| !crate::history::graph_is_coherent(history))
-    {
+    if native.asm_histories.iter().any(|history| {
+        history.check_transitions().is_err() || !crate::history::graph_is_coherent(history)
+    }) {
         return Err(CodecError::InvalidInput(
             "F3D ASM history graph is not a coherent doubly linked state chain".into(),
         ));
@@ -1398,65 +1415,6 @@ pub(super) fn validate_source_less_design_links(
         .iter()
         .map(|edge| (&edge.id, edge))
         .collect::<HashMap<_, _>>();
-    let mut groups: BTreeMap<AttributeTarget, Vec<&PersistentDesignLink>> = BTreeMap::new();
-    for link in &native.persistent_design_links {
-        let target_key = match &link.target {
-            cadmpeg_ir::attributes::AttributeTarget::Body(id) if bodies.contains_key(id) => {
-                Some(link.target.clone())
-            }
-            _ => None,
-        };
-        let Some(target_key) = target_key else {
-            return Err(CodecError::InvalidInput(format!(
-                "F3D persistent design link {} has an unsupported or missing target",
-                link.id
-            )));
-        };
-
-        groups.entry(target_key).or_default().push(link);
-    }
-    let mut subentity_groups: BTreeMap<(u8, String), Vec<&PersistentSubentityTag>> =
-        BTreeMap::new();
-    for tag in &native.persistent_subentity_tags {
-        let target_key = match &tag.target {
-            cadmpeg_ir::attributes::AttributeTarget::Face(id) if faces.contains_key(id) => {
-                Some((2, id.as_str().to_owned()))
-            }
-            cadmpeg_ir::attributes::AttributeTarget::Edge(id) if edges.contains_key(id) => {
-                Some((1, id.as_str().to_owned()))
-            }
-            _ => None,
-        };
-        let Some(target_key) = target_key else {
-            return Err(CodecError::InvalidInput(format!(
-                "F3D persistent subentity tag {} has an unsupported or missing target",
-                tag.id
-            )));
-        };
-
-        subentity_groups.entry(target_key).or_default().push(tag);
-    }
-    for (target, mut tags) in subentity_groups {
-        tags.sort_by_key(|tag| tag.ordinal);
-        for (ordinal, tag) in tags.iter().enumerate() {
-            if index_from_u32(tag.ordinal) != ordinal {
-                return Err(CodecError::InvalidInput(format!(
-                    "F3D persistent subentity tags for {target:?} require contiguous ordinals"
-                )));
-            }
-        }
-    }
-    for (target, mut links) in groups {
-        links.sort_by_key(|link| link.ordinal);
-        for (ordinal, link) in links.iter().enumerate() {
-            if index_from_u32(link.ordinal) != ordinal {
-                return Err(CodecError::InvalidInput(format!(
-                    "F3D persistent design links for {target:?} require contiguous ordinals"
-                )));
-            }
-        }
-    }
-
     let vertices = target
         .geometry
         .vertices
@@ -1637,14 +1595,17 @@ pub(super) fn derived_body_kinds(
         } else if has_wires {
             cadmpeg_ir::topology::BodyKind::General
         } else {
-            cadmpeg_asm::brep::geometry::faced_body_kind(
-                geometry
-                    .coedges
-                    .iter()
-                    .filter(|coedge| coedge_ids.contains(&coedge.id))
-                    .map(|coedge| (&coedge.edge, coedge.sense)),
-                collapsed,
-            )
+            let mut uses = EdgeBalance::default();
+            for coedge in &geometry.coedges {
+                if coedge_ids.contains(&coedge.id) && !collapsed(&coedge.edge) {
+                    uses.add(&coedge.edge, coedge.sense);
+                }
+            }
+            if uses.closes() == Some(true) {
+                cadmpeg_ir::topology::BodyKind::Solid
+            } else {
+                cadmpeg_ir::topology::BodyKind::Sheet
+            }
         }
     };
     geometry.bodies.iter().map(derive).collect()

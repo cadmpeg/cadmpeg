@@ -8,26 +8,24 @@ use crate::records::parameters::{
 };
 use crate::records::references::DesignClassTag;
 
-const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-const OWNER: u32 = 70;
-const SKETCH_ENTITY: u32 = 201;
+pub(super) const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+pub(super) const OWNER: u32 = 70;
+pub(super) const SKETCH_ENTITY: u32 = 201;
 
 fn parameter(owner: Option<u32>, source_kind: &str, byte_offset: u64) -> DesignParameter {
-    crate::design::decode::parameters::parse_design_parameter(&parameter_record(
-        owner,
-        "1 mm",
-        source_kind,
-        Some("mm"),
-        "p",
-        0.1,
-    ))
-    .unwrap()
-    .expect("generated parameter")
-    .into_record(STREAM, byte_offset)
-    .expect("located parameter")
+    let record = parameter_record(owner, "1 mm", source_kind, Some("mm"), "p", 0.1);
+    located(&record, byte_offset)
 }
 
-fn annotation_frame(bytes: &mut Vec<u8>) {
+pub(super) fn located(record: &[u8], byte_offset: u64) -> DesignParameter {
+    crate::design::decode::parameters::parse_design_parameter(record)
+        .unwrap()
+        .expect("generated parameter")
+        .into_record(STREAM, byte_offset)
+        .expect("located parameter")
+}
+
+pub(super) fn annotation_frame(bytes: &mut Vec<u8>) {
     annotation_frame_with_null_slot(bytes, 0);
 }
 
@@ -139,7 +137,9 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
                     points: &[],
                     curves: &[],
                 };
-                super::super::decode_dimension_annotation_frames(&inputs, &entities).unwrap()
+                super::super::decode_dimension_annotation_frames(&inputs, &entities)
+                    .unwrap()
+                    .0
             };
         let decode = |parameters: &[DesignParameter]| decode_with(parameters, &[]);
         let frames = decode(&[document, dimension.clone()]);
@@ -150,6 +150,24 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         assert_eq!(frame.companion_record_index, None);
         assert_eq!(frame.governing_owner_record_index, OWNER);
         assert_eq!(frame.governing_companion_record_index, 72);
+
+        let mut record = parameter_record(None, "1 mm", "Linear Dimension-2", Some("mm"), "p", 0.1);
+        let document_flag = 36 + 4 + 2 * "1 mm".len() + 8;
+        assert_eq!(std::mem::replace(&mut record[document_flag], 0), 1);
+        let mut null_owner = located(&record, 0);
+        null_owner.record_index = 5;
+        assert_ne!(
+            null_owner.kind(),
+            crate::records::parameters::DesignParameterKind::User
+        );
+        assert_eq!(null_owner.owner_record_index(), None);
+        let frames = decode(&[null_owner, dimension.clone()]);
+        let [frame] = frames.as_slice() else {
+            panic!("expected the frame after the parameter with the null owner");
+        };
+        assert_eq!(frame.byte_offset(), frame_offset);
+        assert_eq!(frame.companion_record_index, None);
+        assert_eq!(frame.governing_owner_record_index, OWNER);
 
         let mut ownerless = parameter(Some(OWNER + 1), "Linear Dimension-2", 0);
         ownerless.record_index = 5;
@@ -246,6 +264,7 @@ fn decode_with_registration(null_slot: u32, registered: Option<u64>) -> usize {
         };
         super::super::decode_dimension_annotation_frames(&inputs, &[entity])
             .unwrap()
+            .0
             .len()
     })
 }

@@ -26,9 +26,10 @@ use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::Length;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -113,7 +114,7 @@ const LINE_TYPE_MASK: i32 = 0xffff;
 /// A point record's coordinate masks: bit 4 set writes two coordinates.
 const PLANAR_POINT_MASKS: [u16; 6] = [0x12, 0x13, 0x16, 0x1a, 0x1e, 0x1f];
 /// A point record's coordinate masks that write three coordinates.
-const SPATIAL_POINT_MASKS: [u16; 2] = [0x0e, 0x0f];
+pub(super) const SPATIAL_POINT_MASKS: [u16; 3] = [0x06, 0x0e, 0x0f];
 /// Where the u16 point type follows the two coordinates of a point record.
 const PLANAR_POINT_TYPE: usize = 18;
 /// Where the u16 point type follows the three coordinates of a point record.
@@ -302,7 +303,7 @@ pub(super) fn record_role(payload: &[u8], offset: usize) -> Option<u16> {
 }
 
 /// Where the three coordinates of the spatial point record at `offset` start:
-/// after its mask `0e 00` or `0f 00` at +64 past the eight zero bytes of a
+/// after its mask `06 00`, `0e 00` or `0f 00` at +64 past the eight zero bytes of a
 /// 64-byte head, or at +48 or +42 after a shorter head.
 pub(super) fn spatial_coordinates_at(payload: &[u8], offset: usize) -> Option<usize> {
     let fields = field_starts(payload, offset)[0]?;
@@ -605,7 +606,14 @@ pub(super) fn curve_list_header(payload: &[u8], offset: usize) -> Option<(u32, u
 /// Such a marker is a curve or a point of its sketch, whatever its u32 kind,
 /// and states no relation.
 pub(crate) fn record_markers(lane: &FeatureInputLane) -> HashSet<&str> {
-    let lists = SketchRecordLists::new(&lane.native_payload);
+    entity_markers(lane, &SketchRecordLists::new(&lane.native_payload))
+}
+
+/// The ids of the markers of `lane` that `lists` holds as entities.
+pub(crate) fn entity_markers<'a>(
+    lane: &'a FeatureInputLane,
+    lists: &SketchRecordLists,
+) -> HashSet<&'a str> {
     lane.sketch_entities
         .iter()
         .filter(|marker| {
@@ -934,6 +942,40 @@ pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
         });
     }
     (sense & LINE_TYPE_MASK == 0 && start != end).then_some(CurveForm::Line { start, end })
+}
+
+/// Where a curve record's chain identifier stands before its head.
+const CHAIN_IDENTIFIER: usize = 8;
+
+/// The chain identifier of the curve record at `offset`, by which a
+/// `moSketchChain_c` names it. `None` for a record that is no curve.
+pub(crate) fn chain_identifier(payload: &[u8], offset: u64) -> Option<u32> {
+    let offset = usize::try_from(offset).ok()?;
+    curve_fields(payload, offset)?;
+    View::u32_le_at(payload, offset.checked_sub(CHAIN_IDENTIFIER)?)
+}
+
+/// The point records that an arc record of a spatial sketch names: its start,
+/// its end, its center and the point one radius from the center along its
+/// normal, and whether it turns clockwise about that normal. The last index
+/// stands in place of the i32 `-2` of a planar arc.
+pub(super) fn spatial_arc(payload: &[u8], offset: usize) -> Option<([usize; 4], bool)> {
+    let fields = curve_fields(payload, offset)?;
+    if record_selector(payload, offset)? & SELECTOR_OPEN_BIT != 0 {
+        return None;
+    }
+    let sense = sense_word(payload, offset, fields)?;
+    if sense != COUNTERCLOCKWISE && sense != CLOCKWISE {
+        return None;
+    }
+    let index = |at: usize| {
+        Some(usize::from(View::u16_le_at(
+            payload,
+            fields.checked_add(at)?,
+        )?))
+    };
+    let points = [index(0)?, index(2)?, index(CENTER)?, index(CENTER + 2)?];
+    Some((points, sense == CLOCKWISE))
 }
 
 /// Why a curve handle states no curve: its slot holds no curve record.
@@ -1602,7 +1644,7 @@ pub(crate) enum ChordConflict {
     /// The record's arc, placed in the sketch, ends off its endpoint point
     /// records.
     MissesChord,
-    /// The record has sense `1` or `-1` and selector bit 0 set (open item
+    /// The record has a line or arc sense and selector bit 0 set (open item
     /// EV-27).
     OpenSelector,
     /// The record has sense `1` or `-1`, no four i32 `-2` after its centre
@@ -1631,7 +1673,7 @@ impl std::fmt::Display for ChordConflict {
                 "states an arc that, placed in the sketch, ends off its endpoint point records",
             ),
             Self::OpenSelector => f.write_str(
-                "states an arc sense with selector bit 0 set, whose indices are open item EV-27",
+                "states a curve sense with selector bit 0 set, whose indices are open item EV-27",
             ),
             Self::Ellipse => f.write_str(
                 "states an ellipse: sense `1` or `-1` without the four i32 `-2` after its centre index",
@@ -1986,7 +2028,8 @@ pub(crate) fn unchecked_record_conflict(
 }
 
 /// The conflict of a curve record that [`curve_form`] does not read: `None`
-/// when the low half of its sense word is `0`, [`ChordConflict::Unchecked`]
+/// when the low half of its sense word is `0` and selector bit 0 is clear,
+/// [`ChordConflict::Unchecked`]
 /// for a spline that reads, [`ChordConflict::SplineUnread`] for one that does
 /// not ([`spline_failure`]), and otherwise by its sense word and selector.
 fn unread_form_conflict(
@@ -2000,7 +2043,8 @@ fn unread_form_conflict(
         return Some(ChordConflict::LineUnbounded);
     };
     if sense & LINE_TYPE_MASK == 0 {
-        return None;
+        return (record_selector(payload, offset)? & SELECTOR_OPEN_BIT != 0)
+            .then_some(ChordConflict::OpenSelector);
     }
     if spline_record(payload, offset, classes).is_some() {
         return Some(match spline_failure(payload, lists, offset, classes) {
@@ -2078,17 +2122,17 @@ fn arc_geometry(
     let (from_angle, to_angle, middle_angle) = (angle(from_ir), angle(to_ir), angle(middle));
     let counterclockwise =
         (middle_angle - from_angle).rem_euclid(TAU) < (to_angle - from_angle).rem_euclid(TAU);
-    let (start_angle, end_angle) = if counterclockwise {
-        (from_angle, to_angle)
+    let (from, to) = if counterclockwise {
+        (from_ir, to_ir)
     } else {
-        (to_angle, from_angle)
+        (to_ir, from_ir)
     };
-    let end_angle = start_angle + (end_angle - start_angle).rem_euclid(TAU);
+    let [start_angle, end_angle] = ccw_range(center_ir, from, to)?;
     SketchGeometry::try_from(SketchGeometryDefinition::Arc {
         center: center_ir,
         radius,
-        start_angle: Angle::new(start_angle)?,
-        end_angle: Angle::new(end_angle)?,
+        start_angle,
+        end_angle,
     })
     .ok()
 }

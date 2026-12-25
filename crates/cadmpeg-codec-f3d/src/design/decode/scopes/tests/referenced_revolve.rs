@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::parameter_scope::parse_parameter_scope_with_type_guid;
 use super::super::path_feature::{
     exact_path_feature_construction, referenced_revolve_reference_loss,
 };
@@ -9,11 +8,9 @@ use crate::records::feature::path_features::{
     DesignPathFeatureConstruction, DesignRevolveConstruction,
 };
 use crate::records::parameters::DesignParameterOwner;
-use crate::records::references::DesignClassTag;
 use crate::test_support::{indexed_header, lp_utf16};
 use cadmpeg_core::serde_erase::json;
 
-const REVOLVE_TYPE_GUID: &str = "E3849A15-2FC6-42A0-AF3A-2F1D7273B406";
 const SCOPE: u32 = 70;
 const ANGLE: u32 = 95;
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -128,7 +125,11 @@ impl Fixture {
             bytes.extend_from_slice(&[0; 7]);
             bytes.extend_from_slice(&[1, 15]);
             bytes.extend_from_slice(&1u64.to_le_bytes());
-            bytes.extend_from_slice(&[0; 2]);
+            bytes.push(0);
+            match self.second_reference {
+                Some(target) => crate::test_support::push_reference_u64(&mut bytes, target),
+                None => bytes.push(0),
+            }
             bytes.extend_from_slice(&9u32.to_le_bytes());
             bytes.extend_from_slice(&252u32.to_le_bytes());
             bytes.extend_from_slice(&0.25f64.to_le_bytes());
@@ -176,18 +177,7 @@ impl Fixture {
         Option<cadmpeg_ir::report::loss::LossNote>,
     ) {
         let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
-        let class_tag = DesignClassTag::try_from("331".to_owned()).unwrap();
-        let mut scope = parse_parameter_scope_with_type_guid(
-            bytes,
-            &records,
-            SCOPE,
-            &class_tag,
-            0,
-            Some(REVOLVE_TYPE_GUID),
-        )
-        .unwrap()
-        .expect("Revolve scope");
-        scope.id = format!("{STREAM}:design-parameter-scope#0");
+        let scope = super::parse_revolve_scope(bytes, &records, SCOPE, STREAM);
         let owner: DesignParameterOwner = json::from_value(cadmpeg_core::json!({
             "id": format!("{STREAM}:design-parameter-owner#{ANGLE}"),
             "byte_offset": 2000,
@@ -550,6 +540,28 @@ fn an_unmarked_379_byte_frame_preserves_the_angle_and_second_tail_reference() {
     assert_eq!(Fixture::unmarked().decode_with_loss().1, None);
 }
 
+/// f3d.md: the text of a custom label moves the later fields of the tail.
+#[test]
+fn a_label_moves_the_second_tail_reference() {
+    for base in [Fixture::marked(), Fixture::unmarked()] {
+        let unlabeled = Fixture {
+            second_reference: Some(60),
+            ..base
+        };
+        let labeled = Fixture {
+            label: Some("Angle 😀"),
+            ..unlabeled.clone()
+        };
+        let (construction, loss) = labeled.decode_with_loss();
+        assert!(construction.is_some());
+        assert!(loss
+            .expect("second tail reference loss")
+            .message
+            .contains("target 60"));
+        assert_eq!(construction, unlabeled.decode());
+    }
+}
+
 #[test]
 fn a_379_byte_frame_requires_the_88_byte_second_reference_tail() {
     let fixture = Fixture {
@@ -612,4 +624,126 @@ fn marker_one_assumed_lengths_use_the_matched_layout_for_loss() {
         assert_eq!(construction.operation, DesignExtrudeOperation::NewBody);
         assert_eq!(loss, None);
     }
+}
+
+/// Two result-body nodes, as [`Fixture::bytes_with_nodes`] writes them.
+const TWO_NODES: [u32; 2] = [101, 111];
+
+impl Fixture {
+    /// The marked new-body frame with its fields between the angle-owner
+    /// reference and the ordered-reference count, whose result-body node list
+    /// names `nodes`.
+    fn bytes_with_nodes(&self, nodes: &[u32]) -> Vec<u8> {
+        fn marked(bytes: &mut Vec<u8>, record: u32) {
+            bytes.push(1);
+            bytes.extend_from_slice(&record.to_le_bytes());
+            bytes.extend_from_slice(&[0; 6]);
+        }
+        let mut fields = Vec::new();
+        marked(&mut fields, 93);
+        fields.push(0);
+        marked(&mut fields, 96);
+        fields.push(0);
+        fields.extend_from_slice(&1_u32.to_le_bytes());
+        marked(&mut fields, 91);
+        fields.extend_from_slice(&0_u32.to_le_bytes());
+        fields.extend_from_slice(&u32::try_from(nodes.len()).unwrap().to_le_bytes());
+        for &node in nodes {
+            marked(&mut fields, node);
+        }
+        fields.extend_from_slice(&[0; 8]);
+        lp_utf16(&mut fields, "00000000-0000-0000-0000-000000000000");
+        fields.extend_from_slice(&[0; 3]);
+        let one_node = if self.second_reference.is_some() {
+            361
+        } else {
+            351
+        };
+        let mut bytes = Fixture {
+            payload_length: Some(one_node + 11 * (nodes.len() - 1)),
+            ..self.clone()
+        }
+        .bytes();
+        bytes[50..50 + fields.len()].copy_from_slice(&fields);
+        bytes
+    }
+}
+
+#[test]
+fn each_further_result_body_node_adds_one_marked_reference() {
+    let fixture = Fixture::marked();
+    let (one, loss) = fixture.decode_bytes(&fixture.bytes_with_nodes(&[101]));
+    let one = one.expect("one-body Revolve");
+    assert_eq!(loss, None);
+    for nodes in [&TWO_NODES[..], &[101, 111, 121]] {
+        let (several, loss) = fixture.decode_bytes(&fixture.bytes_with_nodes(nodes));
+        assert_eq!(several.as_ref(), Some(&one), "{} nodes", nodes.len());
+        assert_eq!(loss, None);
+    }
+    assert_eq!(one.operation, DesignExtrudeOperation::NewBody);
+    assert_eq!(one.angle_record_index, ANGLE);
+    assert_eq!(one.solid, Some(true));
+}
+
+#[test]
+fn a_two_body_frame_can_carry_a_second_tail_reference() {
+    let one = Fixture::marked().decode();
+    let fixture = Fixture {
+        second_reference: Some(56),
+        ..Fixture::marked()
+    };
+    let (two, loss) = fixture.decode_bytes(&fixture.bytes_with_nodes(&TWO_NODES));
+    assert!(two.is_some());
+    assert_eq!(two, one);
+    let loss = loss.expect("second tail reference loss");
+    assert!(loss.message.contains("372-byte"), "{}", loss.message);
+}
+
+#[test]
+fn a_two_body_surface_with_a_projected_axis_charges_no_assumed_length() {
+    let fixture = Fixture {
+        project_axis: 1,
+        solid: 0,
+        ..Fixture::marked()
+    };
+    let bytes = fixture.bytes_with_nodes(&TWO_NODES);
+    assert_eq!(fixture.decode_bytes(&bytes).0.unwrap().solid, Some(false));
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let scope = super::parse_revolve_scope(&bytes, &records, SCOPE, STREAM);
+    assert_eq!(
+        super::super::path_feature::marker_one_revolve_assumed_length(&bytes, &scope),
+        None
+    );
+}
+
+#[test]
+fn a_two_body_frame_requires_its_whole_result_body_node_list() {
+    let fixture = Fixture::marked();
+    let bytes = fixture.bytes_with_nodes(&TWO_NODES);
+    assert!(fixture.decode_bytes(&bytes).0.is_some());
+    for (name, offset, value) in [
+        ("axis group outside the ordered references", 51, 7),
+        ("null slot after the axis group", 61, 1),
+        ("start record outside the ordered references", 63, 7),
+        ("null slot after the start record", 73, 1),
+        ("profile-group count", 74, 2),
+        ("profile group outside the ordered references", 79, 7),
+        ("zero word before the count", 89, 1),
+        ("node count below the list", 93, 1),
+        ("node count above the list", 93, 3),
+        ("marker of the second node", 108, 0),
+        ("zero word after the list", 119, 1),
+        ("body-operand group count", 123, 1),
+        ("null GUID length", 127, 35),
+    ] {
+        let mut invalid = bytes.clone();
+        invalid[offset] = value;
+        assert_eq!(fixture.decode_bytes(&invalid), (None, None), "{name}");
+    }
+    let boolean = Fixture {
+        operation: 1,
+        ..fixture
+    };
+    let bytes = boolean.bytes_with_nodes(&TWO_NODES);
+    assert_eq!(boolean.decode_bytes(&bytes), (None, None));
 }

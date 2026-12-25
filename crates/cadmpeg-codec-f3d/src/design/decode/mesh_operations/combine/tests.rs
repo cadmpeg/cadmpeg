@@ -1,11 +1,6 @@
+use super::super::MeshReference as CombineReference;
 use super::*;
-
-fn reference(target: u32) -> [u8; 11] {
-    let mut bytes = [0; 11];
-    bytes[0] = 1;
-    bytes[1..5].copy_from_slice(&target.to_le_bytes());
-    bytes
-}
+use crate::test_support::mesh_feature::reference;
 
 fn scope(version: u32, flagged: bool) -> Vec<u8> {
     let mut bytes = vec![0; 21];
@@ -58,6 +53,27 @@ fn combine_versions_and_flags_keep_controls_and_order() {
             assert_eq!(parsed.target, Some(CombineReference::Local(42)));
             assert_eq!(parsed.framing, None);
         }
+    }
+}
+
+#[test]
+fn a_complete_combine_states_its_target_group_before_its_tool_groups() {
+    for version in [1, 2] {
+        let mut bytes = scope(version, false);
+        let (groups, operation) = read(&bytes, version).operation().unwrap();
+        assert_eq!(groups, [Some(42), Some(43), Some(41)]);
+        assert_eq!(operation.output_geometry, Some(51));
+        assert_eq!(operation.input_geometry, Some(52));
+        assert_eq!(
+            operation.settings,
+            DesignMeshSettings::Combine {
+                operation: 2,
+                algorithm: (version == 2).then_some(19),
+                keep_tools: 0,
+            }
+        );
+        bytes.pop();
+        assert!(read(&bytes, version).operation().is_none());
     }
 }
 
@@ -158,7 +174,7 @@ fn combine_registered_versions_select_their_own_grammar() {
             }],
             secondary_records: Vec::new(),
         });
-        let records = MeshOperationRecords::index(View::over_retained(&bytes), meta);
+        let records = crate::design::decode::mesh_operations::tests::index_records(&bytes, meta);
         let parsed =
             crate::test_support::with_decode_context(|ctx| records.combine_scope(ctx, 7)).unwrap();
         if version == 3 {

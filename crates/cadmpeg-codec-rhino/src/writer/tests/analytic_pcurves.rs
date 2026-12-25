@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Faces on cylinders and cones whose coedges carry no pcurve, written with
+//! Faces on cylinders and cones with a coedge that carries no pcurve, written with
 //! the parameter lines of their line and circle edges and the patch pcurves
 //! of their NURBS edges on a cylinder or a cone of circular section.
 
+use crate::test_support::quadratic_arc;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_ir::geometry::analytic::{
@@ -459,27 +460,47 @@ fn a_cone_tip_keeps_its_loss() {
         ("seam.down", "seam", Sense::Forward, "seam.up"),
         ("seam.up", "seam", Sense::Reversed, "seam.down"),
     ];
-    let mut ring = Vec::new();
-    for (key, edge_key, sense, partner) in uses {
-        ir.geometry.coedges.push(Coedge {
-            id: id("coedge", key),
-            owner_loop: id("loop", "tip"),
-            edge: id::<EdgeId>("edge", edge_key),
-            radial_next: id::<CoedgeId>("coedge", partner),
-            sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
-        ring.push(id::<CoedgeId>("coedge", key));
-    }
-    ir.geometry.loops.push(Loop {
-        id: id::<LoopId>("loop", "tip"),
-        face: id("face", "band"),
-        boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).expect("a ring")),
-    });
-    ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", "tip")]);
-    ir.finalize();
+    close_band_loop(&mut ir, "tip", uses);
     assert_kept_out("cone tip", &ir, UNCOVERED);
+}
+
+/// The point of a loop at one vertex belongs to its face, as the curves of
+/// its edges do. The losses name the face and the vertex, and no point object
+/// takes their place.
+#[test]
+fn the_apex_of_a_cone_face_that_is_not_written_is_no_point_object() {
+    let support = Support::cone();
+    let mut ir = sheet(support, Sense::Forward);
+    vertex(&mut ir, "base", support.at(0.0, 0.0));
+    let apex = Point3::new(0.0, 0.0, -RADIUS / support.slope);
+    vertex(&mut ir, "apex", apex);
+    edge(
+        &mut ir,
+        "base",
+        arc(support, 0.0),
+        [0.0, TAU],
+        ("base", "base"),
+    );
+    ir.geometry.loops.push(Loop {
+        id: id::<LoopId>("loop", "apex"),
+        face: id("face", "band"),
+        boundary: LoopBoundary::Vertex {
+            vertex: id("vertex", "apex"),
+            pcurves: Vec::new(),
+        },
+    });
+    close_band_loop(&mut ir, "base", [("base", "base", Sense::Reversed, "base")]);
+    ir.geometry.faces[0].loops =
+        FaceLoops::unspecified(vec![id("loop", "base"), id("loop", "apex")]);
+    assert_kept_out("apex", &ir, UNCOVERED);
+    let (decoded, losses) = written(&ir);
+    assert_eq!(decoded.geometry.points, [], "{losses:#?}");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains("test:band:vertex#apex")),
+        "{losses:#?}"
+    );
 }
 
 /// A bore through a block, as a STEP file states it: a reversed cylinder
@@ -538,26 +559,7 @@ fn a_bore_with_its_seam_used_both_ways_is_written() {
         ("bottom", "bottom", Sense::Reversed, "bottom"),
         ("seam.up", "seam", Sense::Forward, "seam.down"),
     ];
-    let mut ring = Vec::new();
-    for (key, edge_key, sense, partner) in uses {
-        ir.geometry.coedges.push(Coedge {
-            id: id("coedge", key),
-            owner_loop: id("loop", "bore"),
-            edge: id::<EdgeId>("edge", edge_key),
-            radial_next: id::<CoedgeId>("coedge", partner),
-            sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
-        ring.push(id::<CoedgeId>("coedge", key));
-    }
-    ir.geometry.loops.push(Loop {
-        id: id::<LoopId>("loop", "bore"),
-        face: id("face", "band"),
-        boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).expect("a ring")),
-    });
-    ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", "bore")]);
-    ir.finalize();
+    close_band_loop(&mut ir, "bore", uses);
     let (_, losses) = written(&ir);
     assert!(
         !losses.iter().any(|loss| loss.contains("misses")),
@@ -578,26 +580,15 @@ fn tilted_cut(
     spans: u32,
     [lo, hi]: [f64; 2],
 ) -> SolvedCurveGeometry {
-    let half = (hi - lo) / (2.0 * f64::from(spans));
-    let weight = half.cos();
     let point = |angle: f64, scale: f64| {
         let x = RADIUS * angle.cos() * scale;
         Point3::new(x, RADIUS * angle.sin() * scale, height + tilt * x)
     };
-    let mut knots = vec![lo; 3];
-    let mut points = Vec::new();
-    let mut weights = Vec::new();
-    for span in 0..spans {
-        let start = lo + 2.0 * half * f64::from(span);
-        points.extend([point(start, 1.0), point(start + half, bulge / weight)]);
-        weights.extend([1.0, weight]);
-        if span + 1 < spans {
-            knots.extend([start + 2.0 * half; 2]);
-        }
-    }
-    points.push(point(hi, 1.0));
-    weights.push(1.0);
-    knots.extend([hi; 3]);
+    let (knots, poles) = quadratic_arc(spans, [lo, hi], |angle, middle| match middle {
+        Some(weight) => (point(angle, bulge / weight), weight),
+        None => (point(angle, 1.0), 1.0),
+    });
+    let (points, weights) = poles.into_iter().unzip();
     SolvedCurveGeometry::Nurbs(
         NurbsCurve::from_lanes(2, knots, points, Some(weights), false).expect("a NURBS curve"),
     )
@@ -833,26 +824,7 @@ fn a_cylinder_side_under_a_closed_tilted_cut_is_written() {
         ("top", "top", Sense::Reversed, "top"),
         ("seam.down", "seam", Sense::Reversed, "seam.up"),
     ];
-    let mut ring = Vec::new();
-    for (key, edge_key, sense, partner) in uses {
-        ir.geometry.coedges.push(Coedge {
-            id: id("coedge", key),
-            owner_loop: id("loop", "side"),
-            edge: id::<EdgeId>("edge", edge_key),
-            radial_next: id::<CoedgeId>("coedge", partner),
-            sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
-        ring.push(id::<CoedgeId>("coedge", key));
-    }
-    ir.geometry.loops.push(Loop {
-        id: id::<LoopId>("loop", "side"),
-        face: id("face", "band"),
-        boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).expect("a ring")),
-    });
-    ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", "side")]);
-    ir.finalize();
+    close_band_loop(&mut ir, "side", uses);
     assert_round_trip("cylinder side under a closed cut", &ir);
 }
 
@@ -1004,6 +976,41 @@ fn a_fillet_whose_nurbs_edge_bounds_its_height_is_written() {
         "{losses:#?}"
     );
     assert_round_trip("fillet", &ir);
+}
+
+/// A face with a pcurve on one of its coedges only is written with the pcurves
+/// of its edges.
+#[test]
+fn a_half_cylinder_with_a_pcurve_on_one_coedge_is_written() {
+    let mut ir = half_cylinder_under_a_cut(1.0);
+    let line = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+        cadmpeg_ir::math::Point2::new(0.0, 0.0),
+        cadmpeg_ir::math::Point2::new(1.0, 0.0),
+    );
+    let pcurve = id::<cadmpeg_ir::ids::PcurveId>("pcurve", "low");
+    ir.geometry
+        .pcurves
+        .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+            id: pcurve.clone(),
+            geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
+                line.expect("a parameter line"),
+            ),
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(None, None, None),
+        });
+    let low = id::<CoedgeId>("coedge", "low");
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| coedge.id == low)
+        .expect("the bottom coedge");
+    coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
+        pcurve,
+        isoparametric: None,
+        parameter_range: None,
+    }];
+    ir.finalize();
+    assert_round_trip("one stated pcurve", &ir);
 }
 
 /// A face whose patch pcurve would take the identity of a pcurve record
@@ -1313,32 +1320,73 @@ pub(super) fn reversed(mut ir: CadIr) -> CadIr {
     ir
 }
 
-/// Asserts that the test band is written with its seam, which runs from the
-/// vertex `first` to the vertex `second`.
-fn assert_seamed(label: &str, ir: &CadIr, [first, second]: [&str; 2]) {
-    assert_round_trip(label, ir);
-    let (_, losses) = written(ir);
-    let code = RhinoLossCode::WriterSeamEdgeAdded.kind().to_string();
-    let added = format!(
-        "is written with the seam edge test:band:edge#band.seam, the generator line between \
-         its ring vertices test:band:vertex#{first} and test:band:vertex#{second}"
-    );
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.starts_with(&code) && loss.contains(&added)),
-        "{label}: {losses:#?}"
-    );
+/// Gives the band face the one loop `name` over `uses`, each a coedge key, its
+/// edge key, its sense, and its radial partner, and finalizes the document.
+fn close_band_loop<'a>(
+    ir: &mut CadIr,
+    name: &str,
+    uses: impl IntoIterator<Item = (&'a str, &'a str, Sense, &'a str)>,
+) {
+    let mut ring = Vec::new();
+    for (key, edge_key, sense, partner) in uses {
+        ir.geometry.coedges.push(Coedge {
+            id: id("coedge", key),
+            owner_loop: id("loop", name),
+            edge: id::<EdgeId>("edge", edge_key),
+            radial_next: id::<CoedgeId>("coedge", partner),
+            sense,
+            pcurves: Vec::new(),
+            use_curve: None,
+        });
+        ring.push(id::<CoedgeId>("coedge", key));
+    }
+    ir.geometry.loops.push(Loop {
+        id: id::<LoopId>("loop", name),
+        face: id("face", "band"),
+        boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).expect("a ring")),
+    });
+    ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", name)]);
+    ir.finalize();
 }
 
-fn assert_unseamed(label: &str, ir: &CadIr, reason: &str) {
-    assert_kept_out(label, ir, reason);
+/// No write loss of `ir` carries `code`.
+#[track_caller]
+fn assert_no_loss_of(label: &str, ir: &CadIr, code: RhinoLossCode) {
     let (_, losses) = written(ir);
-    let code = RhinoLossCode::WriterSeamEdgeAdded.kind().to_string();
+    let code = code.kind().to_string();
     assert!(
         !losses.iter().any(|loss| loss.starts_with(&code)),
         "{label}: {losses:#?}"
     );
+}
+
+/// `ir` reads back with the measured geometry of the source, and one write loss
+/// carries `code` and every one of `fragments`.
+#[track_caller]
+fn assert_written_with_loss(label: &str, ir: &CadIr, code: RhinoLossCode, fragments: &[&str]) {
+    assert_round_trip(label, ir);
+    let (_, losses) = written(ir);
+    let code = code.kind().to_string();
+    assert!(
+        losses.iter().any(|loss| loss.starts_with(&code)
+            && fragments.iter().all(|fragment| loss.contains(fragment))),
+        "{label}: {losses:#?}"
+    );
+}
+
+/// Asserts that the test band is written with its seam, which runs from the
+/// vertex `first` to the vertex `second`.
+fn assert_seamed(label: &str, ir: &CadIr, [first, second]: [&str; 2]) {
+    let added = format!(
+        "is written with the seam edge test:band:edge#band.seam, the generator line between \
+         its ring vertices test:band:vertex#{first} and test:band:vertex#{second}"
+    );
+    assert_written_with_loss(label, ir, RhinoLossCode::WriterSeamEdgeAdded, &[&added]);
+}
+
+fn assert_unseamed(label: &str, ir: &CadIr, reason: &str) {
+    assert_kept_out(label, ir, reason);
+    assert_no_loss_of(label, ir, RhinoLossCode::WriterSeamEdgeAdded);
 }
 
 #[test]

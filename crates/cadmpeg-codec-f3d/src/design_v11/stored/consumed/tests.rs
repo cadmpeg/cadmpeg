@@ -125,7 +125,9 @@ fn run(ir: &mut CadIr, scope: &Scope, pairs: &[(u64, &str)]) -> (Restated, Vec<L
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut held = PairBodies::new();
     for (suffix, key) in pairs {
-        pair(&mut held, STREAM, *suffix, &body(key));
+        held.entry((STREAM.to_owned(), *suffix))
+            .and_modify(|held| *held = None)
+            .or_insert_with(|| Some(body(key)));
     }
     // The losses of an archive member's states join the document's losses
     // only after the states are committed.
@@ -239,10 +241,263 @@ fn a_suffix_that_no_pair_names_is_the_one_body_that_the_state_adds() {
         loss.code,
         F3dLossCode::FeatureBaseFeatureStateBodyAssumed.kind()
     );
+    assert!(loss.message.contains("the body entity suffix 7;"));
+}
 
-    // Two such suffixes leave the order of the bodies open.
-    let (mut ir, scope) = document(base(&[7, 8]), &[("base", &["a", "b"])]);
-    let before = ir.design.features[1].clone();
-    run(&mut ir, &scope, &[]);
-    assert_eq!(ir.design.features[1], before);
+#[test]
+fn suffixes_that_no_pair_names_are_the_other_bodies_that_the_state_adds() {
+    for (suffixes, pairs, expected, named) in [
+        (
+            &[7, 8, 9][..],
+            &[][..],
+            &["a", "b", "c"][..],
+            "the body entity suffixes 7, 8, 9, and no record states which body",
+        ),
+        // A pair names one of the bodies, and its suffix keeps its place.
+        (
+            &[7, 8, 9][..],
+            &[(8, "a")][..],
+            &["b", "a", "c"][..],
+            "the body entity suffixes 7, 9, and no record states which body",
+        ),
+        // One suffix is left for the one other body.
+        (
+            &[7, 8, 9][..],
+            &[(7, "c"), (8, "a")][..],
+            &["c", "a", "b"][..],
+            "the body entity suffix 9;",
+        ),
+    ] {
+        let (mut ir, scope) = document(
+            base(suffixes),
+            &[("before", &["x"]), ("base", &["x", "a", "b", "c"])],
+        );
+        let (_, losses) = run(&mut ir, &scope, pairs);
+        let FeatureOperation::Stored { bodies, .. } = &ir.design.features[1].definition.operation
+        else {
+            panic!("expected stored bodies")
+        };
+        let expected = expected.iter().map(|key| body(key)).collect::<Vec<_>>();
+        assert_eq!(bodies.as_deref(), Some(expected.as_slice()));
+        let [loss] = losses.as_slice() else {
+            panic!("expected one loss, got {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            F3dLossCode::FeatureBaseFeatureStateBodyAssumed.kind()
+        );
+        assert!(loss.message.contains(named), "{}", loss.message);
+    }
+}
+
+#[test]
+fn suffixes_that_no_pair_names_stay_native_where_the_state_adds_another_count() {
+    for (suffixes, after, pairs) in [
+        // Fewer bodies than suffixes, then more.
+        (&[7, 8][..], &["x", "a"][..], &[][..]),
+        (&[7, 8][..], &["x", "a", "b", "c"][..], &[][..]),
+        // One other body for two suffixes without a pair.
+        (&[7, 8, 9][..], &["x", "a", "b"][..], &[(7, "a")][..]),
+        // The state before the feature holds the body that a pair names.
+        (&[7, 8][..], &["x", "a"][..], &[(7, "x")][..]),
+        // One suffix twice does not select two bodies.
+        (&[7, 7][..], &["x", "a", "b"][..], &[][..]),
+        // The pairs of a suffix select two bodies.
+        (&[7, 8][..], &["x", "a", "b"][..], &[(7, "a"), (7, "b")][..]),
+    ] {
+        let (mut ir, scope) = document(base(suffixes), &[("before", &["x"]), ("base", after)]);
+        let before = ir.design.features[1].clone();
+        let (restated, found) = run(&mut ir, &scope, pairs);
+        assert_eq!(ir.design.features[1], before);
+        assert!(restated.0.is_empty());
+        assert_eq!(found, losses());
+    }
+}
+
+fn eval_with_base(
+    eval_key: &str,
+    scope_def: &ProductDefinitionId,
+    after: &str,
+    base: StateBase,
+    added: &[&str],
+    removed: &[&str],
+    has_content: bool,
+) -> Evaluation {
+    Evaluation {
+        id: EvaluationId::mint(format!("f3d:eval:evaluation#{eval_key}")).unwrap(),
+        scope: scope_def.clone(),
+        configuration: None,
+        of: Evaluated::State(Position::After(Member::Feature(id(after)))),
+        status: EvaluationStatus::Current,
+        content: has_content.then(|| StateContent {
+            base,
+            delta: StateDelta {
+                removed: removed
+                    .iter()
+                    .map(|k| cadmpeg_ir::design::refs::RecordRef::Body(body(k)))
+                    .collect(),
+                records: Topology {
+                    bodies: added
+                        .iter()
+                        .map(|key| Body {
+                            id: body(key),
+                            kind: BodyKind::Solid,
+                            transform: None,
+                            name: None,
+                            color: None,
+                            visible: None,
+                            unstated: None,
+                        })
+                        .collect(),
+                    ..Topology::default()
+                },
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    }
+}
+
+#[test]
+fn body_states_resolves_multi_hop_and_current_chains_and_deltas() {
+    use cadmpeg_ir::design::evaluation::CurrentState;
+    use cadmpeg_ir::design::scope::DesignScope;
+    let (mut ir, scope) = document(base(&[7]), &[]);
+    let def = scope.definition.clone();
+    ir.geometry.bodies.push(Body {
+        id: body("seed"),
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    });
+    let at_end = Position::After(Member::Feature(id("base")));
+    ir.design.scopes.push(DesignScope {
+        definition: def.clone(),
+        roots: Vec::new(),
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences: BTreeMap::new(),
+        current: vec![CurrentState {
+            at: at_end.clone(),
+            bodies: vec![body("seed"), body("missing_from_geom")],
+            poses: BTreeMap::new(),
+            status: EvaluationStatus::Current,
+            native_ref: None,
+        }],
+        unproduced: BTreeSet::new(),
+        unstated: None,
+    });
+    // Chain: base -> before (adds "a", removes "seed") -> Current(["seed", "missing_from_geom"])
+    ir.design.evaluations = vec![
+        eval_with_base(
+            "before",
+            &def,
+            "before",
+            StateBase::Current(at_end),
+            &["tmp"],
+            &[],
+            true,
+        ),
+        eval_with_base(
+            "base",
+            &def,
+            "base",
+            StateBase::Evaluation(EvaluationId::mint("f3d:eval:evaluation#before").unwrap()),
+            &["a"],
+            &["tmp", "seed"],
+            true,
+        ),
+    ];
+    let (_, losses) = run(&mut ir, &scope, &[(7, "a")]);
+    assert!(matches!(
+        &ir.design.features[1].definition.operation,
+        FeatureOperation::Stored { bodies: Some(b), .. } if b == &[body("a")]
+    ));
+    assert!(losses.is_empty());
+
+    // Direct ScopeBodies check confirms missing_from_geom is excluded and removed drops "tmp"/"seed".
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut resolver = ScopeBodies::new(&ctx, &ir, &scope);
+    let before_set: BTreeSet<&str> = resolver.resolve(0).unwrap().iter().copied().collect();
+    assert_eq!(
+        before_set,
+        BTreeSet::from([body("seed").as_str(), body("tmp").as_str()])
+    );
+    let base_set: BTreeSet<&str> = resolver.resolve(1).unwrap().iter().copied().collect();
+    assert_eq!(base_set, BTreeSet::from([body("a").as_str()]));
+}
+
+#[test]
+fn body_states_rejects_cycles_missing_targets_and_depth_over_limit() {
+    let (mut ir, scope) = document(base(&[7]), &[]);
+    let def = scope.definition.clone();
+    let id_a = EvaluationId::mint("f3d:eval:evaluation#a").unwrap();
+    let id_b = EvaluationId::mint("f3d:eval:evaluation#b").unwrap();
+    // Cycle a -> b -> a
+    ir.design.evaluations = vec![
+        eval_with_base(
+            "a",
+            &def,
+            "before",
+            StateBase::Evaluation(id_b.clone()),
+            &[],
+            &[],
+            true,
+        ),
+        eval_with_base(
+            "b",
+            &def,
+            "base",
+            StateBase::Evaluation(id_a.clone()),
+            &["x"],
+            &[],
+            true,
+        ),
+        eval_with_base("nocontent", &def, "base", StateBase::Empty, &[], &[], false),
+        eval_with_base(
+            "miss_eval",
+            &def,
+            "base",
+            StateBase::Evaluation(EvaluationId::mint("f3d:eval:evaluation#nope").unwrap()),
+            &[],
+            &[],
+            true,
+        ),
+        eval_with_base(
+            "miss_cur",
+            &def,
+            "base",
+            StateBase::Current(Position::After(Member::Feature(id("base")))),
+            &[],
+            &[],
+            true,
+        ),
+        eval_with_base("root", &def, "before", StateBase::Empty, &["x"], &[], true),
+        eval_with_base(
+            "hop1",
+            &def,
+            "base",
+            StateBase::Evaluation(EvaluationId::mint("f3d:eval:evaluation#root").unwrap()),
+            &[],
+            &[],
+            true,
+        ),
+    ];
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_state_chain_depth = 1;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut resolver = ScopeBodies::new(&ctx, &ir, &scope);
+    assert!(resolver.resolve(0).is_none()); // cycle
+    assert!(resolver.resolve(1).is_none()); // cycle
+    assert!(resolver.resolve(2).is_none()); // missing content
+    assert!(resolver.resolve(3).is_none()); // missing eval
+    assert!(resolver.resolve(4).is_none()); // missing current
+    assert!(resolver.resolve(5).is_some()); // depth 1 == limit
+    assert!(resolver.resolve(6).is_none()); // depth 2 > limit
 }

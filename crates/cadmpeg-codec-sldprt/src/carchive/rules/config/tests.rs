@@ -1,5 +1,7 @@
 //! Byte-level tests of the configuration object stream rules.
 
+use crate::test_support::carchive::read_with;
+use crate::test_support::cstring;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -123,23 +125,11 @@ fn a_directional_light_adds_three_f64_and_eight_bytes_to_the_light_body() {
     }
 }
 
-fn counted(text: &str) -> Vec<u8> {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let mut bytes = vec![
-        0xff,
-        0xfe,
-        0xff,
-        u8::try_from(units.len()).expect("short text"),
-    ];
-    bytes.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-    bytes
-}
-
 #[test]
 fn an_operator_token_object_holds_its_string_and_words() {
     let known = HashMap::from([(30, Arc::<str>::from("moRelOperator_c"))]);
     let mut bytes = vec![0x1e, 0x80];
-    bytes.extend(counted("="));
+    bytes.extend(cstring("="));
     bytes.extend(u32s(&[8, 0, 1, 3]));
     let len = bytes.len();
     bytes.extend([0xaa; 4]);
@@ -151,12 +141,12 @@ fn an_operator_token_object_holds_its_string_and_words() {
 
 #[test]
 fn the_name_token_is_the_quoted_string_with_lead_word_one() {
-    let mut bytes = counted("D1");
+    let mut bytes = cstring("D1");
     bytes.extend(u32s(&[1]));
-    bytes.extend(counted("\"D1@Sketch1\" = 3"));
+    bytes.extend(cstring("\"D1@Sketch1\" = 3"));
     bytes.extend(u32s(&[0]));
     let name = bytes.len();
-    bytes.extend(counted("\"D1@Sketch1\""));
+    bytes.extend(cstring("\"D1@Sketch1\""));
     bytes.extend(u32s(&[1, 0, 12, 1]));
     let arena = DecodeArena::new();
     let (ctx, _root) =
@@ -179,7 +169,7 @@ fn an_extended_visual_block_can_end_after_its_five_strings_and_four_bytes() {
     bytes.extend(b"moUnitsTable_c");
     let short = |bytes: &[u8]| {
         run(bytes, 18_000, HashMap::new(), |r| {
-            let end = super::short_visual_tail_end(r, 0)?;
+            let end = super::short_visual_tail_end(r, 0);
             r.p = end.unwrap_or(0);
             Ok(V::None)
         })
@@ -266,11 +256,9 @@ fn visual_properties_in_a_fold_can_end_before_the_fold_identities() {
     bytes.extend(2_u16.to_le_bytes());
     bytes.extend([3, 0, 4, 0]);
     bytes.extend(crate::test_support::carchive::declaration("moCompFace_c"));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(18000));
-    assert_eq!(super::fold_identities_after(&reader, 0), None);
-    reader.open.push((Arc::from("moUnFold_c"), 0));
-    assert_eq!(super::fold_identities_after(&reader, 0), Some(26));
+    read_with(&bytes, Some(18000), |reader| {
+        assert_eq!(super::fold_identities_after(reader, 0), None);
+        reader.open.push((Arc::from("moUnFold_c"), 0));
+        assert_eq!(super::fold_identities_after(reader, 0), Some(26));
+    });
 }

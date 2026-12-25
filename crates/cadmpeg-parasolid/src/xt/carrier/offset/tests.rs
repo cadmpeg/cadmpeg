@@ -528,15 +528,6 @@ fn intersection_null_vector_is_invariant_under_row_scaling() {
     assert!(super::null_vector_3x4([[0.; 4]; 3]).is_none());
 }
 #[test]
-fn periodic_lift_avoids_overflowing_the_parameter_difference() {
-    let lifted = super::lift_periodic_parameter(-1e308, 1e308, 1e307);
-    assert!(lifted.is_finite());
-    assert!((lifted / 1e308 - 1.).abs() < 4. * f64::EPSILON);
-    assert_eq!(super::lift_periodic_parameter(0., 1., 2.), 2.);
-    assert_eq!(super::lift_periodic_parameter(0., -1., 2.), -2.);
-}
-
-#[test]
 fn derivative_bounds_ignore_common_weight_scale() {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
 
@@ -905,10 +896,40 @@ fn a_serialized_lane_on_an_offset_cylinder_continues_across_the_seam() {
     }
 }
 
+#[test]
+fn a_procedural_surface_without_periods_of_its_own_has_those_of_its_cache() {
+    use std::f64::consts::TAU;
+    let (mut ir, offset) = offset_cylinder_model(0.0, None, 10.0, 2.0);
+    let cylinder = ir.geometry.surfaces[0].geometry.solved().cloned();
+    let cached = ir
+        .geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == offset)
+        .expect("the offset surface");
+    let SurfaceGeometry::Procedural { cache, .. } = &mut cached.geometry else {
+        panic!("a procedural surface");
+    };
+    *cache = cylinder;
+    let geometry = cached.geometry.clone();
+    ir.geometry.procedural_surfaces.clear();
+    assert_eq!(
+        super::SupportParameterMaps::default().periods(&ir, &geometry),
+        [Some(TAU), None]
+    );
+    assert_eq!(
+        super::surface_parameter_periods_with_index(
+            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
+            &offset
+        ),
+        [Some(TAU), None]
+    );
+}
+
 /// A derived lane of `surface` in `ir` after periodic continuation.
 fn continued_lane(ir: &CadIr, surface: &SurfaceId, mut uv: Vec<Point2>) -> Vec<Point2> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-    super::unwrap_periodic_lane(
+    cadmpeg_ir::geometry::periods::unwrap_lane(
         super::surface_parameter_periods_with_index(&index, surface),
         &mut uv,
     );
@@ -946,25 +967,27 @@ fn a_derived_lane_on_an_offset_cylinder_continues_across_the_seam() {
     );
 }
 
-#[test]
-fn a_derived_lane_on_a_periodic_b_surface_continues_across_its_knot_domain_end() {
-    // Degree-1 U knots `0 0 1 2 3 4 4` over five poles: the active knot
-    // domain is [0, 4], so the U period is 4.
+/// The degree-one prism over a square ring of five poles, periodic in U on
+/// `u_knots`, from `z = 0` to `z = 1`.
+fn periodic_prism(u_knots: Vec<f64>) -> NurbsSurface {
     let poles = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)]
         .into_iter()
         .map(|(x, y)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
         .collect::<Vec<_>>();
-    let nurbs = NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-            1,
-            vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
-            true,
-        ),
+    NurbsSurface::from_lanes(
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, u_knots, true),
         cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
         cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(poles, None),
         false,
     )
-    .expect("a periodic B-surface");
+    .expect("a periodic B-surface")
+}
+
+#[test]
+fn a_derived_lane_on_a_periodic_b_surface_continues_across_its_knot_domain_end() {
+    // Degree-1 U knots `0 0 1 2 3 4 4` over five poles: the active knot
+    // domain is [0, 4], so the U period is 4.
+    let nurbs = periodic_prism(vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0]);
     let surface = SurfaceId::mint("test:model:surface#periodic-nurbs").expect("identity");
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
@@ -1050,21 +1073,7 @@ fn a_derived_lane_on_an_analytic_support_unwraps_its_angles() {
 
 #[test]
 fn a_cached_procedural_periodic_nurbs_reports_its_parameter_periods() {
-    let poles = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)]
-        .into_iter()
-        .map(|(x, y)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
-        .collect::<Vec<_>>();
-    let nurbs = NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-            1,
-            vec![0.5, 0.5, 1.5, 2.5, 3.5, 4.5, 4.5],
-            true,
-        ),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(poles, None),
-        false,
-    )
-    .expect("periodic surface");
+    let nurbs = periodic_prism(vec![0.5, 0.5, 1.5, 2.5, 3.5, 4.5, 4.5]);
     let surface = SurfaceId::mint("xt:s0:blend-surf#0").expect("id");
     let construction =
         cadmpeg_ir::ids::ProceduralSurfaceId::mint("xt:s0:blend#0").expect("procedural id");

@@ -7,10 +7,13 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendPosition, BendSet, BendSpec, Convert, ConvertFrom, CornerBreak, Flange,
-    FlangeHeight, Hem, HemForm, NormalSide, RadiusSide, Relief, ReliefShape, SheetMetal,
-    SheetMetalKind, SheetMetalRule,
+    FlangeHeight, HeightDatum, Hem, HemForm, NormalSide, RadiusSide, Relief, ReliefShape,
+    SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+
+/// How far (rad) a bend may lie from a right angle and still state the outer-sharp datum.
+const RIGHT_ANGLE_TOLERANCE: f64 = 1e-9;
 
 fn owned(source: &Source<'_>, role: &str) -> Option<ParameterId> {
     source.parameters.iter().find_map(|parameter| {
@@ -29,8 +32,6 @@ fn role(key: &str) -> Option<&'static str> {
         "length" => "Length",
         "tipGap" => "Gap",
         "angle" | "bendAngle" => "Angle",
-        "depth" => "AlongDistance",
-        "secondDirectionDepth" => "AgainstDistance",
         _ => return None,
     })
 }
@@ -49,6 +50,12 @@ fn required_flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
 }
 
 pub(super) fn assumption(source: &Source<'_>) -> Option<super::Assumption> {
+    if source.kind() == Some("sheetMetalHem") && source.peek_tag("hemAlignment") == Some("OUTER") {
+        return Some((
+            crate::loss::OnshapeLossCode::HemPlacementAssumed,
+            "the file does not state how hemAlignment OUTER places the fold; it is read as starting at the selected edge",
+        ));
+    }
     let keys: &[&str] = match source.kind() {
         Some("sheetMetalFlange") => &["isPartialFlange"],
         Some("sheetMetalCornerBreak") if source.peek_tag("blendType") == Some("FILLET") => {
@@ -63,6 +70,31 @@ pub(super) fn assumption(source: &Source<'_>) -> Option<super::Assumption> {
             crate::loss::OnshapeLossCode::SheetMetalControlsAssumed,
             "absent sheet-metal controls are read as full-edge flanges or circular symmetric radius corner breaks",
         ))
+}
+
+/// The readings of a flange that place its faces and its height datum by assumption.
+pub(in crate::reader::design) fn flange_placement_assumed(
+    kind: &SheetMetalKind,
+) -> impl Iterator<Item = &'static str> {
+    let flange = match kind {
+        SheetMetalKind::Flange(flange) => Some(flange),
+        _ => None,
+    };
+    let face = match flange.and_then(|flange| flange.position.as_ref()) {
+        Some(BendPosition::MaterialInside) => Some(
+            "flangeAlignment OUTER is read as the outer face of the flange on the selected edge (ONSHAPE-4440)",
+        ),
+        Some(BendPosition::MaterialOutside) => Some(
+            "flangeAlignment INNER is read as the inner face of the flange on the selected edge (ONSHAPE-4440)",
+        ),
+        _ => None,
+    };
+    let datum = flange
+        .is_some_and(|flange| flange.height_datum.is_some())
+        .then_some(
+            "the distance of a right-angle flange is read from the intersection of the outer faces (ONSHAPE-4440)",
+        );
+    face.into_iter().chain(datum)
 }
 
 pub(super) fn project<'a>(
@@ -150,7 +182,7 @@ pub(super) fn project<'a>(
             }
             let position = flange_position(source.tag("flangeAlignment"))?;
             let input = context.state(source);
-            let ids = picks::ids(source, "edges")?;
+            let ids = picks::references(source, "edges")?;
             let edges =
                 picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
             let reverse = required_flag(source, "oppositeDirection")?;
@@ -162,6 +194,10 @@ pub(super) fn project<'a>(
                 reverse,
             )?;
 
+            let bend = source.quantity("bendAngle", Some)?;
+            let height_datum = ((bend - std::f64::consts::FRAC_PI_2).abs()
+                <= RIGHT_ANGLE_TOLERANCE)
+                .then_some(HeightDatum::OuterSharp);
             let radius = if required_flag(source, "useDefaultRadius")? {
                 Some(bound(
                     context.owned(
@@ -189,14 +225,15 @@ pub(super) fn project<'a>(
                     relief: None,
                 },
                 rule: rule_id.clone(),
-                height_datum: None,
+                height_datum,
                 position: Some(position),
+                corner: None,
                 outline: None,
             })
         }
         Some("sheetMetalHem") => {
             let input = context.state(source);
-            let ids = picks::ids(source, "edges")?;
+            let ids = picks::references(source, "edges")?;
             let edges =
                 picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
             let form = hem_form(source, shared)?;
@@ -224,6 +261,7 @@ pub(super) fn project<'a>(
     };
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: source.unread(),
         source_settings: std::collections::BTreeMap::default(),
     })))
@@ -322,8 +360,8 @@ fn unfold(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<SheetMetalK
 
 fn flange_position(value: Option<&str>) -> Reading<BendPosition> {
     match value {
-        Some("INNER") => Ok(BendPosition::MaterialInside),
-        Some("OUTER") => Ok(BendPosition::MaterialOutside),
+        Some("INNER") => Ok(BendPosition::MaterialOutside),
+        Some("OUTER") => Ok(BendPosition::MaterialInside),
         Some("BEND") => Ok(BendPosition::AtEdge),
         Some("MIDDLE") => Ok(BendPosition::TangentToSide),
         _ => Err("flangeAlignment has no exact bend placement".into()),
@@ -345,11 +383,11 @@ mod tests {
     fn flange_alignment_forms() {
         assert_eq!(
             flange_position(Some("INNER")).unwrap(),
-            BendPosition::MaterialInside
+            BendPosition::MaterialOutside
         );
         assert_eq!(
             flange_position(Some("OUTER")).unwrap(),
-            BendPosition::MaterialOutside
+            BendPosition::MaterialInside
         );
         assert_eq!(flange_position(Some("BEND")).unwrap(), BendPosition::AtEdge);
         assert_eq!(
@@ -571,55 +609,33 @@ fn minimal_gap(
     ))
 }
 
+/// The span of the extruded wall along its profile normal: a contour flange has no direction of
+/// its own that a turned travel could state.
 fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::shared::Span<Length>> {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::options::SymmetricMeasure;
     let reversed = source.flag("oppositeExtrudeDirection")?;
-    let amount = |key, reverse| {
-        source
-            .quantity(key, |v| Length::new(if reverse { -v } else { v }))
-            .map(|v| {
-                let parameter = role(key).and_then(|role| owned(source, role));
-                match parameter {
-                    Some(id) if reverse => cadmpeg_ir::design::dimension::Dimension::Negated(id),
-                    _ => bound(parameter, v),
-                }
-            })
-    };
     let end = match source.tag("endBound") {
-        Some("BLIND") => Limit::Amount(amount("depth", reversed)?),
+        Some("BLIND") => {
+            let parameter = owned(source, "AlongDistance");
+            Limit::Amount(super::signed_length(source, "depth", parameter, false)?)
+        }
         Some("THROUGH_ALL") => Limit::ThroughAll,
         _ => return Err("sheet-metal extrusion bound remains native".into()),
     };
-    if source.flag("symmetric")? {
-        return match end {
-            Limit::Amount(amount) => Ok(Span::Symmetric {
-                amount: Some(amount),
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            }),
-            _ => Ok(Span::Between {
-                start: Box::new(Limit::ThroughAll),
-                end: Box::new(end),
-            }),
-        };
-    }
-    let start = if source.flag("hasSecondDirection")? {
-        match source.tag("secondDirectionBound") {
-            Some("BLIND") => Limit::Amount(amount(
-                "secondDirectionDepth",
-                source.flag("secondDirectionOppositeDirection")? != reversed,
-            )?),
-            Some("THROUGH_ALL") => Limit::ThroughAll,
-            _ => return Err("sheet-metal second extrusion bound remains native".into()),
+    let symmetric = source.flag("symmetric")?;
+    let span = match end {
+        Limit::Amount(total) if symmetric => Span::symmetric(total, SymmetricMeasure::Total),
+        end if symmetric => Span::each_side(end),
+        end if source.flag("hasSecondDirection")? => {
+            let start = super::second_end(source, owned(source, "AgainstDistance"), reversed)?
+                .filter(|limit| !matches!(limit, Limit::Next))
+                .ok_or("sheet-metal second extrusion bound remains native")?;
+            Span::between(start, end)
         }
-    } else {
-        Limit::AtOrigin
+        end => Span::one_side(end),
     };
-    Ok(Span::Between {
-        start: Box::new(start),
-        end: Box::new(end),
-    })
+    Ok(if reversed { span.turned() } else { span })
 }
 
 fn conversion(

@@ -6,6 +6,7 @@ use crate::history::{
 use crate::history_records::{AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalTopology};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_core::serde_erase::json;
+use std::collections::HashMap;
 
 #[test]
 fn mirror_plane_candidate_uses_unique_primary_when_persistent_identity_is_absent() {
@@ -139,7 +140,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
             state(
                 1,
                 crate::history_records::AsmHistoricalTopology {
-                    faces: vec![10],
+                    faces: vec![10].into(),
                     face_surfaces: vec![crate::history_records::AsmHistoricalCarrierBinding {
                         entity: 10,
                         carrier: 20,
@@ -165,7 +166,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
             std::slice::from_ref(&operand),
             &[],
             &[],
-            std::slice::from_ref(&history),
+            (std::slice::from_ref(&history), &HashMap::new()),
             &crate::test_support::origin_types::origin_design_types(
                 "f3d:Design/MetaStream.dat",
                 39,
@@ -192,7 +193,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
             std::slice::from_ref(&operand),
             &[],
             &[],
-            std::slice::from_ref(&history),
+            (std::slice::from_ref(&history), &HashMap::new()),
             &crate::test_support::origin_types::origin_design_types(
                 "f3d:Design/MetaStream.dat",
                 39,
@@ -301,7 +302,7 @@ fn historical_mirror_plane_requires_one_exact_plane_in_the_selected_state() {
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let topology = || AsmHistoricalTopology {
-        faces: vec![27],
+        faces: vec![27].into(),
         face_surfaces: vec![AsmHistoricalCarrierBinding {
             entity: 27,
             carrier: 41,
@@ -567,7 +568,7 @@ fn bound_mirror_plane_with_history_count(
                     state(
                         1,
                         AsmHistoricalTopology {
-                            faces: vec![face],
+                            faces: vec![face].into(),
                             face_surfaces: vec![AsmHistoricalCarrierBinding {
                                 entity: face,
                                 carrier: 200,
@@ -593,7 +594,7 @@ fn bound_mirror_plane_with_history_count(
         std::slice::from_ref(&operand),
         &[],
         &identities,
-        &histories,
+        (&histories, &HashMap::new()),
         design_types,
     );
     scope
@@ -741,11 +742,11 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
     let topology = |surface: Surface| match surface {
         Surface::Absent => AsmHistoricalTopology::default(),
         Surface::Unbound => AsmHistoricalTopology {
-            faces: vec![10],
+            faces: vec![10].into(),
             ..Default::default()
         },
         Surface::Plane | Surface::Cylinder => AsmHistoricalTopology {
-            faces: vec![10],
+            faces: vec![10].into(),
             face_surfaces: vec![AsmHistoricalCarrierBinding {
                 entity: 10,
                 carrier: 20,
@@ -843,7 +844,7 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
             std::slice::from_ref(&operand),
             &[],
             &[],
-            histories,
+            (histories, &HashMap::new()),
             &crate::test_support::origin_types::origin_design_types(
                 "f3d:Design/MetaStream.dat",
                 39,
@@ -1030,6 +1031,7 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
                 reference: None,
                 work_plane_construction: None,
                 input_selections: None,
+                work_plane_entity: None,
             });
         }
         let operand: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
@@ -1050,7 +1052,7 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
             std::slice::from_ref(&operand),
             &[],
             &[],
-            std::slice::from_ref(&history),
+            (std::slice::from_ref(&history), &HashMap::new()),
             &types,
         );
         let construction = scopes[0]
@@ -1217,7 +1219,7 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
             std::slice::from_ref(&operand),
             std::slice::from_ref(&face),
             &[],
-            std::slice::from_ref(&history),
+            (std::slice::from_ref(&history), &HashMap::new()),
             &types,
         );
         scopes[0]

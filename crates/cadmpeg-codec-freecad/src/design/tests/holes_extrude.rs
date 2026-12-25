@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design holes-extrude transfer unit tests.
 
-use crate::test_support::test_archive::{archive, assert_valid_document};
+use crate::test_support::feature_of;
+use crate::test_support::test_archive::{archive, assert_valid_document, decode_document};
 use crate::{test_support::non_placement_losses, FcstdCodec};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -1263,19 +1264,8 @@ fn preserves_linkless_partdesign_extrusion_profile_and_direction() {
  <Property name="Midplane" type="App::PropertyBool"><Bool value="false"/></Property>
  <Property name="Reversed" type="App::PropertyBool"><Bool value="false"/></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("linkless pad");
-    let feature = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|feature| crate::test_support::of_object(feature, "Pad"))
-        .unwrap();
+    let result = decode_document(document).expect("linkless pad");
+    let feature = feature_of(result.ir(), "Pad");
     let Operation::Extrude(extrude) = &feature.definition.operation else {
         panic!("pad")
     };
@@ -1322,20 +1312,9 @@ fn rejects_ambiguous_profile_carriers_without_selecting_a_sketch() {
   <Property name="Length" type="App::PropertyLength"><Float value="5"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("ambiguous profile carriers");
+    let result = decode_document(document).expect("ambiguous profile carriers");
     for name in ["MultipleTargets", "CompetingAliases"] {
-        let feature = result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, name))
-            .unwrap();
+        let feature = feature_of(result.ir(), name);
         let Operation::Extrude(extrude) = &feature.definition.operation else {
             panic!("{name}")
         };
@@ -1766,9 +1745,11 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
                     matches!(&feature.definition.operation, Operation::Native { kind, .. } if kind.as_str() == format!("fcstd:PartDesign::{name}"))
                 );
             }
-            assert_eq!(
-                crate::test_support::non_component_losses(result.report()).len(),
-                2
+            crate::test_support::assert_native_feature_losses(
+                &result,
+                &["Pad", "Pocket"],
+                "feature.native-kind-retained",
+                false,
             );
             assert_valid_document(result.ir());
         }

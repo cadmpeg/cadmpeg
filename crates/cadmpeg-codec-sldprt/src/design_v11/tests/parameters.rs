@@ -2,6 +2,7 @@
 //! Parameter decode tests of the v11 design of a part.
 
 use super::*;
+use crate::test_support::design;
 
 const EPS_VALUE: f64 = 1.0e-9;
 const EPS_ANGLE: f64 = 1.0e-12;
@@ -26,12 +27,13 @@ fn owner(native: &crate::native::SldprtNative, name: &str) -> cadmpeg_ir::design
     crate::history::project::neutral_feature_id(&record.id).unwrap()
 }
 
-fn parameter_named<'a>(
-    ir: &'a CadIr,
+/// The parameter of `parameters` whose name is `name`.
+#[track_caller]
+fn listed<'a>(
+    parameters: &'a [cadmpeg_ir::design::parameter::DesignParameter],
     name: &str,
 ) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    ir.design
-        .parameters
+    parameters
         .iter()
         .find(|parameter| {
             parameter
@@ -40,7 +42,15 @@ fn parameter_named<'a>(
                 .map(cadmpeg_core::text::NonBlankString::as_str)
                 == Some(name)
         })
-        .unwrap()
+        .unwrap_or_else(|| panic!("{name}: {parameters:#?}"))
+}
+
+#[track_caller]
+pub(super) fn parameter_named<'a>(
+    ir: &'a CadIr,
+    name: &str,
+) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
+    listed(&ir.design.parameters, name)
 }
 
 mod thin_revolve;
@@ -49,8 +59,7 @@ mod thin_revolve;
 fn native_operation_keeps_properties_and_binds_dimensions() {
     use cadmpeg_ir::design::options::{BlankText, NativeOption};
 
-    let source = with_history(
-        sldprt_with_body(&triangle_body()),
+    let result = decoded_history(
         br#"<Keywords Name="Part">
             <Feature Name="Odd" Type="CustomOperation" id="11" Mode="custom" Empty=" ">
                 <Dimension Name="D1">12.5mm</Dimension>
@@ -59,14 +68,8 @@ fn native_operation_keeps_properties_and_binds_dimensions() {
         </Keywords>"#,
         &[],
     );
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let ir = result.ir();
-    let feature = feature_named(ir, "Odd");
+    let feature = design::feature(ir, "Odd");
     let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
         panic!("native operation")
     };
@@ -113,7 +116,7 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
     let [scope] = ir.design.scopes.as_slice() else {
         panic!("one scope");
     };
-    let boss = feature_named(&ir, "Boss").id.clone();
+    let boss = design::feature(&ir, "Boss").id.clone();
     assert!(ir
         .design
         .features
@@ -299,12 +302,7 @@ fn parameters_with_scalars_and_records(
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let ir = part_with_history(keywords, &[]);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let mut read = parameter_readings(&native);
     for (feature, name, value, scalar) in readings {
         let owner = owner(&native, feature);
@@ -355,6 +353,7 @@ fn parameters_with_scalars_and_records(
         stated: stated.iter().copied().collect(),
         named: std::collections::HashMap::new(),
         numbered: std::collections::HashSet::new(),
+        shown: std::collections::HashSet::new(),
     };
     let mut decoded = decoded;
     for (feature, name, scalar) in named {
@@ -458,7 +457,7 @@ fn a_dimension_caches_the_stored_value_not_its_display() {
     );
     let named = |feature: &str, name: &str| {
         let owner = cadmpeg_ir::design::parameter::ParameterOwner::Feature(
-            feature_named(&ir, feature).id.clone(),
+            design::feature(&ir, feature).id.clone(),
         );
         parameters
             .iter()
@@ -546,18 +545,6 @@ fn an_unread_kind_keeps_the_number_its_bound_scalar_stores() {
         &[],
         Some(UnitSymbol::Mm),
     );
-    let named = |name: &str| {
-        parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some(name)
-            })
-            .unwrap_or_else(|| panic!("{name}: {parameters:#?}"))
-    };
     for (name, text, value) in [
         (
             "D2",
@@ -567,7 +554,7 @@ fn an_unread_kind_keeps_the_number_its_bound_scalar_stores() {
         ("D4", "3", Some(ParameterValue::Integer(3))),
         ("D5", "7", None),
     ] {
-        let parameter = named(name);
+        let parameter = listed(&parameters, name);
         assert!(
             matches!(&parameter.kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension"),
             "{name}"
@@ -587,7 +574,7 @@ fn an_unread_kind_keeps_the_number_its_bound_scalar_stores() {
     assert!(
         unvalued.message.ends_with(&format!(
             ": 1 whose feature holds no scalar under the dimension's name ({})",
-            named("D5").id.as_str()
+            listed(&parameters, "D5").id.as_str()
         )),
         "{}",
         unvalued.message
@@ -636,7 +623,7 @@ fn a_length_display_is_a_literal_in_the_part_length_unit() {
     );
     let named = |feature: &str| {
         let owner = cadmpeg_ir::design::parameter::ParameterOwner::Feature(
-            feature_named(&ir, feature).id.clone(),
+            design::feature(&ir, feature).id.clone(),
         );
         parameters
             .iter()
@@ -899,20 +886,8 @@ fn a_contested_bound_scalar_gives_no_value() {
         Some(UnitSymbol::Mm),
         None,
     );
-    let named = |name: &str| {
-        parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some(name)
-            })
-            .unwrap_or_else(|| panic!("{name}: {parameters:#?}"))
-    };
     for name in ["D1", "D2"] {
-        let parameter = named(name);
+        let parameter = listed(&parameters, name);
         assert!(
             matches!(&parameter.kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension"),
             "{name}: {parameter:#?}"
@@ -925,8 +900,8 @@ fn a_contested_bound_scalar_gives_no_value() {
         unvalued.message.ends_with(&format!(
             ": 2 whose scalars' parameter classes the decoder's class sources name differently \
              ({}, {})",
-            named("D1").id.as_str(),
-            named("D2").id.as_str()
+            listed(&parameters, "D1").id.as_str(),
+            listed(&parameters, "D2").id.as_str()
         )),
         "{}",
         unvalued.message
@@ -982,29 +957,17 @@ fn an_archive_class_that_differs_from_the_stated_class_gives_no_value() {
         Some(UnitSymbol::Mm),
         None,
     );
-    let named = |name: &str| {
-        parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some(name)
-            })
-            .unwrap_or_else(|| panic!("{name}: {parameters:#?}"))
-    };
-    let d1 = named("D1");
+    let d1 = listed(&parameters, "D1");
     assert!(
         matches!(&d1.kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension"),
         "{d1:#?}"
     );
     assert_eq!(d1.value, None);
     assert_eq!(
-        named("D2").kind,
+        listed(&parameters, "D2").kind,
         Some(ValueKind::Quantity(Quantity::LENGTH))
     );
-    assert!(named("D2").value.is_some());
+    assert!(listed(&parameters, "D2").value.is_some());
     let unvalued = note_of(&notes, SldprtLossCode::DesignParameterValueUnread)
         .expect("the dimension with no value is named");
     assert!(
@@ -1265,6 +1228,7 @@ fn a_bare_reference_of_the_same_kind_is_a_neutral_link() {
 #[test]
 fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_or_text() {
     use crate::design_read::parameters::ParameterValue as Stored;
+    use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
@@ -1313,70 +1277,74 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         )],
         Some(UnitSymbol::Mm),
     );
-    let named = |name: &str| {
-        parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some(name)
-            })
-            .unwrap_or_else(|| panic!("{name}: {parameters:#?}"))
-    };
-    let text = |text: &str| {
+    let text = |text: &str, names: &str| {
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens: vec![ExpressionToken::Text(text.to_owned())],
-            unplaced: Vec::new(),
+            unplaced: vec![ParameterRef {
+                target: RefTarget::Parameter(listed(&parameters, names).id.clone()),
+                through: None,
+            }],
         })
     };
-    let wall = named("wall").id.clone();
+    let wall = listed(&parameters, "wall").id.clone();
     assert_eq!(
-        named("D1").kind,
+        listed(&parameters, "D1").kind,
         Some(ValueKind::Quantity(Quantity::LENGTH))
     );
     assert_eq!(
-        named("D1").definition,
+        listed(&parameters, "D1").definition,
         neutral_definition("$0 * 1[mm]", &[&wall])
     );
-    for (name, whole) in [
-        ("D2", "\"wall\""),
-        ("D3", "\"D1@Boss\""),
-        ("D4", "\"D1@Boss\""),
+    for (name, whole, names) in [
+        ("D2", "\"wall\"", "wall"),
+        ("D3", "\"D1@Boss\"", "D1"),
+        ("D4", "\"D1@Boss\"", "D1"),
     ] {
         assert_eq!(
-            named(name).kind,
+            listed(&parameters, name).kind,
             Some(ValueKind::Quantity(Quantity::ANGLE)),
             "{name}"
         );
-        assert_eq!(named(name).definition, text(whole), "{name}");
+        assert_eq!(
+            listed(&parameters, name).definition,
+            text(whole, names),
+            "{name}"
+        );
     }
     assert_eq!(
-        named("D5").kind,
+        listed(&parameters, "D5").kind,
         Some(ValueKind::Quantity(Quantity::LENGTH))
     );
-    assert_eq!(named("D5").definition, text("\"wall\""));
+    assert_eq!(
+        listed(&parameters, "D5").definition,
+        text("\"wall\"", "wall")
+    );
     // A global set to a count is one reference, stated with no value to test
     // it against, as an equation-manager line that is one reference is.
     assert_eq!(
-        named("count").kind,
+        listed(&parameters, "count").kind,
         Some(ValueKind::Quantity(Quantity::REAL))
     );
-    assert_eq!(named("D6").kind, Some(ValueKind::Integer));
+    assert_eq!(listed(&parameters, "D6").kind, Some(ValueKind::Integer));
     assert_eq!(
-        named("count").definition,
-        neutral_definition("$0", &[&named("D6").id])
+        listed(&parameters, "count").definition,
+        neutral_definition("$0", &[&listed(&parameters, "D6").id])
     );
     // Two dimensions of the one unread kind, one set to the other.
     assert!(
-        matches!(&named("D7").kind, Some(ValueKind::Native(_))),
+        matches!(&listed(&parameters, "D7").kind, Some(ValueKind::Native(_))),
         "{:?}",
-        named("D7").kind
+        listed(&parameters, "D7").kind
     );
-    assert_eq!(named("D8").kind, named("D7").kind);
-    assert_eq!(named("D8").definition, text("\"D7@Pattern\""));
+    assert_eq!(
+        listed(&parameters, "D8").kind,
+        listed(&parameters, "D7").kind
+    );
+    assert_eq!(
+        listed(&parameters, "D8").definition,
+        text("\"D7@Pattern\"", "D7")
+    );
     // D7's bare number holds no value, which its own note names.
     let as_text = losses
         .iter()
@@ -1395,7 +1363,7 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
             loss.message
         );
     }
-    let id = |name: &str| named(name).id.as_str().to_owned();
+    let id = |name: &str| listed(&parameters, name).id.as_str().to_owned();
     assert!(
         disagrees.message.starts_with("1 parameters")
             && disagrees
@@ -1449,23 +1417,11 @@ fn a_reference_in_an_inch_document_states_its_product_in_inches() {
         &[],
         Some(UnitSymbol::In),
     );
-    let named = |name: &str| {
-        parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some(name)
-            })
-            .unwrap_or_else(|| panic!("{name}: {parameters:#?}"))
-    };
     // 5 inches is the stored 127 mm; the same text read in millimetres
     // would disagree with it.
     assert_eq!(
-        named("D1").definition,
-        neutral_definition("$0 * 1[in]", &[&named("wall").id])
+        listed(&parameters, "D1").definition,
+        neutral_definition("$0 * 1[in]", &[&listed(&parameters, "wall").id])
     );
     assert!(losses.is_empty(), "{losses:?}");
 }
@@ -1556,6 +1512,7 @@ mod literal_cache;
 mod outside_timeline;
 mod pmi_bounds;
 mod sheet_metal_thickness;
+mod shown;
 mod text;
 mod unclassed;
 mod unread;

@@ -5,6 +5,7 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::rigid_transform_at;
 use crate::bytes::f64s_at;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
@@ -46,8 +47,6 @@ const TEN_REFERENCE_COMPACT_FRAME: usize = 466;
 
 /// Ordered reference counts of the compact `CoilPrimitive` form.
 const COMPACT_COIL_REFERENCE_COUNTS: [usize; 2] = [7, 8];
-
-const EPS_SCOPES_VALID_RIGHT_HANDED_COIL_TRANSFORM_E10: f64 = 1.0e-10;
 
 /// Decode the fixed discriminator block of the closed Coil scope forms.
 ///
@@ -160,19 +159,11 @@ pub(super) fn exact_coil_placement(
                         scope.record_index,
                     ) =>
             {
-                let values = f64s_at::<16>(
-                    bytes,
-                    transform_start.checked_add(coil_modern_matrix::MATRIX)?,
-                )?;
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.into_iter().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
                 Some(crate::records::identity::Located {
-                    value: crate::records::sketch_placement::SketchPlacementMatrix::try_from(
-                        transform,
-                    )
-                    .ok()?,
+                    value: rigid_transform_at(
+                        bytes,
+                        transform_start.checked_add(coil_modern_matrix::MATRIX)?,
+                    )?,
                     offset: u64::try_from(transform_start.checked_add(coil_modern_matrix::MATRIX)?)
                         .ok()?,
                 })
@@ -220,17 +211,11 @@ pub(super) fn exact_coil_placement(
                     && bytes.get(transform_start + coil_matrix::EXPLICIT_FORM_MARKER)
                         == Some(&0) =>
             {
-                let values =
-                    f64s_at::<16>(bytes, transform_start.checked_add(coil_matrix::MATRIX)?)?;
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.into_iter().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
                 Some(crate::records::identity::Located {
-                    value: crate::records::sketch_placement::SketchPlacementMatrix::try_from(
-                        transform,
-                    )
-                    .ok()?,
+                    value: rigid_transform_at(
+                        bytes,
+                        transform_start.checked_add(coil_matrix::MATRIX)?,
+                    )?,
                     offset: u64::try_from(transform_start.checked_add(coil_matrix::MATRIX)?)
                         .ok()?,
                 })
@@ -239,7 +224,7 @@ pub(super) fn exact_coil_placement(
         };
         if explicit_transform
             .as_ref()
-            .is_some_and(|matrix| !valid_right_handed_coil_transform(&matrix.value))
+            .is_some_and(|matrix| !matrix.value.is_right_handed())
         {
             return None;
         }
@@ -508,25 +493,6 @@ fn exact_coil_face_selection(
         }))
     })()
     .transpose()
-}
-
-fn valid_right_handed_coil_transform(
-    transform: &crate::records::sketch_placement::SketchPlacementMatrix,
-) -> bool {
-    let radial = [transform[0][0], transform[1][0], transform[2][0]];
-    let tangent = [transform[0][1], transform[1][1], transform[2][1]];
-    let axis = [transform[0][2], transform[1][2], transform[2][2]];
-    let cross = [
-        radial[1] * tangent[2] - radial[2] * tangent[1],
-        radial[2] * tangent[0] - radial[0] * tangent[2],
-        radial[0] * tangent[1] - radial[1] * tangent[0],
-    ];
-    cross
-        .into_iter()
-        .zip(axis)
-        .map(|(left, right)| left * right)
-        .sum::<f64>()
-        > 1.0 - EPS_SCOPES_VALID_RIGHT_HANDED_COIL_TRANSFORM_E10
 }
 
 pub(super) fn exact_coil_discriminators(
@@ -896,17 +862,8 @@ fn exact_long_coil_transform_values(
     bytes: &[u8],
     start: usize,
 ) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
-    let values = f64s_at::<16>(bytes, start.checked_add(77)?)?;
-    if !exact_long_coil_matrix(bytes, start) {
-        return None;
-    }
-    let mut transform = [[0.0; 4]; 4];
-    for (ordinal, value) in values.into_iter().enumerate() {
-        transform[ordinal / 4][ordinal % 4] = value;
-    }
-    let transform =
-        crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform).ok()?;
-    valid_right_handed_coil_transform(&transform).then_some(transform)
+    let transform = rigid_transform_at(bytes, start.checked_add(77)?)?;
+    (exact_long_coil_matrix(bytes, start) && transform.is_right_handed()).then_some(transform)
 }
 
 pub(super) fn bind_coil_extent_from_parameters(

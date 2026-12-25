@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lofts in the v11 design layer (§6.3).
 
-use cadmpeg_ir::design::construction::{Relation, Subject};
+use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::construction::ConstructionInput;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{
     Guide, Loft, LoftShape, PointCondition, PointSection, Section, SectionForm, Spine,
 };
-use cadmpeg_ir::design::options::{NativeOptions, SectionCondition, Targets};
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::options::{NativeOptions, SectionCondition};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-use super::body::{construction, input, output, Source};
+use super::body::{names_bodies, output, Source, TARGET_BODIES};
 use crate::design::feature_project::sweep_loft::{loft_groups, LoftGroups};
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{DesignLoftConstruction, DesignLoftEndCondition};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -31,7 +30,7 @@ pub(super) fn loft(
         sections,
         rails,
         centerline,
-    } = loft_groups(stored, groups).ok()?;
+    } = loft_groups(stored, groups, &[]).ok()?;
     let is_point =
         |group: &DesignConstructionOperandGroup| group.role() == DesignOperandRole::ROLE_0X21;
     let (start, sections) = match sections.as_slice() {
@@ -100,18 +99,9 @@ pub(super) fn loft(
         }
         merge
     });
-    let targets = match stored.operation {
-        DesignExtrudeOperation::NewBody => Targets::unread(Anchor::Input),
-        _ => Targets::Selected(source.role_members(
-            |role| {
-                matches!(
-                    role,
-                    DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-                )
-            },
-            "the target bodies",
-        )),
-    };
+    let targets = source.targets(stored.operation, source.holds_bodies(), |source| {
+        source.role_members(names_bodies, TARGET_BODIES)
+    });
     let spine = centerline.map(|centerline| Spine::Centerline {
         path: source.members(Some(centerline), "the centerline"),
         sections: None,
@@ -275,13 +265,7 @@ fn point(
     let selection = source.members(Some(group), "a point section");
     let resolved = source.read.point_position(&selection);
     PointSection {
-        point: construction(
-            vec![input(
-                selection,
-                Some((Subject::Whole, Relation::Coincident)),
-            )],
-            resolved,
-        ),
+        point: Construction::new(vec![ConstructionInput::coincident(selection)], resolved),
         condition: point_condition(condition, operand, source),
     }
 }

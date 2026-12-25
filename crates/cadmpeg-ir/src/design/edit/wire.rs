@@ -3,14 +3,14 @@
 //! and rewrites of its positions, measures, and constructions. Each walk
 //! keeps its own stack.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
 
 use super::{malformed, EditError};
-use crate::design::refs::Position;
+use crate::design::refs::{Member, Position};
 
 /// A state a record reads geometry from.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,49 +149,62 @@ pub(super) fn rewrite<T: Serialize + DeserializeOwned>(
     Ok(true)
 }
 
-/// The wire forms of positions.
-pub(super) fn positions(positions: &[Position]) -> Result<Vec<Json>, EditError> {
-    positions
+fn position_key(node: &Json) -> Option<(&str, &str)> {
+    let object = node.as_object().filter(|o| o.len() == 2)?;
+    let value = object.get("value")?;
+    match kind(object)? {
+        "start" => Some(("start", value.as_str()?)),
+        "after" => {
+            let member = value.as_object().filter(|o| o.len() == 2)?;
+            let arm = kind(member)?;
+            matches!(arm, "feature" | "container").then_some((arm, member.get("value")?.as_str()?))
+        }
+        _ => None,
+    }
+}
+
+/// Tells whether a wire value is one of `positions`.
+fn position_matcher(positions: &[Position]) -> impl Fn(&Json) -> bool + '_ {
+    let keys: HashSet<_> = positions
         .iter()
-        .map(|position| crate::hash::finite_json::to_json_value(position).map_err(malformed))
-        .collect()
+        .map(|position| match position {
+            Position::Start(container) => ("start", container.as_str()),
+            Position::After(Member::Feature(feature)) => ("feature", feature.as_str()),
+            Position::After(Member::Container(container)) => ("container", container.as_str()),
+        })
+        .collect();
+    move |node| position_key(node).is_some_and(|key| keys.contains(&key))
 }
 
 /// Replaces every position of `from` with `to`, and reports whether it
 /// replaced one.
-pub(super) fn retarget(value: &mut Json, from: &[Json], to: &Json) -> bool {
-    let mut changed = false;
-    let mut stack = vec![value];
-    while let Some(node) = stack.pop() {
-        if from.contains(node) {
-            node.clone_from(to);
-            changed = true;
-            continue;
-        }
-        match node {
-            Json::Array(items) => stack.extend(items.iter_mut()),
-            Json::Object(object) => stack.extend(object.values_mut()),
-            Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
-        }
-    }
-    changed
+pub(super) fn retarget(value: &mut Json, from: &[Position], to: &Json) -> bool {
+    replace_nodes(value, position_matcher(from), to)
 }
 
 /// Re-anchors every selection pinned to a position of `from` to `Current`
 /// (§5.8), and reports whether it re-anchored one.
-pub(super) fn re_anchor(value: &mut Json, from: &[Json]) -> bool {
+pub(super) fn re_anchor(value: &mut Json, from: &[Position]) -> bool {
+    let matches = position_matcher(from);
+    let pinned = |node: &Json| {
+        matches!(node, Json::Object(object)
+            if object.len() == 2
+                && kind(object) == Some("pinned")
+                && object.get("value").is_some_and(&matches))
+    };
+    replace_nodes(value, pinned, &cadmpeg_core::json!({ "kind": "current" }))
+}
+
+/// Replaces every outermost node that `matches` holds of with `to`, and
+/// reports whether it replaced one.
+fn replace_nodes(value: &mut Json, matches: impl Fn(&Json) -> bool, to: &Json) -> bool {
     let mut changed = false;
     let mut stack = vec![value];
     while let Some(node) = stack.pop() {
-        if let Json::Object(object) = node {
-            let pinned = object.len() == 2
-                && kind(object) == Some("pinned")
-                && object.get("value").is_some_and(|at| from.contains(at));
-            if pinned {
-                *node = cadmpeg_core::json!({ "kind": "current" });
-                changed = true;
-                continue;
-            }
+        if matches(node) {
+            node.clone_from(to);
+            changed = true;
+            continue;
         }
         match node {
             Json::Array(items) => stack.extend(items.iter_mut()),
@@ -302,7 +315,7 @@ pub(super) struct Target {
 impl Target {
     /// Whether the target lies in the deleted extent, whose records are
     /// `lost`, or in a deleted evaluation, whose `StateRef`s are `states`.
-    pub(super) fn deleted(&self, lost: &BTreeSet<String>, states: &[Json]) -> bool {
+    pub(super) fn deleted(&self, lost: &BTreeSet<String>, states: &HashSet<Json>) -> bool {
         match &self.state {
             Some(state) => states.contains(state),
             None => !self.ids.is_empty() && self.ids.iter().all(|id| lost.contains(id)),

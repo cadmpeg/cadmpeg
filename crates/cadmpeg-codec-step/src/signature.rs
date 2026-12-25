@@ -21,7 +21,7 @@ pub(crate) fn decode_payload(
             at += 1;
             continue;
         }
-        if let Some(end) = crate::lex::print_control_end(input, at) {
+        if let Some(end) = cadmpeg_ir::part21::lex::print_control_end(input, at) {
             if end <= payload.end {
                 at = end;
                 continue;
@@ -197,41 +197,42 @@ fn validate_algorithm_identifier(value: &[u8]) -> Result<(), &'static str> {
 fn validate_octet_string(tag: u8, value: &[u8]) -> Result<(), &'static str> {
     match tag {
         0x04 => Ok(()),
-        0x24 => {
-            let mut chunks = Ber::new(value);
-            while chunks.remaining()? > 0 {
-                let (chunk_tag, chunk_value) = chunks.take()?;
-                validate_octet_string(chunk_tag, chunk_value)?;
-            }
-            Ok(())
-        }
+        0x24 => validate_octet_chunks(value),
         _ => Err("invalid CMS OCTET STRING"),
     }
+}
+
+/// Checks each chunk of a constructed OCTET STRING.
+fn validate_octet_chunks(value: &[u8]) -> Result<(), &'static str> {
+    let mut chunks = Ber::new(value);
+    while chunks.remaining()? > 0 {
+        let (chunk_tag, chunk_value) = chunks.take()?;
+        validate_octet_string(chunk_tag, chunk_value)?;
+    }
+    Ok(())
 }
 
 fn validate_subject_key_identifier(tag: u8, value: &[u8]) -> Result<(), &'static str> {
     match tag {
         0x80 => Ok(()),
-        0xa0 => {
-            let mut chunks = Ber::new(value);
-            while chunks.remaining()? > 0 {
-                let (chunk_tag, chunk_value) = chunks.take()?;
-                validate_octet_string(chunk_tag, chunk_value)?;
-            }
-            Ok(())
-        }
+        0xa0 => validate_octet_chunks(value),
         _ => Err("invalid CMS subject key identifier"),
     }
 }
 
-fn validate_digest_algorithms(value: &[u8]) -> Result<(), &'static str> {
-    let mut algorithms = Ber::new(value);
-    if algorithms.remaining()? == 0 {
-        return Err("CMS SignedData has no digest algorithm");
+/// Checks a set that holds at least one SEQUENCE. `empty` is the error for a
+/// set with none.
+fn validate_sequences(
+    value: &[u8],
+    empty: &'static str,
+    validate: fn(&[u8]) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let mut members = Ber::new(value);
+    if members.remaining()? == 0 {
+        return Err(empty);
     }
-    while algorithms.remaining()? > 0 {
-        let algorithm = algorithms.take_tag(0x30)?;
-        validate_algorithm_identifier(algorithm)?;
+    while members.remaining()? > 0 {
+        validate(members.take_tag(0x30)?)?;
     }
     Ok(())
 }
@@ -271,17 +272,6 @@ fn validate_signer_info(value: &[u8]) -> Result<(), &'static str> {
     require_empty(&signer)
 }
 
-fn validate_signer_infos(value: &[u8]) -> Result<(), &'static str> {
-    let mut signers = Ber::new(value);
-    if signers.remaining()? == 0 {
-        return Err("CMS SignedData has no signer");
-    }
-    while signers.remaining()? > 0 {
-        validate_signer_info(signers.take_tag(0x30)?)?;
-    }
-    Ok(())
-}
-
 fn require_empty(ber: &Ber<'_>) -> Result<(), &'static str> {
     (ber.remaining()? == 0)
         .then_some(())
@@ -311,7 +301,11 @@ fn validate_detached_cms(input: &[u8]) -> Result<(), &'static str> {
 
     let mut signed_data = Ber::new(signed_data_value);
     validate_integer(signed_data.take_tag(0x02)?)?;
-    validate_digest_algorithms(signed_data.take_tag(0x31)?)?;
+    validate_sequences(
+        signed_data.take_tag(0x31)?,
+        "CMS SignedData has no digest algorithm",
+        validate_algorithm_identifier,
+    )?;
     let encap_content_info = signed_data.take_tag(0x30)?;
     let mut encap_content_info = Ber::new(encap_content_info);
     encap_content_info.take_tag(0x06)?;
@@ -335,7 +329,7 @@ fn validate_detached_cms(input: &[u8]) -> Result<(), &'static str> {
                 }
             }
             0x31 => {
-                validate_signer_infos(value)?;
+                validate_sequences(value, "CMS SignedData has no signer", validate_signer_info)?;
                 require_empty(&signed_data)?;
                 return Ok(());
             }

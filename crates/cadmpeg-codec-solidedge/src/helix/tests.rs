@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{HelicalSection, HelicalSweep, HelixLaw, HelixShape};
@@ -11,8 +9,9 @@ use cadmpeg_ir::design::options::{Boolean, Hand, NativeOption};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::sketches::sketch_id;
+use crate::test_support::decode;
+use crate::test_support::design_errors;
 use crate::test_support::{helix_document, HelixSpec, Member2d, ProfileFrame, Slot, EXTENT_SET};
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
@@ -24,30 +23,12 @@ const XY: ProfileFrame = ProfileFrame {
     x_axis: [1.0, 0.0, 0.0],
 };
 
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("synthetic helix value")
-}
-
 fn codes(result: &DecodeResult) -> Vec<String> {
     result
         .report()
         .losses
         .iter()
         .map(|loss| loss.code.local_code().to_owned())
-        .collect()
-}
-
-fn design_errors(result: &DecodeResult) -> Vec<String> {
-    let mut ir = result.ir().clone();
-    ir.source = None;
-    cadmpeg_ir::validate::validate_neutral(&ir)
-        .expect("validation runs")
-        .findings
-        .into_iter()
-        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-        .map(|finding| finding.message)
         .collect()
 }
 
@@ -88,10 +69,10 @@ fn assert_vector(found: [f64; 3], expected: [f64; 3]) {
 }
 
 #[test]
-fn a_negative_rotation_helix_runs_along_the_axis() {
+fn a_right_hand_helix_runs_along_the_axis() {
     let result = helix(&HelixSpec::default());
     let sweep = sweep_of(&result);
-    assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Left)));
+    assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Right)));
     assert_vector(axis_of(sweep), [0.0, 1.0, 0.0]);
     let frame = sweep
         .helix
@@ -133,6 +114,7 @@ fn a_negative_rotation_helix_runs_along_the_axis() {
     let found = codes(&result);
     assert!(!found.contains(&"feature.kind-unknown".to_owned()));
     assert!(!found.contains(&"feature.extent-unread".to_owned()));
+    assert!(!found.contains(&"feature.helix-hand-assumed".to_owned()));
 }
 
 #[test]
@@ -159,19 +141,21 @@ fn the_end_value_runs_against_the_axis() {
     });
     let sweep = sweep_of(&result);
     assert_vector(axis_of(sweep), [0.0, -1.0, 0.0]);
-    assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Left)));
+    assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Right)));
+    assert!(!codes(&result).contains(&"feature.helix-hand-assumed".to_owned()));
 }
 
 #[test]
-fn hand_value_one_is_right() {
+fn hand_value_one_is_assumed_left() {
     let result = helix(&HelixSpec {
         hand: 1.0,
         ..HelixSpec::default()
     });
     assert_eq!(
         sweep_of(&result).helix.hand,
-        Some(Dimension::Literal(Hand::Right))
+        Some(Dimension::Literal(Hand::Left))
     );
+    assert!(codes(&result).contains(&"feature.helix-hand-assumed".to_owned()));
 }
 
 #[test]
@@ -196,6 +180,28 @@ fn an_oblique_axis_gives_the_radial_direction_from_the_axis() {
         .expect("synthetic helix value");
     let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
     assert_vector([x.x, x.y, x.z], [0.8, -0.6, 0.0]);
+}
+
+#[test]
+fn a_spline_profile_gives_the_radial_direction() {
+    // A closed spline that starts and ends at (0, 10) mm.
+    const POLES: &[[f64; 2]] = &[[0.0, 0.010], [0.004, 0.014], [-0.004, 0.014], [0.0, 0.010]];
+    let result = decode(helix_document(
+        &XY,
+        &[Member2d::Spline(POLES, &[(4, 0.0), (4, 1.0)])],
+        &HelixSpec {
+            axis_direction: [1.0, 0.0, 0.0],
+            ..HelixSpec::default()
+        },
+    ));
+    let frame = sweep_of(&result)
+        .helix
+        .placement
+        .resolved
+        .as_ref()
+        .expect("synthetic helix value");
+    let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
+    assert_vector([x.x, x.y, x.z], [0.0, 1.0, 0.0]);
 }
 
 fn unread(result: &DecodeResult) {
@@ -273,6 +279,19 @@ fn a_feature_without_a_profile_is_unread() {
     unread(&decode(helix_document(&XY, &[], &HelixSpec::default())));
 }
 
+/// The stored angle of the decoded helix taper.
+#[track_caller]
+fn angle_taper(result: &DecodeResult) -> f64 {
+    let HelixShape::Helix {
+        taper: Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(Dimension::Literal(angle))),
+        ..
+    } = &sweep_of(result).helix.shape
+    else {
+        panic!("expected angle taper")
+    };
+    angle.get()
+}
+
 #[test]
 fn taper_angle_sign_sets_radius_direction() {
     for angle in [-0.24, -0.12, 0.12, 0.24] {
@@ -280,15 +299,8 @@ fn taper_angle_sign_sets_radius_direction() {
             taper_angle: angle,
             ..HelixSpec::default()
         });
-        let HelixShape::Helix {
-            taper:
-                Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(Dimension::Literal(value))),
-            ..
-        } = &sweep_of(&result).helix.shape
-        else {
-            panic!("expected angle taper")
-        };
-        assert!((value.get() + angle).abs() <= EPS_VALUE);
+        let value = angle_taper(&result);
+        assert!((value + angle).abs() <= EPS_VALUE);
     }
 }
 
@@ -551,15 +563,8 @@ fn angle_taper_side_sets_the_radius_direction() {
             taper_side: side,
             ..HelixSpec::default()
         });
-        let HelixShape::Helix {
-            taper:
-                Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(Dimension::Literal(angle))),
-            ..
-        } = &sweep_of(&result).helix.shape
-        else {
-            panic!("angle taper")
-        };
-        assert!((angle.get() - sign * 0.12).abs() <= EPS_VALUE);
+        let angle = angle_taper(&result);
+        assert!((angle - sign * 0.12).abs() <= EPS_VALUE);
         assert!(!codes(&result).contains(&"feature.helix-taper-side-assumed".to_owned()));
     }
 }
@@ -717,4 +722,258 @@ fn a_named_option_that_does_not_read_marks_the_helix_as_incomplete() {
 fn a_helix_whose_slots_read_is_not_marked_as_incomplete() {
     let result = helix(&HelixSpec::default());
     assert_eq!(result.ir().design.features[0].unstated, None);
+}
+
+fn helix_cutout_with_axis_length(
+    function: &str,
+    height: f64,
+    pitch: f64,
+    turns: f64,
+    axis_length: Option<f64>,
+) -> DecodeResult {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_group, slot_object, Object,
+        EXTENT_CLASSES, EXTENT_SET,
+    };
+    let mut body = part_body_with_profile(function, 128, EXTENT_SET + 1);
+    let end = body.len() - 128 - 4;
+    body.resize(end + 640, 0);
+    // Write a SYSTEMTIME-shaped non-thin-wall word block at offset 624.
+    body[end + 624..end + 628].copy_from_slice(&0_u32.to_le_bytes());
+    body[end + 628..end + 632].copy_from_slice(&1_u32.to_le_bytes());
+    body[end + 632..end + 636].copy_from_slice(&0x0006_07e6_u32.to_le_bytes());
+    body[end + 636..end + 640].copy_from_slice(&0x0012_001c_u32.to_le_bytes());
+    let mut extra = profile_group(EXTENT_SET, &XY, 1, 200, &circle());
+    let mut axis = vec![0_u8; 77 - 8];
+    axis[12 - 8] = 3;
+    for (at, value) in [
+        (13, 0.0_f64),
+        (21, 0.0),
+        (29, 0.0),
+        (37, 0.0),
+        (45, 1.0),
+        (53, 0.0),
+    ] {
+        axis[at - 8..at - 8 + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    if let Some(len) = axis_length {
+        axis[69 - 8..69 - 8 + 8].copy_from_slice(&len.to_le_bytes());
+    }
+    body[end + 68..end + 72].copy_from_slice(&600_u32.to_le_bytes());
+    extra.push(Object {
+        id: 600,
+        form: 16,
+        flags: 0,
+        body: axis,
+    });
+    for (index, (after, value)) in [
+        (96, 29.0),
+        (156, 13.0),
+        (184, height),
+        (212, pitch),
+        (240, turns),
+        (268, 2.0),
+        (520, 1.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = 601 + u32::try_from(index).unwrap();
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+        extra.push(slot_object(id, Slot::Double(value)).unwrap());
+    }
+    decode(feature_with_groups(body, extra, &EXTENT_CLASSES))
+}
+
+#[test]
+fn helix_cutout_and_axis_length_fallback_ignore_non_list_tail() {
+    let cutout =
+        helix_cutout_with_axis_length("JMHelixCutoutFunction", 0.0, 0.002, 0.0, Some(0.01));
+    let sweep = sweep_of(&cutout);
+    assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Right)));
+    assert!(matches!(
+        sweep.output.boolean,
+        Some(Boolean::Apply {
+            op: cadmpeg_ir::design::options::BooleanOp::Cut,
+            ..
+        })
+    ));
+    let found = codes(&cutout);
+    assert!(found.contains(
+        &crate::loss::SolidEdgeLossCode::FeatureHelixCutoutAssumed
+            .note("")
+            .code
+            .local_code()
+            .to_owned()
+    ));
+    assert!(!found.contains(&"feature.helix-thin-wall-native".to_owned()));
+    assert!(!found.contains(&"feature.extent-unread".to_owned()));
+
+    let derived_pitch =
+        helix_cutout_with_axis_length("JMHelixProtrusionFunction", 0.0, 0.0, 5.0, Some(0.2));
+    let HelixShape::Helix {
+        law:
+            Some(HelixLaw::PitchHeight {
+                pitch: Some(Dimension::Literal(p)),
+                height: Some(Dimension::Literal(h)),
+            }),
+        ..
+    } = &sweep_of(&derived_pitch).helix.shape
+    else {
+        panic!("expected pitch and height law");
+    };
+    assert!((p.get() - 40.0).abs() <= EPS_VALUE);
+    assert!((h.get() - 200.0).abs() <= EPS_VALUE);
+
+    let refused = helix_cutout_with_axis_length("JMHelixCutoutFunction", 0.0, 0.002, 0.0, None);
+    assert!(matches!(
+        refused.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn helix_notes_name_object_and_truncated_thin_wall_slot_is_unread() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_group, slot_object, Object,
+        EXTENT_CLASSES, EXTENT_SET,
+    };
+    let mut body = part_body_with_profile("JMHelixProtrusionFunction", 128, EXTENT_SET + 1);
+    let end = body.len() - 128 - 4;
+    // Truncate inside the 5-entry thin-wall list after writing its header.
+    body.resize(end + 660, 0);
+    body[end + 624..end + 628].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
+    body[end + 628..end + 632].copy_from_slice(&5_u32.to_le_bytes());
+    body[end + 632..end + 636].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+    let mut extra = profile_group(EXTENT_SET, &XY, 1, 200, &circle());
+    let mut axis = vec![0_u8; 77 - 8];
+    axis[12 - 8] = 3;
+    axis[45 - 8..45 - 8 + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+    body[end + 68..end + 72].copy_from_slice(&600_u32.to_le_bytes());
+    extra.push(Object {
+        id: 600,
+        form: 16,
+        flags: 0,
+        body: axis,
+    });
+    for (index, (after, value)) in [
+        (96, 29.0),
+        (156, 13.0),
+        (184, 0.02),
+        (212, 0.01),
+        (240, 2.0),
+        (268, 2.0),
+        (380, 9.0),
+        (352, 0.1),
+        (520, 1.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = 601 + u32::try_from(index).unwrap();
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+        extra.push(slot_object(id, Slot::Double(value)).unwrap());
+    }
+    let result = decode(feature_with_groups(body, extra, &EXTENT_CLASSES));
+    let taper_note = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "feature.helix-taper-side-assumed")
+        .unwrap();
+    assert!(
+        taper_note.message.contains("feature object 0x"),
+        "{}",
+        taper_note.message
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.extent-unread"
+            && loss.message.contains("thin_wall_")));
+}
+
+#[test]
+fn helix_with_clean_end_before_optional_slots_reads_and_cutoff_slot_errors() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_group, slot_object, EXTENT_CLASSES,
+        EXTENT_SET,
+    };
+
+    let build = |keep_after_end: usize| {
+        let mut body = part_body_with_profile("JMHelixProtrusionFunction", 128, EXTENT_SET + 1);
+        let end = body.len() - 128 - 4;
+        body.resize(end + 524, 0);
+        let mut extra = profile_group(
+            EXTENT_SET,
+            &XY,
+            1,
+            200,
+            &[Member2d::Circle([0.01, 0.0, 0.001])],
+        );
+        for (index, (after, slot)) in [
+            (
+                68,
+                Slot::Axis {
+                    point: [0.0, 0.0, 0.0],
+                    direction: [0.0, 1.0, 0.0],
+                },
+            ),
+            (96, Slot::Double(29.0)),
+            (156, Slot::Double(13.0)),
+            (184, Slot::Double(0.02)),
+            (212, Slot::Double(0.005)),
+            (240, Slot::Double(4.0)),
+            (268, Slot::Double(2.0)),
+            (352, Slot::Double(0.0)),
+            (408, Slot::Double(0.0)),
+            (436, Slot::Double(0.0)),
+            (464, Slot::Double(0.0)),
+            (492, Slot::Double(0.0)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = 600 + u32::try_from(index).unwrap();
+            if let Some(object) = slot_object(id, slot) {
+                body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+                extra.push(object);
+            }
+        }
+        body.truncate(end + keep_after_end);
+        decode(feature_with_groups(body, extra, &EXTENT_CLASSES))
+    };
+
+    let before_taper_side = build(360);
+    assert_eq!(sweep_of(&before_taper_side).native_options.len(), 2);
+
+    let before_end_radius = build(470);
+    assert_eq!(sweep_of(&before_end_radius).native_options.len(), 5);
+
+    let cutoff_end_radius = build(494);
+    unread(&cutoff_end_radius);
+
+    let types = crate::psm::TypeTable::parse(&crate::test_support::type_table(&[], &[])).unwrap();
+    let (cluster_bytes, map_bytes) = crate::test_support::cluster_and_map(&[]);
+    let map = crate::psm::SpaceMap::parse(&map_bytes).unwrap();
+    let maps = [(0, map)];
+    let cluster = crate::psm::Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+    let clean = vec![0_u8; 360];
+    let clean_obj = crate::psm::Object {
+        id: 10,
+        form: 0,
+        flags: 0,
+        bytes: &clean,
+    };
+    assert_eq!(super::taper_side(&cluster, &types, &clean_obj, 0), Ok(None));
+    let cutoff = vec![0_u8; 382];
+    let cutoff_obj = crate::psm::Object {
+        id: 10,
+        form: 0,
+        flags: 0,
+        bytes: &cutoff,
+    };
+    assert!(super::taper_side(&cluster, &types, &cutoff_obj, 0).is_err());
 }

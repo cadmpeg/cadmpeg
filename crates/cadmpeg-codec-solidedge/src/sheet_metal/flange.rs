@@ -24,24 +24,20 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
 
 use super::{
-    millimetres, option_key, positive, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
-    METHOD_CODE_MAX, METHOD_NEUTRAL_FACTOR,
+    code_of, millimetres, option_key, positive, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
+    METHOD_NEUTRAL_FACTOR,
 };
-use crate::extents::{
-    dimension_value, double_slot, is, named, slot, DIMENSION_CLASS, MM_PER_M, PART_CLASS,
-};
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::extents::{dimension_slot, double_slot, is, named, named_of_class, slot, MM_PER_M};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{edge_line, sheet_edges, UNREAD_EDGE_RECORD};
+use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The function of a flange.
 const FUNCTION: &str = "JMMultiFlangeFunction";
-/// The class of an edge selection.
-const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 /// The class of the object that binds a flange value to a document variable.
 const RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
 
@@ -118,23 +114,6 @@ fn bound_objects(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
         .collect()
 }
 
-/// The value of the `CLSID_JDim` in the slot `after` bytes past the name.
-fn jdim(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-    after: usize,
-    what: &str,
-) -> Result<f64, String> {
-    let id = slot(object, end, after)?;
-    let (found, class) = named(cluster, types, id, what)?;
-    if class != DIMENSION_CLASS {
-        return Err(format!("the {what} object is of class {class}"));
-    }
-    dimension_value(&found, what)
-}
-
 fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
     positive(metres).ok_or_else(|| format!("the {what} {metres} is not positive"))
 }
@@ -175,7 +154,7 @@ impl Slots<'_, '_> {
     }
 
     fn jdim(&self, after: usize, what: &str) -> Result<f64, String> {
-        jdim(self.cluster, self.types, self.object, self.end, after, what)
+        dimension_slot(self.cluster, self.types, self.object, self.end, after, what)
     }
 
     /// Whether a relation binds the object in the slot to a document variable.
@@ -185,10 +164,7 @@ impl Slots<'_, '_> {
 
     fn edges(&self) -> Result<(OrderedSelection, bool), String> {
         let id = slot(self.object, self.end, flange_slots::EDGE)?;
-        let (proxy, class) = named(self.cluster, self.types, id, "edge")?;
-        if class != PROXY_CLASS {
-            return Err(format!("the edge object is of class {class}"));
-        }
+        let proxy = named_of_class(self.cluster, self.types, id, "edge", PROXY_CLASS)?;
         sheet_edges(&proxy)
     }
 
@@ -341,14 +317,8 @@ fn bend_method(
     if governed && !own {
         return;
     }
-    if let (Some(key), Some(code)) = (
-        option_key("bend_method"),
-        (0..=METHOD_CODE_MAX).find(|n| is(code, f64::from(*n))),
-    ) {
-        options.insert(
-            key,
-            NativeOption::Integer(Dimension::Literal(i64::from(code))),
-        );
+    if let (Some(key), Some(code)) = (option_key("bend_method"), code_of(code)) {
+        options.insert(key, NativeOption::Integer(Dimension::Literal(code)));
     }
     let value = take(losses, object, slots.double(value_at, what)).and_then(|value| {
         if value_at == flange_slots::NEUTRAL_FACTOR {
@@ -474,7 +444,8 @@ fn flange(
     // A value bound to a document variable follows the rule (§15.3), which
     // the feature states as `None`.
     let governed = !ir.design.sheet_metal_rules.is_empty();
-    let radius = if governed && matches!(slots.bound(flange_slots::RADIUS, bound), Ok(true)) {
+    let radius_bound = slots.bound(flange_slots::RADIUS, bound);
+    let radius = if governed && matches!(radius_bound, Ok(true)) {
         None
     } else {
         take(
@@ -486,7 +457,7 @@ fn flange(
         )
     };
     let mut overrides = Vec::new();
-    if radius.is_some() && matches!(slots.bound(flange_slots::RADIUS, bound), Ok(false)) {
+    if radius.is_some() && matches!(radius_bound, Ok(false)) {
         overrides.push("bend_radius");
     }
     let side = take(losses, object, slots.double(flange_slots::SIDE, "side"));
@@ -668,8 +639,10 @@ fn flange(
                 .map(|rule| rule.id.clone()),
             height_datum,
             position,
+            corner: None,
             outline: None,
         }),
+        allowance: None,
         native_options,
         source_settings: NativeOptions::new(),
     }
@@ -685,23 +658,12 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let bound = bound_objects(cluster, types);
-    for entry in listed {
-        let Kind::Function(Some(function)) = &entry.kind else {
-            continue;
-        };
-        if function != FUNCTION {
-            continue;
-        }
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
+    let feature_indices = feature_indices(&ir.design.features);
+    let mut bound = None;
+    for (object_id, _, object, end) in
+        part_functions(cluster, types, listed, |function| function == FUNCTION)
+    {
+        let bound = bound.get_or_insert_with(|| bound_objects(cluster, types));
         let slots = Slots {
             cluster,
             types,
@@ -713,15 +675,14 @@ pub(crate) fn project(
             dropped: false,
         };
         let operation = FeatureOperation::SheetMetal(Box::new(flange(
-            &slots,
-            entry.object,
-            ir,
-            &bound,
-            &mut found,
+            &slots, object_id, ir, bound, &mut found,
         )));
         let dropped = found.dropped;
-        let id = feature_id(entry.object);
-        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+        let id = feature_id(object_id);
+        if let Some(feature) = feature_indices
+            .get(&id)
+            .and_then(|&index| ir.design.features.get_mut(index))
+        {
             feature.definition.operation = operation;
             if dropped {
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);

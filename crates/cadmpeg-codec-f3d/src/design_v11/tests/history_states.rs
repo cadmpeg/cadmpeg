@@ -89,6 +89,79 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
     }
 }
 
+/// The stored states of the design follow its own timeline, also where the name
+/// of the flat-pattern asset sorts before the name of the Design asset.
+#[test]
+fn the_timeline_of_a_flat_pattern_is_the_later_one() {
+    use crate::loss::F3dLossCode;
+
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let root = crate::tree::file_root_id();
+    ir.model.product_definitions.push(definition(
+        root.as_str(),
+        ProductDefinition::root(root.clone(), ExternalDocument::default()).storage,
+        &["f3d:brep:entity#1"],
+    ));
+    let scopes = [scope(STREAM, DesignFeatureKind::Extrude, 10)];
+    let extrude = crate::record_ids::neutral_feature_id(&scopes[0]);
+    let timelines = [timeline(FLAT_PATTERN, 0, &[20]), timeline(STREAM, 0, &[10])];
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
+        namespace
+            .set_arena(ctx, "design_feature_timelines", &timelines)
+            .unwrap();
+        namespace
+            .set_arena(ctx, "design_parameter_scopes", &scopes)
+            .unwrap();
+        namespace
+            .set_arena(
+                ctx,
+                crate::design_v11::records::HISTORIES,
+                &[crate::history_records::AsmHistory::new(
+                    "f3d:BREP.test:asm-history#0".into(),
+                    0,
+                    None,
+                    false,
+                    Vec::new(),
+                )],
+            )
+            .unwrap();
+        super::super::project(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            cadmpeg_core::decode::DecodeDepth::Design,
+            &std::collections::HashMap::new(),
+            crate::design_v11::Reads::default(),
+            &mut losses,
+        )
+        .unwrap();
+    });
+    let [state] = ir.design.scopes[0].current.as_slice() else {
+        panic!("one current state")
+    };
+    let timeline = ir
+        .design
+        .containers
+        .iter()
+        .find(|container| container.id().as_str().contains("FusionAssetName"))
+        .unwrap();
+    assert_eq!(members(timeline), [Member::Feature(extrude.clone())]);
+    assert_eq!(
+        state.at,
+        cadmpeg_ir::design::refs::Position::After(Member::Feature(extrude.clone()))
+    );
+    let [loss] = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::HistoryStateUnread.kind())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert!(loss.message.contains("FlatPatternAssetSubType"), "{loss:?}");
+    assert!(!loss.message.contains(extrude.as_str()), "{loss:?}");
+}
+
 fn ordered(name: &str, features: &[&str]) -> Container {
     Container::Ordered {
         name: None,
@@ -306,7 +379,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         paired_class_tag: "259".to_owned().try_into().unwrap(),
         frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
     };
-    let sketches = Sketches {
+    let mut sketches = Sketches {
         planar: vec![Sketch {
             id: crate::record_ids::neutral_sketch_id(&placement),
             name: None,
@@ -338,11 +411,12 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         design_sketch_placements: vec![placement],
         ..Default::default()
     };
+    let mut params = Vec::new();
     let sources = super::super::Sources {
         body_tails: Ok(Vec::new()),
         records: &mut records,
-        sketches: &sketches,
-        parameters: &[],
+        sketches: &mut sketches,
+        parameters: &mut params,
     };
     let mut ir = cadmpeg_ir::CadIr::empty();
     let root = crate::tree::file_root_id();
@@ -466,10 +540,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                     draft.previous_history_state_id = prev;
                     draft.history_state_id = Some(curr);
                     draft.reference_members = ReferenceRun::unlocated(refs.to_vec());
-                    draft.layout_fixture_references();
-                    draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                    draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                    draft.layout_fixture_tail();
+                    draft.layout_fixture_frame();
                 })
                 .unwrap();
                 s
@@ -485,6 +556,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 slot: historical_face_slot,
                 witness: Witness::default(),
                 reversed: false,
+                plain_edge: false,
             }],
         )];
         let e4 = make_extrude(40, Some(5), 6, &[400], DesignExtrudeStart::ProfilePlane);
@@ -574,6 +646,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 peers: BTreeSet::new(),
                 definition: Some(root_def),
                 container_owner: None,
+                root_component: None,
             },
         )]);
 

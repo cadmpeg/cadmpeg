@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end contracts over synthesized IGES card streams.
 
+use crate::test_support::decode;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -433,20 +434,8 @@ fn v4_outside_envelope_records_remain_native_without_neutral_projection() {
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let result = EditableDecodeResult::from(detect_and_decode(owned_test_file_with_global(
         &[
-            OwnedTestEntity {
-                entity_type: 110,
-                form: 1,
-                label: "LATER-LN".into(),
-                status: "00000000",
-                parameters: "110,0,0,0,1,1,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "V4-POINT".into(),
-                status: "00000000",
-                parameters: "116,1,2,3,0;".into(),
-            },
+            OwnedTestEntity::new(110, 1, "LATER-LN", "00000000", "110,0,0,0,1,1,0;"),
+            OwnedTestEntity::new(116, 0, "V4-POINT", "00000000", "116,1,2,3,0;"),
         ],
         global_v4,
     )));
@@ -996,6 +985,14 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
                 "{name}: {:#?}",
                 result.report().losses
             );
+        } else if matches!(name, "manifold-solid" | "csg" | "solid-assembly") {
+            assert!(
+                loss_codes
+                    .iter()
+                    .all(|code| *code == IgesLossCode::CsgSolidUnsynthesized.kind()),
+                "{name}: {:#?}",
+                result.report().losses
+            );
         } else {
             assert!(
                 loss_codes
@@ -1086,18 +1083,10 @@ fn defective_flash_display_keeps_reference_points_and_native_values() {
         (3, "125,1,2,2,4,0,0;"),
         (4, "125,1,2,2,4,0,0;"),
     ] {
-        let input = crate::test_support::test_owned::owned_test_file(&[OwnedTestEntity {
-            entity_type: 125,
-            form,
-            label: "FLASH".into(),
-            status: "00000000",
-            parameters: parameters.into(),
-        }]);
-        let result = EditableDecodeResult::from(
-            IgesCodec
-                .decode(&mut Cursor::new(input), &DecodeOptions::default())
-                .unwrap(),
-        );
+        let input = crate::test_support::test_owned::owned_test_file(&[OwnedTestEntity::new(
+            125, form, "FLASH", "00000000", parameters,
+        )]);
+        let result = EditableDecodeResult::from(decode(input));
         assert_eq!(result.ir().geometry.points.len(), 1);
         assert_eq!(
             result.ir().geometry.points[0].position().get(),

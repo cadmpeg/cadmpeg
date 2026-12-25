@@ -183,6 +183,85 @@ fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement()
 }
 
 #[test]
+fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
+    let components = two_component_stream(Some(276));
+    let bodies = BTreeSet::new();
+    let sources = super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &[],
+        paths: &[],
+        components: &components,
+        body_bindings: &[],
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    };
+    let rows = |x: f64| {
+        let mut rows = crate::xref::IDENTITY_ROWS;
+        rows[0][3] = x;
+        rows
+    };
+    let chain = |owner: u64, x: f64| {
+        crate::test_support::own_path_fixture::own_pose(
+            99,
+            "external-role",
+            500,
+            &[owner, 500],
+            rows(x),
+        )
+    };
+    let unresolved = || crate::loss::F3dLossCode::XrefOwnerUnresolved.kind();
+    let current = || crate::loss::F3dLossCode::XrefPlacementCurrentPose.kind();
+    let ambiguous = || crate::loss::F3dLossCode::XrefCurrentPoseAmbiguous.kind();
+    let native = || crate::loss::F3dLossCode::XrefCurrentPoseNative.kind();
+    // The stored placement is at 20 mm, a chain of the placement alone at 60 mm.
+    for (owner, chains, alone, x, losses) in [
+        (Some(999), 1, false, 40.0, vec![unresolved(), current()]),
+        (Some(999), 0, true, 60.0, vec![unresolved(), current()]),
+        // The stated owner excludes the chain of the placement alone.
+        (
+            Some(999),
+            1,
+            true,
+            40.0,
+            vec![unresolved(), current(), native()],
+        ),
+        (Some(999), 2, false, 20.0, vec![ambiguous(), unresolved()]),
+        (Some(999), 2, true, 20.0, vec![ambiguous(), unresolved()]),
+        (None, 1, false, 40.0, vec![current()]),
+        (None, 0, true, 60.0, vec![current()]),
+        (None, 1, true, 20.0, vec![ambiguous()]),
+        (None, 2, false, 20.0, vec![ambiguous()]),
+        // The root component holds the occurrence: a chain with owners is
+        // superseded.
+        (Some(DOCUMENT_ROOT), 1, false, 20.0, Vec::new()),
+        (Some(DOCUMENT_ROOT), 1, true, 60.0, vec![current()]),
+    ] {
+        let mut table = external_owner_table(owner.unwrap_or(DOCUMENT_ROOT));
+        let reference = &mut table.references[0];
+        reference.owned_poses = [chain(700, 4.0), chain(701, 5.0)][..chains].to_vec();
+        reference.current_pose = alone.then(|| crate::records::xref::XrefCurrentPose {
+            carrier_record_index: 98,
+            frame_bytes: Vec::new().into(),
+            transform: Some(rows(6.0).try_into().unwrap()),
+            superseded: false,
+        });
+        if owner.is_none() {
+            reference.placement_source.as_mut().unwrap().owner = None;
+        }
+        let projection = crate::xref_compose::project_occurrences(&table, &sources, &[]).unwrap();
+        let case = format!("{owner:?} {chains} {alone}");
+        assert_eq!(
+            projection.occurrences[0].transform.unwrap().rows()[0][3],
+            x,
+            "{case}"
+        );
+        let codes = projection.losses.into_iter().map(|loss| loss.code);
+        assert_eq!(codes.collect::<Vec<_>>(), losses, "{case}");
+    }
+}
+
+#[test]
 fn an_unbound_fallback_body_has_a_stored_frame_definition() {
     let components = std::collections::BTreeMap::from([(
         super::STREAM.to_owned(),
@@ -260,6 +339,9 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
                 super::COMPONENT_CONTEXT
             ))),
             container_owner: None,
+            root_component: Some(crate::record_ids::neutral_component_id(&super::guid(
+                super::ROOT_CONTEXT
+            ))),
         }
     );
     assert_eq!(
@@ -270,15 +352,27 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
                 super::ROOT_CONTEXT
             ))),
             container_owner: None,
+            root_component: Some(crate::record_ids::neutral_component_id(&super::guid(
+                super::ROOT_CONTEXT
+            ))),
         }
     );
-    assert_eq!(pair(5000), super::super::HistoryPairOwner::default());
+    assert_eq!(
+        pair(5000),
+        super::super::HistoryPairOwner {
+            root_component: Some(crate::record_ids::neutral_component_id(&super::guid(
+                super::ROOT_CONTEXT
+            ))),
+            ..Default::default()
+        }
+    );
 }
 
 /// A fallback-owned body and an owned body of the same ASM stream, with the
 /// cluster component placed by `placement` below the root.
 fn fallback_beside_owned_body(
     placement: DesignComponentOccurrencePlacement,
+    owned_binding: crate::records::bodies::DesignBodyBinding,
 ) -> super::super::LocalComponentProjection {
     let components = two_component_stream(Some(276));
     let fallback = cadmpeg_ir::ids::BodyId::mint(super::COMPONENT_BODY).unwrap();
@@ -286,7 +380,7 @@ fn fallback_beside_owned_body(
     let bodies = BTreeSet::from([fallback, owned]);
     let mut unowned = super::binding(1000, 194, super::COMPONENT_BODY);
     unowned.component_owner = None;
-    let bindings = [unowned, super::binding(2000, 901, super::ROOT_BODY)];
+    let bindings = [unowned, owned_binding];
     let carriers = [carrier(
         100,
         "00000000-0000-4000-8000-000000000001",
@@ -319,7 +413,10 @@ fn has_loss(
 #[test]
 fn candidate_owners_that_all_sit_at_the_stored_frame_place_the_fallback_body_in_its_cluster() {
     use crate::loss::F3dLossCode;
-    let projection = fallback_beside_owned_body(DesignComponentOccurrencePlacement::Base);
+    let projection = fallback_beside_owned_body(
+        DesignComponentOccurrencePlacement::Base,
+        super::binding(2000, 901, super::ROOT_BODY),
+    );
     // The root occurrence and the carrier: no occurrence is minted for the body.
     assert_eq!(projection.occurrences.len(), 2);
     assert!(!has_loss(&projection, F3dLossCode::StoredFrameOccurrence));
@@ -346,7 +443,10 @@ fn candidate_owners_at_different_poses_keep_the_stored_frame_placement() {
     use crate::loss::F3dLossCode;
     let mut transform = super::super::IDENTITY;
     transform[0][3] = 20.0;
-    let projection = fallback_beside_owned_body(super::placed(1, transform));
+    let projection = fallback_beside_owned_body(
+        super::placed(1, transform),
+        super::binding(2000, 901, super::ROOT_BODY),
+    );
     assert_eq!(projection.occurrences.len(), 3);
     assert!(has_loss(&projection, F3dLossCode::StoredFrameOccurrence));
     assert!(has_loss(
@@ -359,8 +459,36 @@ fn candidate_owners_at_different_poses_keep_the_stored_frame_placement() {
     ));
 }
 
+/// The only bound component is the root component unless the root instance
+/// names another component record.
+#[test]
+fn the_only_bound_component_is_the_root_component_where_no_root_instance_names_one() {
+    let root = |root_component: Option<u64>, only: Option<u64>| {
+        let mut components = two_component_stream(root_component);
+        for stream in components.values_mut() {
+            stream
+                .roots
+                .retain(|record, _| only.is_none_or(|only| only == *record));
+        }
+        let pair = [history_only(3000, COMPONENT_ROOT + 41)];
+        let owners = super::super::history_pair_owners(&pair, &components, None);
+        owners[pair[0].id()].root_component.clone()
+    };
+    let id = |context| {
+        Some(crate::record_ids::neutral_component_id(&super::guid(
+            context,
+        )))
+    };
+    assert_eq!(root(Some(276), None), id(super::ROOT_CONTEXT));
+    assert_eq!(root(None, None), None);
+    assert_eq!(root(None, Some(159)), id(super::COMPONENT_CONTEXT));
+    assert_eq!(root(Some(159), Some(159)), id(super::COMPONENT_CONTEXT));
+    assert_eq!(root(Some(276), Some(159)), None);
+}
+
 #[test]
 fn attach_history_container_owners_resolves_single_and_multi_component_streams() {
+    use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::products::{ProductDefinition, Storage};
     use std::collections::BTreeMap;
 
@@ -426,6 +554,58 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
         None
     );
 
+    // A root component that the model does not hold keeps its identity; another
+    // component that the model does not hold is no owner.
+    let mut unheld = super::super::history_pair_owners(&bindings, &components, None);
+    let back_to_root = BTreeMap::from([
+        ((super::STREAM.to_owned(), COMPONENT_ROOT + 10), 276_u64),
+        ((super::STREAM.to_owned(), COMPONENT_ROOT + 15), 159_u64),
+    ]);
+    super::super::attach_history_container_owners(
+        &mut unheld,
+        &bindings,
+        &back_to_root,
+        &components,
+        &[],
+    );
+    assert_eq!(
+        unheld[&format!("{}:design-body-binding#1000", super::STREAM)].container_owner,
+        Some(crate::record_ids::neutral_component_id(&super::guid(
+            super::ROOT_CONTEXT
+        )))
+    );
+    assert_eq!(
+        unheld[&format!("{}:design-body-binding#1500", super::STREAM)].container_owner,
+        None
+    );
+
+    // The only component of a stream whose root instances name none is proven
+    // to be the root component only where the model states one definition.
+    let mut unnamed = two_component_stream(None);
+    for stream in unnamed.values_mut() {
+        stream.roots.retain(|record, _| *record == 159);
+    }
+    let root = ProductDefinitionId::mint("f3d:model:product-definition#root").unwrap();
+    let other = ProductDefinitionId::mint("f3d:model:product-definition#other").unwrap();
+    for (ids, expected) in [
+        (vec![root.clone()], Some(root.clone())),
+        (vec![root, other], None),
+    ] {
+        let definitions = ids
+            .into_iter()
+            .map(|id| ProductDefinition::new(id, Storage::Embedded))
+            .collect::<Vec<_>>();
+        let mut owners = super::super::history_pair_owners(&bindings[..1], &unnamed, None);
+        super::super::attach_history_container_owners(
+            &mut owners,
+            &bindings[..1],
+            &back,
+            &unnamed,
+            &definitions,
+        );
+        assert_eq!(owners[bindings[0].id()].container_owner, expected);
+    }
+
     // Single-component archive with no naming-space entry resolves to document root.
     let single_components = BTreeMap::from([(
         super::STREAM.to_owned(),
@@ -464,4 +644,323 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
         no_comp_owners[&format!("{}:design-body-binding#1000", super::STREAM)].container_owner,
         Some(doc_root)
     );
+}
+
+/// `binding` with its component definition, or `component`, named by a roster.
+fn through_roster(
+    mut binding: crate::records::bodies::DesignBodyBinding,
+    component: Option<u64>,
+) -> crate::records::bodies::DesignBodyBinding {
+    let reference = |target: u64| {
+        let mut bytes = [0; 11];
+        bytes[0] = 1;
+        bytes[1..9].copy_from_slice(&target.to_le_bytes());
+        cadmpeg_ir::native::bytes::NativeBytes::new(bytes)
+    };
+    let body = binding.entity_suffix;
+    let component = component.unwrap_or_else(|| {
+        binding
+            .component_owner
+            .as_ref()
+            .and_then(|owner| owner.component_for(body))
+            .unwrap()
+    });
+    binding.component_owner = Some(crate::records::body_ownership::BodyOwnership {
+        container_record_index: 900,
+        byte_offset: 0,
+        byte_end: 26,
+        body_count: 1,
+        body_ordinal: 0,
+        references: crate::records::body_ownership::BodyOwnershipReferences::LocalSingle {
+            body: reference(body),
+            owner: reference(950),
+        },
+        roster: Some(crate::records::body_ownership::roster::OwnerRoster {
+            record_index: 960,
+            owner: reference(950),
+            component: reference(component),
+        }),
+    });
+    binding
+}
+
+#[test]
+fn a_body_whose_roster_component_has_no_definition_stays_in_the_stored_frame_group() {
+    use crate::loss::F3dLossCode;
+    let components = two_component_stream(Some(276));
+    let body = cadmpeg_ir::ids::BodyId::mint(super::COMPONENT_BODY).unwrap();
+    let bodies = BTreeSet::from([body.clone()]);
+    let binding = through_roster(super::binding(1000, 194, super::COMPONENT_BODY), Some(9999));
+    let projection = super::super::project_local_components(&super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &[],
+        paths: &[],
+        components: &components,
+        body_bindings: &[binding],
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    })
+    .unwrap();
+    let holders = projection
+        .definitions
+        .iter()
+        .filter(|definition| definition.bodies.contains(&body))
+        .map(|definition| definition.id.as_str().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        holders,
+        [format!("{}:product-definition#stored-frame", super::STREAM)]
+    );
+    assert!(has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerUnresolved
+    ));
+    assert!(!has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerRosterAssumed
+    ));
+}
+
+#[test]
+fn a_roster_owner_in_a_stream_without_a_naming_space_stays_unresolved() {
+    use crate::loss::F3dLossCode;
+    let bodies = BTreeSet::from([cadmpeg_ir::ids::BodyId::mint(super::COMPONENT_BODY).unwrap()]);
+    let binding = through_roster(super::binding(1000, 194, super::COMPONENT_BODY), None);
+    let projection = super::super::project_local_components(&super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &[],
+        paths: &[],
+        components: &std::collections::BTreeMap::new(),
+        body_bindings: &[binding],
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    })
+    .unwrap();
+    assert!(projection.definitions.is_empty());
+    assert!(has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerUnresolved
+    ));
+    assert!(!has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerRosterAssumed
+    ));
+}
+
+#[test]
+fn a_roster_component_with_the_only_naming_space_owns_its_body_as_a_direct_owner_does() {
+    use crate::loss::F3dLossCode;
+    let direct = super::binding(1000, 194, super::COMPONENT_BODY);
+    let component = direct
+        .component_owner
+        .as_ref()
+        .and_then(|owner| owner.component_for(194))
+        .unwrap();
+    let mut components = two_component_stream(Some(276));
+    let roots = &mut components.get_mut(super::STREAM).unwrap().roots;
+    roots.retain(|record, _| *record == component);
+    assert_eq!(roots.len(), 1);
+    let bodies = BTreeSet::from([cadmpeg_ir::ids::BodyId::mint(super::COMPONENT_BODY).unwrap()]);
+    let project = |binding: crate::records::bodies::DesignBodyBinding| {
+        super::super::project_local_components(&super::super::LocalComponentSources {
+            hidden_bodies: None,
+            scopes: &[],
+            occurrences: &[],
+            paths: &[],
+            components: &components,
+            body_bindings: &[binding],
+            bodies: Some(&bodies),
+            limits: cadmpeg_core::decode::ResourceLimits::default(),
+        })
+        .unwrap()
+    };
+    let assumed = project(through_roster(direct.clone(), None));
+    assert_eq!(assumed.definitions, project(direct).definitions);
+    assert!(has_loss(
+        &assumed,
+        F3dLossCode::ComponentBodyOwnerRosterAssumed
+    ));
+    assert!(!has_loss(
+        &assumed,
+        F3dLossCode::ComponentBodyOwnerUnresolved
+    ));
+}
+
+#[test]
+fn an_assumed_owner_is_no_candidate_owner_of_a_fallback_body() {
+    use crate::loss::F3dLossCode;
+    let projection = fallback_beside_owned_body(
+        DesignComponentOccurrencePlacement::Base,
+        through_roster(super::binding(2000, 901, super::ROOT_BODY), None),
+    );
+    assert!(has_loss(&projection, F3dLossCode::StoredFrameOccurrence));
+    assert!(!has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerPlacementAgreed
+    ));
+}
+
+#[test]
+fn a_body_owned_through_a_roster_takes_its_definition_with_an_assumed_owner() {
+    use crate::loss::F3dLossCode;
+    let components = two_component_stream(Some(276));
+    let body = cadmpeg_ir::ids::BodyId::mint(super::COMPONENT_BODY).unwrap();
+    let bodies = BTreeSet::from([body.clone()]);
+    let direct = super::binding(1000, 194, super::COMPONENT_BODY);
+    let through_roster = through_roster(direct.clone(), None);
+    let mut transform = super::super::IDENTITY;
+    transform[0][3] = 20.0;
+    let carriers = [carrier(
+        100,
+        "00000000-0000-4000-8000-000000000001",
+        super::placed(1, transform),
+        DOCUMENT_ROOT,
+    )];
+    let project = |binding: crate::records::bodies::DesignBodyBinding| {
+        super::super::project_local_components(&super::super::LocalComponentSources {
+            hidden_bodies: None,
+            scopes: &[],
+            occurrences: &carriers,
+            paths: &[],
+            components: &components,
+            body_bindings: &[binding],
+            bodies: Some(&bodies),
+            limits: cadmpeg_core::decode::ResourceLimits::default(),
+        })
+        .unwrap()
+    };
+    let (direct, through_roster) = (project(direct), project(through_roster));
+    assert_eq!(through_roster.definitions, direct.definitions);
+    assert_eq!(through_roster.occurrences, direct.occurrences);
+    assert!(through_roster
+        .definitions
+        .iter()
+        .any(|definition| definition.bodies.contains(&body)));
+    for (projection, assumed) in [(&direct, false), (&through_roster, true)] {
+        assert_eq!(
+            has_loss(projection, F3dLossCode::ComponentBodyOwnerRosterAssumed),
+            assumed
+        );
+        assert!(!has_loss(
+            projection,
+            F3dLossCode::ComponentBodyOwnerUnresolved
+        ));
+        assert!(!has_loss(
+            projection,
+            F3dLossCode::ComponentBodyOwnerFallback
+        ));
+    }
+}
+
+#[test]
+fn a_roster_component_that_a_derived_occurrence_defines_by_its_record_owns_its_body() {
+    use crate::loss::F3dLossCode;
+    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#385",
+        crate::records::feature::scope::DesignFeatureKind::DerivedInstance,
+        385,
+    );
+    let native_occurrence = carrier(
+        382,
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        super::placed(1, super::super::IDENTITY),
+        0,
+    );
+    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
+        scope.payload_mut()
+    {
+        *slot = Some(super::derived_construction(
+            &native_occurrence,
+            383,
+            385,
+            super::super::IDENTITY,
+        ));
+    }
+    let record = native_occurrence.component_record_index;
+    let body = cadmpeg_ir::ids::BodyId::mint(super::COMPONENT_BODY).unwrap();
+    let bodies = BTreeSet::from([body.clone()]);
+    let binding = through_roster(
+        super::binding(1000, 194, super::COMPONENT_BODY),
+        Some(record),
+    );
+    let components = std::collections::BTreeMap::new();
+    let projection = super::super::project_local_components(&super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[scope],
+        occurrences: &[],
+        paths: &[],
+        components: &components,
+        body_bindings: &[binding],
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    })
+    .unwrap();
+    let definition = crate::ids::neutral_component_record_id(super::STREAM, record);
+    assert!(projection
+        .definitions
+        .iter()
+        .any(|row| row.id == definition && row.bodies.contains(&body)));
+    assert!(has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerRosterAssumed
+    ));
+    assert!(!has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerUnresolved
+    ));
+}
+
+#[test]
+fn a_roster_body_that_the_definition_of_its_component_does_not_hold_stays_unresolved() {
+    use crate::loss::F3dLossCode;
+    const SECOND: &str = "f3d:Second/BulkStream.dat";
+    let mut components = two_component_stream(Some(276));
+    components.extend(
+        two_component_stream(Some(276))
+            .into_values()
+            .map(|stream| (SECOND.to_owned(), stream)),
+    );
+    let [first, second] = [super::COMPONENT_BODY, super::ROOT_BODY]
+        .map(|body| cadmpeg_ir::ids::BodyId::mint(body).unwrap());
+    let bodies = BTreeSet::from([first.clone(), second.clone()]);
+    let bindings = [
+        super::binding(1000, 194, super::COMPONENT_BODY),
+        through_roster(super::binding_in(SECOND, 1000, 194, super::ROOT_BODY), None),
+    ];
+    let projection = super::super::project_local_components(&super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &[],
+        paths: &[],
+        components: &components,
+        body_bindings: &bindings,
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    })
+    .unwrap();
+    let holders = |body| {
+        projection
+            .definitions
+            .iter()
+            .filter(|definition| definition.bodies.contains(body))
+            .map(|definition| definition.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let context = super::guid(super::COMPONENT_CONTEXT);
+    assert_eq!(
+        holders(&first),
+        [crate::record_ids::neutral_component_id(&context)]
+    );
+    assert_eq!(holders(&second).len(), 1);
+    assert_ne!(holders(&second), holders(&first));
+    assert!(has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerUnresolved
+    ));
+    assert!(!has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerRosterAssumed
+    ));
 }

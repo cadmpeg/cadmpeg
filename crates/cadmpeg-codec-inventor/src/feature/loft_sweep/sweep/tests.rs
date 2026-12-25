@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::feature::loft_sweep::tests::edited;
 use crate::feature::tests::{
     raw_parameter, reference, reference_list, test_feature, test_property,
 };
 use crate::record_identity::{Located, RecordTypeId};
+use crate::test_support::property_by_reference;
 use cadmpeg_ir::scalar::{Angle, FiniteReal};
 
 struct Fixture {
@@ -13,17 +15,6 @@ struct Fixture {
     parameter: PmDcParameter,
     value: ParameterValue,
     dimension: crate::feature::revolve::Dimension,
-}
-
-fn edited<T: Clone>(record: &Located<T>, edit: impl FnOnce(&mut T)) -> Located<T> {
-    let mut payload = (**record).clone();
-    edit(&mut payload);
-    Located::new(
-        payload,
-        record.identity.type_id.clone(),
-        record.identity.segment_token.clone(),
-        record.identity.record_ordinal,
-    )
 }
 
 impl Fixture {
@@ -113,11 +104,7 @@ impl Fixture {
     fn admitted(&self) -> Result<Operands, NativeReason> {
         operands(
             &self.source,
-            |r| {
-                self.properties
-                    .iter()
-                    .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-            },
+            property_by_reference(&self.properties),
             |r| (r.record_ordinal() == Some(3)).then_some((&self.parameter, &self.value)),
             |r| (r.record_ordinal() == Some(20)).then_some(&self.dimension),
         )
@@ -571,12 +558,4 @@ mod proof {
             Err(NativeReason::Section)
         );
     }
-}
-
-#[test]
-fn a_non_circular_typed_sweep_reports_the_dropped_orientation_law() {
-    let note = orientation_law_loss();
-    assert_eq!(note.code.local_code(), "feature.sweep-controls-unresolved");
-    assert!(note.message.contains("orientation law"), "{}", note.message);
-    assert!(note.message.contains("slot 9"), "{}", note.message);
 }

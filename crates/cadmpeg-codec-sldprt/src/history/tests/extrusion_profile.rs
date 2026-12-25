@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusion projection and adjacent-profile binding decode tests.
 
+use super::{classed_part, decode_source, keyword_part};
+use crate::test_support::name_record;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::design::resolved_length;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -69,51 +72,22 @@ fn assert_profile_feature(ir: &cadmpeg_ir::CadIr, consumer: &str, producer: &str
     }));
 }
 
+#[track_caller]
 fn end_depth(ir: &cadmpeg_ir::CadIr, name: &str) -> f64 {
-    use cadmpeg_ir::design::{
-        dimension::Dimension,
-        ops::shared::{Limit, Span},
-        parameter::ParameterValue,
-    };
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
     let Some(Span::Between { end, .. }) = &extrude(ir, name).span else {
         panic!("{name}: span")
     };
     let Limit::Amount(depth) = &**end else {
         panic!("{name}: depth")
     };
-    match depth {
-        Dimension::Literal(value) => value.get(),
-        Dimension::Parameter(id) | Dimension::Negated(id) => {
-            let parameter = ir
-                .design
-                .parameters
-                .iter()
-                .find(|parameter| &parameter.id == id)
-                .unwrap();
-            let Some(ParameterValue::Number(value)) = parameter.value else {
-                panic!("{name}: parameter value")
-            };
-            if matches!(depth, Dimension::Negated(_)) {
-                -value.get()
-            } else {
-                value.get()
-            }
-        }
-    }
+    resolved_length(ir, depth)
 }
 
 #[test]
 fn decode_projects_cut_extrude_with_canonical_length() {
     use cadmpeg_ir::design::options::{Boolean, BooleanOp};
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Extrusion Name="Cut" Type="CutExtrude" id="9"><Dimension Name="Depth">0.5in</Dimension></Extrusion></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(keyword_part(br#"<Keywords><Extrusion Name="Cut" Type="CutExtrude" id="9"><Dimension Name="Depth">0.5in</Dimension></Extrusion></Keywords>"#));
 
     assert_eq!(end_depth(decoded.ir(), "Cut"), 12.7);
     assert!(matches!(
@@ -259,29 +233,18 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
 
 #[test]
 fn decode_binds_adjacent_profile_feature_to_extrusion() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_source(classed_part(
         br#"<Keywords>
             <Sketch Name="Profile" Type="Sketch" id="8"/>
             <Extrusion Name="Boss" Type="Extrusion" id="9"/>
             <Sketch Name="Following" Type="Sketch" id="10"/>
         </Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[
+        &[
             ("moProfileFeature_c", "Profile", 8),
             ("moExtrusion_c", "Boss", 9),
             ("moProfileFeature_c", "Following", 10),
-        ]),
+        ],
     ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     assert_profile_feature(decoded.ir(), "Boss", "Profile");
 }
 
@@ -452,29 +415,18 @@ fn configuration_local_extrusion_profiles_remain_distinct() {
 
 #[test]
 fn decode_binds_following_profile_marked_as_dissected_child() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_source(classed_part(
         br#"<Keywords>
             <Sketch Name="Previous" Type="Sketch" id="7"/>
             <Extrusion Name="Boss" Type="Extrusion" id="9"/>
             <Sketch Name="Profile&lt;3&gt;" Type="Sketch" id="8" Description="Profile&lt;3&gt;"/>
         </Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[
+        &[
             ("moProfileFeature_c", "Previous", 7),
             ("moICE_c", "Boss", 9),
             ("moProfileFeature_c", "Profile<3>", 8),
-        ]),
+        ],
     ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     assert_profile_feature(decoded.ir(), "Boss", "Profile<3>");
 }
 
@@ -572,6 +524,28 @@ fn explicit_extrusion_end_conditions_are_stated() {
     }
 }
 
+/// The one dimension of a two-sided extrude is the depth of its first side,
+/// whatever its name. A dimension named for the second side is not.
+#[test]
+fn a_two_sided_extrusion_gives_its_one_depth_to_the_first_side() {
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    for (name, first) in [("Travel", true), ("Depth2", false)] {
+        let mut source = sldprt_with_body(&triangle_body());
+        source.extend(make_block(0x42, "swXmlContents/KeyWords", format!(
+            r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" EndCondition="TwoSided"><Dimension Name="{name}">4mm</Dimension></Extrusion></Keywords>"#
+        ).as_bytes()));
+        let decoded = SldprtCodec
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .unwrap();
+        let Some(Span::Between { start, end }) = &extrude(decoded.ir(), "Boss").span else {
+            panic!("span")
+        };
+        let (stated, unread) = if first { (end, start) } else { (start, end) };
+        assert!(matches!(&**stated, Limit::Amount(_)), "{name}: {stated:?}");
+        assert!(matches!(&**unread, Limit::Unread), "{name}: {unread:?}");
+    }
+}
+
 #[test]
 fn explicit_second_extrusion_end_keeps_the_first() {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
@@ -602,15 +576,7 @@ fn explicit_second_extrusion_end_keeps_the_first() {
 fn decode_projects_generic_extrusion_with_explicit_operation() {
     use cadmpeg_ir::design::options::Boolean;
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Extrusion Name="Generic" Type="Extrusion" id="10" Operation="NewBody"><Dimension Name="Depth">6mm</Dimension></Extrusion></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(keyword_part(br#"<Keywords><Extrusion Name="Generic" Type="Extrusion" id="10" Operation="NewBody"><Dimension Name="Depth">6mm</Dimension></Extrusion></Keywords>"#));
     assert_eq!(end_depth(decoded.ir(), "Generic"), 6.0);
     assert_eq!(
         extrude(decoded.ir(), "Generic").output.boolean,
@@ -742,11 +708,7 @@ fn decode_projects_feature_input_extrusion_operations() {
         } else {
             payload.extend_from_slice(&0x84d8u16.to_le_bytes());
         }
-        payload.extend_from_slice(&[0x04, 0x80, 0xff, 0xfe, 0xff]);
-        payload.push(u8::try_from(name.encode_utf16().count()).unwrap());
-        for unit in name.encode_utf16() {
-            payload.extend_from_slice(&unit.to_le_bytes());
-        }
+        payload.extend(name_record(name));
         payload.extend_from_slice(&[0; 8]);
         payload.extend_from_slice(&object_id.to_le_bytes());
         payload
@@ -845,8 +807,8 @@ fn decode_projects_feature_input_extrusion_operations() {
         }
     }
 
-    for code in [1, 6, 21] {
-        let expected = (code == 1).then_some(cadmpeg_ir::design::options::BooleanOp::Cut);
+    for code in [1, 5, 6, 21] {
+        let expected = matches!(code, 1 | 5).then_some(cadmpeg_ir::design::options::BooleanOp::Cut);
         let mut source = sldprt_with_body(&triangle_body());
         add_solidworks_version(&mut source, 17_000);
         source.extend(make_block(
@@ -879,7 +841,8 @@ fn decode_projects_feature_input_extrusion_operations() {
     }
 
     // The Keywords type token outranks form code 6, which states no
-    // operation, and form code 1, whose subtraction is only its likely reading.
+    // operation, and form codes 1 and 5, whose subtraction is only their likely
+    // reading.
     for (code, kind, expected) in [
         (
             6,
@@ -889,6 +852,11 @@ fn decode_projects_feature_input_extrusion_operations() {
         (6, "CutExtrude", cadmpeg_ir::design::options::BooleanOp::Cut),
         (
             1,
+            "BossExtrude",
+            cadmpeg_ir::design::options::BooleanOp::Join,
+        ),
+        (
+            5,
             "BossExtrude",
             cadmpeg_ir::design::options::BooleanOp::Join,
         ),

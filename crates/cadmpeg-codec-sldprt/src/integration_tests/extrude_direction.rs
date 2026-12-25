@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::design;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -65,7 +66,7 @@ fn uncontradicted_travel_preserves_native_and_mirrored_controls() {
             record.properties.get("Direction").map(String::as_str),
             vector.map(|(literal, _)| literal)
         );
-        let feature = design_feature(decoded.ir(), "Extrude");
+        let feature = design::feature(decoded.ir(), "Extrude");
         let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
             panic!("extrusion definition");
         };
@@ -114,7 +115,7 @@ fn cap_pair(
     Vec<(cadmpeg_ir::report::loss::LossKind, String)>,
 ) {
     let decoded = decode(cap_part(side, operation, attributes));
-    let feature = design_feature(decoded.ir(), "Extrude");
+    let feature = design::feature(decoded.ir(), "Extrude");
     let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
         panic!("extrusion");
     };
@@ -125,17 +126,6 @@ fn normal(reversed: bool) -> DesignDirection {
     DesignDirection::ProfileNormal {
         reversed: reversed.then_some(cadmpeg_ir::design::dimension::Dimension::Literal(true)),
     }
-}
-
-fn design_feature<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::feature::Feature {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .expect("the design feature")
 }
 
 fn has(losses: &[(cadmpeg_ir::report::loss::LossKind, String)], code: SldprtLossCode) -> bool {
@@ -170,11 +160,7 @@ fn caps_along_the_normal_override_a_decoded_reversal() {
         let (bytes, anchor) = lane_flagged(Some(side), None);
         let decoded = decode(bytes);
         let (feature, direction, _) = extrusion_state(decoded.ir(), anchor);
-        let expected = if side > 0.0 {
-            Some(normal(false))
-        } else {
-            Some(normal(true))
-        };
+        let expected = Some(normal(side < 0.0));
         assert_eq!(direction, expected, "side={side}");
         assert_eq!(feature.name.as_deref(), Some("Extrude"));
         let losses = losses(&decoded);
@@ -225,7 +211,7 @@ fn committed_cuts_travel_by_their_flag() {
         ("cut_two_dir_unequal", true),
     ] {
         let decoded = decode(std::fs::read(format!("{root}{part}.SLDPRT")).unwrap());
-        let feature = design_feature(decoded.ir(), "Cut-Extrude1");
+        let feature = design::feature(decoded.ir(), "Cut-Extrude1");
         let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
             panic!("extrusion");
         };
@@ -275,7 +261,7 @@ fn a_cleared_cut_reversal_is_dropped_and_reads_back_reversed() {
 
 fn cut_direction(ir: &cadmpeg_ir::CadIr) -> Option<DesignDirection> {
     let DesignOperation::Extrude(extrude) =
-        &design_feature(ir, "Cut-Extrude1").definition.operation
+        &design::feature(ir, "Cut-Extrude1").definition.operation
     else {
         panic!("extrusion");
     };
@@ -442,7 +428,7 @@ fn extrusion_state(
     Option<DesignDirection>,
     Vec<u8>,
 ) {
-    let feature = design_feature(ir, "Extrude");
+    let feature = design::feature(ir, "Extrude");
     let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
         panic!("Extrude is no extrusion");
     };
@@ -593,7 +579,7 @@ fn a_cleared_reversal_over_its_stored_caps_is_written_and_named() {
 #[test]
 fn a_depth_edited_off_its_stored_caps_is_written() {
     use cadmpeg_ir::design::edit::Literal;
-    use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+    use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 
     let travel = |ir: &cadmpeg_ir::CadIr| {
         let mut features = ir.design.features.iter();
@@ -613,10 +599,7 @@ fn a_depth_edited_off_its_stored_caps_is_written() {
     let depth = depth.expect("the depth").id.clone();
     let (written, losses) = edit_and_write(decoded, |ir| {
         let value = cadmpeg_ir::scalar::FiniteReal::new(1500.0).expect("a finite depth");
-        let unit = Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: std::num::NonZeroI8::new(1).expect("a power"),
-        }]);
+        let unit = Unit::from(UnitSymbol::Mm);
         ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
             .expect("the design edits")
             .set_dimension(&depth, Literal::Number { value, unit })
@@ -637,7 +620,7 @@ fn a_depth_edited_off_its_stored_caps_is_written() {
 
 /// The direction of `Extrude` in the inactive configuration `Alternate`.
 fn configured_direction(ir: &cadmpeg_ir::CadIr, name: &str) -> Option<DesignDirection> {
-    let feature = design_feature(ir, "Extrude");
+    let feature = design::feature(ir, "Extrude");
     let configuration = ir
         .design
         .configurations
@@ -701,32 +684,32 @@ fn an_inactive_configuration_reversal_follows_the_active_solid() {
     for side in [1.0, -1.0] {
         let (bytes, anchor) = lane_flagged(Some(side), Some(0));
         let decoded = decode(bytes);
-        let expected = if side > 0.0 {
-            Some(normal(false))
-        } else {
-            Some(normal(true))
-        };
+        let expected = Some(normal(side < 0.0));
         let (_, direction, _) = extrusion_state(decoded.ir(), anchor);
         assert_eq!(direction, expected, "side={side}");
         assert_eq!(alternate_direction(decoded.ir()), expected, "side={side}");
-        let decode_losses = losses(&decoded);
-        let contradicted = messages(
-            &decode_losses,
-            SldprtLossCode::FeatureExtrudeReversalContradicted,
-        );
-        assert_eq!(
-            contradicted.len(),
-            usize::from(side > 0.0),
-            "{decode_losses:?}"
-        );
-        assert!(
-            !has(
-                &decode_losses,
-                SldprtLossCode::FeatureExtrudeReversalAssumed
-            ),
-            "side={side}: {decode_losses:?}"
-        );
+        assert_only_contradiction_toward_the_normal(&decoded, side);
     }
+}
+
+/// Asserts that `decoded` charges one contradiction where the caps of `side`
+/// run along the normal, none where they do not, and no reversal assumption.
+#[track_caller]
+fn assert_only_contradiction_toward_the_normal(
+    decoded: &cadmpeg_ir::codec::DecodeResult,
+    side: f64,
+) {
+    let losses = losses(decoded);
+    let contradicted = messages(&losses, SldprtLossCode::FeatureExtrudeReversalContradicted);
+    assert_eq!(
+        contradicted.len(),
+        usize::from(side > 0.0),
+        "side={side}: {losses:?}"
+    );
+    assert!(
+        !has(&losses, SldprtLossCode::FeatureExtrudeReversalAssumed),
+        "side={side}: {losses:?}"
+    );
 }
 
 /// The direction of `Extrude` in the active configuration `Default`.
@@ -743,18 +726,11 @@ fn an_active_configuration_reversal_takes_the_active_solid_verdict() {
         let (bytes, anchor) = lane_flagged(Some(side), Some(1));
         let decoded = decode(bytes);
         let (_, direction, _) = extrusion_state(decoded.ir(), anchor);
-        let expected = if side > 0.0 {
-            Some(normal(false))
-        } else {
-            Some(normal(true))
-        };
+        let expected = Some(normal(side < 0.0));
         assert_eq!(direction, expected, "side={side}");
         assert_eq!(default_direction(decoded.ir()), expected, "side={side}");
         assert_eq!(alternate_direction(decoded.ir()), expected, "side={side}");
-        let losses = losses(&decoded);
-        let contradicted = messages(&losses, SldprtLossCode::FeatureExtrudeReversalContradicted);
-        assert_eq!(contradicted.len(), usize::from(side > 0.0), "{losses:?}");
-        assert!(!has(&losses, SldprtLossCode::FeatureExtrudeReversalAssumed));
+        assert_only_contradiction_toward_the_normal(&decoded, side);
     }
 }
 

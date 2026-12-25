@@ -23,7 +23,7 @@ use clap::Args;
 
 use super::semantic::{self, scope_choices, Cell, ScopeChoice, Table};
 use crate::application::refusal::ApplicationError;
-use crate::design_projection::{operation_text, project, ProjectedFeature};
+use crate::design_projection::{operation_text, project, DesignIndex, ProjectedFeature};
 
 const HEADER: &[&str] = &[
     "scope",
@@ -70,6 +70,7 @@ fn render(ir: &CadIr, args: &FeaturesArgs) -> Result<()> {
 
 fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
     let dependencies = ir.design_dependencies()?;
+    let index = DesignIndex::new(ir);
     let mut statuses = BTreeMap::<_, FeatureStatus>::new();
     let selected: BTreeMap<_, _> = choices.iter().map(|c| (&c.definition, c)).collect();
     for evaluation in &ir.design.evaluations {
@@ -105,7 +106,7 @@ fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
     let mut rows = Vec::new();
     for choice in choices {
         let projection = project(
-            ir,
+            &index,
             &dependencies,
             &choice.definition,
             choice.configuration.as_ref(),

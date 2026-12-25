@@ -1,5 +1,8 @@
 use super::*;
-use crate::test_support::sheet_metal_rule::{Rule, ALLOWANCE_GUID, RULE_GUID};
+use crate::test_support::optional_reference;
+use crate::test_support::sheet_metal_rule::Rule;
+use crate::test_support::sheet_metal_rule::ALLOWANCE_GUID;
+use crate::test_support::sheet_metal_rule::RULE_GUID;
 use crate::test_support::{indexed_header, lp_utf16, with_decode_context};
 
 #[test]
@@ -34,7 +37,7 @@ fn unfold_states_the_k_factor_of_its_rule() {
     indexed_header(&mut bytes, *b"001", 30);
     Rule::new(1).write(&mut bytes);
     let records = IndexedRecordOffsets::build(&bytes);
-    let types = HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (10, (UNFOLD_GUID, 0)),
         (30, (SETTINGS_GUID, 1)),
         (60, (RULE_GUID, 1)),
@@ -59,16 +62,9 @@ fn unfold_states_the_k_factor_of_its_rule() {
     );
     assert!(!value.rule_values_assumed);
 }
-use std::collections::HashMap;
 
 fn reference(out: &mut Vec<u8>, index: u32, guid: Option<&str>) {
-    out.push(1);
-    out.extend(u64::from(index).to_le_bytes());
-    if let Some(guid) = guid {
-        out.extend(36_u32.to_le_bytes());
-        out.extend(guid.as_bytes());
-    }
-    out.extend([0, 0]);
+    optional_reference(out, u64::from(index), guid);
 }
 
 #[test]
@@ -103,7 +99,8 @@ fn unfold_prefix_reads_both_reference_forms_and_extension_widths() {
                 }
                 bytes.resize(512, 0);
                 let records = IndexedRecordOffsets::build(&bytes);
-                let types = HashMap::from([(10, (UNFOLD_GUID, 0))]);
+                let types =
+                    crate::design::decode::meta::StreamTypes::from_iter([(10, (UNFOLD_GUID, 0))]);
                 let value = unfold(
                     &bytes,
                     &records,
@@ -140,6 +137,56 @@ fn unfold_prefix_reads_both_reference_forms_and_extension_widths() {
     }
 }
 
+#[test]
+fn a_bend_line_keeps_its_control_bytes_and_its_position() {
+    const START: usize = 11;
+    let located = |value, at: usize| Located {
+        value,
+        offset: u64_from_index(START + at),
+    };
+    let record = Located {
+        value: 30,
+        offset: 5,
+    };
+    for (control, position) in [([1_u8, 0], 0_u32), ([1, 0], 1), ([1, 0], 2), ([0, 7], 9)] {
+        for typed_references in [false, true] {
+            let mut bytes = Vec::new();
+            indexed_header(&mut bytes, *b"001", 10);
+            indexed_header(&mut bytes, *b"000", 30);
+            bytes.extend([0; 10]);
+            bytes.extend(control);
+            bytes.extend(position.to_le_bytes());
+            reference(&mut bytes, 70, None);
+            reference(&mut bytes, 80, typed_references.then_some(SELECTION_GUID));
+            indexed_header(&mut bytes, *b"002", 31);
+            let read = |bytes: &[u8]| {
+                let records = IndexedRecordOffsets::build(bytes);
+                bend_line(
+                    bytes,
+                    &records,
+                    &crate::design::decode::meta::StreamTypes::default(),
+                    record,
+                )
+            };
+            assert_eq!(
+                read(&bytes),
+                Some(DesignBendLine {
+                    record,
+                    control_bytes: Located {
+                        value: control.into(),
+                        offset: u64_from_index(START + 21),
+                    },
+                    line_position: located(position, 23),
+                    angle_owner: located(70, 27),
+                    line_group: located(80, 38),
+                })
+            );
+            bytes[START + 11] = 1;
+            assert_eq!(read(&bytes), None);
+        }
+    }
+}
+
 fn group_bytes(typed_references: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"000", 90);
@@ -166,9 +213,16 @@ fn group_keeps_nonmonotonic_authored_order_and_checks_boundaries() {
         for typed_references in [false, true] {
             let mut bytes = group_bytes(typed_references);
             assert_eq!(bytes.len(), if typed_references { 285 } else { 125 });
-            let value = group(ctx, &bytes, 0, bytes.len(), &HashMap::new(), 90)
-                .unwrap()
-                .unwrap();
+            let value = group(
+                ctx,
+                &bytes,
+                0,
+                bytes.len(),
+                &crate::design::decode::meta::StreamTypes::default(),
+                90,
+            )
+            .unwrap()
+            .unwrap();
             assert!(value
                 .members
                 .iter()
@@ -187,18 +241,39 @@ fn group_keeps_nonmonotonic_authored_order_and_checks_boundaries() {
                 value.members.first().map(|member| &member.offset),
                 Some(&76)
             );
-            assert!(group(ctx, &bytes, 0, bytes.len() - 1, &HashMap::new(), 90)
-                .unwrap()
-                .is_none());
+            assert!(group(
+                ctx,
+                &bytes,
+                0,
+                bytes.len() - 1,
+                &crate::design::decode::meta::StreamTypes::default(),
+                90
+            )
+            .unwrap()
+            .is_none());
             bytes[71] = 0;
-            assert!(group(ctx, &bytes, 0, bytes.len(), &HashMap::new(), 90)
-                .unwrap()
-                .is_none());
+            assert!(group(
+                ctx,
+                &bytes,
+                0,
+                bytes.len(),
+                &crate::design::decode::meta::StreamTypes::default(),
+                90
+            )
+            .unwrap()
+            .is_none());
             bytes[71] = 1;
             bytes[72..76].copy_from_slice(&u32::MAX.to_le_bytes());
-            assert!(group(ctx, &bytes, 0, bytes.len(), &HashMap::new(), 90)
-                .unwrap()
-                .is_none());
+            assert!(group(
+                ctx,
+                &bytes,
+                0,
+                bytes.len(),
+                &crate::design::decode::meta::StreamTypes::default(),
+                90
+            )
+            .unwrap()
+            .is_none());
         }
     });
 }
@@ -208,7 +283,7 @@ fn group_source_uses_registered_type_and_order_before_refold() {
     with_decode_context(|ctx| {
         let mut bytes = group_bytes(true);
         indexed_header(&mut bytes, *b"001", 90);
-        let types = HashMap::from([
+        let types = crate::design::decode::meta::StreamTypes::from_iter([
             (90, (GROUP_GUID, 0)),
             (80, (UNFOLD_GUID, 0)),
             (20, (REFOLD_GUID, 1)),
@@ -244,7 +319,7 @@ fn equivalent_group_carriers_keep_one_source_and_incompatible_groups_refuse_it()
         indexed_header(&mut second, *b"001", 91);
         let second_at = bytes.len();
         bytes.extend(second);
-        let types = HashMap::from([
+        let types = crate::design::decode::meta::StreamTypes::from_iter([
             (90, (GROUP_GUID, 0)),
             (91, (GROUP_GUID, 0)),
             (80, (UNFOLD_GUID, 0)),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::fillet_set::{
-    decoded_group_keys, fillet_set_conflict_loss, retain_consistent_fillet_sets,
+    decoded_group_keys, fillet_set_conflict_loss, settle_fillet_sets, FilletSetNotes,
 };
 use crate::records::feature::fillet_set::{DesignFilletSetLaw, DesignFilletSetListForm};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -8,6 +8,7 @@ use crate::records::parameters::{
     DesignParameter, DesignParameterDraft, DesignParameterOwner, DesignParameterOwnerWire,
     DesignParameterSource,
 };
+use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadiusLaw};
 use cadmpeg_core::serde_erase::json;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -132,10 +133,7 @@ fn stream(fixture: &Fixture) -> (Vec<u8>, DesignParameterScope) {
                 TANGENCY_OWNER,
                 LAW_OWNER,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let frame_length = usize::try_from(scope.frame_length()).unwrap();
@@ -193,15 +191,7 @@ fn decode(
     law_kind: &str,
 ) -> Option<crate::records::feature::fillet_set::DesignFilletSetList> {
     let (bytes, scope) = stream(fixture);
-    let (law_parameter, law_owner) = owned(LAW_OWNER, law_kind);
-    let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
-    fillet_set_list(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &[law_parameter, tangency_parameter],
-        &[law_owner, tangency_owner],
-    )
+    decode_bytes_as(&bytes, &scope, law_kind).map(|(list, _)| list)
 }
 
 #[test]
@@ -301,12 +291,20 @@ fn compact_set_follows_prologue_and_compact_flag_run() {
 /// Compact flag-run start in a prologue-one prefix of one set.
 const COMPACT_RUN_AT: usize = 44;
 
+/// The notes of a list whose flag run stores `1` in its flag.
+const fn notes(padding_assumed: bool) -> FilletSetNotes {
+    FilletSetNotes {
+        padding_assumed,
+        run_flag_clear: false,
+    }
+}
+
 fn decode_bytes(
     bytes: &[u8],
     scope: &DesignParameterScope,
 ) -> Option<(
     crate::records::feature::fillet_set::DesignFilletSetList,
-    bool,
+    FilletSetNotes,
 )> {
     decode_bytes_as(bytes, scope, "Radius")
 }
@@ -317,7 +315,7 @@ fn decode_bytes_as(
     law_kind: &str,
 ) -> Option<(
     crate::records::feature::fillet_set::DesignFilletSetList,
-    bool,
+    FilletSetNotes,
 )> {
     let (law_parameter, law_owner) = owned(LAW_OWNER, law_kind);
     let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
@@ -344,7 +342,7 @@ fn unset_compact_bytes_hold_any_value_without_an_assumption() {
         [1, 1],
         "fixture places the compact run"
     );
-    assert!(!decode_bytes(&bytes, &scope).unwrap().1);
+    assert!(!decode_bytes(&bytes, &scope).unwrap().1.padding_assumed);
     let zeroed = decode_bytes(&bytes, &scope).unwrap().0;
     let set_start =
         crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
@@ -352,10 +350,10 @@ fn unset_compact_bytes_hold_any_value_without_an_assumption() {
         .copy_from_slice(&[0, 0x10, 0x77, 0x9f, 0xce, 0xb1, 0x02, 0, 0]);
     bytes[set_start + 70..set_start + 74].copy_from_slice(&[0x30, 0, 0x30, 0]);
     bytes[set_start + 89..set_start + 93].copy_from_slice(&[0x11, 0xe4, 0x4a, 0xc0]);
-    let (list, assumed) = decode_bytes(&bytes, &scope).expect("unset bytes hold any value");
+    let (list, noted) = decode_bytes(&bytes, &scope).expect("unset bytes hold any value");
     assert_eq!(list.form, DesignFilletSetListForm::Compact);
     assert_eq!(list, zeroed);
-    assert!(!assumed);
+    assert_eq!(noted, notes(false));
     for (at, assumed) in [
         (COMPACT_RUN_AT + 2, true),
         (COMPACT_RUN_AT + 3, false),
@@ -369,7 +367,7 @@ fn unset_compact_bytes_hold_any_value_without_an_assumption() {
         single[at] = 0x30;
         assert_eq!(
             decode_bytes(&single, &scope),
-            Some((zeroed.clone(), assumed)),
+            Some((zeroed.clone(), notes(assumed))),
             "byte {at}"
         );
     }
@@ -391,29 +389,121 @@ fn unset_compact_bytes_hold_any_value_without_an_assumption() {
 }
 
 #[test]
-fn constant_form_bytes_after_its_owners_stay_zero() {
-    let (bytes, scope) = stream(&Fixture::default());
-    let set_start =
-        crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-    for at in [set_start + 74, set_start + 93] {
-        let mut broken = bytes.clone();
-        broken[at] = 0x30;
-        assert!(decode_bytes(&broken, &scope).is_none(), "byte {at}");
+fn unset_fields_after_the_law_and_weight_owners_hold_any_value() {
+    for (form, kind) in [(Form::Constant, "Radius"), (Form::Chordal, "ChordLen")] {
+        let (bytes, scope) = stream(&Fixture {
+            set_form: form,
+            ..Fixture::default()
+        });
+        let set_start =
+            crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
+        let zeroed = decode_bytes_as(&bytes, &scope, kind).unwrap();
+        assert_eq!(zeroed.1, notes(false));
+        for (at, unset) in [(70, false), (74, true), (89, false), (93, true)] {
+            let mut bytes = bytes.clone();
+            bytes[set_start + at] = 0x30;
+            assert_eq!(
+                decode_bytes_as(&bytes, &scope, kind),
+                unset.then(|| zeroed.clone()),
+                "byte {at}"
+            );
+        }
     }
-    let chordal = Fixture {
-        set_form: Form::Chordal,
-        ..Fixture::default()
-    };
-    let (bytes, scope) = stream(&chordal);
-    let set_start =
-        crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-    assert!(decode_bytes_as(&bytes, &scope, "ChordLen").is_some());
-    for at in [set_start + 70, set_start + 89] {
+}
+
+/// Current flag-run start in a prologue-zero prefix of one set.
+const CURRENT_RUN_AT: usize = 40;
+
+#[test]
+fn unset_current_flag_run_bytes_hold_any_value_without_an_assumption() {
+    for corner in [0, 1] {
+        let (mut bytes, scope) = stream(&Fixture::default());
+        bytes[CURRENT_RUN_AT] = corner;
+        assert_eq!(
+            bytes[CURRENT_RUN_AT + 1..CURRENT_RUN_AT + 3],
+            [0, 1],
+            "fixture places the current run"
+        );
+        let (zeroed, noted) = decode_bytes(&bytes, &scope).unwrap();
+        assert_eq!(zeroed.form, DesignFilletSetListForm::Current);
+        assert_eq!(zeroed.rolling_ball_corner, corner == 1);
+        assert_eq!(noted, notes(false));
+        for unset in [
+            [b'n', 0, b'o', 0, b't', 0, b'e', 0],
+            [0x10, 0x77, 0x9f, 0xce, 0xb1, 0x02, 0, 0],
+            [0xff; 8],
+        ] {
+            let mut bytes = bytes.clone();
+            bytes[CURRENT_RUN_AT + 4..CURRENT_RUN_AT + 12].copy_from_slice(&unset);
+            assert_eq!(
+                decode_bytes(&bytes, &scope),
+                Some((zeroed.clone(), notes(false))),
+                "corner {corner}, unset {unset:?}"
+            );
+        }
+        for at in CURRENT_RUN_AT + 3..CURRENT_RUN_AT + 12 {
+            let mut bytes = bytes.clone();
+            bytes[at] = 0x30;
+            assert_eq!(
+                decode_bytes(&bytes, &scope),
+                Some((zeroed.clone(), notes(at == CURRENT_RUN_AT + 3))),
+                "byte {at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_clear_flag_of_the_current_run_reads_the_same_list_and_is_noted() {
+    let (bytes, scope) = stream(&Fixture::default());
+    let (set_flag, _) = decode_bytes(&bytes, &scope).unwrap();
+    let mut clear = bytes.clone();
+    clear[CURRENT_RUN_AT + 2] = 0;
+    assert_eq!(
+        decode_bytes(&clear, &scope),
+        Some((
+            set_flag.clone(),
+            FilletSetNotes {
+                padding_assumed: false,
+                run_flag_clear: true,
+            }
+        ))
+    );
+    clear[CURRENT_RUN_AT + 3] = 0x30;
+    assert_eq!(
+        decode_bytes(&clear, &scope),
+        Some((
+            set_flag,
+            FilletSetNotes {
+                padding_assumed: true,
+                run_flag_clear: true,
+            }
+        ))
+    );
+}
+
+#[test]
+fn unset_current_flag_run_bytes_keep_each_refusal_of_the_prefix() {
+    let (mut bytes, scope) = stream(&Fixture::default());
+    bytes[CURRENT_RUN_AT + 4..CURRENT_RUN_AT + 12]
+        .copy_from_slice(&[b'n', 0, b'o', 0, b't', 0, b'e', 0]);
+    assert!(decode_bytes(&bytes, &scope).is_some());
+    for (at, value) in [
+        // The corner byte, the zero byte, and the flag.
+        (CURRENT_RUN_AT, 2),
+        (CURRENT_RUN_AT + 1, 1),
+        (CURRENT_RUN_AT + 2, 2),
+        // The group count and the presence byte of the group reference.
+        (CURRENT_RUN_AT + 12, 2),
+        (CURRENT_RUN_AT + 16, 0),
+        // The code-unit count of the entity GUID.
+        (CURRENT_RUN_AT + 27, 35),
+    ] {
         let mut broken = bytes.clone();
-        broken[at] = 0x30;
+        broken[at] = value;
         assert!(
-            decode_bytes_as(&broken, &scope, "ChordLen").is_none(),
-            "byte {at}"
+            decode_bytes(&broken, &scope).is_none(),
+            "byte {at} = {value}"
         );
     }
 }
@@ -443,12 +533,14 @@ fn set_group_must_match_prefix_group_and_scope_reference() {
     assert!(decode(&unreferenced, "Radius").is_none());
 }
 
-#[test]
-fn nonzero_unnamed_set_byte_rejects_the_set() {
+/// The default stream with byte `offset` of its set record set to 1 yields
+/// no set list.
+#[track_caller]
+fn assert_set_byte_rejects_the_set(offset: usize) {
     let (mut bytes, scope) = stream(&Fixture::default());
     let set_start =
         crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-    bytes[set_start + 50] = 1;
+    bytes[set_start + offset] = 1;
     let (law_parameter, law_owner) = owned(LAW_OWNER, "Radius");
     let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
     assert!(fillet_set_list(
@@ -459,6 +551,11 @@ fn nonzero_unnamed_set_byte_rejects_the_set() {
         &[law_owner, tangency_owner],
     )
     .is_none());
+}
+
+#[test]
+fn nonzero_unnamed_set_byte_rejects_the_set() {
+    assert_set_byte_rejects_the_set(50);
 }
 
 #[test]
@@ -502,26 +599,30 @@ fn group() -> crate::records::topology::construction::DesignConstructionOperandG
     .unwrap()
 }
 
-fn radius_group(
-    radius_parameter_record_index: u32,
-) -> crate::records::topology::fillet::DesignFilletRadiusGroup {
-    crate::records::topology::fillet::DesignFilletRadiusGroup {
+fn radius_group(radius_parameter_record_index: u32) -> DesignFilletRadiusGroup {
+    DesignFilletRadiusGroup {
         id: format!("{STREAM}:design-fillet-radius-group#{GROUP}"),
         scope_record_index: SCOPE,
         group_ordinal: 0,
         group_record_index: GROUP,
         edge_operand_record_indices: Vec::new(),
-        law: crate::records::topology::fillet::DesignFilletRadiusLaw::Constant {
+        law: DesignFilletRadiusLaw::Constant {
             radius_parameter_record_index,
         },
         tangency_weight_parameter_record_index: Some(TANGENCY_OWNER - 1),
     }
 }
 
-fn retained(
+/// The scope of the set list, `radius_group` and the scopes in conflict after
+/// the sets settle against `radius_group`.
+fn settled(
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-    radius_groups: &[crate::records::topology::fillet::DesignFilletRadiusGroup],
-) -> (DesignParameterScope, Vec<String>) {
+    radius_group: Option<DesignFilletRadiusGroup>,
+) -> (
+    DesignParameterScope,
+    Option<DesignFilletRadiusGroup>,
+    Vec<String>,
+) {
     let (bytes, mut scope) = stream(&Fixture::default());
     let (law_parameter, law_owner) = owned(LAW_OWNER, "Radius");
     let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
@@ -538,46 +639,64 @@ fn retained(
     {
         slot.sets = list;
     }
+    settle(scope, groups, radius_group, &owners)
+}
+
+fn settle(
+    scope: DesignParameterScope,
+    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+    radius_group: Option<DesignFilletRadiusGroup>,
+    owners: &[crate::records::parameters::DesignParameterOwner],
+) -> (
+    DesignParameterScope,
+    Option<DesignFilletRadiusGroup>,
+    Vec<String>,
+) {
     let mut scopes = vec![scope];
-    let conflicts = retain_consistent_fillet_sets(
+    let mut radius_groups = radius_group.into_iter().collect::<Vec<_>>();
+    let conflicts = settle_fillet_sets(
         &mut scopes,
         &decoded_group_keys(groups),
-        radius_groups,
-        &owners,
+        &mut radius_groups,
+        owners,
     );
-    (scopes.remove(0), conflicts)
+    (scopes.remove(0), radius_groups.pop(), conflicts)
 }
 
 #[test]
 fn a_set_list_that_agrees_with_its_radius_group_is_kept() {
-    let (scope, conflicts) = retained(&[group()], &[radius_group(LAW_OWNER - 1)]);
+    let assigned = radius_group(LAW_OWNER - 1);
+    let (scope, group_after, conflicts) = settled(&[group()], Some(assigned.clone()));
     assert!(scope.fillet_sets().is_some());
     assert!(!scope.payload().is_uninterpreted());
+    assert_eq!(group_after, Some(assigned));
     assert!(conflicts.is_empty());
-    let (ungrouped_radius, conflicts) = retained(&[group()], &[]);
+    let (ungrouped_radius, _, conflicts) = settled(&[group()], None);
     assert!(ungrouped_radius.fillet_sets().is_some());
     assert!(conflicts.is_empty());
 }
 
+/// The radius-law and `TangencyWeight` parameters of a set apply to its edge
+/// group, whatever the order of the owners gives.
 #[test]
-fn a_disagreeing_set_list_is_dropped_and_reported() {
+fn a_radius_group_that_differs_from_its_set_takes_the_parameters_of_the_set() {
     let mut chordal = radius_group(LAW_OWNER - 1);
-    chordal.law = crate::records::topology::fillet::DesignFilletRadiusLaw::Chordal {
+    chordal.law = DesignFilletRadiusLaw::Chordal {
         chord_length_parameter_record_index: LAW_OWNER - 1,
     };
     let mut other_tangency = radius_group(LAW_OWNER - 1);
     other_tangency.tangency_weight_parameter_record_index = Some(LAW_OWNER - 1);
     let mut no_tangency = radius_group(LAW_OWNER - 1);
     no_tangency.tangency_weight_parameter_record_index = None;
-    for radius_group in [
+    for differing in [
         radius_group(TANGENCY_OWNER - 1),
         chordal,
         other_tangency,
         no_tangency,
     ] {
-        let (scope, conflicts) = retained(&[group()], &[radius_group]);
-        assert!(scope.fillet_sets().is_none());
-        assert!(scope.payload().is_uninterpreted());
+        let (scope, group_after, conflicts) = settled(&[group()], Some(differing));
+        assert!(scope.fillet_sets().is_some());
+        assert_eq!(group_after, Some(radius_group(LAW_OWNER - 1)));
         assert_eq!(conflicts, [scope.id.clone()]);
         let loss = fillet_set_conflict_loss(&conflicts).unwrap();
         assert_eq!(
@@ -587,9 +706,113 @@ fn a_disagreeing_set_list_is_dropped_and_reported() {
     }
 }
 
+/// A set names its edge group alone, and its face group uses the radius and
+/// the weight of the set too.
+#[test]
+fn the_face_group_of_a_set_follows_the_edge_group() {
+    const WEIGHTS: [u32; 2] = [310, 320];
+    const RADII: [u32; 2] = [315, 325];
+    let set = |ordinal: u32, owners: usize| {
+        cadmpeg_core::json!({
+            "record_index": SET + ordinal,
+            "byte_offset": 100 * ordinal,
+            "frame_length": crate::layout::fillet_set_compact_constant::LEN,
+            "group_record_index": GROUP + 2 * ordinal,
+            "law": {"kind": "constant", "radius_owner_record_index": RADII[owners]},
+            "tangency_weight_owner_record_index": WEIGHTS[owners],
+            "tangent_chain": false
+        })
+    };
+    let (_, mut scope) = stream(&Fixture::default());
+    if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) = scope.payload_mut()
+    {
+        slot.sets = Some(
+            json::from_value(cadmpeg_core::json!({
+                "form": "compact",
+                "rolling_ball_corner": true,
+                "sets": [set(0, 1), set(1, 0)]
+            }))
+            .unwrap(),
+        );
+    }
+    // The edge group and the face group of each set, in reference order.
+    let assigned = |ordinal: u32, owners: usize| DesignFilletRadiusGroup {
+        id: format!("{STREAM}:design-fillet-radius-group#{}", GROUP + ordinal),
+        group_ordinal: ordinal,
+        group_record_index: GROUP + ordinal,
+        tangency_weight_parameter_record_index: Some(WEIGHTS[owners] - 1),
+        ..radius_group(RADII[owners] - 1)
+    };
+    let mut radius_groups = [
+        assigned(0, 0),
+        assigned(1, 0),
+        assigned(2, 1),
+        assigned(3, 1),
+    ];
+    let owners = [
+        owned(WEIGHTS[0], "TangencyWeight").1,
+        owned(WEIGHTS[1], "TangencyWeight").1,
+        owned(RADII[0], "Radius").1,
+        owned(RADII[1], "Radius").1,
+    ];
+    let edge_groups = [0, 2].map(|ordinal| (STREAM.to_owned(), SCOPE, GROUP + ordinal));
+    let mut scopes = vec![scope];
+    let conflicts = settle_fillet_sets(
+        &mut scopes,
+        &edge_groups.into_iter().collect(),
+        &mut radius_groups,
+        &owners,
+    );
+    assert_eq!(conflicts, [scopes[0].id.clone()]);
+    assert!(scopes[0].fillet_sets().is_some());
+    assert_eq!(
+        radius_groups,
+        [
+            assigned(0, 1),
+            assigned(1, 1),
+            assigned(2, 0),
+            assigned(3, 0),
+        ]
+    );
+}
+
+/// A short constant set names no weight, and the weights of its scope pair
+/// with the groups by order.
+#[test]
+fn a_set_that_names_no_weight_keeps_the_weight_of_its_radius_group() {
+    let (_, mut scope) = stream(&Fixture::default());
+    if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) = scope.payload_mut()
+    {
+        slot.sets = Some(
+            json::from_value(cadmpeg_core::json!({
+                "form": "compact",
+                "rolling_ball_corner": true,
+                "sets": [{
+                    "record_index": SET,
+                    "byte_offset": 0,
+                    "frame_length": crate::layout::fillet_set_short_constant::LEN,
+                    "group_record_index": GROUP,
+                    "law": {"kind": "constant", "radius_owner_record_index": LAW_OWNER}
+                }]
+            }))
+            .unwrap(),
+        );
+    }
+    let owners = [
+        owned(LAW_OWNER, "Radius").1,
+        owned(TANGENCY_OWNER, "TangencyWeight").1,
+    ];
+    let assigned = radius_group(LAW_OWNER - 1);
+    let (scope, group_after, conflicts) =
+        settle(scope, &[group()], Some(assigned.clone()), &owners);
+    assert!(scope.fillet_sets().is_some());
+    assert_eq!(group_after, Some(assigned));
+    assert!(conflicts.is_empty());
+}
+
 #[test]
 fn an_ungrouped_set_list_is_dropped_without_a_conflict() {
-    let (scope, conflicts) = retained(&[], &[]);
+    let (scope, _, conflicts) = settled(&[], None);
     assert!(scope.fillet_sets().is_none());
     assert!(scope.payload().is_uninterpreted());
     assert!(conflicts.is_empty());
@@ -606,8 +829,8 @@ fn each_unadmitted_byte_rejects_the_set_list() {
         (20, 2),
         (21, 9),
         (36, 1),
-        (42, 0),
-        (44, 1),
+        (41, 1),
+        (42, 2),
         (67, 35),
         (set_start + 23, 0),
         (set_start + 26, 2),
@@ -668,20 +891,7 @@ fn a_tangency_owner_of_another_kind_or_without_back_reference_rejects_the_set() 
 
 #[test]
 fn a_set_ordinal_other_than_its_position_rejects_the_set() {
-    let (mut bytes, scope) = stream(&Fixture::default());
-    let set_start =
-        crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-    bytes[set_start + 78] = 1;
-    let (law_parameter, law_owner) = owned(LAW_OWNER, "Radius");
-    let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
-    assert!(fillet_set_list(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &[law_parameter, tangency_parameter],
-        &[law_owner, tangency_owner],
-    )
-    .is_none());
+    assert_set_byte_rejects_the_set(78);
 }
 
 #[test]
@@ -723,19 +933,20 @@ fn rolling_ball_corner_and_curvature_continuity_read_from_their_bytes() {
     };
     assert_eq!(
         decode(&chordal, "ChordLen").unwrap().sets[0].curvature_continuity,
-        None
+        Some(false)
     );
 }
 
 #[test]
-fn a_nonzero_byte_25_rejects_the_chordal_and_compact_forms() {
-    for (fixture, law_kind) in [
+fn byte_25_is_curvature_continuity_in_the_current_form_only() {
+    for (fixture, law_kind, curvature) in [
         (
             Fixture {
                 set_form: Form::Chordal,
                 ..Fixture::default()
             },
             "ChordLen",
+            Some(Some(true)),
         ),
         (
             Fixture {
@@ -745,22 +956,18 @@ fn a_nonzero_byte_25_rejects_the_chordal_and_compact_forms() {
                 ..Fixture::default()
             },
             "Radius",
+            None,
         ),
     ] {
         let (mut bytes, scope) = stream(&fixture);
         let set_start =
             crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
         bytes[set_start + 25] = 1;
-        let (law_parameter, law_owner) = owned(LAW_OWNER, law_kind);
-        let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
-        assert!(fillet_set_list(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &[law_parameter, tangency_parameter],
-            &[law_owner, tangency_owner],
-        )
-        .is_none());
+        assert_eq!(
+            decode_bytes_as(&bytes, &scope, law_kind)
+                .map(|(list, _)| list.sets[0].curvature_continuity),
+            curvature
+        );
     }
 }
 
@@ -835,154 +1042,281 @@ fn asymmetric_fillet_set_requires_two_offset_owners_and_the_prefix_word() {
     assert!(read(&bytes, &owners).is_none());
 }
 
-#[test]
-fn weighted_two_offset_set_reads_both_offsets_the_weight_and_the_reversal() {
-    use crate::layout::fillet_set_weighted_offsets as layout;
+const WEIGHT: u32 = 320;
 
-    const WEIGHT: u32 = 298;
-    let (mut bytes, scope) = stream(&Fixture::default());
-    let set_at = usize::try_from(scope.frame_length()).unwrap() + header(b"257", SCOPE).len();
-    let mut frame = header(b"350", SET);
-    frame.resize(layout::LEN, 0);
-    frame[layout::FORM_MARKER] = layout::FORM_MARKER_VALUE;
-    frame[layout::FLAG] = 1;
-    for (at, target) in [
-        (layout::EDGE_GROUP_REFERENCE, GROUP),
-        (layout::OFFSET_ONE_OWNER_REFERENCE, LAW_OWNER),
-        (layout::OFFSET_TWO_OWNER_REFERENCE, TANGENCY_OWNER),
-        (layout::TANGENCY_WEIGHT_OWNER_REFERENCE, WEIGHT),
-    ] {
-        let marked = reference(target);
-        frame[at..at + marked.len()].copy_from_slice(&marked);
+/// The source kind of the parameter of each owner.
+type OwnerKinds<'a> = &'a [(u32, &'a str)];
+
+/// A set frame of the current form: the six flags, the nullable chord,
+/// offset and radius owners, and the owner runs of a variable law.
+#[derive(Clone, Copy)]
+struct Current<'a> {
+    flags: [u8; 6],
+    chord: Option<u32>,
+    offsets: [Option<u32>; 2],
+    positions: &'a [u32],
+    radii: &'a [u32],
+    radius: Option<u32>,
+}
+
+impl Current<'_> {
+    const EMPTY: Self = Self {
+        flags: [0; 6],
+        chord: None,
+        offsets: [None; 2],
+        positions: &[],
+        radii: &[],
+        radius: None,
+    };
+
+    fn frame(&self) -> Vec<u8> {
+        let nullable = |target: Option<u32>| target.map_or_else(|| vec![0], reference);
+        let run = |targets: &[u32]| {
+            let mut bytes = u32::try_from(targets.len()).unwrap().to_le_bytes().to_vec();
+            for target in targets {
+                bytes.extend(reference(*target));
+            }
+            bytes
+        };
+        let mut frame = header(b"350", SET);
+        frame.extend([0; 10]);
+        frame.extend(self.flags);
+        frame.push(0);
+        frame.extend(nullable(self.chord));
+        frame.extend(reference(GROUP));
+        frame.push(0);
+        frame.extend(self.offsets.into_iter().flat_map(nullable));
+        frame.extend([0; 4]);
+        frame.extend(run(self.positions));
+        frame.extend([0; 4]);
+        frame.extend(run(self.radii));
+        frame.extend([0; 4]);
+        frame.extend(nullable(self.radius));
+        frame.extend([0; 8]);
+        frame.extend(reference(WEIGHT));
+        frame.extend([0; 4]);
+        frame
     }
-    bytes.truncate(set_at);
-    bytes.extend_from_slice(&frame);
-    bytes.extend_from_slice(&header(b"351", SET + 1));
-    let (first, first_owner) = owned(LAW_OWNER, "EdgeOffset1");
-    let (second, second_owner) = owned(TANGENCY_OWNER, "EdgeOffset2");
-    let (weight, weight_owner) = owned(WEIGHT, "TangencyWeight");
-    let parameters = [first, second, weight];
-    let owners = [first_owner, second_owner, weight_owner];
-    let read = |stream: &[u8]| {
+
+    /// The set that the frame gives in a list of one set, with `kinds` the
+    /// source kind of the parameter of each owner.
+    fn read(
+        &self,
+        kinds: OwnerKinds<'_>,
+    ) -> Option<crate::records::feature::fillet_set::DesignFilletSet> {
+        let (mut bytes, scope) = stream(&Fixture::default());
+        let set_at = usize::try_from(scope.frame_length()).unwrap() + header(b"257", SCOPE).len();
+        bytes.truncate(set_at);
+        bytes.extend(self.frame());
+        bytes.extend(header(b"343", GROUP));
+        let (parameters, owners): (Vec<_>, Vec<_>) = kinds
+            .iter()
+            .copied()
+            .chain([(WEIGHT, "TangencyWeight")])
+            .map(|(index, kind)| owned(index, kind))
+            .unzip();
         fillet_set_list(
-            stream,
-            &crate::design::test_support::indexed_record_offsets_for_test(stream),
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             &scope,
             &parameters,
             &owners,
         )
-    };
-    for (byte, reversed, flag, tangent_chain) in [(0, false, 1, true), (1, true, 0, false)] {
-        bytes[set_at + layout::DISTANCE_REVERSAL] = byte;
-        bytes[set_at + layout::FLAG] = flag;
-        let mut set = read(&bytes).unwrap().sets.remove(0);
+        .map(|mut list| list.sets.remove(0))
+    }
+}
+
+#[test]
+fn a_two_offset_set_reads_its_offsets_and_flags() {
+    let kinds = [(300, "EdgeOffset1"), (303, "EdgeOffset2")];
+    let offsets = [Some(300), Some(303)];
+    for [reversal, curvature, chain] in [[0, 0, 1], [1, 0, 0], [0, 1, 1], [1, 1, 1]] {
+        let mut set = Current {
+            flags: [1, 0, 0, reversal, curvature, chain],
+            offsets,
+            ..Current::EMPTY
+        }
+        .read(&kinds)
+        .unwrap();
+        assert_eq!(set.frame_length, 107);
         assert_eq!(
             set.law,
             DesignFilletSetLaw::Asymmetric {
-                offset_one_owner_record_index: LAW_OWNER,
-                offset_two_owner_record_index: TANGENCY_OWNER,
-                reversed,
+                offset_one_owner_record_index: 300,
+                offset_two_owner_record_index: 303,
+                reversed: reversal == 1,
             }
         );
         assert_eq!(set.tangency_weight_owner_record_index, Some(WEIGHT));
-        assert_eq!(set.tangent_chain, Some(tangent_chain));
+        assert_eq!(set.curvature_continuity, Some(curvature == 1));
+        assert_eq!(set.tangent_chain, Some(chain == 1));
         assert!(set.options_match_law());
         set.tangent_chain = None;
         assert!(!set.options_match_law());
     }
-    bytes[set_at + layout::FLAG] = 2;
-    assert!(read(&bytes).is_none());
-    bytes[set_at + layout::FLAG] = 0;
-    bytes[set_at + layout::DISTANCE_REVERSAL] = 2;
-    assert!(read(&bytes).is_none());
-    bytes[set_at + layout::DISTANCE_REVERSAL] = 0;
-    bytes[set_at + layout::ZERO_RUN_29_AT_63] = 1;
-    assert!(read(&bytes).is_none());
+    for flags in [
+        [1, 0, 0, 2, 0, 1],
+        [1, 0, 0, 0, 2, 1],
+        [1, 0, 0, 0, 0, 2],
+        [1, 0, 1, 0, 0, 1],
+        [0, 0, 0, 0, 0, 1],
+    ] {
+        let set = Current {
+            flags,
+            offsets,
+            ..Current::EMPTY
+        }
+        .read(&kinds);
+        assert_eq!(set, None, "{flags:?}");
+    }
 }
 
 #[test]
-fn variable_fillet_set_keeps_midpoint_owner_pairs_and_refuses_repeated_links() {
-    use crate::layout::fillet_set_variable as layout;
-    use crate::records::feature::fillet_set::DesignFilletMidpointOwners;
-
-    let (mut bytes, scope) = stream(&Fixture::default());
-    let set_at = usize::try_from(scope.frame_length()).unwrap() + header(b"257", SCOPE).len();
-    let mut frame = header(b"350", SET);
-    frame.resize(layout::LEN, 0);
-    for (at, value) in [
+fn each_law_refuses_the_flags_and_the_members_of_another_law() {
+    const POSITION: u32 = 306;
+    let laws: [(&str, Current<'_>, OwnerKinds<'_>); 4] = [
         (
-            layout::MIDPOINT_PARAMETER_COUNT,
-            layout::MIDPOINT_PARAMETER_COUNT_VALUE,
-        ),
-        (layout::RADIUS_COUNT, layout::RADIUS_COUNT_VALUE),
-    ] {
-        frame[at..at + size_of::<u32>()].copy_from_slice(&value.to_le_bytes());
-    }
-    let inputs = [
-        (layout::START_RADIUS_OWNER_REFERENCE, 300, "StartRadius"),
-        (layout::END_RADIUS_OWNER_REFERENCE, 303, "EndRadius"),
-        (layout::MIDDLE_RADIUS_ONE_OWNER_REFERENCE, 306, "MidRadius"),
-        (layout::MIDDLE_RADIUS_TWO_OWNER_REFERENCE, 309, "MidRadius"),
-        (
-            layout::MIDPOINT_PARAMETER_ONE_OWNER_REFERENCE,
-            312,
-            "MidParams",
+            "constant",
+            Current {
+                flags: [0, 0, 1, 0, 0, 1],
+                radius: Some(300),
+                ..Current::EMPTY
+            },
+            &[(300, "Radius")],
         ),
         (
-            layout::MIDPOINT_PARAMETER_TWO_OWNER_REFERENCE,
-            315,
-            "MidParams",
+            "chordal",
+            Current {
+                flags: [0, 1, 0, 0, 0, 1],
+                chord: Some(300),
+                ..Current::EMPTY
+            },
+            &[(300, "ChordLen")],
         ),
         (
-            layout::TANGENCY_WEIGHT_OWNER_REFERENCE,
-            TANGENCY_OWNER,
-            "TangencyWeight",
+            "two offsets",
+            Current {
+                flags: [1, 0, 0, 0, 0, 1],
+                offsets: [Some(300), Some(303)],
+                ..Current::EMPTY
+            },
+            &[(300, "EdgeOffset1"), (303, "EdgeOffset2")],
+        ),
+        (
+            "variable",
+            Current {
+                flags: [0, 0, 0, 0, 0, 1],
+                radii: &[300, 303],
+                ..Current::EMPTY
+            },
+            &[(300, "StartRadius"), (303, "EndRadius")],
         ),
     ];
-    let mut parameters = Vec::new();
-    let mut owners = Vec::new();
-    for (at, index, kind) in inputs {
-        let marked = reference(index);
-        frame[at..at + marked.len()].copy_from_slice(&marked);
-        let (parameter, owner) = owned(index, kind);
-        parameters.push(parameter);
-        owners.push(owner);
-    }
-    let group = reference(GROUP);
-    frame[layout::EDGE_GROUP_REFERENCE..layout::EDGE_GROUP_REFERENCE + group.len()]
-        .copy_from_slice(&group);
-    drop(bytes.splice(
-        set_at..set_at + set_frame(Form::Constant, GROUP).len(),
-        frame,
-    ));
-    let read = |stream: &[u8]| {
-        fillet_set_list(
-            stream,
-            &crate::design::test_support::indexed_record_offsets_for_test(stream),
-            &scope,
-            &parameters,
-            &owners,
-        )
-    };
-    assert_eq!(
-        read(&bytes).unwrap().sets[0].law,
-        DesignFilletSetLaw::Variable {
-            start_radius_owner_record_index: 300,
-            end_radius_owner_record_index: 303,
-            middle: [
-                DesignFilletMidpointOwners {
-                    radius_owner_record_index: 306,
-                    position_owner_record_index: 312,
-                },
-                DesignFilletMidpointOwners {
-                    radius_owner_record_index: 309,
-                    position_owner_record_index: 315,
-                },
-            ],
+    for (name, law, kinds) in laws {
+        assert!(law.read(kinds).is_some(), "{name}");
+        for at in 0..3 {
+            let mut flags = law.flags;
+            flags[at] ^= 1;
+            let other = Current { flags, ..law };
+            assert_eq!(other.read(kinds), None, "{name}: flag {at}");
         }
-    );
-    let at = set_at + layout::MIDPOINT_PARAMETER_TWO_OWNER_REFERENCE;
-    let repeated = reference(312);
-    bytes[at..at + repeated.len()].copy_from_slice(&repeated);
-    assert!(read(&bytes).is_none());
+        for at in 0..6 {
+            let mut flags = law.flags;
+            flags[at] = 2;
+            let other = Current { flags, ..law };
+            assert_eq!(other.read(kinds), None, "{name}: flag {at} = 2");
+        }
+        let mut flags = law.flags;
+        flags[3] = 1;
+        let reversed = Current { flags, ..law };
+        assert_eq!(
+            reversed.read(kinds).is_some(),
+            name == "two offsets",
+            "{name}: offset reversal"
+        );
+        let positioned = Current {
+            positions: &[POSITION],
+            ..law
+        };
+        let kinds = [kinds, &[(POSITION, "MidParams")]].concat();
+        assert_eq!(positioned.read(&kinds), None, "{name}: a position");
+        for (member, other) in [
+            (
+                "chord",
+                Current {
+                    chord: law.chord.xor(Some(300)),
+                    ..law
+                },
+            ),
+            (
+                "offset",
+                Current {
+                    offsets: [law.offsets[0].xor(Some(300)), law.offsets[1]],
+                    ..law
+                },
+            ),
+            (
+                "radius",
+                Current {
+                    radius: law.radius.xor(Some(300)),
+                    ..law
+                },
+            ),
+        ] {
+            assert_eq!(other.read(&kinds), None, "{name}: {member}");
+        }
+    }
+}
+
+#[test]
+fn a_variable_set_pairs_any_number_of_midpoints() {
+    use crate::records::feature::fillet_set::DesignFilletMidpointOwners;
+
+    let kinds = [
+        (300, "StartRadius"),
+        (303, "EndRadius"),
+        (306, "MidRadius"),
+        (309, "MidRadius"),
+        (312, "MidParams"),
+        (315, "MidParams"),
+    ];
+    let set = |positions: &[u32], radii: &[u32]| {
+        Current {
+            flags: [0, 0, 0, 0, 0, 1],
+            positions,
+            radii,
+            ..Current::EMPTY
+        }
+        .read(&kinds)
+    };
+    for midpoints in 0..=2 {
+        let set = set(
+            &[312, 315][..midpoints],
+            &[300, 303, 306, 309][..2 + midpoints],
+        )
+        .unwrap();
+        assert_eq!(
+            set.frame_length,
+            109 + 22 * u64::try_from(midpoints).unwrap()
+        );
+        let middle = [(306, 312), (309, 315)][..midpoints]
+            .iter()
+            .map(|(radius, position)| DesignFilletMidpointOwners {
+                radius_owner_record_index: *radius,
+                position_owner_record_index: *position,
+            })
+            .collect();
+        assert_eq!(
+            set.law,
+            DesignFilletSetLaw::Variable {
+                start_radius_owner_record_index: 300,
+                end_radius_owner_record_index: 303,
+                middle,
+            }
+        );
+        assert_eq!(set.tangent_chain, Some(true));
+    }
+    assert_eq!(set(&[312], &[300, 303]), None);
+    assert_eq!(set(&[], &[300]), None);
+    assert_eq!(set(&[312, 312], &[300, 303, 306, 309]), None);
 }

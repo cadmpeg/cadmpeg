@@ -27,7 +27,7 @@ fn circle_pcurve_phase_does_not_rotate_the_native_chart() {
                 object_id: 0x1235,
                 payload,
             };
-            let pcurve = parse_circle_pcurve(&record).expect("finite quarter-circle pcurve");
+            let pcurve = parse_circle_pcurve(&record, &[]).expect("finite quarter-circle pcurve");
             assert_eq!(
                 pcurve.distinct_knots,
                 crate::test_support::test_b5::finite_lane(&[0.0, std::f64::consts::PI])
@@ -74,6 +74,6 @@ fn circle_pcurve_rejects_nonfinite_phase() {
             object_id: 0x1235,
             payload,
         };
-        assert!(parse_circle_pcurve(&record).is_none(), "phase={phase}");
+        assert!(parse_circle_pcurve(&record, &[]).is_none(), "phase={phase}");
     }
 }

@@ -3,55 +3,14 @@
 
 use super::{
     build_standard_edge_curve, circle_parameter_range_from_surface_branch,
-    standard_analytic_curve_parameter_range, standard_endpoint_pair_supports_topology,
-    standard_oriented_analytic_curve_parameter_range, standard_pcurve_geometry, witness_arc_end,
-    AnnotationBuilder, CadIr, Curve, CurveGeometry, FinitePoint3, HashMap, PcurveGeometry, Point,
-    Point2, Point3, PointId, SolvedCurveGeometry, SolvedSurfaceGeometry, StandardCurveGeometry,
-    StandardCurveSupport, Surface, SurfaceGeometry, SurfaceId, Vector3,
+    standard_analytic_curve_parameter_range, standard_oriented_analytic_curve_parameter_range,
+    standard_pcurve_geometry, witness_arc_end, AnnotationBuilder, CadIr, Curve, CurveGeometry,
+    FinitePoint3, HashMap, PcurveGeometry, Point, Point2, Point3, PointId, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, StandardCurveGeometry, StandardCurveSupport, Surface, SurfaceGeometry,
+    SurfaceId, Vector3,
 };
 use crate::families::standard::decode::edge_geometry::ensure_native_edge_support_surface;
 use crate::families::standard::decode::tests::binding::unit_square_surface;
-
-#[test]
-fn spherical_section_endpoint_pair_survives_topology_admission_without_pcurve() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-        )
-        .expect("valid SphereSurface fixture"),
-    ));
-    let section_radius = 21.0_f64.sqrt();
-    let support = StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 1],
-        geometry: super::super::checked_circle(Point3::new(0.0, 2.0, 0.0), section_radius),
-    };
-    let start = Point3::new(section_radius, 2.0, 0.0);
-    let end = Point3::new(0.0, 2.0, section_radius);
-
-    assert!(standard_pcurve_geometry(
-        &surface,
-        &support,
-        start,
-        end,
-        None,
-        None,
-        &mut crate::nurbs::LaneRefusals::new()
-    )
-    .is_none());
-    assert!(standard_endpoint_pair_supports_topology(
-        &surface,
-        &support,
-        start,
-        end,
-        None,
-        &mut crate::nurbs::LaneRefusals::new()
-    ));
-}
 
 #[test]
 fn tilted_spherical_circle_rejects_chord_outside_circle_plane() {
@@ -591,6 +550,46 @@ fn standard_torus_witness_selects_complementary_latitude_arc() {
     .expect("find the circle parameter range from the surface branch")
     .expect("torus circle range");
     assert!(((range[1] - range[0]).abs() - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+}
+
+/// The two ends of the inner parallel stand a rounding error above and below
+/// the seam of the tube angle, which keeps one value along the pcurve.
+#[test]
+fn standard_torus_witness_selects_a_half_turn_on_the_tube_seam() {
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            5.0,
+            2.0,
+        )
+        .expect("valid TorusSurface fixture"),
+    ));
+    let support = StandardCurveSupport {
+        pos: 0,
+        tag: 1,
+        faces: [0, 1],
+        geometry: super::super::checked_circle(Point3::new(0.0, 0.0, 0.0), 3.0),
+    };
+    for side in [1.0, -1.0] {
+        let (geometry, _) = standard_pcurve_geometry(
+            &surface,
+            &support,
+            Point3::new(3.0, 0.0, 1.0e-7),
+            Point3::new(-3.0, 0.0, -1.0e-7),
+            Some(FinitePoint3::new(Point3::new(0.0, side * 3.0, 0.0)).expect("finite witness")),
+            None,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+        .expect("witnessed inner parallel");
+        let PcurveGeometry::Line(line_pcurve) = geometry else {
+            panic!("expected torus chart line");
+        };
+        let direction = line_pcurve.direction().as_raw();
+        assert!((direction.u - side * std::f64::consts::PI).abs() < 1.0e-12);
+        assert_eq!(direction.v, 0.0);
+    }
 }
 
 #[test]

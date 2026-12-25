@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use super::unsupported_context;
 use crate::geometry::laws::{LawFormula, LawSurfaceConstruction, LawSurfaceTail};
 use crate::geometry::legacy_cache::{CacheContractError, FitTolerance, LegacyCache};
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::{ExactSpline, ProceduralSurfaceDefinition};
 use crate::geometry::revision_forms::{RevisionCacheForm, RevisionSurfaceForm};
-use crate::geometry::surface_curves::{
-    CacheFirstCurveParameterization, SurfaceCurveCacheFirst, SurfaceCurveFamily, SurfaceCurveTail,
-};
+use crate::geometry::surface_curves::{SurfaceCurveCacheFirst, SurfaceCurveFamily};
 use crate::geometry::{ProceduralCurve, ProceduralSurface};
 use crate::ids::{ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_core::serde_erase::json;
@@ -155,33 +153,9 @@ fn replica_definition() -> ProceduralCurveDefinition {
 fn parameterized_curve_definition() -> ProceduralCurveDefinition {
     ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Blend {
-            context: IntcurveSupportContext::try_new(
-                [
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                ],
-                [0.0, 1.0],
-                [Vec::new(), Vec::new(), Vec::new()],
-            )
-            .expect("finite ordered support context"),
+            context: unsupported_context(),
             tail: Some(SurfaceCurveCacheFirst {
-                form: SurfaceCurveTail::try_new(
-                    7,
-                    crate::scalar::PositiveI64::new(23_100).expect("positive revision"),
-                    RevisionCacheForm::Parameterization(CacheFirstCurveParameterization {
-                        interval: [Some(0.0), Some(1.0)],
-                        closed_form: 0,
-                    }),
-                    [[None; 4]; 2],
-                    [Some(-1.0), Some(2.0)],
-                )
-                .expect("finite surface curve tail"),
+                form: super::surface_curve_family::tail(),
                 flags: true,
             }),
         },
@@ -292,6 +266,67 @@ fn a_legacy_cache_states_a_source_tolerance_only_below_its_effective_tolerance()
             "stated_fit_tolerance": stated,
         }))
         .is_err());
+    }
+}
+
+/// The solved cache of these constructions carries a fit tolerance after the
+/// construction fields.
+#[test]
+fn a_context_first_construction_states_the_fit_tolerance_of_its_solved_cache() {
+    use crate::geometry::curve_payloads::{
+        ProjectionCurvePayload, SilhouetteCurveConstruction, ThreeSurfaceIntersectionCurvePayload,
+    };
+    use crate::geometry::surface_curves::{ProjectionTail, SilhouetteKind};
+
+    let source = crate::ids::CurveId::mint("synthetic:test:curve#0").expect("valid identity");
+    let cast = crate::ids::SurfaceId::mint("synthetic:test:surface#0").expect("valid identity");
+    let third = unsupported_context().sides()[0].clone();
+    let definitions = |cache: Option<LegacyCache>| {
+        [
+            ProceduralCurveDefinition::Projection(
+                ProjectionCurvePayload::try_new(
+                    unsupported_context(),
+                    false,
+                    source.clone(),
+                    ProjectionTail::EarlyClose { flag: false },
+                    cache,
+                )
+                .expect("projection"),
+            ),
+            ProceduralCurveDefinition::Silhouette(
+                SilhouetteCurveConstruction::try_new(
+                    unsupported_context(),
+                    SilhouetteKind::Standard {},
+                    cast.clone(),
+                    crate::math::Vector3::new(0.0, 0.0, 1.0),
+                    cache,
+                )
+                .expect("silhouette"),
+            ),
+            ProceduralCurveDefinition::ThreeSurfaceIntersection(
+                ThreeSurfaceIntersectionCurvePayload::try_new(
+                    unsupported_context(),
+                    0,
+                    third.clone(),
+                    cache,
+                )
+                .expect("three-surface intersection"),
+            ),
+        ]
+    };
+    let cache = LegacyCache::try_new(0.25).expect("admissible fit tolerance");
+    for (mut definition, stated) in definitions(None).into_iter().zip(definitions(Some(cache))) {
+        assert_eq!(definition.cache_fit_tolerance(), None);
+        assert_eq!(definition.set_legacy_cache(cache), Ok(()));
+        assert_eq!(definition, stated);
+        assert_eq!(definition.legacy_cache(), Some(cache));
+        let curve = ProceduralCurve::new(curve_id(), definition);
+        let wire = json::to_value(&curve).expect("serialize");
+        assert_eq!(wire["definition"]["cache"]["fit_tolerance"], 0.25);
+        assert_eq!(
+            json::from_value::<ProceduralCurve>(wire).expect("read back"),
+            curve
+        );
     }
 }
 
@@ -485,21 +520,7 @@ fn scaling_an_existing_revision_tolerance_keeps_its_cache_form() {
 fn scalar_surface_curve() -> ProceduralCurveDefinition {
     ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric {
-            context: IntcurveSupportContext::try_new(
-                [
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                ],
-                [0.0, 1.0],
-                [Vec::new(), Vec::new(), Vec::new()],
-            )
-            .expect("finite ordered support context"),
+            context: unsupported_context(),
             tail: None,
         },
         fit_tolerance: None,

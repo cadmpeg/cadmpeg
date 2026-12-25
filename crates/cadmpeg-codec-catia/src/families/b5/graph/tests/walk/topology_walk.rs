@@ -2,16 +2,16 @@
 //! topology walk tests.
 
 use super::{
-    edge_vertex_references, face_loop_owner_counts, implicit_pcurve_bindings, parameter_incidence,
-    parse, parse_edge, parse_vertex_incidence_link, propagate_vertex_points, records, surface_node,
-    B5Edge, B5EdgeTerminalControl, B5IncidenceLane, B5Record, B5Surface, B5VertexIncidenceControl,
+    face_loop_owner_counts, implicit_pcurve_bindings, parameter_incidence, parse, parse_edge,
+    parse_vertex_incidence_link, propagate_vertex_points, records, surface_node, B5Edge,
+    B5EdgeTerminalControl, B5IncidenceLane, B5Record, B5Surface, B5VertexIncidenceControl,
     B5VertexIncidenceLink, BTreeMap, HashMap,
 };
-use crate::families::b5::graph::collect_object_stream_frames;
 use crate::families::b5::graph::edge_support_pcurve_references_from_frames;
 use crate::families::b5::graph::face_surface_references_from_frames;
 use crate::families::b5::graph::typed_parameter_incidences_from_records;
 use crate::families::b5::graph::typed_vertex_incidence_rosters_from_records;
+use crate::families::object_frames::object_stream_frames;
 
 #[test]
 fn record_walk_includes_wide_header_loop_nodes() {
@@ -247,56 +247,6 @@ fn edge_record_retains_references_and_each_admitted_terminal_control() {
     standard.payload.push(0x03);
     assert!(parse_edge(&standard).is_none());
     *standard.payload.last_mut().expect("tail") = 0x01;
-
-    let mut bytes = vec![0xb5, 0x03, 0x5e, 7];
-    bytes.extend_from_slice(&standard.object_id.to_le_bytes());
-    bytes.extend_from_slice(&standard.payload);
-    assert_eq!(
-        edge_vertex_references(&bytes),
-        BTreeMap::from([(17, [15, 21])])
-    );
-}
-
-#[test]
-fn referenced_edge_vertex_references_excludes_unreferenced_allocations() {
-    let mut graph = crate::test_support::with_service_context(|ctx| {
-        parse(
-            ctx,
-            &crate::test_support::test_b5::b5_closed_triangle_stream(),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the topology walk")
-    .expect("B5 graph");
-    assert!(graph.complete);
-    graph.edges.insert(
-        301,
-        B5Edge {
-            object_id: 301,
-            support: 600,
-            vertices: [10, 11],
-            parameter_incidences: [20, 21],
-            terminal_control: B5EdgeTerminalControl::Control01,
-        },
-    );
-    graph.edges.insert(
-        900,
-        B5Edge {
-            object_id: 900,
-            support: 601,
-            vertices: [12, 13],
-            parameter_incidences: [22, 23],
-            terminal_control: B5EdgeTerminalControl::Control01,
-        },
-    );
-
-    assert_eq!(
-        graph.referenced_edge_vertex_references(),
-        Some(BTreeMap::from([(301, [10, 11])]))
-    );
-
-    graph.complete = false;
-    assert_eq!(graph.referenced_edge_vertex_references(), None);
 }
 
 #[test]
@@ -526,12 +476,8 @@ fn edge_face_and_support_references_resolve_from_object_frames() {
         &[0x82, 0x89, 0x8a],
     );
     crate::test_support::test_b5::append_b5_record(&mut reference_bytes, 0x5f, 19, &[0x81, 0x89]);
-    let frames = collect_object_stream_frames(&reference_bytes);
+    let frames = object_stream_frames(&reference_bytes).collect::<Vec<_>>();
     let edge_ids = std::collections::HashSet::from([17]);
-    assert_eq!(
-        edge_vertex_references(&reference_bytes),
-        BTreeMap::from([(17, [15, 21])])
-    );
     assert_eq!(
         face_surface_references_from_frames(&reference_bytes, &frames),
         [(19, 9)]

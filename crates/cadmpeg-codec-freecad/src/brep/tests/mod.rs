@@ -5,9 +5,9 @@ mod allocation_tests;
 mod declared_counts;
 mod nesting;
 
+use crate::test_support::with_default_context;
 use cadmpeg_core::serde_erase::json;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
@@ -23,20 +23,12 @@ use super::{
     TextTShape, TextTShapeGeometry, TextTShapeWire, TextTShapes,
 };
 use crate::native::{EntryRecord, PropertyRecord};
-use crate::test_support::test_archive::archive_entries;
+use crate::test_support::test_archive::{archive_entries, decode_entries};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
 const EPS_SAME_POINT: f64 = 1.0e-12;
-
-fn in_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty root is within the input limit");
-    f(&ctx)
-}
 
 fn test_parse_text(
     bytes: &[u8],
@@ -54,7 +46,7 @@ fn test_parse_payloads(
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
 ) -> Result<Vec<ShapePayloadRecord>, CodecError> {
-    in_decode_context(|ctx| parse_payloads(ctx, properties, entries))
+    with_default_context(|ctx| parse_payloads(ctx, properties, entries))
 }
 
 #[test]
@@ -500,74 +492,60 @@ fn binds_only_the_direct_shape_entry_as_typed_payload() {
     assert!(matches!(payloads[0].payload, ShapePayload::Empty));
 }
 
-#[test]
-fn ignores_nested_shape_part_carriers() {
-    let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:Nested"),
+/// A persisted geometry property `name` of object `Shape`.
+fn shape_property(name: &str, type_name: &str, side_entries: &[&str], xml: &str) -> PropertyRecord {
+    PropertyRecord {
+        id: crate::native::native_id("property", format!("Shape:{name}")),
         owner: crate::native::native_id("object", "Shape"),
-        name: "Nested".into(),
-        type_name: "Part::PropertyPartShape".into(),
+        name: name.into(),
+        type_name: type_name.into(),
         family: crate::native::PropertyFamily::Geometry,
         status: None,
         body: crate::native::PropertyBody::Persisted {
             values: Vec::new(),
             links: Vec::new(),
-            side_entries: vec!["nested.brp".into()],
+            side_entries: side_entries.iter().map(|&entry| entry.into()).collect(),
             dynamic: None,
         },
         order: 0,
-        xml: crate::native::RetainedXml::from_text(
-            r#"<Property><Wrapper><Part file="nested.brp"/></Wrapper></Property>"#.into(),
-            0,
-        )
-        .unwrap(),
-    };
+        xml: crate::native::RetainedXml::from_text(xml.into(), 0).unwrap(),
+    }
+}
+
+#[test]
+fn ignores_nested_shape_part_carriers() {
+    let property = shape_property(
+        "Nested",
+        "Part::PropertyPartShape",
+        &["nested.brp"],
+        r#"<Property><Wrapper><Part file="nested.brp"/></Wrapper></Property>"#,
+    );
     let payloads = test_parse_payloads(&[property], &[]).expect("nested carrier is ignored");
     assert!(payloads.is_empty());
 }
 
 #[test]
 fn rejects_duplicate_direct_shape_part_carriers() {
-    let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:Duplicate"),
-        owner: crate::native::native_id("object", "Shape"),
-        name: "Duplicate".into(),
-        type_name: "Part::PropertyPartShape".into(),
-        family: crate::native::PropertyFamily::Geometry,
-        status: None,
-        body: crate::native::PropertyBody::Persisted {
-            values: Vec::new(),
-            links: Vec::new(),
-            side_entries: vec!["first.brp".into(), "second.brp".into()],
-            dynamic: None,
-        },
-        order: 0,
-        xml: crate::native::RetainedXml::from_text(
-            r#"<Property><Part file="first.brp"/><Part file="second.brp"/></Property>"#.into(),
-            0,
-        )
-        .unwrap(),
-    };
+    let property = shape_property(
+        "Duplicate",
+        "Part::PropertyPartShape",
+        &["first.brp", "second.brp"],
+        r#"<Property><Part file="first.brp"/><Part file="second.brp"/></Property>"#,
+    );
     assert!(test_parse_payloads(&[property], &[]).is_err());
 }
 
 #[test]
 fn retains_transient_shape_without_a_carrier() {
     let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:PreviewShape"),
-        owner: crate::native::native_id("object", "Shape"),
-        name: "PreviewShape".into(),
-        type_name: "Part::PropertyPartShape".into(),
-        family: crate::native::PropertyFamily::Geometry,
         status: Some(152),
         body: crate::native::PropertyBody::Transient,
-        order: 0,
-        xml: crate::native::RetainedXml::from_text(
-            r#"<_Property name="PreviewShape" type="Part::PropertyPartShape" status="152"/>"#
-                .into(),
-            0,
+        ..shape_property(
+            "PreviewShape",
+            "Part::PropertyPartShape",
+            &[],
+            r#"<_Property name="PreviewShape" type="Part::PropertyPartShape" status="152"/>"#,
         )
-        .unwrap(),
     };
     let payloads = test_parse_payloads(&[property], &[]).expect("transient shape is retained");
     assert!(payloads.is_empty());
@@ -576,20 +554,13 @@ fn retains_transient_shape_without_a_carrier() {
 #[test]
 fn ignores_non_shape_runtime_names_when_framing_payloads() {
     let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:Custom"),
-        owner: crate::native::native_id("object", "Shape"),
-        name: "Custom".into(),
-        type_name: "Custom::PropertyPartShape".into(),
         family: crate::native::PropertyFamily::Unknown,
-        status: None,
-        body: crate::native::PropertyBody::Persisted {
-            values: Vec::new(),
-            links: Vec::new(),
-            side_entries: vec!["custom.brp".into()],
-            dynamic: None,
-        },
-        order: 0,
-        xml: crate::native::RetainedXml::from_text("<Property/>".into(), 0).unwrap(),
+        ..shape_property(
+            "Custom",
+            "Custom::PropertyPartShape",
+            &["custom.brp"],
+            "<Property/>",
+        )
     };
 
     let payloads = test_parse_payloads(&[property], &[]).expect("unknown type is retained");
@@ -635,6 +606,100 @@ fn rejects_invalid_recursive_curve_domains() {
     let zero_normal = text_brep("9 2 0 0 0 1 0 0 0 1 0 0", 1, "", 0);
     let error = test_parse_text(zero_normal.as_bytes()).expect_err("zero normal must fail");
     assert!(error.to_string().contains("direction is zero"));
+}
+
+/// The binary records of [`rejects_invalid_recursive_curve_domains`] and their
+/// surface forms: a kind byte and the values before the basis.
+#[test]
+fn a_binary_record_refuses_a_reversed_range_and_a_zero_direction() {
+    let record = |kind: u8, values: &[f64], basis: &[f64]| {
+        let mut bytes = vec![kind];
+        bytes.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+        bytes.push(1);
+        bytes.extend(basis.iter().flat_map(|value| value.to_le_bytes()));
+        bytes
+    };
+    let line = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let plane = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let curve = |kind, values: &[f64]| {
+        let bytes = record(kind, values, &line);
+        super::parse_binary_curve(&mut BinaryCursor::new(&bytes), 0)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    };
+    let surface = |kind, values: &[f64], basis: &[f64]| {
+        let bytes = record(kind, values, basis);
+        super::parse_binary_surface(&mut BinaryCursor::new(&bytes), 0)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    };
+    let curve2d = |values: &[f64]| {
+        let bytes = record(8, values, &[0.0, 0.0, 1.0, 0.0]);
+        super::parse_binary_curve2d(&mut BinaryCursor::new(&bytes), 0)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    };
+    for (admitted, refused, reason) in [
+        (
+            curve(8, &[1.0, 2.0]),
+            curve(8, &[2.0, 1.0]),
+            "trimmed curve parameter range is reversed",
+        ),
+        (
+            curve2d(&[1.0, 2.0]),
+            curve2d(&[2.0, 1.0]),
+            "trimmed 2D curve parameter range is reversed",
+        ),
+        (
+            surface(10, &[0.0, 1.0, 1.0, 2.0], &plane),
+            surface(10, &[0.0, 1.0, 2.0, 1.0], &plane),
+            "trimmed surface parameter range is reversed",
+        ),
+        (
+            curve(9, &[0.5, 0.0, 0.0, 1.0]),
+            curve(9, &[0.5, 0.0, 0.0, 0.0]),
+            "offset curve direction is zero",
+        ),
+        (
+            surface(6, &[0.0, 0.0, 1.0], &line),
+            surface(6, &[0.0, 0.0, 0.0], &line),
+            "extrusion direction is zero",
+        ),
+        (
+            surface(7, &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0], &line),
+            surface(7, &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0], &line),
+            "revolution axis direction is zero",
+        ),
+    ] {
+        assert_eq!(admitted, Ok(()), "{reason}");
+        let error = refused.expect_err(reason);
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn a_binary_shape_of_version_1_states_no_checked_flag() {
+    let mut bytes = vec![7];
+    bytes.extend_from_slice(&[0; 32]);
+    bytes.push(0);
+    bytes.extend_from_slice(&[1; 7]);
+    bytes.push(b'*');
+    for (version, checked) in [(1, false), (2, true)] {
+        let counts = super::BinaryGeometryCounts {
+            curves: 0,
+            curves2d: 0,
+            surfaces: 0,
+            locations: 0,
+            polygons3d: 0,
+            indexed_polygons: 0,
+            triangulations: 0,
+        };
+        let shape =
+            super::parse_binary_tshape(&mut BinaryCursor::new(&bytes), version, 1, 1, counts)
+                .expect("a vertex");
+        let expected = [true, true, checked, true, true, true, true];
+        assert_eq!(shape.flags, expected, "version {version}");
+    }
 }
 
 #[test]
@@ -1221,9 +1286,7 @@ pub(crate) fn transfers_binary_exact_curve_and_surface_carriers() {
     );
 
     brep[face_use_orientation] = 1;
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.bin", &brep)]);
-    let reversed = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let reversed = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.bin", &brep)])
         .expect("reversed binary face use");
     assert_eq!(
         reversed.ir().geometry.faces[0].sense,
@@ -1249,7 +1312,7 @@ fn transfers_zero_radius_brep_circles_as_degenerate_curves() {
     };
     let mut transfer = crate::brep::CurveTransfer::default();
 
-    let index = in_decode_context(|ctx| {
+    let index = with_default_context(|ctx| {
         crate::brep::append_text_curve(
             ctx,
             &curve,
@@ -1368,7 +1431,7 @@ fn transfers_occt_revolution_surface_parameter_order() {
     };
     let mut curves = crate::brep::CurveTransfer::default();
     let mut surfaces = crate::brep::SurfaceTransfer::default();
-    in_decode_context(|ctx| {
+    with_default_context(|ctx| {
         crate::brep::append_text_surface(
             ctx,
             &surface,
@@ -1407,7 +1470,7 @@ fn transfers_a_signed_cone_half_angle_without_moving_the_frame() {
     };
     let mut curves = crate::brep::CurveTransfer::default();
     let mut surfaces = crate::brep::SurfaceTransfer::default();
-    let index = in_decode_context(|ctx| {
+    let index = with_default_context(|ctx| {
         crate::brep::append_text_surface(
             ctx,
             &surface,

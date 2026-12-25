@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ordered plate, bend, and corner children of a flange or contour flange.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
-use crate::pmdc::{
-    reference_list_with_context, state_content_header, Cursor, PmDcContentHeader, PmDcReferenceList,
-};
+use crate::pmdc::{reference_list, state_content_header, PmDcContentHeader, PmDcReferenceList};
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 
 pub(crate) const TYPE: [u8; 16] = [
@@ -82,15 +81,11 @@ impl RecordPayload for FlangePayload {
     const KIND: &'static str = "sheet-metal-flange";
 }
 
-pub(crate) fn parse(
-    ctx: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<FlangePayload, CodecError> {
+pub(crate) fn parse(source: View<'_>, version: u8) -> Result<FlangePayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = state_content_header(&mut cursor, version)?;
     let state = cursor.i32("flange state")?;
-    let children = reference_list_with_context(ctx, &mut cursor, 2, "flange children")?;
+    let children = reference_list(&mut cursor, 2, "flange children")?;
     let value = cursor.u32("flange value")?;
     cursor.finish("sheet-metal flange")?;
     Ok(FlangePayload {

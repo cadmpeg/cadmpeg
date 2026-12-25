@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::assert_wire_preserved;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -17,25 +18,15 @@ fn mesh_record_identity_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn mesh_record_identity_native_retained_limit_refuses_before_record_clone() {
-    #[derive(serde::Serialize)]
-    struct NativeRecord<'a> {
-        id: &'static str,
-        identity: &'a super::DesignMeshRecordIdentity,
-    }
-
     let identity: super::DesignMeshRecordIdentity = serde_json::from_str(
         r#"{"class_tag":"256","record_index":1,"byte_offset":100,"frame_length":11}"#,
     )
     .unwrap();
-    let record = NativeRecord {
-        id: "f3d:native:mesh-record#0",
-        identity: &identity,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:mesh-record#0",
+        &identity,
         "design_mesh_features",
-        || super::MESH_RECORD_IDENTITY_CLONE_COUNT.with(|count| count.set(0)),
-        || super::MESH_RECORD_IDENTITY_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::MESH_RECORD_IDENTITY_CLONE_COUNT,
     );
 }
 
@@ -93,9 +84,7 @@ fn mesh_feature_body_rows_preserve_wire_and_reject_duplicate_arrays() {
         let wire: crate::records::mesh::DesignMeshFeatureWire =
             json::from_value(value).expect("mesh wire");
         let expected = json::to_string(&wire).expect("original mesh wire");
-        let feature: crate::records::mesh::DesignMeshFeature =
-            serde_json::from_str(&expected).expect("mesh body rows");
-        assert_eq!(json::to_string(&feature).expect("mesh wire"), expected);
+        assert_wire_preserved::<crate::records::mesh::DesignMeshFeature>(&expected);
     }
     for field in [
         "body_record_indices",
@@ -259,8 +248,7 @@ fn mesh_feature_native_retained_limit_refuses_before_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &feature,
         "design_mesh_features",
-        || super::MESH_FEATURE_CLONE_COUNT.with(|count| count.set(0)),
-        || super::MESH_FEATURE_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::MESH_FEATURE_CLONE_COUNT,
     );
 }
 
@@ -353,11 +341,9 @@ fn mesh_affine_transform_preserves_rows_and_rejects_invalid_maps() {
             .is_err()
         );
     }
-    let mut cells = value.cells();
-    cells[0] = f64::INFINITY;
-    assert!(crate::records::mesh::MeshAffineTransform::new(cells).is_err());
-    cells[0] = f64::MAX;
-    assert!(crate::records::mesh::MeshAffineTransform::new(cells).is_err());
+    let mut infinite = rows;
+    infinite[0][0] = f64::INFINITY;
+    assert!(crate::records::mesh::MeshAffineTransform::try_from(infinite).is_err());
 }
 
 #[test]
@@ -376,16 +362,13 @@ fn mesh_affine_transform_hands_back_its_admitted_rows_and_keeps_the_bottom_row_s
             .map(|row| row.map(f64::to_bits)),
         [rows[0], rows[1], rows[2]].map(|row| row.map(f64::to_bits))
     );
-    let cells: [f64; 16] = std::array::from_fn(|cell| rows[cell / 4][cell % 4]);
-    assert_eq!(value.cells().map(f64::to_bits), cells.map(f64::to_bits));
+    let bits = |rows: [[f64; 4]; 4]| rows.map(|row| row.map(f64::to_bits));
+    assert_eq!(bits(value.rows()), bits(rows));
     let wire = json::to_string(&value).unwrap();
     assert_eq!(wire, json::to_string(&rows).unwrap());
     let round_trip: crate::records::mesh::MeshAffineTransform =
         serde_json::from_str(&wire).unwrap();
-    assert_eq!(
-        round_trip.cells().map(f64::to_bits),
-        cells.map(f64::to_bits)
-    );
+    assert_eq!(bits(round_trip.rows()), bits(rows));
 }
 
 #[test]
