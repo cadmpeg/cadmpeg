@@ -64,6 +64,8 @@ Decompression output charges decompressed bytes only. Working parse trees and ca
 
 `DecodeContext::scratch` isolates optional evidence work—such as Inventor history bodies, state views, profile wires, and Loft or key probes—in a separate arena whose allowance scales with carrier length. Kept results admit their bytes and entities together into the main session, whereas a refusal drops only that evidence without fusing the session. F3Z composition applies identical evidence allowances at every assembly position.
 
+The SolidWorks replay of stored states reads each state in a `DecodeContext::try_transaction` that it rolls back. The read runs under what the session has left and gives its charges back, because its records leave with it. The replay loop admits the records of the delta that an evaluation keeps, before it reads the next state. A refusal inside a read refuses the session.
+
 ## Scan limits
 
 `ScanLimits` in [`crates/cadmpeg-core/src/scan/mod.rs`](../crates/cadmpeg-core/src/scan/mod.rs) bounds feature-only design scans via a cumulative `ScanBudget`. Exhaustion halts the scan with `StopReason` while preserving already-admitted rows.

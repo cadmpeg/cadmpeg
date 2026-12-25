@@ -108,14 +108,28 @@ const RECENT_TOPOLOGIES: usize = 8;
 
 /// A long history keeps every state it materializes whose position in the
 /// chain, counted from the oldest state, is a multiple of its adaptive spacing,
-/// up to [`MAX_CHECKPOINTS`] checkpoints.
+/// up to [`retained_checkpoints`] checkpoints.
 const CHECKPOINT_SPACING: usize = 16;
 const RETAINED_CHECKPOINTS: usize = 32;
+const CHECKPOINT_RETENTION_LIMIT: usize = 256;
 const RETAINED_ENVELOPE_CHECKPOINTS: usize = 8;
+
+/// Adaptive retained checkpoint count for a history of `states_len` states.
+/// Scales with chain length up to [`CHECKPOINT_RETENTION_LIMIT`] so histories
+/// of at most 8,192 states retain every spaced checkpoint without eviction.
+/// Keeps chains of at most 520 states within the baseline 32-checkpoint bound.
+pub(crate) fn retained_checkpoints(states_len: usize) -> usize {
+    if states_len <= 520 {
+        return RETAINED_CHECKPOINTS;
+    }
+    states_len
+        .div_ceil(CHECKPOINT_SPACING)
+        .clamp(RETAINED_CHECKPOINTS, CHECKPOINT_RETENTION_LIMIT)
+}
 
 pub(crate) fn checkpoint_spacing(states_len: usize) -> usize {
     states_len
-        .div_ceil(RETAINED_CHECKPOINTS)
+        .div_ceil(retained_checkpoints(states_len))
         .clamp(CHECKPOINT_SPACING, 32)
 }
 
@@ -207,14 +221,15 @@ impl StateCache {
     }
 
     /// Keep `topology` as the checkpoint at `index` (oldest-first `rank`),
-    /// bounding retained checkpoints to [`MAX_CHECKPOINTS`] by evicting the
+    /// bounding retained checkpoints to [`retained_checkpoints`] by evicting the
     /// interior checkpoint whose removal minimizes the maximum gap.
     fn checkpoint(&mut self, index: usize, rank: usize, topology: &Arc<AsmHistoricalTopology>) {
         if let Some(held) = self.held.get_mut(index) {
             *held = Arc::downgrade(topology);
         }
+        let limit = retained_checkpoints(self.held.len());
         if !self.checkpoints.contains_key(&index) {
-            while self.checkpoints.len() >= RETAINED_CHECKPOINTS {
+            while self.checkpoints.len() >= limit {
                 let mut entries: Vec<(usize, usize)> = self
                     .checkpoint_pos
                     .iter()
@@ -3036,8 +3051,9 @@ impl AsmHistory {
             .states
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let limit = retained_checkpoints(history_len);
         let needed_buckets = target / spacing + 1;
-        if needed_buckets <= RETAINED_CHECKPOINTS {
+        if needed_buckets <= limit {
             let mut rank = 0;
             while rank <= target {
                 if !cache.checkpoint_pos.values().any(|&pos| pos == rank) {
@@ -3047,7 +3063,7 @@ impl AsmHistory {
             }
             true
         } else {
-            cache.checkpoint_pos.len() >= RETAINED_CHECKPOINTS
+            cache.checkpoint_pos.len() >= limit
                 && cache.checkpoint_pos.values().any(|&pos| pos >= target)
         }
     }
@@ -4050,3 +4066,71 @@ mod compact_tests;
 mod slot_repeat_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod adaptive_checkpoint_tests {
+    use super::*;
+
+    #[test]
+    fn retains_all_checkpoints_for_1500_state_history_without_eviction() {
+        let state_count = 1500usize;
+        assert_eq!(retained_checkpoints(state_count), 94);
+        assert_eq!(checkpoint_spacing(state_count), 16);
+
+        let mut states = Vec::new();
+        for step in (1..=state_count).rev() {
+            let state_id = i64::try_from(step).unwrap();
+            let prev = (step > 1).then_some(state_id - 1);
+            let mut s = crate::test_support::history::linked_state(state_id, prev);
+            let faces: Vec<i64> = (1..=state_id).collect();
+            s.1 = Some(AsmHistoricalTopology {
+                faces: faces.into(),
+                ..Default::default()
+            });
+            states.push(s);
+        }
+        let history =
+            crate::test_support::history::history("f3d:history".into(), 0, None, false, states);
+
+        history.warm_checkpoints_streaming(state_count - 1, |_| {});
+        assert!(history.has_checkpoints_through(state_count - 1));
+        {
+            let cache = history
+                .materialized
+                .states
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            assert_eq!(cache.checkpoints.len(), 94);
+            let expected_ranks: Vec<usize> = (0..state_count).step_by(16).collect();
+            let mut stored_ranks: Vec<usize> = cache.checkpoint_pos.values().copied().collect();
+            stored_ranks.sort_unstable();
+            assert_eq!(stored_ranks, expected_ranks);
+        }
+
+        // Two full passes across sampled states must stay bit-identical and evict zero checkpoints.
+        let order = history.states_oldest_first().unwrap();
+        let probes = [0usize, 15, 16, 511, 512, 1023, 1024, 1488, 1499];
+        let mut first_pass = Vec::new();
+        for &rank in &probes {
+            let state = &history.states()[order[rank]];
+            let topo = history.topology(state).unwrap();
+            first_pass.push(topo.faces.to_vec());
+        }
+        for &rank in probes.iter().rev() {
+            let state = &history.states()[order[rank]];
+            let topo = history.topology(state).unwrap();
+            assert_eq!(topo.faces.to_vec().len(), rank + 1);
+        }
+        for (&rank, expected) in probes.iter().zip(&first_pass) {
+            let state = &history.states()[order[rank]];
+            let topo = history.topology(state).unwrap();
+            assert_eq!(&topo.faces.to_vec(), expected);
+        }
+        let cache = history
+            .materialized
+            .states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(cache.checkpoints.len(), 94);
+    }
+}

@@ -173,6 +173,7 @@ fn transfers_revolution_fillet_and_chamfer_semantics() {
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::options::{Boolean, BooleanOp as DesignBoolean};
     use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -268,7 +269,14 @@ fn transfers_revolution_fillet_and_chamfer_semantics() {
         panic!("chamfer set")
     };
     assert!(matches!(set.size, Some(ChamferSize::DistanceAngle { .. })));
-    assert_eq!(set.flip, Some(Dimension::Literal(true)));
+    // The base has no shape, so the face of the first size is not known.
+    assert_eq!(set.flip, None);
+    assert_eq!(
+        chamfer
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("fcstd:FlipDirection")),
+        Some(&NativeOption::Bool(Dimension::Literal(true)))
+    );
     let Operation::Chamfer(chamfer) = &feature("LegacyChamfer").definition.operation else {
         panic!("legacy chamfer")
     };
@@ -331,7 +339,6 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
         )
     }
 
-    use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::ops::dressup::FilletSet;
     use cadmpeg_ir::design::selection::Picks;
@@ -365,7 +372,13 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
         let [set] = chamfer.sets.as_slice() else {
             panic!("chamfer set")
         };
-        assert_eq!(set.flip, Some(Dimension::Literal(flip_direction)));
+        assert_eq!(set.flip, None);
+        assert_eq!(
+            chamfer
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("fcstd:FlipDirection")),
+            flip_direction
+        );
         assert_eq!(matches!(set.edges.picks, Picks::Rule { .. }), all_edges);
         if !all_edges {
             assert!(matches!(set.edges.picks, Picks::Named(_)));
@@ -487,10 +500,13 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
         let [set] = chamfer.sets.as_slice() else {
             panic!("set")
         };
-        let Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) = set.flip else {
-            panic!("flip")
-        };
-        value
+        match &set.flip {
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => *value,
+            None => chamfer
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("fcstd:FlipDirection")),
+            other => panic!("{other:?}"),
+        }
     }
 
     for (program_version, chamfer_type, expected) in [
@@ -508,7 +524,11 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
             .expect("versioned chamfer");
         assert_eq!(flip_direction(&result), expected);
         assert_valid_document(result.ir());
-        assert!(crate::test_support::non_component_losses(result.report()).is_empty());
+        // Without a shape, the face of the first of two sizes is not known.
+        assert_eq!(
+            crate::test_support::non_component_losses(result.report()).len(),
+            usize::from(chamfer_type != 0)
+        );
         if program_version.is_some() {
             let conflicting = document(program_version, chamfer_type)
                 .replace("<Document ", "<Document programVersion=\"2.0\" ");
@@ -1943,4 +1963,5 @@ fn distinguishes_absent_and_malformed_helix_carriers() {
     }
 }
 
+mod edge_sets;
 mod remaining;

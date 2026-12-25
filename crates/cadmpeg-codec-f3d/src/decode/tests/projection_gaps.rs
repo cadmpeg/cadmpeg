@@ -842,7 +842,6 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             unprojected_dimensions: 0,
             unrepaired_lost_edge_references: 1,
             unplaced_linked_scopes: Vec::new(),
-            record_ordered_linked_scopes: Vec::new(),
         }
     );
 

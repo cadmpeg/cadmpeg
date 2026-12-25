@@ -428,7 +428,7 @@ fn each_extrude_that_reads_a_coincident_edge_has_a_direction_loss_with_its_id() 
 }
 
 #[test]
-fn a_selection_beside_an_outside_curve_reports_the_island_absence_assumption() {
+fn a_selection_that_an_unread_curve_may_cut_reports_no_island_assumption() {
     // A periodic NURBS across the corner (1, 1): the box of its poles spans u
     // and v from 0.915, so the square's sides cross the box.
     let corner = |u: f64, v: f64| Point2::new(1.2 + 0.285 * u, 1.2 + 0.285 * v);
@@ -461,12 +461,14 @@ fn a_selection_beside_an_outside_curve_reports_the_island_absence_assumption() {
         bound_fixture_with_losses(fixture_with(geometry, &[&[0, 1, 2, 3]], &[1, 1, 2, 3, 4]));
     let (_, hole_boundaries) = one_trimmed_region(&profile, "square region");
     assert!(hole_boundaries.is_empty());
+    // The curve can cut two sides, so the square has no neutral region and the
+    // profile stays a native pick.
     let [loss] = losses.as_slice() else {
         panic!("expected one loss, got {losses:?}");
     };
     assert_eq!(
         loss.code,
-        F3dLossCode::FeatureProfileIslandAbsenceAssumed.kind()
+        F3dLossCode::FeatureProfileRegionUnresolved.kind()
     );
 }
 

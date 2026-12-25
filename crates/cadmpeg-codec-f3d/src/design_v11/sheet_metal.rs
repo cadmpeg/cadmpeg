@@ -57,6 +57,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 mod reliefs;
+pub(super) mod seams;
 
 /// A rule record as the native record that names it repeats its values, with
 /// lengths in centimetres.
