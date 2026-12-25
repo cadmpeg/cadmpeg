@@ -158,7 +158,7 @@ pub(crate) fn instance_values(
             .ok_or(UnstatableAttributeTable::RowCount)?;
         (2, declared)
     };
-    let available = end.saturating_sub(start);
+    let available = end.checked_sub(start).unwrap_or_default();
     declared
         .checked_mul(values_per_row)
         .filter(|values| *values <= available)

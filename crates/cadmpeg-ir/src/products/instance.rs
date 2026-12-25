@@ -101,13 +101,16 @@ pub fn instance_bodies<'ir>(
 /// leads through the last instance, else the last occurrence alone.
 #[must_use]
 pub fn decisive_path<'a, 'ir>(path: &'a [&'ir Occurrence]) -> &'a [&'ir Occurrence] {
+    let Some(last) = path.len().checked_sub(1) else {
+        return path;
+    };
     let from = path.iter().enumerate().position(|(at, holder)| {
         holder
             .overrides
             .iter()
             .any(|nested| nested.path.past(ids(&path[at + 1..])).is_some())
     });
-    &path[from.unwrap_or(path.len().saturating_sub(1))..]
+    &path[from.unwrap_or(last)..]
 }
 
 fn ids<'a>(path: &'a [&Occurrence]) -> impl Iterator<Item = &'a OccurrenceId> {
