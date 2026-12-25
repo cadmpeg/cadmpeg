@@ -348,6 +348,10 @@ impl ActEntity {
     pub(crate) fn entity_id(&self) -> &str {
         &self.entity_id
     }
+    /// The number behind the segment of the entity key.
+    pub(crate) fn entity_suffix(&self) -> Option<u64> {
+        self.entity_id.split_once('_')?.1.parse().ok()
+    }
     pub(crate) fn try_set_entity_id(&mut self, entity_id: String) -> Result<(), String> {
         if !is_entity_key(&entity_id) {
             return Err("ACT entity_id must be a decimal segment_entity key".into());

@@ -63,6 +63,7 @@ mod fusion_extrude_distance_sign;
 mod fusion_extrude_extents;
 mod fusion_extrude_face_side;
 mod fusion_extrude_other_component;
+mod fusion_extrude_root_sketch;
 mod fusion_extrude_start_offset;
 mod fusion_extrude_to_object;
 mod fusion_feature_owners;

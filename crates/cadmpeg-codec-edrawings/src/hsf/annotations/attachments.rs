@@ -241,83 +241,85 @@ pub(crate) fn apply_package_extras<'a>(
     let mut next_asset = ir.model.assets.len();
     let mut next_attr = ir.model.attributes.len();
     for (index, decl) in decls.iter().enumerate() {
-        let Some(path) = decl.archive_path.as_deref().filter(|p| !p.is_empty()) else {
-            dropped.push(format!("attachment {index} names no archive path"));
-            continue;
-        };
-        let (Some(nested_zip), Some(n_idx)) = (&nested, &nested_index) else {
-            record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
-            dropped.push(format!("attachment {index} payload unavailable"));
-            continue;
-        };
-        let entry = match n_idx.find(path) {
-            Lookup::Found(entry) => entry,
-            Lookup::Ambiguous => {
+        'payload: {
+            let Some(path) = decl.archive_path.as_deref().filter(|p| !p.is_empty()) else {
+                dropped.push(format!("attachment {index} names no archive path"));
+                break 'payload;
+            };
+            let (Some(nested_zip), Some(n_idx)) = (&nested, &nested_index) else {
                 record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
-                dropped.push(format!(
-                    "attachment {index} matches multiple archive entries"
-                ));
-                continue;
-            }
-            Lookup::Missing => {
-                record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
-                dropped.push(format!("attachment {index} missing from archive"));
-                continue;
-            }
-        };
-        let size = entry.uncompressed_size;
-        let view = match nested_zip.open(ctx, &entry.name) {
-            Ok(view) => view,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                record_decl_metadata(
-                    ir,
-                    &mut next_attr,
-                    index,
-                    path,
-                    decl,
-                    Some(size),
-                    &mut dropped,
-                );
-                dropped.push(format!("attachment {index} unreadable ({error})"));
-                continue;
-            }
-        };
-        match push_asset(ctx, ir, &mut next_asset, path, view.window())? {
-            PushOutcome::Stored(asset_size) => {
-                record_decl_metadata(
-                    ir,
-                    &mut next_attr,
-                    index,
-                    path,
-                    decl,
-                    Some(asset_size),
-                    &mut dropped,
-                );
-            }
-            PushOutcome::Empty => {
-                record_decl_metadata(
-                    ir,
-                    &mut next_attr,
-                    index,
-                    path,
-                    decl,
-                    Some(size),
-                    &mut dropped,
-                );
-                dropped.push(format!("attachment {index} payload is empty"));
-            }
-            PushOutcome::Rejected(reason) => {
-                record_decl_metadata(
-                    ir,
-                    &mut next_attr,
-                    index,
-                    path,
-                    decl,
-                    Some(size),
-                    &mut dropped,
-                );
-                dropped.push(format!("attachment {index} payload rejected ({reason})"));
+                dropped.push(format!("attachment {index} payload unavailable"));
+                break 'payload;
+            };
+            let entry = match n_idx.find(path) {
+                Lookup::Found(entry) => entry,
+                Lookup::Ambiguous => {
+                    record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
+                    dropped.push(format!(
+                        "attachment {index} matches multiple archive entries"
+                    ));
+                    break 'payload;
+                }
+                Lookup::Missing => {
+                    record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
+                    dropped.push(format!("attachment {index} missing from archive"));
+                    break 'payload;
+                }
+            };
+            let size = entry.uncompressed_size;
+            let view = match nested_zip.open(ctx, &entry.name) {
+                Ok(view) => view,
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) => {
+                    record_decl_metadata(
+                        ir,
+                        &mut next_attr,
+                        index,
+                        path,
+                        decl,
+                        Some(size),
+                        &mut dropped,
+                    );
+                    dropped.push(format!("attachment {index} unreadable ({error})"));
+                    break 'payload;
+                }
+            };
+            match push_asset(ctx, ir, &mut next_asset, path, view.window())? {
+                PushOutcome::Stored(asset_size) => {
+                    record_decl_metadata(
+                        ir,
+                        &mut next_attr,
+                        index,
+                        path,
+                        decl,
+                        Some(asset_size),
+                        &mut dropped,
+                    );
+                }
+                PushOutcome::Empty => {
+                    record_decl_metadata(
+                        ir,
+                        &mut next_attr,
+                        index,
+                        path,
+                        decl,
+                        Some(size),
+                        &mut dropped,
+                    );
+                    dropped.push(format!("attachment {index} payload is empty"));
+                }
+                PushOutcome::Rejected(reason) => {
+                    record_decl_metadata(
+                        ir,
+                        &mut next_attr,
+                        index,
+                        path,
+                        decl,
+                        Some(size),
+                        &mut dropped,
+                    );
+                    dropped.push(format!("attachment {index} payload rejected ({reason})"));
+                }
             }
         }
         if let Some(preview_path) = decl.preview_image.as_deref().filter(|p| !p.is_empty()) {
@@ -590,6 +592,34 @@ mod tests {
         assert!(losses
             .iter()
             .any(|loss| { loss.code == crate::loss::EdrawingsLossCode::MarkupsDropped.kind() }));
+    }
+
+    #[test]
+    fn embeds_the_preview_of_an_attachment_whose_archive_is_missing() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?><Attachments AttachmentsVersion="1.0" AttachmentsArchivePath="Attachments.zip"><Attachment Type="2" File_Archive_Path="sample.stp" Preview_Image="AttachmentPreviews\sample.jpg"/></Attachments>"#;
+        let pkg = archive(&[
+            RawEntry::stored("attachments.xml", xml),
+            RawEntry::stored("AttachmentPreviews\\sample.jpg", b"\xff\xd8\xff\xe0img"),
+        ]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
+        let snapshot = ArchiveSnapshot::new(&ctx, root).unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        super::apply_package_extras(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
+        assert_eq!(ir.model.assets.len(), 1);
+        assert_eq!(
+            ir.model.assets[0]
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("sample.jpg")
+        );
+        assert!(losses.iter().any(|loss| {
+            loss.code == crate::loss::EdrawingsLossCode::AttachmentNotTransferred.kind()
+                && loss.message.contains("payload unavailable")
+        }));
     }
 
     #[test]

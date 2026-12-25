@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lofts and loft cuts (`moBlend_c`, `moBlendCut_c`).
 
-use super::{bodyhead, feature, framed_members, isclass, objat, units, BODY_SELECTOR_IDS, PMARK};
+use super::{
+    bodies_with_selectors, bodyhead, feature, framed_members, isclass, objat, units, PMARK,
+};
 use crate::carchive::reader::{bad, Reader, Res, V};
 
 /// The most bytes a loft's block spans between its objects.
@@ -118,23 +120,5 @@ pub(super) fn body_list_head_at(r: &Reader<'_>, at: usize) -> bool {
 /// body selector before each body after the first.
 pub(super) fn head_bodies(r: &mut Reader<'_>) -> Res<V> {
     r.skip(4);
-    let found = r.u16()?;
-    let mut bodies = Vec::new();
-    for i in 0..found {
-        if i != 0 {
-            if let Some(len) = body_selector_before_object(r) {
-                r.skip(len);
-            }
-        }
-        bodies.push(r.ptr(None)?);
-    }
-    Ok(V::from(bodies))
-}
-
-/// The length of the body selector at the read position when the next body follows it: a u32
-/// count, that many identifiers and twelve bytes.
-fn body_selector_before_object(r: &Reader<'_>) -> Option<usize> {
-    let raw = r.pu32(r.p).ok()?;
-    let len = 4 + 4 * usize::try_from(raw).ok()? + 12;
-    (0 < raw && raw <= BODY_SELECTOR_IDS && objat(r, r.p + len) && !objat(r, r.p)).then_some(len)
+    bodies_with_selectors(r).map(V::from)
 }

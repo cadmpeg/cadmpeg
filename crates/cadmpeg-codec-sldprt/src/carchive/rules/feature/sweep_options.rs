@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The options of a sweep that the archive walk reads in place.
 
-use super::super::super::reader::{Ptr, Reader, WalkedSweepCurve, WalkedSweepOptions};
+use super::super::super::reader::{
+    Ptr, Reader, WalkedSweep, WalkedSweepCurve, WalkedSweepOptions, V,
+};
 use crate::layout::sweep_options as options;
 
 /// The bytes that can precede the options.
@@ -60,6 +62,56 @@ pub(super) fn note_curve(reader: &mut Reader<'_>, sweep: Option<usize>, curve: &
     };
     if let Some(sweep) = sweep.and_then(|sweep| reader.sweeps.get_mut(sweep)) {
         sweep.curve = curve;
+    }
+}
+
+/// Notes the features of the `section` and the `path` and the `options` of the sweep whose feature
+/// head is `head`, where it has a name. The path was read from `path_at` on, and the chains in it
+/// that name curves name the same ones. The result is its place in the list of the reader.
+pub(super) fn note_sweep(
+    reader: &mut Reader<'_>,
+    head: &V,
+    section: Option<&Ptr>,
+    (path, path_at): (&Ptr, usize),
+    options: Option<WalkedSweepOptions>,
+) -> Option<usize> {
+    let V::Str(name) = head.get("name") else {
+        return None;
+    };
+    let source = |curve: &Ptr| curve.value().and_then(curve_source);
+    let mut chains = reader
+        .sketch_chains
+        .iter()
+        .filter(|(end, _)| *end > path_at)
+        .map(|(_, chain)| chain);
+    let chain = chains
+        .next()
+        .filter(|first| !first.is_empty() && chains.all(|chain| chain == *first));
+    let chain = chain.cloned();
+    reader.sweeps.push(WalkedSweep {
+        name: name.clone(),
+        section: section.and_then(source),
+        path: source(path),
+        chain,
+        options,
+        curve: WalkedSweepCurve::Unread,
+    });
+    reader.sweeps.len().checked_sub(1)
+}
+
+/// The feature number of the profile or the reference curve that a general curve reference holds
+/// at its first place.
+pub(super) fn curve_source(value: &V) -> Option<u32> {
+    match value {
+        V::Map(_) => value
+            .get("fid")
+            .as_int()
+            .and_then(|fid| u32::try_from(fid).ok())
+            .filter(|fid| *fid != 0)
+            .or_else(|| curve_source(value.get("entry"))),
+        V::List(values) => curve_source(values.first()?),
+        V::Ptr(pointer) => curve_source(pointer.value()?),
+        _ => None,
     }
 }
 
@@ -163,6 +215,7 @@ mod tests {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut reader = reader_over(&ctx, &[]);
         reader.sweeps.push(WalkedSweep {
+            chain: None,
             name: "Sweep1".to_owned(),
             section: None,
             path: None,
