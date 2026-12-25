@@ -406,7 +406,7 @@ impl PlaneBox {
 
     /// The axis on which the box is flat, when there is exactly one.
     fn held_axis(&self) -> Option<usize> {
-        exactly_one((0..3).filter(|&axis| self.equal[axis] == Some(true)))
+        crate::surface::sole_held_axis(self.equal)
     }
 
     /// Whether the plane contains the direction of `axis`.
