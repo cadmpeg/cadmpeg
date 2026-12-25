@@ -836,13 +836,15 @@ fn an_unread_curve_selection_names_its_lost_curves() {
     assert!(message.contains("curve identities {115}"), "{message}");
 }
 
-/// The Sketch holds every curve, but the divider has another piece count.
+/// The Sketch holds every curve, but two of the four curves of the ring have
+/// another piece count.
 #[test]
 fn an_unread_curve_selection_of_held_curves_states_that_no_region_matches() {
     let mut segments = RECTANGLE.to_vec();
     segments.push((DIVIDER, (8.0, 0.0), (8.0, 10.0)));
     segments.push((SECOND, (0.0, 5.0), (8.0, 5.0)));
     let mut part = LEFT_PART;
+    part[0].2 = [1, 3];
     part[2].2 = [1, 3];
     let bound = bind(Case {
         form: Form::CurveSelection,

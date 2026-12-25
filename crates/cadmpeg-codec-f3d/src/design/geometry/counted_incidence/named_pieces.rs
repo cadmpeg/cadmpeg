@@ -7,7 +7,8 @@ use super::{
 };
 use crate::design::geometry::{
     arrangement_focus_bounds, bounds_meet, certified_pieces_separated, collinear_line_segments,
-    point_distance, sketch_geometry_point, CertifiedProfileLoop, ProfileGeometryWork,
+    line_or_arc_point, point_distance, point_in_segment_loop, sketch_geometry_point,
+    CertifiedProfileLoop, ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
@@ -70,7 +71,8 @@ pub(in crate::design) fn loops_of_rings(
 ///
 /// Such a curve bounds the ring with one or more adjacent pieces of today, or
 /// it no longer lies on the ring. `None` when these choices close no loop or
-/// more than one, or when half of the curves of a ring or more were changed.
+/// more than one, when a changed curve divides the area of the loop, or when
+/// half of the curves of a ring or more were changed.
 pub(in crate::design) fn loops_of_changed_rings(
     rings: &[CountedMembers],
     sketch: &Sketch,
@@ -110,6 +112,10 @@ pub(in crate::design) fn loops_of_changed_rings(
         let Some(walk) = found else {
             return Ok(None);
         };
+        // The pick can be either part of a divided area.
+        if choices.divide(&walk, tolerance) != Some(false) {
+            return Ok(None);
+        }
         loops.push(walk);
     }
     Ok(separate_loops(&loops, work))
@@ -160,6 +166,9 @@ struct ChangedCurves {
     choices: Vec<Vec<CountedMembers>>,
     /// The number of combinations of these choices.
     count: usize,
+    /// The middle of each piece of a changed curve that joins two points of
+    /// the other curves, or that is a full circle.
+    joining: Vec<Point2>,
 }
 
 impl ChangedCurves {
@@ -182,12 +191,14 @@ impl ChangedCurves {
         }
         let curves = ring_curves(ring, entities, work)?;
         let mut changed = Vec::new();
+        let mut joining = Vec::new();
         for (index, (curve, _)) in curves.iter().enumerate() {
             let as_stored = |pieces: &CurvePieces| named_directions(ring, curve, pieces).is_some();
             let crossings = pieces_among(&curves, index, false, tolerance)?;
             let near_cuts = pieces_among(&curves, index, true, tolerance);
-            if !as_stored(&crossings) && !near_cuts.is_some_and(|pieces| as_stored(&pieces)) {
+            if !as_stored(&crossings) && !near_cuts.as_ref().is_some_and(as_stored) {
                 changed.push((curve.id(), u32::try_from(crossings.ranges.len()).ok()?));
+                joining.extend(joining_middles(&curves, index, &near_cuts?, tolerance)?);
             }
         }
         if changed.is_empty() || changed.len().checked_mul(2)? >= curves.len() {
@@ -221,7 +232,19 @@ impl ChangedCurves {
             kept,
             choices,
             count,
+            joining,
         })
+    }
+
+    /// Whether a piece of a changed curve divides the area inside `walk`.
+    fn divide(&self, walk: &[Edge<'_>], tolerance: f64) -> Option<bool> {
+        let segments = walk.iter().map(Edge::segment).collect::<Option<Vec<_>>>()?;
+        Some(self.joining.iter().any(|middle| {
+            segments
+                .iter()
+                .all(|segment| segment.distance(*middle) > tolerance)
+                && point_in_segment_loop(*middle, segments.iter().copied())
+        }))
     }
 
     /// The ring with the combination `number` of the choices.
@@ -280,6 +303,35 @@ fn pieces_among(
         }
     }
     CurvePieces::of(curve, &cuts, tolerance)
+}
+
+/// The middles of those `pieces` of the curve at `index` that end at other
+/// `curves` on both sides, or that are a full circle.
+fn joining_middles(
+    curves: &[(&SketchEntity, PlanarSegment)],
+    index: usize,
+    pieces: &CurvePieces,
+    tolerance: f64,
+) -> Option<Vec<Point2>> {
+    let geometry = curves.get(index)?.0.geometry.curve()?;
+    let mut middles = Vec::new();
+    for &[low, high] in &pieces.ranges {
+        let ends = [
+            line_or_arc_point(geometry, low)?,
+            line_or_arc_point(geometry, high)?,
+        ];
+        let joins = ends.iter().all(|end| {
+            curves
+                .iter()
+                .enumerate()
+                .any(|(other, (_, segment))| other != index && segment.distance(*end) <= tolerance)
+        });
+        let closed = pieces.periodic && high - low >= TAU - FULL_CIRCLE_SPAN_TOLERANCE;
+        if joins || closed {
+            middles.push(line_or_arc_point(geometry, f64::midpoint(low, high))?);
+        }
+    }
+    Some(middles)
 }
 
 /// The pieces of one or more curves that run along one another between two
