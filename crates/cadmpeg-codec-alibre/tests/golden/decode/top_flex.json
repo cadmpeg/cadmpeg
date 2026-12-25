@@ -5659,6 +5659,7 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "asm_box",
           "storage": {
             "document": {
               "document_id": "58F88938-2D66-43CA-BFF8-892C49CE60A9",
@@ -5668,9 +5669,17 @@
             "source": {
               "attributes": {
                 "acis_save_format_version": "3300",
+                "creation_author": "default user",
+                "creation_time": "24 Nov 2026 01:05:44 GMT",
                 "kernel_family": "acis",
+                "last_accessed_author": "default user",
+                "last_accessed_time": "24 Nov 2026 01:05:44 GMT",
+                "last_modification_author": "default user",
+                "last_modification_time": "24 Nov 2026 01:05:44 GMT",
+                "minor_version_number": "1",
                 "product_family": "Alibre, Inc",
-                "product_version": "ACIS 33.0.1 NT"
+                "product_version": "ACIS 33.0.1 NT",
+                "step_file_version": "PRODUCTVERSION 28,1,1,28227"
               },
               "identity": {
                 "dialects": {
@@ -5713,6 +5722,7 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "asm_cylinder",
           "storage": {
             "document": {
               "document_id": "DEA42A74-1927-4D4B-AC9C-B067E6F17441",
@@ -5722,9 +5732,17 @@
             "source": {
               "attributes": {
                 "acis_save_format_version": "3300",
+                "creation_author": "default user",
+                "creation_time": "24 Nov 2026 01:05:44 GMT",
                 "kernel_family": "acis",
+                "last_accessed_author": "default user",
+                "last_accessed_time": "24 Nov 2026 01:05:44 GMT",
+                "last_modification_author": "default user",
+                "last_modification_time": "24 Nov 2026 01:05:44 GMT",
+                "minor_version_number": "1",
                 "product_family": "Alibre, Inc",
-                "product_version": "ACIS 33.0.1 NT"
+                "product_version": "ACIS 33.0.1 NT",
+                "step_file_version": "PRODUCTVERSION 28,1,1,28227"
               },
               "identity": {
                 "dialects": {
@@ -5769,7 +5787,9 @@
           ],
           "source_name": "top_flex",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "FD793039-AFC4-47A6-9B15-3AD9AC032E2A"
+            },
             "kind": "file"
           },
           "units": {
@@ -5797,6 +5817,13 @@
             "kind": "file",
             "source": {
               "attributes": {
+                "creation_author": "default user",
+                "creation_time": "9 Dec 2026 19:41:28 GMT",
+                "last_accessed_author": "default user",
+                "last_accessed_time": "9 Dec 2026 19:41:28 GMT",
+                "last_modification_author": "default user",
+                "last_modification_time": "9 Dec 2026 19:41:28 GMT",
+                "minor_version_number": "1",
                 "product_version": "PRODUCTVERSION 28,1,1,28227"
               },
               "identity": {
@@ -6225,6 +6252,13 @@
     },
     "source": {
       "attributes": {
+        "creation_author": "default user",
+        "creation_time": "9 Dec 2026 19:41:28 GMT",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "9 Dec 2026 19:41:28 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "9 Dec 2026 19:41:28 GMT",
+        "minor_version_number": "1",
         "product_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
@@ -6272,18 +6306,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -6296,36 +6318,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3: streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
         "message": "component sub3: document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_box: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
         "severity": "warning"
       },
       {
@@ -6350,18 +6348,6 @@
           }
         },
         "message": "component sub3/asm_box: document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_cylinder: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
         "severity": "warning"
       },
       {
@@ -7402,7 +7388,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "b08171fe9facf93facfccd3187546a2c9f8f5b95eff419c4de2f15a3e46850ee",
+    "content_digest": "d1b36ec4c15bae1617a8580644d5bf3194ec466d69bfba4022c5f1171c8ae457",
     "decode_digest": "2f8cdd0f10a105ec65eb593271e7e56ee0fead0ea62c981892e622e2393a17e7",
     "file_digests": {
       "alibre:m0@xref:product-definition#m0/m0": "c4fee18548575072bd060addde07f1647145d54ccf46e7eb4fba30d98b76dbcc",
