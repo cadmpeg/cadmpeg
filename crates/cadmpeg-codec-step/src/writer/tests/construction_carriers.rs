@@ -26,6 +26,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 
 const LOCAL: &str = "test:model:curve#coedge-local";
+const SENTINEL: &str = "test:model:curve#unbounded-line";
 
 fn written(ir: &CadIr) -> Vec<LossNote> {
     written_step(ir, StepSchema::Ap214).1.losses
@@ -94,6 +95,49 @@ fn a_coedge_local_curve_of_an_omitted_edge_stays_a_warning() {
     assert_eq!(unwritten.len(), 1, "{losses:?}");
     assert_eq!(unwritten[0].severity, Severity::Warning);
     assert!(charged(&losses, StepLossCode::GeometryConstructionCarrierNotWritten).is_empty());
+}
+
+/// A cube plus one construction line that no edge names, storing the given
+/// parameter interval.
+fn cube_with_unused_line(parameter_range: [f64; 2]) -> CadIr {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    ir.geometry.curves.push(Curve {
+        id: CurveId::mint(SENTINEL).unwrap(),
+        parameter_range: Some(IncreasingParameterInterval::new(parameter_range).unwrap()),
+        source_object: None,
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::new(
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+            ),
+        )),
+    });
+    ir
+}
+
+fn written_text(ir: &CadIr) -> String {
+    written_step(ir, StepSchema::Ap214).0
+}
+
+/// A stored interval that is a sentinel for an unbounded carrier (CATIA
+/// writes +-1e7 for its infinite lines) is not trimmed to: the trim would be
+/// a 10 000 km edge that readers take literally.
+#[test]
+fn a_construction_line_with_a_sentinel_interval_is_left_out() {
+    let ir = cube_with_unused_line([-1.0e7, 1.0e7]);
+    let losses = written(&ir);
+    assert!(
+        losses.iter().any(|loss| loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
+            && loss.message.contains(SENTINEL)),
+        "{losses:?}"
+    );
+    let sentinel = written_text(&ir);
+    let bounded = written_text(&cube_with_unused_line([0.0, 5.0]));
+    assert!(bounded.contains("TRIMMED_CURVE"), "{bounded}");
+    assert_eq!(
+        sentinel.matches("TRIMMED_CURVE").count() + 1,
+        bounded.matches("TRIMMED_CURVE").count()
+    );
 }
 
 /// A carrier that an edge also names is not construction-only.
