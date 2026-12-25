@@ -52,7 +52,7 @@ mod input_faces;
 pub(crate) mod joint;
 mod loft;
 mod mesh;
-mod move_faces;
+pub(crate) mod move_faces;
 mod native_values;
 mod operation;
 pub(crate) mod parameters;

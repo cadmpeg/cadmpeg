@@ -1,14 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A face pick whose recipe binds the face and a face of a copied body.
 
-use super::deleted_group::bind_operation;
+use super::deleted_group::{bind_member, bind_operation, operation_scope};
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{
     face_name_tag, standard_prefix_operand, two_tetrahedra_topology,
 };
-use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
-use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::direct_face::{
+    DesignMoveOperation, DesignOffsetFacesOperation, DesignShellOperation,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossKind;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
 /// The recipe of face 100, whose prefix operands name each face by two Design
 /// references, and two bodies. The faces 100 to 103 carry both references, and
@@ -32,10 +43,23 @@ fn named_twice(copied: impl Fn(i64) -> Vec<i64>) -> (DesignFaceOperand, AsmHisto
     (operand, topology)
 }
 
+fn every_name() -> LossKind {
+    F3dLossCode::FeatureExtrudeFaceRecipeEveryNameAssumed.kind()
+}
+
+/// The operations whose picks the recipe reading of their own kind binds.
+const FACE_OPERATIONS: [DesignFeatureKind; 3] = [
+    DesignFeatureKind::MoveFace,
+    DesignFeatureKind::OffsetFaces,
+    DesignFeatureKind::Shell,
+];
+
 #[test]
 fn a_face_pick_of_any_operation_takes_the_face_with_every_name() {
-    let every_name = F3dLossCode::FeatureExtrudeFaceRecipeEveryNameAssumed.kind();
-    for kind in [DesignFeatureKind::Thicken, DesignFeatureKind::OffsetFaces] {
+    for kind in [DesignFeatureKind::Thicken]
+        .into_iter()
+        .chain(FACE_OPERATIONS)
+    {
         let bind = |copied: fn(i64) -> Vec<i64>| {
             let (operand, topology) = named_twice(copied);
             let states = (topology.clone(), topology);
@@ -43,20 +67,110 @@ fn a_face_pick_of_any_operation_takes_the_face_with_every_name() {
         };
         assert_eq!(
             bind(|face| vec![face]),
-            (vec![100], vec![every_name.clone()]),
+            (vec![100], vec![every_name()]),
             "{kind:?}"
         );
         let (_, losses) = bind(|face| vec![face, 20 + face]);
-        assert!(!losses.contains(&every_name), "{kind:?}");
+        assert!(!losses.contains(&every_name()), "{kind:?}");
     }
 }
 
 #[test]
-fn an_offset_takes_no_face_with_every_name_that_it_leaves_unmoved() {
-    let (operand, topology) = named_twice(|face| vec![face]);
-    let states = (topology.clone(), topology);
-    assert_eq!(
-        bind_operation(DesignFeatureKind::OffsetFaces, operand, states, &[104]),
-        (vec![], vec![])
-    );
+fn a_face_operation_takes_no_face_with_every_name_that_it_leaves_unchanged() {
+    for kind in FACE_OPERATIONS {
+        let (operand, topology) = named_twice(|face| vec![face]);
+        let states = (topology.clone(), topology);
+        assert_eq!(
+            bind_operation(kind.clone(), operand, states, &[104]),
+            (vec![], vec![]),
+            "{kind:?}"
+        );
+    }
+}
+
+/// `topology` with a plane for each of `planes`: its face, its normal and the
+/// height of its origin on the normal, in millimetres. The surface of a face
+/// has the slot of the face plus `base`.
+fn with_planes(
+    mut topology: AsmHistoricalTopology,
+    base: i64,
+    planes: &[(i64, Vector3, f64)],
+) -> AsmHistoricalTopology {
+    for &(face, normal, height) in planes {
+        let surface = base + face;
+        topology.surfaces.push(surface);
+        topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+            entity: face,
+            carrier: surface,
+        });
+        topology.surface_planes.push(AsmHistoricalPlane {
+            surface,
+            origin: Point3::new(0.0, 0.0, 0.0) + normal.scale(height),
+            normal,
+        });
+    }
+    topology
+}
+
+/// A move along z, an offset and a shell, each of 2 mm.
+fn sized_scopes() -> [DesignParameterScope; 3] {
+    FACE_OPERATIONS.map(|kind| {
+        let mut scope = operation_scope(kind);
+        match scope.payload_mut() {
+            DesignScopePayloadMut::MoveFace(stored) => {
+                let mut transform = <[[f64; 4]; 4]>::from(SketchPlacementMatrix::IDENTITY);
+                transform[2][3] = 0.2;
+                *stored = Some(DesignMoveOperation {
+                    transform: transform.try_into().unwrap(),
+                    ..DesignMoveOperation::default()
+                });
+            }
+            DesignScopePayloadMut::OffsetFaces(stored) => {
+                *stored = Some(DesignOffsetFacesOperation {
+                    distance: FiniteReal::new(0.2).unwrap(),
+                    distance_record_index: 300,
+                    distance_offset: 0,
+                });
+            }
+            DesignScopePayloadMut::Shell(stored) => {
+                *stored = Some(DesignShellOperation {
+                    thickness: PositiveReal::new(0.2).unwrap(),
+                    thickness_record_index: 300,
+                    thickness_offset: 0,
+                    outward: false,
+                    outward_offset: 0,
+                    tangent_chain: false,
+                    rounded_corners: None,
+                    outside: None,
+                    group_record_index: None,
+                    auxiliary_references: Vec::new(),
+                });
+            }
+            _ => panic!("face operation scope"),
+        }
+        scope
+    })
+}
+
+#[test]
+fn a_member_stays_open_where_the_transitions_state_the_faces_of_its_group() {
+    let [x, z] = [(1.0, 0.0), (0.0, 1.0)].map(|(x, z)| Vector3::new(x, 0.0, z));
+    let result = |[wall, low, high]: [f64; 3]| {
+        vec![(100, x, 0.0), (101, x, wall), (104, z, low), (105, z, high)]
+    };
+    // Two faces are moved, or left without a wall, and then one or three.
+    let moved = [[9.0, 2.0, 7.0], [9.0, 2.0, 5.0]];
+    let shelled = [[2.0, 0.0, 5.0], [9.0, 0.0, 5.0]];
+    for (scope, [stated, open]) in sized_scopes().iter().zip([moved, moved, shelled]) {
+        let bind = |heights| {
+            let (operand, topology) = named_twice(|face| vec![face]);
+            let input = [(100, x, 0.0), (104, z, 0.0), (105, z, 5.0)];
+            let previous = with_planes(topology.clone(), 300, &input);
+            let states = (previous, with_planes(topology, 400, &result(heights)));
+            bind_member(scope, &[21, 22], operand, states, &[100, 104, 105])
+        };
+        let kind = scope.kind();
+        assert_eq!(bind(stated), (vec![], vec![]), "{kind:?}");
+        assert_eq!(bind(open), (vec![100], vec![every_name()]), "{kind:?}");
+    }
 }

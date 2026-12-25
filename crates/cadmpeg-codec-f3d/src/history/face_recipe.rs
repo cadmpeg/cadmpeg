@@ -26,6 +26,15 @@ pub(super) mod own_name;
 pub(super) const MAX_FACE_RECIPE_MATCH_WORK: usize = 1 << 22;
 const FAN_MATCH_PASSES: usize = 6;
 
+/// Whether [`bind_operation_operand`] selects the faces of an operation of this
+/// kind.
+pub(super) fn operation_binds(kind: &DesignFeatureKind) -> bool {
+    matches!(
+        kind,
+        DesignFeatureKind::MoveFace | DesignFeatureKind::OffsetFaces | DesignFeatureKind::Shell
+    )
+}
+
 pub(super) fn bind_operation_operand<'a>(
     operand: &mut DesignFaceOperand,
     kind: &DesignFeatureKind,
@@ -34,10 +43,7 @@ pub(super) fn bind_operation_operand<'a>(
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     if operand.recipe_kind
         != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
-        || !matches!(
-            kind,
-            DesignFeatureKind::MoveFace | DesignFeatureKind::OffsetFaces | DesignFeatureKind::Shell
-        )
+        || !operation_binds(kind)
     {
         return None;
     }

@@ -142,7 +142,7 @@ fn marked(stored: &DesignMoveOperation, record: u32) -> bool {
 #[cfg(test)]
 mod tests;
 
-pub(super) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> {
+pub(crate) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> {
     use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, ProperRigidTransform};
 
     let transform = neutral_affine(*transform)?;
