@@ -377,20 +377,7 @@ fn chain_starts(operation: &mut FeatureOperation) -> Vec<&mut Option<SetSelectio
 /// The picks by generated identity of the edges that a fillet or a chamfer
 /// blends.
 pub(super) fn blend_picks(operation: &FeatureOperation) -> Vec<&Picked> {
-    let edges: Vec<&SetSelection> = match operation {
-        FeatureOperation::Fillet(fillet) => fillet
-            .sets
-            .iter()
-            .filter_map(|set| match set {
-                FilletSet::Edges { edges, .. } => Some(edges),
-                _ => None,
-            })
-            .collect(),
-        FeatureOperation::Chamfer(chamfer) => chamfer.sets.iter().map(|set| &set.edges).collect(),
-        _ => Vec::new(),
-    };
-    let mut picks = Vec::new();
-    for selection in edges {
+    fn explicit<'a, O: MemberOrder>(selection: &'a Selection<O>, picks: &mut Vec<&'a Picked>) {
         match &selection.picks {
             Picks::Named(members) => picks.extend(members.as_slice()),
             Picks::Rule { terms, .. } => picks.extend(
@@ -401,6 +388,22 @@ pub(super) fn blend_picks(operation: &FeatureOperation) -> Vec<&Picked> {
             ),
             Picks::Unread => {}
         }
+    }
+    let mut picks = Vec::new();
+    match operation {
+        FeatureOperation::Fillet(fillet) => {
+            for set in &fillet.sets {
+                if let FilletSet::Edges { edges, .. } = set {
+                    explicit(edges, &mut picks);
+                }
+            }
+        }
+        FeatureOperation::Chamfer(chamfer) => {
+            for set in &chamfer.sets {
+                explicit(&set.edges, &mut picks);
+            }
+        }
+        _ => {}
     }
     picks.retain(|pick| matches!(pick.target, PickTarget::Entity(_)));
     picks
