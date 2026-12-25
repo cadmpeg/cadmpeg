@@ -18,7 +18,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use crate::loss::Shapr3dLossCode;
 
-use super::ids::{parameter_id, parameter_native_ref};
+use super::ids::parameter_id;
 use super::tree::{HistoryNode, HistoryTree, VarDefNode};
 use super::value::{insert_native_option, int_to_f64, TypedValue, METRES_TO_MM};
 
@@ -182,7 +182,7 @@ fn lower_var_def(
         comment: None,
         native_options,
         source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-        native_ref: Some(parameter_native_ref(var.id)),
+        native_ref: None,
     };
     (param, eval)
 }
@@ -265,7 +265,7 @@ pub(crate) fn bind_length_param(
                 comment: None,
                 native_options: cadmpeg_ir::design::options::NativeOptions::new(),
                 source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-                native_ref: Some(parameter_native_ref(param_node_id)),
+                native_ref: None,
             });
             Some((Dimension::Parameter(pid), cached_m))
         }

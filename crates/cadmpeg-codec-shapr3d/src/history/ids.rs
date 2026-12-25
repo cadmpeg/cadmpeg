@@ -56,15 +56,6 @@ pub(crate) fn step_feature_id(node_id: i64) -> FeatureId {
     FeatureId::compose(&ns, safe_key(&format!("step-{node_id}")))
 }
 
-pub(crate) fn step_native_ref(node_id: i64) -> Identity {
-    let ns = IdentityNamespace::from_components(
-        FORMAT,
-        &SCOPE_DESIGN,
-        &identity_component!("history-node"),
-    );
-    Identity::compose(&ns, safe_key(&node_id.to_string()))
-}
-
 pub(crate) fn parameter_id(node_id: i64) -> ParameterId {
     let ns = IdentityNamespace::from_components(
         FORMAT,
@@ -72,15 +63,6 @@ pub(crate) fn parameter_id(node_id: i64) -> ParameterId {
         &identity_component!("parameter"),
     );
     ParameterId::compose(&ns, safe_key(&format!("var-{node_id}")))
-}
-
-pub(crate) fn parameter_native_ref(node_id: i64) -> Identity {
-    let ns = IdentityNamespace::from_components(
-        FORMAT,
-        &SCOPE_DESIGN,
-        &identity_component!("history-var"),
-    );
-    Identity::compose(&ns, safe_key(&node_id.to_string()))
 }
 
 /// Sketch identity matching the `sketches` slice (`sketch_id(controller_key)`).

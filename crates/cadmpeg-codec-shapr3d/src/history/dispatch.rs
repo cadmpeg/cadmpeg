@@ -19,7 +19,7 @@ use crate::loss::Shapr3dLossCode;
 use crate::names::HistoryNameTable;
 
 use super::expr::VariableScope;
-use super::ids::{step_feature_id, step_native_ref};
+use super::ids::step_feature_id;
 use super::ops;
 use super::outputs::StepOutputs;
 use super::tree::{HistoryNode, HistoryTree, StepNode};
@@ -191,7 +191,7 @@ pub(crate) fn decode_step(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Feat
         component: None,
         driven_by: None,
         unstated: None,
-        native_ref: Some(step_native_ref(step.id)),
+        native_ref: None,
     }
 }
 

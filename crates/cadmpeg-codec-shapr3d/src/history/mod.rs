@@ -17,7 +17,6 @@ use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
@@ -190,7 +189,7 @@ pub(crate) fn decode_into_with_bodies(
         ir.design.features.extend(features);
         let scope = ir.scope_entry(&scope_id);
         if !scope.roots.contains(&container_id) {
-            scope.roots.push(container_id);
+            scope.roots.push(container_id.clone());
         }
         if let Some(outputs) = step_outputs.as_ref() {
             outputs.attach_outputs(
@@ -220,6 +219,6 @@ pub(crate) fn ensure_root_scope(ir: &mut CadIr) -> cadmpeg_ir::ids::ProductDefin
             ExternalDocument::default(),
         ));
     }
-    ir.design.scopes.push(DesignScope::new(id.clone()));
+    ir.scope_entry(&id);
     id
 }

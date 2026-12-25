@@ -205,9 +205,9 @@ impl LitReader<'_> {
     }
 }
 
-/// Strict RFC 4648 base64 decoder.
+/// RFC 4648 base64 decoder that ignores ASCII line-wrapping whitespace.
 pub(crate) fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
-    let bytes = input.as_bytes();
+    let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if !bytes.len().is_multiple_of(4) {
         return Err("base64 length is not a multiple of 4".to_owned());
     }
@@ -344,5 +344,27 @@ mod tests {
         let bad_tag = encode_b64(&99_u32.to_le_bytes());
         let json = format!(r#"{{"literalValue":"{bad_tag}"}}"#);
         assert!(decode_node(3, json.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn decodes_crlf_wrapped_base64_literal() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&3_u32.to_le_bytes());
+        raw.extend_from_slice(&0.0125_f64.to_le_bytes());
+        let encoded = encode_b64(&raw);
+        let wrapped = format!(
+            "{}\\r\\n{}\\r\\n{}\\r\\n{}",
+            &encoded[..4],
+            &encoded[4..8],
+            &encoded[8..12],
+            &encoded[12..]
+        );
+        let json = format!(r#"{{"literalValue":"{wrapped}"}}"#);
+        let HistoryNode::Literal(TypedValue::RawFloat(v)) =
+            decode_node(3, json.as_bytes()).unwrap()
+        else {
+            panic!("expected float literal");
+        };
+        assert!((v - 0.0125).abs() < 1e-12);
     }
 }

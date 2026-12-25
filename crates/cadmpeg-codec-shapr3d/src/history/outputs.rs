@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, NameTable, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
@@ -11,7 +12,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::names::{CallKind, CallTable, HistoryNameTable, TouchState};
 
-use super::ids::step_feature_id;
+use super::ids::{step_feature_id, timeline_container_id};
 use super::tree::StepNode;
 
 /// Per-step body attribution derived from `ModelerEffects` / `PersistedCalls`.
@@ -159,9 +160,9 @@ impl StepOutputs {
         out
     }
 
-    /// Attach exact created-body names (`TopoName::Generated`) and last-changed
-    /// states (`CurrentState`) to `ir` for live bodies resolved in
-    /// `bodies_by_partition`.
+    /// Attach exact created-body names (`TopoName::Generated`) and a single
+    /// rollback-position [`CurrentState`] for live bodies resolved in
+    /// `bodies_by_partition`, keeping `scope.unproduced` disjoint.
     pub(crate) fn attach_outputs(
         &self,
         steps: &[StepNode],
@@ -171,6 +172,46 @@ impl StepOutputs {
         scope_id: &ProductDefinitionId,
         ir: &mut CadIr,
     ) {
+        let root_bodies: BTreeSet<BodyId> = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|def| &def.id == scope_id)
+            .map(|def| def.bodies.iter().cloned().collect())
+            .unwrap_or_default();
+
+        let mut current_set: BTreeSet<BodyId> = BTreeSet::new();
+        for feature in &ir.design.features {
+            if let FeatureOperation::Stored {
+                bodies: Some(list), ..
+            } = &feature.definition.operation
+            {
+                for body_id in list {
+                    if root_bodies.contains(body_id) {
+                        current_set.insert(body_id.clone());
+                    }
+                }
+            }
+        }
+        for step in steps {
+            if let Some(bodies) = step_outputs.get(&step.id) {
+                for body_id in bodies {
+                    if root_bodies.contains(body_id) {
+                        current_set.insert(body_id.clone());
+                    }
+                }
+            }
+            if let Some(pids) = self.last_changed_by_step.get(&step.id) {
+                for pid in pids {
+                    if let Some(body_id) = bodies_by_partition.get(pid) {
+                        if root_bodies.contains(body_id) {
+                            current_set.insert(body_id.clone());
+                        }
+                    }
+                }
+            }
+        }
+
         let mut names = std::mem::take(&mut ir.design.names).into_entries();
         for step in steps {
             if import_step_ids.contains(&step.id) {
@@ -181,6 +222,9 @@ impl StepOutputs {
             };
             let feature = step_feature_id(step.id);
             for body_id in bodies {
+                if !current_set.contains(body_id) {
+                    continue;
+                }
                 let entry = names
                     .entry(EntityRef::Body(body_id.clone()))
                     .or_insert(NameEntry {
@@ -200,32 +244,21 @@ impl StepOutputs {
         }
         ir.design.names = NameTable::from(names);
 
-        let mut current = Vec::new();
-        for step in steps {
-            let Some(pids) = self.last_changed_by_step.get(&step.id) else {
-                continue;
-            };
-            let mut bodies = Vec::new();
-            let mut seen = BTreeSet::new();
-            for pid in pids {
-                if let Some(body_id) = bodies_by_partition.get(pid) {
-                    if seen.insert(body_id.clone()) {
-                        bodies.push(body_id.clone());
-                    }
-                }
-            }
-            if !bodies.is_empty() {
-                current.push(CurrentState {
-                    at: Position::After(Member::Feature(step_feature_id(step.id))),
-                    bodies,
-                    poses: BTreeMap::new(),
-                    status: EvaluationStatus::Current,
-                    native_ref: None,
-                });
-            }
-        }
-        if !current.is_empty() {
-            ir.scope_entry(scope_id).current.extend(current);
+        let scope = ir.scope_entry(scope_id);
+        scope.unproduced = root_bodies
+            .iter()
+            .filter(|body_id| !current_set.contains(*body_id))
+            .cloned()
+            .collect();
+        scope.current.clear();
+        if !current_set.is_empty() {
+            scope.current.push(CurrentState {
+                at: Position::After(Member::Container(timeline_container_id())),
+                bodies: current_set.into_iter().collect(),
+                poses: BTreeMap::new(),
+                status: EvaluationStatus::Current,
+                native_ref: None,
+            });
         }
     }
 }
@@ -363,6 +396,8 @@ mod tests {
         ];
         let mut ir = CadIr::empty();
         let scope_id = super::super::ensure_root_scope(&mut ir);
+        ir.model.product_definitions[0].bodies =
+            vec![b200.clone(), b300.clone()].into_iter().collect();
         let step_out_map = BTreeMap::from([(20, vec![b200.clone()]), (30, vec![b300.clone()])]);
         let imports = BTreeSet::from([10]);
         outputs.attach_outputs(&steps, &step_out_map, &imports, &map, &scope_id, &mut ir);
@@ -379,7 +414,8 @@ mod tests {
                 ..
             }) if *feature == step_feature_id(20)
         ));
-        assert_eq!(ir.design.scopes[0].current.len(), 2);
-        assert_eq!(ir.design.scopes[0].current[1].bodies, vec![b200, b300]);
+        assert_eq!(ir.design.scopes[0].current.len(), 1);
+        assert_eq!(ir.design.scopes[0].current[0].bodies, vec![b200, b300]);
+        assert!(ir.design.scopes[0].unproduced.is_empty());
     }
 }
