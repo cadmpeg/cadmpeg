@@ -580,10 +580,20 @@ fn pieces_that_two_sets_can_have_stay_open() {
 
 #[test]
 fn a_member_whose_readings_name_other_pieces_stays_open() {
-    let mut operand = member(50, &TIED);
-    operand.clause_edge_slots = vec![17];
-    let set = (&ONE_MEMBER[..], GroupEdges::Unread, 3.0);
-    let seen = shown(&stacked(), &two_blends());
-    let (edges, _) = completed_of(&[set], Some(seen), &[operand], &[]);
-    assert_eq!(edges, [GroupEdges::Unread]);
+    let blends = [17, 18, 19].map(|edge| (edge, Some(3.0)));
+    // The clauses of the recipe name the edges of its references, and then
+    // another edge with a blend in place of edge 17.
+    for (clauses, completes) in [(TIED, true), ([18, 19], false)] {
+        let mut operand = member(50, &TIED);
+        operand.clause_edge_slots = clauses.to_vec();
+        let set = (&ONE_MEMBER[..], GroupEdges::Unread, 3.0);
+        let (edges, losses) = completed_of(&[set], Some(found(&blends, &[])), &[operand], &[]);
+        let expected = if completes {
+            GroupEdges::state(1, TIED).assumed()
+        } else {
+            GroupEdges::Unread
+        };
+        assert_eq!(edges, [expected], "{clauses:?}");
+        assert_eq!(losses.is_empty(), !completes);
+    }
 }
