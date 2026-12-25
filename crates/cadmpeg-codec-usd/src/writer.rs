@@ -52,7 +52,7 @@ use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::products::{
-    InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+    InstanceState, Occurrence, Presence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{

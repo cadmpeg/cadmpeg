@@ -1235,6 +1235,7 @@ fn verified_planar_and_axial_relations_emit_typed_joints() {
         panic!("one unordered container: {:?}", design.containers);
     };
     assert_eq!(*kind, UnorderedKind::Group);
+    let members = members.iter().collect::<Vec<_>>();
     let [Member::Feature(member)] = members.as_slice() else {
         panic!("one member: {members:?}");
     };

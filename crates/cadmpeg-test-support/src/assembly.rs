@@ -86,7 +86,7 @@ pub fn push_placing_timeline(ir: &mut CadIr, occurrence: &OccurrenceId, built: b
         }),
         placement: None,
     });
-    ir.design.scope_entry(&owner).roots.push(timeline);
+    ir.scope_entry(&owner).roots.push(timeline);
 }
 
 /// The occurrences from a root definition's occurrence down to `id`, when

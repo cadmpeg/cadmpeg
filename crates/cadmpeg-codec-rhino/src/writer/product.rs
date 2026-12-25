@@ -6,7 +6,7 @@ use std::io::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Absence, Occurrence, Presence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
