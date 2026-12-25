@@ -347,11 +347,12 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
 }
 
 fn extrude_root_fixture() -> (DesignParameterScope, [DesignConstructionOperandGroup; 2]) {
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:test:scope#12",
         crate::records::feature::scope::DesignFeatureKind::Extrude,
         12,
-    );
+    )
+    .unwrap();
     let root: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
         "id": "f3d:test:group#100",
         "scope_record_index": 12,

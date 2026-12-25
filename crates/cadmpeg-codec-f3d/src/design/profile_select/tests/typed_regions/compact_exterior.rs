@@ -83,14 +83,15 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
         "compact_tail_flags": [false, false]
     }))
     .unwrap();
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: Some(operand),
             ..Default::default()
         })),
         7,
-    );
+    )
+    .unwrap();
     let mut extrusion = crate::test_support::extrusion::new_body(&scope, profile);
     extrusion.travel.operation = DesignExtrudeOperation::Join;
     extrusion.travel.start = TravelStart::Faces {
