@@ -217,22 +217,21 @@ fn body_targets(record: &Value, bodies: &std::collections::BTreeMap<String, u64>
     else {
         return Targets::unread(Anchor::Input);
     };
-    let mut picks = Vec::new();
-    for name in names {
-        let Some(name) = name
-            .as_str()
-            .filter(|name| !name.is_empty() && *name != "*")
-        else {
-            return Targets::unread(Anchor::Input);
-        };
-        let Some(id) = bodies.get(name) else {
-            return Targets::unread(Anchor::Input);
-        };
-        picks.push(Picked::new(PickTarget::FeatureResult(feature_id(
-            &id.to_string(),
-        ))));
-    }
-    selection(picks).map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
+    named_bodies(names, bodies).map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
+}
+
+/// The selection of the bodies `names` lists, each as the result of the feature
+/// that makes it. `None` where a name does not say one feature with one body.
+pub(super) fn named_bodies<O: MemberOrder>(
+    names: &[Value],
+    bodies: &std::collections::BTreeMap<String, u64>,
+) -> Option<Selection<O>> {
+    let targets = names.iter().map(|name| {
+        let id = bodies.get(name.as_str()?)?;
+        let alone = bodies.values().filter(|maker| *maker == id).count() == 1;
+        alone.then(|| PickTarget::FeatureResult(feature_id(&id.to_string())))
+    });
+    named(targets.collect::<Option<_>>()?)
 }
 
 /// The scalar as a native option.

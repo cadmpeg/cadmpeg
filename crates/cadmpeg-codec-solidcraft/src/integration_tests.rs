@@ -564,6 +564,12 @@ fn the_operation_families_carry_their_semantics() {
         operation(5)["layout"]["value"]["angular"]["spacing"]["value"],
         json!({"count": literal(4), "span": literal(std::f64::consts::TAU)})
     );
+    // Body1 is the box. The pattern before took the name Body2 for a copy.
+    let body = &operation(10)["target"]["picks"];
+    assert_eq!(body["kind"], "named");
+    assert!(body.to_string().contains("solidcraft:design:feature#1"));
+    assert_eq!(operation(10)["tools"]["picks"]["kind"], "unread");
+    assert_eq!(operation(11)["bodies"]["picks"]["kind"], "unread");
     let mirror = &operation(7)["layout"]["value"]["plane"];
     assert_eq!(
         mirror["resolved"]["origin"],

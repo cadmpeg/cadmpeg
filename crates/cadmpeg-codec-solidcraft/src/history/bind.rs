@@ -185,8 +185,10 @@ fn unitless_name(scope: &Scope, value: Option<&Value>) -> Option<String> {
 /// A suppressed feature is not executed. An explicit `body_names` entry is
 /// used as stored and does not consume the next `BodyN`, except that a
 /// counted `BodyN` raises the counter to `N`. An import with no stored names
-/// has an unknown body count, so later features are not given implicit
-/// `BodyN` names.
+/// has an unknown body count, and so has a feature that copies or splits
+/// bodies, so later features are not given implicit `BodyN` names. The name of
+/// a body that a feature splits stands for one piece after it, so it names no
+/// maker.
 pub(super) fn body_creators(features: &[Value]) -> BTreeMap<String, u64> {
     const MAKERS: &[&str] = &[
         "extrude", "revolve", "box", "cylinder", "cone", "sphere", "torus", "sweep", "loft",
@@ -201,6 +203,7 @@ pub(super) fn body_creators(features: &[Value]) -> BTreeMap<String, u64> {
         }
         let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
         if !MAKERS.contains(&kind) {
+            implicit_open &= !adds_bodies(kind, record, &creators);
             continue;
         }
         let import = kind == "import";
@@ -237,7 +240,35 @@ pub(super) fn body_creators(features: &[Value]) -> BTreeMap<String, u64> {
             }
         }
     }
+    for record in features {
+        if record.get("type").and_then(Value::as_str) == Some("split_body") {
+            if let Some(body) = record.get("body").and_then(Value::as_str) {
+                creators.remove(body);
+            }
+        }
+    }
     creators
+}
+
+/// Whether a feature that is no maker can add bodies: a split, a copy, or a
+/// repetition of bodies or of a feature that makes one.
+fn adds_bodies(kind: &str, record: &Value, creators: &BTreeMap<String, u64>) -> bool {
+    let list = |key: &str| {
+        let items = record.get(key).and_then(Value::as_array);
+        items.map_or(&[][..], Vec::as_slice)
+    };
+    match kind {
+        "split_body" => true,
+        "move" => record.get("copy").and_then(Value::as_bool) == Some(true),
+        "pattern" | "mirror" => {
+            !list("bodies").is_empty()
+                || list("features")
+                    .iter()
+                    .filter_map(Value::as_u64)
+                    .any(|seed| creators.values().any(|maker| *maker == seed))
+        }
+        _ => false,
+    }
 }
 
 fn explicit_body_names(record: &Value) -> Vec<String> {
@@ -395,6 +426,45 @@ mod tests {
         assert_eq!(creators.get("Plate").copied(), Some(1));
         assert_eq!(creators.get("Body3").copied(), Some(1));
         assert_eq!(creators.get("Body4").copied(), Some(2));
+        let mut cut = named_import;
+        cut.as_array_mut()
+            .unwrap()
+            .push(json!({"id": 3, "type": "extrude", "operation": "cut", "targets": ["Plate"]}));
+        assert!(
+            cut_target(&cut, 2).is_none(),
+            "the import makes two bodies and the name is of one"
+        );
+    }
+
+    #[test]
+    fn a_copy_or_a_split_of_a_body_takes_names_that_are_not_counted() {
+        let after = |record: Value| {
+            let features = json!([
+                {"id": 1, "type": "box"},
+                {"id": 2, "type": "extrude", "operation": "join"},
+                record,
+                {"id": 4, "type": "box"}
+            ]);
+            body_creators(features.as_array().unwrap())
+        };
+        for record in [
+            json!({"id": 3, "type": "mirror", "features": [1]}),
+            json!({"id": 3, "type": "pattern", "bodies": ["Body1"]}),
+            json!({"id": 3, "type": "move", "bodies": ["Body1"], "copy": true}),
+        ] {
+            assert_eq!(
+                after(record.clone()),
+                BTreeMap::from([("Body1".into(), 1)]),
+                "{record}"
+            );
+        }
+        assert!(after(json!({"id": 3, "type": "split_body", "body": "Body1"})).is_empty());
+        for record in [
+            json!({"id": 3, "type": "pattern", "features": [2]}),
+            json!({"id": 3, "type": "move", "bodies": ["Body1"]}),
+        ] {
+            assert_eq!(after(record.clone()).get("Body2"), Some(&4), "{record}");
+        }
     }
 
     #[test]
