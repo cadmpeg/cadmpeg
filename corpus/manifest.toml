@@ -292,6 +292,18 @@ sha256 = "922f7c9ed827bae7173feecb6dea227a78c06708b98b5550f83a2051a46e3a00"
 notes = "Blank-document PartDesign box with a two-distance chamfer (1.5 and 2.5) on its four vertical edges, two of which the first face goes along backward."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/draft_objects.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_draft_objects_fixture.py"
+license = "CC0-1.0"
+sha256 = "6ffd425f911b2eac0cdfdc301a8ee8b0bdbeb03ffa8345ab0d180b16b74dd36f"
+notes = "Blank-document Draft wires, rectangle, circle, arc, polygons, B-spline, and point, each with a placement of its own, and Part extrusions of the filled rectangle and of the closed wire. The generator compares each shape with the one its properties state."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/draft_clones.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -2425,6 +2437,30 @@ acquisition_date = "2026-12-21"
 license = "CC0-1.0"
 sha256 = "718b3939db9458dedf9dd737d4bff8c8bb05ba76b981267a11e19b420dd28563"
 notes = "CC0 Fusion API save. Circular pattern of a cut feature, quantity 2 over 180 degrees, about the circular top edge of a boss."
+
+[[file]]
+filename = "f3d/circular_axis_face.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "189e0fb4b7e39ce47b08ce471781e9be6791b757b76d222d785c08b6e3d2d14c"
+notes = "CC0 Fusion API save. Circular pattern of a cut feature, quantity 2 over 180 degrees, about the cylindrical face of a boss."
+
+[[file]]
+filename = "f3d/circular_axis_hole_wall.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "c86e94c8b28250702e57cad2e3124d8f14a560f0e7a8b1a2653d685f4a58eaac"
+notes = "CC0 Fusion API save. Circular pattern of a hole, quantity 3 over 90 degrees, about the wall of a central hole, whose cylinder has a downward axis."
 
 [[file]]
 filename = "f3d/circular_axis_sketch_arc.f3d"

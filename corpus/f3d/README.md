@@ -809,13 +809,14 @@ Built through the Fusion API in Fusion `2706.1.17`. A `40 × 40 × 5 mm` plate h
 | `circular_compute_identical.f3d` | `360°`, `Compute Identical` |
 | `circular_symmetric_optimized.f3d` | `90°` total, `Symmetric`, `Compute Optimized` |
 
-#### Circular edge axis, sketch arc axis and negative angle
+#### Circular edge axis, face axis, sketch arc axis and negative angle
 
 Built through the Fusion API in Fusion `2706.1.17` on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(20, 40) mm`, which the pattern repeats, and exported without a cloud save. Fusion read back the centre of each hole.
 
 | File | Pattern | Holes of the pattern (mm) | Volume (mm³) |
 | --- | --- | --- | ---: |
 | `circular_axis_edge.f3d` | `2` over `180°` about the top circular edge of a boss (`12 mm` diameter, `4 mm` high) at `(40, 40) mm` | `(20, 40)`, `(60, 40)` | `32263.89` |
+| `circular_axis_face.f3d` | `2` over `180°` about the cylindrical face of the same boss | `(20, 40)`, `(60, 40)` | `32263.89` |
 | `circular_axis_sketch_arc.f3d` | `2` over `180°` about a sketch arc of `10 mm` radius about `(40, 40) mm` on the top face; the plate has the same boss | `(20, 40)`, `(60, 40)` | `32263.89` |
 | `circular_negative_angle.f3d` | `3` over `−90°` about an upward construction axis through `(40, 40) mm` | `(20, 40)`, `(25.86, 54.14)`, `(40, 60)` | `31748.67` |
 
@@ -825,6 +826,7 @@ Built through the Fusion API in Fusion `2706.1.17` on a `5 mm` plate about the o
 
 | File | Axis | Holes of the pattern (mm) | Volume (mm³) |
 | --- | --- | --- | ---: |
+| `circular_axis_hole_wall.f3d` | Wall of a `10 mm` hole about the origin; the axis of its cylinder is `−Z` | `(30, 0)`, `(21.21, −21.21)`, `(0, −30)` | `31418.81` |
 | `circular_axis_sketch_circle_down.f3d` | Sketch circle about the origin; the normal of its Sketch is `−Z` | `(30, 0)`, `(21.21, −21.21)`, `(0, −30)` | `31811.50` |
 
 #### Suppressed circular instances
