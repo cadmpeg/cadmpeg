@@ -114,7 +114,8 @@ pub(super) fn synthesize_dropping(
             Err(unwritten) if ends_the_write(&unwritten.error) => return Err(unwritten.error),
             Err(unwritten) => unwritten,
         };
-        let (culprits, mut notes) = Culprits::of(&document, &unwritten);
+        let mut further = unwritten.also.len();
+        let (mut culprits, mut notes) = Culprits::of(&document, &unwritten, further);
         if culprits.faces.is_empty() && culprits.bodies.is_empty() {
             let Some((smaller, mut notes)) = without_free_carriers(&document, &unwritten) else {
                 return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
@@ -123,11 +124,14 @@ pub(super) fn synthesize_dropping(
             document = Cow::Owned(smaller);
             continue;
         }
-        let smaller = without_faces_and_bodies(
-            &document,
-            &culprits.faces.iter().map(String::as_str).collect(),
-            &culprits.bodies.iter().map(String::as_str).collect(),
-        )?;
+        let mut smaller = culprits.dropped_from(&document)?;
+        // The trimmed surfaces of a document without B-rep topology pass other
+        // checks, so no face that is checked there goes with the others here.
+        while further > 0 && !super::has_brep_topology(&smaller) {
+            further /= 2;
+            (culprits, notes) = Culprits::of(&document, &unwritten, further);
+            smaller = culprits.dropped_from(&document)?;
+        }
         if smaller.geometry.faces.len() == document.geometry.faces.len()
             && smaller.geometry.bodies.len() == document.geometry.bodies.len()
         {
@@ -250,15 +254,15 @@ struct Culprits {
 }
 
 impl Culprits {
-    /// What the failures of `unwritten` ask to drop, with a loss for each
-    /// record. A face that two failures ask for goes with the reason of the
-    /// first.
-    fn of(ir: &CadIr, unwritten: &Unwritten) -> (Self, Vec<LossNote>) {
+    /// What the failure `unwritten` and the first `further` of the others it
+    /// found ask to drop, with a loss for each record. A face that two failures
+    /// ask for goes with the reason of the first.
+    fn of(ir: &CadIr, unwritten: &Unwritten, further: usize) -> (Self, Vec<LossNote>) {
         let uses = Uses::new(ir);
         let mut culprits = Self::named(&uses, &unwritten.records);
         let mut notes = culprits.losses(&unwritten.error).collect::<Vec<_>>();
         if !culprits.faces.is_empty() {
-            for other in &unwritten.also {
+            for other in unwritten.also.iter().take(further) {
                 let mut others = Self::named(&uses, &other.records);
                 others.faces.retain(|face| !culprits.faces.contains(face));
                 others.bodies.clear();
@@ -267,6 +271,15 @@ impl Culprits {
             }
         }
         (culprits, notes)
+    }
+
+    /// `ir` without these faces and bodies.
+    fn dropped_from(&self, ir: &CadIr) -> Result<CadIr, CodecError> {
+        without_faces_and_bodies(
+            ir,
+            &self.faces.iter().map(String::as_str).collect(),
+            &self.bodies.iter().map(String::as_str).collect(),
+        )
     }
 
     /// The faces that use a named record, else the bodies that use one.
