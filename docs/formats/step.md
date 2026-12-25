@@ -406,7 +406,7 @@ subsidiary. An internal relative address is resolved from the directory of its
 referencing member and cannot address a file outside the archive. Archive
 member paths use `/`. The Part 21 ZIP profile uses stored or Deflate compression and excludes Unicode filename support.
 
-CADIR decision: the default recovery route rejects unsafe paths and duplicate names, and requires a readable root with matching size and CRC. Ancillary Unicode names, unsupported compression, encryption, and damaged local frames do not prevent that root from being decoded. A safely readable root with nonprofile compression is also recoverable. Each such recovery carries `step/container.member-noncanonical` and retains the exact central declaration as a source record. That code has strict floor Warning (CADIR §3.2), so a full strict decode rejects the archive. Container metadata records central names, compression, CRC, sizes and offsets; an unreadable local frame has no admitted payload offset.
+CADIR decision: the default recovery route rejects unsafe paths and duplicate names, and requires a readable root with matching size and CRC. Ancillary Unicode names, unsupported compression, encryption, and damaged local frames do not prevent that root from being decoded. A safely readable root with nonprofile compression is also recoverable. Each such recovery carries `step/container.member-noncanonical` and retains the exact central declaration as a source record. That code has strict floor Warning (CADIR §3.2), so a full strict decode rejects the archive. When the central directory does not read, the decoder reads the members from their local headers and charges `step/container.directory-recovered`, with the same strict floor. Container metadata records central names, compression, CRC, sizes and offsets; an unreadable local frame has no admitted payload offset.
 
 The STEP detector uses a bounded prefix. A medium-confidence ZIP result
 requires the prefix to parse as a ZIP archive whose central directory has an
@@ -949,12 +949,15 @@ member and cannot leave the archive root. The codec normalizes `.` components,
 processes `..` only
 while a parent member remains, rejects an absolute path, an empty path
 component, or traversal above the root, and treats a URI scheme or network-path
-reference as external. It checks the resulting member name against the archive
-central directory. Root ANCHOR forwarding is resolved before this member
-check. A resolved URI must name an anchor with the same fragment; the anchor
+reference as external. It replaces each `%XX` escape of the resulting path by
+its byte and checks the member name against the archive central directory. When
+no member has that name, it checks the path as written. Root ANCHOR forwarding
+is resolved before this member check. A resolved URI must name an anchor with the same fragment; the anchor
 item is the referenced entity or value, and a URI-valued anchor forwards the
 resolution again. If the target does not meet these rules, the Part 21 result
-is `$`. Subsidiary members remain resources and are not read into the root
+is `$`. The root exchange decodes, and
+`step/container.reference-unresolved` names each root reference whose URI
+resolves to no archive member. Subsidiary members remain resources and are not read into the root
 graph by the codec.
 
 CADIR decision: ZIP composition uses the operand

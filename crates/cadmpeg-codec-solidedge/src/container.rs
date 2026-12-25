@@ -71,6 +71,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         }
         _ => match CompoundSnapshot::new(ctx, prefix) {
             Ok(snapshot) if crate::drawing::is_drawing(ctx, &snapshot)? => Confidence::High,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             _ => Confidence::No,
         },
     })
@@ -81,15 +82,8 @@ pub(crate) fn open<'a>(
     root: View<'a>,
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    if !evidence(
-        |path| {
-            snapshot
-                .entries()
-                .iter()
-                .any(|entry| entry.path().eq_ignore_ascii_case(path))
-        },
-        snapshot.root_class(),
-    ) && !crate::drawing::is_drawing(ctx, &snapshot)?
+    if !evidence(|path| snapshot.entry(path).is_some(), snapshot.root_class())
+        && !crate::drawing::is_drawing(ctx, &snapshot)?
     {
         return Err(CodecError::WrongFormat(
             "Solid Edge directory signature or root class is absent".into(),
@@ -358,5 +352,32 @@ mod tests {
             |path| paths[..2].contains(&path),
             crate::test_support::OTHER
         ));
+    }
+
+    #[test]
+    fn a_resource_limit_of_the_second_directory_read_ends_detection() {
+        use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+
+        let bytes = cadmpeg_test_support::compound::compound_fixture();
+        let mut refused = 0;
+        for limit in 0.. {
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_retained_bytes = limit;
+            let read = |detecting: bool| {
+                let arena = DecodeArena::new();
+                let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)?;
+                if detecting {
+                    detect(&ctx, root).map(|_| ())
+                } else {
+                    CompoundSnapshot::new(&ctx, root).map(|_| ())
+                }
+            };
+            if read(false).is_ok() {
+                break;
+            }
+            assert!(matches!(read(true), Err(CodecError::ResourceLimit(_))));
+            refused += 1;
+        }
+        assert!(refused > 0);
     }
 }
