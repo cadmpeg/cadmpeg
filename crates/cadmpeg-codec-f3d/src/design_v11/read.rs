@@ -2363,6 +2363,9 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The pick of the plane that the direct selection `selection` of `scope`
+    /// names, where the selection stores no secondary identity: the origin
+    /// plane of the one origin of the stream whose identity is its primary
     /// identity, or else the work plane that its primary identity names, where
     /// the type table lists that identity as a construction plane and as no
     /// origin entity.
