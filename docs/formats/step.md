@@ -2796,9 +2796,11 @@ indices address local points in listed order. A normal aggregate of length one
 applies to every local point; other normal aggregates align with the local
 point table.
 
-CADIR decision: a strip or fan row with fewer than three indices is invalid and
-is skipped. Valid rows in the same complex triangulated entity still transfer;
-the decoder does not invent a triangle from an invalid row.
+CADIR decision: a strip or fan row with fewer than three indices, or with a
+value that is no index, is invalid and is skipped, and
+`tessellation.row-invalid` reports it. Valid rows in the same complex
+triangulated entity still transfer; the decoder does not invent a triangle from
+an invalid row.
 `TESSELLATED_CURVE_SET` uses its `COORDINATES_LIST` and one-based `line_strips`
 indices to transfer each strip as a separate polyline carrier. The reader does
 not join strips or invent source parameters or a chordal bound.
