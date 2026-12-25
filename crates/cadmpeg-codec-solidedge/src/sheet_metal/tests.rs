@@ -594,11 +594,13 @@ fn base_tab_list_and_one_slot_and_tab_swapped_slots_read_as_walls() {
 }
 
 fn insert_bend_document(members: &[crate::test_support::Member2d]) -> DecodeResult {
-    insert_bend_document_with(members, None)
+    insert_bend_document_with(members, &[], None)
 }
 
+/// `construction` lists the indices of the members that are construction curves.
 fn insert_bend_document_with(
     members: &[crate::test_support::Member2d],
+    construction: &[u32],
     missing_slot: Option<usize>,
 ) -> DecodeResult {
     use crate::test_support::{
@@ -615,6 +617,13 @@ fn insert_bend_document_with(
     };
     push_slot(&mut body, 101);
     extra.extend(profile_group(100, &XY, 1, 105, members));
+    for object in &mut extra {
+        if construction.iter().any(|index| object.id == 105 + index) {
+            object
+                .body
+                .extend_from_slice(&0x8000_0016_u32.to_le_bytes());
+        }
+    }
     for (idx, val) in [
         0.0019,
         2.0,
@@ -694,10 +703,38 @@ fn insert_bend_reads_single_line_and_refuses_zero_or_two_lines() {
 }
 
 #[test]
+fn insert_bend_takes_the_line_that_is_not_construction() {
+    use crate::test_support::Member2d;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+    let members = [
+        Member2d::Line([0.0, 0.01, 0.05, 0.01]),
+        Member2d::Line([0.0, 0.0, 0.05, 0.0]),
+    ];
+    let result = insert_bend_document_with(&members, &[0], None);
+    let FeatureOperation::SheetMetal(bend) = &result.ir().design.features[0].definition.operation
+    else {
+        panic!("the insert bend is not read: {:?}", codes(&result));
+    };
+    let SheetMetalKind::Bend { line, .. } = &bend.kind else {
+        panic!("not a bend");
+    };
+    let Picks::Named(picks) = &line.picks else {
+        panic!("the bend line is not named");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one bend line");
+    };
+    assert!(
+        matches!(&pick.target, PickTarget::SketchEntity(id) if id.as_str().ends_with("#106")),
+        "{pick:?}"
+    );
+}
+
+#[test]
 fn insert_bend_reports_unreadable_optional_slot() {
     use crate::test_support::Member2d;
     // Point the optional neutral_factor slot (index 6) at a missing object.
-    let result = insert_bend_document_with(&[Member2d::Line([0.0, 0.0, 0.05, 0.0])], Some(6));
+    let result = insert_bend_document_with(&[Member2d::Line([0.0, 0.0, 0.05, 0.0])], &[], Some(6));
     assert!(result
         .report()
         .losses
