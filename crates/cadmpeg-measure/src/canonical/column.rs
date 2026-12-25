@@ -1593,7 +1593,9 @@ fn bezier_span_basis(knots: &[f64], degree: usize, span: usize) -> Option<SpanBa
     }
     match degree {
         1 => {
-            let _ = knots.get(span.checked_sub(0)?..=span + 1)?;
+            if span + 1 >= knots.len() {
+                return None;
+            }
             Some([
                 [1.0, -1.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0, 0.0],
@@ -4328,13 +4330,11 @@ impl CurveSpanPower {
                 let [rx, ry, rz] = reference;
                 match degree {
                     1 => {
-                        let p0 = [0.0, 0.0, 0.0];
                         let s1 = slice[1].get();
                         let p1 = [s1.x - rx, s1.y - ry, s1.z - rz];
-                        let (b0, b1) = (basis[0], basis[1]);
+                        let b1 = basis[1];
                         let bs1 = b1[0].abs() + b1[1].abs();
                         let cd1 = (orders[0] * b1[1]).abs();
-                        let _ = (p0, b0);
                         let (adx, ady, adz) = (p1[0].abs(), p1[1].abs(), p1[2].abs());
                         point_bound[0] = bs1 * adx;
                         point_bound[1] = bs1 * ady;
@@ -5187,7 +5187,7 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
 /// borrow, and `WorkBudget` charge. Returns `Ok(None)` without charging if the
 /// nodes span multiple spans, lack a usable power form, or cannot afford the
 /// batch charge.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn nurbs_curve_points_and_tangents_batch_cached<const K: usize>(
     eval: &Eval<'_, '_>,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
@@ -7588,15 +7588,20 @@ mod tests {
             assert!(rel_err(outside.point.x, expected_outside.point.x) <= 1.0e-12);
         }
     }
+}
+
+#[cfg(test)]
+mod batch_curve_tests {
+    use super::*;
 
     #[test]
     fn curve_span_power_degrees_1_2_3_and_batch_match_scalar() {
         use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
 
-        let ctx = service_context();
+        let ctx = crate::test_support::builders::service_context();
         let ir = cadmpeg_ir::CadIr::empty();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        let pass = PassAllowance::new(1 << 24);
+        let pass = crate::budget::PassAllowance::new(1 << 24);
         let slice = pass.face_slice();
         let eval = Eval {
             ctx: &ctx,

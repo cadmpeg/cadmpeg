@@ -247,7 +247,10 @@ impl<'ir> MeasureSession<'_, 'ir> {
                             unchecked.push(face.id.as_str());
                             any_starved = true;
                         }
-                        used = used.saturating_add(face_used);
+                        match used.checked_add(face_used) {
+                            Some(next) => used = next,
+                            None => any_starved = true,
+                        }
                     }
                     (findings, unchecked, used, any_starved)
                 });
@@ -335,7 +338,11 @@ impl<'ir> MeasureSession<'_, 'ir> {
                 break;
             }
             remaining -= work;
-            used = used.saturating_add(work);
+            let Some(next_used) = used.checked_add(work) else {
+                unchecked = true;
+                break;
+            };
+            used = next_used;
             let message = match result {
                 Ok(traversal) => match traversal.listed {
                     ListedOrder::Traversal => continue,
