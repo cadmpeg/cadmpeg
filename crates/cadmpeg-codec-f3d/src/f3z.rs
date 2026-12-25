@@ -946,6 +946,9 @@ fn finalize_result(
     if projected.states_omitted {
         body.omit(Product::StoredStates);
     }
+    if ctx.wants(Product::ModelingHistory) {
+        crate::decode::report_unstated_embosses(&ir, &mut body.losses);
+    }
     crate::design_v11::mark_incomplete_scopes(&mut ir, &mut body.losses);
     crate::geometry_admission::record_projected(&mut body.coverage, projected.line_endpoints);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;

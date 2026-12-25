@@ -222,6 +222,7 @@ fn limit_after(
         &[sketch],
         &mut Inputs {
             groups: std::slice::from_ref(&group),
+            places: &HashMap::new(),
             operands: &mut operands,
             own_names: &mut own_names,
             histories: std::slice::from_ref(&history),

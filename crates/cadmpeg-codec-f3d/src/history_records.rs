@@ -19,8 +19,18 @@ const SAME_AXIS_LINE_DIRECTION_SINE: f64 = 4.472_135_953_881_546e-5;
 const SAME_AXIS_LINE_DISTANCE: f64 = 1.0e-8;
 
 pub(crate) fn same_axis_line(left: (Point3, UnitVector3), right: (Point3, UnitVector3)) -> bool {
+    same_axis_line_within(left, right, SAME_AXIS_LINE_DISTANCE)
+}
+
+/// Whether two axes lie on one line within `linear` millimetres. The senses of
+/// the directions can differ.
+pub(crate) fn same_axis_line_within(
+    left: (Point3, UnitVector3),
+    right: (Point3, UnitVector3),
+    linear: f64,
+) -> bool {
     parallel::lines(left, right, SAME_AXIS_LINE_DIRECTION_SINE)
-        .is_some_and(|(_, distance)| distance <= SAME_AXIS_LINE_DISTANCE)
+        .is_some_and(|(_, distance)| distance <= linear)
 }
 
 /// Stream-size and history-entry-count pair from an ASM history preamble.

@@ -1069,3 +1069,5 @@ impl DesignExtrudePrologue {
         }
     }
 }
+
+pub(crate) mod limit_face;

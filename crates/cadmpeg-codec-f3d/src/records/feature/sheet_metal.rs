@@ -1044,5 +1044,6 @@ mod tests;
 pub(crate) mod contour;
 pub(crate) mod convert;
 pub(crate) mod fold;
+pub(crate) mod seam;
 
 pub(crate) mod edge;

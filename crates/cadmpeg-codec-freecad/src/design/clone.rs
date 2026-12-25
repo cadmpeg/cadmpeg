@@ -59,39 +59,6 @@ fn names_clone(proxy: &PropertyRecord) -> bool {
         })
 }
 
-/// The objects of `objects` that are clones outside a CAM job.
-pub(crate) fn clones<'a>(
-    objects: &'a [ObjectRecord],
-    properties: &[PropertyRecord],
-) -> HashSet<&'a str> {
-    let named = properties
-        .iter()
-        .filter(|property| property.name == "Proxy" && names_clone(property))
-        .map(|property| property.owner.as_str())
-        .collect::<HashSet<_>>();
-    if named.is_empty() {
-        return HashSet::new();
-    }
-    let mut owned = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if named.contains(property.owner.as_str()) {
-            owned
-                .entry(property.owner.as_str())
-                .or_default()
-                .push(property);
-        }
-    }
-    objects
-        .iter()
-        .filter(|object| {
-            owned
-                .get(object.id().as_str())
-                .is_some_and(|owned| is_clone(object, owned))
-        })
-        .map(|object| object.id().as_str())
-        .collect()
-}
-
 /// The clone of `owned`. `settle` compares it with its stored shape.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,

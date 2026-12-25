@@ -443,7 +443,12 @@ impl Reader<'_> {
                 let at = list.axis_reference?;
                 list.axis?;
                 let entity = list.axis_entity.as_ref();
-                let named = entity.and_then(|entity| self.entity(entity));
+                let named = entity.and_then(|entity| self.entity(entity)).or_else(|| {
+                    match self.context.read.walked_lines(self.record) {
+                        [line] => self.sketch_line(line),
+                        _ => None,
+                    }
+                });
                 let face = named.is_some() && matches!(entity, Some(WalkedEntity::Face(_)));
                 let picked = match named {
                     Some(picked) => picked,
