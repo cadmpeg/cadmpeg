@@ -5,12 +5,15 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::SpanBasis;
+use cadmpeg_ir::math::minimum;
 
 use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry, Vec2, Vec3};
 
-const NEAREST_SAMPLES: usize = 16;
-const NEAREST_REFINEMENT_STEPS: usize = 24;
-pub(crate) const NEAREST_POINT_WORK: usize = NEAREST_SAMPLES + 1 + 2 * NEAREST_REFINEMENT_STEPS;
+const NEAREST_SAMPLES: u32 = 16;
+const NEAREST_REFINEMENT_STEPS: u32 = 24;
+/// Most curve evaluations of one [`nearest_distance`] search, which refines at
+/// both ends of a closed curve.
+pub(crate) const NEAREST_POINT_WORK: u32 = NEAREST_SAMPLES + 1 + 2 * (2 + NEAREST_REFINEMENT_STEPS);
 
 pub(crate) fn add<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
     std::array::from_fn(|index| a[index] + b[index])
@@ -192,40 +195,28 @@ pub(crate) fn curve_ends<const N: usize>(curve: &CurveGeometry<N>) -> Option<[[f
     Some([curve_point(curve, start)?, curve_point(curve, end)?])
 }
 
+/// Distance from `point` to `curve` over `interval`: the nearest of
+/// [`NEAREST_SAMPLES`] samples, refined by a golden-section search in
+/// the sample intervals next to it. Absent where a point does not evaluate.
 pub(crate) fn nearest_distance<const N: usize>(
     curve: &CurveGeometry<N>,
     interval: Vec2,
     point: [f64; N],
 ) -> Option<f64> {
-    let [low, high] = interval;
-    let samples = cadmpeg_core::convert::f64_from_index(NEAREST_SAMPLES)?;
-    let parameter = |step: usize| {
-        Some(low + (high - low) * cadmpeg_core::convert::f64_from_index(step)? / samples)
+    let gap = |t: f64| {
+        curve_point(curve, t)
+            .map(|at| distance(at, point))
+            .ok_or(())
     };
-    let gap = |t: f64| Some(distance(curve_point(curve, t)?, point));
-    let mut nearest = (0, f64::INFINITY);
-    for step in 0..=NEAREST_SAMPLES {
-        let value = gap(parameter(step)?)?;
-        if value < nearest.1 {
-            nearest = (step, value);
-        }
-    }
-    let (step, mut best) = nearest;
-    let mut a = parameter(step.max(1) - 1)?;
-    let mut b = parameter((step + 1).min(NEAREST_SAMPLES))?;
-    let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
-    for _ in 0..NEAREST_REFINEMENT_STEPS {
-        let c = b - (b - a) * ratio;
-        let d = a + (b - a) * ratio;
-        let (gap_c, gap_d) = (gap(c)?, gap(d)?);
-        best = best.min(gap_c).min(gap_d);
-        if gap_c < gap_d {
-            b = d;
-        } else {
-            a = c;
-        }
-    }
-    Some(best)
+    minimum::sampled(
+        interval,
+        NEAREST_SAMPLES,
+        NEAREST_REFINEMENT_STEPS,
+        f64::NEG_INFINITY,
+        gap,
+    )
+    .ok()?
+    .map(|nearest| nearest.value)
 }
 
 #[cfg(test)]
