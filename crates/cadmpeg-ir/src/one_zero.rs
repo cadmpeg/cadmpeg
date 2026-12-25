@@ -228,13 +228,8 @@ mod tests {
                 assert_eq!(value.get().to_bits(), 0);
 
                 let make_pick = |domain| Picked {
-                    target: PickTarget::Component,
-                    context: None,
-                    native: None,
                     domain: Some(domain),
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
+                    ..Picked::new(PickTarget::Component)
                 };
                 let mut pick = make_pick(PickDomain::EdgeInterval {
                     start: FiniteReal::new(-0.0).unwrap(),

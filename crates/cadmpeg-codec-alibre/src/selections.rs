@@ -245,18 +245,10 @@ fn face_attributes<'a>(
 
 /// The pick of the vertex where three faces meet.
 fn meeting(faces: [&Named; 3]) -> Picked {
-    Picked {
-        target: PickTarget::Entity(TopoName::Meeting {
-            faces: faces.map(|face| face.name.clone()).into(),
-            index: None,
-        }),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::new(PickTarget::Entity(TopoName::Meeting {
+        faces: faces.map(|face| face.name.clone()).into(),
+        index: None,
+    }))
 }
 
 impl Selections {
@@ -438,13 +430,8 @@ impl Selections {
             }
         }
         Some(Picked {
-            target: PickTarget::Entity(entry.name.clone()),
-            context: None,
             native: native(&format!("#{record}")),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Entity(entry.name.clone()))
         })
     }
 
@@ -543,17 +530,12 @@ impl Selections {
             return None;
         }
         Some(Picked {
-            target: PickTarget::Entity(TopoName::Bounded {
+            native: native(signature),
+            ..Picked::new(PickTarget::Entity(TopoName::Bounded {
                 faces: BTreeSet::from([first.name.clone(), second.name.clone()]),
                 ends: BTreeSet::new(),
                 index: None,
-            }),
-            context: None,
-            native: native(signature),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            }))
         })
     }
 }

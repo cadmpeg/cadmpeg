@@ -4,12 +4,9 @@
 use super::body_closures::stable_ref;
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use crate::history::topology_cache::TopologyQueryCache;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
-use cadmpeg_ir::index::FastBuildHasher;
-use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
-type FastSet<K> = HashSet<K, FastBuildHasher>;
+use std::collections::HashSet;
 
 /// The rows of `surface`: all rows where they are not `sorted` by surface.
 fn surface_rows_for<T>(

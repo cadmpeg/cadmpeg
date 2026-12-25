@@ -612,15 +612,9 @@ fn insert_bend(
     let line = Selection {
         at: Anchor::Input,
         picks: Picks::Named(
-            Members::new(vec![Picked {
-                target: PickTarget::SketchEntity(line_entity.id.clone()),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
+            Members::new(vec![Picked::new(PickTarget::SketchEntity(
+                line_entity.id.clone(),
+            ))])
             .map_err(|_| "the bend line selection is invalid".to_owned())?,
         ),
         native: None,

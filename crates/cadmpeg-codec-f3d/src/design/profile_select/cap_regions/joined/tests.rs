@@ -10,6 +10,7 @@ use crate::history_records::{
 };
 use crate::test_support::extrusion::distance;
 use cadmpeg_ir::design::ids::SketchId;
+use std::collections::HashMap;
 
 const TOLERANCE: f64 = 1.0e-6;
 

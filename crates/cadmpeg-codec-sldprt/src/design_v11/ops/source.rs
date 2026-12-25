@@ -12,11 +12,10 @@ use cadmpeg_ir::design::ops::surface::{
 use cadmpeg_ir::design::ops::swept::SpineLimits;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, NativeOwner, PickTarget, Picks, Selection, SetSelection,
+    Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 
 use super::super::names::native;
-use super::super::sketch::pick;
 use super::Reader;
 use crate::records::Feature;
 
@@ -140,7 +139,7 @@ impl Reader<'_> {
         let source = self.context.read.mesh_source(self.record)?;
         let picks = if let MeshSource::Feature(source) = source {
             let (_, feature) = self.preceding(source)?;
-            let mut mesh = pick(PickTarget::Native {
+            let mut mesh = Picked::new(PickTarget::Native {
                 within: Some(NativeOwner::Feature(feature.clone())),
             });
             mesh.native = Some(native(&[source]));

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameter lines of the line and circle edges of cylinder and cone
-//! faces whose coedges carry no pcurve, and the patch pcurves of the NURBS
+//! faces with a coedge that carries no pcurve, and the patch pcurves of the NURBS
 //! edges of such faces on a cylinder or a cone of circular section.
 
 use std::collections::{HashMap, HashSet};
@@ -301,8 +301,8 @@ fn evaluated<T, P>(result: Result<T, EvaluationFailure<P>>) -> Result<Option<T>,
     }
 }
 
-/// Adds to `ir` a degree-1 pcurve for each coedge of each cylinder or cone
-/// face whose coedges carry none, where each coedge runs on a line along a
+/// Gives in `ir` a degree-1 pcurve to each coedge of each cylinder or cone
+/// face with a coedge that carries none, where each coedge runs on a line along a
 /// generator or a circle about the axis at one height, or, on a cylinder or
 /// a cone of circular section, on a NURBS curve. Each pcurve is the
 /// parameter line of its edge over the edge's own range; within a loop each
@@ -356,7 +356,7 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
             if face_loops
                 .iter()
                 .flatten()
-                .any(|coedge| !coedge.pcurves.is_empty())
+                .all(|coedge| !coedge.pcurves.is_empty())
             {
                 continue;
             }
@@ -516,11 +516,11 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
             continue;
         };
         let coedge = &mut ir.geometry.coedges[position];
-        coedge.pcurves.push(PcurveUse {
+        coedge.pcurves = vec![PcurveUse {
             pcurve: id.clone(),
             isoparametric: Some(true),
             parameter_range,
-        });
+        }];
         pcurves.insert(id.clone());
         ir.geometry.pcurves.push(Pcurve {
             id,

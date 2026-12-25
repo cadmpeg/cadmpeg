@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{ExternalDocument, Storage};
 use cadmpeg_test_support::design::bare_feature;

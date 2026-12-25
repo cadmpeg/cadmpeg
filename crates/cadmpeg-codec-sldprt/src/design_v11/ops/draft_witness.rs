@@ -8,11 +8,13 @@
 //! of a cut bound the removed volume from the other side.
 
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Face, Sense};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::super::names::class;
 use super::Reader;
+use crate::sole;
 
 /// How far the lean of a side face can lie from the sine of the draft angle.
 const EPS_LEAN: f64 = 1.0e-6;
@@ -24,11 +26,10 @@ const EPS_SIDE: f64 = 1.0e-4;
 /// that angle to one side. `adds` states that the extrude adds its volume.
 pub(super) fn narrows(
     reader: &Reader<'_>,
-    travel: [f64; 3],
+    travel: UnitVector3,
     angle: f64,
     adds: bool,
 ) -> Option<bool> {
-    let travel = Vector3::new(travel[0], travel[1], travel[2]);
     let leans = side_faces(reader)?
         .into_iter()
         .map(|face| face_lean(reader, face?, travel));
@@ -52,7 +53,7 @@ fn side_faces<'a>(reader: &Reader<'a>) -> Option<Vec<Option<&'a Face>>> {
 }
 
 /// The lean of the outward normal of `face` along `travel`.
-fn face_lean(reader: &Reader<'_>, face: &Face, travel: Vector3) -> Option<f64> {
+fn face_lean(reader: &Reader<'_>, face: &Face, travel: UnitVector3) -> Option<f64> {
     let mut surfaces = reader.context.surfaces.iter();
     let surface = surfaces.find(|row| row.id == face.surface)?;
     let lean = lean(&surface.geometry, travel)?;
@@ -70,17 +71,15 @@ fn face_lean(reader: &Reader<'_>, face: &Face, travel: Vector3) -> Option<f64> {
 pub(super) fn leans_by_side(
     reader: &Reader<'_>,
     origin: Point3,
-    travel: [f64; 3],
+    travel: UnitVector3,
 ) -> Option<[Vec<f64>; 2]> {
-    let travel = Vector3::new(travel[0], travel[1], travel[2]);
-    let length = travel.norm();
     let mut sides = [Vec::new(), Vec::new()];
     for face in side_faces(reader)? {
         let face = face?;
         let points = reader.context.solid.face_points(face)?;
         let heights = points
             .iter()
-            .map(|point| point.vector_from(origin).dot(travel) / length);
+            .map(|point| point.vector_from(origin).dot(*travel.as_raw()));
         let (low, high) = heights.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), at| {
             (low.min(at), high.max(at))
         });
@@ -118,15 +117,13 @@ pub(super) fn narrow_sides(
 
 /// The cosine between the normal of the surface `geometry` and `travel`, which
 /// is one for the whole surface of a plane, and of a cone about `travel`.
-fn lean(geometry: &SurfaceGeometry, travel: Vector3) -> Option<f64> {
-    let length = travel.norm();
+fn lean(geometry: &SurfaceGeometry, travel: UnitVector3) -> Option<f64> {
+    let travel = *travel.as_raw();
     match geometry.solved()? {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            Some(plane.frame().axis().as_raw().dot(travel) / length)
-        }
+        SolvedSurfaceGeometry::Plane(plane) => Some(plane.frame().axis().as_raw().dot(travel)),
         // The normal leans against the axis along which the radius grows.
         SolvedSurfaceGeometry::Cone(cone) => {
-            let axis = cone.frame().axis().as_raw().dot(travel) / length;
+            let axis = cone.frame().axis().as_raw().dot(travel);
             ((axis.abs() - 1.0).abs() <= EPS_LEAN).then(|| -axis * cone.half_angle().get().sin())
         }
         _ => None,
@@ -136,17 +133,10 @@ fn lean(geometry: &SurfaceGeometry, travel: Vector3) -> Option<f64> {
 /// Whether every one of `leans` is `sine` to the side of the travel, or
 /// against it. `None` for a lean of another size, and where they differ.
 fn side(leans: impl Iterator<Item = Option<f64>>, sine: f64) -> Option<bool> {
-    let mut along = None;
-    for lean in leans {
-        let lean = lean?;
-        if (lean.abs() - sine).abs() > EPS_LEAN || lean == 0.0 {
-            return None;
-        }
-        if *along.get_or_insert(lean > 0.0) != (lean > 0.0) {
-            return None;
-        }
-    }
-    along
+    sole::unanimous(leans.map(|lean| {
+        let lean = lean.filter(|lean| (lean.abs() - sine).abs() <= EPS_LEAN && *lean != 0.0)?;
+        Some(lean > 0.0)
+    }))?
 }
 
 #[cfg(test)]
