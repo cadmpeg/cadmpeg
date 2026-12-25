@@ -12,7 +12,6 @@ use std::io::Cursor;
 use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Vector3;
 
@@ -1425,20 +1424,20 @@ fn type126_parallel_staging_matches_serial_and_refuses_deterministically() {
     );
 }
 
-/// The parameter range of the edge of the entity at Directory sequence
+/// The parameter range of the curve of the entity at Directory sequence
 /// `sequence`.
 #[track_caller]
-fn edge_range(result: &cadmpeg_ir::codec::DecodeResult, sequence: u32) -> [f64; 2] {
-    let id = format!("iges:model:edge#D{sequence}");
+fn curve_range(result: &cadmpeg_ir::codec::DecodeResult, sequence: u32) -> [f64; 2] {
+    let id = format!("iges:model:curve#D{sequence}");
     result
         .ir()
         .geometry
-        .edges
+        .curves
         .iter()
-        .find(|edge| edge.id.as_str() == id)
-        .and_then(cadmpeg_ir::topology::Edge::param_range)
+        .find(|curve| curve.id.as_str() == id)
+        .and_then(|curve| curve.parameter_range)
         .unwrap_or_else(|| panic!("no range of {id}"))
-        .get()
+        .endpoints()
 }
 
 /// The Global minimum resolution of the file is 0.001, so ends 0.0009 apart
@@ -1459,33 +1458,173 @@ fn an_arc_with_ends_within_the_minimum_resolution_is_a_complete_turn() {
         ),
     ]));
 
-    assert_eq!(edge_range(&result, 1), turn);
-    assert_eq!(edge_range(&result, 3), turn);
-    assert!((edge_range(&result, 5)[1] - 1.1e-4).abs() < 1.0e-9);
-    assert_eq!(edge_range(&result, 7), turn);
+    assert_eq!(curve_range(&result, 1), turn);
+    assert_eq!(curve_range(&result, 3), turn);
+    assert!((curve_range(&result, 5)[1] - 1.1e-4).abs() < 1.0e-9);
+    assert_eq!(curve_range(&result, 7), turn);
     assert_lossless(&result);
     assert_valid_model(result.ir());
 }
 
-/// The composite curve states the ends of its short arc as the ends of two
-/// lines, so the arc is no complete turn.
+/// Each arc runs from the end of one curve to the start of the next, 0.0009
+/// away. An owner that names no second curve, or one vertex for both ends,
+/// states no such chain.
 #[test]
-fn a_short_arc_between_the_curves_of_a_composite_stays_short() {
-    let result = decode(owned_test_file(&[
-        OwnedTestEntity::new(102, 0, "CHAIN", "00000000", "102,3,3,5,7;"),
-        OwnedTestEntity::new(110, 0, "FIRST", "00010000", "110,10,-5,0,10,0,0;"),
-        OwnedTestEntity::new(100, 0, "SHORT", "00010000", "100,0,0,0,10,0,10,.0009;"),
-        OwnedTestEntity::new(110, 0, "LAST", "00010000", "110,10,.0009,0,5,5,0;"),
-    ]));
+fn a_short_arc_in_a_chain_of_curves_stays_short() {
+    const CIRCLE: (i64, i64, &str) = (100, 0, "100,0,0,0,10,0,10,.0009;");
+    const ELLIPSE: (i64, i64, &str) = (104, 1, "104,1,0,4,0,0,-400,0,20,0,20,.0009;");
+    let line = |text: &str| OwnedTestEntity::new(110, 0, "LINE", "00010000", text);
+    let plane = || OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;");
+    let vertices =
+        || OwnedTestEntity::new(502, 1, "VERTICES", "00010001", "502,2,10,0,0,10,.0009,0;");
+    let owner = |entity_type, form, text: &str| {
+        OwnedTestEntity::new(entity_type, form, "OWNER", "00000000", text)
+    };
+    let short = 9.0e-5;
+    let turn = std::f64::consts::TAU;
+    for (name, (entity_type, form, arc), others, sweep) in [
+        (
+            "Type 102",
+            CIRCLE,
+            vec![line("110,10,.0009,0,5,5,0;"), owner(102, 0, "102,2,1,3;")],
+            short,
+        ),
+        (
+            "Type 102 of an ellipse",
+            ELLIPSE,
+            vec![line("110,20,.0009,0,5,5,0;"), owner(102, 0, "102,2,1,3;")],
+            short,
+        ),
+        (
+            "Type 102 through Type 142",
+            CIRCLE,
+            vec![
+                line("110,10,.0009,0,5,5,0;"),
+                plane(),
+                line("110,10,0,0,10,.0009,0;"),
+                OwnedTestEntity::new(142, 0, "CURVSRF", "00010000", "142,0,5,7,1,2;"),
+                owner(102, 0, "102,2,9,3;"),
+            ],
+            short,
+        ),
+        (
+            "Type 102 with a point",
+            CIRCLE,
+            vec![
+                OwnedTestEntity::new(116, 0, "POINT", "00010000", "116,10,0,0,0;"),
+                owner(102, 0, "102,2,3,1;"),
+            ],
+            turn,
+        ),
+        (
+            "Type 141",
+            CIRCLE,
+            vec![
+                line("110,10,.0009,0,10,0,0;"),
+                plane(),
+                owner(141, 0, "141,0,1,5,2,1,1,0,3,1,0;"),
+            ],
+            short,
+        ),
+        (
+            "Type 141 with one curve",
+            CIRCLE,
+            vec![plane(), owner(141, 0, "141,0,1,3,1,1,1,0;")],
+            turn,
+        ),
+        (
+            "Type 504",
+            CIRCLE,
+            vec![vertices(), owner(504, 1, "504,1,1,3,1,3,2;")],
+            short,
+        ),
+        (
+            "Type 504 with one vertex",
+            CIRCLE,
+            vec![vertices(), owner(504, 1, "504,1,1,3,1,3,1;")],
+            turn,
+        ),
+    ] {
+        let mut entities = Vec::from([OwnedTestEntity::new(
+            entity_type,
+            form,
+            "ARC",
+            "00010000",
+            arc,
+        )]);
+        entities.extend(others);
+        let result = decode(owned_test_file(&entities));
 
-    let [composite] = result.ir().geometry.procedural_curves.as_slice() else {
-        panic!("{:#?}", result.ir().geometry.procedural_curves);
+        let end = curve_range(&result, 1)[1];
+        assert!((end - sweep).abs() < 1.0e-9, "{name}: {end}");
+        assert_valid_model(result.ir());
+    }
+}
+
+/// The arc is a half circle of radius 0.0004 in the (u, v) space of a
+/// surface, where the Global minimum resolution of 0.001 is no distance.
+#[test]
+fn a_small_arc_in_parameter_space_keeps_its_sweep() {
+    let half = |start: &str, end: &str| {
+        OwnedTestEntity::new(
+            100,
+            0,
+            "PCURVE",
+            "00010500",
+            format!("100,0,0,0,{start},0,{end},0;"),
+        )
     };
-    let ProceduralCurveDefinition::Compound(compound) = composite.definition() else {
-        panic!("{composite:?}");
-    };
-    let joints = compound.parameters();
-    let arc = joints[2].get() - joints[1].get();
-    assert!((arc - 9.0e-5).abs() < 1.0e-9, "{joints:?}");
-    assert_valid_model(result.ir());
+    let plane = || OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;");
+    let model = || OwnedTestEntity::new(110, 0, "MODEL", "00010000", "110,.0004,0,0,-.0004,0,0;");
+    for (name, others) in [
+        (
+            "Type 142",
+            vec![
+                plane(),
+                model(),
+                OwnedTestEntity::new(142, 0, "CURVSRF", "00000000", "142,0,3,1,5,1;"),
+            ],
+        ),
+        (
+            "Type 142 through Type 102",
+            vec![
+                plane(),
+                model(),
+                half("-.0004", ".0004"),
+                OwnedTestEntity::new(102, 0, "PCHAIN", "00010500", "102,2,1,7;"),
+                OwnedTestEntity::new(142, 0, "CURVSRF", "00000000", "142,0,3,9,5,1;"),
+            ],
+        ),
+        (
+            "Type 141",
+            vec![
+                plane(),
+                model(),
+                half("-.0004", ".0004"),
+                OwnedTestEntity::new(141, 0, "BOUNDARY", "00000000", "141,1,1,3,1,5,1,2,1,7;"),
+            ],
+        ),
+        (
+            "Type 508",
+            vec![
+                model(),
+                OwnedTestEntity::new(
+                    502,
+                    1,
+                    "VERTICES",
+                    "00010001",
+                    "502,2,.0004,0,0,-.0004,0,0;",
+                ),
+                OwnedTestEntity::new(504, 1, "EDGES", "00010001", "504,1,3,5,1,5,2;"),
+                OwnedTestEntity::new(508, 1, "LOOP", "00000000", "508,1,0,7,1,1,1,0,1;"),
+            ],
+        ),
+    ] {
+        let mut entities = Vec::from([half(".0004", "-.0004")]);
+        entities.extend(others);
+        let result = decode(owned_test_file(&entities));
+
+        let end = curve_range(&result, 1)[1];
+        assert!((end - std::f64::consts::PI).abs() < 1.0e-9, "{name}: {end}");
+    }
 }

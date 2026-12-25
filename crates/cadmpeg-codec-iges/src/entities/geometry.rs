@@ -651,53 +651,6 @@ pub(crate) fn spline_endpoints_coincide(distance: f64, minimum_resolution: f64) 
     distance == 0.0 || distance < minimum_resolution
 }
 
-/// The curves whose two ends their owner states as two places: a constituent
-/// of a Type 102 curve that has others, a model curve of a Type 141 boundary
-/// that has others, and a Type 504 edge between two vertices.
-pub(super) fn chained_curves(
-    directory: &[DirectoryEntry],
-    records: &BTreeMap<u32, &ParameterRecord>,
-) -> BTreeSet<u32> {
-    let mut chained = BTreeSet::new();
-    for owner in directory {
-        let Some(record) = records.get(&owner.sequence).copied() else {
-            continue;
-        };
-        let several = |count_index| record.integer(count_index).is_some_and(|count| count > 1);
-        let joins = |index: usize| match owner.entity_type {
-            102 => several(1),
-            141 => index != 3 && several(4),
-            504 => {
-                [index + 1, index + 2].map(|field| record.integer(field))
-                    != [index + 3, index + 4].map(|field| record.integer(field))
-            }
-            _ => false,
-        };
-        if matches!(owner.entity_type, 102 | 141 | 504) {
-            super::ownership::visit_support_fields(owner, record, &mut |index| {
-                if joins(index) {
-                    chained.extend(super::pointer(record, index));
-                }
-            });
-        }
-    }
-    chained
-}
-
-/// Whether a circle or ellipse arc with its ends `distance` apart is one
-/// complete turn: its ends coincide. An arc under half a turn in a chain of
-/// curves joins the two places that its neighbours reach, so it stays short.
-pub(super) fn arc_is_complete_turn(
-    distance: f64,
-    sweep: f64,
-    minimum_resolution: f64,
-    chained: impl FnOnce() -> bool,
-) -> bool {
-    distance == 0.0
-        || (spline_endpoints_coincide(distance, minimum_resolution)
-            && (sweep >= std::f64::consts::PI || !chained()))
-}
-
 pub(crate) fn classify_control_point_plane(points: &[Point3], tolerance: f64) -> ControlPointPlane {
     let Some(origin) = points.first().copied() else {
         return ControlPointPlane::NoUniquePlane;
@@ -2459,7 +2412,7 @@ pub(crate) fn project_geometry(
             );
         }
     }
-    let chained = LazyCell::new(|| chained_curves(directory, &records));
+    let owners = LazyCell::new(|| super::ownership::ArcOwners::new(directory, &records));
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 100 && entry.form == 0)
@@ -2646,12 +2599,10 @@ pub(crate) fn project_geometry(
             .atan2(ref_raw.dot(end_raw))
             .rem_euclid(std::f64::consts::TAU);
         if angularly_equal(angle, 0.0)
-            || arc_is_complete_turn(
+            || (spline_endpoints_coincide(
                 start.distance(end.get()),
-                angle,
                 global.minimum_resolution_mm(),
-                || chained.contains(&entry.sequence),
-            )
+            ) && owners.closes(entry.sequence, angle))
         {
             angle = std::f64::consts::TAU;
         }
