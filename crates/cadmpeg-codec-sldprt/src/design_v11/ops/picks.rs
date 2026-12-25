@@ -124,19 +124,7 @@ impl<'a> Reader<'a> {
                 let (record, _) = self.preceding(*source)?;
                 return Some(Picked::new(PickTarget::Sketch(self.sketch_of(&record.id)?)));
             }
-            WalkedEntity::Body(list) => {
-                let list = list.as_ref()?;
-                let (_, feature) = self.preceding(*list.get(1)?)?;
-                let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
-                    kind: NameKind::Body,
-                    feature: feature.clone(),
-                    role: None,
-                    generator: None,
-                    index: None,
-                }));
-                picked.native = Some(native(list));
-                return Some(picked);
-            }
+            WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::Edge(lists) => (bounded_edge(lists, |list| self.name(list))?, lists),
             WalkedEntity::Identity(hop) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
@@ -183,13 +171,39 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// The pick of the bodies, or of their faces, that the feature of `list` generates, where
+    /// `list` names a body.
+    fn made_by(&self, kind: NameKind, list: &[u32]) -> Option<Picked> {
+        let (_, feature) = self.preceding(*list.get(1)?)?;
+        let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
+            kind,
+            feature: feature.clone(),
+            role: None,
+            generator: None,
+            index: None,
+        }));
+        picked.native = Some(native(list));
+        Some(picked)
+    }
+
+    /// The pick of `entity` as what a surface runs up to: the faces of a body, not the body.
+    pub(super) fn reached(&self, entity: &WalkedEntity) -> Option<Picked> {
+        match entity {
+            WalkedEntity::Body(list) => self.made_by(NameKind::Face, list.as_ref()?),
+            _ => self.entity(entity),
+        }
+    }
+
     /// The name of the edge or the face of the identity `hop`: an entity that its feature
     /// generates, by the class of the hop and its first word, from the entity of the hop that it
     /// wraps. `None` where a feature of the identity does not precede this one.
     fn identity_name(&self, hop: &WalkedFaceHop) -> Option<TopoName> {
         let edge = hop.names_edge();
         if !edge && !hop.unlisted() {
-            return self.name(&hop.list()?);
+            // A hop with a word that its list does not hold has none, and its class names it.
+            if let Some(list) = hop.list() {
+                return self.name(&list);
+            }
         }
         let (_, feature) = self.preceding(hop.fid)?;
         let generator = match &hop.wraps {
@@ -228,7 +242,10 @@ impl<'a> Reader<'a> {
         Some((target, tools))
     }
 
-    fn body_picks<O: MemberOrder>(&mut self, bodies: &[&Vec<u32>]) -> Option<Selection<O>> {
+    pub(super) fn body_picks<O: MemberOrder>(
+        &mut self,
+        bodies: &[&Vec<u32>],
+    ) -> Option<Selection<O>> {
         let picks = bodies
             .iter()
             .map(|list| self.entity(&WalkedEntity::Body(Some((*list).clone()))));
@@ -490,9 +507,13 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The source sketch feature when its profile geometry was not read.
+    /// The sketch of the profile record, or its source sketch feature when the
+    /// geometry of the profile was not read.
     pub(super) fn profile_feature<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
         let record = self.profile_record()?;
+        if let Some(sketch) = self.sketch(record) {
+            return Some(sketch);
+        }
         let feature = self.context.features.get(record)?.clone();
         if feature == self.feature.id {
             return None;

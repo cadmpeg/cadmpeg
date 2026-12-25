@@ -322,3 +322,28 @@ fn step_writer_marks_si_millimetre_length_units_regenerated_and_drops_others() {
     assert!(omitted[0].message.contains("length_units"));
     assert!(omitted[0].message.contains("millimetres"));
 }
+
+/// An exchange with an empty DATA section states no length and no angle, so no
+/// unit is missing from it.
+#[test]
+fn an_exchange_without_instances_has_no_unit_to_assume() {
+    let reported = |records: &str| {
+        let result = decode_exchange(records);
+        [
+            StepLossCode::DocumentLengthUnitAssumed,
+            StepLossCode::DocumentAngleUnitUnresolved,
+        ]
+        .map(|code| {
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == code.kind())
+        })
+    };
+    assert_eq!(reported(""), [false, false]);
+    assert_eq!(
+        reported("#1=CARTESIAN_POINT('',(1.,0.,0.));\n"),
+        [true, true]
+    );
+}

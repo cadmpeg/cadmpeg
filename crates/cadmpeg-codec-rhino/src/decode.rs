@@ -39,7 +39,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::SourceProvenance;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
@@ -1461,10 +1461,8 @@ impl<'a> DecodeContext<'a> {
     ) -> std::option::Option<cadmpeg_ir::ids::IdentityKey> {
         let value = if let Some(selected) = &self.instance_selection {
             selected.key.as_str().to_owned()
-        } else if let Some((_, key)) = identity.source_id.rsplit_once('#') {
-            key.to_owned()
         } else {
-            format!("{source_order}")
+            identity.key.clone()
         };
         match IdentityKey::try_new(value) {
             Ok(key) => Some(key),
@@ -1476,26 +1474,6 @@ impl<'a> DecodeContext<'a> {
                 );
                 None
             }
-        }
-    }
-
-    fn reference_segment(
-        &self,
-        source_order: usize,
-        identity: &crate::objects::SourceIdentity,
-    ) -> Result<String, cadmpeg_core::CodecError> {
-        if !identity.object_id.is_nil()
-            && self.resolve_object(identity.object_id) == ObjectReference::Resolved(source_order)
-        {
-            Ok(format!("{}", identity.object_id))
-        } else {
-            let object = self.scan.objects.get(source_order).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("Rhino reference object is missing")
-            })?;
-            Ok(format!(
-                "record-{source_order:06}-offset-{}",
-                object.range().start
-            ))
         }
     }
 
@@ -1786,7 +1764,7 @@ impl<'a> DecodeContext<'a> {
 
         stack.push(definition_id);
 
-        path.push(self.reference_segment(source_order, identity)?);
+        path.push(identity.key.clone());
         let previous_display = self.instance_display;
         self.instance_display = Some(InstanceDisplay {
             color: identity
@@ -2828,7 +2806,7 @@ impl<'a> DecodeContext<'a> {
                 } = cloud;
                 self.report
                     .phase_warnings
-                    .append_prefixed(warnings, format_args!("{}", identity.source_id));
+                    .append_prefixed(warnings, format_args!("{}", identity.record_id()));
                 let Some(entity_count) = points
                     .len()
                     .checked_mul(2)
@@ -2922,7 +2900,7 @@ impl<'a> DecodeContext<'a> {
                     self.expand.ctx(),
                     &mut self.report.phase_warnings,
                     &curve,
-                    &identity.source_id,
+                    &identity.record_id(),
                 )?;
                 let session = self.expand.ctx();
                 let parent_id = match self.validate_candidate_fallible(|candidate, annotations| {
@@ -2982,6 +2960,14 @@ impl<'a> DecodeContext<'a> {
                     geometry,
                     definition,
                 } => {
+                    for child in definition.children() {
+                        append_curve_warnings(
+                            self.expand.ctx(),
+                            &mut self.report.phase_warnings,
+                            child,
+                            &identity.record_id(),
+                        )?;
+                    }
                     return self.commit_procedural_surface(
                         source_order,
                         key.as_str(),
@@ -3296,12 +3282,12 @@ impl<'a> DecodeContext<'a> {
             return Ok(false);
         }
         for mut loss in mesh.losses {
-            loss.message = format!("{}: {}", identity.source_id, loss.message);
+            loss.message = format!("{}: {}", identity.record_id(), loss.message);
             self.report.phase_losses.push(loss);
         }
         self.report
             .phase_warnings
-            .append_prefixed(mesh.warnings, format_args!("{}", identity.source_id));
+            .append_prefixed(mesh.warnings, format_args!("{}", identity.record_id()));
         let id = mesh.tessellation.id.to_string();
         let key = cadmpeg_ir::annotations::AnnotationKey::from(&mesh.tessellation.id);
         let mut tessellation = mesh.tessellation;
@@ -4009,12 +3995,12 @@ fn stage_extrusion_caps(
 }
 
 #[derive(Debug)]
-struct BrepDraft {
+pub(crate) struct BrepDraft {
     kind: BrepTransferKind,
-    draft: ModelDraft<DraftAccounting>,
+    pub(crate) draft: ModelDraft<DraftAccounting>,
     links: Vec<String>,
-    warnings: Diagnostics,
-    typed_losses: Vec<LossNote>,
+    pub(crate) warnings: Diagnostics,
+    pub(crate) typed_losses: Vec<LossNote>,
 }
 
 impl Default for BrepDraft {
@@ -4035,17 +4021,17 @@ enum BrepTransferKind {
     FreeCarrierFallback,
 }
 
-struct BrepTransferInput<'a> {
-    expand: crate::mesh::MeshExpand<'a>,
-    data: &'a [u8],
-    archive: ArchiveVersion,
-    writer_version: Option<i64>,
-    brep: &'a crate::brep::ValidatedRawBrep,
-    key: &'a str,
-    association: &'a SourceObjectAssociation,
-    display: &'a ObjectDisplay,
-    scale: MillimeterScale,
-    mesh_budget: &'a mut crate::mesh::MeshBudget,
+pub(crate) struct BrepTransferInput<'a> {
+    pub(crate) expand: crate::mesh::MeshExpand<'a>,
+    pub(crate) data: &'a [u8],
+    pub(crate) archive: ArchiveVersion,
+    pub(crate) writer_version: Option<i64>,
+    pub(crate) brep: &'a crate::brep::ValidatedRawBrep,
+    pub(crate) key: &'a str,
+    pub(crate) association: &'a SourceObjectAssociation,
+    pub(crate) display: &'a ObjectDisplay,
+    pub(crate) scale: MillimeterScale,
+    pub(crate) mesh_budget: &'a mut crate::mesh::MeshBudget,
 }
 
 struct BrepCarrierInput<'a> {
@@ -4226,19 +4212,11 @@ fn stage_brep_carriers(
     }
     for (index, child) in raw
         .c3
-        .slots
         .iter()
         .enumerate()
         .filter_map(|(index, child)| child.as_ref().map(|child| (index, child)))
     {
-        let decoded = crate::curves::decode(
-            expand.ctx(),
-            data,
-            child.class_uuid,
-            child.class_data_range.clone(),
-            scale,
-            archive,
-        );
+        let decoded = child.decode(expand.ctx(), data, scale, archive);
         match decoded {
             Ok(crate::curves::DecodedGeometry::Curve { curve }) => {
                 append_curve_warnings(
@@ -4279,19 +4257,11 @@ fn stage_brep_carriers(
     }
     for (index, child) in raw
         .surfaces
-        .slots
         .iter()
         .enumerate()
         .filter_map(|(index, child)| child.as_ref().map(|child| (index, child)))
     {
-        let decoded = crate::curves::decode(
-            expand.ctx(),
-            data,
-            child.class_uuid,
-            child.class_data_range.clone(),
-            scale,
-            archive,
-        );
+        let decoded = child.decode(expand.ctx(), data, scale, archive);
         match decoded {
             Ok(crate::curves::DecodedGeometry::Surface {
                 surface: crate::surfaces::DecodedSurface::Typed { geometry, derived },
@@ -4340,6 +4310,14 @@ fn stage_brep_carriers(
                         definition,
                     },
             }) => {
+                for child in definition.children() {
+                    append_curve_warnings(
+                        expand.ctx(),
+                        &mut staged.warnings,
+                        child,
+                        format_args!("surface slot {index}"),
+                    )?;
+                }
                 let chart = definition.chart();
                 match stage_brep_procedural_surface(
                     &mut procedural_admission,
@@ -4408,7 +4386,9 @@ fn stage_invalid_brep(
     Ok(finish_brep_fallback(carriers.staged, semantic_error))
 }
 
-fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::GeometryError> {
+pub(crate) fn stage_brep(
+    input: BrepTransferInput<'_>,
+) -> Result<BrepDraft, crate::curves::GeometryError> {
     let BrepTransferInput {
         expand,
         data,
@@ -4594,11 +4574,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
         ));
         face_ids.push(id);
     }
-    let mut face_loop_ids = ctx.alloc_filled(
-        raw.faces.len(),
-        Vec::<cadmpeg_ir::ids::LoopId>::new(),
-        "Rhino staged Brep face loop lists",
-    )?;
+    let mut loop_ids = Vec::new();
     let mut written_trims =
         ctx.alloc_filled(raw.trims.len(), false, "Rhino staged Brep written trims")?;
 
@@ -4650,7 +4626,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                             vertex_ids[trim_refs.vertices[0]].clone(),
                             vertex_ids[trim_refs.vertices[0]].clone(),
                         )),
-                        tolerance: scaled_tolerance(trim_refs.tolerances[1], scale)?,
+                        tolerance: scaled_tolerance(trim_refs.model_tolerance, scale)?,
                     });
                 }
                 synthetic_id
@@ -4711,7 +4687,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             ),
         });
 
-        face_loop_ids[loop_record.face].push(id);
+        loop_ids.push(id);
     }
     for (face_index, (id, shell, surface, sense, color)) in pending_faces.into_iter().enumerate() {
         staged.draft.geometry_mut().faces.push(Face {
@@ -4719,9 +4695,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             shell,
             surface,
             sense,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(std::mem::take(
-                &mut face_loop_ids[face_index],
-            )),
+            loops: face_loops(raw, &resolved.faces[face_index], &loop_ids),
             name: None,
             color,
             tolerance: None,
@@ -4833,6 +4807,35 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
     }
     scale_plane_pcurves(&mut staged, scale)?;
     Ok(staged)
+}
+
+/// The loops of `face` in its order, with the roles that their types state. A
+/// slit bounds the face like an inner loop.
+fn face_loops(
+    raw: &crate::brep::RawBrep,
+    face: &crate::brep::ResolvedFace,
+    ids: &[cadmpeg_ir::ids::LoopId],
+) -> cadmpeg_ir::topology::FaceLoops {
+    use crate::brep::RawLoopKind;
+
+    let classified =
+        face.loops
+            .iter()
+            .enumerate()
+            .all(|(position, index)| match raw.loops[*index].loop_type {
+                RawLoopKind::Outer => position == 0,
+                RawLoopKind::Inner | RawLoopKind::Slit => position != 0,
+                _ => false,
+            });
+    let mut loops = face.loops.iter().map(|index| ids[*index].clone());
+    match loops.next() {
+        Some(outer) if classified => {
+            cadmpeg_ir::topology::FaceLoops::classified(outer, loops.collect())
+        }
+        first => {
+            cadmpeg_ir::topology::FaceLoops::unspecified(first.into_iter().chain(loops).collect())
+        }
+    }
 }
 
 fn finish_brep_fallback(mut staged: BrepDraft, cause: impl std::fmt::Display) -> BrepDraft {
@@ -5074,53 +5077,55 @@ fn decode_pcurves(
         let Some(trim_curve) = trim_refs.curve else {
             continue;
         };
-        let nurbs = if let Some(nurbs) = decoded_slots.get(&trim_curve) {
-            let Some(nurbs) = nurbs else { continue };
-            nurbs.clone()
-        } else {
-            let decoded = (|| -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
-                let child = raw
-                    .c2
-                    .slots
-                    .get(trim_curve)
-                    .and_then(Option::as_ref)
-                    .ok_or_else(|| {
-                        crate::curves::error(trim.source_range.start, "trim C2 slot missing")
-                    })?;
-                let decoded = crate::curves::decode_2d(
-                    ctx,
-                    data,
-                    child.class_uuid,
-                    child.class_data_range.clone(),
-                    archive,
-                )?;
-                let crate::curves::DecodedGeometry::Curve { curve } = decoded else {
-                    return Err(crate::curves::error(
-                        trim.source_range.start,
-                        "C2 child is not a curve",
-                    ));
-                };
-                c2_curve_to_nurbs_join(curve, trim.source_range.start)
-            })();
-            match decoded {
-                Ok(joined) => {
-                    warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
-                    let cached = joined.curve.clone();
-
-                    decoded_slots.insert(trim_curve, Some(cached));
-                    joined.curve
-                }
-                Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
-                Err(error) => {
-                    warnings.push_coded(
-                        crate::loss::RhinoLossCode::TrimPcurveDropped,
-                        format_args!("trim {index} C2 omitted: {error}"),
-                    );
-
-                    decoded_slots.insert(trim_curve, None);
-                    continue;
+        let nurbs = match decoded_slots.entry(trim_curve) {
+            Entry::Occupied(slot) => slot.into_mut(),
+            Entry::Vacant(slot) => {
+                let decoded =
+                    (|| -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
+                        let child =
+                            raw.c2
+                                .get(trim_curve)
+                                .and_then(Option::as_ref)
+                                .ok_or_else(|| {
+                                    crate::curves::error(
+                                        trim.source_range.start,
+                                        "trim C2 slot missing",
+                                    )
+                                })?;
+                        let decoded = child.decode_2d(ctx, data, archive)?;
+                        let crate::curves::DecodedGeometry::Curve { curve } = decoded.as_ref()
+                        else {
+                            return Err(crate::curves::error(
+                                trim.source_range.start,
+                                "C2 child is not a curve",
+                            ));
+                        };
+                        append_curve_warnings(
+                            ctx,
+                            &mut warnings,
+                            curve,
+                            format_args!("trim {index}"),
+                        )?;
+                        crate::curves::exact_nurbs(curve, trim.source_range.start)
+                    })();
+                match decoded {
+                    Ok(joined) => {
+                        warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
+                        slot.insert(Some(joined.curve))
+                    }
+                    Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
+                    Err(error) => {
+                        warnings.push_coded(
+                            crate::loss::RhinoLossCode::TrimPcurveDropped,
+                            format_args!("trim {index} C2 omitted: {error}"),
+                        );
+                        slot.insert(None)
+                    }
                 }
             }
+        };
+        let Some(nurbs) = nurbs else {
+            continue;
         };
         let surface = resolved
             .loops
@@ -5203,7 +5208,7 @@ fn decode_pcurves(
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 Some(trim.proxy_reversed),
                 Some(trim.proxy_domain.0),
-                trim_refs.tolerances[0].fit(),
+                trim_refs.parameter_tolerance.fit(),
             ),
         });
 
@@ -5214,56 +5219,6 @@ fn decode_pcurves(
         values,
         warnings,
     })
-}
-
-fn c2_curve_to_nurbs_join(
-    curve: crate::curves::DecodedCurve,
-    offset: usize,
-) -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
-    match curve {
-        crate::curves::DecodedCurve::Leaf { geometry, .. } => match geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                Ok(crate::curves::NurbsJoin {
-                    curve: nurbs,
-                    warnings: Diagnostics::new(),
-                })
-            }
-            _ => Err(crate::curves::error(
-                offset,
-                "C2 child has no parameter-space representation",
-            )),
-        },
-        crate::curves::DecodedCurve::Compound {
-            children,
-            end_parameter,
-            ..
-        } => {
-            let mut segments = Vec::new();
-            let mut warnings = Diagnostics::new();
-            let mut children = children.into_iter().peekable();
-            while let Some((start, child)) = children.next() {
-                let end = children.peek().map_or(end_parameter, |(start, _)| *start);
-                let target = [start, end];
-                if target[0] >= target[1] {
-                    return Err(crate::curves::error(
-                        offset,
-                        "C2 polycurve segment domain is invalid",
-                    ));
-                }
-                let mut joined = c2_curve_to_nurbs_join(child, offset)?;
-                warnings.append(&mut joined.warnings);
-                segments.push(crate::curves::remap_nurbs_domain(
-                    joined.curve,
-                    target,
-                    offset,
-                )?);
-            }
-            let mut joined = crate::curves::join_nurbs_segments(&segments, offset)?;
-            warnings.append(&mut joined.warnings);
-            joined.warnings = warnings;
-            Ok(joined)
-        }
-    }
 }
 
 fn scaled_tolerance(
@@ -5664,13 +5619,13 @@ fn transform_curve(
         (Some(placed), _) => placed,
         (None, SolvedCurveGeometry::Circle(_)) => {
             let decoded = crate::curves::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
-            let nurbs = crate::curves::exact_nurbs(&decoded, 0).map_err(|error| match error {
+            let exact = crate::curves::exact_nurbs(&decoded, 0).map_err(|error| match error {
                 crate::curves::GeometryError::Codec(error) => ReferenceFailure::Codec(error),
                 other => ReferenceFailure::Semantic(format!(
                     "analytic instance curve conversion failed: {other}"
                 )),
             })?;
-            placed_curve(transform, &SolvedCurveGeometry::Nurbs(nurbs))
+            placed_curve(transform, &SolvedCurveGeometry::Nurbs(exact.curve))
                 .ok_or_else(|| refused(NON_FINITE_PLACEMENT))?
         }
         (None, SolvedCurveGeometry::Line(line)) => {
@@ -5846,7 +5801,7 @@ fn source_association(
 /// the display of the instance references it is decoded through. The layer of
 /// the object is a gate of its own: the presentation layer that lists it.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct ObjectDisplay {
+pub(crate) struct ObjectDisplay {
     name: Option<String>,
     color: Option<Color>,
     visible: Option<bool>,

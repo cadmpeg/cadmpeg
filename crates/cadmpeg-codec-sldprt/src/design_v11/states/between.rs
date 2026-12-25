@@ -20,7 +20,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace};
+use cadmpeg_core::decode::{
+    u64_from_index, DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace, Rollback,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, FieldName};
 use cadmpeg_ir::design::configuration::DesignConfiguration;
@@ -299,15 +301,21 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
     unavailable: &[BlendUnavailable],
 ) -> Option<LossNote> {
     use cadmpeg_ir::design::ops::dressup::FilletSet;
-    use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks};
+    use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, SelectionRule};
 
     fn missing_edges<O: MemberOrder>(picks: &Picks<O>) -> usize {
-        let Picks::Named(members) = picks else {
-            return 0;
+        let explicit = match picks {
+            Picks::Named(members) => vec![members.as_slice()],
+            Picks::Rule { terms, .. } => terms
+                .iter()
+                .filter(|term| matches!(term.rule, SelectionRule::Explicit))
+                .map(|term| term.seeds.as_slice())
+                .collect(),
+            Picks::Unread => return 0,
         };
-        members
-            .as_slice()
-            .iter()
+        explicit
+            .into_iter()
+            .flatten()
             .filter(|pick| {
                 matches!(pick.target, PickTarget::Entity(_))
                     && !pick
@@ -962,6 +970,9 @@ impl Reader<'_, '_> {
             + Sync,
         output: &mut Output<'_>,
     ) -> Result<(), CodecError> {
+        let read = |ctx: &DecodeContext<'_>, written: Written, mark: u32, prefix: &Prefix| {
+            read_uncharged(ctx, |ctx| read(ctx, written, mark, prefix))
+        };
         let scout = match line.replay(primary) {
             Ok(scout) => scout,
             Err(error) => {
@@ -1187,8 +1198,10 @@ impl Reader<'_, '_> {
                 .annotations
                 .append(annotations.in_delta(&id, |record| held.contains(record)))
                 .map_err(CodecError::from)?;
-            output.between.records +=
-                topology_len(&content.delta.records) + content.delta.removed.len();
+            self.ctx.charge_entities(
+                u64_from_index(topology_len(&content.delta.records) + content.delta.removed.len()),
+                "admit SLDPRT stored state records",
+            )?;
             output.between.evaluations.push(Evaluation {
                 id,
                 scope: self.definition.clone(),
@@ -1379,6 +1392,29 @@ struct Read {
 }
 
 type ReadResult = Result<Result<Read, String>, CodecError>;
+
+/// Runs `read`, the read of one stored state, under the limits of `ctx`, and gives its charges back:
+/// the records it reads leave with it, but for the delta that the replay loop keeps and admits.
+fn read_uncharged(
+    ctx: &DecodeContext<'_>,
+    read: impl FnOnce(&DecodeContext<'_>) -> Result<ReadResult, TransmitError>,
+) -> Result<ReadResult, TransmitError> {
+    let arena = DecodeArena::new();
+    let mut refusal = None;
+    let rolled_back = ctx.try_transaction(&arena, |task| {
+        let result = Box::new(read(task));
+        refusal = task.resource_refusal();
+        Err::<std::convert::Infallible, _>(result)
+    });
+    match rolled_back {
+        Ok(never) => match never {},
+        Err(Rollback::Failed(result)) => *result,
+        Err(Rollback::Unfit) => Ok(Err(refusal.map_or_else(
+            || CodecError::malformed("the read of a stored state did not commit"),
+            CodecError::ResourceLimit,
+        ))),
+    }
+}
 
 fn read_state_written(
     ctx: &DecodeContext<'_>,
@@ -1635,7 +1671,9 @@ impl Ahead<'_, '_, '_> {
         };
         self.issue(ctx);
         let (result, trace) = outcome?;
-        ctx.accept_trace(&trace).then_some(result)
+        // The budget at which the worker was refused can be older than that of `ctx`.
+        let refused = matches!(result, Err(CodecError::ResourceLimit(_)));
+        (!refused && ctx.accept_trace(&trace)).then_some(result)
     }
 
     /// Write the states the loop is predicted to read while active/queued decodes stay below

@@ -49,6 +49,7 @@ impl DenseId for PartId {
 ///
 /// Slots in `0..direct_cap` map directly with zero hash lookups; sparse or
 /// negative synthetic slots fall back to an overflow table.
+#[derive(Default)]
 pub(super) struct SlotInterner {
     direct_cap: usize,
     overflow: FastMap<i64, SlotId>,

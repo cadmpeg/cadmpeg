@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{named_parameter, RecordExt, ValueExt};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_core::graph::{Descent, Refusal};
+use cadmpeg_core::graph::{reached, Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
@@ -34,12 +34,12 @@ mod bodies;
 /// at the limit and reports one loss.
 // resource-cap: MAX_OCCURRENCES = 4
 pub(super) const MAX_OCCURRENCES: usize = 100_000;
-const PRODUCT_DEFINITION_FORMATION_TYPES: &[&str] = &[
+pub(super) const PRODUCT_DEFINITION_FORMATION_TYPES: &[&str] = &[
     "PRODUCT_DEFINITION_FORMATION",
     "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE",
     "FINAL_SOLUTION",
 ];
-const PRODUCT_DEFINITION_TYPES: &[&str] = &[
+pub(super) const PRODUCT_DEFINITION_TYPES: &[&str] = &[
     "PRODUCT_DEFINITION",
     "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS",
     "DUCTING_SYSTEM",
@@ -601,6 +601,29 @@ pub(super) fn decode(
                  product definition levels"
             ),
         );
+    }
+    let tops = definitions
+        .keys()
+        .copied()
+        .filter(|definition| !child_definitions.contains(definition));
+    let placed = reached(tops, |definition| {
+        children(definition)
+            .iter()
+            .map(|usage| usages[usage].child_definition)
+    });
+    if had_roots {
+        for (&usage_id, _) in usages
+            .iter()
+            .filter(|(_, usage)| !placed.contains(&usage.parent_definition))
+        {
+            exchange.lost().give_up_for(
+                usage_id,
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!(
+                    "NAUO #{usage_id} is reached from no root product definition"
+                )),
+            );
+        }
     }
     if !had_roots && !usages.is_empty() {
         losses.push(
@@ -1458,7 +1481,7 @@ fn subtype_parameters<'a>(
         .map(|_| record.partials.first().parameters.as_slice())
 }
 
-fn product_definition_parameters(record: &RawRecord) -> Option<&[Value]> {
+pub(super) fn product_definition_parameters(record: &RawRecord) -> Option<&[Value]> {
     subtype_parameters(record, "PRODUCT_DEFINITION", PRODUCT_DEFINITION_TYPES)
 }
 

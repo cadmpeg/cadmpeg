@@ -70,11 +70,15 @@ mod bend_wall;
 mod binder;
 mod body;
 pub(crate) mod cell_content;
+mod chamfer_side;
+mod clone;
 mod combine;
 mod corner_relief;
 mod curve;
 mod datum;
+pub(crate) mod draft;
 mod dressup;
+mod edge_sizes;
 mod extrude;
 mod feature;
 mod first_feature;
@@ -83,6 +87,7 @@ mod helical_sweep;
 mod hole;
 pub(crate) use hole::freecad_program_version;
 mod loft;
+mod named_parameters;
 pub(crate) mod names;
 pub(crate) mod neutral;
 mod offset_parameters;
@@ -100,6 +105,7 @@ mod sheet_metal;
 mod sketch_cache;
 mod sketch_curve;
 mod stored;
+mod stored_shape;
 mod surface;
 mod unfold;
 pub(crate) mod v11;
@@ -227,7 +233,8 @@ pub(crate) fn transfer(
     }
     let mut feature_ids = HashMap::new();
     for object in objects.iter().filter(|object| {
-        is_design_object(&object.type_name) || parent_by_member.contains_key(object.id().as_str())
+        is_feature_object(object, &properties_by_owner)
+            || parent_by_member.contains_key(object.id().as_str())
     }) {
         feature_ids.insert(object.id().as_str(), feature_id(object)?);
     }
@@ -376,6 +383,18 @@ pub(crate) fn transfer(
             None if cleanup.is_some() && stored => ReadOperation::Stored,
             None => ReadOperation::Native(native_parameters(ctx, &owned)?),
         };
+        if matches!(operation, ReadOperation::Stored)
+            && edge_sizes::stores_rows(&object.type_name, &owned)
+        {
+            losses.push(document_loss(
+                crate::loss::FreecadLossCode::FeatureOperandNotTransferred,
+                format!(
+                    "{}: the numbers and sizes of its edges are not read, and its stored shape stands for them",
+                    object.id()
+                ),
+                Some(object.id().as_str()),
+            ));
+        }
         let cleanup = cleanup.unwrap_or_default();
         append_operation_parameters(ctx, &mut reads, reads_start, object, &owned)?;
         let mut shape_payloads = owned
@@ -463,9 +482,11 @@ pub(crate) fn transfer(
         &stored_sketches.sketches,
         &mut features,
     );
+    clone::settle(&ir.geometry, &mut features);
     append_property_expression_parameters(&mut reads, objects, &properties_by_owner, &names)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     flag_parameters::append(ctx, &mut reads, objects, &properties_by_owner)?;
+    named_parameters::append(ctx, &mut reads, objects, &properties_by_owner, &names)?;
     let read = FileParameters {
         parameters: reads,
         sheets,
@@ -561,6 +582,12 @@ fn read_operation(
     } = *sources;
     let (id, kind) = (object.id().as_str(), object.type_name.as_str());
     Ok(match kind {
+        _ if clone::is_clone(object, owned) => Some(Read::Clone(clone::read(
+            ctx,
+            owned,
+            links,
+            references.properties_by_owner,
+        )?)),
         _ if bend_wall::is_bend_wall(object, owned) => {
             Some(Read::BendWall(bend_wall::read(ctx, owned, links)?))
         }
@@ -628,12 +655,15 @@ fn read_operation(
             dressup::read_thickness(ctx, kind, owned, links)?.map(Read::Thickness)
         }
         "PartDesign::Draft" => dressup::read_draft(ctx, owned, links, references)?.map(Read::Draft),
-        kind if is_fillet(kind) => {
-            dressup::read_fillet(ctx, kind, owned, entries, links)?.map(Read::Fillet)
-        }
+        kind if is_fillet(kind) => match dressup::read_fillet(ctx, kind, owned, entries, links)? {
+            Some(read) => Some(Read::Fillet(read)),
+            None => edge_sizes::read(ctx, kind, owned, entries, links)?.map(Read::SizedFillet),
+        },
         kind if is_chamfer(kind) => {
-            dressup::read_chamfer(ctx, kind, owned, entries, program_version, links)?
-                .map(Read::Chamfer)
+            match dressup::read_chamfer(ctx, kind, owned, entries, program_version, links)? {
+                Some(read) => Some(Read::Chamfer(read)),
+                None => edge_sizes::read(ctx, kind, owned, entries, links)?.map(Read::SizedChamfer),
+            }
         }
         "Part::Scale" => shape_copy::read_scale(ctx, owned, links)?.map(Read::Scale),
         "Part::Offset" | "Part::Offset2D" => {
@@ -692,7 +722,7 @@ fn feature_ordinals<'a>(
     let design_objects = objects
         .iter()
         .filter(|object| {
-            is_design_object(&object.type_name)
+            is_feature_object(object, properties_by_owner)
                 || parent_by_member.contains_key(object.id().as_str())
         })
         .collect::<Vec<_>>();
@@ -1306,6 +1336,7 @@ fn append_operation_parameters(
         "Occurrences",
         "Occurrences2",
         "Factor",
+        "MapPathParameter",
         "Pitch",
         "Turns",
         "Growth",
@@ -1320,7 +1351,9 @@ fn append_operation_parameters(
         .map(|parameter| parameter.name.clone())
         .collect::<std::collections::HashSet<_>>();
     for property in properties.iter().copied().filter(|property| {
-        NAMES.contains(&property.name.as_str()) || class_names.contains(&property.name.as_str())
+        NAMES.contains(&property.name.as_str())
+            || class_names.contains(&property.name.as_str())
+            || helix.contains(&property.name.as_str())
     }) {
         if matches!(
             property.name.as_str(),
@@ -1387,6 +1420,13 @@ fn append_operation_parameters(
         {
             continue;
         }
+        // Every attached object stores it, and only one mode reads it.
+        if property.name == "MapPathParameter"
+            && self::property(properties, "MapMode").and_then(crate::attachment::map_mode_name)
+                != Some("NormalToEdge")
+        {
+            continue;
+        }
         if known.contains(&property.name) {
             continue;
         }
@@ -1406,8 +1446,12 @@ fn append_operation_parameters(
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
             || (sheet_metal::is_neutral_factor(&property.name)
                 && class_names.contains(&property.name.as_str()))
+            || property.name == "MapPathParameter"
             || matches!(property.name.as_str(), "Turns" | "Rotations")
         {
+            parameter.value = Some(StoredValue::Real(value));
+        }
+        if HELIX_SETTINGS.contains(&property.name.as_str()) {
             parameter.value = Some(StoredValue::Real(value));
         }
         known.insert(property.name.clone());
@@ -1451,30 +1495,35 @@ fn append_operation_parameters(
     Ok(())
 }
 
+/// The plain numbers of a helix that are not of its law: the turns of a segment
+/// of a Part helix, and the tolerance of a `PartDesign` one.
+const HELIX_SETTINGS: [&str; 2] = ["SegmentLength", "Tolerance"];
+
 /// The properties of the helix `object` that are parameters beside its radius
 /// and its angle: the values its law states, which `Mode` selects, and each
-/// other value of the law that an expression binds. `FreeCAD` computes the
-/// other values, so a literal of one is no input. Empty for another object.
+/// other value of the law and each setting that an expression binds. `FreeCAD`
+/// computes the other values, so a literal of one is no input. Empty for
+/// another object.
 fn helix_values(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
 ) -> Result<Vec<&'static str>, CodecError> {
-    match object.type_name.as_str() {
-        "Part::Helix" => return Ok(vec!["Pitch", "Height"]),
-        "Part::Spiral" => return Ok(vec!["Growth", "Rotations"]),
-        kind if is_helical_sweep(kind) => {}
+    let driven: &[&'static str] = match object.type_name.as_str() {
+        "Part::Helix" => &["Pitch", "Height"],
+        "Part::Spiral" => &["Growth", "Rotations"],
+        kind if is_helical_sweep(kind) => match enumeration_selector(ctx, properties, "Mode", 0)? {
+            Some(0) => &["Pitch", "Height"],
+            Some(1) => &["Pitch", "Turns"],
+            Some(2) => &["Height", "Turns"],
+            Some(3) => &["Height", "Turns", "Growth"],
+            _ => &[],
+        },
         _ => return Ok(Vec::new()),
-    }
-    let driven: &[&'static str] = match enumeration_selector(ctx, properties, "Mode", 0)? {
-        Some(0) => &["Pitch", "Height"],
-        Some(1) => &["Pitch", "Turns"],
-        Some(2) => &["Height", "Turns"],
-        Some(3) => &["Height", "Turns", "Growth"],
-        _ => &[],
     };
-    Ok(["Pitch", "Height", "Turns", "Growth"]
+    Ok(["Pitch", "Height", "Turns", "Growth", "Rotations"]
         .into_iter()
+        .chain(HELIX_SETTINGS)
         .filter(|name| driven.contains(name) || expression_binding(properties, name).is_some())
         .collect())
 }
@@ -2993,6 +3042,8 @@ fn parse_constraints(
             label_position: finite_attr(node, "LabelPosition"),
             native_ref: Some(property.id.clone()),
             alignment,
+            alignment_type: int_attr(node, "InternalAlignmentType"),
+            alignment_index: int_attr(node, "InternalAlignmentIndex"),
         });
     }
     Ok(ParsedConstraints {
@@ -3070,7 +3121,7 @@ fn append_property_expression_parameters(
 
     for object in objects
         .iter()
-        .filter(|object| is_design_object(&object.type_name))
+        .filter(|object| is_feature_object(object, properties_by_owner))
     {
         let owned = properties_by_owner
             .get(object.id().as_str())
@@ -3115,7 +3166,7 @@ fn append_property_expression_parameters(
                 };
                 let component = names.resolve(object, path).and_then(|named| {
                     named.parameter(|object, path| {
-                        is_design_object(&object.type_name)
+                        is_feature_object(object, properties_by_owner)
                             .then(|| Some((object, placement_base_axis(path)?)))
                             .flatten()
                     })
@@ -4878,6 +4929,19 @@ fn is_body(kind: &str) -> bool {
 fn is_spreadsheet(kind: &str) -> bool {
     kind == "Spreadsheet::Sheet"
 }
+
+/// Whether the design reads `object` as a feature by itself: by its class, or
+/// as an object that `Draft` made.
+fn is_feature_object(
+    object: &ObjectRecord,
+    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+) -> bool {
+    is_design_object(&object.type_name)
+        || properties_by_owner
+            .get(object.id().as_str())
+            .is_some_and(|owned| draft::is_feature(object, owned))
+}
+
 pub(crate) fn is_design_object(kind: &str) -> bool {
     is_spreadsheet(kind)
         || is_body(kind)

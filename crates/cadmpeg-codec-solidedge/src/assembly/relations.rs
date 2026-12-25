@@ -28,15 +28,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, InputReference, InputRole, PlaneValue,
-    Relation as ConstructionRelation, Subject,
+    AxisValue, Construction, PlaneValue, Relation as ConstructionRelation,
 };
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
-    StepRef, Witness,
+    Anchor, OrderedSelection, PickContext, PickTarget, Picked, Witness,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::parallel;
@@ -238,28 +237,17 @@ fn pick_selection(
     occurrence: OccurrenceId,
     origin: FinitePoint3,
     direction: UnitVector3,
-) -> Result<InputReference, CodecError> {
+) -> OrderedSelection {
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence),
-            configuration: None,
-        }]))),
-        native: None,
-        domain: None,
+        context: Some(PickContext::Occurrence([occurrence].into_iter().collect())),
         witness: Some(Witness {
             point: Some(origin),
             direction: Some(direction),
             ..Witness::default()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
-    Ok(InputReference::Picks(Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![pick]).map_err(CodecError::malformed)?),
-        native: None,
-    }))
+    OrderedSelection::one(Anchor::Current, pick)
 }
 
 fn joint_id(object: u32) -> FeatureId {
@@ -278,16 +266,9 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
         } => {
             let mut connectors = Vec::with_capacity(2);
             for (occurrence, &(origin, normal)) in occurrences.iter().zip(planes) {
-                connectors.push(JointConnector::Plane(Construction::<kinds::Plane>::new(
-                    vec![ConstructionInput {
-                        role: Some(InputRole {
-                            subject: Subject::Whole,
-                            relation: ConstructionRelation::Coincident,
-                        }),
-                        reference: Some(pick_selection(occurrence.clone(), origin, normal)?),
-                        value: None,
-                        reversed: None,
-                    }],
+                connectors.push(JointConnector::Plane(Construction::on_pick(
+                    Some(ConstructionRelation::Coincident),
+                    pick_selection(occurrence.clone(), origin, normal),
                     Some(PlaneValue {
                         origin,
                         normal,
@@ -313,16 +294,9 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
         TypedRelation::Axial { occurrences, axes } => {
             let mut connectors = Vec::with_capacity(2);
             for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
-                connectors.push(JointConnector::Axis(Construction::<kinds::Axis>::new(
-                    vec![ConstructionInput {
-                        role: Some(InputRole {
-                            subject: Subject::Whole,
-                            relation: ConstructionRelation::Coincident,
-                        }),
-                        reference: Some(pick_selection(occurrence.clone(), origin, direction)?),
-                        value: None,
-                        reversed: None,
-                    }],
+                connectors.push(JointConnector::Axis(Construction::on_pick(
+                    Some(ConstructionRelation::Coincident),
+                    pick_selection(occurrence.clone(), origin, direction),
                     Some(AxisValue { origin, direction }),
                 )));
             }
@@ -1209,18 +1183,16 @@ pub(super) fn project(
         }
     }
     let mut frames = BTreeMap::new();
-    let mut roots = Vec::new();
+    let mut joints = Vec::new();
     let mut untyped: BTreeMap<UntypedReason, usize> = BTreeMap::new();
     for relation in &relations {
         ctx.charge_entities(1, "project Solid Edge assembly relation")?;
         let Some(reference) = relation.grounded else {
             if let Some(typed) = &relation.typed {
-                let id = joint_id(relation.record.object);
-                roots.push(cadmpeg_ir::design::refs::Member::Feature(id.clone()));
-                ir.design.features.push(Feature {
-                    id,
+                joints.push(Feature {
+                    id: joint_id(relation.record.object),
                     name: None,
-                    suppressed: None,
+                    suppressed: relation.record.suppressed.map(Dimension::Literal),
                     definition: FeatureDefinition {
                         operation: FeatureOperation::Joint(Box::new(typed_joint(typed)?)),
                         assembly: None,
@@ -1313,26 +1285,12 @@ pub(super) fn project(
             }
         )));
     }
-    if !roots.is_empty() {
-        match cadmpeg_ir::design::ids::ContainerId::mint("solidedge:design:assembly-relations#0") {
-            Ok(container) => {
-                ir.design
-                    .containers
-                    .push(cadmpeg_ir::design::container::Container::Ordered {
-                        id: container.clone(),
-                        name: None,
-                        kind: cadmpeg_ir::design::container::OrderedKind::Timeline,
-                        members: roots,
-                        folders: Vec::new(),
-                        rollback: None,
-                        placement: None,
-                    });
-                ir.design.scope_entry(root).roots.push(container);
-            }
-            Err(reason) => losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-                "assembly relation container identity is invalid: {reason}"
-            ))),
-        }
+    if !joints.is_empty() {
+        let group = ContainerId::from(cadmpeg_ir::ids::Identity::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "design", "assembly-relations"),
+            0,
+        ));
+        ir.add_scope_group(root, group, joints);
     }
     let total_untyped: usize = untyped.values().sum();
     if total_untyped > 0 {

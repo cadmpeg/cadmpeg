@@ -329,9 +329,11 @@ pub(super) fn fixed_kind_tail_operations(
     torus[30] = 1;
     torus[31..35].copy_from_slice(&71u32.to_le_bytes());
     torus[41] = 1;
+    torus[42..46].copy_from_slice(&70u32.to_le_bytes());
     torus[52] = 1;
     torus[53..57].copy_from_slice(&72u32.to_le_bytes());
     torus[63] = 1;
+    torus[64..68].copy_from_slice(&73u32.to_le_bytes());
     for (ordinal, value) in transform.into_iter().flatten().enumerate() {
         let at = 75 + ordinal * 8;
         torus[at..at + 8].copy_from_slice(&value.to_le_bytes());
@@ -356,6 +358,8 @@ pub(super) fn fixed_kind_tail_operations(
                 .try_into()
                 .unwrap();
             draft.frame_length = 486;
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(vec![70, 72, 71, 73]);
             draft.reference_count_offset = draft.byte_offset + 9;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.layout_fixture_references();

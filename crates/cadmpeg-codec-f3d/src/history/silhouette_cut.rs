@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The plane that a solid-body `SilhouetteSplit` cuts by.
 
+use super::topology_rows::plane_of_face;
 use crate::history_records::states::{histories_of_scope, scope_state_pair};
-use crate::history_records::{
-    AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
-};
+use crate::history_records::{AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface};
 use crate::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
@@ -29,14 +28,19 @@ const EPS_SILHOUETTE_OUTLINE_MM: f64 = 1.0e-5;
 /// the plane that holds the outline of a divided surface.
 const EPS_SILHOUETTE_OUTLINE_SINE: f64 = 1.0e-6;
 
-/// State for each `SilhouetteSplit` whether its transition cuts by the plane of
-/// its outline.
-pub(crate) fn bind(
+pub(super) struct SilhouetteCutJob {
+    scope_index: usize,
+    pub(super) state_index: usize,
+    direction: Vector3,
+}
+
+pub(super) fn prepare_silhouette_cuts(
     scopes: &mut [DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
-) {
-    for scope in scopes {
+) -> Vec<(usize, usize, SilhouetteCutJob)> {
+    let mut jobs = Vec::new();
+    for (scope_index, scope) in scopes.iter_mut().enumerate() {
         let DesignScopePayload::SilhouetteSplit(Some(operation)) = scope.payload() else {
             continue;
         };
@@ -44,15 +48,63 @@ pub(crate) fn bind(
             .carrier
             .as_ref()
             .and_then(|carrier| Vector3::from(carrier.direction.map(FiniteReal::get)).unit());
-        let histories = histories_of_scope(&scope.id, scope_histories, histories);
-        let planar = scope_state_pair(scope, histories)
-            .and_then(|(history, state, previous)| {
-                Some((history.topology(previous)?, history.topology(state)?))
-            })
-            .zip(direction)
-            .is_some_and(|((before, after), direction)| is_planar_cut(&before, &after, direction));
+        let held = histories_of_scope(&scope.id, scope_histories, histories);
+        let job_meta = scope_state_pair(scope, held).zip(direction).and_then(
+            |((history, state, previous), direction)| {
+                let (history_index, previous_index) =
+                    super::binding_histories::history_state_indexes(histories, history, previous)?;
+                let state_index = history
+                    .states()
+                    .iter()
+                    .position(|candidate| std::ptr::eq(candidate, state))?;
+                Some((history_index, previous_index, state_index, direction))
+            },
+        );
         if let DesignScopePayloadMut::SilhouetteSplit(Some(operation)) = scope.payload_mut() {
-            operation.planar_cut = planar;
+            operation.planar_cut = false;
+        }
+        if let Some((history_index, previous_index, state_index, direction)) = job_meta {
+            jobs.push((
+                history_index,
+                previous_index,
+                SilhouetteCutJob {
+                    scope_index,
+                    state_index,
+                    direction,
+                },
+            ));
+        }
+    }
+    jobs
+}
+
+pub(super) fn visit_silhouette_cut_job(
+    history: &AsmHistory,
+    before: &AsmHistoricalTopology,
+    after_opt: Option<&AsmHistoricalTopology>,
+    job: &SilhouetteCutJob,
+) -> Option<(usize, bool)> {
+    let owned;
+    let after = match after_opt {
+        Some(topo) => topo,
+        None => {
+            owned = history.topology(history.states().get(job.state_index)?)?;
+            &owned
+        }
+    };
+    let planar = is_planar_cut(before, after, job.direction);
+    Some((job.scope_index, planar))
+}
+
+pub(super) fn finish_silhouette_cuts(
+    outcomes: impl IntoIterator<Item = (usize, bool)>,
+    scopes: &mut [DesignParameterScope],
+) {
+    for (scope_index, planar) in outcomes {
+        if let Some(scope) = scopes.get_mut(scope_index) {
+            if let DesignScopePayloadMut::SilhouetteSplit(Some(operation)) = scope.payload_mut() {
+                operation.planar_cut = planar;
+            }
         }
     }
 }
@@ -99,7 +151,7 @@ fn is_planar_cut(
         .collect::<BTreeSet<_>>();
     let planes = caps
         .iter()
-        .map(|face| face_plane(*face, after))
+        .map(|face| plane_of_face(after, *face))
         .collect::<Option<Vec<_>>>();
     let Some([first, others @ ..]) = planes.as_deref() else {
         return false;
@@ -233,19 +285,6 @@ fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
     };
     UnitVector3::normalized(along)
         .map_or(Outline::Unread, |along| Outline::Plane { through, along })
-}
-
-/// The plane of `face`, where its surface is a plane.
-fn face_plane(face: i64, topology: &AsmHistoricalTopology) -> Option<&AsmHistoricalPlane> {
-    let surface = topology
-        .face_surfaces
-        .iter()
-        .find(|binding| binding.entity == face)?
-        .carrier;
-    topology
-        .surface_planes
-        .iter()
-        .find(|plane| plane.surface == surface)
 }
 
 #[cfg(test)]

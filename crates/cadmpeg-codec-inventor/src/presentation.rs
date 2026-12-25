@@ -14,6 +14,7 @@ use cadmpeg_ir::topology::Color;
 
 use crate::assembly::count_unresolved;
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordIdentity};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
@@ -281,17 +282,8 @@ fn project_default_bindings(
                 style.identity.key()?,
             );
             projection.appearances.push(Appearance {
-                id: id.clone(),
                 name: Some(style.name.clone()),
-                asset_guid: None,
-                library_id: None,
-                visual_guid: None,
-                physical_token: None,
-                schema: Some("InventorRenderingStyle".into()),
-                category: None,
-                base_color: Some(color),
-                properties: BTreeMap::default(),
-                textures: Vec::new(),
+                ..Appearance::of_color(id.clone(), "InventorRenderingStyle", color)
             });
             id
         }
@@ -305,17 +297,15 @@ fn project_default_bindings(
     for body in bodies {
         ctx.charge_entities(1, "project Inventor default appearance binding")?;
         bindings.push(AppearanceBinding {
-            id: AppearanceBindingId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "presentation", "body-default"),
-                short_digest_key(body.as_str().as_bytes()),
-            ),
-            target: AppearanceTarget::Body(body.clone()).into(),
-            appearance: appearance.clone(),
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::default(),
             native_ref: native_record_id(default_style_id(&default.identity)),
+            ..AppearanceBinding::new(
+                AppearanceBindingId::compose(
+                    &cadmpeg_ir::identity_namespace!("inventor", "presentation", "body-default"),
+                    short_digest_key(body.as_str().as_bytes()),
+                ),
+                AppearanceTarget::Body(body.clone()),
+                appearance.clone(),
+            )
         });
     }
     projection.bindings = bindings;
@@ -467,36 +457,26 @@ fn project_face_bindings(
                 style.identity.key()?,
             );
             projection.face_color_appearances += 1;
-            projection.appearances.push(Appearance {
-                id: id.clone(),
-                name: None,
-                asset_guid: None,
-                library_id: None,
-                visual_guid: None,
-                physical_token: None,
-                schema: Some("InventorPrimaryColorStyle".into()),
-                category: None,
-                base_color: Some(color),
-                properties: BTreeMap::new(),
-                textures: Vec::new(),
-            });
+            projection.appearances.push(Appearance::of_color(
+                id.clone(),
+                "InventorPrimaryColorStyle",
+                color,
+            ));
             appearance_ids.insert(appearance_key, id.clone());
             id
         };
         ctx.charge_entities(1, "project Inventor face appearance binding")?;
         projection.additional_style_bindings += usize::from(additional_styles);
         projection.bindings.push(AppearanceBinding {
-            id: AppearanceBindingId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "presentation", "face-override"),
-                short_digest_key(face_id.as_str().as_bytes()),
-            ),
-            target: AppearanceTarget::Face(face_id.clone()).into(),
-            appearance: appearance_id,
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::new(),
             native_ref: native_record_id(graphics_face_id(&graphics_face.identity)),
+            ..AppearanceBinding::new(
+                AppearanceBindingId::compose(
+                    &cadmpeg_ir::identity_namespace!("inventor", "presentation", "face-override"),
+                    short_digest_key(face_id.as_str().as_bytes()),
+                ),
+                AppearanceTarget::Face(face_id.clone()),
+                appearance_id,
+            )
         });
     }
     Ok(())
@@ -630,7 +610,7 @@ fn parse_graphics_primary_color_style(
     source: View<'_>,
     version: u8,
 ) -> Result<PmGraphicsPrimaryColorStyle, CodecError> {
-    let mut cursor = Cursor::new(source);
+    let mut cursor = Cursor::scoped("Inventor presentation", source);
     cursor.skip(
         legacy_block_len(version),
         "graphics primary-color legacy prefix",
@@ -680,7 +660,7 @@ fn parse_graphics_primary_color_style(
         "graphics primary-color legacy value padding",
     )?;
     let terminal_state = cursor.u8("graphics primary-color terminal state")?;
-    let suffix = cursor.remainder()?;
+    let suffix = cursor.rest("presentation suffix")?;
     if !suffix.window().is_empty() {
         return Err(CodecError::malformed(format_args!(
             "PmGraphics primary-color record has {} trailing bytes",
@@ -704,13 +684,14 @@ fn parse_graphics_style_collection(
     source: View<'_>,
     version: u8,
 ) -> Result<PmGraphicsStyleCollection, CodecError> {
-    let mut cursor = Cursor::new(source);
+    let mut cursor = Cursor::scoped("Inventor presentation", source);
     cursor.skip(
         legacy_block_len(version),
         "graphics-style collection legacy prefix",
     )?;
-    let style_references = cursor.reference_list("graphics-style collection")?;
-    let suffix = cursor.remainder()?;
+    let style_references =
+        cursor.paired_reference_list(2, "graphics-style collection", Cursor::u32_array)?;
+    let suffix = cursor.rest("presentation suffix")?;
     if !suffix.window().is_empty() {
         return Err(CodecError::malformed(format_args!(
             "PmGraphics style-collection record has {} trailing bytes",
@@ -724,7 +705,7 @@ fn parse_graphics_style_collection(
 }
 
 fn parse_graphics_face(source: View<'_>, version: u8) -> Result<PmGraphicsFace, CodecError> {
-    let mut cursor = Cursor::new(source);
+    let mut cursor = Cursor::scoped("Inventor presentation", source);
     let header_value = cursor.u32("graphics-face header value")?;
     let header_id = cursor.u16("graphics-face header id")?;
     cursor.skip(
@@ -732,15 +713,16 @@ fn parse_graphics_face(source: View<'_>, version: u8) -> Result<PmGraphicsFace, 
         "graphics-face legacy header padding",
     )?;
     let flags = cursor.u32("graphics-face flags")?;
-    let styles = cursor.node_reference("graphics-face styles reference")?;
-    let surface = cursor.node_reference("graphics-face surface reference")?;
-    let parent = cursor.node_reference("graphics-face parent reference")?;
+    let styles = cursor.reference("graphics-face styles reference")?;
+    let surface = cursor.reference("graphics-face surface reference")?;
+    let parent = cursor.reference("graphics-face parent reference")?;
     let state = cursor.u32("graphics-face state")?;
     cursor.skip(
         legacy_block_len(version),
         "graphics-face legacy object padding",
     )?;
-    let edge_references = cursor.reference_list("graphics-face edge list")?;
+    let edge_references =
+        cursor.paired_reference_list(2, "graphics-face edge list", Cursor::u32_array)?;
     let visibility_state = cursor.u8("graphics-face visibility state")?;
     cursor.skip(
         legacy_block_len(version) * 2,
@@ -748,7 +730,7 @@ fn parse_graphics_face(source: View<'_>, version: u8) -> Result<PmGraphicsFace, 
     )?;
     let mut bounds = [FiniteReal::ZERO; 6];
     for value in &mut bounds {
-        *value = cursor.finite_f64("graphics-face bound")?;
+        *value = cursor.f64("graphics-face bound")?;
     }
     cursor.skip(
         legacy_block_len(version),
@@ -766,7 +748,7 @@ fn parse_graphics_face(source: View<'_>, version: u8) -> Result<PmGraphicsFace, 
             cursor.u32("graphics-face value 1")?
         },
     ];
-    let suffix = cursor.remainder()?;
+    let suffix = cursor.rest("presentation suffix")?;
     if !suffix.window().is_empty() {
         return Err(CodecError::malformed(format_args!(
             "PmGraphics face record has {} trailing bytes",
@@ -803,21 +785,21 @@ const RELATED_REFERENCE_FIELDS: [&str; 7] = [
 ];
 
 fn parse_default_style(source: View<'_>, version: u8) -> Result<PmAppDefaultStyle<'_>, CodecError> {
-    let mut cursor = Cursor::new(source);
+    let mut cursor = Cursor::scoped("Inventor presentation", source);
     let header_value = cursor.u32("default-style header value")?;
     let header_id = cursor.u16("default-style header id")?;
     cursor.skip(
         legacy_block_len(version),
         "default-style legacy header padding",
     )?;
-    let material_reference = cursor.reference("default-style material reference")?;
-    let rendering_style_reference = cursor.reference("default-style rendering reference")?;
+    let material_reference = cursor.qualified_index("default-style material reference")?;
+    let rendering_style_reference = cursor.qualified_index("default-style rendering reference")?;
     let mut related_references = [0; RELATED_REFERENCE_FIELDS.len()];
     for (field, reference) in RELATED_REFERENCE_FIELDS
         .into_iter()
         .zip(related_references.iter_mut())
     {
-        *reference = cursor.reference(field)?;
+        *reference = cursor.qualified_index(field)?;
     }
     let state = cursor.u8("default-style state")?;
     // Segment major versions 12 through 15 store one more record reference
@@ -825,11 +807,11 @@ fn parse_default_style(source: View<'_>, version: u8) -> Result<PmAppDefaultStyl
     if (STATE_REFERENCE_MIN_MAJOR..=STATE_REFERENCE_MAX_MAJOR).contains(&version) {
         cursor.skip(4, "default-style state reference")?;
     }
-    let terminal_reference = cursor.reference("default-style terminal reference")?;
+    let terminal_reference = cursor.qualified_index("default-style terminal reference")?;
     if version > 19 {
         cursor.zeroes(8, "default-style suffix padding")?;
     }
-    let suffix = cursor.remainder()?;
+    let suffix = cursor.rest("presentation suffix")?;
     if !suffix.window().is_empty() {
         return Err(CodecError::malformed(format_args!(
             "PmApp default-style record has {} trailing bytes",
@@ -854,7 +836,7 @@ fn parse_rendering_style<'a>(
     source: View<'a>,
     version: u8,
 ) -> Result<PmAppRenderingStyle<'a>, CodecError> {
-    let mut cursor = Cursor::new(source);
+    let mut cursor = Cursor::scoped("Inventor presentation", source);
     let header_value = cursor.u32("rendering-style header value")?;
     let header_id = cursor.u16("rendering-style header id")?;
     cursor.skip(
@@ -872,26 +854,26 @@ fn parse_rendering_style<'a>(
     ];
     let default_state = cursor.u32("rendering-style default state")?;
     let value = cursor.u32("rendering-style value")?;
-    let name_reference = cursor.reference("rendering-style name reference")?;
-    let name = cursor.utf16(ctx, "rendering-style name")?;
+    let name_reference = cursor.qualified_index("rendering-style name reference")?;
+    let name = cursor.padded_utf16(ctx, "rendering-style name")?;
     let comment = if version < 17 {
-        let value = cursor.utf16(ctx, "rendering-style comment")?;
+        let value = cursor.padded_utf16(ctx, "rendering-style comment")?;
         let _comment_state = cursor.u16("rendering-style comment state")?;
         value
     } else {
         String::new()
     };
-    let long_name = cursor.utf16(ctx, "rendering-style long name")?;
+    let long_name = cursor.padded_utf16(ctx, "rendering-style long name")?;
     cursor.skip(
         legacy_block_len(version),
         "rendering-style legacy name padding",
     )?;
     let extension = if version > 16 {
         let style_state = cursor.u16("rendering-style style state")?;
-        let style_label = cursor.utf16(ctx, "rendering-style text 0")?;
-        let asset_guid = cursor.utf16(ctx, "rendering-style text 1")?;
-        let material_id = cursor.utf16(ctx, "rendering-style text 2")?;
-        let asset_library_id = cursor.utf16(ctx, "rendering-style text 3")?;
+        let style_label = cursor.padded_utf16(ctx, "rendering-style text 0")?;
+        let asset_guid = cursor.padded_utf16(ctx, "rendering-style text 1")?;
+        let material_id = cursor.padded_utf16(ctx, "rendering-style text 2")?;
+        let asset_library_id = cursor.padded_utf16(ctx, "rendering-style text 3")?;
         let style_values = [
             cursor.u16("rendering-style style value 0")?,
             cursor.u16("rendering-style style value 1")?,
@@ -909,7 +891,7 @@ fn parse_rendering_style<'a>(
     } else {
         None
     };
-    let suffix = cursor.remainder()?;
+    let suffix = cursor.rest("presentation suffix")?;
     let colors = if extension.is_some() {
         suffix_colors(suffix)
     } else {
@@ -964,23 +946,7 @@ const fn legacy_block_len(version: u8) -> usize {
     }
 }
 
-struct Cursor<'a> {
-    source: View<'a>,
-}
-
-impl<'a> Cursor<'a> {
-    const fn new(source: View<'a>) -> Self {
-        Self { source }
-    }
-
-    fn take(&mut self, len: usize, field: &'static str) -> Result<&'a [u8], CodecError> {
-        crate::reader::take(&mut self.source, len, field)
-    }
-
-    fn skip(&mut self, len: usize, field: &'static str) -> Result<(), CodecError> {
-        self.take(len, field).map(|_| ())
-    }
-
+impl Cursor<'_> {
     fn zeroes(&mut self, len: usize, field: &'static str) -> Result<(), CodecError> {
         if self.take(len, field)?.iter().any(|byte| *byte != 0) {
             return Err(CodecError::malformed(format_args!(
@@ -990,34 +956,12 @@ impl<'a> Cursor<'a> {
         Ok(())
     }
 
-    fn u8(&mut self, field: &'static str) -> Result<u8, CodecError> {
-        crate::reader::u8(&mut self.source, field)
-    }
-
-    fn u16(&mut self, field: &'static str) -> Result<u16, CodecError> {
-        crate::reader::u16(&mut self.source, field)
-    }
-
-    fn u32(&mut self, field: &'static str) -> Result<u32, CodecError> {
-        crate::reader::u32(&mut self.source, field)
-    }
-
-    fn finite_f64(&mut self, field: &'static str) -> Result<FiniteReal, CodecError> {
-        let value = self
-            .source
-            .req_f64_le()
-            .map_err(|error| error.during(field))?;
-        FiniteReal::new(value).ok_or_else(|| {
-            CodecError::malformed(format_args!("Inventor presentation {field} is not finite"))
-        })
-    }
-
     fn finite_f32(
         &mut self,
         field: &'static str,
     ) -> Result<cadmpeg_ir::scalar::FiniteBinary32, CodecError> {
         let value = self
-            .source
+            .view
             .req_f32_le()
             .map_err(|error| error.during(field))?;
         cadmpeg_ir::scalar::FiniteBinary32::new(value).ok_or_else(|| {
@@ -1025,7 +969,8 @@ impl<'a> Cursor<'a> {
         })
     }
 
-    fn reference(&mut self, field: &'static str) -> Result<u32, CodecError> {
+    /// The index of a reference that is null or qualified.
+    fn qualified_index(&mut self, field: &'static str) -> Result<u32, CodecError> {
         let value = self.u32(field)?;
         if value != 0 && value & 0x8000_0000 == 0 {
             return Err(CodecError::malformed(format_args!(
@@ -1035,77 +980,22 @@ impl<'a> Cursor<'a> {
         Ok(value & 0x7fff_ffff)
     }
 
-    fn node_reference(&mut self, field: &'static str) -> Result<PmDcReference, CodecError> {
-        crate::reader::pmdc_reference(&mut self.source, field)
-    }
-
-    fn reference_list(
-        &mut self,
-        field: &'static str,
-    ) -> Result<PmDcPairedReferenceList<[u32; 2]>, CodecError> {
-        let mut cursor = crate::pmdc::Cursor::new(self.source);
-        let list = crate::pmdc::reference_list(&mut cursor, 2, field)?;
-        self.source = cursor.into_view();
-        let (_, metadata, references) = list.into_parts();
-        let metadata = match metadata {
-            None => None,
-            Some(crate::pmdc::PmDcListMetadata::U32(values)) => Some(values),
-            Some(crate::pmdc::PmDcListMetadata::U16(_)) => {
-                return Err(CodecError::malformed(
-                    "graphics reference metadata must be u32",
-                ));
-            }
-        };
-        PmDcPairedReferenceList::new(metadata, references).ok_or_else(|| {
-            CodecError::malformed("graphics reference metadata disagrees with length")
-        })
-    }
-
-    fn utf16(
+    /// A counted text without the zero units at its end.
+    fn padded_utf16(
         &mut self,
         ctx: &DecodeContext<'_>,
         field: &'static str,
     ) -> Result<String, CodecError> {
-        let units = usize::try_from(self.u32(field)?).map_err(|_| {
-            CodecError::Malformed("Inventor numeric value exceeds target range".into())
-        })?;
-        if units > 1_048_576 {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor presentation {field} UTF-16 length {units} exceeds 1048576"
-            )));
+        let mut bytes = self.counted_units(field)?;
+        while let Some(head) = bytes.strip_suffix(&[0, 0]) {
+            bytes = head;
         }
-        let byte_len = units.checked_mul(2).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "Inventor presentation {field} byte length overflows"
-            ))
-        })?;
-        let bytes = crate::reader::take(&mut self.source, byte_len, field)?;
-        let mut length = bytes.len();
-        while length >= 2 && bytes.get(length - 2..length) == Some(&[0, 0]) {
-            length -= 2;
-        }
-        ctx.utf16le_text(
-            &bytes[..length],
-            length / 2,
-            false,
-            "retain Inventor PmApp UTF-16 string",
-        )
+        ctx.utf16le_text(bytes, bytes.len() / 2, false, "retain Inventor text")
     }
 
     fn guid(&mut self, field: &'static str) -> Result<String, CodecError> {
-        let bytes = crate::reader::array(&mut self.source, field)?;
+        let bytes = crate::reader::array(&mut self.view, field)?;
         Ok(cadmpeg_core::text::stored_guid_text(bytes))
-    }
-
-    fn remainder(&mut self) -> Result<View<'a>, CodecError> {
-        let start = self.source.position();
-        let end = self.source.end();
-        self.source.seek(end).ok_or_else(|| {
-            CodecError::Malformed("Inventor presentation suffix range is invalid".into())
-        })?;
-        self.source.child(start, end).ok_or_else(|| {
-            CodecError::Malformed("Inventor presentation suffix range is invalid".into())
-        })
     }
 }
 
@@ -1145,7 +1035,6 @@ mod tests {
     use crate::test_support::test_fixtures::assert_issue_refused_before_push;
     use crate::test_support::test_fixtures::primary_envelope_fixture;
     use crate::test_support::test_fixtures::with_first_record;
-    use crate::test_support::truncation::assert_displayed_truncations;
     use crate::test_support::truncation::displayed_truncation;
     use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_ir::appearance::Appearance;
@@ -1153,37 +1042,13 @@ mod tests {
     use cadmpeg_ir::topology::Color;
 
     #[test]
-    fn presentation_utf16_local_ceiling_is_malformed_for_complete_payload() {
-        let units = 1_048_577_u32;
-        let mut bytes = units.to_le_bytes().to_vec();
-        bytes.extend(std::iter::repeat_n(
-            0_u8,
-            usize::try_from(units).expect("length") * 2,
-        ));
-        crate::test_support::test_fixtures::parse(&bytes, |ctx, root| {
-            let error = Cursor::new(root)
-                .utf16(ctx, "name")
-                .expect_err("local string ceiling");
-            assert!(matches!(&error, CodecError::Malformed(detail)
-                if detail.contains("UTF-16 length 1048577 exceeds 1048576")));
-            assert!(ctx.resource_refusal().is_none());
-        });
-        crate::test_support::test_fixtures::parse(&units.to_le_bytes(), |ctx, root| {
-            assert!(matches!(
-                Cursor::new(root).utf16(ctx, "name"),
-                Err(CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
     fn presentation_utf16_text_trims_trailing_nul_and_keeps_interior_nul() {
         let mut bytes = Vec::new();
         push_lp_utf16(&mut bytes, "ࠀ\0A\0\0");
         crate::test_support::test_fixtures::parse(&bytes, |ctx, root| {
             assert_eq!(
-                Cursor::new(root)
-                    .utf16(ctx, "label")
+                Cursor::scoped("Inventor presentation", root)
+                    .padded_utf16(ctx, "label")
                     .expect("trimmed text decodes"),
                 "ࠀ\0A"
             );
@@ -1197,7 +1062,11 @@ mod tests {
         bytes.extend_from_slice(&[0; 8]);
         crate::test_support::test_fixtures::parse(&bytes, |_, root| {
             assert!(matches!(
-                super::Cursor::new(root).reference_list("test"),
+                super::Cursor::scoped("Inventor presentation", root).paired_reference_list(
+                    2,
+                    "test",
+                    Cursor::u32_array::<2>
+                ),
                 Err(CodecError::Malformed(_))
             ));
         });
@@ -1205,8 +1074,8 @@ mod tests {
         bytes.extend_from_slice(&[0; 4]);
         crate::test_support::test_fixtures::parse(&bytes, |_, root| {
             assert_eq!(
-                super::Cursor::new(root)
-                    .reference_list("test")
+                super::Cursor::scoped("Inventor presentation", root)
+                    .paired_reference_list(2, "test", Cursor::u32_array::<2>)
                     .expect("one reference")
                     .references()
                     .len(),
@@ -2378,78 +2247,6 @@ mod tests {
         bytes.extend(45_u16.to_le_bytes());
         bytes.push(46);
         bytes
-    }
-
-    #[test]
-    fn truncated_presentation_reads_name_the_field() {
-        let empty = &[];
-        assert_displayed_truncations([
-            (
-                "graphics primary-color state",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).u8("graphics primary-color state"),
-                ),
-            ),
-            (
-                "graphics-face header id",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).u16("graphics-face header id"),
-                ),
-            ),
-            (
-                "graphics-face key",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).u32("graphics-face key"),
-                ),
-            ),
-            (
-                "graphics-face bound",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).finite_f64("graphics-face bound"),
-                ),
-            ),
-            (
-                "graphics primary-color component",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .finite_f32("graphics primary-color component"),
-                ),
-            ),
-            (
-                "graphics-face legacy object padding",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .take(4, "graphics-face legacy object padding"),
-                ),
-            ),
-            (
-                "default-style suffix padding",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .zeroes(8, "default-style suffix padding"),
-                ),
-            ),
-            (
-                "default-style material reference",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .reference("default-style material reference"),
-                ),
-            ),
-            (
-                "graphics-face styles reference",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty))
-                        .node_reference("graphics-face styles reference"),
-                ),
-            ),
-            (
-                "rendering-style guid",
-                displayed_truncation(
-                    Cursor::new(View::over_retained(empty)).guid("rendering-style guid"),
-                ),
-            ),
-        ]);
     }
 
     #[test]

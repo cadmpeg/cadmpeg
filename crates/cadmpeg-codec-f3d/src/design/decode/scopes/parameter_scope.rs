@@ -474,6 +474,18 @@ fn read_streams(
             sources,
             &mut out[stream_scope_start..],
         );
+        super::rip::bind(
+            bytes,
+            &records,
+            &stream_types,
+            &mut out[stream_scope_start..],
+        );
+        super::corner_closure::bind(
+            bytes,
+            &records,
+            &stream_types,
+            &mut out[stream_scope_start..],
+        );
         super::fold::bind(
             ctx,
             bytes,
@@ -2859,25 +2871,7 @@ pub(super) fn parse_registered_parameter_scope(
         .and_then(|at| {
             let state = kind_end.checked_add(at.state)?;
             let flags = kind_end.checked_add(at.flags)?;
-            let bit = |at: usize| match bytes.get(at)? {
-                0 => Some(false),
-                1 => Some(true),
-                _ => None,
-            };
-            let stored: [u8; 3] = bytes.get(state..state.checked_add(3)?)?.try_into().ok()?;
-            Some(scope::DesignScopeTailFlags {
-                suppression: [stored[0] != 0, stored[1] != 0],
-                unevaluated: stored[2] != 0,
-                wide_state: stored
-                    .iter()
-                    .any(|byte| *byte > 1)
-                    .then_some(cadmpeg_ir::native::bytes::NativeBytes::new(stored)),
-                state_offset: u64_from_index(state),
-                no_result: bit(flags)?,
-                rolled_back: bit(flags.checked_add(1)?)?,
-                no_result_offset: u64_from_index(flags),
-                envelope_offset: None,
-            })
+            scope::DesignScopeTailFlags::read(bytes, state, flags)
         });
         let named_references = named
             .map(|named| named.references)
@@ -3801,18 +3795,19 @@ pub(crate) fn parameter_scope_payload_length(scope: &DesignParameterScope) -> Op
     let kind_bytes = u64::try_from(scope.source_kind_name().encode_utf16().count())
         .ok()?
         .checked_mul(2)?;
-    let label_bytes = u64::try_from(
-        scope
-            .label
-            .as_ref()
-            .map_or(0, |label| label.value.encode_utf16().count()),
-    )
-    .ok()?
-    .checked_mul(2)?;
     scope
         .frame_length()
         .checked_sub(kind_bytes)?
-        .checked_sub(label_bytes)
+        .checked_sub(parameter_scope_label_bytes(scope)?)
+}
+
+/// Byte length of the text of the custom label in the tail of `scope`.
+pub(super) fn parameter_scope_label_bytes(scope: &DesignParameterScope) -> Option<u64> {
+    let units = scope
+        .label
+        .as_ref()
+        .map_or(0, |label| label.value.encode_utf16().count());
+    u64::try_from(units).ok()?.checked_mul(2)
 }
 
 fn extrude_extent_native_loss(

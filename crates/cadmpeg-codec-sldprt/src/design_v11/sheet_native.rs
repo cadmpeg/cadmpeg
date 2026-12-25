@@ -10,6 +10,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::break_corner;
 use super::sheet_metal::restate_native;
+use crate::classification::{native_object_class, NativeClassKind};
 use crate::loss::SldprtLossCode;
 use crate::records::{self, FeatureHistory};
 
@@ -75,13 +76,9 @@ fn kind_of(record: &records::Feature, history: &[records::Feature]) -> Option<&'
     if classed(BODY_CLASS).any(|other| other.kind == record.kind) {
         return Some("sheet_metal");
     }
-    let mut same_token = history
-        .iter()
-        .filter(|other| other.kind == record.kind)
-        .filter_map(|other| other.input_class.as_deref())
-        .peekable();
-    if same_token.peek().is_some() && same_token.all(|class| FLAT_PATTERN_CLASSES.contains(&class))
-    {
+    if token_names(record, history, |class| {
+        FLAT_PATTERN_CLASSES.contains(&class)
+    }) {
         return Some("flat_pattern");
     }
     if record.kind == TAB_TOKEN && classed(BASE_FLANGE_CLASS).next().is_some() {
@@ -91,6 +88,36 @@ fn kind_of(record: &records::Feature, history: &[records::Feature]) -> Option<&'
     classed(FLATTEN_CLASS)
         .any(|other| flatten_prefix(&other.kind) == Some(prefix))
         .then_some("flatten_bend")
+}
+
+/// Whether records of `history` with the type token of `record` have a class, and `names` holds for
+/// each such class.
+fn token_names(
+    record: &records::Feature,
+    history: &[records::Feature],
+    names: impl Fn(&str) -> bool,
+) -> bool {
+    let mut classes = history
+        .iter()
+        .filter(|other| other.kind == record.kind)
+        .filter_map(|other| other.input_class.as_deref())
+        .peekable();
+    classes.peek().is_some() && classes.all(names)
+}
+
+/// Whether `record` of `history` keeps the state of a sheet or of its flat pattern, or is a node of
+/// the feature tree, such as a cut list or a folder of transformed sketches. Such a record changes
+/// no body.
+pub(super) fn is_bookkeeping(record: &records::Feature, history: &[records::Feature]) -> bool {
+    let is_tree_node =
+        |class: &str| matches!(native_object_class(class), NativeClassKind::TreeNode(_));
+    matches!(
+        kind_of(record, history),
+        Some("sheet_metal" | "flat_pattern")
+    ) || record
+        .input_class
+        .as_deref()
+        .map_or_else(|| token_names(record, history, is_tree_node), is_tree_node)
 }
 
 pub(super) fn is_flat_record(record: &records::Feature, history: &[records::Feature]) -> bool {
@@ -211,6 +238,24 @@ mod tests {
             ..history
         };
         assert_eq!(kind_of(&alone.features[0], &alone.features), None);
+    }
+
+    #[test]
+    fn a_record_of_a_sheet_state_or_a_tree_node_is_bookkeeping_under_any_type_token() {
+        let history = history(vec![
+            record(1, "Localized-1", Some("moTemplateSheetMetal_c")),
+            record(2, "Localized-2", Some("moCutListFolder_c")),
+            record(3, "Localized-2", None),
+            record(4, "Localized-3", Some("moFoldUpDownSketchFolder_c")),
+            record(5, "Localized-4", Some("moEdgeFlange_c")),
+            record(6, "Localized-4", None),
+            record(7, "Localized-5", None),
+        ]);
+        let told = |record| super::is_bookkeeping(record, &history.features);
+        assert_eq!(
+            history.features.iter().map(told).collect::<Vec<_>>(),
+            [true, true, true, true, false, false, false]
+        );
     }
 
     #[test]
