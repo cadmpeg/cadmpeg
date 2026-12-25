@@ -35,8 +35,6 @@ use super::structure::Structure;
 use crate::families::named_carrier::NamedCarrier;
 use crate::wire::stored_identity::StoredIdentity;
 
-/// Write the constraints of `structure` into the scope of the root definition.
-/// `definitions` holds the product definition of each stored definition.
 pub(super) fn emit(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -212,8 +210,6 @@ fn number(value: impl Into<i64>) -> NativeOption {
     NativeOption::Integer(Dimension::Literal(value.into()))
 }
 
-/// The component at `path` fixed to the frame of the assembly, or to the
-/// component `within` that is the assembly at its place.
 fn held(within: &[Step], path: &[Step], reference: Attribute) -> Joint {
     let base = if within.is_empty() {
         JointConnector::Frame(Construction {
@@ -261,14 +257,10 @@ fn held(within: &[Step], path: &[Step], reference: Attribute) -> Joint {
     }
 }
 
-/// The selection of the component at `path`, or of nothing for a component
-/// that the constraint has lost.
 fn component(path: &[Step]) -> OrderedSelection {
     selection((!path.is_empty()).then(|| Picked::component(occurrence_path(path))))
 }
 
-/// The sense that the orientation number states between two elements. `sided`
-/// states that both are planes and that no outward normal is unknown.
 fn alignment(orientation: i32, sided: bool) -> Option<Alignment> {
     match orientation {
         1 if sided => Some(Alignment::Aligned),
@@ -309,7 +301,6 @@ fn connector(element: &Element) -> JointConnector {
     }
 }
 
-/// The selection of `element`, or of nothing where the constraint has lost it.
 fn picked(element: &Element) -> OrderedSelection {
     let pick = (!element.path.is_empty()).then(|| Picked {
         target: PickTarget::Native { within: None },
@@ -347,8 +338,6 @@ fn native_name(name: &ElementName) -> NativeName {
     }
 }
 
-/// The point that the document stores on a picked element, and the direction of
-/// the element.
 fn witness(element: &Element) -> Option<Witness> {
     Some(Witness {
         point: Some(element.point?),
@@ -361,8 +350,6 @@ fn witness(element: &Element) -> Option<Witness> {
     })
 }
 
-/// The element that an element identity names: an entity of the component
-/// document, or the label of a boundary cell after the entity that owns it.
 pub(super) fn element_name(identity: &[u8]) -> NativeNameValue {
     let stored = StoredIdentity::read(identity);
     if let Some(entity_id) = stored.and_then(|stored| stored.entity()) {

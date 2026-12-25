@@ -327,7 +327,6 @@ fn topology_resolves_a_surface_wrapper_to_its_carrier() {
     let mut bytes = Vec::new();
     append_closed_face(&mut bytes, ONE_FACE);
     append_compact_root(&mut bytes, 70, 71, &[60]);
-    // Lead, five references (one token and four short ones), and the 9-byte tail.
     let payload = wrapper_payload(ONE_FACE.surface, 17);
     retarget_surface_token(&mut bytes, ONE_FACE.surface, 300);
     append_e5_record(&mut bytes, 0xf4, 300, &payload);
@@ -774,7 +773,6 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
         Some(E5Pcurve::Nurbs { weights: Some(weights), .. }) if weights == finite_lane(&[1.0, 0.5])
     ));
     assert!(rational([1.0, 0.0]).is_none());
-    // Knots 0, 0.25, 1: arc one ends at 0.25, and the upper limit is 1.
     let limit_past_its_arc = |mode: u8, weights: &[f64]| {
         let mut stored = vec![0x81, 0x87, mode, 0];
         for value in [1_u32, 0, 0, 3, 0] {
@@ -1340,8 +1338,6 @@ fn jet_bound_codes_resolve_span_local_parameters() {
             .map(cadmpeg_ir::scalar::FiniteReal::get)
     };
     let resolve = |local, code| resolve_from(0, local, code);
-    // Raw scalars decrease from 2 to 1; resolved native parameters
-    // increase from 2 to 4 across the knot boundary.
     assert!(resolve(2.0, 1).expect("start span") < resolve(1.0, 2).expect("end span"));
     assert_eq!(resolve(2.0, 1), Some(2.0));
     assert_eq!(resolve(1.0, 2), Some(4.0));
@@ -1450,7 +1446,6 @@ fn two_uses_of_an_edge_have_opposite_senses() {
     ];
 
     assert_eq!(contradictory_faces(&faces), [3, 2]);
-    // The first face contradicts two others, which share no edge.
     faces[2].loops = vec![loop_(13, vec![3, 4])];
     assert_eq!(contradictory_faces(&faces), [1]);
 

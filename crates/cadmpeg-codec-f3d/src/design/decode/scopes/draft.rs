@@ -300,8 +300,6 @@ pub(super) fn earlier_draft_control_loss(
     })
 }
 
-/// The parting controls of `frame`, which starts `property_block` bytes after
-/// the scope and so holds each prologue field at its offset without a block.
 fn parting_groups(
     frame: &[u8],
     property_block: usize,

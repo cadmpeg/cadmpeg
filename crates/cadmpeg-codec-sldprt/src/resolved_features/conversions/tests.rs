@@ -8,27 +8,17 @@ use super::{
     PARAMETERS_DECLARATION,
 };
 
-/// The lead bytes of each line reference record.
 const LEAD: [u8; 2] = [0x64, 0x81];
-/// The class tokens of the later bend elements.
 const BEND_TOKEN: [u8; 2] = [0xb7, 0x84];
 const LINE_TOKEN: [u8; 2] = [0xb9, 0x84];
-/// The bytes of a line reference record after its lead, which the reader
-/// does not read.
 const LINE_RECORD: usize = 280;
 
-/// How the synthetic stream writes the classes of its fixed face and first
-/// bend element.
 #[derive(Clone, Copy)]
 enum Classes {
     Declared,
     Tokens,
 }
 
-/// A stream of one conversion's parameters: thickness 5 mm, default radius
-/// 3 mm, relief ratio 0.5, gap 2 mm, a fixed face whose path names the local
-/// ids 8, 5 and 4, and one bend element per entry of `bends`, each a radius
-/// and a flag. `count` is the stored bend count.
 fn stream(classes: Classes, bends: &[(f64, u32)], count: u32) -> Vec<u8> {
     let mut payload = vec![0; 16];
     payload.extend_from_slice(PARAMETERS_DECLARATION);

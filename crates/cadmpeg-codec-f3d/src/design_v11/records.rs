@@ -61,8 +61,6 @@ use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::xref::XrefReference;
 
-/// Compact history metadata and referenced predecessor body slots for
-/// `state_picks::tail_slots` lookups once full `Vec<AsmHistory>` is dropped.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BodySlotIndex {
     populated: bool,
@@ -87,8 +85,6 @@ impl BodySlotIndex {
         self.populated
     }
 
-    /// Merge histories from `other`, mapping each history identity with
-    /// `map_id` and replacing any empty-state placeholder for the same id.
     pub(crate) fn merge_mapped(&mut self, other: &Self, mut map_id: impl FnMut(&str) -> String) {
         if !other.populated {
             return;
@@ -107,9 +103,6 @@ impl BodySlotIndex {
         }
     }
 
-    /// The state that `scope` stores as its preceding state, else the one
-    /// that its state follows in the one history that holds it: the history
-    /// `bound` where the scope is bound to one.
     pub(super) fn previous_state(
         &self,
         scope: &DesignParameterScope,
@@ -128,8 +121,6 @@ impl BodySlotIndex {
         })
     }
 
-    /// The one history that links the state `state_id` to the state
-    /// `previous_state_id`, with the indexes of both states.
     pub(super) fn unique_history_state_pair(
         &self,
         state_id: i64,
@@ -333,13 +324,10 @@ fn scope_needs_move_face_history(scope: &DesignParameterScope) -> bool {
     )
 }
 
-/// The native arena that holds the ASM histories.
 pub(super) const HISTORIES: &str = "asm_histories";
 
 macro_rules! declare_records {
     ($($field:ident: $record:ty, |$held:ident| $id:expr;)*) => {
-        /// The records that the design layer reads, each arena in the order of
-        /// its ids.
         #[derive(Default)]
         pub(crate) struct Records {
             $(pub(super) $field: Vec<$record>,)*
@@ -349,13 +337,8 @@ macro_rules! declare_records {
             pub(super) design_configurations: Vec<DesignConfiguration>,
             pub(super) histories: Vec<AsmHistory>,
             pub(crate) body_slots: BodySlotIndex,
-            /// Whether the document stores an ASM history.
             pub(super) stored_histories: bool,
-            /// The native ids of the ASM history states that hold a body.
-            /// The records of a merged archive name those of the root document.
             pub(crate) body_states: BTreeSet<String>,
-            /// The component-path carriers of the document. A merged archive
-            /// states none.
             pub(crate) component_paths: Vec<crate::records::component_path::DesignComponentPath>,
         }
 
@@ -366,7 +349,6 @@ macro_rules! declare_records {
                     | "design_configurations" | HISTORIES)
             }
 
-            /// The records of a merged archive.
             pub(crate) fn load(
                 ctx: &DecodeContext<'_>,
                 namespace: &NativeNamespace,
@@ -482,7 +464,6 @@ declare_records! {
     body_visibilities: BodyVisibility, |record| record.id();
 }
 
-/// The records of an arena by the document that holds them.
 struct ByDocument<'a, T>(HashMap<&'a str, Vec<&'a [T]>>);
 
 impl<'a, T: Clone> ByDocument<'a, T> {
@@ -498,7 +479,6 @@ impl<'a, T: Clone> ByDocument<'a, T> {
         Self(runs)
     }
 
-    /// The records of `document`, in the order of the arena.
     fn of(&self, document: &str) -> Cow<'a, [T]> {
         match self.0.get(document).map(Vec::as_slice) {
             None => Cow::Borrowed(&[]),
@@ -509,8 +489,6 @@ impl<'a, T: Clone> ByDocument<'a, T> {
 }
 
 impl Records {
-    /// The state that the state of `scope` follows, in the history that
-    /// `scope_histories` binds the scope to where it binds it to one.
     pub(super) fn previous_state(
         &self,
         scope: &DesignParameterScope,
@@ -572,9 +550,6 @@ impl Records {
         keep
     }
 
-    /// Index tail-relevant history metadata and retain only the `AsmHistory`
-    /// streams referenced by `MoveFace`, `OffsetFaces`, or kept-tools Join
-    /// `Combine` scopes when `scope_histories` is given.
     pub(crate) fn compact_histories(
         &mut self,
         tail_nodes: &[TailBodyNodes],
@@ -619,10 +594,6 @@ impl Records {
         self.histories.retain(|_| iter.next().unwrap_or(false));
     }
 
-    /// The sketches of the records, whose planar sketches hold no profile.
-    /// The sketches of each document are read alone, at the linear tolerance
-    /// of the document: the one `members` states by its prefix, or else
-    /// `linear_tolerance`.
     pub(super) fn sketches(
         &self,
         ctx: &DecodeContext<'_>,
@@ -755,8 +726,6 @@ mod tests {
         )
     }
 
-    /// A Move Face scope that stores the state `state_id` and, as the state
-    /// before it, `previous_state_id`.
     fn move_face_scope(
         record_index: u32,
         state_id: i64,

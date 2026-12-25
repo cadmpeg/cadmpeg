@@ -4,7 +4,6 @@ use super::SurfacePlacement;
 use crate::families::b5::graph::{B5Profile, B5Record, B5Surface};
 use crate::test_support::test_b5;
 
-/// A quarter turn about the model X axis and a translation.
 const FRAME: [f64; 12] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 10.0, 20.0, 30.0,
 ];

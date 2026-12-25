@@ -44,7 +44,6 @@ use self::parameters::{ParameterValues, RecordParameters};
 pub(crate) use self::records::Records;
 use self::records::{DataRecords, RecordTable};
 
-/// One parsed Part 21 parameter value.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     /// Reference to a DATA entity instance.
@@ -80,12 +79,9 @@ pub(crate) enum Value {
     Typed(TypeName, Box<Value>),
 }
 
-/// The text of a name, constant, enumeration or resource value, held at
-/// its exact length.
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Text(Box<str>);
 
-// A parsed value is three words on a 64-bit target.
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Value>() == 24);
 
@@ -139,8 +135,6 @@ impl fmt::Display for Text {
     }
 }
 
-/// The type name of a typed parameter, behind one pointer so a [`Value`]
-/// stays three words long.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct TypeName(Box<Text>);
 
@@ -223,7 +217,6 @@ fn try_clone_value(value: &Value, budget: &DecodeContext<'_>) -> Result<Value, C
     })
 }
 
-/// An entity name, shared by every partial that states it.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct EntityName(Arc<str>);
 
@@ -289,19 +282,15 @@ impl fmt::Display for EntityName {
     }
 }
 
-/// One simple entity leaf within an entity instance.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PartialRecord {
-    /// Uppercase standard or `!`-prefixed user-defined entity name.
     pub(crate) name: EntityName,
-    /// Explicit external-mapping parameters.
     pub(crate) parameters: RecordParameters,
 }
 
 pub(crate) mod partials {
     use super::PartialRecord;
 
-    /// The nonempty partial population of one entity instance.
     #[derive(Debug, Clone, PartialEq)]
     pub(crate) struct RecordPartials(Storage);
 
@@ -312,7 +301,6 @@ pub(crate) mod partials {
     }
 
     impl RecordPartials {
-        /// Builds the inline population of one leaf without a heap collection.
         pub(crate) fn single(first: PartialRecord) -> Self {
             Self(Storage::One(first))
         }
@@ -334,7 +322,6 @@ pub(crate) mod partials {
             }
         }
 
-        /// The first partial record, which always exists.
         pub(crate) fn first(&self) -> &PartialRecord {
             &self[0]
         }
@@ -398,17 +385,13 @@ pub(crate) mod partials {
     }
 }
 
-/// One DATA entity instance with its exact source extent.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RawRecord {
-    /// One leaf for a simple instance or all leaves for a complex instance.
     pub(crate) partials: partials::RecordPartials,
-    /// Half-open byte range from instance name through semicolon.
     pub(crate) span: Range<usize>,
 }
 
 impl RawRecord {
-    /// Every parameter of every partial, in source order.
     fn values_mut(&mut self) -> impl Iterator<Item = &mut Value> {
         (&mut self.partials)
             .into_iter()
@@ -416,41 +399,29 @@ impl RawRecord {
     }
 }
 
-/// One entity-like record in the HEADER section.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HeaderRecord {
-    /// Header record name.
     pub(crate) name: String,
-    /// Header record parameters.
     pub(crate) parameters: Vec<Value>,
-    /// Byte offset of the record name in the source.
     pub(crate) offset: usize,
-    /// Byte offset after the terminating semicolon.
     pub(crate) end: usize,
 }
 
-/// One DATA section and the source extent of its population.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DataSection {
-    /// Edition-3 DATA section parameters.
     pub(crate) parameters: Vec<Value>,
-    /// Half-open byte range of the DATA population, excluding ENDSEC.
     pub(crate) span: Range<usize>,
 }
 
-/// One edition-3 ANCHOR binding.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AnchorEntry {
-    /// Local resource name.
     pub(crate) name: String,
-    /// Value bound to the resource name.
     pub(crate) value: Value,
     /// Ordered metadata tags attached to the binding.
     tags: Vec<AnchorTag>,
 }
 
 impl AnchorEntry {
-    /// The bound value followed by each tag value.
     fn values(&self) -> impl Iterator<Item = &Value> {
         std::iter::once(&self.value).chain(self.tags.iter().map(|tag| &tag.value))
     }
@@ -460,7 +431,6 @@ impl AnchorEntry {
     }
 }
 
-/// One edition-3 metadata tag attached to an ANCHOR binding.
 #[derive(Debug, Clone, PartialEq)]
 struct AnchorTag {
     /// Tag name, preserving source case.
@@ -469,7 +439,6 @@ struct AnchorTag {
     value: Value,
 }
 
-/// An admitted entity or value occurrence name in a REFERENCE binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ReferenceName {
     Entity(u64),
@@ -485,16 +454,12 @@ impl std::fmt::Display for ReferenceName {
     }
 }
 
-/// One edition-3 external REFERENCE binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReferenceEntry {
-    /// External entity or value occurrence name such as `#123`.
     pub(crate) name: ReferenceName,
-    /// External resource URI.
     pub(crate) uri: String,
 }
 
-/// Parsed exchange structure and global DATA record graph.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Exchange {
     /// HEADER records in source order.
@@ -551,32 +516,26 @@ impl EntityIndex {
 }
 
 impl Exchange {
-    /// HEADER records admitted with the cached schema and implementation level.
     pub(crate) fn header(&self) -> &[HeaderRecord] {
         &self.header
     }
 
-    /// Resolved ANCHOR bindings in source order.
     pub(crate) fn anchors(&self) -> &[AnchorEntry] {
         &self.anchors
     }
 
-    /// Admitted external occurrence bindings in source order.
     pub(crate) fn references(&self) -> &[ReferenceEntry] {
         &self.references
     }
 
-    /// Admitted DATA sections and their record populations.
     pub(crate) fn data(&self) -> &[DataSection] {
         &self.data
     }
 
-    /// Validated SIGNATURE extents in source order.
     pub(crate) fn signatures(&self) -> &[Range<usize>] {
         &self.signatures
     }
 
-    /// Shared record graph; mutation would invalidate the cached entity index.
     pub(crate) fn records(&self) -> &Records {
         &self.records
     }
@@ -585,31 +544,24 @@ impl Exchange {
         &self.omitted_spans
     }
 
-    /// Statements given up as parts, in source order.
     pub(crate) fn given_up(&self) -> &[GivenUpStatement] {
         &self.given_up
     }
 
-    /// The index in [`Self::given_up`] of the statement that instance `id`
-    /// is given up with, or that it needs.
     pub(crate) fn lost_record(&self, id: u64) -> Option<usize> {
         self.lost_records.get(&id).copied()
     }
 
-    /// Instances the reader gives up or drops.
     pub(crate) fn lost(&self) -> &crate::reader::LostInstances {
         &self.lost
     }
 
-    /// Every statement outside the interpreted graph whose exact source is
-    /// retained: omitted statements and given-up parts.
     pub(crate) fn retained_statement_spans(&self) -> impl Iterator<Item = &Range<usize>> {
         self.omitted_spans
             .iter()
             .chain(self.given_up.iter().map(|statement| &statement.span))
     }
 
-    /// Header-admitted `FILE_SCHEMA` identifiers in source order.
     pub(crate) fn schema_identifiers(&self) -> impl Iterator<Item = &str> {
         self.schema_identifiers
             .iter()
@@ -620,14 +572,12 @@ impl Exchange {
         self.schema_identifiers().collect::<Vec<_>>().join(",")
     }
 
-    /// Numeric object-identifier components for the primary schema identifier.
     pub(crate) fn primary_schema_object_identifier(&self) -> Option<Vec<u64>> {
         self.schema_identifiers
             .first()
             .and_then(AdmittedSchemaIdentifier::numeric_object_identifier)
     }
 
-    /// Verbatim `FILE_DESCRIPTION` implementation-level declaration.
     pub(crate) fn implementation_level(&self) -> &str {
         self.implementation_level.text()
     }
@@ -639,7 +589,6 @@ impl Exchange {
         crate::strings::decode(bytes, self.implementation_level.level())
     }
 
-    /// Release the source graph and transfer its signature extents for retention.
     pub(crate) fn release_source_graph(&mut self) -> Vec<Range<usize>> {
         self.header.clear();
         self.anchors.clear();
@@ -653,7 +602,6 @@ impl Exchange {
         std::mem::take(&mut self.signatures)
     }
 
-    // The record graph is immutable while its name index exists.
     fn entity_ids(&self) -> &HashMap<EntityName, Vec<u64>> {
         &self.entity_ids.0
     }
@@ -666,7 +614,6 @@ impl Exchange {
         self.entity_ids().keys().any(|name| matches(name))
     }
 
-    /// The ids of the records with a partial whose name `matches`, ascending.
     pub(crate) fn matching_entity_ids(
         &self,
         matches: impl Fn(&str) -> bool,
@@ -690,7 +637,6 @@ impl Exchange {
             .filter_map(|id| self.records.get(*id).map(|record| (*id, record)))
     }
 
-    /// The records with a partial named in `names`, in ascending id order.
     pub(crate) fn entities_any<'a>(
         &'a self,
         names: &[&str],
@@ -700,7 +646,6 @@ impl Exchange {
     }
 }
 
-/// Structural or lexical exchange failure.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ParseError {
     /// Tokenization failed.
@@ -728,7 +673,6 @@ pub(crate) enum ParseError {
     },
 }
 
-/// A recoverable deviation from canonical Part 21 source syntax.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParseDiagnosticKind {
     /// A repeated instance name states the same record as the statement
@@ -763,7 +707,6 @@ pub(crate) enum ParseDiagnosticKind {
 }
 
 impl ParseDiagnosticKind {
-    /// Whether the diagnostic keeps its presentation record as exact source.
     pub(crate) fn retains_presentation_record(self) -> bool {
         matches!(
             self,
@@ -772,45 +715,28 @@ impl ParseDiagnosticKind {
     }
 }
 
-/// One attributable parser diagnostic that does not prevent recovery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParseDiagnostic {
-    /// Byte offset of the containing source record.
     pub(crate) offset: usize,
-    /// Stable diagnostic classification.
     pub(crate) kind: ParseDiagnosticKind,
-    /// Human-readable explanation, including the observed and canonical order.
     pub(crate) message: String,
 }
 
-/// A HEADER, ANCHOR, or DATA statement the parser could not read or keep,
-/// given up as one part.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GivenUpStatement {
-    /// `header_record`, `anchor_record`, or `data_record`.
     pub(crate) kind: &'static str,
-    /// The statement's exact source extent, through its terminator.
     pub(crate) span: Range<usize>,
-    /// Why the statement could not be read.
     pub(crate) cause: GiveUpCause,
-    /// The statements dropped because they need it.
     pub(crate) dropped: Vec<DroppedStatement>,
-    /// Instance names of kept records and of the entries they lost from an
-    /// unordered aggregate because the entries need it.
     pub(crate) lost: Vec<(u64, u64)>,
 }
 
-/// A statement the parser drops because it needs a given-up statement. The
-/// parser keeps its exact source as an omitted statement.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DroppedStatement {
-    /// The statement's name: `#12` or `<name>`.
     pub(crate) name: String,
-    /// The byte offset of the statement, which keys its omitted record.
     pub(crate) offset: usize,
 }
 
-/// Why a statement was given up.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GiveUpCause {
     /// The statement violates the exchange grammar.
@@ -825,7 +751,6 @@ pub(crate) enum GiveUpCause {
 }
 
 impl GiveUpCause {
-    /// The cause of the statement's give-up.
     pub(crate) const fn cause(&self) -> Cause {
         match self {
             Self::Syntax(_) => Cause::Unreadable,
@@ -844,7 +769,6 @@ impl GiveUpCause {
     }
 }
 
-/// Parse one exchange structure in the caller's decode session.
 pub(crate) fn parse(
     input: &[u8],
     ctx: &DecodeContext<'_>,
@@ -852,8 +776,6 @@ pub(crate) fn parse(
     parse_inner(input, ctx).map_err(ParseError::into_codec_error)
 }
 
-/// Parse only the `HEADER` section of one exchange structure for lightweight
-/// dialect classification.
 pub(crate) fn parse_header(input: &[u8], ctx: &DecodeContext<'_>) -> Result<Exchange, CodecError> {
     parse_header_inner(input, ctx).map_err(ParseError::into_codec_error)
 }
@@ -978,12 +900,6 @@ struct HeaderAdmission {
     schema_identifiers: Vec<AdmittedSchemaIdentifier>,
 }
 
-/// External-mapping parameter counts for owned simple named carriers.
-///
-/// The list is limited to carriers handled by the STEP reader. Context,
-/// representation-map, relationship, and shape-definition entities have
-/// different first attributes and must keep their positional layout.
-/// A present malformed name keeps its slot; only a shorter mapping can omit it.
 fn named_carrier_arities(name: &str) -> &'static [usize] {
     match name {
         "CARTESIAN_TRANSFORMATION_OPERATOR" | "CARTESIAN_TRANSFORMATION_OPERATOR_2D" => &[5, 7],
@@ -1441,8 +1357,6 @@ impl Parser<'_, '_, '_> {
                 &mut omissions,
             );
         }
-        // Validate the source occurrence class before local REFERENCES can
-        // replace a forbidden token with an ordinary value.
         let class3_restriction =
             implementation_level
                 .class3_occurrence_restriction()
@@ -1785,7 +1699,6 @@ impl Parser<'_, '_, '_> {
         }
     }
 
-    /// Parse one parenthesized list onto `list_values` after `start`.
     fn list_values_with_name(
         &mut self,
         first_is_name: bool,
@@ -1810,8 +1723,6 @@ impl Parser<'_, '_, '_> {
                     Some(TokenKind::LParen | TokenKind::Name(_) | TokenKind::UserName(_))
                 )
             {
-                // An omitted name can expose the coordinate list in this slot.
-                // Its contents retain required numeric admission.
                 self.lexer.set_literal_admission(LiteralAdmission::Required);
             }
             let value = self.value()?;
@@ -1973,8 +1884,6 @@ impl Parser<'_, '_, '_> {
     }
 }
 
-/// Validate the three required header records, and admit the `FILE_SCHEMA`
-/// identifier list.
 enum ValidationError {
     Invalid(&'static str),
     Resource(CodecError),
@@ -2011,7 +1920,6 @@ fn push_header_metadata_diagnostic(
     });
 }
 
-/// Admit interpretation fields independently of header metadata conformance.
 fn validate_header(
     header: &[HeaderRecord],
 ) -> Result<(HeaderAdmission, Vec<ParseDiagnostic>), ValidationError> {
@@ -2160,7 +2068,6 @@ fn validate_file_name(
     file_name: &[Value],
     implementation_level: ImplementationLevel,
 ) -> Result<(), ValidationError> {
-    // Producer metadata after the author and organization lists may be unset.
     let [file_name_value, file_name_timestamp, authors, organizations, preprocessor, originating_system, authorization] =
         file_name
     else {
@@ -2205,8 +2112,6 @@ fn validate_file_name(
     Ok(())
 }
 
-/// One diagnostic for each `FILE_SCHEMA` identifier that the header admits
-/// under its schema name alone.
 fn schema_object_identifier_diagnostics(
     admitted: &[AdmittedSchemaIdentifier],
     offset: usize,
@@ -2697,7 +2602,6 @@ fn valid_data_parameters(
     Ok(())
 }
 
-/// The admitted `FILE_SCHEMA` identifiers, for schema-name matching.
 fn schema_names_for_matching(
     admitted: &[AdmittedSchemaIdentifier],
 ) -> std::vec::Vec<std::string::String> {

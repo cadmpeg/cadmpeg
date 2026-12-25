@@ -9,8 +9,6 @@ use crate::test_support::cstring;
 use cadmpeg_core::decode::DecodePolicy;
 use std::collections::BTreeMap;
 
-/// A feature's named header (its `moNodeName_c` at class index 1) and a
-/// feature-object block with no children.
 pub(super) fn feature_head(name: &str) -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80];
     bytes.extend(cstring(name));
@@ -104,7 +102,6 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
     );
 }
 
-/// Twelve zero bytes, the 35 fixed bytes and the empty +55 string with its tail, up to tail +64.
 fn block_tail() -> Vec<u8> {
     let mut bytes = vec![0; 12 + 35];
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
@@ -115,7 +112,6 @@ fn block_tail() -> Vec<u8> {
     bytes
 }
 
-/// A named header: the name `A`, family `0x4e40`, object id `0x4e` and an empty `CString`.
 fn named_header() -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80];
     bytes.extend(name_body());
@@ -150,32 +146,21 @@ fn a_configuration_table_folder_holds_a_design_table_feature() {
         .any(|trace| &*trace.class == "moDesignTableFeature_c"));
 }
 
-/// An extrusion whose mark record and end specification are null pointers:
-/// the head, its units, the two null pointers, no end block, the from-end
-/// specification and its two trailing pointers.
 fn null_end_spec_extrusion() -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&[0xff, 0xff, 0, 0]);
     bytes.extend_from_slice(&u16::try_from(NODE_NAME.len()).unwrap().to_le_bytes());
     bytes.extend_from_slice(NODE_NAME.as_bytes());
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'A', 0x00]);
-    // Named-object header: u32, family, boolean, schema, identifier, u32 and
-    // the empty string.
     bytes.extend_from_slice(&[0; 16]);
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-    // Feature-object block: u32, u16, no children, twelve zero bytes and the
-    // 37 fixed bytes.
     bytes.extend_from_slice(&[0; 8 + 12 + 37]);
-    // The +55 string and the block's 64-byte tail.
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
     bytes.extend_from_slice(&[0x00, 0xff, 0xff, 0x00, 0x00]);
     bytes.extend_from_slice(&[0; 49]);
     bytes.extend_from_slice(&[0x02, 0x00]);
     bytes.extend_from_slice(&[0; 8]);
-    // The four bytes after the block tail.
     bytes.extend_from_slice(&[0; 4]);
-    // The body head: head `1`, one child, no flag, the mask word `105`, kind
-    // `3`, no groups, entry `0` and x `1`.
     bytes.extend_from_slice(&[0; 6]);
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&[0; 2]);
@@ -189,17 +174,13 @@ fn null_end_spec_extrusion() -> Vec<u8> {
     put_u32(&mut bytes, 0);
     put_u32(&mut bytes, 0);
     bytes.extend_from_slice(&1_u16.to_le_bytes());
-    // Units: the u16, a back-reference, its repeat and the closing pointer.
     bytes.extend_from_slice(&[0; 2]);
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&[1, 0]);
     put_u32(&mut bytes, 1);
     bytes.extend_from_slice(&[0; 2]);
-    // The null mark record and end specification, then no end block.
     bytes.extend_from_slice(&[0; 4]);
-    // The null from-end specification and its two null pointers.
     bytes.extend_from_slice(&[0; 6]);
-    // A non-object word after the extrusion ends the unit scan's zero run.
     bytes.extend_from_slice(&[0x34, 0x12]);
     bytes
 }

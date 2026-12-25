@@ -78,7 +78,6 @@ impl Serialize for HistoryArenaView<'_> {
     }
 }
 
-/// An empty array for the native sections this view leaves unpopulated.
 const NO_ENTRIES: &[()] = &[];
 
 struct LaneArenaView<'a>(&'a FeatureInputLane);
@@ -113,9 +112,6 @@ impl Serialize for LaneArenaView<'_> {
 const SERIALIZE_CHUNK: usize = 512;
 const NATIVE_PAR_BYTES: usize = 256 * 1024;
 
-/// Store the records of a family that can hold few but large ones: on workers
-/// where they are many, or where their `estimated_bytes` reach
-/// [`NATIVE_PAR_BYTES`].
 fn set_arena_of_large_records<T: Serialize + Sync>(
     namespace: &mut cadmpeg_ir::native::NativeNamespace,
     ctx: &DecodeContext<'_>,
@@ -303,7 +299,6 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
 const SLDPRT_CATALOGUE: Catalogue<'static, SldprtNative, (), cadmpeg_ir::NativeNamespace, ()> =
     Catalogue::new(SLDPRT_FAMILIES);
 
-/// Byte-wise string equality, usable in a constant expression.
 const fn arena_name_eq(left: &str, right: &str) -> bool {
     let (left, right) = (left.as_bytes(), right.as_bytes());
     if left.len() != right.len() {
@@ -319,7 +314,6 @@ const fn arena_name_eq(left: &str, right: &str) -> bool {
     true
 }
 
-/// `true` when `name` is the arena of one declared family row.
 const fn family_declares(name: &str) -> bool {
     let mut index = 0;
     while index < SLDPRT_FAMILIES.len() {
@@ -331,7 +325,6 @@ const fn family_declares(name: &str) -> bool {
     false
 }
 
-/// `true` when `name` is one of the pinned arena names.
 const fn pinned_declares(name: &str) -> bool {
     let mut index = 0;
     while index < SLDPRT_ARENA_NAMES.len() {
@@ -343,12 +336,6 @@ const fn pinned_declares(name: &str) -> bool {
     false
 }
 
-/// The pinned arena list and the emitted family table state the same arenas.
-///
-/// `Catalogue::emit_all` runs every row and each row writes `row.arena`, so
-/// this agreement is exactly the statement that a store leaves every pinned
-/// arena present. The check is a constant expression, so a family added or
-/// removed without the matching pinned name fails the build.
 const fn arena_names_agree_with_families() -> bool {
     if SLDPRT_ARENA_NAMES.len() != SLDPRT_FAMILIES.len() {
         return false;
@@ -398,7 +385,6 @@ impl SldprtNative {
         namespace: &cadmpeg_ir::NativeNamespace,
         linear: cadmpeg_ir::scalar::PositiveLength,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
-        // Reconstruction adds the record root above a field's containers.
         let nesting = ctx
             .policy()
             .limits
@@ -655,9 +641,6 @@ impl SldprtNative {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut cadmpeg_ir::NativeNamespace,
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-        // Load admits every record against the lane payload it is derived from;
-        // that is the boundary a hand-written namespace crosses. Store holds the
-        // relations between records that no single payload derives.
         for history in &self.feature_histories {
             let owner = HashSet::from([history.id.as_str()]);
             check_parents!("configuration", owner, history.configurations)?;
@@ -959,7 +942,6 @@ fn body_state_ids_disagree_with_payload(
         != record.body_state_ids
 }
 
-/// `true` when a body selection disagrees with the compact selection in its lane payload.
 fn body_selection_disagrees_with_payload(
     lane: &FeatureInputLane,
     record: &FeatureInputBodySelection,
@@ -977,9 +959,6 @@ fn body_selection_disagrees_with_payload(
         ) != record.mode
 }
 
-/// `true` when an edge selection disagrees with the compact selection in its lane payload.
-///
-/// `features` are the history features with this lane's object sources.
 fn edge_selection_disagrees_with_payload(
     ctx: &DecodeContext<'_>,
     lane: &FeatureInputLane,
@@ -1017,17 +996,12 @@ fn edge_selection_disagrees_with_payload(
         ) != record.producer_feature_refs)
 }
 
-/// `true` when a surface selection disagrees with the compact reference in its lane payload.
-///
-/// `features` are the history features with this lane's object sources.
 fn surface_selection_disagrees_with_payload(
     ctx: &DecodeContext<'_>,
     lane: &FeatureInputLane,
     record: &FeatureInputSurfaceSelection,
     features: &FeatureIndex<'_>,
 ) -> Result<bool, cadmpeg_ir::NativeConvertError> {
-    // An offset no index can name names no byte of the payload in memory, so
-    // the selection states nothing the payload agrees with.
     let matches_payload = match usize::try_from(record.offset) {
         Ok(offset) => crate::resolved_features::selections::surface_reference_matches_at(
             ctx,
@@ -1064,7 +1038,6 @@ fn surface_selection_disagrees_with_payload(
         } != record.terminal_feature_ref)
 }
 
-/// References to `records` grouped by parent id, each group in source order.
 fn group_by_parent<'a, T>(
     records: &'a [T],
     parent: impl Fn(&'a T) -> &'a str,
@@ -1076,7 +1049,6 @@ fn group_by_parent<'a, T>(
     groups
 }
 
-/// Copies of the records grouped under `parent`, in source order.
 fn children<T: Clone>(groups: &HashMap<&str, Vec<&T>>, parent: &str) -> Vec<T> {
     groups
         .get(parent)
@@ -1084,9 +1056,6 @@ fn children<T: Clone>(groups: &HashMap<&str, Vec<&T>>, parent: &str) -> Vec<T> {
         .unwrap_or_default()
 }
 
-/// Class, scalar, and name records keyed by id. Each id maps to its first
-/// record, which is the record a front-to-back search finds; a scalar also
-/// keeps its position in the source list.
 struct RecordIds<'a> {
     classes: HashMap<&'a str, &'a FeatureInputClass>,
     scalars: HashMap<&'a str, (usize, &'a FeatureInputScalar)>,
@@ -1213,7 +1182,6 @@ fn repeated_circle_display_shape_valid(
     record: &FeatureInputRelationInstance,
     ids: &RecordIds<'_>,
 ) -> bool {
-    // A run can end with the operandless driving scalar of its dimension.
     let (run, parameter) = match record.parameter_scalar_ref() {
         Some(parameter) => match record.scalar_refs().split_last() {
             Some((last, run)) if last == parameter => match ids.scalars.get(parameter) {
@@ -1251,8 +1219,6 @@ fn repeated_circle_display_shape_valid(
         return false;
     }
     let mut previous_ordinal = None;
-    // Every accepted scalar has one operand, so distinct display entities are a
-    // set of the accepted operand entity indices.
     let mut entity_indices = HashSet::new();
     run.iter().all(|scalar_id| {
         let Some((_, scalar)) = ids.scalars.get(scalar_id.as_str()) else {

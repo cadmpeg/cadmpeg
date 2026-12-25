@@ -335,8 +335,6 @@ fn zip64_local_fields_include_both_sizes_and_match_ordinary_sizes() {
     }
 }
 
-// Laid out by `zip_fixture` rather than `zip::ZipWriter`: `zip` is built without its `zstd`
-// feature (it is a libzstd binding), so its writer cannot emit the third member.
 fn directory_archive() -> Vec<u8> {
     let mut deflate =
         flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
@@ -359,8 +357,6 @@ fn directory_archive() -> Vec<u8> {
 #[test]
 fn readable_directory_remains_authoritative_over_local_declarations() {
     let mut bytes = directory_archive();
-    // Same-width local name, method, CRC, flags and sizes all disagree with
-    // the directory. The existing directory interpretation remains intact.
     bytes[30..36].copy_from_slice(b"hidden");
     put_u16(&mut bytes, 6, 1);
     put_u16(&mut bytes, 8, 12);

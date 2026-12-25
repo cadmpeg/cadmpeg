@@ -9,8 +9,6 @@ pub(crate) fn stream(points_mm: &[[f64; 3]]) -> Vec<u8> {
     wrapped(&linear_spline_body(points_mm))
 }
 
-/// A construction curve of `degree` whose distinct knots are `knots`, each
-/// repeated as `multiplicities` states.
 pub(crate) fn stream_spline(
     points_mm: &[[f64; 3]],
     degree: u16,

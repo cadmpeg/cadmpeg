@@ -9,8 +9,6 @@ use crate::test_support::design_facts::{
     bodies_after, feature, operation, pick_records, resolved_bodies, rows, wire,
 };
 
-/// The body that each New Body Extrude adds to the state before it, in
-/// timeline order.
 fn new_bodies(ir: &Value) -> Vec<String> {
     let [timeline] = rows(&ir["design"]["containers"]) else {
         panic!("one timeline");
@@ -41,7 +39,6 @@ fn new_bodies(ir: &Value) -> Vec<String> {
 
 #[test]
 fn a_join_combine_selects_its_target_and_tools_in_the_state_before_it() {
-    // Fusion joins one target box with N tool boxes; the result is one body.
     let files: [(&[u8], usize); 3] = [
         (
             include_bytes!("../../../../corpus/f3d/combine_tools_n1.f3d"),
@@ -117,8 +114,6 @@ fn a_join_combine_selects_its_target_and_tools_in_the_state_before_it() {
 
 #[test]
 fn each_operand_of_a_join_combine_resolves_to_the_body_that_its_extrude_made() {
-    // Fusion builds the target first and each tool after it. The Combine joins
-    // the tools to the target.
     let files: [(&[u8], usize, bool); 5] = [
         (
             include_bytes!("../../../../corpus/f3d/combine_tools_n1.f3d"),
@@ -148,7 +143,6 @@ fn each_operand_of_a_join_combine_resolves_to_the_body_that_its_extrude_made() {
     ];
     for (bytes, tools, kept) in files {
         let result = crate::test_support::native_fixture::decode_full(bytes);
-        // The browser node of each operand names the body of its design link.
         assert!(!result
             .report()
             .losses
@@ -172,7 +166,6 @@ fn each_operand_of_a_join_combine_resolves_to_the_body_that_its_extrude_made() {
 
 #[test]
 fn the_participants_of_a_join_extrude_resolve_to_the_bodies_that_it_merges() {
-    // Fusion joins a boss to the plate and the block, which become one body.
     let bytes = include_bytes!("../../../../corpus/f3d/join_absorbs_new_body.f3d");
     let ir = wire(crate::test_support::native_fixture::decode_full(bytes).ir());
     let extrude = operation(feature(&ir, "Extrude3"), "extrude");

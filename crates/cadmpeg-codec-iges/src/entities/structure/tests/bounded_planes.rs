@@ -69,8 +69,6 @@ fn bounded_plane_requires_a_closed_boundary_curve() {
 
 #[test]
 fn a_rejected_bounded_plane_face_gives_up_no_decoded_plane() {
-    // The surface pass decodes the plane carrier; the structure pass rejects
-    // its face.
     let result = decode(bounded_plane_entity_file(
         GLOBAL_V5_0,
         110,
@@ -150,7 +148,6 @@ fn bounded_plane_rejects_a_self_intersecting_piecewise_linear_nurbs_boundary() {
 
 #[test]
 fn bounded_plane_over_the_pair_budget_is_skipped_with_a_loss() {
-    // The 9 ring points need 9² pairs, over the pass's 80.
     let result = crate::reader::decode_with_test_limits(
         &bounded_plane_entity_file(
             GLOBAL_V5_0,
@@ -294,7 +291,6 @@ fn linear_nurbs_boundary_points_close_a_square_loop() {
 
 #[test]
 fn a_rejected_bounded_plane_face_is_given_up_by_its_face_id() {
-    // The boundary line is open, so the plane has no face.
     let result = decode(bounded_plane_entity_file(
         GLOBAL_V5_0,
         110,

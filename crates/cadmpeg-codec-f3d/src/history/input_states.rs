@@ -37,7 +37,6 @@ use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignE
 use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
 use crate::records::topology::face::DesignFaceOperand;
 
-/// The operands whose entities the states show.
 pub(crate) struct Sources<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) faces: &'a [DesignFaceOperand],
@@ -48,15 +47,10 @@ pub(crate) struct Sources<'a> {
 
 const MM_PER_CM: f64 = 10.0;
 
-/// Largest distance, in millimetres, between a Hole position and the plane of
-/// the face that the position selects.
 const EPS_HOLE_PLACEMENT_MM: f64 = 1.0e-6;
 
-/// Largest deviation of the cosine between a face normal and the drilling
-/// direction of a Hole from its exact value.
 const EPS_HOLE_PLACEMENT_AXIS: f64 = 1.0e-9;
 
-/// The entities that one scope reads of each state.
 type Requests = BTreeMap<i64, BTreeSet<(DesignGroupEntity, i64)>>;
 
 /// State the geometry of the entities that the operands of each scope select.
@@ -638,8 +632,6 @@ fn copied(entity: &DesignInputEntity) -> u64 {
     }
 }
 
-/// Whether a feature of `kind` can join a body that it makes, which is a new
-/// body where its input state has none.
 fn joins_bodies(kind: &DesignFeatureKind) -> bool {
     matches!(
         kind,
@@ -722,7 +714,6 @@ fn placement_plane(
     if updated {
         found.retain(|face| changed.updated.contains(face));
     } else if !found.is_empty() {
-        // Slot numbers are those of one history.
         if !std::ptr::eq(history, result_history) {
             return None;
         }
@@ -770,7 +761,6 @@ fn holds(plane: &PlaneSurface, points: &[[FiniteReal; 3]]) -> bool {
     })
 }
 
-/// The surface slot of `face` in the state `topology`.
 fn surface_slot(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
     let mut bindings = topology.face_surfaces.iter();
     bindings
@@ -914,8 +904,6 @@ fn direct_placement_face(
     )
 }
 
-/// The face slot that the face selection of a Hole names in its input state,
-/// with whether the decoder assumes it from the placement of the Hole.
 pub(crate) fn hole_start_face(
     scope: &DesignParameterScope,
     scope_histories: &HashMap<String, String>,
@@ -1034,7 +1022,6 @@ fn requests(
     requests
 }
 
-/// The first row of each key of `wanted`.
 fn fast_rows<'a, T>(
     rows: &'a crate::history_records::SharedVec<T>,
     key: impl Fn(&T) -> i64,

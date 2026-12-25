@@ -35,8 +35,6 @@ pub(in crate::design_v11) fn joint() -> DesignParameterScope {
     )
 }
 
-/// The parameter record `record` of `role` and the owner record after it,
-/// which `list` lists at `ordinal`.
 fn owned(
     record: u32,
     role: &str,
@@ -46,7 +44,6 @@ fn owned(
     zero(record, role, "0.00 mm", list, ordinal)
 }
 
-/// As [`owned`], with the value zero of `expression`.
 pub(in crate::design_v11) fn zero(
     record: u32,
     role: &str,
@@ -93,9 +90,6 @@ pub(in crate::design_v11) fn zero(
     (parameter, owner)
 }
 
-/// The design states the parameters of the joint and those of its operand as
-/// parameters of the joint feature, and omits none. The projection adds no
-/// finding of the native validation.
 #[test]
 fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
     let mut scopes = [

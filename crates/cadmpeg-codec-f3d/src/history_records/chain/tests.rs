@@ -221,7 +221,6 @@ pub(super) fn chain() -> AsmHistory {
         topology(&[2, 3], false),
         topology(&[2, 3], true),
     ];
-    // The tail has membership but no retained relations.
     let versions: Vec<BTreeMap<_, _>> = [
         vec![(0, 0), (1, 1)],
         vec![(0, 0), (1, 1), (2, 2), (10, 10), (20, 20)],
@@ -260,7 +259,6 @@ pub(super) fn chain() -> AsmHistory {
             transition: Some(transition),
         });
     }
-    // Storage order must not determine chain order.
     states.swap(0, 2);
     AsmHistory {
         id: "history".into(),
@@ -373,8 +371,6 @@ fn the_states_that_hold_a_body_are_named() {
         history.body_states(),
         ["state-0", "state-1", "state-2", "state-3"]
     );
-    // Without the body of the oldest state, the state that deletes it has no
-    // topology.
     let oldest = history
         .states
         .iter_mut()
@@ -1563,15 +1559,12 @@ fn a_long_history_keeps_held_checkpointed_and_latest_materializations() {
     for (index, state) in long.states().iter().enumerate() {
         assert_eq!(long.topology(state).unwrap().bodies.len(), index + 1);
     }
-    // The checkpoints, among them the held first state, and the latest states
-    // stay materialized.
     assert_eq!(long.materialized_state_count(), expected);
     assert!(Arc::ptr_eq(
         &first,
         &long.topology(&long.states()[0]).unwrap()
     ));
 
-    // Building the newest state first keeps the checkpoints it passes.
     let fresh = linear_history(len);
     assert_eq!(
         fresh
@@ -1593,7 +1586,6 @@ fn adaptive_checkpoints_stay_bounded_and_match_full_replay() {
     let spacing = checkpoint_spacing(len);
     assert!(spacing >= CHECKPOINT_SPACING);
     assert!(spacing <= 128);
-    // Warm the newest state, then probe scattered older states.
     assert_eq!(
         history
             .topology(&history.states()[len - 1])
@@ -1652,7 +1644,6 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
     use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let topologies = [
-        // State 0: F1 owns S10, L100 (with C1000 -> P10000), plus F2 sharing S10 and L100.
         AsmHistoricalTopology {
             faces: vec![1, 2].into(),
             loops: vec![100].into(),
@@ -1693,7 +1684,6 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
             .into(),
             ..Default::default()
         },
-        // State 1: F2 is deleted, so S10, L100, C1000, P10000 collapse back to unique owner F1.
         AsmHistoricalTopology {
             faces: vec![1].into(),
             loops: vec![100].into(),
@@ -1722,7 +1712,6 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
             .into(),
             ..Default::default()
         },
-        // State 2: Retained rows cleared (out of scope under Retained), P10000 detached.
         AsmHistoricalTopology {
             faces: vec![1].into(),
             loops: vec![100].into(),

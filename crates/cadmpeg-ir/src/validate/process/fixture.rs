@@ -67,7 +67,6 @@ pub(super) fn lit<T>(value: T) -> ProcessDimension<T> {
     Dimension::Literal(value)
 }
 
-/// A selection of the setup's scope whose members the decoder did not read.
 pub(super) fn unread<O: crate::design::selection::MemberOrder>() -> Selection<O> {
     Selection {
         at: Anchor::Current,
@@ -83,7 +82,6 @@ pub(super) fn workpiece_selection(workpiece: Option<u32>) -> WorkpieceSelection 
     }
 }
 
-/// A machining operation with no settings.
 pub(super) fn machining(key: &str, class: OperationClass) -> Operation {
     Operation {
         id: id("operation", key),
@@ -179,12 +177,6 @@ pub(super) fn state(key: &str, of: ProcessStateOf, base: ProcessBase) -> Process
     }
 }
 
-/// The design fixture with one setup that machines its part: a milling
-/// operation, a drilling operation in a folder, and a modifier of the
-/// drilling operation; a tool, its preset, and a machine holding it; a
-/// machining feature, a method group, a program that outputs the setup, a
-/// parameter, a toolpath, and the setup's stock and the state after the
-/// milling operation.
 pub(crate) fn document() -> CadIr {
     let mut ir = design::document();
     let process = &mut ir.process;
@@ -347,9 +339,6 @@ pub(crate) fn document() -> CadIr {
     ir
 }
 
-/// Places a `pin` definition in the fixture's part through occurrence `pin`,
-/// with an occurrence `nested` of the pin inside the pin, and adds a design
-/// length parameter `width`.
 pub(super) fn place_pin(ir: &mut CadIr) {
     let mut pin = ir.model.product_definitions[0].clone();
     pin.id = design::id("definition", "pin");
@@ -377,7 +366,6 @@ pub(super) fn place_pin(ir: &mut CadIr) {
     ));
 }
 
-/// A reference to `place_pin`'s `width` through occurrence `occurrence`.
 pub(super) fn width_through(occurrence: &str) -> ParamRef {
     ParamRef::Design(ParameterRef {
         target: RefTarget::Parameter(design::id("parameter", "width")),

@@ -44,11 +44,8 @@ use crate::records::identity::Located;
 use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
 
-/// Byte length of a marked record reference: marker `1`, the u32 record
-/// index, and six zero bytes.
 const MARKED_REFERENCE_LEN: usize = 11;
 
-/// Prologue spelling of a to-object `Revolve` scope.
 #[derive(Clone, Copy)]
 enum ToObjectPrologue {
     Marked,
@@ -212,7 +209,6 @@ fn two_sided_revolve_construction(
     if symmetric && !full_turn && angle.evaluated_value() != opposite.evaluated_value() {
         return None;
     }
-    // A negative side-two angle ends side two within the travel of side one.
     if angle.evaluated_value().get() + opposite.evaluated_value().get() <= 0.0 {
         return None;
     }
@@ -247,15 +243,12 @@ fn two_sided_revolve_construction(
     ))
 }
 
-/// Largest difference from `2π` at which a referenced angle is a full turn.
 const FULL_TURN_TOLERANCE: f64 = 1e-9;
 
 /// Length of the fixed scope tail that carries a second marked reference. A
 /// custom label before the reference makes the tail longer by its text.
 const SECOND_REFERENCE_TAIL: u64 = 88;
 
-/// Tail offset of the preceding history-state identity after a second marked
-/// tail reference.
 const SECOND_REFERENCE_PREVIOUS_STATE: u64 = 41;
 
 /// The record that the second marked reference of a scope's 88-byte fixed
@@ -357,8 +350,6 @@ pub(super) fn referenced_revolve_reference_loss(
 /// The number of UTF-16 code units of the null GUID in a scope frame.
 const NULL_GUID_UNITS: u32 = 36;
 
-/// The result-body node count of a marked new-body `Revolve` scope: a
-/// one-sided, Symmetric, Two Sides or to-object scope.
 fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Option<u32> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let end = usize::try_from(scope.reference_count_offset()).ok()?;
@@ -376,8 +367,6 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
             .then_some(())
     };
     let word = |at: usize, value: u32| (View::u32_le_at(bytes, at)? == value).then_some(());
-    // An optional slot is one null byte or an ordered reference. The result
-    // tells whether the slot is filled, and where the next field starts.
     let slot = |at: usize| {
         if bytes.get(at)? == &0 {
             Some((false, at + 1))
@@ -418,8 +407,6 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
         .ok()?
         .checked_mul(MARKED_REFERENCE_LEN)?
         .checked_add(nodes)?;
-    // A zero u32, the body-operand group count, the null GUID, and three zero
-    // bytes stand between the node list and the ordered-reference count.
     let guid_text = nodes_end.checked_add(12)?;
     let guid_end = guid_text.checked_add(usize::try_from(NULL_GUID_UNITS).ok()? * 2)?;
     if guid_end.checked_add(3)? != end {
@@ -434,9 +421,6 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
         .then_some(count)
 }
 
-/// The token-independent frame length that a `Revolve` scope has when its
-/// result-body node list names one body. Each further node adds one marked
-/// reference to the frame.
 fn one_body_revolve_length(bytes: &[u8], scope: &DesignParameterScope) -> Option<u64> {
     let length = parameter_scope_payload_length(scope)?;
     let further = revolve_result_body_nodes(bytes, scope)
@@ -453,7 +437,6 @@ fn referenced_boolean_revolve_frame(length: u64, count: usize) -> bool {
     matches!((length, count), (373, 8) | (384, 9))
 }
 
-/// A referenced-angle `Revolve` scope whose angle owner can store a negative angle.
 fn referenced_angle_revolve_construction(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -611,12 +594,8 @@ fn typed_unmarked_u32_one_revolve_construction(
     })
 }
 
-/// Token-independent frame length of the typed-reference one-sided
-/// fixed-angle `Revolve` scope.
 const TYPED_UNMARKED_U32_ONE_REVOLVE_LENGTH: u64 = 900;
 
-/// A to-object `Revolve` scope: a marked or unmarked prologue with extent
-/// kind `1`, a zero-valued owner, and one target group for each side.
 fn to_object_revolve_construction(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -810,12 +789,8 @@ pub(super) fn loft_lists_loss(
     })
 }
 
-/// The `Loft` scope type version that settles the place of the tangent-edge
-/// merge flag in the four-flag prefix forms and of the end conditions.
 const SETTLED_LOFT_VERSION: u32 = 9;
 
-/// The name of `type_version`, the version that the scope class row states,
-/// where it is not `SETTLED_LOFT_VERSION`.
 fn unsettled_loft_version(type_version: Option<u32>) -> Option<String> {
     match type_version {
         Some(SETTLED_LOFT_VERSION) => None,
@@ -824,8 +799,6 @@ fn unsettled_loft_version(type_version: Option<u32>) -> Option<String> {
     }
 }
 
-/// The loss of a Loft that states the merge flag of an unsettled scope type
-/// version.
 pub(super) fn loft_merge_flag_loss(
     scope: &DesignParameterScope,
     construction: &path_features::DesignLoftConstruction,
@@ -842,8 +815,6 @@ pub(super) fn loft_merge_flag_loss(
     )))
 }
 
-/// The loss of a Loft that states an end condition of an unsettled scope type
-/// version.
 pub(super) fn loft_end_condition_loss(
     scope: &DesignParameterScope,
     construction: &path_features::DesignLoftConstruction,
@@ -859,7 +830,6 @@ pub(super) fn loft_end_condition_loss(
     )))
 }
 
-/// The lists and the end conditions of a Loft scope body.
 struct LoftBody {
     sections: Vec<u32>,
     rails: Vec<u32>,
@@ -869,15 +839,11 @@ struct LoftBody {
     last_condition: Option<path_features::DesignLoftEndCondition>,
 }
 
-/// The end-condition block of a Loft scope body.
 struct LoftEnd {
     /// The condition, in a body form that has the condition word.
     condition: Option<path_features::DesignLoftEndCondition>,
 }
 
-/// The end-condition block at `at`: the head, the angle reference, the
-/// condition word of a body form that has one, and the weight reference. A
-/// block with a reference that `members` does not list has no condition.
 fn loft_end_condition(
     bytes: &[u8],
     members: &[&u32],
@@ -922,7 +888,6 @@ fn loft_end_condition(
     })
 }
 
-/// The reading of the Loft scope body that starts at `body`.
 fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> Option<LoftBody> {
     let members = scope.reference_members().values().collect::<Vec<_>>();
     let counted = |at: &mut usize| -> Option<Vec<u32>> {
@@ -1384,9 +1349,6 @@ pub(super) fn exact_path_feature_construction(
     }
 }
 
-/// The form of the six-lane Sweep scope body whose result-operation u32 starts
-/// at `operation`. The orientation u32 of the short form stands where the other
-/// form stores a scalar-owner reference.
 fn six_lane_form(bytes: &[u8], operation: usize) -> SweepForm {
     if is_short_sweep(bytes, operation).unwrap_or(false) {
         SweepForm::ShortSix
@@ -1435,8 +1397,6 @@ fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize, form: SweepForm) -> O
         .flatten()
 }
 
-/// Whether the Sweep scope body of `form` whose result-operation u32 starts at
-/// `operation` names a guide-rail group.
 fn sweep_names_rail(bytes: &[u8], operation: usize, form: SweepForm) -> bool {
     let names = |field: usize| {
         operation
@@ -1452,7 +1412,6 @@ fn sweep_names_rail(bytes: &[u8], operation: usize, form: SweepForm) -> bool {
     }
 }
 
-/// The profile scaling of a six-lane Sweep scope that names a guide rail.
 fn sweep_profile_scaling(
     bytes: &[u8],
     operation: usize,
@@ -1481,9 +1440,6 @@ fn sweep_profile_scaling(
     }
 }
 
-/// The section-orientation word in the Sweep scope body of `form` whose
-/// result-operation u32 starts at `operation`. The word is a known
-/// orientation, follows a marked reference and precedes a u32 one.
 fn sweep_orientation(
     bytes: &[u8],
     operation: usize,

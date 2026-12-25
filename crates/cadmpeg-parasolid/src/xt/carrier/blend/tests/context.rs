@@ -32,7 +32,6 @@ fn spine_model(count: u32) -> (CadIr, CurveId) {
 #[test]
 fn in_memory_spine_inverse_accepts_normal_input_under_default_policy() {
     let (ir, curve) = spine_model(2);
-    // This test asserts the default policy.
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("empty in-memory root is admitted");

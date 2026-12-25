@@ -34,13 +34,9 @@ use crate::history::{Curve, Frame, History, Operation};
 
 const AUTOGRAPH_ATTRIBUTE: &str = "Autograph-Alibre-attrib";
 const STATE_ATTRIBUTE: &str = "StateID-Alibre-attrib";
-/// The most a sketch origin may lie from the plane of its face, in millimetres.
 const PLANE_TOLERANCE: f64 = 1.0e-6;
-/// The most the dot product of the sketch normal and the face normal may lie
-/// below 1 in magnitude.
 const NORMAL_TOLERANCE: f64 = 1.0e-9;
 
-/// One face of the body that its records name.
 struct Named {
     face: FaceId,
     name: TopoName,
@@ -50,7 +46,6 @@ struct Named {
     plane: Option<([f64; 3], [f64; 3])>,
 }
 
-/// One face of the body that a fillet-face record names.
 struct FilletFace {
     record: u32,
     face: FaceId,
@@ -60,14 +55,11 @@ struct FilletFace {
     edge: (u32, u32),
 }
 
-/// The face that a fillet made in the place of one edge.
 pub(crate) struct Blend<'a> {
     pub(crate) face: &'a FaceId,
-    /// The faces beside the edge.
     pub(crate) sides: [&'a FaceId; 2],
 }
 
-/// The face records that name one face of the body each.
 pub(crate) struct Selections {
     autograph: Autograph,
     /// The faces by the records they carry: the face record, then the piece
@@ -79,8 +71,6 @@ pub(crate) struct Selections {
     split: BTreeMap<u32, usize>,
 }
 
-/// The records of an `Autograph-Alibre-attrib` value `[#<n>(#<p>)*]`: the face
-/// record, then a piece record for each split that made the face.
 fn records_of(text: &str) -> Option<Vec<u32>> {
     text.strip_prefix("[#")?
         .strip_suffix(']')?
@@ -89,8 +79,6 @@ fn records_of(text: &str) -> Option<Vec<u32>> {
         .collect()
 }
 
-/// The face records that a later feature split: the first record of every
-/// face whose `Autograph-Alibre-attrib` states piece records.
 pub(crate) fn split_records(ir: &CadIr) -> BTreeSet<u32> {
     face_attributes(ir, AUTOGRAPH_ATTRIBUTE)
         .filter_map(|(_, value)| match value {
@@ -111,12 +99,6 @@ fn native(text: &str) -> Option<NativeName> {
     })
 }
 
-/// The role of a face of `record`, made by `operation`. For an extrusion, the
-/// front face is the cap on the plane of the sketch, whichever way the
-/// extrusion runs, the back face is the cap at the far end of the span, and a
-/// lateral face is swept from a sketch entity. A loft names its first and
-/// last section caps. A revolution names its angle-zero and end-angle caps.
-/// The remaining records keep their code.
 fn role(record: &FaceRecord, operation: &Operation) -> GenerationRole {
     match (operation, record.kind, record.code) {
         (Operation::Extrude { .. }, EXTRUSION_KIND, FaceCode::Front) => GenerationRole::Start,
@@ -134,7 +116,6 @@ fn role(record: &FaceRecord, operation: &Operation) -> GenerationRole {
     }
 }
 
-/// The discriminator of a face record, where it states exactly one.
 fn discriminator(record: &FaceRecord) -> Option<u32> {
     match record.numbers.as_slice() {
         [number] => Some(*number),
@@ -142,11 +123,6 @@ fn discriminator(record: &FaceRecord) -> Option<u32> {
     }
 }
 
-/// The sketch curve that sweeps the lateral face `record` of an extrusion or a
-/// revolution: the line or circle of the profile sketch whose number is the one
-/// discriminator of the record. `None` for any other record, and where the
-/// sketch holds no line or circle of that number: no committed file shows the
-/// wall of another curve.
 fn generator(record: &FaceRecord, operation: &Operation, history: &History) -> Option<Generator> {
     let sketch = match (operation, record.kind, record.code) {
         (Operation::Extrude { sketch, .. }, EXTRUSION_KIND, FaceCode::Lateral)
@@ -166,11 +142,6 @@ fn generator(record: &FaceRecord, operation: &Operation, history: &History) -> O
         .map(Generator::SketchEntity)
 }
 
-/// The name that the face record `record` gives to its face, where the state
-/// of the record is a state of `history` whose feature is `features` at that
-/// position and the record holds at most one discriminator. The name states the
-/// generating sketch curve where the discriminator names one, and the
-/// discriminator itself otherwise.
 fn generated(
     autograph: &Autograph,
     history: &History,
@@ -197,9 +168,6 @@ fn generated(
     })
 }
 
-/// The name of the face that the records `records` give: the name of the first
-/// record, split by the feature of each piece record in turn. A piece record
-/// names the piece by the face of the splitting feature that bounds it.
 fn name_of(
     autograph: &Autograph,
     history: &History,
@@ -225,7 +193,6 @@ fn name_of(
     Some(name)
 }
 
-/// The value of the last position of the attribute `name` of each face.
 fn face_attributes<'a>(
     ir: &'a CadIr,
     name: &'a str,
@@ -243,7 +210,6 @@ fn face_attributes<'a>(
         )
 }
 
-/// The pick of the vertex where three faces meet.
 fn meeting(faces: [&Named; 3]) -> Picked {
     Picked::new(PickTarget::Entity(TopoName::Meeting {
         faces: faces.map(|face| face.name.clone()).into(),
@@ -252,9 +218,6 @@ fn meeting(faces: [&Named; 3]) -> Picked {
 }
 
 impl Selections {
-    /// The selections of `autograph` against the faces of `ir`, where the
-    /// state of a face record is a state of `history` whose feature is
-    /// `features` at that position.
     pub(crate) fn new(
         ir: &CadIr,
         autograph: Autograph,
@@ -328,7 +291,6 @@ impl Selections {
                 },
             );
         }
-        // Two records that state one name name no face.
         let mut seen = BTreeSet::new();
         let mut repeated = BTreeSet::new();
         for entry in named.values() {
@@ -345,8 +307,6 @@ impl Selections {
         }
     }
 
-    /// The face that the face record `record` names, where no later feature
-    /// split it.
     fn whole(&self, record: u32) -> Option<&Named> {
         if self.split.contains_key(&record) {
             return None;
@@ -354,8 +314,6 @@ impl Selections {
         self.named.get(&[record][..])
     }
 
-    /// The number of faces of the body that the face which `signature` selects
-    /// was split into by a later feature, where it was.
     pub(crate) fn split_into(&self, signature: &str) -> Option<usize> {
         let Target::Face(record) = self.autograph.target(signature)? else {
             return None;
@@ -363,7 +321,6 @@ impl Selections {
         self.split.get(&record).copied()
     }
 
-    /// The origin and normal of each planar face of the body.
     fn planes(ir: &CadIr) -> BTreeMap<&FaceId, ([f64; 3], [f64; 3])> {
         let surfaces: BTreeMap<_, _> = ir
             .geometry
@@ -392,7 +349,6 @@ impl Selections {
             .collect()
     }
 
-    /// The name table entries of the faces that have a name.
     pub(crate) fn entries(&self) -> BTreeMap<EntityRef, NameEntry> {
         self.named
             .values()
@@ -408,12 +364,6 @@ impl Selections {
             .collect()
     }
 
-    /// The face that `signature` selects, as a pick of the face by its name,
-    /// which the name table of the design gives to the face of the body (a
-    /// pick states `resolved` only where the document stores the state it
-    /// anchors in). `frame` is the frame of a
-    /// sketch that lies on the face: the face must be planar and hold the
-    /// frame's origin, with the frame's normal along its own.
     pub(crate) fn face(&self, signature: &str, frame: Option<&Frame>) -> Option<Picked> {
         let Target::Face(record) = self.autograph.target(signature)? else {
             return None;
@@ -435,8 +385,6 @@ impl Selections {
         })
     }
 
-    /// The feature that made `face`, where one face record names it and no
-    /// later feature split it.
     pub(crate) fn maker(&self, face: &FaceId) -> Option<&FeatureId> {
         let (records, _) = self.named.iter().find(|(_, entry)| entry.face == *face)?;
         let [record] = records.as_slice() else {
@@ -448,9 +396,6 @@ impl Selections {
         }
     }
 
-    /// The face that `fillet` made in the place of the edge that `signature`
-    /// selects, where one fillet-face record states that edge and no later
-    /// feature split the face.
     pub(crate) fn blend(&self, signature: &str, fillet: &FeatureId) -> Option<Blend<'_>> {
         let Target::Edge(first, second) = self.autograph.target(signature)? else {
             return None;
@@ -469,8 +414,6 @@ impl Selections {
         })
     }
 
-    /// The end of the edge that `signature` selects on the sketch plane, where
-    /// the edge lies between two side faces of one extrusion.
     pub(crate) fn fillet_start(&self, signature: &str) -> Option<Picked> {
         let Target::Edge(a, b) = self.autograph.target(signature)? else {
             return None;
@@ -502,8 +445,6 @@ impl Selections {
         Some(meeting([a, b, cap]))
     }
 
-    /// The end of the edge that `signature` selects at the face `end`, by the
-    /// names of the three faces that meet there.
     pub(crate) fn corner(&self, signature: &str, end: &FaceId) -> Option<Picked> {
         let Target::Edge(a, b) = self.autograph.target(signature)? else {
             return None;
@@ -519,8 +460,6 @@ impl Selections {
         ]))
     }
 
-    /// The edge that `signature` selects, as a pick of the edge by the names
-    /// of the two faces beside it.
     pub(crate) fn edge(&self, signature: &str) -> Option<Picked> {
         let Target::Edge(first, second) = self.autograph.target(signature)? else {
             return None;
@@ -633,8 +572,6 @@ mod tests {
                 mint("sketch-entity", 11_u32).unwrap()
             ))
         );
-        // A point sweeps no wall, a number the block does not state at its
-        // position names no curve, and two numbers name no one curve.
         for numbers in [vec![1], vec![3], vec![65537], vec![2, 1], Vec::new()] {
             assert_eq!(generator(&record(numbers), &extrude, &history), None);
         }

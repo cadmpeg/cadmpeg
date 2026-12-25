@@ -20,7 +20,6 @@ use super::decode;
 use crate::test_support::test_cfb::legacy_cfb_with_ug_part;
 use crate::NxCodec;
 
-/// The one match naming the reporting format.
 fn primary(dialects: Option<&DialectLayers>) -> &DialectMatch {
     let layers = dialects.expect("NX reports dialect layers");
     assert_eq!(
@@ -49,7 +48,6 @@ fn the_modern_container_reports_the_splmsstr_row_at_inspect_and_decode() {
     assert_eq!(matched.declared()["splmsstr_version"], "6");
     assert!(!matched.declared().contains_key("ugii_version"));
     assert_eq!(matched.declared().len(), 1);
-    // The summary's container kind and its dialect id come from one enum.
     assert_eq!(summary.container_kind, "splmsstr");
 
     let result = decode(prt_with_indexed_om_section());
@@ -116,8 +114,6 @@ fn residual_parasolid_layer_is_present_in_decode_losses() {
 
 #[test]
 fn a_file_matching_neither_container_never_reaches_a_dialect_match() {
-    // `nx:unknown` is declared in the registry and refused here: the scan
-    // returns an error, so no summary and no report exist to carry the row.
     let mut bytes = single_part_prt();
     bytes[..8].copy_from_slice(b"NOTSPLMS");
 

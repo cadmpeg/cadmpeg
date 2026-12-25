@@ -14,8 +14,6 @@ use crate::records::feature::extrude::{
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::lp_utf16;
 
-/// Append the label, the fixed tail and the paired header that close a
-/// synthetic scope record.
 fn close_scope_record(
     bytes: &mut Vec<u8>,
     label: &str,
@@ -34,7 +32,6 @@ fn close_scope_record(
     bytes.extend_from_slice(&record_index.to_le_bytes());
 }
 
-/// Parse the scope record at the start of `bytes`.
 fn parse_scope_at_start(
     bytes: &[u8],
     record_index: u32,
@@ -50,15 +47,12 @@ fn parse_scope_at_start(
     .unwrap()
 }
 
-/// The side extents that a shifted prologue states.
 struct ShiftedSides {
     discriminators: [u32; 2],
     offsets: [u64; 2],
     extent: DesignExtrudeExtent,
 }
 
-/// The solid `LegacyShifted` prologue whose fixed block starts with the
-/// operation word at `operation_at`.
 fn legacy_shifted(
     operation_at: u64,
     operation: DesignExtrudeOperation,
