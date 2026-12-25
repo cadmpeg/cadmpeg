@@ -149,13 +149,11 @@ mod tests {
         )
     }
 
-    fn targets(entities: &[SketchEntity<Planar>]) -> Option<Vec<PickTarget>> {
-        Some(
-            entities
-                .iter()
-                .map(|entity| PickTarget::SketchEntity(entity.id.clone()))
-                .collect(),
-        )
+    fn targets(entities: &[SketchEntity<Planar>]) -> Vec<PickTarget> {
+        entities
+            .iter()
+            .map(|entity| PickTarget::SketchEntity(entity.id.clone()))
+            .collect()
     }
 
     #[test]
@@ -163,7 +161,7 @@ mod tests {
         let entities = [entity("second", false), entity("first", false)];
         assert_eq!(
             picked(&entities, &records(&entities), Some(3)),
-            targets(&entities)
+            Some(targets(&entities))
         );
     }
 
@@ -172,7 +170,7 @@ mod tests {
         let entities = [entity("stated", false), entity("line/end-point", false)];
         assert_eq!(
             picked(&entities, &records(&entities[..1]), Some(2)),
-            targets(&entities[..1])
+            Some(targets(&entities[..1]))
         );
     }
 
@@ -184,7 +182,7 @@ mod tests {
             records.insert(entities[1].id.clone(), Some(helper));
             assert_eq!(
                 picked(&entities, &records, Some(2)),
-                targets(&entities[..1])
+                Some(targets(&entities[..1]))
             );
         }
     }
