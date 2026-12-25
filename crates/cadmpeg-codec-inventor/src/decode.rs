@@ -18,7 +18,7 @@ use cadmpeg_container::property_set::SUMMARY_INFORMATION;
 use cadmpeg_core::decode::{index_from_u32, ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::projection::project_layer;
@@ -3108,25 +3108,20 @@ fn project_preview_asset(
         admitted_entities,
         "admit Inventor preview asset entity",
     )?;
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(bytes.len()),
+    let mut asset = Asset::embed(
+        ctx,
         "retain Inventor preview asset",
-    )?;
-    let data = bytes.to_vec();
-    Asset::try_new(
         AssetId::compose(
             &cadmpeg_ir::identity_namespace!("inventor", "document", "asset"),
             cadmpeg_ir::identity_key!("preview-").then(ordinal),
         ),
-        Some("document preview".into()),
-        Some(media_type.into()),
-        AssetContent::Embedded {
-            data: cadmpeg_ir::assets::AssetData::new(data)
-                .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?,
-        },
-        native_record_id(native_id.to_owned()),
-    )
-    .map_err(CodecError::Malformed)
+        Some("document preview"),
+        Some(media_type),
+        bytes,
+    )?
+    .ok_or_else(|| CodecError::malformed("asset data must not be empty"))?;
+    asset.native_ref = native_record_id(native_id.to_owned());
+    Ok(asset)
 }
 
 fn project_protein_state(

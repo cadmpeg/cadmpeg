@@ -8,10 +8,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{image_media_type, Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
@@ -181,19 +181,19 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
                 let id = AssetId::mint(model_id("asset", &entry, "file"))
                     .map_err(CodecError::malformed)?;
                 if !stated.contains_key(&id) {
-                    let len = u64_from_index(bytes.len());
-                    self.ctx.retain_bytes(len, "retain FreeCAD included file")?;
-                    let Some(data) = AssetData::new(bytes.to_vec()) else {
+                    let Some(mut asset) = Asset::embed(
+                        self.ctx,
+                        "retain FreeCAD included file",
+                        id.clone(),
+                        Some(name.as_str()).filter(|name| !name.trim().is_empty()),
+                        image_media_type(name),
+                        bytes,
+                    )?
+                    else {
                         continue;
                     };
-                    let asset = Asset::try_new(
-                        id.clone(),
-                        Some(name.clone()).filter(|name| !name.trim().is_empty()),
-                        media_type(name),
-                        AssetContent::Embedded { data },
-                        native_record_id(entry),
-                    );
-                    stated.insert(id.clone(), asset.map_err(CodecError::malformed)?);
+                    asset.native_ref = native_record_id(entry);
+                    stated.insert(id.clone(), asset);
                 }
                 shown.push(id);
             }
@@ -202,6 +202,43 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
             }
         }
         Ok(shown)
+    }
+
+    /// The picture of a symbol whose `Symbol` text is SVG markup, as an asset.
+    pub(crate) fn symbol_picture(
+        &mut self,
+        stated: &mut BTreeMap<AssetId, Asset>,
+    ) -> Result<Option<AssetId>, CodecError> {
+        let markup = self
+            .stored("Symbol")?
+            .filter(|property| property.type_name == "App::PropertyString")
+            .and_then(|property| Some((property, attribute(property, "String")?)))
+            .filter(|(_, text)| text.contains('<'));
+        let Some((property, text)) = markup else {
+            return Ok(None);
+        };
+        match self.ctx.parse_xml(text, "drawing symbol SVG") {
+            Ok(xml) if xml.root_element().has_tag_name("svg") => {}
+            Err(CodecError::ResourceLimit(limit)) => return Err(CodecError::ResourceLimit(limit)),
+            _ => return Ok(None),
+        }
+        let id = AssetId::mint(model_id("asset", &property.id, "text"))
+            .map_err(CodecError::malformed)?;
+        let Some(mut asset) = Asset::embed(
+            self.ctx,
+            "retain FreeCAD symbol picture",
+            id.clone(),
+            None,
+            Some("image/svg+xml"),
+            text.as_bytes(),
+        )?
+        else {
+            return Ok(None);
+        };
+        asset.native_ref = native_record_id(property.id.clone());
+        stated.insert(id.clone(), asset);
+        self.consumed.insert("Symbol");
+        Ok(Some(id))
     }
 
     /// Gives `place` every property no member states, under its own name, or
@@ -219,19 +256,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
             }
         }
     }
-}
-
-fn media_type(name: &str) -> Option<String> {
-    let (_, extension) = name.rsplit_once('.')?;
-    let media_type = match extension.to_ascii_lowercase().as_str() {
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "bmp" => "image/bmp",
-        "gif" => "image/gif",
-        _ => return None,
-    };
-    Some(media_type.to_owned())
 }
 
 fn is_link_type(type_name: &str) -> bool {
@@ -280,14 +304,6 @@ pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&
         .attributes
         .get("value")
         .map(String::as_str)
-}
-
-/// The value element of a property that has one.
-fn sole_value(property: &PropertyRecord) -> Option<&ValueRecord> {
-    match property.values() {
-        [value] => Some(value),
-        _ => None,
-    }
 }
 
 /// The object a link names, then each sub-element it selects after it and a
@@ -405,14 +421,19 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             Some(NativeOption::text(attribute(property, tag)?))
         }
         "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyDirection" => {
-            let vector = vector_value(sole_value(property)?)?;
+            let vector = vector_value(property.sole_value("PropertyVector")?)?;
             let [x, y, z] = vector.get();
             FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }).map(NativeOption::Vector)
         }
         "App::PropertyPosition" => {
-            point(vector_value(sole_value(property)?)?).map(NativeOption::Point)
+            point(vector_value(property.sole_value("PropertyVector")?)?).map(NativeOption::Point)
         }
-        "App::PropertyColor" => integer(sole_value(property)?.attributes.get("value")?),
+        "App::PropertyColor" => integer(
+            property
+                .sole_value("PropertyColor")?
+                .attributes
+                .get("value")?,
+        ),
         "App::PropertyStringList" => items("String", "value", &|text: &str| {
             Some(NativeOption::text(text))
         }),

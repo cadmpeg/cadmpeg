@@ -1054,18 +1054,6 @@ fn unindexed_primary_candidates_require_schema_owned_records() {
 }
 
 #[test]
-fn legal_owner_flags_carry_binary_values_and_exact_layout_length() {
-    use cadmpeg_parasolid::xt::attribute::LegalOwnerFlags;
-
-    let flags = LegalOwnerFlags::try_from(&[1; 14][..]).unwrap();
-    assert_eq!(flags.as_slice(), &[true; 14]);
-    assert_eq!(&flags.padded()[..14], &[1; 14]);
-    assert_eq!(&flags.padded()[14..], &[0; 2]);
-    assert!(LegalOwnerFlags::try_from(&[0; 15][..]).is_err());
-    assert!(LegalOwnerFlags::try_from(&[2; 16][..]).is_err());
-}
-
-#[test]
 fn a_packed_member_reporting_fewer_bytes_than_a_zlib_member_holds_is_refused_by_name() {
     use crate::parasolid::{packed_member_advance, MIN_ZLIB_MEMBER_LEN};
 

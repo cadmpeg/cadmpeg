@@ -57,7 +57,7 @@ use crate::om::store_version;
 fn swp104_payload_leading_branch(
     record: crate::om::operation_record::OperationPayload<'_>,
 ) -> Option<crate::om::Swp104PayloadLeadingBranch> {
-    crate::om::swp104_payload_leading_branch(record).unwrap()
+    crate::om::swp104_payload_leading_branch(record)
 }
 use crate::om::OffsetStoreControlForm;
 use crate::om::PayloadObjectReference;

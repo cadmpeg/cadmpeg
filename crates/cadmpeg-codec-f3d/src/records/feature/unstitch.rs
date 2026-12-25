@@ -18,10 +18,3 @@ pub(crate) struct DesignUnstitchOperation {
     /// The group of the selected faces or bodies.
     pub(crate) face_group: Located<u32>,
 }
-
-rewrite_native_record!(DesignUnstitchOperation, []; {
-    chain_selection,
-    separated_bodies,
-    consumed_bodies,
-    face_group
-});

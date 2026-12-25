@@ -1021,7 +1021,7 @@ pub(crate) fn expression_records_with_model_name(
     }
     labels.sort_unstable_by_key(|left| left.0);
 
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let cache = scalar::ScalarCache::from_section(payload);
     let mut records = Vec::new();
     for (index, &(offset, label_len, backup)) in labels.iter().enumerate() {
         let end = labels
@@ -6688,7 +6688,7 @@ fn topology_rows_with_face_ids(
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
 ) -> Vec<CurveTopologyRow> {
-    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    let scalars = scalar::ScalarCache::from_section(payload);
     topology_rows_from_section(&CurveSection::new(payload, &scalars, face_ids))
 }
 
@@ -7697,7 +7697,7 @@ fn parameter_records_with_face_ids(
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
 ) -> Result<Vec<CurveParameterRecord>, cadmpeg_core::CodecError> {
-    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    let scalars = scalar::ScalarCache::from_section(payload);
     parameter_records_from_section(ctx, &CurveSection::new(payload, &scalars, face_ids))
 }
 
@@ -8316,7 +8316,7 @@ fn two_chart_pcurve_samples_with_modes_and_legacy(
     face_ids: Option<&BTreeSet<u32>>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<TwoChartSampleModes, cadmpeg_core::CodecError> {
-    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    let scalars = scalar::ScalarCache::from_section(payload);
     let section = CurveSection::new(payload, &scalars, face_ids);
     two_chart_pcurve_samples_from_section(ctx, &section, losses)
 }
@@ -8928,7 +8928,7 @@ pub(crate) fn prototype_pcurve_endpoints(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<PrototypePcurveEndpoints> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let cache = scalar::ScalarCache::from_section(payload);
     let mut result = Vec::new();
     let mut search = 0;
     while let Some(namespace) = find(payload, b"crv_array\0", search) {
