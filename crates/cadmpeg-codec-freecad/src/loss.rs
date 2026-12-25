@@ -223,6 +223,8 @@ pub(crate) enum FreecadLossCode {
     TopologyWireOwnershipRetained,
     /// A face with no boundary wire on a plane, cylinder, or cone is stated partial.
     TopologyFaceBoundaryUnstated,
+    /// A face with no surface and no triangulation has no carrier and is not stated.
+    TopologyFaceSurfaceUnstated,
     /// A face whose every boundary wire runs one seam edge out and back on one
     /// parameter-space curve encloses no area; the face is kept as stored.
     TopologyZeroAreaSeamFace,
@@ -387,6 +389,7 @@ impl FreecadLossCode {
             }
             Self::TopologyFreeVertexIncidenceRetained => "topology.free-vertex-incidence-retained",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFaceSurfaceUnstated => "topology.face-surface-unstated",
             Self::TopologyZeroAreaSeamFace => "topology.zero-area-seam-face",
             Self::TopologyRecordRepeated => "topology.record-repeated",
             Self::ProgramVersionNoncanonical => "metadata.program-version-noncanonical",
@@ -497,6 +500,7 @@ impl FreecadLossCode {
             | Self::TopologyNonBoundaryIncidenceRetained
             | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyFaceBoundaryUnstated
+            | Self::TopologyFaceSurfaceUnstated
             | Self::TopologyZeroAreaSeamFace
             | Self::TopologyRecordRepeated
             | Self::ProgramVersionNoncanonical
@@ -595,7 +599,9 @@ impl FreecadLossCode {
             | Self::TopologyNonBoundaryIncidenceRetained
             | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyRecordRepeated => LossTaxonomy::RecordNotTyped,
-            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyFaceSurfaceUnstated => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::TopologyZeroAreaSeamFace => LossTaxonomy::DecodeDiagnostic,
             Self::AppearanceTopologyColorCountMismatch
             | Self::AppearancePrimitiveSizeNotTransferred
@@ -756,6 +762,7 @@ mod tests {
                 "topology.free-vertex-incidence-retained",
                 "topology.wire-ownership-retained",
                 "topology.face-boundary-unstated",
+                "topology.face-surface-unstated",
                 "topology.zero-area-seam-face",
                 "topology.record-repeated",
                 "metadata.program-version-noncanonical",

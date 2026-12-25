@@ -29,7 +29,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{
+    decisive_path, Absence, InstanceState, Occurrence, Presence, ProductDefinition, Storage,
+};
 use cadmpeg_ir::transform::Transform;
 
 /// Largest deviation of a placement from the scaled rotation that a TRANSFORM
@@ -91,7 +93,7 @@ pub(super) struct AssemblyPart {
 }
 
 /// Why an occurrence states no INSTANCE or ASSEMBLY.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OccurrenceOmission {
     /// The prototype names no product definition of the model.
     DefinitionMissing,
@@ -99,6 +101,8 @@ pub enum OccurrenceOmission {
     ParentNotWritten,
     /// The occurrence path exceeds the deepest stated path.
     DepthLimit,
+    /// The occurrence is out of the current product.
+    Absent(Absence),
 }
 
 /// One occurrence the structure does not state.
@@ -111,7 +115,7 @@ pub struct OmittedOccurrence {
 }
 
 /// A value an occurrence record states under an assumption.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OccurrenceAssumption {
     /// The definition has this many bodies, and another INSTANCE places one
     /// of them too; an ASSEMBLY places each body by the identity, and each
@@ -173,6 +177,7 @@ struct Planner<'a> {
     definitions: BTreeMap<&'a ProductDefinitionId, &'a ProductDefinition>,
     occurrences: BTreeMap<&'a OccurrenceId, &'a Occurrence>,
     bodies: BTreeSet<&'a BodyId>,
+    presence: Presence<'a>,
     shared: BTreeMap<AssemblyKey, usize>,
     visited: BTreeSet<&'a OccurrenceId>,
     /// The INSTANCE each stated child occurrence places, shared by every
@@ -182,6 +187,9 @@ struct Planner<'a> {
     open: BTreeSet<&'a OccurrenceId>,
     /// Occurrences whose ASSEMBLY leads its chain with the definition bodies.
     held: Vec<(OccurrenceId, Vec<BodyId>)>,
+    /// The entries of `out`, each stated once for every path to its occurrence.
+    omitted: BTreeSet<(OccurrenceId, OccurrenceOmission)>,
+    assumed: BTreeSet<(OccurrenceId, OccurrenceAssumption)>,
     out: PartStructure,
 }
 
@@ -201,11 +209,14 @@ pub fn part_structure(ir: &CadIr) -> PartStructure {
             .map(|occurrence| (&occurrence.id, occurrence))
             .collect(),
         bodies: ir.geometry.bodies.iter().map(|body| &body.id).collect(),
+        presence: Presence::new(ir),
         shared: BTreeMap::new(),
         visited: BTreeSet::new(),
         stated: BTreeMap::new(),
         open: BTreeSet::new(),
         held: Vec::new(),
+        omitted: BTreeSet::new(),
+        assumed: BTreeSet::new(),
         out: PartStructure::default(),
     };
     let roots: Vec<&Occurrence> = model
@@ -229,17 +240,21 @@ pub fn part_structure(ir: &CadIr) -> PartStructure {
 
 impl<'a> Planner<'a> {
     fn omit(&mut self, occurrence: &Occurrence, cause: OccurrenceOmission) {
-        self.out.omitted.push(OmittedOccurrence {
-            occurrence: occurrence.id.clone(),
-            cause,
-        });
+        if self.omitted.insert((occurrence.id.clone(), cause)) {
+            self.out.omitted.push(OmittedOccurrence {
+                occurrence: occurrence.id.clone(),
+                cause,
+            });
+        }
     }
 
     fn assume(&mut self, occurrence: &Occurrence, cause: OccurrenceAssumption) {
-        self.out.assumed.push(AssumedOccurrence {
-            occurrence: occurrence.id.clone(),
-            cause,
-        });
+        if self.assumed.insert((occurrence.id.clone(), cause)) {
+            self.out.assumed.push(AssumedOccurrence {
+                occurrence: occurrence.id.clone(),
+                cause,
+            });
+        }
     }
 
     /// Charges each held-body occurrence one of whose BODYs another INSTANCE
@@ -332,8 +347,12 @@ impl<'a> Planner<'a> {
         Ok((key, Vec::new()))
     }
 
-    /// The INSTANCEs of one occurrence's children, in ordinal order.
-    fn child_instances(&mut self, occurrence: &'a Occurrence, depth: usize) -> Vec<InstancePart> {
+    /// The INSTANCEs of the children of the last occurrence of `path`, in
+    /// ordinal order.
+    fn child_instances(&mut self, path: &mut Vec<&'a Occurrence>) -> Vec<InstancePart> {
+        let Some(occurrence) = path.last() else {
+            return Vec::new();
+        };
         let children: Vec<&'a Occurrence> = self
             .definitions
             .get(&occurrence.prototype)
@@ -344,45 +363,66 @@ impl<'a> Planner<'a> {
             .collect();
         let mut instances = Vec::new();
         for child in children {
-            if let Some(instance) = self.child(child, depth + 1) {
-                instances.push(instance);
-            }
+            path.push(child);
+            instances.extend(self.child(child, path));
+            path.pop();
         }
         instances
     }
 
-    /// The INSTANCE of one child occurrence, or `None` when it states none.
-    /// A child occurrence states one INSTANCE for every placement of the
-    /// definition that owns it.
-    fn child(&mut self, occurrence: &'a Occurrence, depth: usize) -> Option<InstancePart> {
-        if let Some(stated) = self.stated.get(&occurrence.id) {
+    /// The INSTANCE of the child `occurrence` at `path`, or `None` when it
+    /// states none. A child occurrence states one INSTANCE for every placement
+    /// of the definition that owns it, except where an occurrence above
+    /// overrides the instance or one below it.
+    fn child(
+        &mut self,
+        occurrence: &'a Occurrence,
+        path: &mut Vec<&'a Occurrence>,
+    ) -> Option<InstancePart> {
+        let shared = decisive_path(path).len() == 1;
+        if let Some(stated) = self.stated.get(&occurrence.id).filter(|_| shared) {
             return stated.clone();
         }
         self.visited.insert(&occurrence.id);
-        if depth > MAXIMUM_DEPTH || !self.open.insert(&occurrence.id) {
+        let instance = if path.len() > MAXIMUM_DEPTH + 1 || !self.open.insert(&occurrence.id) {
             self.omit(occurrence, OccurrenceOmission::DepthLimit);
-            self.stated.insert(&occurrence.id, None);
-            return None;
+            None
+        } else {
+            let instance = self.child_instance(occurrence, path);
+            self.open.remove(&occurrence.id);
+            instance
+        };
+        if shared {
+            self.stated.insert(&occurrence.id, instance.clone());
         }
-        let instance = self.child_instance(occurrence, depth);
-        self.open.remove(&occurrence.id);
-        self.stated.insert(&occurrence.id, instance.clone());
         instance
     }
 
     /// The INSTANCE of one child occurrence the traversal enters.
-    fn child_instance(&mut self, occurrence: &'a Occurrence, depth: usize) -> Option<InstancePart> {
-        let (prototype, bodies) = match self.definition(occurrence) {
-            Ok(found) => found,
-            Err(cause) => {
-                self.omit(occurrence, cause);
-                return None;
-            }
-        };
-        let instances = self.child_instances(occurrence, depth);
+    fn child_instance(
+        &mut self,
+        occurrence: &'a Occurrence,
+        path: &mut Vec<&'a Occurrence>,
+    ) -> Option<InstancePart> {
+        let (prototype, bodies) = self.placed(occurrence, path)?;
+        let instances = self.child_instances(path);
         let part = self.part(occurrence, prototype, bodies, instances)?;
-        let placement = self.placement(occurrence);
+        let placement = self.placement(occurrence, path);
         Some(InstancePart { part, placement })
+    }
+
+    /// The prototype and the bodies of the last occurrence of `path`, or
+    /// `None` when it states no record.
+    fn placed(
+        &mut self,
+        occurrence: &Occurrence,
+        path: &[&Occurrence],
+    ) -> Option<(PrototypeKey, Vec<BodyId>)> {
+        let placed = match self.presence.absence(path) {
+            Some(absence) => Err(OccurrenceOmission::Absent(absence)),
+            None => self.definition(occurrence),
+        };
+        placed.map_err(|cause| self.omit(occurrence, cause)).ok()
     }
 
     /// The part one prototype with its bodies and child INSTANCEs states.
@@ -430,15 +470,12 @@ impl<'a> Planner<'a> {
     /// States one root occurrence and its subtree.
     fn root(&mut self, occurrence: &'a Occurrence) {
         self.visited.insert(&occurrence.id);
-        let (prototype, bodies) = match self.definition(occurrence) {
-            Ok(found) => found,
-            Err(cause) => {
-                self.omit(occurrence, cause);
-                return;
-            }
+        let mut path = vec![occurrence];
+        let Some((prototype, bodies)) = self.placed(occurrence, &path) else {
+            return;
         };
-        let instances = self.child_instances(occurrence, 0);
-        let mut placement = self.placement(occurrence);
+        let instances = self.child_instances(&mut path);
+        let mut placement = self.placement(occurrence, &path);
         if placement.is_none() {
             let wrapped = match instances.as_slice() {
                 [only] => {
@@ -460,9 +497,10 @@ impl<'a> Planner<'a> {
         self.push_assembly(vec![InstancePart { part, placement }]);
     }
 
-    /// The TRANSFORM placement of one occurrence, or `None` for the identity.
-    fn placement(&mut self, occurrence: &Occurrence) -> Option<Placement> {
-        let transform = occurrence
+    /// The TRANSFORM placement of the last occurrence of `path`, or `None` for
+    /// the identity.
+    fn placement(&mut self, occurrence: &Occurrence, path: &[&Occurrence]) -> Option<Placement> {
+        let transform = InstanceState::of(path)
             .transform
             .filter(|transform| *transform != Transform::identity())?;
         let (rotation, scale) = match transform.scaled_rigid(EPS_SCALED_ROTATION) {

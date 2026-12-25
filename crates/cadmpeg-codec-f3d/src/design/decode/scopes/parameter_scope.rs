@@ -2884,25 +2884,7 @@ pub(super) fn parse_registered_parameter_scope(
         .and_then(|at| {
             let state = kind_end.checked_add(at.state)?;
             let flags = kind_end.checked_add(at.flags)?;
-            let bit = |at: usize| match bytes.get(at)? {
-                0 => Some(false),
-                1 => Some(true),
-                _ => None,
-            };
-            let stored: [u8; 3] = bytes.get(state..state.checked_add(3)?)?.try_into().ok()?;
-            Some(scope::DesignScopeTailFlags {
-                suppression: [stored[0] != 0, stored[1] != 0],
-                unevaluated: stored[2] != 0,
-                wide_state: stored
-                    .iter()
-                    .any(|byte| *byte > 1)
-                    .then_some(cadmpeg_ir::native::bytes::NativeBytes::new(stored)),
-                state_offset: u64_from_index(state),
-                no_result: bit(flags)?,
-                rolled_back: bit(flags.checked_add(1)?)?,
-                no_result_offset: u64_from_index(flags),
-                envelope_offset: None,
-            })
+            scope::DesignScopeTailFlags::read(bytes, state, flags)
         });
         let named_references = named
             .map(|named| named.references)
