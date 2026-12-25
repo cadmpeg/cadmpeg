@@ -150,3 +150,50 @@ fn a_middle_or_a_length_of_an_infinite_line_stays_native() {
         .iter()
         .all(|relation| matches!(relation, SketchRelation::Native { .. })));
 }
+
+#[test]
+fn a_point_of_two_infinite_lines_holds_them_together() {
+    let document = sketch_document(
+        &json!([{"id": "origin", "pos": [0.0, 0.0], "fixed": true}, {"id": "p1", "pos": [7.0, 7.0]},
+            {"id": "p2", "pos": [9.0, 7.0]}, {"id": "p3", "pos": [7.0, 9.0]}]),
+        &json!([{"id": "l1", "type": "line", "a": 1, "b": 2, "infinite": true},
+            {"id": "l2", "type": "line", "a": 1, "b": 3, "infinite": true}]),
+        &json!([]),
+    );
+    let mut ir = design_ir(&document);
+    for _ in 0..2 {
+        let validation = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+        assert!(validation.is_ok(), "{:?}", validation.findings);
+        let points: Vec<_> = ir
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|entity| matches!(geometry(entity), PlanarCurve::Point(_)))
+            .collect();
+        let [joint] = points.as_slice() else {
+            panic!("{points:?}");
+        };
+        assert_eq!(joint.construction, Some(true));
+        let held: Vec<_> = ir
+            .design
+            .sketch_constraints
+            .iter()
+            .map(|constraint| constraint.relation.clone())
+            .collect();
+        let lines = ir
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|entity| matches!(geometry(entity), PlanarCurve::InfiniteLine { .. }));
+        let expected: Vec<_> = lines
+            .map(|line| SketchRelation::Coincident {
+                a: Operand::Entity(joint.id.clone()),
+                b: Operand::Entity(line.id.clone()),
+            })
+            .collect();
+        assert_eq!(expected.len(), 2);
+        assert_eq!(held, expected);
+        ir.source = None;
+        ir = design_ir(&generate(&ir));
+    }
+}

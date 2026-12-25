@@ -541,10 +541,17 @@ impl Walk<'_, '_> {
                 })
             });
         let constrained = constraints::point_operands(body);
-        let only_placing: BTreeSet<u64> = placing
+        let mut placed_lines = BTreeMap::new();
+        for &(_, point) in &placing {
+            *placed_lines.entry(point).or_insert(0_usize) += 1;
+        }
+        // A point of two infinite lines holds them together.
+        let only_placing: BTreeSet<u64> = placed_lines
             .iter()
-            .map(|&(_, point)| point)
-            .filter(|point| !roles.contains_key(point) && !constrained.contains(point))
+            .filter(|&(point, lines)| {
+                *lines == 1 && !roles.contains_key(point) && !constrained.contains(point)
+            })
+            .map(|(&point, _)| point)
             .collect();
         let has_origin = points
             .first()
@@ -573,12 +580,13 @@ impl Walk<'_, '_> {
             if is_origin {
                 origin = Some(entity_id.clone());
             }
+            let helper = is_origin || (held.is_empty() && placed_lines.contains_key(&index));
             self.ir.design.sketch_entities.push(entity_record(
                 entity_id,
                 &sketch_id,
                 PlanarCurve::Point(position),
                 held,
-                is_origin.then_some(true),
+                helper.then_some(true),
                 None,
             ));
         }
