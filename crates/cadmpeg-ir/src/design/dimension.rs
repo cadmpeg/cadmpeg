@@ -54,6 +54,19 @@ impl<T: Copy, P> Dimension<T, P> {
     }
 }
 
+impl<T, P> Dimension<T, P> {
+    /// The dimension of the opposite sign, or the complement where `T` is
+    /// `bool`. `value` gives the opposite of a literal.
+    #[must_use]
+    pub fn opposite(self, value: impl FnOnce(T) -> T) -> Self {
+        match self {
+            Self::Literal(literal) => Self::Literal(value(literal)),
+            Self::Parameter(parameter) => Self::Negated(parameter),
+            Self::Negated(parameter) => Self::Parameter(parameter),
+        }
+    }
+}
+
 /// The value type of a dimension: the kind a parameter it binds has, whether
 /// `Negated` applies to it, and the values it admits.
 pub trait Bound: DeserializeOwned {

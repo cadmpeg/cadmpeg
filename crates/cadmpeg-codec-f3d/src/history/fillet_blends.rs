@@ -12,14 +12,12 @@ use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory};
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 /// Millimetres between a blend radius and the radius of its group.
 const FILLET_BLEND_RADIUS_TOLERANCE: f64 = 1.0e-6;
@@ -905,10 +903,8 @@ pub(crate) fn bind_treatment_edges(
             let Some(previous_state) = history.states().get(previous_index) else {
                 return;
             };
-            let mut stepped_outputs: crate::history_records::fast_map::FastMap<
-                usize,
-                Option<AsmHistoricalTopology>,
-            > = crate::history_records::fast_map::FastMap::default();
+            let mut stepped_outputs: FastMap<usize, Option<AsmHistoricalTopology>> =
+                FastMap::default();
             for (position, candidate, state) in group {
                 let Some(output_state) = history.states().get(state.state) else {
                     continue;
@@ -951,9 +947,8 @@ pub(crate) fn bind_treatment_edges(
             }
         },
     );
-    let mut primary_results: crate::history_records::fast_map::FastMap<usize, _> =
-        crate::history_records::fast_map::FastMap::default();
-    let mut candidate_results = crate::history_records::fast_map::FastMap::default();
+    let mut primary_results: FastMap<usize, _> = FastMap::default();
+    let mut candidate_results = FastMap::default();
     for batch in batches {
         for (position, candidate, sets, local_notes, binding) in batch {
             match candidate {

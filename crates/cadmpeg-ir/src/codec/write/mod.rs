@@ -74,6 +74,8 @@ mod partial;
 #[doc(hidden)]
 pub use partial::{leave_out, without_faces_and_bodies, without_partial_topology, LeftOut};
 #[doc(hidden)]
+pub mod point_uses;
+#[doc(hidden)]
 pub mod record_edits;
 mod scene;
 #[doc(hidden)]
@@ -83,6 +85,8 @@ pub mod subset_lowering;
 #[doc(hidden)]
 pub mod taken_names;
 pub mod target;
+#[doc(hidden)]
+pub mod use_intervals;
 
 pub use coverage::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions,

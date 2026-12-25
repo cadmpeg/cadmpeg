@@ -7,6 +7,7 @@ type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
 use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::{nurbs_pcurve_uv, rolling_ball_jet_point};
@@ -2091,7 +2092,7 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
         let Some(object_id) = surface.object_id() else {
             continue;
         };
-        merge_targeted_surface(&mut resolved, object_id, B5Surface::Nurbs(surface.geometry));
+        insert_consistent(&mut resolved, object_id, B5Surface::Nurbs(surface.geometry));
     }
     let mut headers = HashMap::new();
     for frame in frames {
@@ -2128,7 +2129,7 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
         else {
             continue;
         };
-        merge_targeted_surface(
+        insert_consistent(
             &mut rolling,
             jet.object_id,
             B5Surface::RollingBall {
@@ -2249,21 +2250,6 @@ fn is_targeted_geometry_class(family: u8, class: u8) -> bool {
         0xa8 => matches!(class, 0x20 | 0x21 | 0x25 | 0x32 | 0x34 | 0x39),
         _ => false,
     }
-}
-
-fn merge_targeted_surface(
-    candidates: &mut HashMap<u32, Option<B5Surface>>,
-    object_id: u32,
-    surface: B5Surface,
-) {
-    candidates
-        .entry(object_id)
-        .and_modify(|stored| {
-            if stored.as_ref().is_some_and(|stored| stored != &surface) {
-                *stored = None;
-            }
-        })
-        .or_insert(Some(surface));
 }
 
 /// Resolution calls for one requested surface. An analytic offset resolves
