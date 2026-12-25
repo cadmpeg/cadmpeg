@@ -39,7 +39,6 @@ pub enum AttributeFactsPath {
 /// The owned attribute facts of one stream.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AttributeFacts {
-    /// The source that supplied the facts.
     pub(crate) path: AttributeFactsPath,
     /// Type-80 declarations joined to their type-79 identifiers.
     pub classes: Vec<AttributeClass>,
@@ -102,14 +101,10 @@ pub struct AttributeFieldName {
 pub struct AttributeInstance {
     /// Inflated-stream offset of the `00 51` record tag.
     pub(crate) offset: usize,
-    /// Stream-local record identity.
     pub(crate) xmt: NonNullXmt,
-    /// Serialized sequence value.
     pub(crate) sequence: NonZeroU32,
     /// Raw first leading reference, the owner identity.
     pub owner_xmt: u32,
-    /// Raw second leading reference, the next record of the owner's
-    /// attribute list.
     pub(crate) next_xmt: u32,
     /// Raw type-80 declaration reference.
     pub(crate) definition_xmt: u32,
@@ -402,7 +397,6 @@ fn refused_definitions(
     }
 }
 
-/// Every framed instance in a terminated node sequence that yields no record.
 fn refused_instances(
     primary: &PrimaryRecords<'_>,
     records: &[Entity51Record],
@@ -523,9 +517,6 @@ fn scanned_definitions<'a>(
     definitions
 }
 
-/// Whether the value families referenced by the instances of one definition
-/// admit the candidate field codes. A resolved record of another family
-/// contradicts the extent.
 fn extent_agrees(
     instances: &[&Entity51Record],
     values: &ValueIndex,
@@ -555,7 +546,6 @@ fn extent_agrees(
     true
 }
 
-/// The value families a declared field code assigns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ValueFamily {
     Integer,
@@ -569,8 +559,6 @@ enum ValueFamily {
     Unicode,
 }
 
-/// The value family of a declared field code; ignored and pointer codes assign
-/// no value family.
 fn value_family(field: AttributeField) -> Option<ValueFamily> {
     match field {
         AttributeField::Integer => Some(ValueFamily::Integer),
@@ -586,7 +574,6 @@ fn value_family(field: AttributeField) -> Option<ValueFamily> {
     }
 }
 
-/// Join every declaration to its resolved field names.
 fn class_facts(
     definitions: &[Declaration<'_>],
     field_names: &BTreeMap<u32, FieldNamesRecord>,
@@ -612,7 +599,6 @@ fn class_facts(
         .collect()
 }
 
-/// The ordered names of a declaration whose name list and name values resolve.
 fn resolved_field_names(
     definition: &Declaration<'_>,
     field_names: &BTreeMap<u32, FieldNamesRecord>,
@@ -642,7 +628,6 @@ fn resolved_field_names(
     names
 }
 
-/// Join every instance to its class and resolve its declared field values.
 fn instance_facts(
     instances: Vec<Entity51Record>,
     classes: &[AttributeClass],
@@ -697,7 +682,6 @@ fn instance_facts(
     facts
 }
 
-/// Resolve one trailing reference through the declared field code.
 fn field_value(
     instance_offset: usize,
     field_ordinal: u32,
@@ -728,7 +712,6 @@ fn field_value(
         .unwrap_or_else(|| unresolved_value(instance_offset, field_ordinal, reference, unresolved))
 }
 
-/// Record one unresolved value relation.
 fn unresolved_value(
     instance_offset: usize,
     field_ordinal: u32,
@@ -743,7 +726,6 @@ fn unresolved_value(
     AttributeFieldValue::Unresolved
 }
 
-/// The materialized value records indexed by stream-local identity.
 struct ValueIndex {
     families: BTreeMap<u32, Option<IndexedValue>>,
 }
@@ -857,7 +839,6 @@ impl ValueIndex {
         Self { families }
     }
 
-    /// The value family of one materialized record identity.
     fn family(&self, xmt: u32) -> Option<ValueFamily> {
         self.families
             .get(&xmt)
@@ -865,7 +846,6 @@ impl ValueIndex {
             .map(|entry| entry.family)
     }
 
-    /// The value of the one record of any family at one identity.
     fn any(&self, xmt: u32) -> Option<AttributeFieldValue> {
         self.families
             .get(&xmt)?
@@ -873,7 +853,6 @@ impl ValueIndex {
             .map(|entry| entry.value.clone())
     }
 
-    /// The value of one declared field code at one record identity.
     fn value(&self, field: AttributeField, xmt: u32) -> Option<AttributeFieldValue> {
         let declared = value_family(field)?;
         let entry = self.families.get(&xmt)?.as_ref()?;
@@ -895,7 +874,6 @@ impl ValueIndex {
     }
 }
 
-/// Retain one value record identity; a repeated identity keeps none.
 fn retain_value(
     families: &mut BTreeMap<u32, Option<IndexedValue>>,
     offset: usize,

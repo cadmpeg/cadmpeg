@@ -55,7 +55,6 @@ const DROPPED_PROPERTY: &str =
 const UNREADABLE_SPAN: &str =
     "whose physical ledger span does not read; the archive member order it states is not kept";
 
-/// Native records the archive leaves out, by the reason the write omits them.
 #[derive(Debug, Default, Clone)]
 struct Omissions(BTreeMap<&'static str, Vec<String>>);
 
@@ -64,7 +63,6 @@ impl Omissions {
         self.0.entry(reason).or_default().push(id.into());
     }
 
-    /// Declare each omitted record dropped, so the write wrapper charges it.
     fn declare(&self, native: &mut NativeDispositions) {
         for (reason, ids) in &self.0 {
             native.drop_records("fcstd", reason, ids);
@@ -81,9 +79,6 @@ fn recover(error: CodecError) -> Result<(), CodecError> {
     }
 }
 
-/// The records of `arena` that read as `T`, and the ids of those that do not.
-/// An arena that reads whole reads on workers; any other is read again one
-/// record at a time from this context's counters.
 fn read_arena<T: DeserializeOwned + Send>(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
@@ -115,11 +110,6 @@ fn read_arena<T: DeserializeOwned + Send>(
     Ok((read, unreadable))
 }
 
-/// Repack the retained entry set with a patched `Document.xml`.
-///
-/// The replay law is already settled when this runs. A [`Resolution`] comes only
-/// from [`target::retained_baseline`], so the dialect written here is the one
-/// the retained `Document.xml` declares.
 fn write_seekable(
     ctx: &DecodeContext<'_>,
     output: &mut dyn WriteSeek,
@@ -240,9 +230,6 @@ struct WriteOutcome {
     notes: Vec<String>,
 }
 
-/// The retained entries in the source archive's order: each at the lowest
-/// offset of a local header the physical ledger states for its name, then
-/// those the ledger places nowhere, in arena order.
 fn entry_order<'e, E: EntryFacts>(entries: &'e [E], physical_ledger: &[ArchiveSpan]) -> Vec<&'e E> {
     let mut offsets = HashMap::new();
     for span in physical_ledger {
@@ -262,8 +249,6 @@ fn entry_order<'e, E: EntryFacts>(entries: &'e [E], physical_ledger: &[ArchiveSp
     ordered
 }
 
-/// The `Document.xml` the archive holds, and the edits of the document it
-/// leaves out.
 struct WrittenDocument {
     xml: String,
     /// Records whose edit the output holds as the source stores them.
@@ -283,9 +268,6 @@ struct WrittenDocument {
 }
 
 impl WrittenDocument {
-    /// The written `xml`, which reads back as `graph`, with every record of
-    /// the document that `graph` does not state named as dropped. The
-    /// document's properties are `unheld.expected`.
     fn read_back_as(
         xml: String,
         graph: &Graph,
@@ -310,8 +292,6 @@ impl WrittenDocument {
     }
 }
 
-/// The properties naming an archive entry the output does not hold, by how
-/// the written `Document.xml` states them.
 struct Unheld {
     /// The document's properties as the written file states them: each
     /// property written as stored without the entries the output does not
@@ -330,11 +310,6 @@ struct Unheld {
 }
 
 impl Unheld {
-    /// Splits `unheld` into the properties written with an empty file name,
-    /// those left out (`left_out`), and those written as stored
-    /// (`as_stored`, which holds `left_out`). `written` holds the document's
-    /// properties with every `removed` file name made empty, in the order of
-    /// `originals`.
     fn split(
         written: &[PropertyRecord],
         originals: &[PropertyRecord],
@@ -438,9 +413,6 @@ fn written_document(
     };
     let mut writable = properties.to_vec();
     let mut kept = BTreeSet::new();
-    // Each property goes from its record to its stored record to as stored
-    // at most once each, so four passes settle properties that do not change
-    // how another reads back.
     for _ in 0..4 {
         let patch = patch_document(ctx, source, &writable, &kept)?;
         if fall_back(&mut writable, &mut stored, &mut kept, patch.unwritten) {
@@ -496,8 +468,6 @@ fn written_document(
     )
 }
 
-/// A patched `Document.xml`, how it reads back, and the object declarations
-/// it states.
 struct Written {
     xml: String,
     graph: Graph,
@@ -505,11 +475,6 @@ struct Written {
     stale: BTreeSet<String>,
 }
 
-/// `written` without the element of each property in `named`, which the
-/// patch writes as stored although it names an entry the output does not
-/// hold, with each such object marked as for an emptied file name (W1), and
-/// the properties left out. Where that file does not read back as `holds`
-/// accepts, `written` is returned unchanged and none is left out.
 fn without_unresolved<'p>(
     ctx: &DecodeContext<'_>,
     resolution: &Resolution<'_>,
@@ -556,10 +521,6 @@ fn without_unresolved<'p>(
     ))
 }
 
-/// `xml` without the element of each property in `named`, with the count of
-/// its container lowered, and the properties removed. A property whose
-/// element `xml` does not hold as its retained text, or whose container
-/// declares no count of its kind, stays. `None` where none is removed.
 fn without_properties(
     ctx: &DecodeContext<'_>,
     xml: &str,
@@ -651,9 +612,6 @@ fn without_properties(
     Ok(Some((output, removed)))
 }
 
-/// Moves each property in `failed` one rung down: to its stored record with
-/// the empty file name, where `stored` holds one, else into `kept`. Returns
-/// whether a property took its stored record.
 fn fall_back(
     writable: &mut [PropertyRecord],
     stored: &mut HashMap<String, PropertyRecord>,
@@ -681,14 +639,6 @@ fn fall_back(
     substituted
 }
 
-/// `Document.xml` as the source stores it, except that each property naming
-/// a `removed` archive entry is written with an empty file name and its
-/// object is marked as on the patched rung. `expected` holds the document's
-/// objects, extensions, and properties, the properties both with each
-/// `removed` file name made empty and as the document holds them. Every edit the
-/// document holds of a record the source stores otherwise is reported
-/// dropped. Where the stored `Document.xml` does not read back, the archive
-/// holds it unchanged and the report names the document.
 fn stored_document(
     ctx: &DecodeContext<'_>,
     resolution: &Resolution<'_>,
@@ -746,8 +696,6 @@ fn stored_document(
     })
 }
 
-/// The owners of the properties in `unheld` outside `kept`: those written
-/// with an empty file name.
 fn emptied_owners<'p>(
     properties: &'p [PropertyRecord],
     unheld: &BTreeSet<String>,
@@ -787,8 +735,6 @@ fn marked_objects(
     (marked, stale)
 }
 
-/// `xml` with the `Touched` marks of `marked` written, where the schema has
-/// the mark.
 fn with_touches(
     ctx: &DecodeContext<'_>,
     resolution: &Resolution<'_>,
@@ -802,8 +748,6 @@ fn with_touches(
     }
 }
 
-/// `properties` with each value attribute that names a `removed` entry made
-/// empty, and the ids of the properties that changed.
 fn without_entries(
     properties: &[PropertyRecord],
     removed: &HashSet<String>,
@@ -840,9 +784,6 @@ fn without_entries(
     (properties, unheld)
 }
 
-/// Parse a written `Document.xml` as the decoder does, or `None` where it does
-/// not read. With `resolve`, each property's archive entries are resolved
-/// against the entries the output holds.
 fn read_back(
     ctx: &DecodeContext<'_>,
     xml: &str,
@@ -873,9 +814,6 @@ fn read_back(
     }
 }
 
-/// The properties outside `kept` whose record the written graph does not
-/// state: a repeated id, a record the graph lacks or reads otherwise, or an
-/// edited value that names an archive entry the output does not hold.
 fn differing_properties(
     expected: &[PropertyRecord],
     written: &Graph,
@@ -922,8 +860,6 @@ fn differing_properties(
     differing
 }
 
-/// The properties the written graph states that the document holds no record
-/// of: a removal the patch does not write.
 fn absent_properties(expected: &[PropertyRecord], written: &Graph) -> Vec<String> {
     let expected = expected
         .iter()
@@ -937,9 +873,6 @@ fn absent_properties(expected: &[PropertyRecord], written: &Graph) -> Vec<String
         .collect()
 }
 
-/// The object and extension records whose declaration the written graph does
-/// not state as the document does, including declarations the document no
-/// longer holds.
 fn declaration_edits(
     expected_objects: &[ObjectRecord],
     expected_extensions: &[ExtensionRecord],
@@ -1088,8 +1021,6 @@ fn patch_object_touches(
     Ok(Some(output))
 }
 
-/// `Document.xml` with each property outside `kept` written over its
-/// retained span.
 struct PatchedProperties {
     xml: String,
     /// Objects an edited property is an input of.
@@ -1146,8 +1077,6 @@ fn patch_document(
     Ok(patched)
 }
 
-/// The byte range of `property`'s retained text in `source`, where it starts
-/// at or after `cursor` and `source` holds that text there.
 fn retained_span(source: &str, property: &PropertyRecord, cursor: usize) -> Option<(usize, usize)> {
     let start = usize::try_from(property.xml.start()).ok()?;
     let end = usize::try_from(property.xml.end()).ok()?;
@@ -1158,8 +1087,6 @@ const DOCUMENT_XML: &str = "FreeCAD document XML tree";
 const RETAINED_PROPERTY: &str = "FreeCAD retained property XML";
 const RETAINED_VALUE: &str = "FreeCAD retained property value XML";
 
-/// Parse XML the write holds as input of the write's session, so that every
-/// ceiling of the caller's limits refuses it with `ResourceLimit`.
 fn parse_retained<'input>(
     ctx: &DecodeContext<'_>,
     text: &'input str,

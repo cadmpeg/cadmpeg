@@ -14,10 +14,6 @@ use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
 const CLASS_NAME: &str = "moFaceRefPlnData_c";
 const CLASS_OFFSET: usize = 32;
 
-/// A lane whose objects are two operations and the object at `owner_offset`,
-/// with `data_classes` declarations of the face-plane data class at the given
-/// offsets. The first declaration is followed by a counted path of two
-/// components.
 fn lane(owner_offset: u64, data_classes: &[usize]) -> FeatureInputLane {
     let class_body = CLASS_OFFSET + 6 + CLASS_NAME.len();
     let marker = class_body + 109;

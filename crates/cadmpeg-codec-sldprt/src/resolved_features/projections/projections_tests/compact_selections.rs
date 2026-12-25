@@ -129,9 +129,6 @@ fn parameter_scalar_binding_preserves_native_reference_and_value() {
 #[test]
 fn archive_length_class_types_a_raw_scalar_value_as_a_length() {
     use crate::design_read::parameters::ParameterValue;
-    // With no display number the decoder writes the raw SI value (`0.00635`);
-    // the archive walk read that value in a `moLengthParameter_c`, so it is
-    // 6.35 mm. Without the class it stays a plain real.
     for (class, millimetres) in [
         (
             Some(crate::records::ArchiveParameterClass::Length),
@@ -248,8 +245,6 @@ fn display_relation_synthesis_preserves_reference_parameter() {
     );
 }
 
-/// A path of four local ids, as an edge vector of `fillet` whose terminal
-/// feature is `extrude`.
 fn blend_edge_vector(
     ordinal: u32,
     path: [u32; 4],
@@ -278,14 +273,12 @@ fn blend_edge_vector(
     }
 }
 
-/// A fillet over an extrusion, and the lane holding `vectors`.
 fn blend_edge_fixture(vectors: Vec<crate::records::FeatureInputEdgeSelection>) -> FeatureInputLane {
     let mut lane = bare_lane("lane");
     lane.edge_selections = vectors;
     lane
 }
 
-/// The design's fillet, with edges that it names or leaves unread.
 fn design_fillet(names: bool) -> cadmpeg_ir::design::feature::Feature {
     let picks = if names {
         cadmpeg_core::json!({"kind": "named", "value": [{"target": {"kind": "native", "value": {}}}]})
@@ -317,8 +310,6 @@ fn operand_paths(lane: &FeatureInputLane) -> Vec<String> {
 
 #[test]
 fn a_blend_selects_the_edges_outside_its_mark_record() {
-    // The mark record lists three edge references; the feature's own edge
-    // list holds the one edge it blends, written twice.
     let lane = blend_edge_fixture(vec![
         blend_edge_vector(0, [1, 4, 2, 3], true),
         blend_edge_vector(1, [4, 2, 1, 0], true),
@@ -338,8 +329,6 @@ fn a_blend_with_no_edge_outside_its_mark_record_blends_the_record_edges() {
     assert_eq!(operand_paths(&lane), ["1,4,2,3", "4,2,1,0"]);
 }
 
-/// The paths of the record edges of the chamfer of `lane`, whose vectors
-/// have the hops `hops` by vector id, and none where `hops` has no entry.
 fn record_edge_paths(
     lane: &FeatureInputLane,
     hops: &HashMap<&str, Vec<Vec<u32>>>,
@@ -357,8 +346,6 @@ fn record_edge_paths(
 
 #[test]
 fn a_chamfer_whose_one_edge_outside_its_mark_record_repeats_a_record_edge_takes_the_record_edges() {
-    // The record lists the four chamfered edges, the edge list after it holds
-    // no vectors, and the end block holds the last edge again.
     let lane = blend_edge_fixture(vec![
         blend_edge_vector(0, [2, 3, 1, 0], true),
         blend_edge_vector(1, [3, 4, 1, 0], true),
@@ -375,25 +362,21 @@ fn a_chamfer_whose_one_edge_outside_its_mark_record_repeats_a_record_edge_takes_
 #[test]
 fn a_chamfer_with_other_edges_outside_its_mark_record_keeps_them() {
     let forms = [
-        // The edge list holds the edge, and the end block holds it again.
         vec![
             blend_edge_vector(0, [1, 4, 2, 3], true),
             blend_edge_vector(1, [4, 2, 1, 0], true),
             blend_edge_vector(2, [4, 2, 1, 0], false),
             blend_edge_vector(3, [4, 2, 1, 0], false),
         ],
-        // The edge outside the record is not one of its edges.
         vec![
             blend_edge_vector(0, [1, 4, 2, 3], true),
             blend_edge_vector(1, [4, 2, 1, 0], true),
             blend_edge_vector(2, [1, 2, 1, 4], false),
         ],
-        // The record holds the one edge.
         vec![
             blend_edge_vector(0, [4, 2, 1, 0], true),
             blend_edge_vector(1, [4, 2, 1, 0], false),
         ],
-        // The records hold the one edge twice.
         vec![
             blend_edge_vector(0, [4, 2, 1, 0], true),
             blend_edge_vector(1, [4, 2, 1, 0], true),
@@ -410,8 +393,6 @@ fn a_chamfer_with_other_edges_outside_its_mark_record_keeps_them() {
 
 #[test]
 fn a_chamfer_whose_record_edges_share_a_path_takes_them_where_their_hops_name_other_edges() {
-    // The records hold two references of one path, which name two edges by
-    // their hops; the end block repeats the path.
     let lane = blend_edge_fixture(vec![
         blend_edge_vector(0, [2, 1, 1, 1], true),
         blend_edge_vector(1, [2, 1, 1, 1], true),
@@ -447,8 +428,6 @@ fn a_blend_naming_edges_by_paths_charges_the_unstated_generator() {
     );
 }
 
-/// The face that `feature` generated in `role`, with `generator` where it
-/// has one, and `index` where it has none.
 fn generated_face(
     role: cadmpeg_ir::design::names::GenerationRole,
     generator: Option<&str>,
@@ -470,7 +449,6 @@ fn generated_face(
     }
 }
 
-/// The pick of the edge between `faces`, ending on `ends`.
 fn bounded_pick(
     faces: [cadmpeg_ir::design::names::TopoName; 2],
     ends: Vec<cadmpeg_ir::design::names::TopoName>,
@@ -492,7 +470,6 @@ fn bounded_pick(
     }
 }
 
-/// The design's fillet of the edges `picks`.
 fn fillet_picking(
     picks: Vec<cadmpeg_ir::design::selection::Picked>,
 ) -> cadmpeg_ir::design::feature::Feature {
@@ -527,7 +504,6 @@ fn a_blend_whose_picked_faces_all_have_generators_charges_no_loss() {
         vec![generated_face(Start, None, 0), generated_face(End, None, 0)],
     );
     assert!(blend_losses(fillet_picking(vec![vertical])).is_empty());
-    // A two-hop edge names its bounding faces alone.
     let two_hop = bounded_pick(
         [
             generated_face(Side, Some("four"), 4),

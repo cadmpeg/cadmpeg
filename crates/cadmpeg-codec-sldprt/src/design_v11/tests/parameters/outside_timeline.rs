@@ -4,8 +4,6 @@
 use super::*;
 use crate::test_support::history::with_history;
 
-/// A reference dimension of the annotations node states no design parameter,
-/// and the note names its decoder's parameter.
 #[test]
 fn a_dimension_of_the_annotations_node_is_named_in_a_note() {
     let result = SldprtCodec
@@ -96,9 +94,6 @@ fn every_dimension_of_a_large_annotations_node_is_named() {
     }
 }
 
-/// A feature node under the annotations node states no design feature, a
-/// note names it, and the note on its dimension names its owner as a feature
-/// under that node.
 #[test]
 fn a_feature_under_the_annotations_node_is_named_with_its_dimension() {
     let result = SldprtCodec

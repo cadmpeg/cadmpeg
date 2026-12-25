@@ -80,7 +80,6 @@ pub(super) const SKETCH_CONSTRAINT_MASK: u64 = {
     mask
 };
 
-/// Decode the constraint kinds and unknown bits selected by a sketch-relation mask.
 #[must_use]
 pub(crate) fn constraint_kinds_from_state(state: u64) -> (Vec<SketchConstraintKind>, u64) {
     (
@@ -100,7 +99,6 @@ pub(crate) fn constraint_kinds_iter(state: u64) -> impl Iterator<Item = SketchCo
         )
 }
 
-/// An indexed relation reference before or after sketch identity resolution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SketchRelationReference {
     /// Indexed Design record whose identity has not been resolved.
@@ -110,7 +108,6 @@ pub(crate) enum SketchRelationReference {
 }
 
 impl SketchRelationReference {
-    /// Indexed Design record referenced by this member.
     #[must_use]
     pub(crate) fn record_index(&self) -> u32 {
         match self {
@@ -119,7 +116,6 @@ impl SketchRelationReference {
         }
     }
 
-    /// Identity after resolution, including a record with no sketch identity.
     #[must_use]
     pub(crate) fn resolved(&self) -> Option<&SketchRelationOperand> {
         match self {
@@ -143,19 +139,14 @@ impl SketchRelationReference {
     }
 }
 
-/// One first-run sketch-relation member with its offset and ordinal.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRelationMember {
-    /// Indexed record or its resolved sketch identity.
     pub(crate) reference: SketchRelationReference,
-    /// Payload offset of the member, relative to the record.
     pub(crate) offset: u32,
-    /// Count of relations already recorded on this member, when retained by the wire.
     pub(crate) relation_ordinal: Option<u32>,
 }
 
 impl SketchRelationMember {
-    /// An unresolved member with zero offset and no retained ordinal.
     #[must_use]
     #[cfg(test)]
     pub(crate) fn from_index(record_index: u32) -> Self {
@@ -167,17 +158,13 @@ impl SketchRelationMember {
     }
 }
 
-/// One return-run sketch-relation member with its offset.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRelationReturnMember {
-    /// Indexed record or its resolved sketch identity.
     pub(crate) reference: SketchRelationReference,
-    /// Payload offset of the return member, relative to the record.
     pub(crate) offset: u32,
 }
 
 impl SketchRelationReturnMember {
-    /// An unresolved return member with zero offset.
     #[must_use]
     #[cfg(test)]
     pub(crate) fn from_index(record_index: u32) -> Self {
@@ -188,12 +175,10 @@ impl SketchRelationReturnMember {
     }
 }
 
-/// A complete first member run, either unresolved or resolved throughout.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct SketchRelationMembers(pub(super) Vec<SketchRelationMember>);
 
 impl SketchRelationMembers {
-    /// Construct the unresolved source run with its member locations.
     pub(crate) fn from_indices(
         rows: impl IntoIterator<Item = (u32, usize, u32)>,
     ) -> Result<Self, CodecError> {
@@ -212,10 +197,7 @@ impl SketchRelationMembers {
         Ok(Self(members))
     }
 
-    /// Resolve every member while retaining its position metadata.
     pub(crate) fn resolve(&mut self, mut resolve: impl FnMut(u32) -> SketchRelationOperand) {
-        // Resolve every row before writing any, so a panicking resolver leaves
-        // the run unchanged.
         let resolved = self
             .0
             .iter()
@@ -258,12 +240,10 @@ impl std::ops::Deref for SketchRelationMembers {
     }
 }
 
-/// A complete return member run, either unresolved or resolved throughout.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct SketchRelationReturnMembers(Vec<SketchRelationReturnMember>);
 
 impl SketchRelationReturnMembers {
-    /// Construct the unresolved source run with its member locations.
     pub(crate) fn from_indices(
         rows: impl IntoIterator<Item = (u32, usize)>,
     ) -> Result<Self, CodecError> {
@@ -281,10 +261,7 @@ impl SketchRelationReturnMembers {
         Ok(Self(members))
     }
 
-    /// Resolve every member while retaining its position metadata.
     pub(super) fn resolve(&mut self, mut resolve: impl FnMut(u32) -> SketchRelationOperand) {
-        // Resolve every row before writing any, so a panicking resolver leaves
-        // the run unchanged.
         let resolved = self
             .0
             .iter()
@@ -326,7 +303,6 @@ impl std::ops::Deref for SketchRelationReturnMembers {
 pub(crate) struct SketchGlyphTransform([[f64; 4]; 4]);
 
 impl SketchGlyphTransform {
-    /// Native coefficients, without an affine or invertibility restriction.
     #[must_use]
     pub(crate) fn rows(self) -> [[f64; 4]; 4] {
         self.0
@@ -352,7 +328,6 @@ impl From<SketchGlyphTransform> for [[f64; 4]; 4] {
     }
 }
 
-/// Constraint mask and its matching pattern or text payload.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRelationDefinition {
     state: u64,
@@ -360,7 +335,6 @@ pub(crate) struct SketchRelationDefinition {
 }
 
 impl SketchRelationDefinition {
-    /// Reject a payload that does not match the mask's first constraint kind.
     pub(crate) fn new(
         state: u64,
         pattern: Option<SketchPatternDefinition>,
@@ -398,20 +372,17 @@ impl SketchRelationDefinition {
         Ok(Self { state, pattern })
     }
 
-    /// Source sketch-constraint bitmask.
     #[must_use]
     pub(crate) fn state(&self) -> u64 {
         self.state
     }
 
-    /// Pattern or text payload selected by the mask.
     #[must_use]
     pub(crate) fn pattern(&self) -> Option<&SketchPatternDefinition> {
         self.pattern.as_ref()
     }
 }
 
-/// Rejected sketch-relation payload or inconsistent native wire columns.
 #[derive(Debug)]
 pub(crate) struct SketchRelationPayloadError(String);
 
@@ -579,45 +550,26 @@ impl Serialize for SketchRelation {
     }
 }
 
-/// Unchecked sketch relation payload and byte frame.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRelationDraft {
-    /// Globally unique deterministic identifier for this native record.
     pub(crate) id: String,
-    /// Index of this relation record within the `BulkStream` tree.
     pub(crate) record_index: u32,
-    /// Source per-file dynamic three-digit ASCII class tag naming this relation's type.
     pub(crate) class_tag: DesignClassTag,
-    /// Byte offset of this record within its Design `BulkStream`.
     pub(crate) byte_offset: u64,
-    /// Byte offset of the constraint mask relative to the record start.
     pub(crate) state_offset: u32,
-    /// Numeric design-entity suffix of the sketch container that owns this relation.
     pub(crate) owner_reference: u32,
-    /// Full Design entity id resolved from `owner_reference`.
     pub(crate) owner_entity_id: Option<cadmpeg_core::text::NonBlankString>,
-    /// Nullable or role-specific references stored before the owner reference.
     pub(crate) auxiliary_references: ReferenceRun<u32, u32>,
-    /// Serialized count of the rectangular class's ordered optional direction
-    /// reference slots. `None` for other classes or data without a retained count.
     pub(crate) rectangular_counted_reference_count: Option<u32>,
-    /// First reference run, interleaved with per-member relation ordinals.
-    /// Its order does not define relation operand order.
     pub(crate) members: SketchRelationMembers,
-    /// Payload offset of `owner_reference`, relative to the record.
     pub(crate) owner_reference_offset: u32,
-    /// Constraint mask and the payload it selects.
     pub(crate) definition: SketchRelationDefinition,
-    /// `EntityGenesis` origin bitfield stored by the relation record, when present.
     pub(crate) entity_genesis: Option<u64>,
-    /// Second reference run in semantic member order.
     pub(crate) return_members: SketchRelationReturnMembers,
-    /// Complete variable-width source record for native replay/write.
     pub(crate) raw_bytes: Vec<u8>,
 }
 
 impl SketchRelation {
-    /// Admit a relation whose reference offsets fit its retained bytes.
     pub(crate) fn try_new(draft: SketchRelationDraft) -> Result<Self, SketchRelationPayloadError> {
         if draft.raw_bytes.len() < 24 {
             return Err(SketchRelationPayloadError(
@@ -681,7 +633,6 @@ impl SketchRelation {
         })
     }
 
-    /// Return the unchecked payload for a checked edit.
     fn into_draft(self) -> SketchRelationDraft {
         SketchRelationDraft {
             id: self.id,
@@ -702,7 +653,6 @@ impl SketchRelation {
         }
     }
 
-    /// Apply an edit only when the resulting byte frame is valid.
     pub(crate) fn try_edit(
         &mut self,
         edit: impl FnOnce(&mut SketchRelationDraft),
@@ -713,7 +663,6 @@ impl SketchRelation {
         Ok(())
     }
 
-    /// Resolve both member runs without changing their byte offsets.
     pub(crate) fn resolve_members(
         &mut self,
         mut resolve: impl FnMut(u32) -> SketchRelationOperand,
@@ -722,46 +671,38 @@ impl SketchRelation {
         self.return_members.resolve(resolve);
     }
 
-    /// Retained auxiliary references.
     pub(crate) fn auxiliary_references(&self) -> &ReferenceRun<u32, u32> {
         &self.auxiliary_references
     }
 
-    /// Retained members.
     pub(crate) fn members(&self) -> &SketchRelationMembers {
         &self.members
     }
 
-    /// Retained return members.
     pub(crate) fn return_members(&self) -> &SketchRelationReturnMembers {
         &self.return_members
     }
 
-    /// Retained raw bytes.
     pub(crate) fn raw_bytes(&self) -> &[u8] {
         &self.raw_bytes
     }
 
-    /// Owner reference offset within the retained bytes.
     pub(crate) fn owner_reference_offset(&self) -> u32 {
         self.owner_reference_offset
     }
 
-    /// Constraint kinds selected by `state`.
     #[must_use]
     #[cfg(test)]
     pub(crate) fn constraint_kinds(&self) -> Vec<SketchConstraintKind> {
         constraint_kinds_from_state(self.definition.state()).0
     }
 
-    /// Bits in `state` outside the defined constraint mask.
     #[must_use]
     #[cfg(test)]
     pub(crate) fn unknown_constraint_bits(&self) -> u64 {
         constraint_kinds_from_state(self.definition.state()).1
     }
 
-    /// Record indices of the first reference run.
     #[must_use]
     #[cfg(test)]
     pub(crate) fn member_indices(&self) -> Vec<u32> {
@@ -771,7 +712,6 @@ impl SketchRelation {
             .collect()
     }
 
-    /// Record indices of the return reference run.
     #[must_use]
     #[cfg(test)]
     pub(crate) fn return_member_indices(&self) -> Vec<u32> {
@@ -781,7 +721,6 @@ impl SketchRelation {
             .collect()
     }
 
-    /// First-run then return-run record indices.
     pub(crate) fn all_member_indices(&self) -> impl Iterator<Item = u32> + '_ {
         self.members
             .iter()
@@ -793,7 +732,6 @@ impl SketchRelation {
             )
     }
 
-    /// Resolved first-run members, empty for an unresolved run.
     #[must_use]
     #[cfg(test)]
     pub(crate) fn resolved_members(&self) -> Vec<SketchRelationOperand> {
@@ -803,7 +741,6 @@ impl SketchRelation {
             .collect()
     }
 
-    /// Resolved return-run members, empty for an unresolved run.
     #[must_use]
     #[cfg(test)]
     pub(crate) fn resolved_return_members(&self) -> Vec<SketchRelationOperand> {
@@ -888,7 +825,6 @@ fn zip_return_members(
     .try_into()
 }
 
-/// `len` copies of `pad` for absent `values`, or `values` where their length is `len`.
 fn pad_or_check<T: Clone>(
     name: &str,
     values: Vec<T>,
@@ -1120,7 +1056,6 @@ pub(crate) enum SketchRelationOperand {
 }
 
 impl SketchRelationOperand {
-    /// Indexed Design record that owns this identity.
     #[must_use]
     fn record_index(&self) -> u32 {
         match self {

@@ -36,7 +36,6 @@ mod text_owner;
 mod typed_legacy_form;
 mod unparsed_frames;
 
-/// A `MetaStream` that registers record 19 under the parameter type.
 fn parameter_type_metadata() -> Vec<u8> {
     crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
@@ -50,7 +49,6 @@ fn parameter_type_metadata() -> Vec<u8> {
     )
 }
 
-/// The owned dimension record that the wide frame fixtures edit.
 fn owned_dimension_record() -> Vec<u8> {
     parameter_record(
         Some(0xee),
@@ -62,7 +60,6 @@ fn owned_dimension_record() -> Vec<u8> {
     )
 }
 
-/// State `discriminator` in the wide form, which moves the later fields by four.
 fn widen_discriminator(frame: &mut Vec<u8>, discriminator: u64) {
     frame[22..30].copy_from_slice(&discriminator.to_le_bytes());
     frame.splice(22..22, [0; 4]);
@@ -742,8 +739,6 @@ fn legacy_parameter_owner_68_requires_its_admitted_class_and_shape() {
     )
     .is_none());
 
-    // Class tags are dynamic: a frame of the parameter-owner type is admitted
-    // under any class tag, and keeps the shape requirements.
     let evaluated = crate::records::identity::Located {
         value: 1.0,
         offset: 700,
@@ -786,8 +781,6 @@ fn legacy_parameter_owner_68_scalar_lane_stores_the_parameter_value_and_two_flag
     for flags in [[0, 0], [0, 1], [1, 0]] {
         assert!(lane(0.06, 0, flags).is_some(), "{flags:?}");
     }
-    // The lane value is the linked parameter's value, and the lane opens with
-    // its zero marker; each flag byte is zero or one.
     assert!(lane(0.5, 0, [1, 1]).is_none());
     assert!(lane(0.06, 1, [1, 1]).is_none());
     assert!(lane(0.06, 0, [2, 1]).is_none());
@@ -924,8 +917,6 @@ fn tagged_scalar_parameter_owner_can_carry_a_variant_slot() {
     assert_eq!(parsed.companion_record_index, 46);
 }
 
-/// Ends a frame's scope lane at its variant byte by dropping the zero byte
-/// that follows it.
 fn without_variant_padding(mut frame: Vec<u8>) -> Vec<u8> {
     frame.remove(frame.len() - 24);
     frame
@@ -1137,7 +1128,6 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
     assert!(owners.unparsed.is_empty());
     assert_eq!(owner.evaluated_value_offset(), 40);
 
-    // The owner of a text parameter stores the text in its scalar envelope.
     let text = parameter
         .clone()
         .with_text_value(Some(crate::records::identity::RecordedValue {
@@ -1344,7 +1334,6 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
         22,
         21,
         std::num::NonZeroU64::new(1).unwrap(),
-        // The timestamp sits 42 bytes into the plain companion prefix.
         52,
     );
     let recipe = |record_index, byte_offset| ConstructionRecipe {
@@ -1535,8 +1524,6 @@ const TYPED_PARAMETER_TAIL_TYPE: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
 const TYPED_OWNER_TYPE: &str = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
 const TYPED_SCOPE_TYPE: &str = "11111111-2222-3333-4444-555555555555";
 
-/// A typed compact parameter: owned through a typed owner reference, or a
-/// document parameter with the null owner reference.
 fn typed_parameter_record(record_index: u32, owner: Option<u32>, source_kind: &str) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -1583,7 +1570,6 @@ fn typed_compact_parameters_read_owned_and_document_forms() {
         u64::try_from(owned.len() - 60).unwrap()
     );
 
-    // The owner reference can omit its inline type GUID.
     let mut plain = owned[..30].to_vec();
     plain.push(1);
     plain.extend_from_slice(&536u64.to_le_bytes());
@@ -1605,8 +1591,6 @@ fn typed_compact_parameters_read_owned_and_document_forms() {
     );
     assert_eq!(parameter.expression_offset(), 35);
 
-    // Owner presence must agree with the document source kind, and the tail
-    // must name the typed parameter-tail type.
     assert!(
         parse_design_parameter_record(&typed_parameter_record(537, None, "AlongDistance"))
             .is_none()
@@ -1623,7 +1607,6 @@ fn typed_compact_parameters_read_owned_and_document_forms() {
     assert!(parse_design_parameter_record(&other_tail).is_none());
 }
 
-/// A scalar owner frame whose five references all use the typed spelling.
 fn typed_owner_frame(repeated_scope_tail: &[u8]) -> Vec<u8> {
     let mut frame = Vec::new();
     frame.extend_from_slice(&3u32.to_le_bytes());
@@ -1667,7 +1650,6 @@ fn typed_owner_frame_widens_every_reference_and_keeps_the_scalar_envelope() {
     assert_eq!(parsed.variant, Some(0));
     assert!(parsed.into_record("Design1", 0).is_some());
 
-    // One plain reference among typed ones is not an owner frame.
     let mut mixed = frame;
     mixed.truncate(mixed.len() - 51);
     mixed.push(1);
@@ -1698,7 +1680,6 @@ fn wide_discriminated_parameter_stores_four_zero_bytes_before_its_discriminator(
     let discriminator = parameter.family_discriminator().expect("discriminator");
     assert_eq!((discriminator.value.code(), discriminator.offset), (6, 26));
 
-    // The four bytes before the discriminator are zero.
     let mut nonzero = wide.clone();
     nonzero[24] = 1;
     assert!(parse_design_parameter_record(&nonzero).is_none());
@@ -1726,13 +1707,10 @@ fn typed_companion_prefix_moves_the_timestamp_after_the_wide_owner_reference() {
     assert_eq!(record.timestamp_micros_offset(), 1082);
     assert_eq!(record.payload_byte_offset(), Some(1098));
 
-    // A nonzero byte in the zero run after the timestamp is not a prefix.
     frame[95] = 1;
     assert!(parse_parameter_companion(&frame).is_none());
 }
 
-/// A wide discriminated document parameter whose expression is followed by
-/// nine zero bytes and `u8 1`.
 #[test]
 fn document_parameter_admits_the_ten_byte_expression_trailer() {
     let frame = |trailer: &[u8]| {
@@ -1772,8 +1750,6 @@ fn document_parameter_admits_the_ten_byte_expression_trailer() {
     assert!(parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 1, 0, 1])).is_some());
     assert!(parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 2, 0, 1])).is_none());
     assert!(parse_design_parameter_record(&frame(&[0, 0, 0, 1, 0, 0, 0, 0, 1])).is_none());
-    // The last flag byte selects a document parameter; without it the
-    // parameter is owned, here with the null owner.
     let owned = parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 0, 1, 0]))
         .expect("null-owner parameter without the document flag");
     assert_ne!(owned.kind(), DesignParameterKind::User);
@@ -1857,8 +1833,6 @@ fn wide_owned_parameter_accepts_eleven_zero_bytes_after_expression() {
     assert!(parse_design_parameter_record(&scale).is_none());
 }
 
-/// A discriminated expression trailer is four zero bytes and five flag bytes;
-/// the last flag byte is set exactly for a document parameter.
 #[test]
 fn discriminated_expression_trailer_carries_flag_bytes() {
     let with_trailer = |owner: Option<u32>, source_kind: &str, flags: [u8; 5]| {

@@ -124,7 +124,6 @@ fn every_cube_edge_has_two_opposite_sense_coedges() {
             "edge {} coedges should have opposite sense",
             edge.id
         );
-        // Partners point at each other.
         assert_eq!(coedges[0].radial_next, coedges[1].id);
         assert_eq!(coedges[1].radial_next, coedges[0].id);
     }

@@ -22,7 +22,6 @@ use crate::native::model::NativeModel;
 use crate::native::om::{ExpressionUnit, ExternalReference, ParameterFormula};
 use crate::native::structure::FastLoadComponentOccurrence;
 
-/// Length unit of the part's numeric expressions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PartLengthUnit {
     Millimeter,
@@ -110,8 +109,6 @@ fn occurrence_id(scope: &IdScope, key: &str) -> Result<OccurrenceId, CodecError>
         .ok_or_else(|| CodecError::malformed("NX assembly occurrence key is not identity key text"))
 }
 
-/// Child part selected by each distinct part reference: the k-th reference in
-/// ascending order selects the k-th ordered child when both counts agree.
 fn reference_children<'a>(
     placements: &[AssemblyPlacement],
     children: &'a AssemblyChildren,
@@ -133,8 +130,6 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// Whether any placement that both rules select gets another child file from
-/// the part-reference order than the roster prototype joins.
 fn order_contradicts_roster<'a>(
     selections: impl IntoIterator<Item = (Option<&'a str>, &'a str)>,
 ) -> bool {
@@ -144,7 +139,6 @@ fn order_contradicts_roster<'a>(
     })
 }
 
-/// Source of the child part that a placement places.
 #[derive(Debug, Clone, Copy)]
 enum PlacedChild<'a> {
     /// Prototype index of the `FastLoad` roster.

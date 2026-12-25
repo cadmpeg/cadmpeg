@@ -14,15 +14,9 @@ use crate::families::standard::records::StandardFaceBounds;
 use super::arc_bounds::source_roundoff;
 use super::{SPHERE_CENTER_COINCIDENCE_TOLERANCE, SPHERE_SECTION_ENDPOINT_TOLERANCE};
 
-/// Largest distance, in millimetres, between equal meridians at the equator. The
-/// azimuth of a meridian at an extremum of a box has the square root of the
-/// error of the box.
 const MERIDIAN_MM: f64 = 5.0e-3;
-/// Smallest part of a coordinate axis in the plane of the equator that states
-/// an azimuth.
 const EQUATORIAL_PART: f64 = 1.0e-6;
 
-/// The sphere of the two faces with its poles at the vertices.
 struct Lunes {
     center: Point3,
     radius: f64,
@@ -31,12 +25,6 @@ struct Lunes {
     across: [Vector3; 2],
 }
 
-/// The half of `circle` from the first pole to the second one that two faces of
-/// one sphere have in common. Its parameters are `[0, π]`.
-///
-/// The stored circle has the center and the radius of the sphere, so its plane
-/// is free about the poles. Each face lies between two meridians. Its box gives
-/// both when only one pair of meridians has that box.
 pub(in crate::families::standard::decode) fn common_meridian(
     circle: (FinitePoint3, PositiveLength),
     surfaces: [Option<&SurfaceGeometry>; 2],
@@ -86,7 +74,6 @@ pub(in crate::families::standard::decode) fn common_meridian(
     Some(CircleCurve::new(admitted_center, frame, admitted_radius))
 }
 
-/// The turn in `[-π, π)` from one azimuth to another.
 fn turn_between(from: f64, to: f64) -> f64 {
     (to - from + PI).rem_euclid(TAU) - PI
 }
@@ -96,8 +83,6 @@ impl Lunes {
         turn_between(left, right).abs() * self.radius <= MERIDIAN_MM
     }
 
-    /// Per coordinate: the center, the part of the pole, the greatest part of
-    /// the equator, and the azimuth of that part.
     fn coordinates(&self) -> [[f64; 4]; 3] {
         let [x, y] = self.across;
         [
@@ -108,7 +93,6 @@ impl Lunes {
         .map(|[center, pole, x, y]| [center, pole, x.hypot(y), y.atan2(x)])
     }
 
-    /// The azimuths of the start and the end of the only lune with this box.
     fn interval(&self, bounds: &StandardFaceBounds) -> Option<[f64; 2]> {
         let mut meridians = Vec::new();
         for (index, [center, pole, part, phase]) in self.coordinates().into_iter().enumerate() {
@@ -119,7 +103,6 @@ impl Lunes {
             let middle = bounds.aabb_center[index].get() - center;
             let half = bounds.aabb_half_extents[index].get();
             for (reach, phase) in [(middle + half, phase), (half - middle, phase + PI)] {
-                // The poles alone give a reach of `pole`, and no azimuth.
                 let reach = reach / self.radius;
                 if reach <= pole.abs() + allowance {
                     continue;
@@ -154,7 +137,6 @@ impl Lunes {
         source_roundoff([center, bounds.aabb_half_extents[index].get(), self.radius])
     }
 
-    /// Whether the lune from `start` to `end` has the box `bounds`.
     fn has_box(&self, start: f64, end: f64, bounds: &StandardFaceBounds) -> bool {
         let sweep = (end - start).rem_euclid(TAU);
         self.coordinates()

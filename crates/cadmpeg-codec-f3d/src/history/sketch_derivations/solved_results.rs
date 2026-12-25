@@ -12,25 +12,18 @@ use crate::design::sketches::{SketchFrame, SketchGeometry};
 use crate::history::topology_cache::BoundaryEdges;
 use crate::history_records::AsmHistoricalTopology;
 
-/// Largest distance in millimetres between a projected edge and a solved
-/// result curve at each compared point.
 const EPS_RESULT_MATCH_MM: f64 = 1.0e-3;
 
-/// Largest sine of the angle between two directions that count as parallel.
 const EPS_RESULT_DIRECTION: f64 = 1.0e-3;
 
-/// Side in millimetres of the cells that index the ends of the result curves.
 const CELL_MM: f64 = 1.0e-2;
 
-/// The three points of an edge, and its unit tangent at the middle.
 #[derive(Clone, Copy)]
 struct EdgeTrace {
     points: [Point3; 3],
     tangent: Option<Vector3>,
 }
 
-/// The start, the middle of the parameter range, and the end of each live edge
-/// that has all three.
 pub(super) struct EdgeTraces(HashMap<i64, EdgeTrace>);
 
 impl EdgeTraces {
@@ -95,14 +88,12 @@ enum ResultCurve {
     },
 }
 
-/// An edge on the plane of the sketch.
 struct Projected {
     points: [Point2; 3],
     /// The projection of the unit tangent at the middle.
     tangent: Option<[f64; 2]>,
 }
 
-/// The entity that solved results select in one model state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResultPick {
     /// No admitted entity projects to the results.
@@ -113,7 +104,6 @@ pub(super) enum ResultPick {
     Open,
 }
 
-/// How an entity compares with the results.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fit {
     No,
@@ -123,7 +113,6 @@ enum Fit {
     Yes,
 }
 
-/// The solved result curves of one projection, on the plane of its sketch.
 pub(super) struct SolvedResults {
     origin: Point3,
     axes: [Vector3; 2],
@@ -134,8 +123,6 @@ pub(super) struct SolvedResults {
 }
 
 impl SolvedResults {
-    /// `None` where a curve is not a line, an arc, or a circle, and where
-    /// there is no curve.
     pub(super) fn new(frame: &SketchFrame, results: &[SketchGeometry]) -> Option<Self> {
         let u = frame.u_axis.unit_nonzero()?;
         let normal = frame.normal.unit_nonzero()?;
@@ -171,11 +158,6 @@ impl SolvedResults {
         })
     }
 
-    /// The one edge that the references admit and whose projection is the one
-    /// result curve. `references` gives the live faces of each reference, and
-    /// `edges` its live edges. The edge is in the boundaries of two live faces
-    /// that the references name and of a face of each reference that names
-    /// faces, and it is an edge of each reference that names edges.
     pub(super) fn edge(
         &self,
         references: &[Vec<i64>],
@@ -255,9 +237,6 @@ impl SolvedResults {
         Ok(settled(found))
     }
 
-    /// The one live face whose boundary projects to the result curves: each
-    /// edge that does not project to a point is a result curve, and each result
-    /// curve is an edge. A reference must name that face.
     pub(super) fn face(
         &self,
         references: &[Vec<i64>],
@@ -309,7 +288,6 @@ impl SolvedResults {
         Ok(settled(found))
     }
 
-    /// Whether the boundary of `face` projects to the result curves.
     fn bounds(
         &self,
         face: i64,
@@ -369,7 +347,6 @@ impl SolvedResults {
         })
     }
 
-    /// The result curves that agree with the points of `edge`.
     fn fits(
         &self,
         edge: &Projected,
@@ -506,14 +483,11 @@ fn length(vector: [f64; 2]) -> f64 {
     vector[0].hypot(vector[1])
 }
 
-/// The unit direction from `first` to `second`; `None` where they are one
-/// point.
 fn direction(first: Point2, second: Point2) -> Option<[f64; 2]> {
     let length = distance(first, second);
     (length > 0.0).then(|| [(second.u - first.u) / length, (second.v - first.v) / length])
 }
 
-/// The cell of a point, as the bits of its whole-number coordinates.
 fn cell(point: Point2, shift: [f64; 2]) -> [u64; 2] {
     let index = |value: f64, shift: f64| ((value / CELL_MM).floor() + shift + 0.0).to_bits();
     [index(point.u, shift[0]), index(point.v, shift[1])]
@@ -527,9 +501,6 @@ mod tests {
     };
     use cadmpeg_ir::scalar::Length;
 
-    /// A prism over the square of side 10 at the origin, 5 high: vertices 0 to
-    /// 3 at the bottom and 4 to 7 at the top, edges 100 to 103 at the bottom,
-    /// 104 to 107 at the top, and 108 to 111 upright.
     fn prism() -> AsmHistoricalTopology {
         let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
         let positions = [0.0, 5.0]
@@ -600,7 +571,6 @@ mod tests {
         boundaries_with([])
     }
 
-    /// The boundaries of the prism, with those of `changed` in place of its own.
     fn boundaries_with<const N: usize>(changed: [(i64, Vec<i64>); N]) -> BoundaryEdges {
         [
             (BOTTOM, vec![100, 101, 102, 103]),
@@ -679,7 +649,6 @@ mod tests {
         edge_of(&prism(), curves, named)
     }
 
-    /// The prism with the middle and the tangent of `edge` replaced.
     fn bent(edge: i64, interior: [f64; 3], tangent: Option<[f64; 3]>) -> AsmHistoricalTopology {
         let mut topology = prism();
         let mut samples = topology.edge_samples.to_vec();
@@ -691,8 +660,6 @@ mod tests {
         topology
     }
 
-    /// One edge between two faces, with its start, its middle, its end, and
-    /// the tangent at its middle.
     fn one_edge(points: [[f64; 3]; 3], tangent: [f64; 3]) -> AsmHistoricalTopology {
         let [start, middle, end] = points.map(|[x, y, z]| Point3::new(x, y, z));
         AsmHistoricalTopology {
@@ -916,8 +883,6 @@ mod tests {
             )
         };
         assert_eq!(pick(&prism()), One(FRONT));
-        // The compared points of edge 108 are one point on the sketch plane,
-        // and the edge leaves the direction of projection.
         let slanted = bent(108, [0.0, 0.0, 2.5], Some([1.0, 0.0, 0.0]));
         assert_eq!(pick(&slanted), Open);
         assert_eq!(pick(&bent(108, [0.0, 0.0, 2.5], None)), Open);
@@ -1005,22 +970,17 @@ mod tests {
         let (east, west) = ([3.0, 0.0, 1.0], [-3.0, 0.0, 1.0]);
         let along = [0.0, -1.0, 0.0];
         assert_eq!(pick([east, west, east], along), One(100));
-        // A closed edge that is not on the circle at its start or its middle.
         assert_eq!(
             pick([[4.0, 0.0, 1.0], west, [4.0, 0.0, 1.0]], along),
             NoMatch
         );
         assert_eq!(pick([east, [-4.0, 0.0, 1.0], east], along), NoMatch);
-        // An open edge, and an edge whose compared points are one point.
         assert_eq!(pick([east, west, [0.0, 3.0, 1.0]], along), NoMatch);
         assert_eq!(pick([east, [3.0, 0.0, 9.0], east], along), NoMatch);
-        // A tangent that leaves the sketch plane, then the normal of the
-        // radius, by a sine on each side of the limit.
         assert_eq!(pick([east, west, east], [0.0, -1.0, 8.0e-4]), One(100));
         assert_eq!(pick([east, west, east], [0.0, -1.0, 1.2e-3]), Open);
         assert_eq!(pick([east, west, east], [8.0e-4, -1.0, 0.0]), One(100));
         assert_eq!(pick([east, west, east], [1.2e-3, -1.0, 0.0]), Open);
-        // A circle in a plane that is tilted about the line of the points.
         assert_eq!(pick([east, west, east], [0.0, -0.5, 0.75_f64.sqrt()]), Open);
         assert_eq!(pick([east, west, east], [1.0, -1.0, 0.0]), Open);
     }

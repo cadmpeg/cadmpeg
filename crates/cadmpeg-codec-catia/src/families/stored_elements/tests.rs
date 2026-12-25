@@ -8,12 +8,10 @@ use super::{Station, Store, StoredElement};
 use crate::test_support::test_b5::{append_b5_record, b5_plane_payload, coordinates};
 use crate::test_support::test_e5::append_e5_record;
 
-/// A reference to the record `distance` allocations before.
 const fn back(distance: u8) -> u8 {
     4 * distance + 1
 }
 
-/// A reference to the record `distance` allocations after.
 const fn ahead(distance: u8) -> u8 {
     4 * (distance - 1) + 3
 }
@@ -29,7 +27,6 @@ fn joined(head: &[u8], values: &[f64]) -> Vec<u8> {
     [head, &scalars(values)].concat()
 }
 
-/// An addressed plane payload with every axis component.
 fn plane(origin: [f64; 3], u: [f64; 3], v: [f64; 3]) -> Vec<u8> {
     [scalars(&origin), vec![0xc0], scalars(&u), scalars(&v)].concat()
 }
@@ -38,7 +35,6 @@ const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
 
-/// A line payload in the interval from 0 to 10.
 fn line(origin: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
     [
         scalars(&origin),
@@ -48,7 +44,6 @@ fn line(origin: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
     .concat()
 }
 
-/// The stream that states a journal of `frames`.
 fn stream(frames: &[u8]) -> Vec<u8> {
     let long = |value: usize| u32::try_from(value).expect("a u32 value").to_le_bytes();
     let mut body = vec![0; 8];
@@ -58,8 +53,6 @@ fn stream(frames: &[u8]) -> Vec<u8> {
     [&[1][..], &long(body.len()), &body].concat()
 }
 
-/// A stream of one-byte-token records. The address of a record is its ordinal
-/// from one.
 fn addressed(records: &[(u8, Vec<u8>)]) -> Vec<u8> {
     let mut frames = Vec::new();
     for (class, payload) in records {
@@ -90,8 +83,6 @@ fn point(element: Option<StoredElement>) -> [f64; 3] {
     }
 }
 
-/// A point group at address 2 whose vertex has the incidence `class` with
-/// `payload` at address 6. A plane is at address 1.
 fn point_group(class: u8, payload: Vec<u8>) -> Vec<(u8, Vec<u8>)> {
     vec![
         (0x27, plane([1.0, 2.0, 3.0], Y, Z)),
@@ -107,7 +98,6 @@ fn point_group(class: u8, payload: Vec<u8>) -> Vec<(u8, Vec<u8>)> {
 fn a_tagged_point_lies_in_the_chart_of_its_surface() {
     let records = point_group(0x04, joined(&[back(5)], &[4.0, 5.0]));
     near(point(element(&addressed(&records), 2)), [1.0, 6.0, 8.0]);
-    // A tag that names no group, and a name of no record.
     assert_eq!(element(&addressed(&records), 3), None);
     assert_eq!(element(&addressed(&records), 40), None);
 }
@@ -133,8 +123,6 @@ fn a_group_with_two_members_states_no_element() {
     assert_eq!(element(&addressed(&records), 2), None);
 }
 
-/// A line group at address 2 over the line at address 1. The curve map is at
-/// address 4, and its two ends are at the parameters 2 and 6.
 fn line_group(edge: Vec<u8>) -> Vec<(u8, Vec<u8>)> {
     let end = |distance, at| [&[0x81, back(distance), 0x81][..], &scalars(&[at]), &[5]].concat();
     vec![
@@ -188,8 +176,6 @@ fn a_tagged_one_face_sheet_is_a_plane() {
     );
 }
 
-/// An axis system at (1, 2, 3) whose group is at address 7. `on` is the plane
-/// under each face, by address.
 fn axis_system(on: [u8; 3]) -> Vec<(u8, Vec<u8>)> {
     let at = [1.0, 2.0, 3.0];
     let mut records = vec![
@@ -221,7 +207,6 @@ fn a_tagged_axis_system_has_a_face_on_each_plane_before_its_group() {
     assert_eq!(element(&addressed(&axis_system([1, 1, 2])), 7), None);
 }
 
-/// The record kinds of the framed streams.
 struct Classes {
     plane: u8,
     group: u8,
@@ -231,7 +216,6 @@ struct Classes {
     incidence: u8,
 }
 
-/// A point group 20 over the plane 10, by record identity.
 fn identified(classes: &Classes, append: impl Fn(&mut Vec<u8>, u8, u32, &[u8])) -> Vec<u8> {
     let mut bytes = Vec::new();
     append(
@@ -334,7 +318,6 @@ fn an_incidence_states_a_station_for_each_curve() {
     assert_eq!(Station::read(1, &[0x84]), None);
 }
 
-/// The face of a datum plane is a template record.
 #[test]
 fn a_template_face_lies_on_the_plane_of_its_group() {
     let mut records = Vec::new();

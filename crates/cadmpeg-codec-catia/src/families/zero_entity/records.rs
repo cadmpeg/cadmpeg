@@ -31,53 +31,34 @@ use crate::wire::bytes::{f64_le, f64_point, f64_vector};
 /// A directly decoded analytic carrier in the zero-entity `a9 03` stream.
 #[derive(Debug, Clone)]
 pub(in crate::families::zero_entity) struct ZeroEntitySurface {
-    /// Offset of the framed record in the file.
     pub(super) pos: usize,
-    /// The decoded surface carrier.
     pub(super) geometry: SurfaceGeometry,
 }
 
-/// One face-local support occurrence owned by a zero-entity surface carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ZeroEntitySupportOccurrence {
-    /// Offset of the framed `21xx` record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal in the zero-entity stream.
     pub(crate) record_ordinal: u32,
-    /// Complete two-byte record tag.
     pub(crate) tag: [u8; 2],
     /// Face-local support slot stored by the framed token at record offset 12.
     pub(crate) face_local_slot: u32,
-    /// Stored UV endpoints when this support family carries them inline.
     pub(crate) uv_endpoints: Option<[[FiniteReal; 2]; 2]>,
-    /// Complete parameter-space curve carried by the support record.
     pub(crate) pcurve: Option<PcurveGeometry>,
-    /// Exact model-space carrier derived from the pcurve and owning surface.
     pub(crate) model_curve: Option<CurveGeometry>,
-    /// Exact procedural model-space carrier derived from the pcurve and owning surface.
     pub(crate) model_curve_construction: Option<ProceduralCurveDefinition>,
-    /// Model-carrier parameters at the two stored UV endpoints.
     pub(crate) model_parameters: Option<[FiniteReal; 2]>,
-    /// Surface point at the midpoint of the bounded pcurve parameter interval.
     pub(crate) model_midpoint: Option<FinitePoint3>,
-    /// UV endpoints lifted through the owning surface carrier.
     pub(crate) model_endpoints: Option<[FinitePoint3; 2]>,
 }
 
-/// One surface carrier and its maximal following `21xx` support run.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ZeroEntitySupportRun {
-    /// Offset of the owning surface-carrier record.
     pub(crate) carrier_pos: usize,
-    /// One-based global record ordinal of the owning surface carrier.
     pub(crate) carrier_record_ordinal: u32,
-    /// Positionally aligned face record when the complete rosters agree.
     pub(crate) face: Option<ZeroEntityFace>,
-    /// Face-local support occurrences in storage order.
     pub(crate) supports: Vec<ZeroEntitySupportOccurrence>,
 }
 
-/// Terminal control byte following a zero-entity face allocation lane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ZeroEntityFaceControl {
     /// Negative face-to-surface orientation, stored as `0x03`.
@@ -103,20 +84,13 @@ impl ZeroEntityFaceControl {
     }
 }
 
-/// One counted zero-entity `5fxx` face record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ZeroEntityFace {
-    /// Offset of the framed face record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal.
     pub(crate) record_ordinal: u32,
-    /// Complete two-byte record tag.
     pub(crate) tag: [u8; 2],
-    /// Counted allocation values in storage order.
     pub(crate) allocations: Vec<u32>,
-    /// Positionally aligned loop records when the complete flattened roster agrees.
     pub(crate) loops: Option<Vec<ZeroEntityLoop>>,
-    /// Terminal control byte following the allocation lane.
     pub(crate) terminal_control: ZeroEntityFaceControl,
 }
 
@@ -133,7 +107,6 @@ impl ZeroEntityFace {
     }
 }
 
-/// A nonempty descending run of logical loop members below its terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityLoopMembers {
     terminal_id: u32,
@@ -157,29 +130,24 @@ impl ZeroEntityLoopMembers {
         })
     }
 
-    /// Terminal even-lane logical identifier.
     pub(crate) const fn terminal_id(&self) -> u32 {
         self.terminal_id
     }
 
-    /// Difference between the terminal and first member identifiers.
     pub(crate) const fn gap(&self) -> u32 {
         self.gap
     }
 
-    /// Nonterminal identifiers in source order.
     pub(crate) fn member_ids(&self) -> impl Iterator<Item = u32> + '_ {
         std::iter::successors(Some(self.terminal_id - self.gap), |id| id.checked_sub(1))
             .take(self.member_count.get())
     }
 
-    /// Face-local support slots in member order.
     fn support_slots(&self) -> impl Iterator<Item = u32> + '_ {
         (self.gap..=self.terminal_id).take(self.member_count.get())
     }
 }
 
-/// Admitted zero-entity loop classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum ZeroEntityLoopClass {
@@ -192,7 +160,6 @@ pub(crate) enum ZeroEntityLoopClass {
 }
 
 impl ZeroEntityLoopClass {
-    /// Admit a declared loop-class byte.
     const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             0x41 => Some(Self::Outer41),
@@ -202,7 +169,6 @@ impl ZeroEntityLoopClass {
         }
     }
 
-    /// Native loop-class byte.
     pub(crate) const fn as_byte(self) -> u8 {
         match self {
             Self::Outer41 => 0x41,
@@ -212,50 +178,32 @@ impl ZeroEntityLoopClass {
     }
 }
 
-/// One counted zero-entity `62xx` loop record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ZeroEntityLoop {
-    /// Offset of the framed loop record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal.
     pub(crate) record_ordinal: u32,
-    /// Complete two-byte record tag.
     pub(crate) tag: [u8; 2],
-    /// Nonterminal even-lane arithmetic run.
     pub(crate) members: ZeroEntityLoopMembers,
-    /// Backward distances from the loop to physical-edge stride records.
     pub(crate) edge_stride_distances: Vec<u32>,
-    /// Face-local support record ordinals selected by the logical members.
     pub(crate) support_record_ordinals: Vec<u32>,
-    /// Stored loop-class byte.
     pub(crate) loop_class: ZeroEntityLoopClass,
-    /// Absolute coedge senses in member order; `true` is forward.
     pub(crate) forward_senses: Vec<bool>,
-    /// Complete sense-oriented model-space endpoint pairs in member order.
     pub(crate) oriented_model_endpoints: Vec<[FinitePoint3; 2]>,
 }
 
-/// One `5e1a` allocation tuple.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityEdgeStride {
-    /// Offset of the framed record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal in the zero-entity stream.
     pub(crate) record_ordinal: u32,
-    /// Five allocation values following the fixed tagged-one prefix.
     pub(crate) allocations: [u32; 5],
 }
 
-/// One positional `0638` oriented use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityOrientedUse {
-    /// Offset of the framed record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal in the zero-entity stream.
     pub(crate) record_ordinal: u32,
 }
 
-/// Position within an oriented-use pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ZeroEntityUseSlot {
     /// First use in source order.
@@ -265,7 +213,6 @@ pub(crate) enum ZeroEntityUseSlot {
 }
 
 impl ZeroEntityUseSlot {
-    /// One-based positional side number.
     pub(crate) const fn side(self) -> u32 {
         match self {
             Self::First => 1,
@@ -274,32 +221,25 @@ impl ZeroEntityUseSlot {
     }
 }
 
-/// One `2569` header and its two immediately following positional uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityOrientedUsePair {
-    /// Offset of the `2569` header.
     pub(crate) header_pos: usize,
-    /// One-based global record ordinal of the `2569` header.
     pub(crate) header_record_ordinal: u32,
     base_columns: [u32; 2],
-    /// Side-one then side-two oriented uses.
     pub(crate) uses: [ZeroEntityOrientedUse; 2],
 }
 
 impl ZeroEntityOrientedUsePair {
-    /// Stored base columns.
     pub(crate) const fn base_columns(&self) -> [u32; 2] {
         self.base_columns
     }
 
-    /// Allocation columns for the selected use slot.
     pub(crate) const fn allocations(&self, slot: ZeroEntityUseSlot) -> [u32; 2] {
         let side = slot.side();
         [self.base_columns[0] + side, self.base_columns[1] + side]
     }
 }
 
-/// Counted allocation vector of a zero-entity vertex-incidence record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ZeroEntityVertexAllocations {
     /// Tag `050b`: two allocations.
@@ -311,7 +251,6 @@ pub(crate) enum ZeroEntityVertexAllocations {
 }
 
 impl ZeroEntityVertexAllocations {
-    /// Complete two-byte record tag for this allocation arity.
     fn tag(&self) -> [u8; 2] {
         match self {
             Self::Two(_) => [0x05, 0x0b],
@@ -329,48 +268,35 @@ impl ZeroEntityVertexAllocations {
     }
 }
 
-/// One counted zero-entity vertex-incidence record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityVertexIncidence {
-    /// Offset of the framed `05xx` record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal in the zero-entity stream.
     pub(crate) record_ordinal: u32,
-    /// Stored allocation values whose length selects the record tag.
     pub(crate) allocations: ZeroEntityVertexAllocations,
 }
 
 impl ZeroEntityVertexIncidence {
-    /// Complete two-byte record tag selected by allocation arity.
     pub(crate) fn tag(&self) -> [u8; 2] {
         self.allocations.tag()
     }
 }
 
-/// The terminal zero-entity body hierarchy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityOwnershipRoot {
-    /// Offset of the counted `6142` face-roster record.
     pub(crate) face_roster_pos: usize,
-    /// One-based global record ordinal of the face-roster record.
     pub(crate) face_roster_record_ordinal: u32,
-    /// Descending one-based face-allocation slots.
     pub(crate) face_slots: Vec<u32>,
-    /// Offset of the immediately following `6006` shell root.
     pub(crate) shell_pos: usize,
-    /// Offset of the immediately following `6508` body root.
     pub(crate) body_pos: usize,
 }
 
 impl ZeroEntityOwnershipRoot {
-    /// One-based ordinal of the immediately following `6006` shell root.
     pub(crate) fn shell_record_ordinal(&self) -> Result<u32, CodecError> {
         self.face_roster_record_ordinal
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("CATIA zero-entity shell ordinal overflows"))
     }
 
-    /// One-based ordinal of the immediately following `6508` body root.
     pub(crate) fn body_record_ordinal(&self) -> Result<u32, CodecError> {
         self.face_roster_record_ordinal
             .checked_add(2)
@@ -378,16 +304,11 @@ impl ZeroEntityOwnershipRoot {
     }
 }
 
-/// One framed record in the zero-entity global identity namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityRecordIdentity {
-    /// Offset of the framed record.
     pub(crate) pos: usize,
-    /// Exclusive logical end, including any inline continuation.
     pub(crate) end: usize,
-    /// Complete two-byte record tag.
     pub(crate) tag: [u8; 2],
-    /// One-based global record ordinal.
     pub(crate) record_ordinal: u32,
 }
 
@@ -481,7 +402,6 @@ fn zero_entity_face_roster_logical_end(data: &[u8], record: usize) -> Option<usi
         .then_some(end)
 }
 
-/// Frame every complete record whose extent stays inside `range`.
 pub(crate) fn zero_entity_records_in_range(
     data: &[u8],
     range: Range<usize>,
@@ -666,12 +586,10 @@ fn zero_entity_nurbs_knot_lane(
     })
 }
 
-/// Inventory every complete framed record in the one-based global namespace.
 pub(crate) fn zero_entity_record_inventory(data: &[u8]) -> Vec<ZeroEntityRecordIdentity> {
     zero_entity_record_inventory_from_records(&zero_entity_records_in_range(data, 0..data.len()))
 }
 
-/// Identify each framed record in `records`.
 pub(crate) fn zero_entity_record_inventory_from_records(
     records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityRecordIdentity> {
@@ -688,21 +606,18 @@ pub(crate) fn zero_entity_record_inventory_from_records(
     output
 }
 
-/// Decode the terminal face-roster, shell, and body ownership roots.
 #[cfg(test)]
 #[must_use]
 fn zero_entity_ownership_root(data: &[u8]) -> Option<ZeroEntityOwnershipRoot> {
     zero_entity_ownership_root_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode every complete ownership hierarchy in the zero-entity stream.
 #[cfg(test)]
 #[must_use]
 fn zero_entity_ownership_roots(data: &[u8]) -> Vec<ZeroEntityOwnershipRoot> {
     zero_entity_ownership_roots_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode ownership roots from the framed `records`.
 pub(super) fn zero_entity_ownership_root_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -713,7 +628,6 @@ pub(super) fn zero_entity_ownership_root_from_records(
         .flatten()
 }
 
-/// Decode every ownership root from the framed `records`.
 pub(crate) fn zero_entity_ownership_roots_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -792,7 +706,6 @@ fn zero_entity_surfaces(data: &[u8]) -> Vec<ZeroEntitySurface> {
     )
 }
 
-/// Decode surface carriers from the framed `records`.
 pub(super) fn zero_entity_surfaces_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -810,7 +723,6 @@ pub(super) fn zero_entity_surfaces_from_records(
     surfaces
 }
 
-/// Decode surface-carrier ownership and exact face-local support occurrences.
 #[cfg(test)]
 #[must_use]
 fn zero_entity_support_runs(data: &[u8]) -> Vec<ZeroEntitySupportRun> {
@@ -825,7 +737,6 @@ fn zero_entity_support_runs(data: &[u8]) -> Vec<ZeroEntitySupportRun> {
     .expect("compute the zero entity support runs in range")
 }
 
-/// Decode support runs from the framed `records`.
 pub(crate) fn zero_entity_support_runs_from_records(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -990,8 +901,6 @@ pub(crate) fn zero_entity_support_runs_from_records(
         .iter()
         .filter(|record| zero_entity_surface_carrier_tag(record.tag))
         .count();
-    // Equal filtered lengths are not enough: independent drops can shift the
-    // positional rosters. Bind only when every framed candidate survived.
     let rosters_are_complete = faces.len() == face_population
         && runs.len() == surface_population
         && faces.len() == runs.len();
@@ -1004,11 +913,6 @@ pub(crate) fn zero_entity_support_runs_from_records(
     Ok(runs)
 }
 
-/// Names, as dropped with each zero-entity NURBS carrier that `refusal`
-/// holds, the records `ids` states for the support records after it. The walk
-/// of support runs skips a refused carrier, so its support records form no
-/// run. A carrier whose support records do not all decode holds no run and
-/// names no record.
 pub(crate) fn drop_supports_with_refused_carriers(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -1147,7 +1051,6 @@ pub(crate) fn oriented_closed_model_endpoints(
         .then_some(complete)
 }
 
-/// The record ordinal of each zero-entity face record in `records`.
 pub(crate) fn zero_entity_face_ordinals_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -1519,10 +1422,6 @@ fn zero_entity_support_pcurve(
     Some(PcurveGeometry::Nurbs { nurbs })
 }
 
-/// The factors from the native chart of a carrier to its neutral parameters.
-/// The support records store cylindrical and toroidal coordinates as arc
-/// lengths and conical latitude as slant length; IR analytic surfaces use
-/// angles and axial distance respectively.
 fn zero_entity_chart_scale(surface: &SurfaceGeometry) -> Option<[f64; 2]> {
     let SurfaceGeometry::Solved(surface) = surface else {
         return None;
@@ -1543,8 +1442,6 @@ fn zero_entity_chart_scale(surface: &SurfaceGeometry) -> Option<[f64; 2]> {
         .then_some(scale)
 }
 
-/// Convert a zero-entity support pcurve from the carrier's native chart into
-/// the neutral IR chart.
 pub(super) fn zero_entity_neutral_pcurve(
     surface: &SurfaceGeometry,
     pcurve: &PcurveGeometry,
@@ -1597,8 +1494,6 @@ pub(super) fn zero_entity_neutral_pcurve(
     .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
 }
 
-/// The model curve of a support pcurve that lies in a plane or keeps one
-/// parameter constant, with its parameters at the two stored endpoints.
 fn zero_entity_model_curve(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -1768,14 +1663,12 @@ fn zero_entity_surface_point(
     ))
 }
 
-/// Decode complete `5e1a` allocation tuples.
 #[cfg(test)]
 #[must_use]
 fn zero_entity_edge_strides(data: &[u8]) -> Vec<ZeroEntityEdgeStride> {
     zero_entity_edge_strides_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode edge strides from the framed `records`.
 pub(crate) fn zero_entity_edge_strides_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -1817,14 +1710,12 @@ pub(crate) fn zero_entity_edge_strides_from_records(
     output
 }
 
-/// Decode complete `2569` headers with their adjacent `(1, 2)` oriented uses.
 #[cfg(test)]
 #[must_use]
 fn zero_entity_oriented_use_pairs(data: &[u8]) -> Vec<ZeroEntityOrientedUsePair> {
     zero_entity_oriented_use_pairs_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode oriented-use pairs from the framed `records`.
 pub(crate) fn zero_entity_oriented_use_pairs_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -1884,14 +1775,12 @@ pub(crate) fn zero_entity_oriented_use_pairs_from_records(
     output
 }
 
-/// Decode complete counted `050b`, `0510`, and `0515` incidence records.
 #[cfg(test)]
 #[must_use]
 fn zero_entity_vertex_incidences(data: &[u8]) -> Vec<ZeroEntityVertexIncidence> {
     zero_entity_vertex_incidences_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode vertex incidences from the framed `records`.
 pub(crate) fn zero_entity_vertex_incidences_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -2014,8 +1903,6 @@ fn zero_entity_nurbs_shape(tag: [u8; 2]) -> Option<(usize, usize, usize)> {
 /// end of its pole grid.
 const ZERO_ENTITY_NURBS_SURFACE_PART: &str = "zero-entity-nurbs-surface";
 
-/// Decode the inline zero-entity non-rational NURBS carrier. Its pole grid
-/// extends past the nominal framed record at a tag-specific fixed offset.
 fn zero_entity_nurbs_surface(
     data: &[u8],
     record: usize,
@@ -2198,7 +2085,6 @@ mod tests {
         zero_entity_ownership_stream, zero_entity_support_stream, zero_entity_topology_stream,
     };
 
-    // These checked constructors must accept the explicit test fixtures.
     fn test_pcurve(points: Vec<Point2>) -> PcurveGeometry {
         PcurveGeometry::Nurbs {
             nurbs: PcurveNurbs::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], points, None, false)

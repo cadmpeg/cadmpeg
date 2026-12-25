@@ -19,35 +19,28 @@ use crate::layout::scale_body_reference as body_ref;
 use crate::layout::scale_tail as layout;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 
-/// The class of the scale feature.
 const SCALE_CLASS: &str = "moScale_c";
 
 /// The bytes from the first factor to the identifier count: three f64, the
 /// center word, u16 `0`, and the u16 count of scaled bodies.
 const FACTORS_TO_COUNT: usize = layout::LEN - layout::FACTORS;
 
-/// A body written in place at the tail.
 const BODY_CLASSES: &[&str] = &[
     "moCompSolidBody_c",
     "moCompSurfaceBody_c",
     "moCompAtomBody_c",
 ];
 
-/// The most identifiers one body list holds.
 const BODY_SELECTOR_IDS: u32 = 4096;
 
-/// Zero bytes between two body lists, and the short gap before the next object.
 const BODY_GAP: usize = 8;
 
 /// Zero bytes after the last i32 `-1` when the list ends the stream.
 const CLOSING_ZEROS: usize = 12;
 
-/// Equal factors in this closed range mark a later class tag as `moScale_c`.
-/// A declared `moScale_c` does not use the range.
 const UNIFORM_FACTOR_MIN: f64 = 1e-4;
 const UNIFORM_FACTOR_MAX: f64 = 1e5;
 
-/// One parsed tail, before the body-list rule accepts it.
 struct Tail {
     at: usize,
     lead: u32,
@@ -56,7 +49,6 @@ struct Tail {
     bodies: u16,
 }
 
-/// How the interval of one named scale resolved.
 enum IntervalRead {
     One {
         scale: Scale,
@@ -77,7 +69,6 @@ enum IntervalRead {
     },
 }
 
-/// The scaled bodies of one accepted tail.
 enum BodyList {
     /// Bodies written in place, or an object pointer with an identifier list:
     /// the bytes carry no identity that the reader keeps.
@@ -86,7 +77,6 @@ enum BodyList {
     References(Vec<u32>),
 }
 
-/// A named object in the stream.
 struct NamedObject {
     name: String,
     /// The class tag, or the class declaration when the object opens its class.
@@ -148,11 +138,6 @@ pub(crate) fn final_scale(
     fits.next().is_none().then_some(first)
 }
 
-/// The scales of `lane` by feature name.
-///
-/// A name the walk read once keeps that reading. A name the walk read more
-/// than once stays unread. Every other named `moScale_c` is read from its
-/// interval. The stream-end tail is used when that interval held no tail.
 pub(crate) fn lane_scales(
     walked: Vec<ScaleTail>,
     lane: &FeatureInputLane,
@@ -195,11 +180,6 @@ pub(crate) fn lane_scales(
     scales
 }
 
-/// The scale tails in `payload` whose names are absent from `have`.
-///
-/// An interval that holds several tails contributes nothing. An interval
-/// whose body list stays unread charges `feature.scale-bodies-unread` and
-/// contributes nothing.
 pub(crate) fn interval_scales(
     payload: &[u8],
     classes: &[FeatureInputClass],
@@ -259,8 +239,6 @@ fn record(
     }
 }
 
-/// The charge for a scale that only the uniform factor window of its interval
-/// identifies.
 fn tag_assumed_note(name: &str) -> LossNote {
     SldprtLossCode::FeatureScaleTagAssumed.note(format!(
         "Scale name {name:?} is a moScale_c object by the uniform factor window of its interval; no source names the class of its tag."
@@ -313,12 +291,6 @@ fn named_objects(
     objects
 }
 
-/// A class tag whose own interval holds a uniform lead word `1` inside
-/// `UNIFORM_FACTOR_MIN` through `UNIFORM_FACTOR_MAX`.
-///
-/// The map counter is not on the lane, so no source names the class of a tag.
-/// A tag is a later scale only when its own interval holds that tail, and the
-/// identification carries [`SldprtLossCode::FeatureScaleTagAssumed`].
 fn later_scale_tag(payload: &[u8], objects: &[NamedObject], object: &NamedObject) -> bool {
     if object.tag.is_none() {
         return false;
@@ -400,9 +372,6 @@ fn read_interval(
             tails.push(tail);
         }
     }
-    // A lead word of 1 is the tail. A lead word of 0 is read when the
-    // interval holds no lead word of 1, including when that lead word's
-    // body list stays unread.
     if tails.iter().any(|tail| tail.lead == 1) {
         tails.retain(|tail| tail.lead == 1);
     }
@@ -504,9 +473,6 @@ fn accept_bodies(
     tagged_references(payload, tail_end, tail.bodies, end).map(BodyList::References)
 }
 
-/// Body classes that start at the tail and do not pass `end`. The class list
-/// carries no order, so the run is counted in offset order. `None` when the
-/// bytes there are not an in-place body class.
 fn inplace_bodies(classes: &[FeatureInputClass], tail_at: usize, end: usize) -> Option<u16> {
     let start = u64::try_from(tail_at.checked_add(layout::LEN)?).ok()?;
     let limit = u64::try_from(end).ok()?;
@@ -548,8 +514,6 @@ fn body_lists(payload: &[u8], mut at: usize, bodies: u16, end: usize) -> bool {
     at == end
 }
 
-/// The tag of one body pointer: a null, a class declaration's header, a long
-/// tag, or a short tag. The object's own bytes stay in the stream.
 fn skip_pointer(payload: &[u8], at: usize, end: usize) -> Option<usize> {
     let tag = View::u16_le_at(payload, at)?;
     let next = at.checked_add(2)?;
@@ -579,8 +543,6 @@ fn skip_pointer(payload: &[u8], at: usize, end: usize) -> Option<usize> {
     Some(next)
 }
 
-/// One identifier list and its closing bytes. The cursor stops at `end`, or
-/// after the eight-byte gap when a further body follows.
 fn identifier_list(payload: &[u8], at: usize, end: usize, last: bool) -> Option<usize> {
     let count = View::u32_le_at(payload, at)?;
     if count > BODY_SELECTOR_IDS {
@@ -614,13 +576,6 @@ fn identifier_list(payload: &[u8], at: usize, end: usize, last: bool) -> Option<
     None
 }
 
-/// The identities of a body list written as that many references of one
-/// class-tag pair.
-///
-/// The first reference starts at the body count. A later reference is any later
-/// copy of that same tag pair in the interval. Each identity occurs earlier in
-/// the stream, as many times as the references carry it, in the nineteen-byte
-/// head of a reference; the class tags of that earlier head can differ.
 fn tagged_references(payload: &[u8], at: usize, bodies: u16, end: usize) -> Option<Vec<u32>> {
     let ids = reference_run(payload, at, bodies, end)?;
     let earlier = identity_heads(payload, at);
@@ -693,8 +648,6 @@ fn head_at(payload: &[u8], at: usize) -> Option<(u16, u16, u32)> {
     Some((body_tag, child_tag, id))
 }
 
-/// The number of times each identity of a reference head occurs before
-/// `before`.
 fn identity_heads(payload: &[u8], before: usize) -> BTreeMap<u32, usize> {
     let mut found = BTreeMap::new();
     let head = body_ref::IDENTITY_COPY + 4;
@@ -718,10 +671,6 @@ fn zeros(payload: &[u8], at: usize, len: usize) -> bool {
         .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
 }
 
-/// Records each scale on the one history feature of its name: the factors in
-/// the `ScaleFactors` property, the center in the `ScaleCenter` property, and
-/// the identities of the scaled bodies, when the reader kept them, in the
-/// `ScaleBodyIds` property.
 pub(crate) fn store_scales(
     scales: Vec<(String, Scale)>,
     histories: &mut [crate::records::FeatureHistory],

@@ -1045,9 +1045,6 @@ fn insert_only_history_rejects_gaps_and_updates() {
     assert_eq!(insert_only_active_record_count(&[state]), None);
 }
 
-/// State 1, whose one change revises entity 1 from record revision 2, and the
-/// record archive built from it over `archived_bytes` and the active records
-/// `asmheader` and `active_name`.
 fn revised_record_archive(
     archived_bytes: &[u8],
     record_name: &str,
@@ -1545,7 +1542,6 @@ fn edge_identity_history_ignores_nested_record_and_group_identity_collisions() {
             Vec::new(),
         )
     };
-    // Current state still holds surviving edge 25 while deleting edge 19.
     let history = crate::test_support::history::history(
         "history".into(),
         0,
@@ -1556,14 +1552,7 @@ fn edge_identity_history_ignores_nested_record_and_group_identity_collisions() {
             state(7, vec![13, 19, 25].into(), None),
         ],
     );
-    let mut operands = vec![
-        // Nested record index `10 + 3 == 13` must not collide with ASM edge 13.
-        operand(10, 13),
-        // Non-nested local_id matching surviving edge 25 (not deleted in transition) stays None.
-        operand(100, 25),
-        // Non-nested local_id matching deleted edge 19 resolves cleanly.
-        operand(200, 19),
-    ];
+    let mut operands = vec![operand(10, 13), operand(100, 25), operand(200, 19)];
     bind_edge_identity_history(
         &mut operands,
         &[group_identity],

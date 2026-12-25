@@ -97,7 +97,6 @@ fn selected_origins(result: &DecodeResult) -> Vec<f64> {
         .collect()
 }
 
-/// The interval that each coedge states, turned to the direction of the edge.
 fn edge_intervals(result: &DecodeResult) -> Vec<[f64; 2]> {
     result
         .ir()
@@ -229,8 +228,6 @@ Co 1001000 +2 1 +2 {second_location} *
         assert_eq!(result.ir().geometry.edges.len(), expected_edges);
         assert_eq!(result.ir().geometry.vertices.len(), 2 * expected_edges);
         assert_eq!(result.ir().geometry.points.len(), 2 * expected_edges);
-        // An alias lists the edge twice at one location: its wire region is
-        // stated once and the later copy is charged.
         let repeated = result
             .report()
             .losses
@@ -290,8 +287,6 @@ fn bounded_location_expansion_withholds_only_its_payload_before_topology_mutatio
 
 #[test]
 fn a_face_two_shells_list_with_opposite_senses_is_two_faces() {
-    // One face shape at one location, listed forward by one shell and
-    // reversed by another, as the two sides of a face two solids share.
     let brep = "CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -333,8 +328,6 @@ Co 1001000 +3 0 +2 0 *
     )));
 }
 
-/// The first curve of the seam pair has no direction. The second still binds
-/// to the use that reads it.
 #[test]
 fn an_unreadable_seam_pcurve_leaves_its_pair_bound() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">

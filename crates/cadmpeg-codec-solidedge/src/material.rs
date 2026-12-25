@@ -26,10 +26,8 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::sheet_metal;
 
-/// The stream that holds the material property set.
 const STREAM: &str = "\u{5}K4teagxwOttdbfkuIaamtae3Ie";
 
-/// The property that holds the material name.
 const NAME: u32 = 3;
 /// The other named properties of §2.3.
 const PROPERTIES: [(u32, &str); 11] = [
@@ -47,18 +45,14 @@ const PROPERTIES: [(u32, &str); 11] = [
 ];
 /// The property type of an IEEE 754 binary64 value.
 const TYPE_REAL: u32 = 5;
-/// The property type of a counted UTF-16LE text.
 const TYPE_TEXT: u32 = 31;
 
-/// The unit types of a mass and a volume variable of `PartsLiteData`.
 const UNIT_MASS: u32 = 3;
 const UNIT_VOLUME: u32 = 56;
 
 const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
-/// The largest relative difference of two densities that agree.
 const DENSITY_AGREEMENT: f64 = 1.0e-6;
 
-/// The material property set of a document.
 #[derive(Debug, Default)]
 struct Stored {
     /// The material name; empty where the document selects no material.
@@ -69,8 +63,6 @@ struct Stored {
     unread: Vec<&'static str>,
 }
 
-/// The mass divided by the volume that the variables of `PartsLiteData`
-/// `bytes` state, in kilograms per cubic metre.
 pub(crate) fn mass_per_volume(bytes: &[u8]) -> Option<f64> {
     let mass = variable(bytes, "Mass", UNIT_MASS)?;
     let volume = variable(bytes, "Volume", UNIT_VOLUME)?;
@@ -79,8 +71,6 @@ pub(crate) fn mass_per_volume(bytes: &[u8]) -> Option<f64> {
         .filter(|density| density.is_finite())
 }
 
-/// The value of the one variable record named `name` with the unit type
-/// `unit`; `None` where the stream holds no such record or more than one.
 fn variable(bytes: &[u8], name: &str, unit: u32) -> Option<f64> {
     let units = u32::try_from(name.encode_utf16().count()).ok()?;
     let mut pattern = units.to_le_bytes().to_vec();
@@ -91,7 +81,6 @@ fn variable(bytes: &[u8], name: &str, unit: u32) -> Option<f64> {
         .enumerate()
         .filter(|(_, window)| *window == pattern)
         .filter_map(|(at, _)| {
-            // The record is a zero word, an identifier, then the pattern.
             let zero = View::u32_le_at(bytes, at.checked_sub(8)?)?;
             (zero == 0).then(|| View::f64_le_at(bytes, at + pattern.len()))?
         });
@@ -99,7 +88,6 @@ fn variable(bytes: &[u8], name: &str, unit: u32) -> Option<f64> {
     values.next().is_none().then_some(value)
 }
 
-/// The material property set that `bytes` store.
 fn property_set(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Stored, String> {
     let truncated = || "the property set is truncated".to_owned();
     if View::u16_le_at(bytes, header::BYTE_ORDER) != Some(header::BYTE_ORDER_VALUE) {
@@ -149,7 +137,6 @@ fn property_set(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Stored, String>
     }
 }
 
-/// The text or real value at `at` of a section.
 fn value(ctx: &DecodeContext<'_>, section: &[u8], at: usize) -> Option<AttributeValue> {
     let content = section.get(at.checked_add(4)?..)?;
     match View::u32_le_at(section, at)? {
@@ -169,7 +156,6 @@ fn value(ctx: &DecodeContext<'_>, section: &[u8], at: usize) -> Option<Attribute
     }
 }
 
-/// Whether `value` states more than an empty text or zero.
 fn is_set(value: &AttributeValue) -> bool {
     match value {
         AttributeValue::String(text) => !text.is_empty(),
@@ -178,7 +164,6 @@ fn is_set(value: &AttributeValue) -> bool {
     }
 }
 
-/// The density of the variable table, in kilograms per cubic metre.
 fn table_density<'a>(
     ctx: &DecodeContext<'a>,
     member: &DocStreams<'_, 'a>,
@@ -193,9 +178,6 @@ fn table_density<'a>(
     }
 }
 
-/// State the material and the density of the document on its design bodies
-/// `bodies`, or on `definition` where no body has the design role.
-/// `mass_per_volume` is the density that the stored mass and volume give.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
     member: &DocStreams<'_, 'a>,
@@ -255,8 +237,6 @@ pub(crate) fn project<'a>(
     Ok(())
 }
 
-/// The density to state, with a loss where the variable table gives none for
-/// a named material and where the stored mass and volume give another one.
 fn density<'a>(
     ctx: &DecodeContext<'a>,
     member: &DocStreams<'_, 'a>,
@@ -302,8 +282,6 @@ fn density<'a>(
     Ok(density)
 }
 
-/// State the named material and keep its other properties as attributes of
-/// it. `None` where the document names no material.
 fn material(
     ctx: &DecodeContext<'_>,
     stored: Stored,

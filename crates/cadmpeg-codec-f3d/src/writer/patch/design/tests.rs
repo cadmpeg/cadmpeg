@@ -47,8 +47,6 @@ fn what_an_edited_dimension_derives_is_no_edit() {
     assert_eq!(paths(&dropped), [""; 0]);
 }
 
-/// The design editor states why a length takes no angle, so the patch writes
-/// neither the expression nor the value beside it.
 #[test]
 fn an_expression_that_the_design_editor_refuses_is_named_and_not_written() {
     let (decoded, fixture) = fixture(true);

@@ -137,7 +137,6 @@ pub(super) fn state_pcurves<'ir>(
     Ok(Cow::Owned(stated))
 }
 
-/// The parameter curve of `coedge` on `plane`, in the coedge's traversal.
 fn plane_pcurve(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
@@ -170,8 +169,6 @@ fn plane_pcurve(
     })
 }
 
-/// The identity of the parameter curve that the writer computes for
-/// `coedge`, absent where the document already holds a record of that name.
 fn computed_pcurve_id(index: &TopologyIndex<'_>, coedge: &Coedge) -> Option<PcurveId> {
     named_pcurve_id(index, "pcurve", coedge)
 }
@@ -199,8 +196,6 @@ impl Segment<'_> {
     }
 }
 
-/// The parameter line of `form` that the edge line or circle of `coedge` can
-/// lie on, and the carrier of the edge.
 fn segment_candidate<'ir>(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'ir>,
@@ -229,8 +224,6 @@ fn segment_candidate<'ir>(
     Some((segment, geometry))
 }
 
-/// The edge line or circle of `coedge` stated on one parameter line of
-/// `form`, checked by evaluating the support at samples of the edge.
 fn revolved_segment<'ir>(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'ir>,
@@ -251,8 +244,6 @@ fn revolved_segment<'ir>(
     Ok(follows.then_some(segment))
 }
 
-/// The checked parameter line of each coedge in `loops`, by loop, or none
-/// where an edge is not a parameter line of the support.
 fn revolved_loop_segments<'ir>(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'ir>,
@@ -280,16 +271,11 @@ fn revolved_loop_segments<'ir>(
 /// Samples at which the writer checks a line along a pole.
 const SEGMENT_SAMPLES: u32 = 8;
 
-/// One coedge of a loop on a revolved support: its parameter line and, where
-/// the next coedge starts at another parameter of the same pole or apex, the
-/// parameter line along that pole to the next start.
 struct Piece<'ir> {
     segment: Segment<'ir>,
     pole: Option<[Point2; 2]>,
 }
 
-/// A loop of parameter lines that closes in the parameter plane, and the
-/// number of whole turns its traversal makes along `u` and along `v`.
 struct LoopChain<'ir> {
     pieces: Vec<Piece<'ir>>,
     winding: [i32; 2],
@@ -305,7 +291,6 @@ impl LoopChain<'_> {
         }
     }
 
-    /// The least and greatest value of parameter `axis` on the loop.
     fn extent(&self, axis: usize) -> [f64; 2] {
         self.pieces
             .iter()
@@ -317,7 +302,6 @@ impl LoopChain<'_> {
     }
 }
 
-/// How one parameter line ends where the next starts.
 enum Join {
     Coincident,
     /// The straight parameter line between the two lies on one pole or apex.
@@ -325,8 +309,6 @@ enum Join {
     Open,
 }
 
-/// The join from `from` to `to` on `surface`, checked by evaluating the
-/// straight parameter line between them against the point at `from`.
 fn join(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
@@ -363,9 +345,6 @@ fn join(
     Ok(Join::Pole)
 }
 
-/// `segments` moved by whole periods so that each starts where the previous
-/// ends, joined along a pole or apex where they meet there, or none where
-/// the loop does not close in the parameter plane.
 fn closed_chain<'ir>(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
@@ -421,10 +400,6 @@ fn closed_chain<'ir>(
     Ok(Some(LoopChain { pieces, winding }))
 }
 
-/// The parameter curves of each coedge in `loops` on the revolved support,
-/// moved by whole periods so that each loop closes and the loops bound the
-/// face. None where a loop does not close in the parameter plane or the
-/// loops do not bound the face.
 fn revolved_pcurves(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
@@ -471,11 +446,8 @@ fn revolved_pcurves(
     Ok(Some(computed))
 }
 
-/// Computed parameter curves by coedge.
 type ComputedPcurves = Vec<(CoedgeId, Vec<Pcurve>)>;
 
-/// The parameter curve of `piece` in the coedge's traversal, followed by its
-/// pole line.
 fn piece_pcurves(index: &TopologyIndex<'_>, piece: &Piece<'_>) -> Option<Vec<Pcurve>> {
     let segment = &piece.segment;
     let line = |start: f64, end: f64, points: [Point2; 2]| {
@@ -569,7 +541,6 @@ pub(super) fn forward_normals(ir: &CadIr) -> Cow<'_, CadIr> {
     Cow::Owned(restated)
 }
 
-/// `nurbs` with its reversed-normal flag cleared.
 fn forward_nurbs(nurbs: &NurbsSurface) -> Option<NurbsSurface> {
     NurbsSurface::new(
         NurbsSurfaceAxis::new(
@@ -668,8 +639,6 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
             }
         }
         for face in faces {
-            // A face whose curves admit no exchange keeps its orientation
-            // and stays reversed on the folded support.
             let sense = if face.exchanged && !face.admitted {
                 Sense::Reversed
             } else {
@@ -707,15 +676,12 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
     Cow::Owned(restated)
 }
 
-/// A face on a plane or B-spline support: whether its sense runs against the
-/// support normal, and whether its parameter curves admit the exchange.
 struct Exchange<'ir> {
     face: &'ir str,
     exchanged: bool,
     admitted: bool,
 }
 
-/// The parameter curves on the loops of `face`.
 fn face_pcurves<'ir>(
     index: &'ir TopologyIndex<'ir>,
     face: &'ir cadmpeg_ir::topology::Face,
@@ -742,8 +708,6 @@ fn face_pcurves<'ir>(
         .filter_map(|use_| index.pcurves.get(use_.pcurve.as_str()).copied())
 }
 
-/// The plane or B-spline support with its normal flag folded, and with its
-/// parameters exchanged when `exchanged`.
 fn support_with(geometry: &SurfaceGeometry, exchanged: bool) -> Option<SurfaceGeometry> {
     let solved = match geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) if exchanged => {
@@ -773,7 +737,6 @@ fn support_with(geometry: &SurfaceGeometry, exchanged: bool) -> Option<SurfaceGe
     Some(SurfaceGeometry::Solved(solved))
 }
 
-/// `pcurve` with its `u` and `v` coordinates exchanged.
 fn exchanged_pcurve(pcurve: &Pcurve) -> Option<Pcurve> {
     if pcurve.uv_offset().is_some() {
         return None;

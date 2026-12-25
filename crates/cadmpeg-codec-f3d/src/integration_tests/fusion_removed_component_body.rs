@@ -38,9 +38,6 @@ fn a_component_without_a_current_body_keeps_its_occurrence() {
         .any(|loss| loss.code == F3dLossCode::LocalOccurrenceUnplaced.kind()));
 }
 
-/// The timeline holds three `Extrude` items, a paste, the `Remove` of one
-/// component, a work plane, and the mirror. Record 641 is the `Remove`, whose
-/// history-state identities are null.
 #[test]
 fn a_component_remove_holds_the_stored_states() {
     let result = decode(

@@ -38,13 +38,9 @@ use crate::F3dCodec;
 
 const SOURCE: &[u8] = include_bytes!("../../../../corpus/f3d/region_A.f3d");
 
-/// What [`fixture`] configures.
 pub(crate) struct Fixture {
-    /// The entry of the table document.
     pub(crate) entry: String,
-    /// The length parameter of column `W`.
     pub(crate) width: ParameterId,
-    /// The feature of column `S`.
     pub(crate) feature: FeatureId,
 }
 
@@ -54,7 +50,6 @@ fn decode(bytes: &[u8]) -> DecodeResult {
         .expect("decode")
 }
 
-/// `archive` with the member `entry` holding `payload`.
 pub(crate) fn replaced(archive: &[u8], entry: &str, payload: &[u8]) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -72,7 +67,6 @@ pub(crate) fn replaced(archive: &[u8], entry: &str, payload: &[u8]) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-/// The entry of the one empty table document of `ir`.
 fn empty_table(ir: &CadIr) -> String {
     let documents = f3d_native(ir).design_configurations;
     let mut empty = documents.iter().filter(|document| {
@@ -87,7 +81,6 @@ fn empty_table(ir: &CadIr) -> String {
     entry
 }
 
-/// The stored records that configuration columns name.
 fn records(native: &crate::native::F3dNative) -> ConfigurationTargets<'_> {
     ConfigurationTargets {
         parameters: &native.design_parameters,
@@ -97,7 +90,6 @@ fn records(native: &crate::native::F3dNative) -> ConfigurationTargets<'_> {
     }
 }
 
-/// The target of a column that names the parameter `id`.
 fn parameter_target(native: &crate::native::F3dNative, id: &ParameterId) -> Option<ColumnTarget> {
     let record = native
         .design_parameters
@@ -116,7 +108,6 @@ fn parameter_target(native: &crate::native::F3dNative, id: &ParameterId) -> Opti
     (records(native).parameter(&target)?.id == record.id).then_some(target)
 }
 
-/// The target of a column that names the feature `id`.
 fn feature_target(native: &crate::native::F3dNative, id: &FeatureId) -> Option<ColumnTarget> {
     let scope = native
         .design_parameter_scopes
@@ -126,7 +117,6 @@ fn feature_target(native: &crate::native::F3dNative, id: &FeatureId) -> Option<C
         .then_some(ColumnTarget::Feature(scope.record_index))
 }
 
-/// The `object` value of a column of `target`.
 fn object(target: &ColumnTarget) -> Value {
     match target {
         ColumnTarget::Parameter(record) => object_target(&record.to_string(), "UserParameterValue"),
@@ -138,12 +128,6 @@ fn object(target: &ColumnTarget) -> Value {
     }
 }
 
-/// The source with its empty table document holding a table `1` whose
-/// columns are a part number `P`, a feature `S` and, where `width` holds, a
-/// length parameter `W`, and whose rows are `a` (`20 mm`, computed), `b`
-/// (`7 mm`, suppressed) and `c` (`12 mm`, computed), with a root record
-/// that names row `a` active and a `testRowData` entry of each column with
-/// the value of row `a`, decoded.
 pub(crate) fn fixture(width: bool) -> (DecodeResult, Fixture) {
     fixture_with_description(width, false)
 }
@@ -233,8 +217,6 @@ fn fixture_with_description(width: bool, description: bool) -> (DecodeResult, Fi
     (decoded, fixture)
 }
 
-/// The first length parameter of `ir`'s design that a column can name, and
-/// the column's target.
 fn length(ir: &CadIr) -> (ParameterId, ColumnTarget) {
     let native = f3d_native(ir);
     ir.design
@@ -255,8 +237,6 @@ fn length(ir: &CadIr) -> (ParameterId, ColumnTarget) {
         })
 }
 
-/// The first computed feature of `ir`'s design that a column can name, and
-/// the column's target.
 fn feature(ir: &CadIr) -> (FeatureId, ColumnTarget) {
     let native = f3d_native(ir);
     ir.design
@@ -277,7 +257,6 @@ fn feature(ir: &CadIr) -> (FeatureId, ColumnTarget) {
         })
 }
 
-/// The position of the table document at `entry`.
 fn table(documents: &[TableDocument], entry: &str) -> usize {
     documents
         .iter()
@@ -285,7 +264,6 @@ fn table(documents: &[TableDocument], entry: &str) -> usize {
         .expect("the table document")
 }
 
-/// The one table of the table document at `entry` of `ir`.
 fn stored_table(
     ir: &CadIr,
     entry: &str,
@@ -296,20 +274,15 @@ fn stored_table(
     tables.remove(0)
 }
 
-/// `ir` saved as CADIR JSON and read back.
 fn saved(ir: &CadIr) -> CadIr {
     CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back")
 }
 
-/// `ir` written with `sidecar` from the retained archive and decoded again,
-/// with the losses of the write.
 fn written_with_losses(ir: &CadIr, sidecar: &SourceFidelity) -> (DecodeResult, Vec<LossNote>) {
     let (report, bytes) = written_on(ir, Some(sidecar), &["verbatim_replay", "patched"]);
     (decode(&bytes), report.losses)
 }
 
-/// The `testRowData` entry of the column `column` of the table document at
-/// `entry` of `ir`.
 pub(crate) fn test_row(ir: &CadIr, entry: &str, column: &str) -> Value {
     let documents = f3d_native(ir).design_configurations;
     let mut entries = documents[table(&documents, entry)].payload()["testRowData"]
@@ -323,7 +296,6 @@ pub(crate) fn test_row(ir: &CadIr, entry: &str, column: &str) -> Value {
     entries.remove(0)
 }
 
-/// The losses of `losses` that name `path`.
 fn naming<'a>(losses: &'a [LossNote], path: &str) -> Vec<&'a LossNote> {
     losses
         .iter()
@@ -331,7 +303,6 @@ fn naming<'a>(losses: &'a [LossNote], path: &str) -> Vec<&'a LossNote> {
         .collect()
 }
 
-/// The id of the active configuration of the scope of `ir` that has one.
 fn active(ir: &CadIr) -> Option<&cadmpeg_ir::design::ids::ConfigurationId> {
     ir.design
         .scopes
@@ -339,13 +310,10 @@ fn active(ir: &CadIr) -> Option<&cadmpeg_ir::design::ids::ConfigurationId> {
         .find_map(|scope| scope.active_configuration.as_ref())
 }
 
-/// `ir` written with `sidecar` from the retained archive and decoded again.
 fn written(ir: &CadIr, sidecar: &SourceFidelity) -> DecodeResult {
     written_with_losses(ir, sidecar).0
 }
 
-/// The id of the column of `parameter` in the table document at `entry` of
-/// `ir`.
 fn parameter_column(ir: &CadIr, entry: &str, parameter: &ParameterId) -> String {
     let native = f3d_native(ir);
     let target = parameter_target(&native, parameter).expect("a column target");
@@ -357,8 +325,6 @@ fn parameter_column(ir: &CadIr, entry: &str, parameter: &ParameterId) -> String 
         .id
 }
 
-/// The expression and the database-unit value of the cell of row `row` in
-/// the column of `parameter` of the table document at `entry` of `ir`.
 pub(crate) fn parameter_cell(
     ir: &CadIr,
     entry: &str,
@@ -388,8 +354,6 @@ pub(crate) fn parameter_cell(
     }
 }
 
-/// The expression of the stored record of `parameter` of `ir`, and the value
-/// in millimetres that the design parameter states.
 pub(crate) fn own(ir: &CadIr, parameter: &ParameterId) -> (String, f64) {
     let stated = ir
         .design
@@ -408,8 +372,6 @@ pub(crate) fn own(ir: &CadIr, parameter: &ParameterId) -> (String, f64) {
     (record.expression().to_owned(), millimetres.get())
 }
 
-/// The text of the cell of row `row` in the column of the document property
-/// `key` of the table document at `entry` of `ir`.
 pub(super) fn property_cell(ir: &CadIr, entry: &str, row: &str, key: &str) -> Option<String> {
     let table = stored_table(ir, entry);
     let column = table
@@ -429,7 +391,6 @@ pub(super) fn property_cell(ir: &CadIr, entry: &str, row: &str, key: &str) -> Op
     }
 }
 
-/// The design configuration of `ir` named `name`.
 pub(crate) fn named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignConfiguration {
     ir.design
         .configurations
@@ -443,7 +404,6 @@ pub(crate) fn named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignConfiguration {
         .unwrap_or_else(|| panic!("configuration {name}"))
 }
 
-/// The design configuration of `ir` named `name`, to edit.
 pub(crate) fn named_mut<'a>(ir: &'a mut CadIr, name: &str) -> &'a mut DesignConfiguration {
     ir.design
         .configurations
@@ -457,7 +417,6 @@ pub(crate) fn named_mut<'a>(ir: &'a mut CadIr, name: &str) -> &'a mut DesignConf
         .unwrap_or_else(|| panic!("configuration {name}"))
 }
 
-/// A parameter override of `millimetres`.
 pub(crate) fn length_override(millimetres: f64) -> ParameterOverride {
     let unit = Unit::from(UnitSymbol::Mm);
     ParameterOverride {
@@ -692,9 +651,6 @@ fn a_value_of_another_kind_is_charged_once() {
     assert_eq!(charged.len(), 1, "{losses:#?}");
 }
 
-/// An expression-only override that names another parameter caches the
-/// value that parameter takes in the same configuration, its override there
-/// among them.
 #[test]
 fn an_expression_that_names_a_parameter_caches_its_override_in_the_same_row() {
     let (decoded, fixture) = fixture(true);
@@ -750,8 +706,6 @@ fn an_expression_that_names_a_parameter_caches_its_override_in_the_same_row() {
     assert!((cached.get() - 4.5).abs() < 1e-9, "{cached:?}: {losses:#?}");
 }
 
-/// The retained Design root selects the active row. Moving the selection in
-/// CADIR still keeps row `a` and its `testRowData` on the patch path.
 #[test]
 fn an_active_row_moved_in_the_design_keeps_the_stored_row_and_is_charged() {
     let (decoded, fixture) = fixture(true);
@@ -796,7 +750,6 @@ fn an_active_row_moved_in_the_design_keeps_the_stored_row_and_is_charged() {
     }
 }
 
-/// The editor marks the current state stale when it selects a different row.
 #[test]
 fn synthesis_writes_the_active_row_selected_through_the_editor() {
     let (decoded, _) = fixture(true);
@@ -991,9 +944,6 @@ fn resolved_millimetres(ir: &CadIr, name: &str, parameter: &ParameterId) -> f64 
     }
 }
 
-/// The losses of `losses` that charge the parameter `parameter` of the
-/// active configuration `configuration`, written at the Design stream's
-/// expression and value.
 pub(crate) fn pinned<'a>(
     losses: &'a [LossNote],
     configuration: &cadmpeg_ir::design::ids::ConfigurationId,
@@ -1010,11 +960,6 @@ pub(crate) fn pinned<'a>(
         .collect()
 }
 
-/// The roles of the other configurations when the Design stream takes the
-/// active configuration's value: one that states nothing states the
-/// previous value; one that inherits from the active configuration, or from
-/// a configuration that states an expression, states nothing; one whose
-/// override states only a value keeps the previous expression.
 #[test]
 fn every_other_configuration_keeps_its_value_when_the_base_takes_the_active_one() {
     use cadmpeg_ir::design::ids::ConfigurationId;

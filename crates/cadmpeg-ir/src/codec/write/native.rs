@@ -17,7 +17,6 @@ use crate::NativeRecord;
 
 use super::loss::ExportLossCode;
 
-/// The arena that holds given-up parts' stubs, which incur no omission loss.
 pub(super) const UNKNOWNS_ARENA: &str = "unknowns";
 
 /// What one write path does with one native record.
@@ -149,8 +148,6 @@ impl NativeDispositions {
         self
     }
 
-    /// The declaration that holds for the records of `arena` in `namespace`
-    /// that have no override.
     fn arena_declaration(&self, namespace: &str, arena: &str) -> &Declared {
         self.namespaces
             .get(namespace)
@@ -168,7 +165,6 @@ impl NativeDispositions {
         (declared.disposition, reason)
     }
 
-    /// The declaration that holds for record `id` of `arena` in `namespace`.
     fn declared(
         &self,
         namespace: &str,
@@ -183,9 +179,6 @@ impl NativeDispositions {
         self.resolve(declared)
     }
 
-    /// Whether the declaration drops every record of `arena` in `namespace`
-    /// at arena, namespace or default level, and no record of `records` has
-    /// an override.
     fn drops_whole_arena(&self, namespace: &str, arena: &str, records: &[NativeRecord]) -> bool {
         self.arena_declaration(namespace, arena).disposition == NativeDisposition::Dropped
             && self.namespaces.get(namespace).is_none_or(|declaration| {
@@ -202,15 +195,6 @@ impl NativeDispositions {
         self.declared(namespace, arena, id).0
     }
 
-    /// One `export:native.records-omitted` loss per nonempty dropped arena
-    /// of `ir`, which states the count of dropped records in its message and
-    /// its `count`. Where the declaration drops the whole arena and
-    /// overrides no record of it, the message gives the reason of the drop,
-    /// if any, and no id. Otherwise it lists each dropped id once: where the
-    /// drops of the arena have one reason, every id follows the reason,
-    /// sorted; where they have several, each reason follows with the ids it
-    /// covers, sorted. `format` is the format's name as its write's losses
-    /// spell it. The `unknowns` arena is never charged.
     pub(super) fn omission_losses(&self, ir: &CadIr, format: &str) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for (namespace, arenas) in &ir.native.0 {

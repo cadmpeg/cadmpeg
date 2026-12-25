@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{begun_by_least, bounds_area, chains, loops, path, Chain, Link};
 
-/// Links by position, negative and less one for a reversed curve.
 fn signed(links: &[Link]) -> Vec<i32> {
     links
         .iter()
@@ -36,7 +35,6 @@ fn parts(ends: &[[&str; 2]]) -> Vec<(&'static str, Vec<i32>)> {
 
 #[test]
 fn a_loop_starts_forward_with_its_first_curve() {
-    // Curve 1 is apart and open; the others are one square, drawn at random.
     let square = [["c", "b"], ["x", "y"], ["c", "d"], ["a", "b"], ["a", "d"]];
     assert_eq!(
         parts(&square),
@@ -87,7 +85,6 @@ fn a_joint_of_more_than_two_ends_branches_its_part() {
     );
     assert_eq!(found.loose, [3, 4]);
     assert!(found.branched.is_empty());
-    // A curve that closes at a joint of another loop.
     assert_eq!(
         parts(&[["a", "b"], ["b", "a"], ["a", "a"]]),
         [("branched", vec![0, 1, 2])]

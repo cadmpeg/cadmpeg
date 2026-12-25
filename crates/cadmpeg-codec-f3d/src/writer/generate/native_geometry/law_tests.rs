@@ -92,7 +92,6 @@ fn assert_round_trip(ir: &CadIr) {
     assert_eq!(layout(decoded.ir()), layout(ir));
 }
 
-/// An unrepresentable law is reduced to its carrier's solved cache.
 fn assert_reduced(ir: &CadIr) {
     crate::test_support::assert_written_with_loss(
         ir,
@@ -104,7 +103,6 @@ fn assert_reduced(ir: &CadIr) {
     );
 }
 
-/// Edit the first and second laws of the law-driven sweep layout of `ir`.
 fn edit_laws(ir: &mut CadIr, edit: impl FnOnce(&mut LawExpression, &mut LawExpression)) {
     edit_layout(ir, |layout| {
         let SweepSurfaceLayout::LawDriven {

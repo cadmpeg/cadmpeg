@@ -5,7 +5,6 @@ use crate::records::transcode::{TransmitStop, TransmitStopReason};
 use crate::records::{PrimaryRead, PrimaryRecords};
 use crate::test_support::with_decode_context;
 
-/// One value of a constructed stream, written in either byte order.
 #[derive(Clone, Copy)]
 enum Cell {
     Bytes(&'static [u8]),
@@ -35,8 +34,6 @@ fn encode(cells: &[Cell], big_endian: bool) -> Vec<u8> {
 
 const DESCRIPTION: &[u8] = b": TRANSMIT FILE created by modeller version 1";
 
-/// The header cells after the signature: description, schema token, the
-/// embedded maximum, and a zero user-field size.
 fn header(token: &'static str, maximum: Option<u16>) -> Vec<Cell> {
     let mut cells = vec![
         Cell::U32(u32::try_from(DESCRIPTION.len()).unwrap()),
@@ -49,9 +46,6 @@ fn header(token: &'static str, maximum: Option<u16>) -> Vec<Cell> {
     cells
 }
 
-/// POINT fields after the index: `node_id`, the null `attributes_features`,
-/// `owner`, and `next` pointers, a `previous` pointer in the two-word form
-/// for encoded index 40001, and `pvec`.
 fn point_fields(node_id: u32) -> Vec<Cell> {
     vec![
         Cell::U32(node_id),

@@ -16,7 +16,6 @@ fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
         payload.extend(text.as_bytes());
         payload.push(0);
     }
-    // Shifted binary64 0.1 gives a point at z=25mm; preserve both copies.
     let tuple = [0, 0, 0x2f, 0xb9, 0x99, 0x99, 0x99, 0x99, 0x99, 0x9a];
     payload.extend(tuple);
     payload.extend(tuple);

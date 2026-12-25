@@ -11,13 +11,10 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-/// Whether `PmDc` records of segment major version `version` store
-/// class-offset words.
 pub(crate) const fn stores_class_offsets(version: u8) -> bool {
     matches!(version, 10..=13)
 }
 
-/// The class-offset word positions of one record type.
 struct ClassOffsetLayout {
     /// The record type identifier.
     type_id: [u8; 16],
@@ -29,8 +26,6 @@ struct ClassOffsetLayout {
     trailing: &'static [usize],
 }
 
-/// Decodes 32 lowercase hexadecimal digits. A non-hexadecimal digit decodes
-/// as zero; the layout table test proves every identifier round-trips.
 const fn type_id(hex: &str) -> [u8; 16] {
     let digits = hex.as_bytes();
     let mut result = [0_u8; 16];
@@ -51,45 +46,28 @@ const fn nibble(digit: u8) -> u8 {
 }
 
 const BOTH: &[u8] = &[10, 12, 13];
-/// Rows whose word positions hold in versions 10, 11, 12, and 13.
 const BOTH_11: &[u8] = &[10, 11, 12, 13];
 /// Rows whose word positions hold in versions 10 and 13 but have no evidence
 /// in version 12.
 const BOTH_NO_12: &[u8] = &[10, 13];
 const V10: &[u8] = &[10];
-/// Rows whose word positions hold in versions 10 and 12.
 const V10_V12: &[u8] = &[10, 12];
-/// The model-root row whose word positions hold in versions 11 and 12.
 const V11_V12: &[u8] = &[11, 12];
 const V12_V13: &[u8] = &[12, 13];
 const V13: &[u8] = &[13];
 
-/// Content-header words: after `header_id` and after `flags`.
 const HEADER: [usize; 2] = [6, 18];
 
-/// Enumeration property records: content header, three class layers, and a
-/// closing word after `value`.
 const ENUMERATION: &[usize] = &[HEADER[0], HEADER[1], 30, 34, 38, 46];
 
-/// Property records with a content header and three class layers.
 const PROPERTY: &[usize] = &[HEADER[0], HEADER[1], 30, 34, 38];
 
-/// Planar sketch: content header, one word before `state`, and three words
-/// after it.
 const SKETCH: &[usize] = &[HEADER[0], HEADER[1], 30, 38, 42, 46];
 
-/// Planar point, line, and circle records: content header, three class
-/// layers, and one word after each of `entity_flags` and the sketch
-/// reference.
 const SKETCH_ENTITY: &[usize] = &[HEADER[0], HEADER[1], 30, 34, 38, 46, 54];
 
-/// Sketch constraints: content header, one word before `state`, one before
-/// the group reference, and two before the parameter reference.
 const CONSTRAINT: &[usize] = &[HEADER[0], HEADER[1], 30, 38, 46, 50];
 
-/// Expression records: one word after `header_id` and one after the unit
-/// reference. Unary and binary expressions add one word after each operand
-/// reference.
 const EXPRESSION: &[usize] = &[6, 14];
 const UNARY_EXPRESSION: &[usize] = &[6, 14, 22];
 const BINARY_EXPRESSION: &[usize] = &[6, 14, 22, 30];
@@ -404,7 +382,6 @@ fn layout_of(type_id: [u8; 16], version: u8) -> Option<&'static ClassOffsetLayou
         .find(|layout| layout.type_id == type_id && layout.versions.contains(&version))
 }
 
-/// The ascending class-offset word positions of a `len`-byte payload.
 fn positions(layout: &ClassOffsetLayout, len: usize) -> Option<Vec<usize>> {
     let mut positions = layout.leading.to_vec();
     for distance in layout.trailing {
@@ -414,11 +391,6 @@ fn positions(layout: &ClassOffsetLayout, len: usize) -> Option<Vec<usize>> {
     Some(positions)
 }
 
-/// The payload ranges that remain after the class-offset words of a record
-/// of type `type_id` in segment major version `version`.
-///
-/// `None` states that the type has no class-offset layout in this version,
-/// or that a layout position does not hold a word equal to its own offset.
 pub(crate) fn retained_ranges(
     type_id: [u8; 16],
     version: u8,
@@ -450,12 +422,6 @@ pub(crate) fn retained_ranges(
     Some(ranges)
 }
 
-/// The record payload without its class-offset words, or `None` when the
-/// record keeps its stored bytes.
-///
-/// # Errors
-///
-/// Returns the resource refusal of the retained copy.
 pub(crate) fn without_class_offsets<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'a>,
     type_id: [u8; 16],
@@ -485,12 +451,6 @@ pub(crate) fn without_class_offsets<'a>(
     ctx.concat_views(&pieces).map(Some)
 }
 
-/// Removes the record issues of segments whose major version stores
-/// class-offset words and returns how many it removed.
-///
-/// A record of these versions that does not parse after its words are removed
-/// keeps its stored bytes. It is a loss of the typed read, not a malformed
-/// record.
 pub(crate) fn take_derived_issues(
     document: &crate::rse::RseInventory<'_>,
     issues: &mut Vec<crate::record_issue::RecordIssue>,
@@ -510,8 +470,6 @@ pub(crate) fn take_derived_issues(
     before - issues.len()
 }
 
-/// The type identifiers of the class-offset layout table, as hexadecimal
-/// text, with the segment major versions of each row, for the table test.
 #[cfg(test)]
 fn layout_type_ids() -> Vec<(String, &'static [u8])> {
     LAYOUTS

@@ -32,7 +32,6 @@ impl PartialEq for ForcedInput {
 
 impl Eq for ForcedInput {}
 
-/// A built input descriptor's neutral or native capability.
 enum InputKind {
     Neutral {
         descriptor: &'static crate::descriptors::FormatDescriptor,
@@ -185,9 +184,6 @@ pub enum ResolveSourceError {
     Ambiguous(AmbiguousDetection),
 }
 
-/// States that every registered format descriptor declares one input extension
-/// or more. `InputDescriptor::extensions` reads the same list, so the built-in
-/// catalog carries no descriptor without an extension.
 const fn every_descriptor_states_an_extension() -> bool {
     let descriptors = crate::descriptors::FORMAT_DESCRIPTORS;
     let mut index = 0;
@@ -251,8 +247,6 @@ impl InputCatalog {
         }
     }
 
-    /// Every codec's judgement, strongest first. A codec whose judgement
-    /// fails other than on I/O or a resource ceiling does not apply.
     fn ranked(
         &self,
         judge: impl Fn(&dyn Codec) -> Result<Confidence, CodecError>,
@@ -478,7 +472,6 @@ mod tests {
         result
     }
 
-    /// The built-in descriptor of `format`, which reads `extensions`.
     #[cfg(any(
         feature = "edrawings",
         feature = "inventor",
@@ -502,7 +495,6 @@ mod tests {
         descriptor
     }
 
-    /// Asserts that detection selects the native `format` codec for `source`.
     #[cfg(any(feature = "edrawings", feature = "pvz", feature = "usd"))]
     #[track_caller]
     fn assert_detected_as(catalog: &InputCatalog, source: &[u8], format: &str) {
@@ -520,8 +512,6 @@ mod tests {
         );
     }
 
-    /// The rendered format rows retain the input catalog's readable formats
-    /// and extension data while adding write capability.
     #[test]
     fn format_rows_preserve_the_readable_input_catalog() {
         let catalog = InputCatalog::with_builtins();
@@ -687,9 +677,6 @@ mod tests {
                 && descriptor.codec().is_some()));
     }
 
-    /// A package whose leading member is an `eModel` stream that opens with
-    /// the HSF comment resolves to the read-only eDrawings codec at high
-    /// confidence.
     #[cfg(feature = "edrawings")]
     #[test]
     fn an_edrawings_package_resolves_to_the_read_only_edrawings_codec() {
@@ -717,8 +704,6 @@ synthetic",
         assert_detected_as(&catalog, b";; HSF V20.90 \nZ", "edrawings");
     }
 
-    /// A package whose leading member is a signed `.pvs` member resolves to
-    /// the read-only PVZ codec at high confidence.
     #[cfg(feature = "pvz")]
     #[test]
     fn a_signed_pvz_package_resolves_to_the_read_only_pvz_codec() {
@@ -738,8 +723,6 @@ synthetic",
         assert_detected_as(&catalog, &package, "pvz");
     }
 
-    /// A USDA layer resolves to the USD codec at high confidence, and `usd`
-    /// names a writable format.
     #[cfg(feature = "usd")]
     #[test]
     fn a_usda_layer_resolves_to_the_usd_codec() {

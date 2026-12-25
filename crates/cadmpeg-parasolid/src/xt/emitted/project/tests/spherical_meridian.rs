@@ -24,8 +24,6 @@ fn assert_close(actual: &[f64], expected: &[f64]) {
     }
 }
 
-/// The unit sphere, and its great circle that has the latitude `phase + t` at
-/// `longitude`.
 fn meridian(longitude: f64, phase: f64) -> (RevolvedForm, SolvedCurveGeometry) {
     let sphere = SphereSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -51,7 +49,6 @@ fn meridian(longitude: f64, phase: f64) -> (RevolvedForm, SolvedCurveGeometry) {
     )
 }
 
-/// The origin and the direction of the chart line at the parameter `at`.
 fn meridian_line(longitude: f64, phase: f64, at: f64) -> (Point2, Point2) {
     let (sphere, circle) = meridian(longitude, phase);
     line_of(&sphere.image(&circle, at).expect("meridian").pcurve)
@@ -64,8 +61,6 @@ fn line_of(geometry: &PcurveGeometry) -> (Point2, Point2) {
     (line.origin().get(), *line.direction().as_raw())
 }
 
-/// The spans over `interval` of the meridian at `longitude` with the latitude
-/// `phase + t`.
 fn meridian_spans(
     longitude: f64,
     phase: f64,
@@ -81,8 +76,6 @@ fn meridian_spans(
     })
 }
 
-/// Every chart point of the image over each piece of `bounds` lifts to the
-/// circle point of latitude `phase + t` at `longitude`, inside the poles.
 fn assert_meridian_preserves_circle(longitude: f64, phase: f64, bounds: &[f64]) {
     use std::f64::consts::FRAC_PI_2;
     for pair in bounds.windows(2) {

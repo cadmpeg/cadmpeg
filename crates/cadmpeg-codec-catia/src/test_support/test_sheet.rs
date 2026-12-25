@@ -13,7 +13,6 @@ use cadmpeg_ir::tessellation::{
 
 const SQUARE: [[f64; 2]; 4] = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
 
-/// A one-face sheet body on the plane at height `z`, bounded by a square.
 pub(crate) fn add_sheet(ir: &mut CadIr, name: &str, z: f64) {
     let id = |kind: &str| format!("catia:test:{kind}#{name}");
     let corner = |kind: &str, index: usize| format!("catia:test:{kind}#{name}:{index}");
@@ -100,13 +99,10 @@ pub(crate) fn add_sheet(ir: &mut CadIr, name: &str, z: f64) {
     });
 }
 
-/// The square at height `z` with one inner point at height `inner`.
 pub(crate) fn add_mesh(ir: &mut CadIr, z: f64, inner: f64) {
     add_mesh_turned(ir, z, inner, false);
 }
 
-/// The mesh of [`add_mesh`], with its triangles turned over when `reversed` is
-/// set.
 pub(crate) fn add_mesh_turned(ir: &mut CadIr, z: f64, inner: f64, reversed: bool) {
     let mut positions = SQUARE
         .iter()

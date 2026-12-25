@@ -20,21 +20,14 @@ use super::super::placement2::{direction2, placement2, point2, Placement2};
 use super::super::{named_parameter, RecordExt, ValueExt};
 use super::area;
 
-/// A trim point that lies on its circle or ellipse within this fraction of the
-/// radius.
 const ON_CONIC_RELATIVE_TOLERANCE: f64 = 1.0e-6;
 
-/// Two trims of a circle or an ellipse within this fraction of a turn are at one
-/// point of it.
 const FULL_TURN_RELATIVE_TOLERANCE: f64 = 1.0e-9;
 
 pub(super) fn atan2(y: f64, x: f64) -> f64 {
     y.portable_atan2(x)
 }
 
-/// The curve an `ANNOTATION_CURVE_OCCURRENCE` draws, and the records that
-/// hold it. `unit` is view-frame millimetres per source length unit and
-/// `angle` is radians per source angle unit.
 pub(super) fn stroke(
     exchange: &Exchange,
     id: u64,
@@ -57,8 +50,6 @@ pub(super) fn stroke(
     ))
 }
 
-/// The curve of an `ANNOTATION_CURVE_OCCURRENCE`, and the set that holds it
-/// alone. A simple instance states name, styles, and item.
 fn drawn(exchange: &Exchange, record: &RawRecord) -> Option<(u64, Option<u64>)> {
     let parameters = match record.simple_name() {
         Some(_) => record.parameters(),
@@ -75,8 +66,6 @@ fn drawn(exchange: &Exchange, record: &RawRecord) -> Option<(u64, Option<u64>)> 
     }
 }
 
-/// The curves that views draw, and the basis of each trimmed one. They lie in
-/// the plane of their view.
 pub(in crate::reader) fn plane_curves(exchange: &Exchange) -> BTreeSet<u64> {
     let mut curves = BTreeSet::new();
     for (_, view) in exchange.entities("PRESENTATION_VIEW") {
@@ -155,7 +144,6 @@ fn curve_geometry(
             };
             conic.piece(Some([start, start + sweep]))?
         } else {
-            // A piece of a NURBS curve would need poles of its own.
             let nurbs = nurbs(exchange, basis_id, basis, unit, losses)?;
             let knots = nurbs.knots().as_slice();
             let degree = usize::try_from(nurbs.degree()).ok()?;
@@ -197,8 +185,6 @@ fn nurbs(
     .ok()
 }
 
-/// The sweep, in radians, from one trim of a closed curve to the next that is
-/// `ahead` of it: a complete turn where the two are at one point of the curve.
 fn directed_sweep(ahead: f64) -> f64 {
     let turn = std::f64::consts::TAU;
     let tolerance = turn * FULL_TURN_RELATIVE_TOLERANCE;
@@ -210,8 +196,6 @@ fn directed_sweep(ahead: f64) -> f64 {
     }
 }
 
-/// A circle or an ellipse. `radii` are along the placement's x axis and
-/// across it.
 struct Conic {
     placement: Placement2,
     radii: [f64; 2],
@@ -230,7 +214,6 @@ impl Conic {
         })
     }
 
-    /// The parameter of a point on the curve.
     fn angle_of(&self, point: [f64; 2]) -> Option<f64> {
         let [x, y] = self.placement.x_axis;
         let [cx, cy] = self.placement.origin;
@@ -241,7 +224,6 @@ impl Conic {
             .then(|| atan2(across, along))
     }
 
-    /// The whole curve, or the piece between the parameters of `range`.
     fn piece(&self, range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
         let stored = EllipseAxes {
             angle: 0.0,
@@ -261,7 +243,6 @@ impl Conic {
     }
 }
 
-/// The trim values of one trimmed curve.
 struct Trims<'a> {
     exchange: &'a Exchange,
     unit: f64,
