@@ -25,7 +25,6 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::{CodecName, NameEntry};
-use cadmpeg_ir::design::ops::assembly::RigidGroup;
 use cadmpeg_ir::design::ops::shared::Joint;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::scope::DesignScope;
