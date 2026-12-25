@@ -1472,6 +1472,7 @@ pub(crate) fn named(r: &mut Reader<'_>) -> Res<V> {
     };
     if let (V::Str(text), Some(&(_, at))) = (&name, r.open.last()) {
         r.names.insert(at, text.clone());
+        r.feature_numbers.insert(at, oid);
     }
     Ok(V::map([
         ("name", name),
@@ -2077,6 +2078,7 @@ pub(crate) fn feature(r: &mut Reader<'_>, c: &str) -> Res<V> {
     r.st.part.message_at = None;
     r.st.part.block_flag = None;
     let kids = block(r, c, et)?;
+    r.note_children(&kids);
     n.set("kids", kids);
     if let (Some(at), Some(oid)) = (
         r.st.part.block_flag.take(),

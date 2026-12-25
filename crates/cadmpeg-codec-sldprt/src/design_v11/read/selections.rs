@@ -371,6 +371,29 @@ impl Read<'_> {
         exact.bodies(&lane.id, &span)
     }
 
+    /// The numbers of the child features that the object of `record` names, in
+    /// stored order.
+    pub(in crate::design_v11) fn walked_children(&self, record: &records::Feature) -> Vec<u32> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let Some(number) = record.source_value() else {
+            return Vec::new();
+        };
+        let lanes = self.lanes.iter();
+        let mut children = lanes.map(|lane| exact.children(&lane.id, number));
+        let children = children.find(|children| !children.is_empty());
+        children.unwrap_or_default().to_vec()
+    }
+
+    /// The edges that the object of the planar surface `record` names.
+    pub(in crate::design_v11) fn surface_edges(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.edges_in(&lane.id, &span)
+    }
+
     /// The `FACE_ID_2001` list of the one face of this part that the object
     /// of `record` refers to.
     pub(in crate::design_v11) fn object_face(&self, record: &records::Feature) -> Option<Vec<u32>> {
