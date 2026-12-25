@@ -129,6 +129,11 @@ fn a_chart_runs_through_the_vertices_of_the_edges_that_share_it() {
         std::slice::from_ref(&chart)
     );
     assert!(without_vertices(&chart, &[20.0], 0.6).is_empty());
+    // Three edges, of which one ends at a point of the stored chart.
+    let bulged = through_vertices(&chart, &vertices[..1], 0.6).expect("one more node");
+    let beside = [vertices[1], (24.0, Point3::new(6.0, 10.3, 0.0))];
+    let passed = through_vertices(&bulged, &beside, 0.6).expect("two more nodes");
+    assert!(without_vertices(&passed, &[4.0, 13.0, 24.0], 0.6).contains(&bulged));
 }
 
 #[test]

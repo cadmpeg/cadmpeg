@@ -144,8 +144,9 @@ fn through_vertices(
 
 /// The charts that [`through_vertices`] runs through vertices at some of the
 /// parameters `ends` to give the degree-one `chart`: the one without any of
-/// these points, then those without one of them. An edge can also end at a
-/// point of the stored chart, so the caller tells which chart was stored.
+/// these points, then those without all but one of them and those without one
+/// of them. An edge can also end at a point of the stored chart, so the caller
+/// tells which chart was stored.
 pub(crate) fn without_vertices(
     chart: &NurbsCurve,
     ends: &[f64],
@@ -159,8 +160,15 @@ pub(crate) fn without_vertices(
         .filter(|(index, node)| (1..last).contains(index) && ends.contains(&node.0))
         .map(|(_, node)| *node)
         .collect();
-    let single = vertices.chunks(1).filter(|_| vertices.len() > 1);
-    std::iter::once(vertices.as_slice())
+    let all_but_one = (0..vertices.len())
+        .filter(|_| vertices.len() > 2)
+        .map(|kept| [&vertices[..kept], &vertices[kept + 1..]].concat());
+    let single = vertices
+        .chunks(1)
+        .filter(|_| vertices.len() > 1)
+        .map(<[_]>::to_vec);
+    std::iter::once(vertices.clone())
+        .chain(all_but_one)
         .chain(single)
         .filter_map(|vertices| {
             let stored: Vec<_> = nodes
@@ -169,7 +177,7 @@ pub(crate) fn without_vertices(
                 .copied()
                 .collect();
             let stored = polyline_chart(&stored)?;
-            let passed = through_vertices(&stored, vertices, tolerance)?;
+            let passed = through_vertices(&stored, &vertices, tolerance)?;
             (passed == *chart).then_some(stored)
         })
         .collect()
