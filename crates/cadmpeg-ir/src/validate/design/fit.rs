@@ -25,7 +25,6 @@ use crate::report::check::Ruled;
 
 use super::constructions::{datum_element, DatumFeature};
 use super::index::DesignIndex;
-use super::names::derived_kinds;
 use super::sketch_shape::EntityShape;
 
 pub(super) fn check_input(
@@ -179,7 +178,7 @@ fn pick_fits(index: &DesignIndex<'_>, relation: &Relation, pick: &Picked) -> boo
     }
     match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.is_empty()
                 || kinds.iter().any(|kind| match kind {
                     NameKind::Body => true,
@@ -265,7 +264,7 @@ fn resolved_admits(pick: &Picked, admits: fn(&EntityRef) -> bool) -> bool {
 fn may_be_point(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     let target = match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.is_empty() || kinds.contains(&NameKind::Vertex) || kinds.contains(&NameKind::Body)
         }
         PickTarget::SketchEntity(entity) => index
@@ -313,7 +312,7 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
     };
     let target = match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.is_empty()
                 || kinds.contains(&NameKind::Edge)
                 || kinds.contains(&NameKind::Curve)

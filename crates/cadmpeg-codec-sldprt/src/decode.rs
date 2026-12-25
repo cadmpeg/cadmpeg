@@ -4169,6 +4169,7 @@ fn project_design(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<crate::design_v11::Projection, CodecError> {
     let reported = losses.len();
+    let (values, samples) = (&part.read.values, part.configuration_samples);
     let result = ctx.run_part(|| {
         let stated = crate::design_v11::project(ctx, ir, part, losses)?;
         ctx.charge_entities(u64_from_index(stated.added), "admit SLDPRT design records")?;
@@ -4181,6 +4182,7 @@ fn project_design(
                 &cadmpeg_ir::codec_id!("sldprt"),
             );
             ir.design = std::mem::take(&mut projection.design);
+            crate::design_v11::state_samples(ir, values, samples);
             if let Some(root) = projection.root.take() {
                 ir.model.product_definitions.push(root);
             }
