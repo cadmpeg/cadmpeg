@@ -290,6 +290,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/check-build-reuse.py
 
+      - name: Upload rustc telemetry
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustc-telemetry-lint
+          path: ${{ runner.temp }}/cadmpeg-telemetry
+          if-no-files-found: ignore
+
   # A change to one codec runs two shards on separate runners: the codec's unit
   # tests, and everything else. Any wider change runs one `workspace` shard.
   test-shards:
@@ -523,6 +531,14 @@ jobs:
       - name: Layout tables
         if: needs.changes.outputs.layout == 'true' && matrix.shard != 'codec'
         run: cargo test -q -p cadmpeg-layout-tables
+
+      - name: Upload rustc and test telemetry
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustc-telemetry-linux-${{ matrix.shard }}
+          path: ${{ runner.temp }}/cadmpeg-telemetry
+          if-no-files-found: ignore
 
   # The branch rule requires this check by name, and GitHub counts a skipped
   # required check as passed. `always()` keeps the job from being skipped when
@@ -819,6 +835,14 @@ jobs:
           pkill -x cargo || true
           pkill -x rustc || true
           pkill -f '/target/debug/deps/' || true
+
+      - name: Upload rustc and test telemetry
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustc-telemetry-${{ runner.os }}
+          path: ${{ runner.temp }}/cadmpeg-telemetry
+          if-no-files-found: ignore
 
   # RustSec advisory scan of a changed dependency tree; audit.yml scans daily.
   audit:

@@ -88,3 +88,10 @@ jobs:
           name: freecad-native-${{ github.run_id }}
           path: ${{ runner.temp }}/freecad-results
           if-no-files-found: warn
+      - name: Upload rustc telemetry
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustc-telemetry-freecad-${{ github.run_id }}
+          path: ${{ runner.temp }}/cadmpeg-telemetry
+          if-no-files-found: ignore
