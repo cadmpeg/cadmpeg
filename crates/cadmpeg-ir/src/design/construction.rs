@@ -243,6 +243,36 @@ impl<K: ConstructionKind> Construction<K> {
             resolved_in: BTreeMap::new(),
         }
     }
+
+    /// The value a writer builds the construction from: its resolved value,
+    /// where it states no input, or one whose role the decoder did not
+    /// determine (`cadir-v11.md` §5.9, Unread roles).
+    #[must_use]
+    pub fn built_from_value(&self) -> Option<&K::Value> {
+        let fixed = self.after.is_empty()
+            && self.solution.is_none()
+            && self.mode.is_none()
+            && self.resolved_in.is_empty()
+            && matches!(
+                self.inputs.as_slice(),
+                [] | [ConstructionInput { role: None, .. }]
+            );
+        self.resolved.as_ref().filter(|_| fixed)
+    }
+
+    /// The construction that takes its value `resolved` from the elements
+    /// that `selection` picks, by `relation` where the source states it.
+    #[must_use]
+    pub fn on_pick(
+        relation: Option<Relation>,
+        selection: OrderedSelection,
+        resolved: Option<K::Value>,
+    ) -> Self {
+        Self::new(
+            vec![ConstructionInput::whole(relation, selection)],
+            resolved,
+        )
+    }
 }
 
 impl Construction<kinds::Direction> {
@@ -382,10 +412,16 @@ impl ConstructionInput {
     /// The picks that the whole subject is coincident with.
     #[must_use]
     pub fn coincident(reference: OrderedSelection) -> Self {
+        Self::whole(Some(Relation::Coincident), reference)
+    }
+
+    /// The picks that the whole subject holds `relation` with, or picks of no
+    /// stated role.
+    fn whole(relation: Option<Relation>, reference: OrderedSelection) -> Self {
         Self {
-            role: Some(InputRole {
+            role: relation.map(|relation| InputRole {
                 subject: Subject::Whole,
-                relation: Relation::Coincident,
+                relation,
             }),
             reference: Some(InputReference::Picks(reference)),
             value: None,

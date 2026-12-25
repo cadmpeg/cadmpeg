@@ -40,15 +40,14 @@ fn continued(kind: &DesignFeatureKind) -> Document {
     document
 }
 
-/// The stored owner of a kind without a settled owner is charged where the
-/// position agrees with it and another component creates the body history.
+/// The owner that a scope names stands also where another component creates the
+/// body history, for every kind.
 #[test]
 fn a_stated_owner_outranks_the_component_of_the_body_history() {
-    let assumed = F3dLossCode::ScopeOwnerKindAssumed.kind();
-    for (kind, codes) in [
-        (DesignFeatureKind::Extrude, vec![]),
-        (DesignFeatureKind::Fillet, vec![]),
-        (DesignFeatureKind::Web, vec![assumed]),
+    for kind in [
+        DesignFeatureKind::Extrude,
+        DesignFeatureKind::Fillet,
+        DesignFeatureKind::Web,
     ] {
         let mut document = continued(&kind);
         assert_eq!(document.owner(40), Some(0), "{kind:?}");
@@ -56,8 +55,7 @@ fn a_stated_owner_outranks_the_component_of_the_body_history() {
         document.components.insert(id, StoredOwner::Component(30));
         assert_eq!(document.owner(40), Some(1), "{kind:?}");
         assert_eq!(document.owner(50), Some(0), "{kind:?}");
-        let losses = document.read().1;
-        assert_eq!(crate::test_support::loss_codes(&losses), codes, "{kind:?}");
+        assert!(document.read().1.is_empty(), "{kind:?}");
     }
 }
 
@@ -294,30 +292,20 @@ fn a_stated_owner_outranks_the_component_of_the_outputs() {
     }
 }
 
-/// The stored owner of a kind without a settled owner is charged where the
-/// position agrees with it and an output body lies in another component, or in
-/// none that its records admit.
+/// The stored owner of every kind stands also where an output body lies in
+/// another component, or in none that its records admit. A loss names the body.
 #[test]
-fn the_stored_owner_of_an_unsettled_kind_with_foreign_outputs_is_charged() {
-    let assumed = F3dLossCode::ScopeOwnerKindAssumed;
+fn the_stored_owner_of_every_kind_stands_beside_foreign_outputs() {
     let mismatch = F3dLossCode::ScopeOutputOwnerMismatch;
     let unresolved = F3dLossCode::ScopeOutputOwnerUnresolved;
     for (kind, outputs, codes) in [
-        (
-            DesignFeatureKind::Web,
-            &[Some(1)][..],
-            &[assumed, mismatch][..],
-        ),
+        (DesignFeatureKind::Web, &[Some(1)][..], &[mismatch][..]),
         (
             DesignFeatureKind::Web,
             &[Some(0), Some(1)][..],
-            &[assumed, mismatch][..],
+            &[mismatch][..],
         ),
-        (
-            DesignFeatureKind::Web,
-            &[None][..],
-            &[assumed, unresolved][..],
-        ),
+        (DesignFeatureKind::Web, &[None][..], &[unresolved][..]),
         (DesignFeatureKind::Web, &[Some(0)][..], &[][..]),
         (DesignFeatureKind::Extrude, &[Some(1)][..], &[mismatch][..]),
     ] {
@@ -355,22 +343,13 @@ fn the_stored_owner_of_an_unsettled_kind_with_foreign_outputs_is_charged() {
 /// where the component of one is unadmitted.
 #[test]
 fn a_linked_reverse_normal_keeps_its_stored_owner() {
-    let assumed = F3dLossCode::ScopeOwnerKindAssumed.kind();
     let unresolved = F3dLossCode::ScopeOutputOwnerUnresolved.kind();
     let mismatch = F3dLossCode::ScopeOutputOwnerMismatch.kind();
     for (outputs, kept, codes) in [
-        (
-            &[Some(0), Some(1)][..],
-            1,
-            vec![assumed.clone(), mismatch.clone()],
-        ),
-        (
-            &[Some(0), None][..],
-            2,
-            vec![assumed.clone(), unresolved.clone()],
-        ),
-        (&[Some(1)][..], 1, vec![assumed.clone(), mismatch]),
-        (&[None][..], 1, vec![assumed, unresolved]),
+        (&[Some(0), Some(1)][..], 1, vec![mismatch.clone()]),
+        (&[Some(0), None][..], 2, vec![unresolved.clone()]),
+        (&[Some(1)][..], 1, vec![mismatch]),
+        (&[None][..], 1, vec![unresolved]),
         (&[Some(0)][..], 1, vec![]),
     ] {
         let mut document = Document::new([(20, DesignFeatureKind::ReverseNormal)]);

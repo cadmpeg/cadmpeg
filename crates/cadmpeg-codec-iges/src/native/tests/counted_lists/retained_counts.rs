@@ -856,14 +856,26 @@ fn decode_charges_one_count_loss_per_entry_in_directory_sequence_order() {
 }
 
 #[test]
-fn decode_attribute_definition_holds_its_count_while_the_nested_triple_stays_empty() {
+fn decode_attribute_definition_defaults_the_last_value_count() {
     let bytes = owned_test_file(&only(322, 0, "ATTRDEF", "322,4HATTR,0,1,1,1;"));
     let result = decode(bytes);
     let fields = first_fields(&result, "attribute_table_definitions");
 
     assert_eq!(fields["declared_attribute_count"], 1);
-    assert!(fields["attributes"].as_array().unwrap().is_empty());
+    let attributes = fields["attributes"].as_array().unwrap();
+    assert_eq!(attributes.len(), 1);
+    assert_eq!(attributes[0]["value_data_type"], 1);
+    assert!(attributes[0]["declared_value_count"].is_null());
     assert_no_count_loss(&result);
+}
+
+#[test]
+fn an_attribute_instance_takes_the_default_of_the_last_value_count() {
+    let bytes = attribute_table("322,4HMETA,1,1,10,1;", "422,2,8,9;");
+    assert!(attribute_table_refusals(&bytes).is_empty());
+    let result = decode(bytes);
+    let fields = first_fields(&result, "attribute_table_instances");
+    assert_eq!(fields["rows"].as_array().unwrap().len(), 2);
 }
 
 #[test]

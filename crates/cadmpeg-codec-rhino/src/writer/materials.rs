@@ -288,12 +288,8 @@ impl<'a> MaterialPlan<'a> {
                         "material count exceeds the Rhino archive index range".into(),
                     )?;
                     let diffuse = if let Some(c) = body.color {
-                        [
-                            super::unit_color_channel(c.r())?,
-                            super::unit_color_channel(c.g())?,
-                            super::unit_color_channel(c.b())?,
-                            0,
-                        ]
+                        let [r, g, b, _] = c.to_rgba8();
+                        [r, g, b, 0]
                     } else {
                         [255, 255, 255, 0]
                     };
@@ -378,7 +374,7 @@ impl<'a> MaterialPlan<'a> {
 pub(super) fn encode_face_colors(
     faces: &[&Face],
     face_styles: &HashMap<String, FaceStyle>,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Option<Vec<u8>> {
     let resolved: Vec<Option<Color>> = faces
         .iter()
         .map(|face| {
@@ -389,22 +385,17 @@ pub(super) fn encode_face_colors(
         })
         .collect();
     if resolved.iter().all(Option::is_none) {
-        return Ok(None);
+        return None;
     }
     let mut bytes = Vec::with_capacity(resolved.len() * 4);
     for color in resolved {
         if let Some(c) = color {
-            bytes.extend([
-                super::unit_color_channel(c.r())?,
-                super::unit_color_channel(c.g())?,
-                super::unit_color_channel(c.b())?,
-                super::unit_color_channel(1.0 - c.a())?,
-            ]);
+            bytes.extend(c.invert_alpha().to_rgba8());
         } else {
             bytes.extend(ON_UNSET_COLOR);
         }
     }
-    Ok(Some(bytes))
+    Some(bytes)
 }
 
 fn prop(appearance: &Appearance, keys: &[&str]) -> Option<f64> {
@@ -454,12 +445,8 @@ fn build_material_spec(
     name: &str,
 ) -> Result<(MaterialSpec, Option<String>), CodecError> {
     let diffuse = if let Some(c) = appearance.base_color {
-        [
-            super::unit_color_channel(c.r())?,
-            super::unit_color_channel(c.g())?,
-            super::unit_color_channel(c.b())?,
-            0,
-        ]
+        let [r, g, b, _] = c.to_rgba8();
+        [r, g, b, 0]
     } else {
         [255, 255, 255, 0]
     };

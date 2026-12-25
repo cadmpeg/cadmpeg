@@ -7,27 +7,6 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
 #[test]
-fn bitmask_plane_decodes_canonical_and_omitted_origin_layouts() {
-    const TEST_TOLERANCE: f64 = 1.0e-12;
-    let xy = decode_bitmask_plane(&[0x08, 0xef, 0x1d]).expect("canonical XY plane");
-    assert!((xy.origin().get().distance(Point3::new(0.0, 0.0, 0.0))) < TEST_TOLERANCE);
-    assert!((xy.frame().axis().as_raw().z - 1.0).abs() < TEST_TOLERANCE);
-
-    let yz = decode_bitmask_plane(&[0x08, 0xdf, 0x1b]).expect("canonical YZ plane");
-    assert!((yz.frame().axis().as_raw().x - 1.0).abs() < TEST_TOLERANCE);
-
-    let mut bounded = vec![0xe4, 0x31];
-    for value in [10.0_f64, 20.0, 1.0, 1.0, -5.0, 5.0, -10.0, 10.0] {
-        bounded.extend_from_slice(&value.to_le_bytes());
-    }
-    let plane = decode_bitmask_plane(&bounded).expect("bounded omitted-x plane");
-    assert!((plane.origin().get().x).abs() < TEST_TOLERANCE);
-    assert!((plane.origin().get().y - 10.0).abs() < TEST_TOLERANCE);
-    assert!((plane.origin().get().z - 20.0).abs() < TEST_TOLERANCE);
-    assert!((plane.frame().axis().as_raw().y - 1.0).abs() < TEST_TOLERANCE);
-}
-
-#[test]
 fn a_range_trims_a_plane_curve_exactly() {
     let half = std::f64::consts::FRAC_1_SQRT_2;
     let quarter = |scale: f64| {
@@ -84,11 +63,7 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_no_cache.extend_from_slice(&p30);
     let recs1 = crate::wire::records::consolidated_records(&stream_no_cache);
     let journal1 = AllocationJournal::new(&recs1);
-    let b2_planes1: HashMap<_, _> = b2_plane_carriers_from_records(&stream_no_cache, &recs1)
-        .into_iter()
-        .map(|c| (c.pos, c))
-        .collect();
-    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], &b2_planes1, 0)
+    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], 0)
         .expect("b2 03 30 resolves plane skipping 0x05");
     assert!((plane1.origin().get().z - 5.0).abs() < 1.0e-9);
 
@@ -117,19 +92,8 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_with_cache.extend_from_slice(&p31);
     let recs2 = crate::wire::records::consolidated_records(&stream_with_cache);
     let journal2 = AllocationJournal::new(&recs2);
-    let b2_planes2: HashMap<_, _> = b2_plane_carriers_from_records(&stream_with_cache, &recs2)
-        .into_iter()
-        .map(|c| (c.pos, c))
-        .collect();
-    let plane2 = resolve_b2_plane(
-        &stream_with_cache,
-        &[],
-        &journal2,
-        &recs2[1],
-        &b2_planes2,
-        0,
-    )
-    .expect("b2 03 30 with 0x31 cache");
+    let plane2 = resolve_b2_plane(&stream_with_cache, &[], &journal2, &recs2[1], 0)
+        .expect("b2 03 30 with 0x31 cache");
     assert!((plane2.origin().get().z - 5.0).abs() < 1.0e-9);
 }
 
@@ -206,7 +170,6 @@ fn recover_missing_plane_normals_marks_zero_thickness_fallback_inferred() {
     recover_missing_plane_normals(
         &[],
         &[],
-        &[],
         &empty_journal,
         &unique_5f_carriers(&[], &[], &[], &empty_journal),
         (&brep, &surface_records),
@@ -214,56 +177,6 @@ fn recover_missing_plane_normals_marks_zero_thickness_fallback_inferred() {
     );
     assert!(normals.contains_key(&7));
     assert!(inferred.contains(&7));
-}
-
-#[test]
-fn uncompressed_axis_mask_plane_decodes_full_and_elided_zero_axes() {
-    const TOL: f64 = 1.0e-12;
-    // Full 73-byte plane (mask 0xc0): u=(1,0,0), v=(0,1,0) -> normal +Z.
-    let mut full = Vec::new();
-    for v in [10.0_f64, 20.0, 30.0] {
-        full.extend_from_slice(&v.to_le_bytes());
-    }
-    full.push(0xc0);
-    for v in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0] {
-        full.extend_from_slice(&v.to_le_bytes());
-    }
-    let plane = super::super::decode_uncompressed_axis_mask_plane(&full).expect("73-byte plane");
-    assert!(plane.origin().get().distance(Point3::new(10.0, 20.0, 30.0)) < TOL);
-    assert!((plane.frame().axis().as_raw().z - 1.0).abs() < TOL);
-
-    // Elided 49-byte plane (mask 0xf1: ux, vy, vz omitted): u=(0, 0.6, -0.8), v=(-1, 0, 0).
-    let mut elided = Vec::new();
-    for v in [1.0_f64, 2.0, 3.0] {
-        elided.extend_from_slice(&v.to_le_bytes());
-    }
-    elided.push(0xf1);
-    for v in [0.6_f64, -0.8, -1.0] {
-        elided.extend_from_slice(&v.to_le_bytes());
-    }
-    let plane2 = super::super::decode_uncompressed_axis_mask_plane(&elided).expect("49-byte plane");
-    let n = plane2.frame().axis().as_raw();
-    assert!(n.x.abs() < TOL);
-    assert!((n.y - 0.8).abs() < TOL);
-    assert!((n.z - 0.6).abs() < TOL);
-
-    // Bounded 105-byte plane (mask 0x40: all 6 axis components + 4 UV bounds).
-    let mut bounded = full.clone();
-    bounded[24] = 0x40;
-    for b in [0.0_f64, 100.0, 0.0, 50.0] {
-        bounded.extend_from_slice(&b.to_le_bytes());
-    }
-    assert_eq!(bounded.len(), 105);
-    let plane3 =
-        super::super::decode_uncompressed_axis_mask_plane(&bounded).expect("105-byte plane");
-    assert!(
-        plane3
-            .origin()
-            .get()
-            .distance(Point3::new(10.0, 20.0, 30.0))
-            < TOL
-    );
-    assert!((plane3.frame().axis().as_raw().z - 1.0).abs() < TOL);
 }
 
 #[test]
@@ -337,6 +250,15 @@ fn u32_a34_decodes_polynomial_rational_and_explicit_multiplicity_surfaces() {
     assert_eq!(surf.v_count(), 2);
     assert!(refusal.take_notes().is_empty());
 
+    let mut closed = payload.clone();
+    let terminals = closed.len() - 4;
+    closed[terminals..terminals + 2].copy_from_slice(&[0x00, 0x00]);
+    let closed = super::super::u32_nurbs_surface(&ctx, &closed, 0, &mut refusal)
+        .expect("no resource error")
+        .expect("surface with a closed U axis");
+    assert_eq!(closed, surf);
+    assert!(refusal.take_notes().is_empty());
+
     // Sub-domain parameters [2, 8, 0, 5] on [0, 10] x [0, 5] knots keep the surface and emit loss.
     let sub_start = payload.len() - 152 + 8;
     let mut sub_payload = payload.clone();
@@ -377,8 +299,21 @@ fn u32_a34_decodes_polynomial_rational_and_explicit_multiplicity_surfaces() {
 }
 
 #[test]
-fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
-    fn frame(v_knots: &[f64], v_poles: usize, explicit: Option<&[u32]>) -> Vec<u8> {
+fn u32_a34_refuses_a_knot_count_beyond_the_payload() {
+    let mut bytes = Vec::new();
+    bytes.extend(3_u32.to_le_bytes());
+    bytes.extend(0x4000_0000_u32.to_le_bytes());
+    bytes.push(0x04);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surface = crate::test_support::with_service_context(|ctx| {
+        super::super::u32_nurbs_surface(ctx, &bytes, 0, &mut refusal)
+    });
+    assert!(surface.expect("no resource error").is_none());
+}
+
+#[test]
+fn u32_a34_implied_interiors_above_degree3_charge_a_loss_except_degree5() {
+    fn frame(v_degree: u32, v_knots: &[f64], v_poles: usize, explicit: Option<&[u32]>) -> Vec<u8> {
         let mut payload = Vec::new();
         payload.extend_from_slice(&5_u32.to_le_bytes());
         payload.extend_from_slice(&2_u32.to_le_bytes());
@@ -387,7 +322,7 @@ fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
             payload.extend_from_slice(&knot.to_le_bytes());
         }
         payload.push(0x01);
-        payload.extend_from_slice(&4_u32.to_le_bytes());
+        payload.extend_from_slice(&v_degree.to_le_bytes());
         payload.extend_from_slice(
             &u32::try_from(v_knots.len())
                 .expect("knot count")
@@ -447,7 +382,7 @@ fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
         (surface, refusal)
     }
 
-    let (surface, mut refusal) = decode(&frame(&[0.0, 1.0, 3.0], 7, None));
+    let (surface, mut refusal) = decode(&frame(4, &[0.0, 1.0, 3.0], 7, None));
     let surface = surface.expect("degree-4 multi-span surface");
     assert_eq!(surface.u_degree(), 5);
     assert_eq!(surface.v_degree(), 4);
@@ -463,19 +398,33 @@ fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
     assert!(notes.iter().any(|note| note.code == code));
     assert_eq!(notes.len(), 1);
 
-    let (single, mut single_refusal) = decode(&frame(&[0.0, 3.0], 5, None));
+    let (single, mut single_refusal) = decode(&frame(4, &[0.0, 3.0], 5, None));
     let single = single.expect("single-span degree-4 surface");
     assert_eq!(single.v_count(), 5);
     assert!(single_refusal.take_notes().is_empty());
 
-    let (clamped, mut clamped_refusal) = decode(&frame(&[0.0, 1.0, 3.0], 6, None));
+    let (clamped, mut clamped_refusal) = decode(&frame(4, &[0.0, 1.0, 3.0], 6, None));
     assert!(clamped.is_none());
     assert!(clamped_refusal.take_notes().is_empty());
 
-    let (explicit, mut explicit_refusal) = decode(&frame(&[0.0, 1.0, 3.0], 7, Some(&[5, 2, 5])));
+    let (explicit, mut explicit_refusal) = decode(&frame(4, &[0.0, 1.0, 3.0], 7, Some(&[5, 2, 5])));
     let explicit = explicit.expect("explicit degree-4 multiplicities");
     assert_eq!(explicit.v_count(), 7);
     assert!(explicit_refusal.take_notes().is_empty());
+
+    // Degree 7 repeats an interior knot 5 times: 8 + 5 + 8 - 8 poles.
+    let (high, mut high_refusal) = decode(&frame(7, &[0.0, 1.0, 3.0], 13, None));
+    let high = high.expect("degree-7 multi-span surface");
+    assert_eq!((high.v_degree(), high.v_count()), (7, 13));
+    let codes = high_refusal
+        .take_notes()
+        .into_iter()
+        .map(|note| note.code)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [crate::loss::CatiaLossCode::GeometryNurbsInteriorMultiplicityInferred.kind()]
+    );
 }
 
 #[test]
@@ -538,7 +487,6 @@ fn unproven_0x25_dual_carrier_0x82_is_refused() {
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
         .expect("test context");
     let empty_a5 = HashMap::new();
-    let empty_planes = HashMap::new();
     let empty_cyl = HashMap::new();
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
@@ -551,7 +499,6 @@ fn unproven_0x25_dual_carrier_0x82_is_refused() {
         journal: &journal,
         a5_by_pos: &empty_a5,
         a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-        b2_planes: &empty_planes,
         b2_cylinders: &empty_cyl,
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
@@ -707,7 +654,6 @@ fn a5_03_39_guide_record_without_increasing_limits_stays_unbound() {
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&frame, &arena, &policy).expect("ctx");
     let empty_a5 = HashMap::new();
-    let empty_planes = HashMap::new();
     let empty_cyl = HashMap::new();
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
@@ -720,7 +666,6 @@ fn a5_03_39_guide_record_without_increasing_limits_stays_unbound() {
         journal: &journal,
         a5_by_pos: &empty_a5,
         a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-        b2_planes: &empty_planes,
         b2_cylinders: &empty_cyl,
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
@@ -811,7 +756,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
         .expect("ctx");
     let empty_a5 = HashMap::new();
-    let empty_planes = HashMap::new();
     let empty_cyl = HashMap::new();
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
@@ -824,7 +768,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
         journal: &journal,
         a5_by_pos: &empty_a5,
         a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-        b2_planes: &empty_planes,
         b2_cylinders: &empty_cyl,
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
@@ -865,7 +808,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
         journal: &eight_journal,
         a5_by_pos: &empty_a5,
         a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-        b2_planes: &empty_planes,
         b2_cylinders: &empty_cyl,
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
@@ -899,7 +841,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
             journal: &bad_journal,
             a5_by_pos: &empty_a5,
             a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_planes: &empty_planes,
             b2_cylinders: &empty_cyl,
             b2_cones: &empty_cone,
             b2_spheres: &empty_sph,
@@ -963,7 +904,6 @@ fn axis_mask_cylinder_directrix_carries_radius_chart() {
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
         .expect("ctx");
     let empty_a5 = HashMap::new();
-    let empty_planes = HashMap::new();
     let empty_cyl = HashMap::new();
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
@@ -976,7 +916,6 @@ fn axis_mask_cylinder_directrix_carries_radius_chart() {
         journal: &journal,
         a5_by_pos: &empty_a5,
         a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-        b2_planes: &empty_planes,
         b2_cylinders: &empty_cyl,
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,

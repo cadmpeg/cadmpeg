@@ -137,21 +137,11 @@ pub(super) fn state(
     }
 
     let presentation_layers = presentation_layers(ctx, layers, on_layer)?;
-    ir.model
-        .appearances
-        .extend(appearances.into_iter().map(|(id, color)| Appearance {
-            id,
-            name: None,
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: Some("rhino_object_color".to_owned()),
-            category: None,
-            base_color: Some(color),
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
-        }));
+    ir.model.appearances.extend(
+        appearances
+            .into_iter()
+            .map(|(id, color)| Appearance::of_color(id, "rhino_object_color", color)),
+    );
     ir.model.appearance_bindings.extend(bindings);
     ir.model.attributes.extend(attributes);
     ir.model.presentation_layers.extend(presentation_layers);

@@ -14,7 +14,8 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, seam_allowance};
+use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
+use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, seam_allowance, within_domain};
 use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata};
@@ -58,6 +59,7 @@ use super::carrier::pcurves::{
 use super::carrier::support_uv::{blend_check_reads_incomplete_lane, CompletionLedger};
 use super::carrier::SurfaceRefusal;
 use super::emitted::evaluate::analytic_surface_foot;
+use super::emitted::project::seams::{pole_allowance, sphere_poles};
 use super::give_up::{PartStream, PendingParts};
 use super::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 use super::issue::{XtCarrierCensus, XtLoss, XtProjectIssue};
@@ -1038,14 +1040,11 @@ pub(crate) fn emit_topology(
                     .and_then(|vertex| vertex_positions.get(vertex));
                 match vertex {
                     Some((position, tolerance)) => {
-                        let allowance = [
+                        let allowance = pole_allowance([
                             decoded_tolerance(fields.tolerance())
                                 .map(cadmpeg_ir::scalar::PositiveLength::get),
                             *tolerance,
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .fold(POLE_VERTEX_RESOLUTION_MM, f64::max);
+                        ]);
                         (Point3::distance(*position, pole) <= allowance).then_some(*position)
                     }
                     None => Some(pole),
@@ -1279,7 +1278,7 @@ pub(crate) fn emit_topology(
                     geometry,
                     param_range,
                     &mut curve_point_cache,
-                    adaptive_geometry_budget,
+                    adaptive_geometry_budget.ctx,
                 )?,
             };
             match position {
@@ -1291,7 +1290,7 @@ pub(crate) fn emit_topology(
                             scope: &scope,
                             profiles: host.profiles,
                             projection: host.projection,
-                            edge: node,
+                            edge: (node.xmt(), node.pos()),
                             position,
                             source_stream,
                             tolerance,
@@ -1323,10 +1322,7 @@ pub(crate) fn emit_topology(
         if synthesized_start {
             vertex_needs.insert(start.clone(), (NodeKind::Edge, node.xmt()));
         }
-        let end_fin = fin_fields
-            .other
-            .filter(|target| u32::from(*target) > 1)
-            .or(fin_fields.backward);
+        let end_fin = fin_fields.opening_fin();
         let Some(end_fields) = end_fin
             .map(u32::from)
             .and_then(|xmt| graph.fin_fields_of(xmt))
@@ -1365,21 +1361,13 @@ pub(crate) fn emit_topology(
             )?;
             continue;
         };
-        // FIN.vertex closes its FIN: `start` is where EDGE.fin ends and `end`
-        // is where it begins. The IR edge runs along its curve.
-        let curve_forward = fields
+        let sense = fields
             .curve
             .filter(|target| u32::from(*target) > 1)
             .map(u32::from)
-            .and_then(|target| curve_sense(graph, reversed_curves, target))
-            != Some(cadmpeg_ir::topology::Sense::Reversed);
-        let (mut start, mut end) =
-            if (fin_fields.sense == cadmpeg_ir::topology::Sense::Forward) == curve_forward {
-                (end, start)
-            } else {
-                (start, end)
-            };
-        let mut against_source = !curve_forward;
+            .and_then(|target| curve_sense(graph, reversed_curves, target));
+        let [mut start, mut end] = ends_along_curve(fin_fields.sense, sense, start, end);
+        let mut against_source = sense == Some(cadmpeg_ir::topology::Sense::Reversed);
         let id: EdgeId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::Edge),
             node.xmt(),
@@ -2443,7 +2431,6 @@ pub(crate) fn emit_topology(
     )?;
     intersection_index.complete_from_stream(ir, intersection_starts);
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget(
-        ctx,
         ir,
         &serialized_branch_pcurves,
         intersection_starts.coedges,
@@ -3059,14 +3046,22 @@ pub(crate) fn decoded_tolerance(value: f64) -> Option<cadmpeg_ir::scalar::Positi
     cadmpeg_ir::scalar::PositiveLength::new(value * 1000.0)
 }
 
-struct ClosedEdge<'inputs> {
-    scope: &'inputs XtIdScope,
-    profiles: XtProfiles<'inputs>,
-    projection: &'inputs dyn EmittedProjectionHost,
-    edge: &'inputs Node,
-    position: FinitePoint3,
-    source_stream: &'inputs cadmpeg_ir::annotations::StreamHandle,
-    tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
+/// A vertexless closed edge and the point at which its curve starts.
+pub(crate) struct ClosedEdge<'inputs> {
+    /// Identity scope of the edge's stream.
+    pub(crate) scope: &'inputs XtIdScope,
+    /// Identity and annotation profiles of the host.
+    pub(crate) profiles: XtProfiles<'inputs>,
+    /// Projection policy that states the exactness of the made records.
+    pub(crate) projection: &'inputs dyn EmittedProjectionHost,
+    /// Stream-local identity and source offset of the EDGE record.
+    pub(crate) edge: (u32, usize),
+    /// Start of the curve.
+    pub(crate) position: FinitePoint3,
+    /// Stream handle the annotations name.
+    pub(crate) source_stream: &'inputs cadmpeg_ir::annotations::StreamHandle,
+    /// Tolerance of the vertex.
+    pub(crate) tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
 }
 
 /// Work cap of the evaluations that place one closed-edge vertex. The slice
@@ -3156,7 +3151,10 @@ fn ring_edge_refusal(
 /// A circle or ellipse can start its turn at any angle, and the ends of such a
 /// range are each rounded, so its sweep is compared with a full turn within
 /// [`EPS_CONIC_FULL_TURN_SWEEP`].
-fn traverses_closed_curve_once(solved: &SolvedCurveGeometry, range: [f64; 2]) -> Option<bool> {
+pub(crate) fn traverses_closed_curve_once(
+    solved: &SolvedCurveGeometry,
+    range: [f64; 2],
+) -> Option<bool> {
     let domain = solved.closed_traversal_range()?.endpoints();
     let [low, high] = [range[0].min(range[1]), range[0].max(range[1])];
     Some(match solved {
@@ -3173,7 +3171,7 @@ fn traverses_closed_curve_once(solved: &SolvedCurveGeometry, range: [f64; 2]) ->
 /// traverses its knot domain when the domain starts at that knot. Circle and
 /// ellipse rings take their phased full turn from
 /// [`crate::xt::emitted::project::phase_full_turn_edge_ranges`].
-fn ring_bcurve_domain(geometry: &CurveGeometry) -> Option<[f64; 2]> {
+pub(crate) fn ring_bcurve_domain(geometry: &CurveGeometry) -> Option<[f64; 2]> {
     let solved = geometry.solved()?;
     let SolvedCurveGeometry::Nurbs(nurbs) = solved else {
         return None;
@@ -3214,12 +3212,12 @@ fn ring_partner_refusal(
 
 /// The point of a closed edge's curve `geometry` at the start of its range, or
 /// at the first knot of a NURBS curve with no range.
-fn closed_edge_curve_point(
+pub(crate) fn closed_edge_curve_point(
     curve: &CurveId,
     geometry: &CurveGeometry,
     range: Option<[f64; 2]>,
     curve_point_cache: &mut CurvePointCache,
-    geometry_budget: &GeometryWorkBudget<'_>,
+    ctx: &DecodeContext<'_>,
 ) -> Result<Option<FinitePoint3>, CodecError> {
     let parameter = range.map_or_else(
         // A procedural curve evaluates through its solved cache, in the
@@ -3235,12 +3233,13 @@ fn closed_edge_curve_point(
         },
         |range| range[0],
     );
-    let vertex_budget =
-        GeometryWorkBudget::from_context(geometry_budget.ctx, MAX_CLOSED_EDGE_VERTEX_WORK);
+    let vertex_budget = GeometryWorkBudget::from_context(ctx, MAX_CLOSED_EDGE_VERTEX_WORK);
     curve_point_cache.point_with_budget(curve, geometry, parameter, &vertex_budget)
 }
 
-fn synthesize_closed_edge_vertex(
+/// Adds the vertex of a vertexless closed edge, which is both its start and its
+/// end, and the point of that vertex.
+pub(crate) fn synthesize_closed_edge_vertex(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     closed_edge: &ClosedEdge<'_>,
@@ -3249,23 +3248,24 @@ fn synthesize_closed_edge_vertex(
         scope,
         profiles,
         projection,
-        edge,
+        edge: (edge_xmt, offset),
         position,
         source_stream,
         tolerance,
     } = closed_edge;
+    let offset = cadmpeg_core::decode::u64_from_index(offset);
     let point: PointId = scope.id_from_display_kind(
         profiles.identity.kind(XtIdentityKind::ClosedEdgePoint),
-        format_args!("closed-edge-{}", edge.xmt()),
+        format_args!("closed-edge-{edge_xmt}"),
     )?;
     let vertex: VertexId = scope.id_from_display_kind(
         profiles.identity.kind(XtIdentityKind::ClosedEdgeVertex),
-        format_args!("closed-edge-{}", edge.xmt()),
+        format_args!("closed-edge-{edge_xmt}"),
     )?;
     annotations.note(
         &point,
         source_stream,
-        cadmpeg_core::decode::u64_from_index(edge.pos()),
+        offset,
         Some(profiles.annotation.label(XtAnnotationSite::ClosedEdgePoint)),
     );
     write_exactness(
@@ -3277,7 +3277,7 @@ fn synthesize_closed_edge_vertex(
     annotations.note(
         &vertex,
         source_stream,
-        cadmpeg_core::decode::u64_from_index(edge.pos()),
+        offset,
         Some(
             profiles
                 .annotation
@@ -3523,18 +3523,19 @@ pub(crate) fn canonical_pcurve_trim_range(geometry: &PcurveGeometry, raw: [f64; 
 /// modeler floating-point noise.
 fn clamped_to_domain(domain: [f64; 2], raw: [f64; 2]) -> Option<[f64; 2]> {
     let epsilon = EPS_EMIT_CANONICAL_TRIM_RANGE_E6 * (1.0 + domain[0].abs().max(domain[1].abs()));
-    if raw
-        .iter()
-        .any(|value| *value < domain[0] - epsilon || *value > domain[1] + epsilon)
-    {
-        None
-    } else {
-        Some([
-            raw[0].clamp(domain[0], domain[1]),
-            raw[1].clamp(domain[0], domain[1]),
-        ])
-    }
+    range_within_domain(raw, IncreasingParameterInterval::new(domain)?, epsilon)
 }
+
+/// `range` with each end in `domain`, by [`within_domain`].
+fn range_within_domain(
+    range: [f64; 2],
+    domain: IncreasingParameterInterval,
+    allowance: f64,
+) -> Option<[f64; 2]> {
+    let end = |parameter| within_domain(parameter, domain, allowance);
+    Some([end(range[0])?, end(range[1])?])
+}
+
 // resource-cap: MAX_CURVE_POINT_CACHE_ENTRIES = N
 const MAX_CURVE_POINT_CACHE_ENTRIES: usize = 131_072;
 
@@ -3544,7 +3545,7 @@ const MAX_CURVE_POINT_CACHE_ENTRIES: usize = 131_072;
 /// The cache capacity is bounded; an evaluation that fills it still returns its
 /// point.
 #[derive(Default)]
-struct CurvePointCache {
+pub(crate) struct CurvePointCache {
     entries: BTreeMap<CurveId, BTreeMap<u64, Option<FinitePoint3>>>,
     len: usize,
 }
@@ -3648,9 +3649,23 @@ pub(crate) fn curve_sense(
     })
 }
 
-/// Distance in millimetres within which a vertex lies at a sphere pole: the
-/// modeller linear resolution, `1e-8` m.
-const POLE_VERTEX_RESOLUTION_MM: f64 = 1.0e-5;
+/// The start and end of an EDGE along its curve. FIN.vertex closes its FIN
+/// (`parasolid.md` §5.3), so the FIN of sense `fin` ends at `at_fin` and
+/// begins at `at_opening`, the vertex of its partner. An
+/// EDGE without a curve sense runs with its FIN's sense alone.
+pub fn ends_along_curve<T>(
+    fin: cadmpeg_ir::topology::Sense,
+    curve: Option<cadmpeg_ir::topology::Sense>,
+    at_fin: T,
+    at_opening: T,
+) -> [T; 2] {
+    use cadmpeg_ir::topology::Sense;
+    if (fin == Sense::Forward) == (curve != Some(Sense::Reversed)) {
+        [at_opening, at_fin]
+    } else {
+        [at_fin, at_opening]
+    }
+}
 
 /// The pole of a sphere at which `pcurve` lies, when the support is a sphere
 /// and the pcurve holds the latitude at `±π/2`: the edge it bounds is a point.
@@ -3678,14 +3693,8 @@ fn sphere_pole_of_pcurve(surface: &SurfaceGeometry, pcurve: &PcurveGeometry) -> 
     {
         return None;
     }
-    let center = sphere.center().get();
-    let axis = sphere.frame().axis().as_raw();
-    let height = sphere.radius().get() * latitude.signum();
-    Some(Point3::new(
-        center.x + height * axis.x,
-        center.y + height * axis.y,
-        center.z + height * axis.z,
-    ))
+    let [along, against] = sphere_poles(sphere);
+    Some(if latitude > 0.0 { along } else { against })
 }
 
 /// Orientation of a face relative to the model normal `∂u × ∂v` of its
@@ -3881,23 +3890,11 @@ fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[
         return Some(range);
     };
     let tolerance = PCURVE_DOMAIN_SNAP_RELATIVE * (upper - lower).abs().max(1.0);
-    let mut snapped = range;
-    for value in &mut snapped {
-        if *value < lower {
-            if *value >= lower - tolerance {
-                *value = lower;
-            } else {
-                return None;
-            }
-        } else if *value > upper {
-            if *value <= upper + tolerance {
-                *value = upper;
-            } else {
-                return None;
-            }
-        }
-    }
-    Some(snapped)
+    range_within_domain(
+        range,
+        IncreasingParameterInterval::new([lower, upper])?,
+        tolerance,
+    )
 }
 
 /// Inputs to orienting an edge's curve range against its endpoint vertices.
@@ -4110,22 +4107,21 @@ pub(crate) fn orient_range_by_ends(
     Some((range, order == EndOrder::Against))
 }
 
-/// The sub-range of a degree-1 polynomial B-curve between the edge vertex
-/// positions, and whether the edge runs against it.
+/// The sub-range of a degree-1 B-curve between the edge vertex positions, and
+/// whether the edge runs against it.
 ///
-/// Each vertex maps to its closest point on the control polyline. The spans
-/// within `allowance` of a vertex form one consecutive run, so the vertex has
-/// one parameter. A closed polyline and coincident vertex parameters give
+/// Each vertex maps to its [only foot](DegreeOneSpline::only_foot) on the
+/// control polyline within `allowance`. A closed polyline and coincident vertex parameters give
 /// `None`.
 pub(crate) fn polyline_vertex_range(
     geometry: &CurveGeometry,
     positions: [Point3; 2],
     allowance: f64,
 ) -> Option<([f64; 2], bool)> {
-    let polyline = DegreeOnePolyline::of(geometry)?;
+    let polyline = open_polyline(geometry)?;
     let parameter = |target: Point3| {
         polyline
-            .closest_within(target, |_| allowance)
+            .only_foot(target, |_| allowance)
             .map(|foot| foot.parameter)
     };
     let (start, end) = (parameter(positions[0])?, parameter(positions[1])?);
@@ -4136,98 +4132,12 @@ pub(crate) fn polyline_vertex_range(
     }
 }
 
-/// The control polyline of an open, non-periodic, degree-1 polynomial B-curve.
-struct DegreeOnePolyline<'curve> {
-    /// Control points.
-    poles: Vec<Point3>,
-    /// Knot vector, with one knot more at each end than the control points.
-    knots: &'curve [f64],
-}
-
-/// The closest point of a control polyline to a target.
-#[derive(Debug, Clone, Copy)]
-struct PolylineFoot {
-    /// The closest point.
-    point: Point3,
-    /// Its B-curve parameter.
-    parameter: f64,
-    /// Its distance from the target, in millimetres.
-    distance: f64,
-    /// The midpoint of the span that holds it.
-    span_midpoint: Point3,
-}
-
-impl<'curve> DegreeOnePolyline<'curve> {
-    /// The control polyline of `geometry`, or `None` for another curve or a
-    /// closed polyline.
-    fn of(geometry: &'curve CurveGeometry) -> Option<Self> {
-        let SolvedCurveGeometry::Nurbs(nurbs) = geometry.solved()? else {
-            return None;
-        };
-        if nurbs.degree() != 1 || nurbs.periodic() {
-            return None;
-        }
-        let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } = nurbs.pole_rows()
-        else {
-            return None;
-        };
-        let knots = nurbs.knots().as_slice();
-        let poles = points.iter().map(|point| point.get()).collect::<Vec<_>>();
-        if poles.len() < 2 || knots.len() != poles.len() + 2 || poles.first() == poles.last() {
-            return None;
-        }
-        Some(Self { poles, knots })
-    }
-
-    /// The closest point of the polyline to `target`. The spans within
-    /// `allowance(closest distance)` of `target` form one consecutive run;
-    /// otherwise `None`.
-    fn closest_within(
-        &self,
-        target: Point3,
-        allowance: impl Fn(f64) -> f64,
-    ) -> Option<PolylineFoot> {
-        let feet = self
-            .poles
-            .windows(2)
-            .enumerate()
-            .filter_map(|(index, pair)| {
-                let (start, end) = (self.knots[index + 1], self.knots[index + 2]);
-                if end <= start {
-                    return None;
-                }
-                let chord = pair[1].vector_from(pair[0]);
-                let length_squared = chord.dot(chord);
-                let fraction = if length_squared > 0.0 {
-                    (target.vector_from(pair[0]).dot(chord) / length_squared).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let point = pair[0].translated(chord, fraction);
-                Some(PolylineFoot {
-                    point,
-                    parameter: start + (end - start) * fraction,
-                    distance: point.distance(target),
-                    span_midpoint: pair[0].translated(chord, 0.5),
-                })
-            })
-            .collect::<Vec<_>>();
-        let nearest = feet
-            .iter()
-            .copied()
-            .min_by(|left, right| left.distance.total_cmp(&right.distance))?;
-        let bound = allowance(nearest.distance);
-        let mut runs = 0_usize;
-        let mut previous_within = false;
-        for foot in &feet {
-            let within = foot.distance <= bound;
-            if within && !previous_within {
-                runs += 1;
-            }
-            previous_within = within;
-        }
-        (runs == 1).then_some(nearest)
-    }
+/// The chords of an open degree-1 B-curve.
+fn open_polyline(geometry: &CurveGeometry) -> Option<DegreeOneSpline<'_>> {
+    let SolvedCurveGeometry::Nurbs(nurbs) = geometry.solved()? else {
+        return None;
+    };
+    DegreeOneSpline::of(nurbs).filter(|polyline| !polyline.is_closed())
 }
 
 /// The analytic support surfaces of an intersection curve carrier.
@@ -4286,10 +4196,9 @@ fn off_chart_edge_range_with_budget(
         document_tolerance,
         procedural_curve: _,
     } = edge_geometry_range;
-    let (Some(polyline), Some(supports)) = (
-        DegreeOnePolyline::of(geometry),
-        intersection_supports(ir, geometry),
-    ) else {
+    let (Some(polyline), Some(supports)) =
+        (open_polyline(geometry), intersection_supports(ir, geometry))
+    else {
         return Ok(None);
     };
     let range = if range[0] > range[1] {
@@ -4313,8 +4222,8 @@ fn off_chart_edge_range_with_budget(
         document_tolerance,
     );
     let positions = [start_position, end_position];
-    let [Some(start_foot), Some(end_foot)] = positions
-        .map(|position| polyline.closest_within(position, |distance| distance + allowance))
+    let [Some(start_foot), Some(end_foot)] =
+        positions.map(|position| polyline.only_foot(position, |distance| distance + allowance))
     else {
         return Ok(None);
     };
@@ -4340,7 +4249,7 @@ fn off_chart_edge_range_with_budget(
             if on_vertex.distance(position) > allowance {
                 return Ok(None);
             }
-            for chart_point in [foot.point, foot.span_midpoint] {
+            for chart_point in [foot.point, foot.chord_middle] {
                 let Some((on_support, _)) = analytic_surface_foot(support, chart_point) else {
                     return Ok(None);
                 };

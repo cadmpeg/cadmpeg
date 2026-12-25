@@ -319,7 +319,7 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
                     .remove(profile)
                     .ok_or_else(|| refuse("missing profile sketch"))?;
                 let (index, sweep) = lineage
-                    .lower(id, body, extrude, &parameters)
+                    .lower(id, body, extrude, source.plane.normal(), &parameters)
                     .map_err(context)?;
                 let sketch_label = source.name.as_deref().or(sketch_feature.name.as_deref());
                 if sketch_feature.name.is_some() && sketch_label != sketch_feature.name.as_deref() {
@@ -344,6 +344,10 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
                         (
                             !extrude.native_options.is_empty(),
                             "native extrusion options",
+                        ),
+                        (
+                            !extrude.direction_inputs().is_empty(),
+                            "extrusion direction reference replaced by the sketch normal",
                         ),
                         (
                             selection_metadata(&extrude.profile),

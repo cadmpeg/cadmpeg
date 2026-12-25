@@ -85,15 +85,8 @@ pub(super) fn read(
 
 /// Whether the expression engine of `owned` binds `path`.
 fn is_bound(owned: &[&PropertyRecord], path: &str) -> bool {
-    property(owned, "ExpressionEngine").is_some_and(|engine| {
-        engine.values().iter().any(|value| {
-            value.tag == "Expression"
-                && value
-                    .attributes
-                    .get("path")
-                    .is_some_and(|stored| stored.strip_prefix('.').unwrap_or(stored) == path)
-        })
-    })
+    property(owned, "ExpressionEngine")
+        .is_some_and(|engine| engine.bindings().any(|binding| binding.path == path))
 }
 
 fn property<'a>(owned: &[&'a PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {

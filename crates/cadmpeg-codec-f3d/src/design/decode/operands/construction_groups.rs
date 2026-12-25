@@ -146,6 +146,8 @@ pub(crate) fn decode_construction_operand_groups(
                     | crate::records::feature::scope::DesignFeatureKind::ContourFlange
                     | crate::records::feature::scope::DesignFeatureKind::Bend
                     | crate::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
+                    | crate::records::feature::scope::DesignFeatureKind::Rip
+                    | crate::records::feature::scope::DesignFeatureKind::CornerClosure
                     | crate::records::feature::scope::DesignFeatureKind::EdgeFlange
                     | crate::records::feature::scope::DesignFeatureKind::Hem
             )

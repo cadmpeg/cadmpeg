@@ -1985,5 +1985,6 @@ fn configured() -> CadIr {
 
 mod feature_overrides;
 mod state_delta;
+mod stored_values;
 mod unproduced;
 mod wire_form;

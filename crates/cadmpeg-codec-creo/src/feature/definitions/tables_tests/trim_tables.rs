@@ -810,6 +810,23 @@ fn order_tables_accept_prototype_declared_null_rg_ref_id() {
 }
 
 #[test]
+fn an_entity_separator_ends_the_last_order_row() {
+    for (rows, count) in [
+        (
+            b"\x0a\x02\x01\xe2\x0b\x03\x00\xf2\xf7\x50\xe2".as_slice(),
+            2,
+        ),
+        (b"\x0a\x02\x01\xf2\xf7\x50\xe2\x0b\x03\x00\xe2", 1),
+    ] {
+        for table in reference_order_tables(None, rows) {
+            assert_eq!(table.rows.len(), count);
+            assert_eq!(table.rows[0].external_id, 10);
+            assert_eq!(table.is_complete(), count == 2);
+        }
+    }
+}
+
+#[test]
 fn order_tables_require_the_null_rg_ref_id_on_each_row() {
     for suffix in [b"".as_slice(), b"\x01", b"\xe0\x01next\0", b"\xf6\xf6"] {
         let mut rows = b"\x0a\x02\x01\xf6\xe2\x0b\x03\x00".to_vec();

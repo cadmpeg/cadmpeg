@@ -1238,30 +1238,7 @@ impl FormFacts {
                     order_refined = true;
                 }
             }
-            let conflicts = self
-                .inputs
-                .cardinality_evidence
-                .iter()
-                .any(|count| usize::try_from(*count).ok() != Some(members.len()))
-                || self
-                    .inputs
-                    .closure_evidence
-                    .iter()
-                    .any(|claim| claim.members != *members)
-                || self.inputs.position_evidence.iter().any(|evidence| {
-                    usize::try_from(evidence.ordinal)
-                        .ok()
-                        .and_then(|index| members.get(index))
-                        != Some(&evidence.observation)
-                })
-                || self.inputs.order_evidence.iter().any(|evidence| {
-                    let mut remaining = members.iter();
-                    !evidence
-                        .members
-                        .iter()
-                        .all(|index| remaining.any(|member| member == index))
-                });
-            if conflicts {
+            if !self.inputs.complete_list_agrees(members) {
                 let (cardinality, order, members) = membership_parts(membership);
                 membership = FormMembership::Partial {
                     cardinality,
@@ -4440,8 +4417,7 @@ fn form_typed_serializers(
         let primary_type = bytes
             .get(offset + 4..offset + 7)
             .and_then(|tag| std::str::from_utf8(tag).ok())
-            .and_then(|tag| tag.parse::<usize>().ok())
-            .and_then(|tag| tag.checked_sub(256))
+            .and_then(crate::records::references::tagged_row)
             .and_then(|index| types.type_guids.get(index));
         if primary_type.is_some_and(|guid| guid.eq_ignore_ascii_case(FORM_SERIALIZER_TYPE_GUID)) {
             if let Some(record) = View::u32_le_at(bytes, offset + 7) {

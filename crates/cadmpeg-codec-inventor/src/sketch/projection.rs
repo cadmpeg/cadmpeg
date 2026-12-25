@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Projection links from sketch curves to the model edges they follow.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 use super::member_curve;
 use crate::pmdc::{
-    content_header, state_content_header, u32_list_with_context, Cursor, PmDcContentHeader,
-    PmDcReference, PmDcU32List,
+    content_header, state_content_header, u32_list, PmDcContentHeader, PmDcReference, PmDcU32List,
 };
+use crate::reader::Cursor;
 use crate::record_identity::RecordTypeId;
 
 pub(super) const TYPE: [u8; 16] = [
@@ -95,13 +95,12 @@ pub(crate) fn parse_link(
 }
 
 pub(crate) fn parse_edge_item(
-    ctx: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<EdgeItemPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
-    let indices = u32_list_with_context(ctx, &mut cursor, 2, "edge item index list")?;
+    let indices = u32_list(&mut cursor, 2, "edge item index list")?;
     let index_value = if indices.values().is_empty() {
         -1
     } else {

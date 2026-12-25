@@ -15,7 +15,6 @@ use cadmpeg_asm::brep::inspect_with_table;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
 use cadmpeg_asm::history::materialize_record_table;
 use cadmpeg_asm::kernel_header::BinaryHeader;
-use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::Record;
 use cadmpeg_core::decode::{
     u64_from_index, work_units, DecodeContext, ResourceLimit, ScratchContext, WorkBudget,
@@ -28,7 +27,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::rc::Rc;
 
-use super::history_states::{Closed, Cut, Walked};
+use super::history_states::{Closed, Cut, Stream, Walked};
 use crate::kernel::ActiveCarrier;
 
 /// Cap of records materialized for all views of a part.
@@ -155,13 +154,13 @@ impl<'c, 'a> StateViews<'c, 'a> {
         if walked == Walked::Bounded {
             return Ok(StateModel::Bounded(StateLimit::Work));
         }
-        let Some(archive) = self.closed.archive() else {
+        let Some(records) = self.closed.stream() else {
             return Ok(StateModel::Unavailable);
         };
         let Some(versions) = versions else {
             return Ok(StateModel::Failed);
         };
-        let state = decode_scratch(ctx, header, archive, &versions, ordinal, |_, mut state| {
+        let state = decode_scratch(ctx, header, records, &versions, ordinal, |_, mut state| {
             keep_view_geometry(&mut state);
             Ok(Box::new(state))
         })?;
@@ -263,35 +262,22 @@ pub(crate) enum Decoded<T> {
 fn decode_scratch<T>(
     ctx: &DecodeContext<'_>,
     header: &BinaryHeader,
-    archive: &HashMap<i64, Record>,
+    records: Stream<'_>,
     versions: &BTreeMap<i64, i64>,
     ordinal: u32,
     use_state: impl for<'s> FnOnce(&ScratchContext<'s>, InspectionGeometry) -> Result<T, CodecError>,
 ) -> Result<Decoded<T>, CodecError> {
     let stream = format!("inventor:history:{ordinal}");
-    let subtypes = stream_subtype_table(archive, header.metadata.save_format_version);
-    with_state_table(ctx, archive, versions, |scratch, table| {
+    with_state_table(ctx, records.archive, versions, |scratch, table| {
         let brep = inspect_with_table(
             scratch,
             table,
-            (Some(&header.metadata), &subtypes),
+            (Some(&header.metadata), records.subtypes),
             &stream,
             cadmpeg_asm::asm_format!("inventor"),
         )?;
         use_state(scratch, transfer_inspection(scratch, brep)?)
     })
-}
-
-/// Subtype definitions of the carrier, in byte order: the active records,
-/// then the archived revisions. A `{ref N}` in a history state names
-/// definition `N` of this table, including a definition the state does not list.
-pub(crate) fn stream_subtype_table(
-    archive: &HashMap<i64, Record>,
-    save_format_version: Option<u32>,
-) -> SubtypeTable {
-    let mut records: Vec<&Record> = archive.values().collect();
-    records.sort_by_key(|record| (record.offset, record.index));
-    SubtypeTable::from_record_refs(&records).with_save_format_version(save_format_version)
 }
 
 /// Materialize a state's record table for a bounded scratch read.

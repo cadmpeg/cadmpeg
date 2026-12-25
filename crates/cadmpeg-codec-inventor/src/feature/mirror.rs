@@ -58,9 +58,9 @@ fn parse_tail(
     source: cadmpeg_core::decode::View<'_>,
     version: u8,
     len: usize,
-    definition: impl FnOnce(crate::pmdc::Cursor<'_>) -> Result<Property, CodecError>,
+    definition: impl FnOnce(crate::reader::Cursor<'_>) -> Result<Property, CodecError>,
 ) -> Result<Option<super::PmDcFeaturePropertyPayload>, CodecError> {
-    let mut cursor = crate::pmdc::Cursor::new(source);
+    let mut cursor = crate::reader::Cursor::new(source);
     let header = crate::pmdc::content_header(&mut cursor, version)?;
     if cursor.remaining() != len {
         return Ok(None);
@@ -97,7 +97,7 @@ pub(super) fn parse_options(
     use crate::layout::pm_dc_mirror_options_tail as layout;
 
     parse_tail(source, version, layout::LEN, |mut cursor| {
-        let bytes = cursor.take_array::<{ layout::LEN }>("mirror option bytes")?;
+        let bytes = cursor.array::<{ layout::LEN }>("mirror option bytes")?;
         Ok(Property::Options {
             bytes: bytes.into(),
         })
@@ -777,7 +777,7 @@ pub(super) fn admit_operands(
                     instance_map::parse(ctx, record.payload, version)
                 }
                 super::sheet_metal::flange::FACE_TYPE if participants.contains(&key) => {
-                    super::sheet_metal::flange::parse(ctx, record.payload, version)
+                    super::sheet_metal::flange::parse(record.payload, version)
                         .and_then(|face| {
                             super::push_record(
                                 ctx,

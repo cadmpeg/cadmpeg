@@ -1388,6 +1388,49 @@ fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
 }
 
 #[test]
+fn a_stock_binds_the_parameter_of_a_pattern_stage() {
+    let length = |name: &str, value: u32| {
+        format!(
+            r#"<Property name="{name}" type="App::PropertyLength"><Float value="{value}"/></Property>"#
+        )
+    };
+    let row = r#"<Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>"#
+        .to_owned()
+        + &length("Length", 30)
+        + r#"<Property name="Occurrences" type="App::PropertyIntegerConstraint"><Integer value="3"/></Property>"#;
+    let multi = link_list_property("Originals", &["Box"])
+        + &link_list_property("Transformations", &["Row"]);
+    let job = proxy("Path.Main.Job", "ObjectJob") + &link("Stock", "Stock");
+    let stock = proxy("Path.Main.Stock", "StockCreateBox")
+        + &length("Length", 30)
+        + &length("Width", 2)
+        + &length("Height", 2)
+        + r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#
+        + r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="Row.Length"/></ExpressionEngine></Property>"#;
+    let read = Read::new(
+        "",
+        &document(&[
+            SOLID,
+            ("PartDesign::LinearPattern", "Row", &row),
+            ("PartDesign::MultiTransform", "Multi", &multi),
+            ("Path::FeaturePython", "Job", &job),
+            ("Part::FeaturePython", "Stock", &stock),
+        ]),
+    );
+    assert_eq!(
+        read.record("setups", "Job")["stock"]["value"]["value"]["shape"]["size"],
+        json!([
+            {"kind": "parameter", "value": {"kind": "design", "value": {"target": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Row:Length",
+            }}}},
+            literal(2.0),
+            literal(2.0)
+        ])
+    );
+}
+
+#[test]
 fn a_toolpath_names_a_stored_property() {
     for (version, bytes) in CAM {
         let decoded = crate::test_support::decode_without_native(bytes);

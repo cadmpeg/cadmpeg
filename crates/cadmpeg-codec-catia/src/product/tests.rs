@@ -54,6 +54,14 @@ fn transfer(records: Vec<ProductRecord>, own_name: Option<&str>, targets: &[&str
 }
 
 fn transfer_data(data: &[u8], own_name: Option<&str>, targets: &[&str]) -> CadIr {
+    transfer_admitted(data, own_name, targets).0
+}
+
+fn transfer_admitted(
+    data: &[u8],
+    own_name: Option<&str>,
+    targets: &[&str],
+) -> (CadIr, ProductAdmission) {
     let mut ir = CadIr::empty();
     ir.model.product_definitions.push(ProductDefinition::new(
         "catia:model:product-definition#root"
@@ -75,7 +83,7 @@ fn transfer_data(data: &[u8], own_name: Option<&str>, targets: &[&str]) -> CadIr
     let native = CatiaNative::decode(data);
     let streams = crate::legacy_entity::RunStreams::of(data);
     let runs = streams.runs();
-    with_service_context(|ctx| {
+    let admission = with_service_context(|ctx| {
         let design = crate::legacy_entity::restatement::DesignSource::new(ctx, data, &runs, None)?;
         let layer = ObjectLayer::for_design(ctx, &design)?;
         let named = NamedRecords::of(
@@ -94,7 +102,7 @@ fn transfer_data(data: &[u8], own_name: Option<&str>, targets: &[&str]) -> CadIr
         apply(ctx, &mut ir, structure.as_ref(), own_name, &references)
     })
     .expect("transfer the product");
-    ir
+    (ir, admission)
 }
 
 fn loss_codes(records: Vec<ProductRecord>) -> Vec<CatiaLossCode> {
@@ -331,6 +339,89 @@ fn a_stored_filename_with_the_part_number_stem_is_the_path() {
         Some("Bolt.CATPart")
     );
     assert_eq!(path(Some("Bolt.CATPart")), None);
+}
+
+/// The component of a part never takes the path of a product.
+#[test]
+fn of_two_filenames_with_one_stem_the_stated_kind_selects_the_path() {
+    let component = |representation| {
+        let records = vec![
+            definition(2, "Frame", &[3]),
+            instance(3, "Bolt.1", "Bolt", external(9, 2)),
+            representation,
+        ];
+        let ir = transfer(records, None, &["Bolt.CATProduct", "Bolt.CATPart"]);
+        let component = &ir.model.product_definitions[1];
+        let Storage::External(document) = &component.storage else {
+            panic!("external component");
+        };
+        (
+            document.path.as_ref().map(|path| path.as_str().to_owned()),
+            component.kind,
+        )
+    };
+    assert_eq!(
+        component(part_representation(4, 7)),
+        (
+            Some("Bolt.CATPart".to_owned()),
+            Some(ProductDefinitionKind::Part)
+        )
+    );
+    assert_eq!(
+        component(representation(4, Some(&IDENTITY))),
+        (
+            Some("Bolt.CATProduct".to_owned()),
+            Some(ProductDefinitionKind::Assembly)
+        )
+    );
+}
+
+/// Without a stated kind, a model file precedes a file of its shapes, and the
+/// first of two model files is an assumption.
+#[test]
+fn a_component_without_a_kind_takes_a_model_file_and_charges_a_tie() {
+    let component = |targets: &[&str]| {
+        let records = stream(vec![
+            definition(2, "Frame", &[3]),
+            instance(3, "Bolt.1", "Bolt", vec![0x12, 0x85, 0x83]),
+            representation(4, Some(&IDENTITY)),
+        ]);
+        let (ir, admission) = transfer_admitted(&records, None, targets);
+        let mut losses = Vec::new();
+        record_losses(&mut losses, admission, V5DocumentKind::CatProduct);
+        let assumed = CatiaLossCode::AssemblyComponentPathAssumed.kind();
+        let component = &ir.model.product_definitions[1];
+        let Storage::External(document) = &component.storage else {
+            panic!("external component");
+        };
+        (
+            document.path.as_ref().map(|path| path.as_str().to_owned()),
+            component.kind,
+            losses.iter().any(|loss| loss.code == assumed),
+        )
+    };
+    for (targets, path, kind, assumed) in [
+        (
+            &["Bolt.cgr", "Bolt.CATPart"][..],
+            "Bolt.CATPart",
+            Some(ProductDefinitionKind::Part),
+            false,
+        ),
+        (
+            &["Bolt.CATProduct", "Bolt.CATPart"],
+            "Bolt.CATProduct",
+            Some(ProductDefinitionKind::Assembly),
+            true,
+        ),
+        (&["Bolt.cgr", "Bolt.CATShape"], "Bolt.cgr", None, true),
+        (&["Bolt.cgr", "BOLT.CGR"], "Bolt.cgr", None, false),
+    ] {
+        assert_eq!(
+            component(targets),
+            (Some(path.to_owned()), kind, assumed),
+            "{targets:?}"
+        );
+    }
 }
 
 /// Only the representation of a part names shapes.

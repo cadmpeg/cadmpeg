@@ -2,15 +2,15 @@
 //! Attribute records read from a terminated node sequence.
 
 use super::{
-    AttributeAction, AttributeDefinition, AttributeField, Entity51Record, EntityReferences,
-    FieldNamesRecord, LegalOwnerFlags, NameReferences,
+    AttributeAction, AttributeField, Entity51Record, EntityReferences, FieldNamesRecord,
+    NameReferences,
 };
 use crate::records::node_type::{ATTRIBUTE, ATTRIB_DEF, ATT_DEF_ID, FIELD_NAMES};
 use crate::records::primary::Node;
 use crate::records::{DataType, PrimaryRecords};
 use crate::xmt::{NonNullXmt, XmtTarget};
 use cadmpeg_core::printable::PrintableString;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 /// Every `FIELD_NAMES` node with a unique index and a complete non-null name
@@ -150,34 +150,12 @@ pub(super) fn declarations<'a>(
         .collect()
 }
 
-/// Every `ATTRIB_DEF` node with a unique index joined to the `ATT_DEF_ID` node
-/// it names; an index that two `ATT_DEF_ID` nodes share names no key.
-pub(super) fn definitions<'a>(
-    bytes: &'a [u8],
-    primary: &PrimaryRecords<'_>,
-) -> Vec<AttributeDefinition<'a>> {
-    declarations(bytes, primary)
-        .into_iter()
-        .filter_map(|declaration| {
-            let flags = declaration
-                .legal_owner_flags
-                .iter()
-                .map(|flag| u8::from(*flag))
-                .collect::<Vec<_>>();
-            Some(AttributeDefinition {
-                offset: declaration.offset,
-                xmt: declaration.xmt,
-                next_definition_xmt: declaration.next_definition_xmt,
-                identifier_xmt: declaration.identifier_xmt,
-                identifier_offset: declaration.identifier_offset,
-                name: declaration.name,
-                type_id: declaration.type_id,
-                action_codes: declaration.action_codes,
-                field_names_xmt: declaration.field_names_xmt,
-                legal_owner_flags: LegalOwnerFlags::try_from(flags.as_slice()).ok()?,
-                field_codes: declaration.field_codes,
-            })
-        })
+/// The type-99 field-name lists that the declarations reference.
+pub(super) fn name_lists(declarations: &[Declaration<'_>]) -> BTreeSet<u32> {
+    declarations
+        .iter()
+        .filter_map(|declaration| declaration.field_names_xmt)
+        .map(u32::from)
         .collect()
 }
 

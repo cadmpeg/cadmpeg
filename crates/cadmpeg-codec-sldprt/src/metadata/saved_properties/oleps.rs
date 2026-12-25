@@ -2,16 +2,16 @@
 //! The MS-OLEPS form of a saved property set.
 
 use cadmpeg_container::property_set::frame::{Dictionary, NamePadding, PropertySetStream, Section};
-use cadmpeg_container::property_set::value::{
-    code_page, reads_code_page, StoredText, Value, ValueHeader, CODE_PAGE_UTF16,
-};
+use cadmpeg_container::property_set::value::{StoredText, Value, ValueHeader, CODE_PAGE_UTF16};
 use cadmpeg_container::property_set::{
-    Fault, DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, USER_DEFINED_PROPERTIES,
+    DOCUMENT_SUMMARY_INFORMATION, PID_DICTIONARY, USER_DEFINED_PROPERTIES,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeValue;
 use std::collections::HashSet;
+
+use crate::property_sections::{open, stated_code_page, unread};
 
 use super::{Alias, SavedValue, Stored, Table};
 
@@ -20,15 +20,7 @@ const FORMULA_PID: u32 = 0x0100_0000;
 
 pub(super) fn table(ctx: &DecodeContext<'_>, payload: &[u8]) -> Result<Table, CodecError> {
     let root = View::over_retained(payload);
-    user_defined(ctx, root, &property_set_stream(root)?)
-}
-
-fn property_set_stream(root: View<'_>) -> Result<PropertySetStream<'_>, CodecError> {
-    match PropertySetStream::read(root) {
-        Ok(stream) if stream.version <= 1 => Ok(stream),
-        Ok(_) | Err(Fault::ByteOrder) => Err(form("saved-property stream header")),
-        Err(fault) => Err(fault.into()),
-    }
+    user_defined(ctx, root, &open(root)?)
 }
 
 /// Reads the user-defined set, which is the last section of `stream`.
@@ -37,33 +29,25 @@ fn user_defined(
     root: View<'_>,
     stream: &PropertySetStream<'_>,
 ) -> Result<Table, CodecError> {
-    let (sets, other_sets) = match stream.section_count() {
-        1 => (
+    let (sets, other_sets) = if stream.section_count() == 1 {
+        (
             &[USER_DEFINED_PROPERTIES][..],
             "saved-property missing UserDefined set",
-        ),
-        2 => (
+        )
+    } else {
+        (
             &[DOCUMENT_SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES][..],
             "saved-property two-section FMTID order",
-        ),
-        _ => return Err(form("saved-property section count")),
+        )
     };
-    let mut previous: Option<View<'_>> = None;
     let mut last = 0;
     for (entry, set) in stream.sections().zip(sets) {
         if entry.fmtid != *set {
-            return Err(form(other_sets));
+            return Err(unread(other_sets));
         }
-        if entry.offset < stream.list_end() || !entry.offset.is_multiple_of(4) {
+        if !entry.offset.is_multiple_of(4) {
             return Err(unsupported("saved-property section offset"));
         }
-        let section = Section::extent(root, entry.offset)?;
-        if previous
-            .is_some_and(|other| other.start() < section.end() && section.start() < other.end())
-        {
-            return Err(unsupported("saved-property overlapping sections"));
-        }
-        previous = Some(section);
         last = entry.offset;
     }
     section_table(ctx, &Section::read(root, last)?)
@@ -82,18 +66,7 @@ fn section_table(ctx: &DecodeContext<'_>, section: &Section<'_>) -> Result<Table
     {
         return Err(unsupported("saved-property dictionary identity"));
     }
-    let mut controls = slots.iter().filter(|slot| slot.id == PID_CODE_PAGE);
-    let (Some(control), None) = (controls.next(), controls.next()) else {
-        return Err(unsupported("saved-property CodePage identity"));
-    };
-    let Some(code_page) = code_page(control.view)? else {
-        return Err(form("saved-property CodePage type"));
-    };
-    if !reads_code_page(code_page) {
-        return Err(CodecError::NotImplemented(format!(
-            "saved-property codepage {code_page} is retained without a text decoder"
-        )));
-    }
+    let code_page = stated_code_page(&slots)?;
     let formulas = slots
         .iter()
         .map(|slot| slot.id)
@@ -213,9 +186,4 @@ fn text(ctx: &DecodeContext<'_>, stored: StoredText<'_>) -> Result<String, Codec
 
 fn unsupported(what: &str) -> CodecError {
     CodecError::malformed(what)
-}
-
-/// A stored form the decoder does not read, as opposed to malformed content.
-fn form(what: &str) -> CodecError {
-    CodecError::NotImplemented(format!("{what} is not read"))
 }

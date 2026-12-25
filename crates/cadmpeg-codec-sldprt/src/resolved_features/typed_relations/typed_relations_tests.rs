@@ -498,6 +498,52 @@ fn numerical_followup_membership_preserves_large_finite_geometry() {
     ));
 }
 
+/// The computed angle of the start of an arc can round to a value below the
+/// stored start angle, which wraps to almost a full turn.
+#[test]
+fn both_ends_of_a_bounded_conic_lie_on_it() {
+    use crate::design_read::sketches::{EllipseRadii, SketchEntity, SketchGeometryDefinition};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{Angle, Length};
+    let entity = |geometry: SketchGeometryDefinition| {
+        SketchEntity::new(
+            SketchEntityId::mint("sldprt:test:entity#ends").unwrap(),
+            SketchId::mint("sldprt:test:sketch#ends").unwrap(),
+            geometry.try_into().unwrap(),
+        )
+    };
+    let center = Point2::new(12.5, -3.25);
+    let (major, minor) = (7.3_f64, 4.1_f64);
+    let angle = |value| Angle::new(value).unwrap();
+    let length = |value| Length::new(value).unwrap();
+    let end = 1.5_f64;
+    for step in 1..1000 {
+        let start = 0.001 * f64::from(step);
+        let arc = entity(SketchGeometryDefinition::Arc {
+            center,
+            radius: length(major),
+            start_angle: angle(start),
+            end_angle: angle(end),
+        });
+        let ellipse = entity(SketchGeometryDefinition::Ellipse {
+            center,
+            major_angle: angle(0.0),
+            radii: EllipseRadii {
+                major_radius: length(major),
+                minor_radius: length(minor),
+            },
+            bounds: Some([angle(start), angle(end)]),
+        });
+        for (curve, across) in [(&arc, major), (&ellipse, minor)] {
+            let at = |t: f64| Point2::new(center.u + major * t.cos(), center.v + across * t.sin());
+            let on = |t| super::sketch_entity_contains_point(curve, at(t));
+            assert!(on(start) && on(end), "start {start}");
+            assert!(!on(start - 1.0e-6) && !on(end + 1.0e-6), "start {start}");
+        }
+    }
+}
+
 mod endpoint_probes;
 
 #[test]

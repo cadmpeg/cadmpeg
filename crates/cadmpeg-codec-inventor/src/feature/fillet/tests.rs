@@ -386,7 +386,7 @@ fn fillet_operands_keep_the_listed_items_of_a_partly_empty_set() {
             collection,
             property_by_reference(&properties)
         ),
-        Some(vec![(11, 9)])
+        Some(vec![(reference(12), 9)])
     );
     assert_eq!(
         crate::feature::edge_selection::historical::selection_sources(

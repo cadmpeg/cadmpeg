@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
@@ -1029,26 +1029,22 @@ impl Projector<'_, '_> {
             self.counters.dropped_sketch_bitmaps += 1;
             return Ok(());
         };
-        let Some(data) = AssetData::new(image.data.to_vec()) else {
-            self.counters.dropped_sketch_bitmaps += 1;
-            return Ok(());
-        };
-        self.ctx
-            .retain_bytes(u64_from_index(data.as_bytes().len()), RETAIN_IMAGE)?;
         claimed.objects.insert(reopened_id);
         let asset_id = AssetId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
             IdentityKey::encode_segment(&format!("sketch-{}", self.next_asset)),
         );
-        self.next_asset += 1;
         let name = latin1(image.name);
-        if let Ok(asset) = Asset::try_new(
+        let asset = Asset::embed(
+            self.ctx,
+            RETAIN_IMAGE,
             asset_id.clone(),
-            (!name.is_empty()).then_some(name),
-            Some(media_type.to_owned()),
-            AssetContent::Embedded { data },
-            None,
-        ) {
+            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
+            Some(media_type),
+            image.data,
+        )?;
+        if let Some(asset) = asset {
+            self.next_asset += 1;
             ir.model.assets.push(asset);
             let placement = matrix.and_then(matrix_to_placement);
             let pres_id = self.next_pmi_id("sketch-image");

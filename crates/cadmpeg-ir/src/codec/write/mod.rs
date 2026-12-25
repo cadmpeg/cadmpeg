@@ -61,18 +61,21 @@ mod loss;
 pub mod lowering;
 mod native;
 #[doc(hidden)]
+pub mod parameter_line;
+#[doc(hidden)]
 pub mod parameter_table;
 pub use loss::{
-    carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
-    edit_dropped_note, edit_unverified, evaluation_missing, evaluation_stale, face_partial,
-    feature_lowered, fit_dropped, fit_restated, general_tolerance_dropped, link_unwritten,
-    listed_message, native_records_omitted, output_empty, parameter_flattened, parameter_renamed,
-    partial_topology_omitted, record_invalid, record_residual_unavailable, rule_invalid,
-    solid_partial, value_quantized, value_unwritable,
+    definition_placed, dependency_cycle_broken, edit_dropped, edit_dropped_note, edit_unverified,
+    evaluation_missing, evaluation_stale, face_partial, feature_lowered, fit_dropped, fit_restated,
+    general_tolerance_dropped, link_unwritten, listed_message, native_records_omitted,
+    output_empty, parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
+    record_residual_unavailable, rule_invalid, solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
 #[doc(hidden)]
-pub use partial::{leave_out, without_faces_and_bodies, without_partial_topology, LeftOut};
+pub use partial::{
+    leave_out, without_faces_and_bodies, without_partial_topology, LeftOut, NamedOutside,
+};
 #[doc(hidden)]
 pub mod point_uses;
 #[doc(hidden)]
@@ -82,8 +85,6 @@ mod scene;
 pub mod solved_form_pcurves;
 #[doc(hidden)]
 pub mod subset_lowering;
-#[doc(hidden)]
-pub mod taken_names;
 pub mod target;
 #[doc(hidden)]
 pub mod use_intervals;
@@ -393,6 +394,7 @@ fn finish_plan_output<E: EncoderBackend>(
     let displaced = losses
         .iter()
         .any(|loss| loss.code.local_code() == target::SOURCE_DIALECT_DISPLACED);
+    losses.extend(loss::carried_source_losses(input.fidelity, &write_path));
     losses.extend(body_losses);
     if identity.is_some() {
         let marked = input
@@ -764,32 +766,39 @@ fn plan_encode_set<E: EncoderBackend>(
     let mut unwritten = Vec::new();
     let mut root_annotations = PlanAnnotations::None;
     let mut unreported = Vec::new();
+    let mut outside = None;
     for (position, output) in outputs.into_iter().enumerate() {
         let definition = output.definition.as_ref();
-        let planned_output =
-            encode_set::output_document(ctx, input.ir, definition, root.as_ref(), &names)
-                .map_err(EncodeError::from_backend)
-                .and_then(|(document, released)| {
-                    let fidelity = if definition == root.as_ref() {
-                        input.fidelity
-                    } else {
-                        None
-                    };
-                    let planned = plan_output(
-                        encoder,
-                        ctx,
-                        EncodeInput {
-                            ir: &document,
-                            fidelity,
-                            spool: None,
-                            rendering: None,
-                            unedited: false,
-                            ..input
-                        },
-                    )?;
-                    holdings.add(position, &document, released);
-                    Ok(planned)
-                });
+        let planned_output = encode_set::output_document(
+            ctx,
+            input.ir,
+            definition,
+            root.as_ref(),
+            &names,
+            &mut outside,
+        )
+        .map_err(EncodeError::from_backend)
+        .and_then(|(document, released)| {
+            let fidelity = if definition == root.as_ref() {
+                input.fidelity
+            } else {
+                None
+            };
+            let planned = plan_output(
+                encoder,
+                ctx,
+                EncodeInput {
+                    ir: &document,
+                    fidelity,
+                    spool: None,
+                    rendering: None,
+                    unedited: false,
+                    ..input
+                },
+            )?;
+            holdings.add(position, &document, released);
+            Ok(planned)
+        });
         let (mut report, coverage, payload, annotations) = match planned_output {
             Ok(planned_output) => planned_output,
             Err(EncodeError::ResourceLimit(limit)) => {

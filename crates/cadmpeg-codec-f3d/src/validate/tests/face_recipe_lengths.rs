@@ -172,10 +172,10 @@ fn operand_ir(
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(if next_reference_at.is_some() {
                     vec![1, 100, 2]
-                } else if group_ordinal == 1 {
-                    vec![2, 1, 100]
-                } else {
+                } else if group_ordinal == 0 {
                     vec![1, 2, 100]
+                } else {
+                    (2..2 + group_ordinal).chain([1, 100]).collect()
                 });
             draft.layout_fixture_frame();
         })
@@ -413,7 +413,8 @@ fn a_final_group_member_frame_ends_at_the_next_scope_reference() {
 }
 
 /// A rectangular, circular, or Mirror pattern face seed group at scope
-/// reference one holds bounded-face operands.
+/// reference one holds bounded-face operands. A rectangular or circular one can
+/// follow the parameter owners.
 #[test]
 fn a_pattern_face_seed_group_holds_bounded_face_operands() {
     use crate::records::feature::scope::DesignFeatureKind;
@@ -442,6 +443,12 @@ fn a_pattern_face_seed_group_holds_bounded_face_operands() {
         assert_eq!(
             findings(ConstructionRecipeKind::BoundedFace, 24, 0).len(),
             1
+        );
+        let later = findings(ConstructionRecipeKind::BoundedFace, 24, 4);
+        assert_eq!(
+            later.is_empty(),
+            scope_kind != DesignFeatureKind::Mirror,
+            "{later:#?}"
         );
     }
 }

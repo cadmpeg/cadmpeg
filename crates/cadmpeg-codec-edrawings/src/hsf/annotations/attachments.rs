@@ -15,7 +15,7 @@ use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::roxmltree::Node;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{image_media_type, Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey};
@@ -241,83 +241,87 @@ pub(crate) fn apply_package_extras<'a>(
     let mut next_asset = ir.model.assets.len();
     let mut next_attr = ir.model.attributes.len();
     for (index, decl) in decls.iter().enumerate() {
-        let Some(path) = decl.archive_path.as_deref().filter(|p| !p.is_empty()) else {
-            dropped.push(format!("attachment {index} names no archive path"));
-            continue;
-        };
-        let (Some(nested_zip), Some(n_idx)) = (&nested, &nested_index) else {
-            record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
-            dropped.push(format!("attachment {index} payload unavailable"));
-            continue;
-        };
-        let entry = match n_idx.find(path) {
-            Lookup::Found(entry) => entry,
-            Lookup::Ambiguous => {
+        'payload: {
+            let Some(path) = decl.archive_path.as_deref().filter(|p| !p.is_empty()) else {
+                dropped.push(format!("attachment {index} names no archive path"));
+                break 'payload;
+            };
+            let (Some(nested_zip), Some(n_idx)) = (&nested, &nested_index) else {
                 record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
-                dropped.push(format!(
-                    "attachment {index} matches multiple archive entries"
-                ));
-                continue;
-            }
-            Lookup::Missing => {
-                record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
-                dropped.push(format!("attachment {index} missing from archive"));
-                continue;
-            }
-        };
-        let size = entry.uncompressed_size;
-        let view = match nested_zip.open(ctx, &entry.name) {
-            Ok(view) => view,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                record_decl_metadata(
-                    ir,
-                    &mut next_attr,
-                    index,
-                    path,
-                    decl,
-                    Some(size),
-                    &mut dropped,
-                );
-                dropped.push(format!("attachment {index} unreadable ({error})"));
-                continue;
-            }
-        };
-        match push_asset(ctx, ir, &mut next_asset, path, view.window())? {
-            PushOutcome::Stored(asset_size) => {
-                record_decl_metadata(
-                    ir,
-                    &mut next_attr,
-                    index,
-                    path,
-                    decl,
-                    Some(asset_size),
-                    &mut dropped,
-                );
-            }
-            PushOutcome::Empty => {
-                record_decl_metadata(
-                    ir,
-                    &mut next_attr,
-                    index,
-                    path,
-                    decl,
-                    Some(size),
-                    &mut dropped,
-                );
-                dropped.push(format!("attachment {index} payload is empty"));
-            }
-            PushOutcome::Rejected(reason) => {
-                record_decl_metadata(
-                    ir,
-                    &mut next_attr,
-                    index,
-                    path,
-                    decl,
-                    Some(size),
-                    &mut dropped,
-                );
-                dropped.push(format!("attachment {index} payload rejected ({reason})"));
+                dropped.push(format!("attachment {index} payload unavailable"));
+                break 'payload;
+            };
+            let entry = match n_idx.find(path) {
+                Lookup::Found(entry) => entry,
+                Lookup::Ambiguous => {
+                    record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
+                    dropped.push(format!(
+                        "attachment {index} matches multiple archive entries"
+                    ));
+                    break 'payload;
+                }
+                Lookup::Missing => {
+                    record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
+                    dropped.push(format!("attachment {index} missing from archive"));
+                    break 'payload;
+                }
+            };
+            let size = entry.uncompressed_size;
+            let view = match nested_zip.open(ctx, &entry.name) {
+                Ok(view) => view,
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) => {
+                    record_decl_metadata(
+                        ir,
+                        &mut next_attr,
+                        index,
+                        path,
+                        decl,
+                        Some(size),
+                        &mut dropped,
+                    );
+                    dropped.push(format!("attachment {index} unreadable ({error})"));
+                    break 'payload;
+                }
+            };
+            match push_asset(ctx, ir, &mut next_asset, path, view.window())? {
+                PushOutcome::Stored(asset_size) => {
+                    record_decl_metadata(
+                        ir,
+                        &mut next_attr,
+                        index,
+                        path,
+                        decl,
+                        Some(asset_size),
+                        &mut dropped,
+                    );
+                }
+                PushOutcome::Empty => {
+                    record_decl_metadata(
+                        ir,
+                        &mut next_attr,
+                        index,
+                        path,
+                        decl,
+                        Some(size),
+                        &mut dropped,
+                    );
+                    dropped.push(format!("attachment {index} payload is empty"));
+                }
+                PushOutcome::Unnamed => {
+                    record_decl_metadata(
+                        ir,
+                        &mut next_attr,
+                        index,
+                        path,
+                        decl,
+                        Some(size),
+                        &mut dropped,
+                    );
+                    dropped.push(format!(
+                        "attachment {index} payload rejected (asset name must not be empty)"
+                    ));
+                }
             }
         }
         if let Some(preview_path) = decl.preview_image.as_deref().filter(|p| !p.is_empty()) {
@@ -332,9 +336,9 @@ pub(crate) fn apply_package_extras<'a>(
                             PushOutcome::Empty => {
                                 dropped.push(format!("attachment {index} preview is empty"));
                             }
-                            PushOutcome::Rejected(reason) => {
+                            PushOutcome::Unnamed => {
                                 dropped.push(format!(
-                                    "attachment {index} preview rejected ({reason})"
+                                    "attachment {index} preview rejected (asset name must not be empty)"
                                 ));
                             }
                         }
@@ -370,7 +374,7 @@ pub(crate) fn apply_package_extras<'a>(
 enum PushOutcome {
     Stored(u64),
     Empty,
-    Rejected(String),
+    Unnamed,
 }
 
 fn push_asset(
@@ -380,39 +384,26 @@ fn push_asset(
     name: &str,
     raw: &[u8],
 ) -> Result<PushOutcome, CodecError> {
-    if raw.is_empty() {
-        return Ok(PushOutcome::Empty);
-    }
-    let size = u64_from_index(raw.len());
-    ctx.retain_bytes(size, RETAIN_ATTACHMENT)?;
-    let Some(data) = AssetData::new(raw.to_vec()) else {
-        return Ok(PushOutcome::Empty);
-    };
     let id = AssetId::compose(
         &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
         IdentityKey::encode_segment(&format!("attachment-{}", *next_asset)),
     );
-    *next_asset += 1;
     let display = name
         .rsplit(['/', '\\'])
         .next()
         .filter(|part| !part.is_empty())
-        .unwrap_or(name)
-        .to_owned();
-    let media_type = media_type_for_name(display.as_str()).map(str::to_owned);
-    match Asset::try_new(
-        id,
-        Some(display),
-        media_type,
-        AssetContent::Embedded { data },
-        None,
-    ) {
-        Ok(asset) => {
-            ir.model.assets.push(asset);
-            Ok(PushOutcome::Stored(size))
-        }
-        Err(error) => Ok(PushOutcome::Rejected(error)),
+        .unwrap_or(name);
+    if display.trim().is_empty() && !raw.is_empty() {
+        return Ok(PushOutcome::Unnamed);
     }
+    let media_type = media_type_for_name(display);
+    let asset = Asset::embed(ctx, RETAIN_ATTACHMENT, id, Some(display), media_type, raw)?;
+    let Some(asset) = asset else {
+        return Ok(PushOutcome::Empty);
+    };
+    *next_asset += 1;
+    ir.model.assets.push(asset);
+    Ok(PushOutcome::Stored(u64_from_index(raw.len())))
 }
 
 fn record_decl_metadata(
@@ -456,15 +447,13 @@ fn record_decl_metadata(
 }
 
 fn media_type_for_name(name: &str) -> Option<&'static str> {
-    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
-    match ext.as_str() {
+    let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    match extension.as_str() {
         "stp" | "step" => Some("application/step"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "png" => Some("image/png"),
         "pdf" => Some("application/pdf"),
         "xml" => Some("application/xml"),
         "txt" => Some("text/plain"),
-        _ => None,
+        _ => image_media_type(name),
     }
 }
 
@@ -590,6 +579,34 @@ mod tests {
         assert!(losses
             .iter()
             .any(|loss| { loss.code == crate::loss::EdrawingsLossCode::MarkupsDropped.kind() }));
+    }
+
+    #[test]
+    fn embeds_the_preview_of_an_attachment_whose_archive_is_missing() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?><Attachments AttachmentsVersion="1.0" AttachmentsArchivePath="Attachments.zip"><Attachment Type="2" File_Archive_Path="sample.stp" Preview_Image="AttachmentPreviews\sample.jpg"/></Attachments>"#;
+        let pkg = archive(&[
+            RawEntry::stored("attachments.xml", xml),
+            RawEntry::stored("AttachmentPreviews\\sample.jpg", b"\xff\xd8\xff\xe0img"),
+        ]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
+        let snapshot = ArchiveSnapshot::new(&ctx, root).unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        super::apply_package_extras(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
+        assert_eq!(ir.model.assets.len(), 1);
+        assert_eq!(
+            ir.model.assets[0]
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("sample.jpg")
+        );
+        assert!(losses.iter().any(|loss| {
+            loss.code == crate::loss::EdrawingsLossCode::AttachmentNotTransferred.kind()
+                && loss.message.contains("payload unavailable")
+        }));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use super::fixed_parameters::{
     referenced_revolve_angle_owner, to_object_revolve_owner, two_sides_revolve_angle_owner,
     unique_revolve_angle_owner,
 };
-use super::parameter_scope::parameter_scope_payload_length;
+use super::parameter_scope::{parameter_scope_label_bytes, parameter_scope_payload_length};
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
@@ -16,6 +16,7 @@ use crate::layout::compact_sweep_prologue as compact_sweep;
 use crate::layout::direction_pair_revolve_scope_frame as direction_pair_revolve;
 use crate::layout::loft_rail_list_trailer as loft_trailer;
 use crate::layout::loft_scope_body_head as loft_body;
+use crate::layout::marked_symmetric_revolve_prologue as marked_symmetric;
 use crate::layout::marked_to_object_revolve_prologue as marked_to_object;
 use crate::layout::marker_one_revolve_prologue as revolve;
 use crate::layout::referenced_angle_revolve_prologue as referenced_revolve;
@@ -29,6 +30,7 @@ use crate::layout::two_lane_sweep_controls as two_lane_sweep;
 use crate::layout::two_sided_revolve_prologue as two_sided_revolve;
 use crate::layout::typed_unmarked_u32_one_revolve_scope_frame as typed_unmarked_u32_one;
 use crate::layout::unmarked_referenced_angle_revolve_prologue as unmarked_revolve;
+use crate::layout::unmarked_symmetric_revolve_prologue as unmarked_symmetric;
 use crate::layout::unmarked_to_object_revolve_prologue as unmarked_to_object;
 use crate::layout::unmarked_u32_one_revolve_scope_frame as unmarked_u32_one;
 use crate::metastream::IndexedRecordOffsets;
@@ -53,8 +55,114 @@ enum ToObjectPrologue {
     Unmarked,
 }
 
-/// A Symmetric or Two Sides fixed-angle `Revolve` scope. It has the frame
-/// length and reference count of the 372-byte one-sided form, whose arm
+/// Field offsets of the prologue of a `Revolve` scope that stores one angle for
+/// each side.
+struct TwoAnglePrologue {
+    operation: usize,
+    extent_kind: usize,
+    direction_kind: usize,
+    /// `None` where the prologue has no Project Axis flag.
+    project_axis: Option<usize>,
+    solid: usize,
+    symmetric: usize,
+    two_sides: usize,
+    opposite_reference: usize,
+    angle_reference: usize,
+}
+
+const MARKED_TWO_ANGLES: TwoAnglePrologue = TwoAnglePrologue {
+    operation: two_sided_revolve::OPERATION,
+    extent_kind: two_sided_revolve::EXTENT_KIND,
+    direction_kind: two_sided_revolve::DIRECTION_KIND,
+    project_axis: Some(two_sided_revolve::PROJECT_AXIS),
+    solid: two_sided_revolve::SOLID,
+    symmetric: two_sided_revolve::SYMMETRIC,
+    two_sides: two_sided_revolve::TWO_SIDES,
+    opposite_reference: two_sided_revolve::OPPOSITE_ANGLE_REFERENCE_MARKER,
+    angle_reference: two_sided_revolve::ANGLE_REFERENCE_MARKER,
+};
+
+const MARKED_SYMMETRIC: TwoAnglePrologue = TwoAnglePrologue {
+    operation: marked_symmetric::OPERATION,
+    extent_kind: marked_symmetric::EXTENT_KIND,
+    direction_kind: marked_symmetric::DIRECTION_KIND,
+    project_axis: None,
+    solid: marked_symmetric::SOLID,
+    symmetric: marked_symmetric::SYMMETRIC,
+    two_sides: marked_symmetric::TWO_SIDES,
+    opposite_reference: marked_symmetric::OPPOSITE_ANGLE_REFERENCE_MARKER,
+    angle_reference: marked_symmetric::ANGLE_REFERENCE_MARKER,
+};
+
+const UNMARKED_SYMMETRIC: TwoAnglePrologue = TwoAnglePrologue {
+    operation: unmarked_symmetric::OPERATION,
+    extent_kind: unmarked_symmetric::EXTENT_KIND,
+    direction_kind: unmarked_symmetric::DIRECTION_KIND,
+    project_axis: Some(unmarked_symmetric::PROJECT_AXIS),
+    solid: unmarked_symmetric::SOLID,
+    symmetric: unmarked_symmetric::SYMMETRIC,
+    two_sides: unmarked_symmetric::TWO_SIDES,
+    opposite_reference: unmarked_symmetric::OPPOSITE_ANGLE_REFERENCE,
+    angle_reference: unmarked_symmetric::ANGLE_REFERENCE,
+};
+
+/// Token-independent frame length of an unmarked Symmetric `Revolve` scope
+/// whose fixed tail stores a second reference.
+const UNMARKED_SYMMETRIC_LENGTH: u64 = 400;
+
+/// Token-independent frame length of an unmarked Symmetric `Revolve` scope
+/// whose fixed tail stores a null byte in place of the second reference.
+const UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH: u64 = 390;
+
+/// The prologue form of a `Revolve` scope whose frame has the length and the
+/// reference count of a form that stores two angles.
+fn two_angle_prologue(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    start: usize,
+) -> Option<TwoAnglePrologue> {
+    match (
+        one_body_revolve_length(bytes, scope)?,
+        scope.reference_members().len(),
+    ) {
+        (372, 7)
+            if bytes.get(start + two_sided_revolve::MARKER) == Some(&1)
+                && View::u32_le_at(bytes, start + two_sided_revolve::ZERO_VALUE) == Some(0) =>
+        {
+            Some(MARKED_TWO_ANGLES)
+        }
+        (388, 9)
+            if bytes.get(start + marked_symmetric::MARKER) == Some(&1)
+                && View::u32_le_at(bytes, start + marked_symmetric::ZERO_VALUE) == Some(0)
+                && matches!(
+                    View::u32_le_at(bytes, start + marked_symmetric::OPERATION),
+                    Some(1..=3)
+                )
+                && bytes.get(start + marked_symmetric::SYMMETRIC) == Some(&1) =>
+        {
+            Some(MARKED_SYMMETRIC)
+        }
+        (length @ (UNMARKED_SYMMETRIC_LENGTH | UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH), 9)
+            if (length == UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH
+                || tail_second_reference(bytes, scope).is_some())
+                && bytes.get(
+                    start + unmarked_symmetric::ZERO_RUN..start + unmarked_symmetric::OPERATION,
+                ) == Some(&[0; 10])
+                && matches!(
+                    View::u32_le_at(bytes, start + unmarked_symmetric::OPERATION),
+                    Some(1..=3)
+                )
+                && bytes.get(start + unmarked_symmetric::SYMMETRIC)
+                    == Some(&unmarked_symmetric::SYMMETRIC_VALUE) =>
+        {
+            Some(UNMARKED_SYMMETRIC)
+        }
+        _ => None,
+    }
+}
+
+/// A Symmetric or Two Sides fixed-angle `Revolve` scope. The marked form has the
+/// frame length and reference count of the 372-byte one-sided form, whose arm
 /// refuses it, so this form is tried first.
 fn two_sided_revolve_construction(
     bytes: &[u8],
@@ -68,65 +176,71 @@ fn two_sided_revolve_construction(
         return None;
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
+    let prologue = two_angle_prologue(bytes, scope, start)?;
     let symmetric = match (
-        bytes.get(start + two_sided_revolve::SYMMETRIC)?,
-        bytes.get(start + two_sided_revolve::TWO_SIDES)?,
+        bytes.get(start + prologue.symmetric)?,
+        bytes.get(start + prologue.two_sides)?,
     ) {
         (1, 0) => true,
         (0, 1) => false,
         _ => return None,
     };
-    if one_body_revolve_length(bytes, scope) != Some(372)
-        || scope.reference_members().len() != 7
-        || bytes.get(start + two_sided_revolve::MARKER) != Some(&1)
-        || View::u32_le_at(bytes, start + two_sided_revolve::ZERO_VALUE) != Some(0)
-        || View::u32_le_at(bytes, start + two_sided_revolve::EXTENT_KIND) != Some(2)
-        || bytes.get(start + two_sided_revolve::DIRECTION_KIND) != Some(&0)
-        || !matches!(
-            bytes.get(start + two_sided_revolve::PROJECT_AXIS),
-            Some(0 | 1)
-        )
+    if View::u32_le_at(bytes, start + prologue.extent_kind) != Some(2)
+        || bytes.get(start + prologue.direction_kind) != Some(&0)
+        || prologue
+            .project_axis
+            .is_some_and(|at| !matches!(bytes.get(start + at), Some(0 | 1)))
     {
         return None;
     }
-    let solid = match bytes.get(start + two_sided_revolve::SOLID)? {
+    let solid = match bytes.get(start + prologue.solid)? {
         0 => false,
         1 => true,
         _ => return None,
     };
-    let opposite_record_index = marked_record_reference(
-        bytes,
-        start + two_sided_revolve::OPPOSITE_ANGLE_REFERENCE_MARKER,
-    )?;
-    let angle_record_index =
-        marked_record_reference(bytes, start + two_sided_revolve::ANGLE_REFERENCE_MARKER)?;
+    let opposite_record_index =
+        marked_record_reference(bytes, start + prologue.opposite_reference)?;
+    let angle_record_index = marked_record_reference(bytes, start + prologue.angle_reference)?;
     let angle = unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
     let opposite = two_sides_revolve_angle_owner(scope, parameter_owners, opposite_record_index)?;
+    let travel = cadmpeg_ir::scalar::PositiveAngle::new(angle.evaluated_value().get())?;
+    // The form without a Project Axis flag stores a full turn as `2π` and zero.
+    let full_turn = prologue.project_axis.is_none()
+        && opposite.evaluated_value().get() == 0.0
+        && (travel.get() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE;
     // Symmetric mirrors one angle; both owners then hold the same value.
-    if symmetric && angle.evaluated_value() != opposite.evaluated_value() {
+    if symmetric && !full_turn && angle.evaluated_value() != opposite.evaluated_value() {
         return None;
     }
     // A negative side-two angle ends side two within the travel of side one.
     if angle.evaluated_value().get() + opposite.evaluated_value().get() <= 0.0 {
         return None;
     }
-    let operation_offset = start + two_sided_revolve::OPERATION;
+    let (opposite_angle, second_side) = if full_turn {
+        let zero = Located {
+            value: opposite_record_index,
+            offset: opposite.evaluated_value_offset(),
+        };
+        (Some(zero), None)
+    } else {
+        let side = path_features::DesignRevolveSecondSide {
+            symmetric,
+            angle: cadmpeg_ir::scalar::NonZeroAngle::new(opposite.evaluated_value().get())?,
+            angle_record_index: opposite_record_index,
+            angle_offset: opposite.evaluated_value_offset(),
+        };
+        (None, Some(side))
+    };
+    let operation_offset = start + prologue.operation;
     Some(DesignPathFeatureConstruction::Revolve(
         path_features::DesignRevolveConstruction {
             operation: extrude_operation_at(bytes, operation_offset)?,
             operation_offset: u64::try_from(operation_offset).ok()?,
-            travel: path_features::DesignRevolveTravel::Angle(
-                cadmpeg_ir::scalar::PositiveAngle::new(angle.evaluated_value().get())?,
-            ),
+            travel: path_features::DesignRevolveTravel::Angle(travel),
             angle_record_index,
             angle_offset: angle.evaluated_value_offset(),
-            opposite_angle: None,
-            second_side: Some(path_features::DesignRevolveSecondSide {
-                symmetric,
-                angle: cadmpeg_ir::scalar::NonZeroAngle::new(opposite.evaluated_value().get())?,
-                angle_record_index: opposite_record_index,
-                angle_offset: opposite.evaluated_value_offset(),
-            }),
+            opposite_angle,
+            second_side,
             solid: Some(solid),
             reversed: false,
         },
@@ -136,7 +250,8 @@ fn two_sided_revolve_construction(
 /// Largest difference from `2π` at which a referenced angle is a full turn.
 const FULL_TURN_TOLERANCE: f64 = 1e-9;
 
-/// Length of the fixed scope tail that carries a second marked reference.
+/// Length of the fixed scope tail that carries a second marked reference. A
+/// custom label before the reference makes the tail longer by its text.
 const SECOND_REFERENCE_TAIL: u64 = 88;
 
 /// Tail offset of the preceding history-state identity after a second marked
@@ -144,18 +259,21 @@ const SECOND_REFERENCE_TAIL: u64 = 88;
 const SECOND_REFERENCE_PREVIOUS_STATE: u64 = 41;
 
 /// The record that the second marked reference of a scope's 88-byte fixed
-/// tail names.
+/// tail names. The text of a custom label moves the reference.
 pub(super) fn tail_second_reference(bytes: &[u8], scope: &DesignParameterScope) -> Option<u64> {
+    let label = parameter_scope_label_bytes(scope)?;
     let tail = scope
         .paired_byte_offset()
-        .checked_sub(SECOND_REFERENCE_TAIL)?;
+        .checked_sub(SECOND_REFERENCE_TAIL)?
+        .checked_sub(label)?;
+    let after_label = tail.checked_add(label)?;
     if scope.feature_ordinal_offset() != tail
         || scope.previous_history_state_id_offset()
-            != tail.checked_add(SECOND_REFERENCE_PREVIOUS_STATE)
+            != after_label.checked_add(SECOND_REFERENCE_PREVIOUS_STATE)
     {
         return None;
     }
-    let marker = usize::try_from(tail)
+    let marker = usize::try_from(after_label)
         .ok()?
         .checked_add(super::parameter_scope::FIXED_TAIL_SECOND_REFERENCE)?;
     if bytes.get(marker) != Some(&1)
@@ -213,6 +331,13 @@ pub(super) fn referenced_revolve_reference_loss(
     {
         return Some(crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(format!(
             "Revolve scope {} reads its {length}-byte frame with the referenced-angle prefix and its exact angle-owner reference; the shorter frame is assumed to use the same operation, angle, and solid fields.",
+            scope.id
+        )));
+    }
+    if one_body_length == UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH && construction.second_side.is_some()
+    {
+        return Some(crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(format!(
+            "Revolve scope {} reads its {length}-byte Symmetric frame at the offsets of the {UNMARKED_SYMMETRIC_LENGTH}-byte frame, whose fixed tail stores a second reference (DR-657).",
             scope.id
         )));
     }

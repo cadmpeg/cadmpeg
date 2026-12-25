@@ -3,11 +3,8 @@
 //! that move them and from the bounded-face recipes of the group members.
 
 use crate::history::face_motion::FaceMotion;
-use crate::history::{
-    body_closures::stable_ref,
-    face_resolution::effective_faces,
-    surface_rows::{Carrier, StateRows},
-};
+use crate::history::{body_closures::stable_ref, face_resolution::effective_faces};
+use crate::history_records::surface_rows::{Carrier, StateRows};
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::face::DesignFaceOperand;
@@ -287,34 +284,13 @@ fn moved_face_selection(
     )
 }
 
-/// Whether two rows state the same surface.
+/// Whether two rows state the same oriented surface.
 fn rows_equal(before: Carrier<'_>, after: Carrier<'_>) -> bool {
-    let close = |value: f64| value.abs() <= FACE_MOTION_POSITION_TOLERANCE;
-    match (before, after) {
-        (Carrier::Plane(before), Carrier::Plane(after)) => {
-            let planes = before.point_normal().zip(after.point_normal());
-            planes
-                .and_then(|(before, after)| {
-                    parallel::planes(before, after, FACE_MOTION_DIRECTION_TOLERANCE)
-                })
-                .is_some_and(|(sense, distance)| sense == Sense::Forward && close(distance))
-        }
-        (Carrier::Cylinder(before), Carrier::Cylinder(after)) => {
-            let axes = before.axis_line().zip(after.axis_line());
-            close(after.radius - before.radius)
-                && axes
-                    .and_then(|(before, after)| {
-                        parallel::lines(before, after, FACE_MOTION_DIRECTION_TOLERANCE)
-                    })
-                    .is_some_and(|(sense, distance)| sense == Sense::Forward && close(distance))
-        }
-        (Carrier::Cone(before), Carrier::Cone(after)) => {
-            same_direction(before.axis, after.axis) == Some(true)
-                && close(after.half_angle - before.half_angle)
-                && after.apex.vector_from(before.apex).norm() <= FACE_MOTION_POSITION_TOLERANCE
-        }
-        _ => false,
-    }
+    before.same_surface(
+        after,
+        FACE_MOTION_POSITION_TOLERANCE,
+        FACE_MOTION_DIRECTION_TOLERANCE,
+    ) == Some(Sense::Forward)
 }
 
 /// The deleted input faces that the motion moves and the transitions insert
@@ -473,21 +449,12 @@ impl FaceChanges {
 /// Faces that the transitions from `previous_state_id` to `state` update,
 /// delete and insert, or `None` when the transitions form no chain.
 fn face_changes(
-    _histories: &[AsmHistory],
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<FaceChanges> {
     let mut changes = FaceChanges::updated(&BTreeSet::new());
-    let mut next = state.state_id;
-    if next == previous_state_id {
-        return Some(changes);
-    }
-    let mut states = crate::history_records::states::history_state_index(history);
-    while next != previous_state_id {
-        // Removing the row also rejects cycles.
-        let transition = states.remove(&next)??.transition.as_ref()?;
-        next = transition.previous_state_id?;
+    for transition in history.interval(state, previous_state_id)?.transitions() {
         let faces = &transition.topology.faces;
         changes.updated.extend(faces.updated.iter().copied());
         changes.deleted.extend(faces.deleted.iter().copied());
@@ -556,7 +523,6 @@ fn agreed_selection(moved: Option<Vec<i64>>, recipes: Option<Vec<i64>>) -> Optio
 pub(crate) fn selected(
     members: &[u32],
     motion: &FaceMotion,
-    histories: &[AsmHistory],
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous: &AsmDeltaState,
@@ -567,7 +533,6 @@ pub(crate) fn selected(
     selected_in_topologies(
         members,
         motion,
-        histories,
         history,
         (state, previous),
         (&input, &output),
@@ -578,13 +543,12 @@ pub(crate) fn selected(
 pub(crate) fn selected_in_topologies(
     members: &[u32],
     motion: &FaceMotion,
-    histories: &[AsmHistory],
     history: &AsmHistory,
     (state, previous): (&AsmDeltaState, &AsmDeltaState),
     (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
     operands: &[&DesignFaceOperand],
 ) -> Option<Vec<i64>> {
-    let changes = face_changes(histories, history, state, previous.state_id)?;
+    let changes = face_changes(history, state, previous.state_id)?;
     let direct = selection_among(members, motion, &changes, input, output);
     let recipes = recipe_face_selection(members, operands, input);
     group_selection(direct, recipes, || {

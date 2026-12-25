@@ -29,6 +29,7 @@ use crate::records::identity::{Located, ReferenceRun};
 mod history_states;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+const FLAT_PATTERN: &str = "f3d:FlatPatternAssetSubType/Design1/BulkStream.dat";
 const GROUND: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
 
 pub(super) fn timeline(stream: &str, source_ordinal: u32, items: &[u64]) -> DesignFeatureTimeline {
@@ -1741,6 +1742,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
 mod active_configuration;
 mod definition_incomplete;
 pub(super) mod joint_origin_parameters;
+mod linked_items;
 mod member_component;
 mod parameter_display;
 mod parameter_only;

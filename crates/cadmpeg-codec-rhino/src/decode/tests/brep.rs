@@ -315,15 +315,111 @@ fn source_shaped_plane_brep_stages_complete_scaled_valid_ir() {
     assert!(report.is_ok(), "{report:?}");
 }
 
+/// The trim tolerances are parameters of the surface. Only the legacy
+/// model-space tolerance of the trim measures its edge.
+#[test]
+fn a_singular_edge_has_the_model_space_tolerance_of_its_trim() {
+    let (data, mut raw) = source_shaped_plane_brep();
+    let mut singular = raw.trims[2].clone();
+    singular.index = 3;
+    singular.edge = None;
+    singular.vertices = [0, 0];
+    singular.trim_type = crate::brep::RawTrimKind::Singular;
+    singular.tolerances = [0.02, 0.03];
+    singular.legacy_tolerances = [0.02, 0.5];
+    raw.trims.push(singular);
+    raw.loops[0].trims.push(3);
+    let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate singular Brep");
+    let staged = with_expand_bytes(&data, |expand| {
+        stage_brep(BrepTransferInput {
+            expand,
+            data: &data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key: "singular",
+            association: &super::test_association(),
+            display: &ObjectDisplay::default(),
+            scale: crate::test_support::millimeter_scale(25.4),
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+    })
+    .expect("stage singular Brep");
+    let edges = &staged.draft.geometry().edges;
+    assert_eq!(edges.len(), 4);
+    assert_eq!(
+        edges[3]
+            .tolerance
+            .map(cadmpeg_ir::scalar::PositiveLength::get),
+        Some(12.7)
+    );
+}
+
+/// The loop list of a face can state its outer loop before a loop that the
+/// loop array stores first.
+#[test]
+fn a_face_states_the_roles_of_its_loops_in_its_own_order() {
+    let (data, mut raw) = source_shaped_plane_brep();
+    let shifted = |values: [i32; 2]| values.map(|value| value + 3);
+    for index in 0..3 {
+        let mut vertex = raw.vertices[index].clone();
+        vertex.index += 3;
+        for edge in &mut vertex.edges {
+            *edge += 3;
+        }
+        raw.vertices.push(vertex);
+        let mut edge = raw.edges[index].clone();
+        edge.index += 3;
+        edge.vertices = shifted(edge.vertices);
+        edge.trims = vec![edge.index];
+        raw.edges.push(edge);
+        let mut trim = raw.trims[index].clone();
+        trim.index += 3;
+        trim.edge = Some(trim.index);
+        trim.vertices = shifted(trim.vertices);
+        trim.loop_index = 0;
+        raw.trims.push(trim);
+        raw.trims[index].loop_index = 1;
+    }
+    let mut hole = raw.loops[0].clone();
+    hole.trims = vec![3, 4, 5];
+    hole.loop_type = crate::brep::RawLoopKind::Inner;
+    raw.loops[0].index = 1;
+    raw.loops.insert(0, hole);
+    raw.faces[0].loops = vec![1, 0];
+    let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate a face with a hole");
+    let staged = with_expand_bytes(&data, |expand| {
+        stage_brep(BrepTransferInput {
+            expand,
+            data: &data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key: "hole",
+            association: &super::test_association(),
+            display: &ObjectDisplay::default(),
+            scale: MillimeterScale::IDENTITY,
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+    })
+    .expect("stage a face with a hole");
+    let geometry = staged.draft.geometry();
+    let loops = &geometry.loops;
+    assert_eq!(
+        geometry.faces[0].loops,
+        cadmpeg_ir::topology::FaceLoops::classified(loops[1].id.clone(), vec![loops[0].id.clone()])
+    );
+}
+
 /// The plane triangle Brep with each combination of a reversed face and a
 /// trim whose C2 curve runs against it, staged, committed, and validated.
 fn plane_brep_variant(face_reversed: bool, proxy_reversed: bool) -> CadIr {
     let (mut data, mut raw) = source_shaped_plane_brep();
     raw.faces[0].reversed_surface = face_reversed;
     if proxy_reversed {
-        let line = raw.c2.slots[0].as_ref().expect("trim C2 curve").class_uuid;
+        let line = super::object_at(&raw.c2, 0).class_uuid;
         let range = super::append_line_payload(&mut data, [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], 2);
-        raw.c2.slots[0] = Some(super::child(line, range));
+        raw.c2[0] = Some(super::child(line, range));
         raw.trims[0].proxy_reversed = true;
         raw.trims[0].domain = super::finite_interval([-1.0, 0.0]);
     }
@@ -549,7 +645,7 @@ fn isolated_brep_vertices_are_owned_by_the_only_shell() {
 #[test]
 fn failed_trim_pcurve_does_not_discard_brep_topology() {
     let (mut data, raw) = source_shaped_plane_brep();
-    let pcurve = raw.c2.slots[1].as_ref().expect("C2 slot");
+    let pcurve = super::object_at(&raw.c2, 1);
     data[pcurve.class_data_range.start] = 0;
     let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate source-shaped Brep");
     let association = SourceObjectAssociation {
@@ -634,7 +730,8 @@ fn connected_face_fixture() -> crate::brep::ResolvedBrep {
             edge: Some(0),
             vertices: [0, 0],
             loop_index: 0,
-            tolerances: [tolerance; 2],
+            parameter_tolerance: tolerance,
+            model_tolerance: tolerance,
         }],
         loops: vec![crate::brep::ResolvedLoop {
             trims: vec![0],
@@ -745,14 +842,13 @@ fn a_trim_on_a_revolution_keeps_its_source_angle() {
     let (mut data, mut raw) = source_shaped_plane_brep();
     let start = data.len();
     data.extend(crate::surfaces::tests::valid_revolution_payload(0x20));
-    raw.surfaces.slots = vec![Some(child(crate::surfaces::REV_SURFACE, start..data.len()))];
+    raw.surfaces = vec![Some(child(crate::surfaces::REV_SURFACE, start..data.len()))];
     let corners = [[4.0, 6.0], [9.0, 6.0], [4.0, 8.0]];
-    for (index, slot) in raw.c2.slots.iter_mut().enumerate() {
+    let class_uuid = super::object_at(&raw.c2, 0).class_uuid;
+    for (index, slot) in raw.c2.iter_mut().enumerate() {
         let [from, to] = [corners[index], corners[(index + 1) % 3]];
         let line = append_line_payload(&mut data, [from[0], from[1], 0.0], [to[0], to[1], 0.0], 2);
-        let slot = slot.as_mut().expect("a C2 child");
-        slot.source_range = line.clone();
-        slot.class_data_range = line;
+        *slot = Some(child(class_uuid, line));
     }
     let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate the Brep");
     let association = SourceObjectAssociation {

@@ -93,3 +93,30 @@ fn nearby_points_come_with_their_distance_and_the_cells_hold_more() {
     around.sort_unstable();
     assert_eq!(around, [0, 1, 2]);
 }
+
+/// Also across cell borders, at a distance of the whole tolerance, and for
+/// coordinates that no cell holds.
+#[test]
+fn the_first_near_point_is_the_first_of_a_scan() {
+    for tolerance in [0.5, 1e-6, 0.0] {
+        let steps = [-2.0, -1.0, -0.5, -0.0, 0.0, 0.5, 1.0, 2.0, 3.0];
+        let mut points = Vec::new();
+        for x in steps {
+            for y in steps {
+                points.push([x * tolerance, y * tolerance, -x * tolerance]);
+            }
+        }
+        points.push([1e300, 0.0, 0.0]);
+        points.push([f64::INFINITY, 0.0, 0.0]);
+        points.extend(points.clone());
+        let mut grid = PointGrid::<_, 3>::new(tolerance);
+        for point in points {
+            let scanned = grid
+                .points()
+                .iter()
+                .position(|known| distance(*known, point) <= tolerance);
+            assert_eq!(grid.first_near(point), scanned, "{point:?}");
+            grid.push(point);
+        }
+    }
+}

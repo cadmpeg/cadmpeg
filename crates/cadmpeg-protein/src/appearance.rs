@@ -98,13 +98,11 @@ pub fn appearance_catalog<'r, K>(
             asset_guid: Some(record.guid.clone()),
             library_id: library_id(&record.asset_lib_id),
             visual_guid: (!is_physical_schema(&record.schema)).then(|| record.guid.clone()),
-            physical_token: None,
             schema: Some(record.schema.clone()),
-            category: None,
             base_color,
             properties: cadmpeg_core::text::named_entries(&id, properties)?,
             textures: connected,
-            id,
+            ..Appearance::new(id)
         });
     }
     Ok(catalog)

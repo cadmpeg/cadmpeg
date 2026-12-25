@@ -445,63 +445,31 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
 /// A curve contributes to a component when either of its sides names a face.
 pub(crate) fn face_components(rows: &[CurveTopologyRow]) -> Result<Vec<FaceComponent>, CodecError> {
     let rows = crate::identity::uniquely_identified_rows(rows, |row| row.id);
-    let mut adjacency = BTreeMap::<u32, BTreeSet<u32>>::new();
-    let mut face_curves = BTreeMap::<u32, BTreeSet<u32>>::new();
-    for row in &rows {
-        let [left, right] = row.faces;
-        for face in [left, right].into_iter().flatten().map(NonZeroU32::get) {
-            face_set(&mut adjacency, face);
-            let curves = face_set(&mut face_curves, face);
-            curves.insert(row.id);
-        }
-        if let (Some(left), Some(right)) = (left, right) {
-            if left != right {
-                let neighbors = face_set(&mut adjacency, left.get());
-                neighbors.insert(right.get());
-                let neighbors = face_set(&mut adjacency, right.get());
-                neighbors.insert(left.get());
-            }
-        }
+    let bounded_faces =
+        |row: &&CurveTopologyRow| row.faces.into_iter().flatten().map(NonZeroU32::get);
+    let faces: BTreeSet<u32> = rows.iter().flat_map(bounded_faces).collect();
+    let faces: Vec<u32> = faces.into_iter().collect();
+    let uses: Vec<(usize, u32)> = rows
+        .iter()
+        .flat_map(|row| bounded_faces(row).map(move |face| (face, row.id)))
+        .filter_map(|(face, curve)| Some((faces.binary_search(&face).ok()?, curve)))
+        .collect();
+    let labels = disjoint_set::labels(faces.len(), uses.iter().copied());
+    let mut curves = BTreeMap::<usize, BTreeSet<u32>>::new();
+    for (face, curve) in uses {
+        curves.entry(labels[face]).or_default().insert(curve);
     }
-    let mut seen = BTreeSet::new();
-    let mut components = Vec::new();
-    for start in adjacency.keys().copied() {
-        if seen.contains(&start) {
-            continue;
-        }
-        seen.insert(start);
-        let mut pending = Vec::new();
-        pending.push(start);
-        let mut faces = BTreeSet::new();
-        let mut curves = BTreeSet::new();
-        while let Some(face) = pending.pop() {
-            faces.insert(face);
-            for curve in face_curves.get(&face).into_iter().flatten().copied() {
-                curves.insert(curve);
-            }
-            for neighbour in adjacency.get(&face).into_iter().flatten().copied() {
-                if !seen.contains(&neighbour) {
-                    seen.insert(neighbour);
-                    pending.push(neighbour);
-                }
-            }
-        }
-        let mut face_ids = Vec::new();
-        face_ids.extend(faces);
-        let mut curve_ids = Vec::new();
-        curve_ids.extend(curves);
-        let component = FaceComponent::new(face_ids, curve_ids)
-            .ok_or_else(|| CodecError::malformed("invalid derived Creo face component"))?;
-        components.push(component);
-    }
-    Ok(components)
-}
-
-fn face_set(groups: &mut BTreeMap<u32, BTreeSet<u32>>, id: u32) -> &mut BTreeSet<u32> {
-    match groups.entry(id) {
-        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-        std::collections::btree_map::Entry::Vacant(entry) => entry.insert(BTreeSet::new()),
-    }
+    disjoint_set::groups(&labels)
+        .into_iter()
+        .zip(curves.into_values())
+        .map(|(members, curves)| {
+            FaceComponent::new(
+                members.into_iter().map(|face| faces[face]).collect(),
+                curves.into_iter().collect(),
+            )
+            .ok_or_else(|| CodecError::malformed("invalid derived Creo face component"))
+        })
+        .collect()
 }
 
 /// Select the model body count using the settled metadata precedence.

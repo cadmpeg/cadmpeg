@@ -5,14 +5,14 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{ParabolaCurve, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
-    CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::topology::{EdgeCarrier, Sense};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
@@ -32,6 +32,69 @@ fn read_back(ir: &CadIr) -> Topology {
     let topology = decoded.ir().geometry.clone();
     assert_eq!(topology.bodies.len(), 1);
     topology
+}
+
+/// A percentage is a whole number, so the other colours and flags of the
+/// document read back with it.
+#[test]
+fn a_transparency_is_written_as_a_whole_percentage() {
+    let mut ir = solid_cylinder();
+    let color = |alpha| cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, alpha).unwrap();
+    for (opacity, read) in [(0.9, 0.9), (128.0 / 255.0, 0.5)] {
+        ir.geometry.bodies[0].color = Some(color(opacity));
+        let shown = read_back(&ir).bodies[0].color.unwrap();
+        assert_eq!((shown.r(), shown.g(), shown.b()), (1.0, 0.0, 0.0));
+        assert!((shown.a() - read).abs() < f64::from(f32::EPSILON));
+    }
+}
+
+/// A component that is out of the product is not placed, and its body is not
+/// an object of the document.
+#[test]
+fn a_suppressed_component_is_omitted() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
+
+    let mut ir = solid_cylinder();
+    let bodies = vec![ir.geometry.bodies[0].id.clone()];
+    let part = cadmpeg_test_support::assembly::part_definition("test:model:product#part", bodies);
+    let occurrence = Occurrence::new(
+        OccurrenceId::mint("test:model:occurrence#part").unwrap(),
+        part.id.clone(),
+        None,
+    );
+    let mut root = ProductDefinition::root(
+        ProductDefinitionId::mint("test:model:product#root").unwrap(),
+        ExternalDocument::default(),
+    );
+    root.occurrences.push(occurrence.id.clone());
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![occurrence];
+    let write = |ir: &CadIr| {
+        let mut bytes = Vec::new();
+        let plan = FcstdCodec.plan(EncodeInput::new(ir, None)).unwrap();
+        let report = plan.write_to(&mut bytes).unwrap();
+        let decoded = FcstdCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap();
+        (decoded.ir().clone(), report)
+    };
+    let places = |ir: &CadIr| {
+        ir.model
+            .occurrences
+            .iter()
+            .any(|occurrence| occurrence.name.as_deref() == Some("fcstd:native:object#Occurrence0"))
+    };
+    let (placed, _) = write(&ir);
+    assert!(places(&placed));
+    ir.model.occurrences[0].suppressed = Some(true);
+    let (omitted, report) = write(&ir);
+    assert!(!places(&omitted));
+    assert!(omitted.geometry.bodies.is_empty());
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("it is suppressed")));
 }
 
 /// The cylinder solid with its side bulged onto `surface` through both circles.
@@ -119,6 +182,58 @@ fn an_edge_on_a_constructed_curve_is_written_on_its_solved_curve() {
         };
     }
     assert_eq!(read_back(&constructed), read_back(&solved));
+}
+
+#[test]
+fn a_parabola_edge_keeps_its_extent() {
+    let focal_distance = 2.0;
+    // The parabola passes the ends of the seam where `2ft` is half the height.
+    let reach = CYLINDER_HEIGHT / (4.0 * focal_distance);
+    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+        ParabolaCurve::try_new(
+            Point3::new(
+                CYLINDER_RADIUS + focal_distance * reach * reach,
+                0.0,
+                CYLINDER_HEIGHT / 2.0,
+            ),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(-1.0, 0.0, 0.0),
+            focal_distance,
+        )
+        .expect("a parabola"),
+    ));
+    let mut ir = solid_cylinder();
+    let seam = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.carrier.param_range().is_some())
+        .expect("the seam");
+    let id = seam.carrier.curve().expect("the seam's curve").clone();
+    seam.carrier = EdgeCarrier::new(Some(id.clone()), Some([-reach, reach])).expect("a range");
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == id)
+        .expect("the seam's curve")
+        .geometry = geometry.clone();
+
+    let read = read_back(&ir);
+    let curve = read
+        .curves
+        .iter()
+        .find(|curve| curve.geometry == geometry)
+        .expect("the parabola");
+    let edge = read
+        .edges
+        .iter()
+        .find(|edge| edge.carrier.curve() == Some(&curve.id))
+        .expect("the parabola's edge");
+    let range = edge.carrier.param_range().expect("a range").get();
+    assert!(
+        (range[0] + reach).abs() < 1e-12 && (range[1] - reach).abs() < 1e-12,
+        "{range:?}"
+    );
 }
 
 #[test]

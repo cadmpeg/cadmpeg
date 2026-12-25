@@ -14,7 +14,6 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::{AnnotationKind, AnnotationRecord, TextDotRecord};
 use crate::history::v11::options::Options;
-use crate::objects::SourceIdentity;
 use crate::rich_text;
 use crate::settings::Plane;
 use crate::views::layouts::{Layouts, Space};
@@ -30,7 +29,8 @@ pub(crate) struct Note {
 /// An annotation object and the layouts it lies on.
 pub(super) struct Source<'a> {
     pub(super) order: usize,
-    pub(super) identity: &'a SourceIdentity,
+    pub(super) name: &'a str,
+    pub(super) visible: Option<bool>,
     pub(super) space: Space,
     pub(super) layouts: &'a Layouts,
 }
@@ -133,9 +133,8 @@ impl Source<'_> {
             .map_err(|error| CodecError::malformed(error.to_string()))?;
         let mut annotation =
             PmiAnnotation::new(id, Vec::new(), PmiDefinition::Presentation(presentation));
-        annotation.name =
-            (!self.identity.name.trim().is_empty()).then(|| self.identity.name.clone());
-        annotation.visible = self.identity.shown();
+        annotation.name = (!self.name.trim().is_empty()).then(|| self.name.to_owned());
+        annotation.visible = self.visible;
         annotation.native_ref = cadmpeg_ir::native::native_record_id(record);
         Ok(Note {
             source_order: self.order,

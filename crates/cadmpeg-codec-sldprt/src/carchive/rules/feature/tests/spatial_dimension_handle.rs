@@ -111,6 +111,28 @@ fn a_spatial_handle_reads_the_extra_word_in_a_file_of_19000() {
     assert_eq!(end, bytes.len());
 }
 
+/// The end block holds the value of the dimension: u32 `8`, u32 `16`, u32 `1`,
+/// u32 `1`, the f64 and an empty `CString`. Other bytes there give no value.
+#[test]
+fn a_handle_gives_the_value_that_its_end_block_holds() {
+    let mut bytes = spatial_handle(None, false, 18);
+    let block = bytes.len() - 28;
+    for (at, word) in [8_u32, 16, 1, 1].into_iter().enumerate() {
+        bytes[block + 4 * at..block + 4 * at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    bytes[block + 16..block + 24].copy_from_slice(&0.002_f64.to_le_bytes());
+    bytes[block + 24..].copy_from_slice(&[0xff, 0xfe, 0xff, 0]);
+    let value = |bytes: &[u8]| {
+        read_with(bytes, Some(16000), |reader| {
+            reader.ptr(None).unwrap();
+            reader.handle_value
+        })
+    };
+    assert_eq!(value(&bytes), Some(0.002));
+    bytes[block] = 7;
+    assert_eq!(value(&bytes), None);
+}
+
 #[test]
 fn a_spatial_handle_with_a_block_of_another_length_stops() {
     for gap in [14, 17, 20] {

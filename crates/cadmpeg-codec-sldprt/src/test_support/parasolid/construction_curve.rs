@@ -21,5 +21,9 @@ pub(crate) fn stream_spline(
 }
 
 fn wrapped(body: &[u8]) -> Vec<u8> {
-    super::parasolid_with_body("construction curve", "SCH_3201255_32001_13006", body)
+    super::parasolid_with_body(
+        ": TRANSMIT FILE created by test",
+        "SCH_3201255_32001_13006",
+        body,
+    )
 }

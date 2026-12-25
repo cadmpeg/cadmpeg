@@ -16,6 +16,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::operands::sketch_profiles::{
     composable_sketch_profiles, parse_sketch_profile,
 };
+use crate::design::geometry::counted_incidence::leaves_out_pieces;
 use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::geometry::{
     arrangement_region_containing_points, historical_member_points_in_state, point_on_sketch_curve,
@@ -1312,8 +1313,11 @@ fn bind_one_extrude_profile_selection_indexed(
                             stream,
                             profile_operand,
                             sketch,
-                            curve_resolution.curve_identities,
-                            curve_resolution.sketch_entities,
+                            (
+                                curve_resolution.curve_identities,
+                                curve_resolution.sketch_entities,
+                            ),
+                            scoped_resolution.linear_tolerance,
                             false,
                             fast,
                         )
@@ -1428,8 +1432,11 @@ fn bind_one_extrude_profile_selection_indexed(
                             stream,
                             operand,
                             sketch,
-                            curve_resolution.curve_identities,
-                            curve_resolution.sketch_entities,
+                            (
+                                curve_resolution.curve_identities,
+                                curve_resolution.sketch_entities,
+                            ),
+                            scoped_resolution.linear_tolerance,
                             true,
                             fast,
                         ) {
@@ -1776,7 +1783,9 @@ fn bind_one_extrude_profile_selection_indexed(
                 *profile = ProfileRef::Planar(selected);
             }
         }
-        let needs_cap = match (&*profile, planar_source) {
+        // Whether `profile` holds a region that no whole pieces of the curves of
+        // the complete Sketch bound: it has no neutral region.
+        let unstated = |profile: &ProfileRef| match (profile, planar_source) {
             (ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }), Some(sketch)) => {
                 regions.iter().any(|region| match region {
                     crate::design::profiles::SketchProfileRegion::Trimmed {
@@ -1795,14 +1804,17 @@ fn bind_one_extrude_profile_selection_indexed(
                     crate::design::profiles::SketchProfileRegion::Loops { .. } => false,
                 })
             }
-            (
-                ProfileRef::Planar(
-                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. },
-                ),
-                _,
-            ) => !transition_refused,
             _ => false,
         };
+        let mut has_unstated = unstated(profile);
+        let needs_cap = has_unstated
+            || (!transition_refused
+                && matches!(
+                    &*profile,
+                    ProfileRef::Planar(
+                        PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+                    )
+                ));
         if needs_cap && !picks_text {
             if let (Some(sketch), Some(state), Some(offsets)) = (
                 planar_source,
@@ -1852,12 +1864,15 @@ fn bind_one_extrude_profile_selection_indexed(
                         *profile = ProfileRef::Planar(selected);
                         *inferred = true;
                         transition_loss = None;
-                        losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
-                            format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
-                        ));
-                        losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
-                            format!("Feature {feature_id} selects the unique arrangement region set whose boundary equals its after-state travel cap.")
-                        ));
+                        has_unstated = unstated(profile);
+                        if !has_unstated {
+                            losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
+                                format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
+                            ));
+                            losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
+                                format!("Feature {feature_id} selects the unique arrangement region set whose boundary equals its after-state travel cap.")
+                            ));
+                        }
                     }
                 }
             }
@@ -1878,12 +1893,18 @@ fn bind_one_extrude_profile_selection_indexed(
             )? {
                 *profile = ProfileRef::Planar(selected);
                 *inferred = true;
+                has_unstated = unstated(profile);
                 losses.push(crate::loss::F3dLossCode::FeatureProfilePartsOutlineAssumed.note(
                     format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts (DR-4294).")
                 ));
             }
         }
 
+        let contradiction = if transition_refused {
+            " The regions of its stored transition contradict its stored rings or cannot be compared with them."
+        } else {
+            ""
+        };
         if matches!(
             &*profile,
             ProfileRef::Planar(
@@ -1899,18 +1920,34 @@ fn bind_one_extrude_profile_selection_indexed(
             )? {
                 *profile = ProfileRef::Planar(selected);
                 *inferred = true;
-                let contradiction = if transition_refused {
-                    " The regions of its stored transition contradict its stored rings or cannot be compared with them."
-                } else {
-                    ""
-                };
                 losses.push(crate::loss::F3dLossCode::FeatureProfileLengthenedLineAssumed.note(
                     format!("Feature {feature_id} takes its profile from its stored rings, of which a line has more pieces now than the rings count; each further piece is taken as a later extension of the line past a corner of its ring (DR-4294).{contradiction}")
                 ));
             }
         }
 
-        losses.extend(transition_loss);
+        if matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        ) {
+            if let Some(selected) = own_ring_profile(
+                scope,
+                false,
+                curve_resolution,
+                &resolution,
+                own_rings::Coincident::AssumedWithLinesAgainstFlags,
+            )? {
+                *profile = ProfileRef::Planar(selected);
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileLineDirectionAssumed.note(
+                    format!("Feature {feature_id} takes its profile from its stored rings, which their named pieces close; the traversal flags of fewer than half of the edges of a ring, all of them lines, run against it and are not used (DR-124).{contradiction}")
+                ));
+            }
+        }
+
+        losses.extend(transition_loss.filter(|_| !has_unstated));
         if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast)? {
             let own = own_ring_profile(
                 scope,
@@ -1929,6 +1966,7 @@ fn bind_one_extrude_profile_selection_indexed(
         }
         if let Some(absent) = absent_curves.filter(|_| {
             !absent_curves_read
+                && !has_unstated
                 && matches!(
                     &*profile,
                     ProfileRef::Planar(
@@ -1969,6 +2007,12 @@ fn bind_one_extrude_profile_selection_indexed(
                 && matches!(&*profile, ProfileRef::Planar(PlanarProfileRef::Native(_))))
             .then(|| {
                 "its stored rings do not close, and the regions of its stored transition contradict them or cannot be compared with them"
+                    .to_owned()
+            })
+        })
+        .or_else(|| {
+            has_unstated.then(|| {
+                "a boundary of the regions read from its selection does not run whole pieces of the curves of the complete Sketch, uses a line no longer than the tolerance, or can be cut by a curve that is not read"
                     .to_owned()
             })
         })
@@ -2033,10 +2077,12 @@ fn bind_one_extrude_profile_selection_indexed(
                 .entry(cadmpeg_core::nonblank_literal!("extrude_to_distance"))
                 .or_insert_with(|| dist.to_string());
         }
-        if !matches!(
-            profile,
-            ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
-        ) {
+        if has_unstated
+            || !matches!(
+                profile,
+                ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
+            )
+        {
             resolution.profile_work.discard_island_assumptions();
         }
         resolution.profile_work.finish_selection();
@@ -6544,32 +6590,37 @@ pub(super) fn sketch_profile_member_split_carrier(
 }
 
 /// The regions of the counted selection whose loops are sketch profile loops:
-/// those that make up its selected regions, or the `whole` selected regions.
+/// those that make up its selected regions.
 pub(crate) fn resolved_sketch_profile_regions(
     stream: &str,
     profile: &DesignSketchProfileOperand,
     sketch: &crate::design::sketches::Sketch,
     curve_identities: &[SketchCurveIdentity],
     sketch_entities: &[crate::design::sketches::SketchEntity],
-    whole: bool,
+    linear_tolerance: f64,
 ) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
     resolved_sketch_profile_regions_indexed(
         stream,
         profile,
         sketch,
-        curve_identities,
-        sketch_entities,
-        whole,
+        (curve_identities, sketch_entities),
+        linear_tolerance,
+        false,
         None,
     )
 }
 
+/// As [`resolved_sketch_profile_regions`]. With `whole`, the regions are the
+/// selected regions themselves.
 fn resolved_sketch_profile_regions_indexed(
     stream: &str,
     profile: &DesignSketchProfileOperand,
     sketch: &crate::design::sketches::Sketch,
-    curve_identities: &[SketchCurveIdentity],
-    sketch_entities: &[crate::design::sketches::SketchEntity],
+    (curve_identities, sketch_entities): (
+        &[SketchCurveIdentity],
+        &[crate::design::sketches::SketchEntity],
+    ),
+    linear_tolerance: f64,
     whole: bool,
     fast: Option<&ExtrudeFastIndex<'_>>,
 ) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
@@ -6606,8 +6657,19 @@ fn resolved_sketch_profile_regions_indexed(
                         )
                     })
                     .collect::<Option<Vec<_>>>()?;
-                let index = explicit_region_matching_loop_index(&members, sketch)
-                    .or_else(|| loop_holding(&members, sketch))?;
+                let index =
+                    explicit_region_matching_loop_index(&members, sketch).or_else(|| {
+                        let index = loop_holding(&members, sketch)?;
+                        let pieces = members
+                            .iter()
+                            .zip(&ring.members)
+                            .map(|(entity, member)| {
+                                (*entity, member.incidence_values.map(u32::from))
+                            })
+                            .collect::<Vec<_>>();
+                        (!leaves_out_pieces(&pieces, sketch_entities, linear_tolerance))
+                            .then_some(index)
+                    })?;
                 Some((index, ring.hole))
             }))?;
             if !outers.insert(loops.outer())
@@ -7123,7 +7185,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         source,
                         resolution.curve_identities,
                         resolution.sketch_entities,
-                        false,
+                        resolution.linear_tolerance,
                     )
                     .and_then(|regions| PlanarProfileRef::sketch_regions(sketch, regions).ok())
                     {
@@ -7876,7 +7938,7 @@ fn planar_selection_regions(
         sketch,
         resolution.curve_identities,
         resolution.sketch_entities,
-        false,
+        resolution.linear_tolerance,
     )
     .and_then(|regions| {
         crate::design::profiles::PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()

@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Which instances and definitions stand in the current product.
+
+use crate::document::CadIr;
+use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::products::{
+    Absence, AbsentParts, ExternalDocument, InstanceBodies, NestedOverride, Occurrence, Presence,
+    ProductDefinition, Storage,
+};
+
+fn definition(name: &str, occurrences: &[&str]) -> ProductDefinition {
+    let id = ProductDefinitionId::mint(format!("test:model:product-definition#{name}")).unwrap();
+    let mut definition = if name == "root" {
+        ProductDefinition::root(id, ExternalDocument::default())
+    } else {
+        ProductDefinition::new(id, Storage::Embedded)
+    };
+    definition.occurrences = occurrences.iter().map(|name| occurrence_id(name)).collect();
+    definition
+}
+
+fn occurrence_id(name: &str) -> OccurrenceId {
+    OccurrenceId::mint(format!("test:model:occurrence#{name}")).unwrap()
+}
+
+fn occurrence(name: &str, prototype: &str) -> Occurrence {
+    let prototype = format!("test:model:product-definition#{prototype}");
+    let prototype = ProductDefinitionId::mint(prototype).unwrap();
+    Occurrence::new(occurrence_id(name), prototype, None)
+}
+
+/// The root places `frame` and `spare`; both place `bolt`.
+fn assembly() -> CadIr {
+    let mut ir = CadIr::empty();
+    ir.model.product_definitions = vec![
+        definition("root", &["frame", "spare"]),
+        definition("frame", &["frame-bolt"]),
+        definition("spare", &["spare-pin"]),
+        definition("bolt", &[]),
+        definition("pin", &[]),
+    ];
+    ir.model.occurrences = vec![
+        occurrence("frame", "frame"),
+        occurrence("spare", "spare"),
+        occurrence("frame-bolt", "bolt"),
+        occurrence("spare-pin", "pin"),
+    ];
+    ir
+}
+
+/// The override of the instance that `path` names below an occurrence.
+fn suppression(path: &[&str], suppressed: bool) -> NestedOverride {
+    NestedOverride {
+        path: path.iter().map(|name| occurrence_id(name)).collect(),
+        transform: None,
+        suppressed: Some(suppressed),
+        visible: None,
+        representation: None,
+    }
+}
+
+/// The names of the absent definitions, occurrences and bodies.
+fn absent(ir: &CadIr) -> [Vec<&str>; 3] {
+    fn name(id: &str) -> &str {
+        id.rsplit('#').next().unwrap()
+    }
+    let AbsentParts {
+        definitions,
+        occurrences,
+        bodies,
+    } = Presence::new(ir).absent_parts();
+    [
+        definitions.iter().map(|id| name(id.as_str())).collect(),
+        occurrences.iter().map(|id| name(id.as_str())).collect(),
+        bodies.iter().map(|id| name(id.as_str())).collect(),
+    ]
+}
+
+#[test]
+fn an_instance_is_absent_by_its_resolved_suppression_or_its_definition() {
+    let mut ir = assembly();
+    ir.model.occurrences[2].suppressed = Some(true);
+    ir.model.occurrences[0].overrides = vec![suppression(&["frame-bolt"], false)];
+    ir.model.product_definitions[4].active = Some(false);
+    let presence = Presence::new(&ir);
+    let [frame, spare, bolt, pin] = &ir.model.occurrences[..] else {
+        panic!("four occurrences");
+    };
+    assert_eq!(presence.absence(&[bolt]), Some(Absence::Suppressed));
+    assert_eq!(presence.absence(&[frame, bolt]), None);
+    assert_eq!(presence.absence(&[spare, pin]), Some(Absence::Inactive));
+}
+
+#[test]
+fn a_definition_below_a_suppressed_occurrence_alone_is_absent() {
+    let mut ir = assembly();
+    assert_eq!(absent(&ir), [Vec::<&str>::new(), vec![], vec![]]);
+    ir.model.occurrences[1].suppressed = Some(true);
+    let below = ["spare", "spare-pin"];
+    assert_eq!(absent(&ir)[..2], [vec!["pin", "spare"], below.to_vec()]);
+    ir.model.occurrences[2] = occurrence("frame-bolt", "pin");
+    assert_eq!(absent(&ir)[..2], [vec!["spare"], below.to_vec()]);
+}
+
+#[test]
+fn an_override_brings_a_component_back_or_takes_it_out() {
+    let mut ir = assembly();
+    ir.model.occurrences[2].suppressed = Some(true);
+    assert_eq!(absent(&ir)[..2], [vec!["bolt"], vec!["frame-bolt"]]);
+    ir.model.occurrences[0].overrides = vec![suppression(&["frame-bolt"], false)];
+    assert_eq!(absent(&ir)[..2], [Vec::<&str>::new(), vec![]]);
+    ir.model.occurrences[1].overrides = vec![suppression(&["spare-pin"], true)];
+    assert_eq!(absent(&ir)[..2], [vec!["pin"], vec!["spare-pin"]]);
+    // A second placement of `spare` does not have the override.
+    ir.model.occurrences.push(occurrence("spare-2", "spare"));
+    let root = &mut ir.model.product_definitions[0];
+    root.occurrences.push(occurrence_id("spare-2"));
+    assert_eq!(absent(&ir)[..2], [Vec::<&str>::new(), vec![]]);
+}
+
+#[test]
+fn a_body_is_absent_where_no_present_part_shows_it() {
+    let body = |name: &str| BodyId::mint(format!("test:model:body#{name}")).unwrap();
+    let mut ir = assembly();
+    let definitions = &mut ir.model.product_definitions;
+    definitions[1].bodies = vec![body("shared")];
+    definitions[2].bodies = vec![body("shared"), body("spare")];
+    definitions[0].instance_bodies = vec![InstanceBodies {
+        occurrence: [occurrence_id("spare")].into_iter().collect(),
+        bodies: vec![body("cut")],
+    }];
+    assert!(absent(&ir)[2].is_empty());
+    ir.model.occurrences[1].suppressed = Some(true);
+    assert_eq!(absent(&ir)[2], ["cut", "spare"]);
+}
+
+#[test]
+fn a_definition_that_only_a_cycle_places_stands_for_itself() {
+    let mut ir = assembly();
+    let definitions = &mut ir.model.product_definitions;
+    definitions.push(definition("loop", &["loop", "loop-pin"]));
+    ir.model.occurrences.push(occurrence("loop", "loop"));
+    ir.model.occurrences.push(occurrence("loop-pin", "pin"));
+    ir.model.occurrences[1].suppressed = Some(true);
+    let parts = [vec!["spare"], vec!["spare", "spare-pin"]];
+    assert_eq!(absent(&ir)[..2], parts);
+}

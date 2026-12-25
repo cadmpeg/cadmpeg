@@ -104,7 +104,12 @@ fn producers<'a>(
     .unwrap();
     let timelines = std::slice::from_ref(&timeline);
     let ordinals = crate::design::features::ordinals(scopes, timelines);
-    crate::design::stored_results::read(scopes, timelines, &ordinals, body_bindings)
+    crate::design::stored_results::read(
+        scopes,
+        timelines,
+        &ordinals,
+        &crate::records::bodies::by_entity::BodyRows::new(body_bindings),
+    )
 }
 
 /// The previous state of a scope that stores none is the state to which its

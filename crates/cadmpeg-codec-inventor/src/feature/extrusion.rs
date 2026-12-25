@@ -16,6 +16,9 @@ use super::{
     ProjectionIndex, EXTENT_DISTANCE, EXTENT_FROM_PLANE_DISTANCE, EXTENT_FROM_TO,
     EXTENT_SYMMETRIC_DISTANCE, EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
 };
+use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side as LimitSide};
 use cadmpeg_ir::math::Vector3;
 
 pub(super) fn project(
@@ -141,8 +144,8 @@ pub(super) struct Operands {
 /// Part-operation value of a surface feature. It creates a new surface body.
 const SURFACE_OPERATION: u16 = 5;
 
-/// Largest departure of the travel direction from the profile-plane normal,
-/// as a cosine deficit, that still counts as perpendicular to the profile plane.
+/// Largest departure of the travel direction from the profile-plane normal
+/// that still counts as perpendicular to the profile plane.
 const EPS_TRAVEL_NORMAL: f64 = 1e-9;
 /// Smallest cosine between the travel direction and a face-plane normal for
 /// the travel to cross the plane. It is a cosine bound, not a distance.
@@ -215,43 +218,39 @@ pub(super) fn work_point_plane(
     }))
 }
 
-/// Where the plane of a to-plane extent lies along the travel.
-#[derive(Clone, Copy)]
-enum PlaneSide {
-    /// The plane lies ahead of the profile plane.
-    Ahead,
-    /// The plane lies behind the profile plane.
-    Behind,
-    /// The plane is not perpendicular to the travel, so it states no side.
-    Slanted,
-    /// The travel meets the plane at the profile origin.
-    Unstated,
-}
-
-/// The side of the profile plane that the terminating plane lies on. A
-/// perpendicular plane ahead of or behind the profile plane states the side of
-/// the travel; any other plane states none.
-fn plane_side(
+/// Whether the travel meets `plane` ahead of the profile plane of `axes`.
+/// `None` where the plane states no side: the travel does not cross it, or
+/// meets it on both sides of the profile plane, or in the profile plane.
+/// Without `profile`, the profile plane origin stands for the profile where the
+/// plane is perpendicular to the travel.
+fn plane_is_ahead(
     travel: UnitVector3,
     axes: &crate::sketch::read::SketchAxes,
+    profile: Option<&(FrameValue, Vec<&PlanarCurve>)>,
     plane: &PlaneFrame,
-) -> PlaneSide {
+) -> Option<bool> {
     let travel = *travel.as_raw();
-    if plane.normal.as_raw().dot(travel).abs() < 1.0 - EPS_PLANE_PARALLEL {
-        return PlaneSide::Slanted;
+    let range = profile
+        .and_then(|(frame, curves)| {
+            distance_to(plane, frame, travel)?.range_over(curves.iter().copied())
+        })
+        .or_else(|| {
+            let offset = plane.origin.get().vector_from(axes.origin.get());
+            let normal = *plane.normal.as_raw();
+            (normal.dot(travel).abs() >= 1.0 - EPS_PLANE_PARALLEL).then(|| [offset.dot(travel); 2])
+        })?;
+    match LimitSide::of(range, EPS_POINT_AHEAD) {
+        LimitSide::Positive => Some(true),
+        LimitSide::Negative => Some(false),
+        LimitSide::On | LimitSide::Both => None,
     }
-    let offset = plane
-        .origin
-        .get()
-        .vector_from(axes.origin.get())
-        .dot(travel);
-    if offset.abs() <= EPS_POINT_AHEAD {
-        PlaneSide::Unstated
-    } else if offset > 0.0 {
-        PlaneSide::Ahead
-    } else {
-        PlaneSide::Behind
-    }
+}
+
+/// The distance along `travel` from the points of the plane of `frame` to
+/// `plane`, where the travel crosses it.
+fn distance_to(plane: &PlaneFrame, frame: &FrameValue, travel: Vector3) -> Option<LinearForm> {
+    let plane = (plane.origin.get(), *plane.normal.as_raw());
+    LinearForm::along_to_plane(frame, travel, plane, EPS_TRAVEL_CROSSING)
 }
 
 /// The bodies an extrusion acts on, as its result collection names them: a new
@@ -418,14 +417,14 @@ pub(super) fn indexed_operands(
     let mut plane_side_assumed = false;
     if extent_value == EXTENT_TO {
         if let Termination::ToPlane(target) = &first.termination {
-            match profile_axes(source, label, index)
-                .map(|axes| plane_side(direction, &axes, &target.plane))
-            {
-                Some(PlaneSide::Ahead) => {}
-                Some(PlaneSide::Behind) => direction = direction.reversed(),
-                Some(PlaneSide::Slanted | PlaneSide::Unstated) | None => {
-                    plane_side_assumed = true;
-                }
+            let ahead = profile_axes(source, label, index).and_then(|axes| {
+                let profile = profile_curves(source, label, index);
+                plane_is_ahead(direction, &axes, profile.as_ref(), &target.plane)
+            });
+            match ahead {
+                Some(true) => {}
+                Some(false) => direction = direction.reversed(),
+                None => plane_side_assumed = true,
             }
         }
     }
@@ -463,7 +462,7 @@ pub(super) fn indexed_operands(
     };
     if output == Output::Surface
         && !surface_extent(&origin, &extent, &direction, || {
-            profile_corners(source, label, index)
+            profile_curves(source, label, index)
         })
     {
         return None;
@@ -532,69 +531,35 @@ pub(crate) fn incomplete_sketches<'a>(
         .collect()
 }
 
-/// The model-space corners of the bounding boxes of the non-construction
-/// curves of the profile sketch. Every point of the profile lies inside the
-/// hull of these corners. `None` when the sketch is unplaced, holds a record
-/// without a neutral entity (see [`incomplete_sketches`]), or holds a curve
-/// kind whose box this function does not evaluate (points, lines, circles and
-/// arcs).
-fn profile_corners(
+/// The frame of the profile sketch and its curves that are not construction
+/// curves. `None` when the sketch is unplaced or holds a record without a
+/// neutral entity (see [`incomplete_sketches`]), or a curve that is not planar.
+fn profile_curves<'a>(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
-    index: &ProjectionIndex<'_>,
-) -> Option<Vec<Vector3>> {
-    use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
+    index: &'a ProjectionIndex<'_>,
+) -> Option<(FrameValue, Vec<&'a PlanarCurve>)> {
     let [participant] = label.participants.references() else {
         return None;
     };
-    let token = source.identity.segment_token.as_str();
-    let sketch = index
-        .sketches
-        .get(&(token, participant.record_ordinal()?))?
-        .as_ref()?;
-    let sketch_key = (token, participant.record_ordinal()?);
+    let sketch_key = (
+        source.identity.segment_token.as_str(),
+        participant.record_ordinal()?,
+    );
+    let sketch = index.sketches.get(&sketch_key)?.as_ref()?;
     if index.incomplete_sketches.contains(&sketch_key) {
         return None;
     }
     let neutral = index.sketch_ids.get(sketch.id().as_str())?;
-    let crate::sketch::read::SketchAxes {
-        origin,
-        normal,
-        u_axis,
-    } = crate::sketch::project_placement(sketch, &index.transforms, &index.directions)?;
-    let (origin, normal, u_axis) = (origin.get(), normal.get(), u_axis.get());
-    let v_axis = normal.cross(u_axis);
-    let at = |u: f64, v: f64| {
-        let point = origin.translated(u_axis, u).translated(v_axis, v);
-        Vector3::new(point.x, point.y, point.z)
-    };
-    let mut corners = Vec::new();
-    for entity in index.neutral_entities.values() {
-        if entity.sketch != *neutral || entity.construction {
-            continue;
-        }
-        match entity.curve.planar.as_ref()? {
-            Curve::Point(position) => {
-                let position = position.get();
-                corners.push(at(position.u, position.v));
-            }
-            Curve::Line { start, end } => {
-                let (start, end) = (start.get(), end.get());
-                corners.push(at(start.u, start.v));
-                corners.push(at(end.u, end.v));
-            }
-            // The box of the full circle contains every arc of it.
-            Curve::Circle { center, radius } | Curve::Arc { center, radius, .. } => {
-                let center = center.get();
-                let reach = radius.get();
-                for (du, dv) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
-                    corners.push(at(center.u + du * reach, center.v + dv * reach));
-                }
-            }
-            _ => return None,
-        }
-    }
-    Some(corners)
+    let axes = profile_axes(source, label, index)?;
+    let frame = FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)?;
+    let curves = index
+        .neutral_entities
+        .values()
+        .filter(|entity| entity.sketch == *neutral && !entity.construction)
+        .map(|entity| entity.curve.planar.as_ref())
+        .collect::<Option<_>>()?;
+    Some((frame, curves))
 }
 
 /// The surface extrusion extents that the format model defines: one side from
@@ -603,15 +568,14 @@ fn profile_corners(
 /// planes and the travel line through every profile point meets the start
 /// plane before the end plane by more than [`EPS_FACE_GAP`]. A fixed distance
 /// runs the slot-4 length along the travel from the profile plane; a nonzero
-/// taper angle keeps the record native. The distance between the two meeting
-/// points is affine in the profile point, so the corners of the profile
-/// curve boxes bound it. Without profile corners, parallel planes are ordered
-/// at the start plane origin, where their point-independent gap is exact.
-fn surface_extent(
+/// taper angle keeps the record native. Without a range over the profile
+/// curves, parallel planes are ordered at the start plane origin, where their
+/// point-independent gap is exact.
+fn surface_extent<'a>(
     origin: &ExtrudeOrigin,
     extent: &Extent,
     travel: &UnitVector3,
-    profile_corners: impl FnOnce() -> Option<Vec<Vector3>>,
+    profile: impl FnOnce() -> Option<(FrameValue, Vec<&'a PlanarCurve>)>,
 ) -> bool {
     if let Extent::Symmetric(Side {
         termination: Termination::Blind(_),
@@ -651,31 +615,26 @@ fn surface_extent(
         ) => {
             let travel = *travel.as_raw();
             let (from_normal, to_normal) = (*from.normal.as_raw(), *to.normal.as_raw());
-            let (from_origin, to_origin) = (from.origin.get(), to.origin.get());
-            let (from_toward, to_toward) = (from_normal.dot(travel), to_normal.dot(travel));
-            if from_toward.abs() <= EPS_TRAVEL_CROSSING || to_toward.abs() <= EPS_TRAVEL_CROSSING {
+            let to_toward = to_normal.dot(travel);
+            if from_normal.dot(travel).abs() <= EPS_TRAVEL_CROSSING
+                || to_toward.abs() <= EPS_TRAVEL_CROSSING
+            {
                 return false;
             }
-            let parallel = from_normal.dot(to_normal).abs() >= 1.0 - EPS_PLANE_PARALLEL;
-            let points = match profile_corners() {
-                Some(corners) if !corners.is_empty() => corners,
-                _ if parallel => {
-                    vec![Vector3::new(from_origin.x, from_origin.y, from_origin.z)]
-                }
-                _ => return false,
-            };
-            // Travel from the point to each plane; the planes are met in the
-            // order start, end when the end distance exceeds the start distance.
-            let meets =
-                |origin: cadmpeg_ir::math::Point3, normal: Vector3, toward: f64, p: Vector3| {
-                    Vector3::new(origin.x - p.x, origin.y - p.y, origin.z - p.z).dot(normal)
-                        / toward
-                };
-            points.iter().all(|point| {
-                meets(to_origin, to_normal, to_toward, *point)
-                    - meets(from_origin, from_normal, from_toward, *point)
-                    > EPS_FACE_GAP
-            })
+            // The planes are met in the order start, end where the distance to
+            // the end plane exceeds the distance to the start plane.
+            let least = profile()
+                .and_then(|(frame, curves)| {
+                    let gap = distance_to(to, &frame, travel)? - distance_to(from, &frame, travel)?;
+                    let [least, _] = gap.range_over(curves)?;
+                    Some(least)
+                })
+                .or_else(|| {
+                    let between = to.origin.get().vector_from(from.origin.get());
+                    (from_normal.dot(to_normal).abs() >= 1.0 - EPS_PLANE_PARALLEL)
+                        .then(|| between.dot(to_normal) / to_toward)
+                });
+            least.is_some_and(|least| least > EPS_FACE_GAP)
         }
         _ => false,
     }

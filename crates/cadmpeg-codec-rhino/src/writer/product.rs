@@ -6,9 +6,9 @@ use std::io::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Absence, Occurrence, Presence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::transform::Transform;
@@ -120,8 +120,8 @@ pub(super) struct ProductPlan<'a> {
     occ_to_def: HashMap<&'a str, &'a ProductDefinitionId>,
     idef_members: HashMap<&'a str, Vec<[u8; 16]>>,
     idef_boxes: HashMap<&'a str, BBox>,
-    /// Occurrences whose creating feature is after the rollback.
-    absent_occurrences: BTreeSet<&'a OccurrenceId>,
+    /// Which instances stand in the current product.
+    presence: Presence<'a>,
     suppressed_occurrences: Vec<String>,
     rolled_back_occurrences: Vec<String>,
     external_occurrences: Vec<String>,
@@ -251,7 +251,7 @@ impl<'a> ProductPlan<'a> {
             occ_to_def,
             idef_members,
             idef_boxes,
-            absent_occurrences: ir.rolled_back_occurrences(),
+            presence: Presence::new(ir),
             suppressed_occurrences: Vec::new(),
             rolled_back_occurrences: Vec::new(),
             external_occurrences: Vec::new(),
@@ -501,22 +501,23 @@ impl<'a> ProductPlan<'a> {
                 continue;
             }
             let proto_id = occ.prototype.as_str();
-            let Some(&prototype) = self.defs_by_id.get(proto_id) else {
+            if !self.defs_by_id.contains_key(proto_id) {
                 records.omitted.push((
                     occ_key.to_owned(),
                     format!("references missing prototype definition {proto_id}"),
                 ));
                 continue;
-            };
-            if self.absent_occurrences.contains(&occ.id) {
-                self.rolled_back_occurrences.push(occ_key.to_owned());
-                continue;
             }
-            if occ.suppressed == Some(true)
-                || (prototype.active == Some(false) && !prototype.is_root())
-            {
-                self.suppressed_occurrences.push(occ_key.to_owned());
-                continue;
+            match self.presence.absence(&[occ]) {
+                Some(Absence::RolledBack) => {
+                    self.rolled_back_occurrences.push(occ_key.to_owned());
+                    continue;
+                }
+                Some(Absence::Suppressed | Absence::Inactive) => {
+                    self.suppressed_occurrences.push(occ_key.to_owned());
+                    continue;
+                }
+                None => {}
             }
             if !self.idef_set.contains(proto_id) {
                 self.external_occurrences.push(occ_key.to_owned());

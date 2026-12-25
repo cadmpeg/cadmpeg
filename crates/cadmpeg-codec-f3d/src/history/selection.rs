@@ -2,12 +2,16 @@
 //! Historical feature selection and persistent identity resolution.
 
 use super::body_closures::stable_ref;
+use super::brep_source::is_history_of_blob;
+use super::cache::SnapshotCache;
 use super::edge_operand_history::{design_axis, historical_edge_axis};
+use super::topology_rows::{plane_of_face, sole_owners, surface_of_face};
 use super::treatment_candidates::treatment_edge_candidates;
 use super::{
     projection_was_finalized, EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9,
     EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9, MIRROR_PLANE_DISTANCE, MIRROR_PLANE_NORMAL_SINE,
 };
+use crate::history_records::keyed_rows::unique_rows;
 use crate::history_records::{
     fast_map::{FastMap, FastSet},
     same_axis_line,
@@ -15,8 +19,7 @@ use crate::history_records::{
         effective_scope_previous_history_state_id, histories_of_scope, history_state_reaches,
         scope_state_pair,
     },
-    AsmHistoricalCoedge, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, AsmTopologyScope,
-    FamilySlots,
+    AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory, AsmTopologyScope, FamilySlots,
 };
 use crate::records::{
     bodies::DesignBodyBinding,
@@ -138,84 +141,36 @@ pub(super) fn recipe_selector_candidates(
     selected
 }
 
-pub(super) fn historical_edge_context(
-    edge: i64,
-    topology: &AsmHistoricalTopology,
-) -> crate::records::topology::historical_context::DesignHistoricalEdgeContext {
-    edge_context(edge, topology)
-}
-
-/// The rows an edge context reads. Each lookup returns the row a forward
-/// scan of the topology finds first.
-trait EdgeContextRows {
-    fn incident_coedges(&self, edge: i64) -> impl Iterator<Item = &AsmHistoricalCoedge>;
-    fn loop_members(&self, loop_slot: i64) -> Option<&[i64]>;
-    fn coedge_edge(&self, coedge: i64) -> Option<i64>;
-    fn loop_face(&self, loop_slot: i64) -> Option<i64>;
-}
-
-impl EdgeContextRows for AsmHistoricalTopology {
-    fn incident_coedges(&self, edge: i64) -> impl Iterator<Item = &AsmHistoricalCoedge> {
-        self.coedge_topology
-            .iter()
-            .filter(move |coedge| coedge.edge == edge)
-    }
-
-    fn loop_members(&self, loop_slot: i64) -> Option<&[i64]> {
-        self.loop_coedges
-            .iter()
-            .find(|relation| relation.owner_ref == loop_slot)
-            .map(|relation| relation.member_refs.as_slice())
-    }
-
-    fn coedge_edge(&self, coedge: i64) -> Option<i64> {
-        self.coedge_topology
-            .iter()
-            .find(|candidate| candidate.coedge == coedge)
-            .map(|candidate| candidate.edge)
-    }
-
-    fn loop_face(&self, loop_slot: i64) -> Option<i64> {
-        self.face_loops
-            .iter()
-            .find(|relation| relation.member_refs.contains(&loop_slot))
-            .map(|relation| relation.owner_ref)
-    }
-}
-
-/// Edge contexts of one topology, indexed for passes that query many edges.
+/// Edge contexts of one topology. A coedge, loop or face row that the topology
+/// states several times gives no context.
 pub(super) struct EdgeContextIndex<'a> {
     incident: FastMap<i64, Vec<&'a AsmHistoricalCoedge>>,
-    loops: FastMap<i64, &'a [i64]>,
-    edges: FastMap<i64, i64>,
-    faces: FastMap<i64, i64>,
+    loops: FastMap<i64, Option<&'a [i64]>>,
+    edges: FastMap<i64, Option<i64>>,
+    faces: FastMap<i64, Option<i64>>,
 }
 
 impl<'a> EdgeContextIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         let mut incident = FastMap::<_, Vec<_>>::default();
-        let mut edges = FastMap::default();
         for coedge in &topology.coedge_topology {
             incident.entry(coedge.edge).or_default().push(coedge);
-            edges.entry(coedge.coedge).or_insert(coedge.edge);
-        }
-        let mut loops = FastMap::default();
-        for relation in &topology.loop_coedges {
-            loops
-                .entry(relation.owner_ref)
-                .or_insert(relation.member_refs.as_slice());
-        }
-        let mut faces = FastMap::default();
-        for relation in &topology.face_loops {
-            for &loop_slot in &relation.member_refs {
-                faces.entry(loop_slot).or_insert(relation.owner_ref);
-            }
         }
         Self {
             incident,
-            loops,
-            edges,
-            faces,
+            loops: unique_rows(
+                topology
+                    .loop_coedges
+                    .iter()
+                    .map(|relation| (relation.owner_ref, relation.member_refs.as_slice())),
+            ),
+            edges: unique_rows(
+                topology
+                    .coedge_topology
+                    .iter()
+                    .map(|coedge| (coedge.coedge, coedge.edge)),
+            ),
+            faces: sole_owners(&topology.face_loops),
         }
     }
 
@@ -223,61 +178,40 @@ impl<'a> EdgeContextIndex<'a> {
         &self,
         edge: i64,
     ) -> crate::records::topology::historical_context::DesignHistoricalEdgeContext {
-        edge_context(edge, self)
-    }
-}
-
-impl EdgeContextRows for EdgeContextIndex<'_> {
-    fn incident_coedges(&self, edge: i64) -> impl Iterator<Item = &AsmHistoricalCoedge> {
-        self.incident.get(&edge).into_iter().flatten().copied()
-    }
-
-    fn loop_members(&self, loop_slot: i64) -> Option<&[i64]> {
-        self.loops.get(&loop_slot).copied()
-    }
-
-    fn coedge_edge(&self, coedge: i64) -> Option<i64> {
-        self.edges.get(&coedge).copied()
-    }
-
-    fn loop_face(&self, loop_slot: i64) -> Option<i64> {
-        self.faces.get(&loop_slot).copied()
-    }
-}
-
-fn edge_context(
-    edge: i64,
-    rows: &impl EdgeContextRows,
-) -> crate::records::topology::historical_context::DesignHistoricalEdgeContext {
-    let mut incident_loops = rows
-        .incident_coedges(edge)
-        .filter_map(|coedge| {
-            let members = rows.loop_members(coedge.owner_loop)?;
-            let ordinal = members
-                .iter()
-                .position(|candidate| *candidate == coedge.coedge)?;
-            let boundary_edge_count = u32::try_from(members.len()).ok()?;
-            let coedge_ordinal = u32::try_from(ordinal).ok()?;
-            let previous_coedge = members.get((ordinal + members.len() - 1) % members.len())?;
-            let next_coedge = members.get((ordinal + 1) % members.len())?;
-            let face_slot = rows.loop_face(coedge.owner_loop)?;
-            Some(
-                crate::records::topology::historical_context::DesignHistoricalEdgeLoopContext {
-                    coedge_slot: coedge.coedge,
-                    loop_slot: coedge.owner_loop,
-                    face_slot,
-                    boundary_edge_count,
-                    coedge_ordinal,
-                    previous_edge_slot: rows.coedge_edge(*previous_coedge)?,
-                    next_edge_slot: rows.coedge_edge(*next_coedge)?,
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-    incident_loops.sort_by_key(|left| left.coedge_slot);
-    crate::records::topology::historical_context::DesignHistoricalEdgeContext {
-        edge_slot: edge,
-        incident_loops,
+        let coedge_edge = |coedge| self.edges.get(coedge).copied().flatten();
+        let mut incident_loops = self
+            .incident
+            .get(&edge)
+            .into_iter()
+            .flatten()
+            .filter_map(|coedge| {
+                let members = self.loops.get(&coedge.owner_loop).copied().flatten()?;
+                let ordinal = members
+                    .iter()
+                    .position(|candidate| *candidate == coedge.coedge)?;
+                let boundary_edge_count = u32::try_from(members.len()).ok()?;
+                let coedge_ordinal = u32::try_from(ordinal).ok()?;
+                let previous_coedge = members.get((ordinal + members.len() - 1) % members.len())?;
+                let next_coedge = members.get((ordinal + 1) % members.len())?;
+                let face_slot = self.faces.get(&coedge.owner_loop).copied().flatten()?;
+                Some(
+                    crate::records::topology::historical_context::DesignHistoricalEdgeLoopContext {
+                        coedge_slot: coedge.coedge,
+                        loop_slot: coedge.owner_loop,
+                        face_slot,
+                        boundary_edge_count,
+                        coedge_ordinal,
+                        previous_edge_slot: coedge_edge(previous_coedge)?,
+                        next_edge_slot: coedge_edge(next_coedge)?,
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        incident_loops.sort_by_key(|left| left.coedge_slot);
+        crate::records::topology::historical_context::DesignHistoricalEdgeContext {
+            edge_slot: edge,
+            incident_loops,
+        }
     }
 }
 
@@ -788,14 +722,6 @@ fn ambiguous_history_state_ids(histories: &[&AsmHistory]) -> HashSet<i64> {
     ambiguous
 }
 
-/// Whether the BREP stream with the basename `blob` stores `history`.
-pub(super) fn history_of_blob(history: &AsmHistory, blob: &str) -> bool {
-    crate::ids::native_stream(&history.id)
-        .and_then(|stream| stream.strip_prefix(crate::ids::SCHEME_PREFIX))
-        .and_then(|entry| entry.rsplit('/').next())
-        .is_some_and(|basename| crate::ids::encoded_identity_key_component_matches(basename, blob))
-}
-
 /// Select the complete BREP-history set owned by one component context.
 /// `None` means the stream predates component naming-space registrations and
 /// retains the aggregate compatibility path. `Some(empty)` is a known
@@ -843,7 +769,10 @@ fn component_histories<'a>(
     }
     let mut selected = Vec::new();
     for history in histories {
-        if blobs.iter().any(|blob| history_of_blob(history, blob)) {
+        if blobs
+            .iter()
+            .any(|blob| is_history_of_blob(&history.id, blob))
+        {
             selected.push(history);
         }
     }
@@ -1299,7 +1228,8 @@ fn historical_pattern_identity_axis_candidates(
         return Vec::new();
     };
     match kind {
-        AsmHistoricalEntityKind::Face => historical_face_surface_axis(entity_ref, topology)
+        AsmHistoricalEntityKind::Face => surface_of_face(topology, entity_ref)
+            .and_then(|surface| historical_surface_axis(surface, topology))
             .into_iter()
             .collect::<Vec<_>>(),
         AsmHistoricalEntityKind::Surface => historical_surface_axis(entity_ref, topology)
@@ -1307,8 +1237,9 @@ fn historical_pattern_identity_axis_candidates(
             .collect::<Vec<_>>(),
         _ => {
             let mut axes = Vec::new();
+            let mut contexts = SnapshotCache::default();
             for edge in historical_identity_edges(kind, entity_ref, topology) {
-                let Some(axis) = historical_edge_axis(edge, topology) else {
+                let Some(axis) = historical_edge_axis(edge, topology, &mut contexts) else {
                     continue;
                 };
 
@@ -1317,21 +1248,6 @@ fn historical_pattern_identity_axis_candidates(
             axes
         }
     }
-}
-
-fn historical_face_surface_axis(
-    face: i64,
-    topology: &AsmHistoricalTopology,
-) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
-    let mut bindings = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face);
-    let binding = bindings.next()?;
-    bindings
-        .next()
-        .is_none()
-        .then(|| historical_surface_axis(binding.carrier, topology))?
 }
 
 fn historical_surface_axis(
@@ -1354,9 +1270,102 @@ fn historical_surface_axis(
     candidates.next().is_none().then_some(candidate)
 }
 
-/// Bind persistent Mirror plane selections to exact planes in the selected
-/// historical topology.
-pub(crate) fn bind_mirror_selection_planes(
+pub(super) struct MirrorFacePlaneJob {
+    scope_index: usize,
+    slots: Vec<i64>,
+}
+
+pub(super) struct MirrorFacePlaneOutcome {
+    scope_index: usize,
+    plane: Option<HistoricalMirrorPlane>,
+}
+
+struct MirrorEntityItem {
+    scope_index: usize,
+    previous_state_id: i64,
+    operand_index: usize,
+    identity_index: Option<usize>,
+    plane_scope_record_index_is_none: bool,
+}
+
+pub(super) struct MirrorPlanePlan {
+    ready_planes: Vec<(usize, HistoricalMirrorPlane)>,
+    entity_items: Vec<MirrorEntityItem>,
+}
+
+fn mirror_face_operand_slots(
+    operand: &crate::records::topology::face::DesignFaceOperand,
+) -> Vec<i64> {
+    if !operand.resolved_face_slots.is_empty() {
+        return operand.resolved_face_slots.clone();
+    }
+    if !operand.preceding_candidate_faces.is_empty() {
+        return operand
+            .preceding_candidate_faces
+            .iter()
+            .filter_map(|face| stable_ref(face.as_str()))
+            .collect();
+    }
+    let referenced = || {
+        operand.recipe_references.iter().flat_map(|reference| {
+            reference
+                .candidate_faces
+                .iter()
+                .chain(&reference.alternate_selector_faces)
+        })
+    };
+    if operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::Face
+        && referenced().next().is_some()
+    {
+        return referenced()
+            .filter_map(|face| stable_ref(face.as_str()))
+            .collect();
+    }
+    crate::design::face_resolve::face_operand_candidates(operand)
+        .iter()
+        .filter_map(|face| stable_ref(face.as_str()))
+        .collect()
+}
+
+fn coincident_mirror_plane_in_topology(
+    slots: &[i64],
+    topology: &AsmHistoricalTopology,
+) -> Option<HistoricalMirrorPlane> {
+    let first_slot = *slots.iter().min()?;
+    let first = historical_mirror_plane_for_face_slot_in_topology(first_slot, topology)?;
+    for &slot in slots {
+        let candidate = historical_mirror_plane_for_face_slot_in_topology(slot, topology)?;
+        if !mirror_planes_coincident(&first, &candidate) {
+            return None;
+        }
+    }
+    Some(first)
+}
+
+fn apply_mirror_plane(
+    scope: &mut crate::records::feature::scope::DesignParameterScope,
+    plane: &HistoricalMirrorPlane,
+) {
+    let norm = (plane.normal.x * plane.normal.x
+        + plane.normal.y * plane.normal.y
+        + plane.normal.z * plane.normal.z)
+        .sqrt();
+    if !norm.is_finite() || (norm - 1.0).abs() > EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9 {
+        return;
+    }
+    let (Some(origin), Some(normal)) = (
+        cadmpeg_ir::units::FinitePoint3::new(plane.origin),
+        cadmpeg_ir::units::FiniteVector3::new(plane.normal),
+    ) else {
+        return;
+    };
+    if let Some(construction) = scope.mirror_construction_mut() {
+        construction.plane =
+            crate::records::feature::patterns::DesignPlane::from_parts(origin, normal);
+    }
+}
+
+pub(super) fn prepare_mirror_selection_planes(
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
     operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
@@ -1364,15 +1373,24 @@ pub(crate) fn bind_mirror_selection_planes(
     identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
     (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
     design_types: &[crate::records::entity_header::SegmentType],
-) {
-    for scope in scopes {
+) -> (MirrorPlanePlan, Vec<(usize, usize, MirrorFacePlaneJob)>) {
+    let mut ready_planes = Vec::new();
+    let mut entity_items = Vec::new();
+    let mut face_jobs = Vec::new();
+    let history_ptr_indices: FastMap<*const AsmHistory, usize> = histories
+        .iter()
+        .enumerate()
+        .map(|(idx, history)| (std::ptr::from_ref(history), idx))
+        .collect();
+
+    for (scope_index, scope) in scopes.iter_mut().enumerate() {
         let stream = crate::ids::native_stream(&scope.id).map(str::to_owned);
         let record_index = scope.record_index;
-        let histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let held_histories = histories_of_scope(&scope.id, scope_histories, histories);
         let history_context = scope
             .mirror_construction()
-            .and_then(|_| scope_state_pair(scope, histories))
-            .map(|(history, _, previous)| (history, previous.state_id));
+            .and_then(|_| scope_state_pair(scope, held_histories))
+            .map(|(history, _, previous)| (history, previous));
         let Some(construction) = scope.mirror_construction_mut() else {
             continue;
         };
@@ -1399,7 +1417,7 @@ pub(crate) fn bind_mirror_selection_planes(
         if matching_groups.next().is_some() {
             continue;
         }
-        let mut matching_operands = operands.iter().filter(|operand| {
+        let mut matching_operands = operands.iter().enumerate().filter(|(_, operand)| {
             crate::ids::native_stream(&operand.id) == stream.as_deref()
                 && operand.scope_record_index == record_index
                 && operand.group_record_index == group.record_index
@@ -1425,13 +1443,13 @@ pub(crate) fn bind_mirror_selection_planes(
         // entity-selection reading of the same record, so a later recipe is not this member's.
         let matching_face_operand = matching_face_operand.filter(|face| {
             matching_operand
-                .is_none_or(|operand| face.recipe_program_offset < operand.next_byte_offset())
+                .is_none_or(|(_, operand)| face.recipe_program_offset < operand.next_byte_offset())
         });
-        let plane = if let Some(operand) = matching_operand {
+        if let Some((operand_index, operand)) = matching_operand {
             if matching_face_operand.is_some() {
                 continue;
             }
-            let mut matching_identities = identities.iter().filter(|identity| {
+            let mut matching_identities = identities.iter().enumerate().filter(|(_, identity)| {
                 crate::ids::native_stream(&identity.id) == stream.as_deref()
                     && identity.group_record_index == group.record_index
             });
@@ -1455,11 +1473,15 @@ pub(crate) fn bind_mirror_selection_planes(
             ) {
                 crate::design::decode::meta::OriginClassification::Origin(
                     crate::design::decode::meta::OriginEntity::Plane(ordinal),
-                ) => design_geometry_origin_plane(ordinal),
+                ) => {
+                    if let Some(plane) = design_geometry_origin_plane(ordinal) {
+                        ready_planes.push((scope_index, plane));
+                    }
+                }
                 crate::design::decode::meta::OriginClassification::Origin(
                     crate::design::decode::meta::OriginEntity::Axis(_),
                 )
-                | crate::design::decode::meta::OriginClassification::Unknown => continue,
+                | crate::design::decode::meta::OriginClassification::Unknown => {}
                 crate::design::decode::meta::OriginClassification::NotOrigin
                     if construction_plane_identity =>
                 {
@@ -1483,77 +1505,179 @@ pub(crate) fn bind_mirror_selection_planes(
                             identity_offset: operand.primary_identity_offset(),
                         },
                     );
-                    continue;
                 }
                 crate::design::decode::meta::OriginClassification::NotOrigin => {
-                    let Some((_, previous_state_id)) = history_context else {
+                    let Some((_, previous)) = history_context else {
                         continue;
                     };
-                    let mut local_ids = vec![operand.primary_identity];
-                    local_ids.extend(
-                        identity
-                            .and_then(crate::records::topology::construction::DesignConstructionOperandIdentity::persistent_identity)
-                            .map(|identity| identity.local_id),
-                    );
-                    let identities_by_history = per_history_identities(histories, &local_ids);
-                    let persistent_candidates = if let Some(identity) = identity
-                        .and_then(crate::records::topology::construction::DesignConstructionOperandIdentity::persistent_identity) {
-                        entity_selection_face_candidates(identity.local_id, &identities_by_history)
-                    } else {
-                        Vec::new()
-                    };
-                    let primary_candidates = entity_selection_face_candidates(
-                        operand.primary_identity,
-                        &identities_by_history,
-                    );
-                    let mut faces = Vec::new();
-                    for candidate in primary_candidates.iter().chain(&persistent_candidates) {
-                        if !faces.contains(candidate) {
-                            faces.push(candidate.clone());
-                        }
-                    }
-                    let plane =
-                        unique_mirror_plane_candidate(primary_candidates, persistent_candidates)
-                            .and_then(|candidate| {
-                                historical_mirror_plane(&candidate, previous_state_id, histories)
-                            });
-                    if plane.is_none() && construction.plane_scope_record_index.is_none() {
-                        construction.assumed_plane_scope = assumed_mirror_plane_scope(
-                            operand,
-                            &local_ids,
-                            &faces,
-                            previous_state_id,
-                            histories,
-                        );
-                    }
-                    plane
+                    entity_items.push(MirrorEntityItem {
+                        scope_index,
+                        previous_state_id: previous.state_id,
+                        operand_index,
+                        identity_index: identity.map(|(idx, _)| idx),
+                        plane_scope_record_index_is_none: construction
+                            .plane_scope_record_index
+                            .is_none(),
+                    });
                 }
             }
         } else if let Some(operand) = matching_face_operand {
-            let Some((history, previous_state_id)) = history_context else {
+            let Some((history, previous)) = history_context else {
                 continue;
             };
-            historical_mirror_face_operand_plane(operand, history, previous_state_id)
-        } else {
-            continue;
-        };
-        let Some(plane) = plane else { continue };
-        let norm = (plane.normal.x * plane.normal.x
-            + plane.normal.y * plane.normal.y
-            + plane.normal.z * plane.normal.z)
-            .sqrt();
-        if !norm.is_finite() || (norm - 1.0).abs() > EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9 {
-            continue;
+            let Some(&history_index) = history_ptr_indices.get(&std::ptr::from_ref(history)) else {
+                continue;
+            };
+            let Some(previous_index) = history
+                .states()
+                .iter()
+                .position(|state| std::ptr::eq(state, previous))
+            else {
+                continue;
+            };
+            if history
+                .states()
+                .iter()
+                .filter(|state| state.state_id == previous.state_id)
+                .count()
+                != 1
+            {
+                continue;
+            }
+            let slots = mirror_face_operand_slots(operand);
+            if slots.is_empty() {
+                continue;
+            }
+            face_jobs.push((
+                history_index,
+                previous_index,
+                MirrorFacePlaneJob { scope_index, slots },
+            ));
         }
-        let (Some(origin), Some(normal)) = (
-            cadmpeg_ir::units::FinitePoint3::new(plane.origin),
-            cadmpeg_ir::units::FiniteVector3::new(plane.normal),
-        ) else {
-            continue;
-        };
-        construction.plane =
-            crate::records::feature::patterns::DesignPlane::from_parts(origin, normal);
     }
+
+    (
+        MirrorPlanePlan {
+            ready_planes,
+            entity_items,
+        },
+        face_jobs,
+    )
+}
+
+pub(super) fn visit_mirror_face_plane_job(
+    topology: &AsmHistoricalTopology,
+    job: &MirrorFacePlaneJob,
+) -> MirrorFacePlaneOutcome {
+    MirrorFacePlaneOutcome {
+        scope_index: job.scope_index,
+        plane: coincident_mirror_plane_in_topology(&job.slots, topology),
+    }
+}
+
+pub(super) fn finish_mirror_selection_planes(
+    plan: MirrorPlanePlan,
+    face_outcomes: impl IntoIterator<Item = MirrorFacePlaneOutcome>,
+    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
+    operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
+    identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
+    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
+) {
+    for (scope_index, plane) in plan.ready_planes {
+        apply_mirror_plane(&mut scopes[scope_index], &plane);
+    }
+    for outcome in face_outcomes {
+        if let Some(plane) = outcome.plane {
+            apply_mirror_plane(&mut scopes[outcome.scope_index], &plane);
+        }
+    }
+    for item in plan.entity_items {
+        let scope = &mut scopes[item.scope_index];
+        let operand = &operands[item.operand_index];
+        let identity = item.identity_index.map(|idx| &identities[idx]);
+        let held_histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let mut local_ids = vec![operand.primary_identity];
+        local_ids.extend(
+            identity
+                .and_then(crate::records::topology::construction::DesignConstructionOperandIdentity::persistent_identity)
+                .map(|identity| identity.local_id),
+        );
+        let identities_by_history = per_history_identities(held_histories, &local_ids);
+        let persistent_candidates = if let Some(identity) = identity
+            .and_then(crate::records::topology::construction::DesignConstructionOperandIdentity::persistent_identity) {
+            entity_selection_face_candidates(identity.local_id, &identities_by_history)
+        } else {
+            Vec::new()
+        };
+        let primary_candidates =
+            entity_selection_face_candidates(operand.primary_identity, &identities_by_history);
+        let mut faces = Vec::new();
+        for candidate in primary_candidates.iter().chain(&persistent_candidates) {
+            if !faces.contains(candidate) {
+                faces.push(candidate.clone());
+            }
+        }
+        let plane = unique_mirror_plane_candidate(primary_candidates, persistent_candidates)
+            .and_then(|candidate| {
+                historical_mirror_plane(&candidate, item.previous_state_id, held_histories)
+            });
+        if plane.is_none() && item.plane_scope_record_index_is_none {
+            let assumed = assumed_mirror_plane_scope(
+                operand,
+                &local_ids,
+                &faces,
+                item.previous_state_id,
+                held_histories,
+            );
+            if let Some(construction) = scope.mirror_construction_mut() {
+                construction.assumed_plane_scope = assumed;
+            }
+        }
+        if let Some(plane) = plane {
+            apply_mirror_plane(scope, &plane);
+        }
+    }
+}
+
+/// Bind persistent Mirror plane selections to exact planes in the selected
+/// historical topology.
+#[cfg(test)]
+pub(crate) fn bind_mirror_selection_planes(
+    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
+    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+    operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
+    face_operands: &[crate::records::topology::face::DesignFaceOperand],
+    identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
+    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
+    design_types: &[crate::records::entity_header::SegmentType],
+) {
+    let (plan, jobs) = prepare_mirror_selection_planes(
+        scopes,
+        groups,
+        operands,
+        face_operands,
+        identities,
+        (histories, scope_histories),
+        design_types,
+    );
+    let batches = super::binding_histories::visit_histories_with_topology(
+        super::binding_histories::BindingHistories::Shared(histories),
+        jobs,
+        true,
+        |_all, _h, _s, topology, group, out: &mut Vec<MirrorFacePlaneOutcome>| {
+            for job in group {
+                out.push(visit_mirror_face_plane_job(topology, &job));
+            }
+        },
+    );
+    finish_mirror_selection_planes(
+        plan,
+        batches.into_iter().flatten(),
+        scopes,
+        operands,
+        identities,
+        (histories, scope_histories),
+    );
 }
 
 /// The `WorkPlane` scope after a compact plane-selection identity, when every
@@ -1667,6 +1791,7 @@ fn historical_face_is_not_planar(
     )
 }
 
+#[cfg(test)]
 pub(super) fn historical_mirror_face_operand_plane(
     operand: &crate::records::topology::face::DesignFaceOperand,
     history: &AsmHistory,
@@ -1715,6 +1840,7 @@ pub(super) fn historical_mirror_face_operand_plane(
     )
 }
 
+#[cfg(test)]
 fn coincident_mirror_plane(
     slots: impl Iterator<Item = i64> + Clone,
     previous_state_id: i64,
@@ -1842,6 +1968,7 @@ fn historical_mirror_plane_in_state(
     }
 }
 
+#[cfg(test)]
 fn historical_mirror_plane_for_face_slot(
     face_slot: i64,
     state_id: i64,
@@ -1859,32 +1986,11 @@ fn historical_mirror_plane_for_face_slot(
     historical_mirror_plane_for_face_slot_in_topology(face_slot, &topology)
 }
 
-/// The plane of the one surface that the face at `face_slot` is bound to.
-pub(super) fn unique_face_plane(
-    topology: &AsmHistoricalTopology,
-    face_slot: i64,
-) -> Option<&AsmHistoricalPlane> {
-    let mut bindings = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face_slot);
-    let binding = bindings.next()?;
-    if bindings.next().is_some() {
-        return None;
-    }
-    let mut planes = topology
-        .surface_planes
-        .iter()
-        .filter(|plane| plane.surface == binding.carrier);
-    let plane = planes.next()?;
-    planes.next().is_none().then_some(plane)
-}
-
 fn historical_mirror_plane_for_face_slot_in_topology(
     face_slot: i64,
     topology: &AsmHistoricalTopology,
 ) -> Option<HistoricalMirrorPlane> {
-    let plane = unique_face_plane(topology, face_slot)?;
+    let plane = plane_of_face(topology, face_slot)?;
     Some(HistoricalMirrorPlane {
         origin: plane.origin,
         normal: plane.normal,
@@ -2038,18 +2144,11 @@ pub(super) fn historical_mirror_coedge_plane(
 
     let mut planes = Vec::new();
     for face in faces {
-        let mut surface_bindings = topology
-            .face_surfaces
-            .iter()
-            .filter(|binding| binding.entity == face);
-        let surface = surface_bindings.next()?;
-        if surface_bindings.next().is_some() {
-            return None;
-        }
+        let surface = surface_of_face(topology, face)?;
         let mut surface_planes = topology
             .surface_planes
             .iter()
-            .filter(|plane| plane.surface == surface.carrier);
+            .filter(|plane| plane.surface == surface);
         if let Some(plane) = surface_planes.next() {
             if surface_planes.next().is_some() {
                 return None;

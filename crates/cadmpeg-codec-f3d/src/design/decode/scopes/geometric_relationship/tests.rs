@@ -14,6 +14,8 @@ const TIMESTAMP: u32 = 204;
 const LOCATOR_A: u32 = 205;
 const LOCATOR_B: u32 = 206;
 const TRAILER: u32 = 900;
+/// Distance from a locator's record index to that of its path record.
+const LOCATOR_PATH_STRIDE: u32 = 1000;
 const FIRST_CONSTRAINT: u32 = 300;
 /// Records that one constraint adds, with its eight locators.
 const CONSTRAINT_STRIDE: u32 = 20;
@@ -108,6 +110,15 @@ impl Stream {
         self.bytes.extend_from_slice(&body[11..]);
         self.header(index, *b"257");
         self.types.insert(u64::from(index), (guid, version));
+    }
+
+    /// An operand locator and the path record that ends it.
+    fn locator(&mut self, index: u32, table: u32) {
+        self.open(index, (LOCATOR_TYPE, 5), locator::LEN, |bytes| {
+            put_reference(bytes, locator::OPERATION_TABLE, table);
+            bytes[locator::IDENTITY_FLAG] = 1;
+        });
+        self.header(index + LOCATOR_PATH_STRIDE, *b"302");
     }
 
     /// A record with no paired header; the next header ends it.
@@ -205,10 +216,7 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
         } else {
             TABLE_B
         };
-        stream.closed(locator_index, (LOCATOR_TYPE, 5), locator::LEN, |bytes| {
-            put_reference(bytes, locator::OPERATION_TABLE, table);
-            bytes[locator::IDENTITY_FLAG] = 1;
-        });
+        stream.locator(locator_index, table);
     }
     for (selection_index, asset) in [
         (selection_ga, ASSET_A),
@@ -317,10 +325,7 @@ fn build(variant: Variant) -> Built {
     stream.closed(COMPONENT, (COMPONENT_TYPE, 7), 20, |_| {});
     stream.closed(TIMESTAMP, (TIMESTAMP_TYPE, 1), 20, |_| {});
     for (locator_index, table) in [(LOCATOR_A, TABLE_A), (LOCATOR_B, TABLE_B)] {
-        stream.closed(locator_index, (LOCATOR_TYPE, 5), locator::LEN, |bytes| {
-            put_reference(bytes, locator::OPERATION_TABLE, table);
-            bytes[locator::IDENTITY_FLAG] = 1;
-        });
+        stream.locator(locator_index, table);
     }
     stream.open(ROOT_TABLE, (TABLE_TYPE, 4), 60, |_| {});
     stream.open(TABLE_A, (TABLE_TYPE, 4), 200, |bytes| {
@@ -577,4 +582,41 @@ fn operand_occurrence_path_is_decoded_from_version_four_operation_tables() {
 
     let relationship = crate::xref::operation_pose::path_record_indices(&table_a);
     assert_eq!(relationship, Some(vec![12, 34]));
+}
+
+/// The table that `LOCATOR_A` names in a stream that `write` fills.
+fn table_of_locator(write: impl FnOnce(&mut Stream)) -> Option<u32> {
+    let mut stream = Stream::new();
+    write(&mut stream);
+    stream.open(TABLE_A, (TABLE_TYPE, 4), 60, |_| {});
+    let records = IndexedRecordOffsets::build(&stream.bytes);
+    let reader = Reader {
+        source: View::over_retained(&stream.bytes),
+        records: &records,
+        types: &stream.types,
+    };
+    reader.locator_table(LOCATOR_A)
+}
+
+#[test]
+fn a_locator_ends_at_the_next_indexed_header() {
+    let fill = |bytes: &mut [u8]| {
+        put_reference(bytes, locator::OPERATION_TABLE, TABLE_A);
+        bytes[locator::IDENTITY_FLAG] = 1;
+    };
+    let kind = (LOCATOR_TYPE, 5);
+    assert_eq!(
+        table_of_locator(|stream| stream.locator(LOCATOR_A, TABLE_A)),
+        Some(TABLE_A)
+    );
+    assert_eq!(
+        table_of_locator(|stream| stream.closed(LOCATOR_A, kind, locator::LEN, fill)),
+        Some(TABLE_A)
+    );
+    for length in [locator::LEN - 1, locator::LEN + 1] {
+        assert_eq!(
+            table_of_locator(|stream| stream.open(LOCATOR_A, kind, length, fill)),
+            None
+        );
+    }
 }

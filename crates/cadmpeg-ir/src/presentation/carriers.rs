@@ -3,7 +3,7 @@
 //! which of them stand alone. A carrier has no field for a colour, a flag or a
 //! name, so a binding and an attribute state them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -100,14 +100,12 @@ impl<'a> CarrierRef<'a> {
             Self::Point(id) => AppearanceTarget::Point(id.clone()),
         };
         AppearanceBinding {
-            id: AppearanceBindingId::compose(namespace, self.key()),
-            target: target.into(),
-            appearance,
-            precedence: None,
-            source_entity_id: None,
             visible,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(
+                AppearanceBindingId::compose(namespace, self.key()),
+                target,
+                appearance,
+            )
         }
     }
 

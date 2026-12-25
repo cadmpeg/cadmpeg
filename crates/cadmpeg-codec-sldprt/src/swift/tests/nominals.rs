@@ -4,7 +4,6 @@ use super::length;
 use super::reference;
 use super::semantic_root;
 use crate::swift::approximately_equal;
-use crate::swift::decode_rendered_utf16;
 use crate::swift::enrich_implicit_nominals;
 use crate::swift::pmi_id;
 use crate::swift::project;
@@ -1288,17 +1287,6 @@ fn scans_explicit_rendered_diameter_literals() {
     );
 }
 
-#[test]
-fn swift_rendered_utf16_preserves_surrogate_pairs_and_rejects_invalid_pairs() {
-    let mut text = String::new();
-    assert_eq!(
-        decode_rendered_utf16(&[0x3d, 0xd8, 0x00, 0xde], 0, 2, &mut text),
-        Some(())
-    );
-    assert_eq!(text, "😀");
-    text.clear();
-    assert_eq!(decode_rendered_utf16(&[0x00, 0xd8], 0, 1, &mut text), None);
-}
 fn zero_nominal_angle_root() -> Entity {
     let mut angle = entity("GdtAngleBetween");
     angle.strings.insert("ObjectName".into(), "Angle 1".into());

@@ -143,6 +143,35 @@ fn apply_sets_the_axis_or_charges_a_loss() {
 }
 
 #[test]
+fn a_pair_of_no_form_is_a_loss_that_states_the_pair() {
+    let other = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    for (second, differ) in [(other, false), (Z_UP_PAIR, true)] {
+        let read = UpAxisRead::Unrecognized {
+            front: other.0,
+            up: other.1,
+            copies_agree: second == other,
+        };
+        let (mut axis, mut losses) = (None, Vec::new());
+        apply(read, &mut axis, &mut losses);
+        assert_eq!(axis, None);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::SettingsUpAxisUnrecognized.kind()
+        );
+        assert!(
+            loss.message
+                .contains("front [1.0, 0.0, 0.0], up [0.0, 0.0, 1.0]"),
+            "{}",
+            loss.message
+        );
+        assert_eq!(loss.message.contains("two copies differ"), differ);
+    }
+}
+
+#[test]
 fn the_stored_pair_follows_the_document_up_axis() {
     use super::stored_pair;
     assert_eq!(stored_pair(Some(UpAxis::Y)), Y_UP_PAIR);

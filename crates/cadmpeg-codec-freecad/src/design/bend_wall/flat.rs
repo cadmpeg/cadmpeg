@@ -2,7 +2,11 @@
 //! The flat state of a wall whose object stores its unfolded shape, and where
 //! a fold about the bend of the wall puts a point of that state.
 
+use std::f64::consts::TAU;
+
+use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{
@@ -93,6 +97,48 @@ impl FlatState {
             })
             .map(|limit| start.translated(end.vector_from(start), (limit - from) / (to - from)))
             .collect()
+    }
+
+    /// The points where the arc of `circle` between the angles `range` meets a
+    /// line that limits the bend. An arc that only touches a limit has no
+    /// point there, and an end of the arc on a limit can be one.
+    pub(in crate::design) fn arc_crossings(
+        &self,
+        circle: &CircleCurve,
+        range: [f64; 2],
+    ) -> Vec<Point3> {
+        let (start, end) = (range[0].min(range[1]), range[0].max(range[1]));
+        let center = circle.center().get();
+        let radius = circle.radius().get();
+        let axes = [
+            *circle.frame().reference().as_raw(),
+            *circle.frame().binormal().as_raw(),
+        ];
+        // The arc is `cosine cos(angle) + sine sin(angle)` out of its centre.
+        let [cosine, sine] = axes.map(|axis| radius * axis.dot(self.outward));
+        let reach = cosine.portable_hypot(sine);
+        let nearest = sine.portable_atan2(cosine);
+        let out = self.section_of(center)[0];
+        let mut found = Vec::new();
+        for limit in [0.0, self.developed] {
+            let distance = limit - out;
+            if reach - distance.abs() <= EPS_VERTEX_MM {
+                continue;
+            }
+            let turn = (distance / reach).portable_acos();
+            for angle in [nearest - turn, nearest + turn] {
+                let angle = start + (angle - start).rem_euclid(TAU);
+                if angle < end {
+                    let (sin, cos) = angle.portable_sin_cos();
+                    found.push(
+                        center
+                            .translated(axes[0], radius * cos)
+                            .translated(axes[1], radius * sin),
+                    );
+                }
+            }
+        }
+        found
     }
 
     /// Whether the vertices of the wall's shape are those that the flat state

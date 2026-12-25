@@ -1010,6 +1010,12 @@ fn a_cosmetic_thread_states_its_diameter_and_its_length() {
         assert_eq!(thread.spec.major_diameter, Some(diameter));
         assert_eq!(thread.spec.length, Some(ThreadLength::Full));
     });
+    thread(
+        &[("D1", "0mm"), ("D2", "&lt;MOD-DIAM&gt;8")],
+        |thread, _| {
+            assert_eq!(thread.spec.length, None);
+        },
+    );
     thread(&[], |thread, _| {
         assert_eq!(thread.spec.major_diameter, None);
     });
@@ -1061,6 +1067,41 @@ fn a_thread_requires_its_face_selections_to_agree() {
                 }
             },
         );
+    }
+}
+
+/// The object of a cosmetic thread states its pitch. One thread on a
+/// millimetre stands for other pitches as well.
+#[test]
+fn a_cosmetic_thread_takes_the_pitch_of_its_values() {
+    use crate::carchive::reader::ThreadValues;
+    use crate::resolved_features::profiles::ExactProfiles;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Thread1" id="20"/></Keywords>"#,
+        &[("moCosmeticThread_c", "Thread1", 20)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let at = lane.names.iter().find(|name| name.value == "Thread1");
+    let at = usize::try_from(at.unwrap().offset).unwrap() + 1;
+    for (per_mm, read) in [(0.5, Some(2.0)), (1.0, None)] {
+        let mut exact = ExactProfiles::default();
+        exact.insert_thread_values(&lane.id, vec![ThreadValues { at, per_mm }]);
+        let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = super::typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Thread1");
+        let FeatureOperation::Thread(thread) = &feature.definition.operation else {
+            panic!("thread")
+        };
+        let pitch = thread.spec.pitch.as_ref().map(|pitch| match pitch {
+            Dimension::Literal(pitch) => pitch.get(),
+            pitch => panic!("{pitch:?}"),
+        });
+        assert_eq!(pitch, read);
+        let clause = "the pitch and the hand of a thread";
+        assert_eq!(unread(feature, &typed).contains(clause), read.is_none());
     }
 }
 

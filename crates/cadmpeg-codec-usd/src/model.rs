@@ -19,7 +19,7 @@ use cadmpeg_ir::appearance::{
     Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureAssetId,
     TextureMap2d, TextureRef,
 };
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData};
+use cadmpeg_ir::assets::{image_media_type, Asset, AssetContent};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
@@ -220,6 +220,7 @@ struct Tallies {
     xform_unread: Vec<String>,
     subdivision: usize,
     rejected_faces: usize,
+    approximated_faces: usize,
     dropped_subsets: usize,
     dropped_normals: usize,
     dropped_primvars: BTreeSet<String>,
@@ -241,6 +242,8 @@ struct Tallies {
     display_colors: BTreeSet<String>,
     materials: BTreeSet<String>,
     binding_drops: BTreeSet<String>,
+    /// Surface inputs whose texture coordinates were read in part.
+    texture_mappings: BTreeSet<String>,
     /// Texture paths that name no package member or companion file.
     unlocated_textures: BTreeSet<String>,
     external: usize,
@@ -1058,6 +1061,7 @@ impl Builder<'_, '_, '_, '_> {
                 .insert(format!("primvars:{name}"));
         }
         self.tallies.rejected_faces += mesh.rejected_faces;
+        self.tallies.approximated_faces += mesh.approximated_faces;
         self.tallies.dropped_subsets += mesh.dropped_subsets.len();
         if mesh.dropped_normals {
             self.tallies.dropped_normals += 1;
@@ -1332,14 +1336,9 @@ impl Builder<'_, '_, '_, '_> {
         source: &str,
     ) -> Result<(), CodecError> {
         self.ir.model.appearance_bindings.push(AppearanceBinding {
-            id,
-            target: target.into(),
-            appearance,
             precedence,
             source_entity_id: Some(source.to_owned()),
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(id, target, appearance)
         });
         self.admit("usd_appearance")
     }
@@ -1427,33 +1426,46 @@ impl Builder<'_, '_, '_, '_> {
                 asset
             });
             if known.is_none() {
-                let content = match resource {
-                    Resource::Embedded { package, name, .. } => {
-                        let bytes = package.snapshot.open(self.ctx, &name)?.window().to_vec();
-                        AssetData::new(bytes).map(|data| AssetContent::Embedded { data })
-                    }
-                    Resource::Located(_) | Resource::Unlocated => {
-                        NonBlankString::new(path).map(|uri| AssetContent::External { uri })
-                    }
-                };
-                let Some(content) = content else {
-                    self.tallies.materials.insert(surface.material.clone());
-                    continue;
-                };
-                self.ctx.charge_entities(1, "usd_texture_asset")?;
                 let name = texture
                     .file
                     .rsplit(['/', '\\'])
                     .next()
-                    .and_then(|name| NonBlankString::new(name.to_owned()));
-                self.ir.model.assets.push(Asset {
-                    id: asset.clone(),
-                    name,
-                    media_type: image_media_type(&texture.file)
-                        .and_then(|media| NonBlankString::new(media.to_owned())),
-                    content,
-                    native_ref: None,
-                });
+                    .filter(|name| !name.trim().is_empty());
+                let media_type = image_media_type(&texture.file);
+                let stated = match resource {
+                    Resource::Embedded {
+                        package,
+                        name: member,
+                        ..
+                    } => Asset::embed(
+                        self.ctx,
+                        "retain USD texture image",
+                        asset.clone(),
+                        name,
+                        media_type,
+                        package.snapshot.open(self.ctx, &member)?.window(),
+                    )?,
+                    Resource::Located(_) | Resource::Unlocated => {
+                        NonBlankString::new(path).map(|uri| Asset {
+                            id: asset.clone(),
+                            name: name.and_then(NonBlankString::new),
+                            media_type: media_type.and_then(NonBlankString::new),
+                            content: AssetContent::External { uri },
+                            native_ref: None,
+                        })
+                    }
+                };
+                let Some(stated) = stated else {
+                    self.tallies.materials.insert(surface.material.clone());
+                    continue;
+                };
+                self.ctx.charge_entities(1, "usd_texture_asset")?;
+                self.ir.model.assets.push(stated);
+            }
+            if !texture.mapped {
+                self.tallies
+                    .texture_mappings
+                    .insert(format!("{}.{}", surface.material, slot.slot));
             }
             let slot_name = match (slot.kind, texture.channel) {
                 (SlotKind::Scalar, channel) => format!("{}.{}", slot.slot, channel.unwrap_or('r')),
@@ -1469,12 +1481,12 @@ impl Builder<'_, '_, '_, '_> {
                 mapping: TextureMap2d {
                     map_channel: None,
                     uvw_source: None,
-                    u_offset: Some(real(texture.translation[0])),
-                    v_offset: Some(real(texture.translation[1])),
-                    u_scale: Some(real(texture.scale[0])),
-                    v_scale: Some(real(texture.scale[1])),
+                    u_offset: Some(real(texture.transform.translation[0])),
+                    v_offset: Some(real(texture.transform.translation[1])),
+                    u_scale: Some(real(texture.transform.scale[0])),
+                    v_scale: Some(real(texture.transform.scale[1])),
                     rotation: Some(
-                        Angle::new(texture.rotation.to_radians()).unwrap_or(Angle::ZERO),
+                        Angle::new(texture.transform.rotation.to_radians()).unwrap_or(Angle::ZERO),
                     ),
                     repeat_u: Some(texture.repeat[0]),
                     repeat_v: Some(texture.repeat[1]),
@@ -1917,36 +1929,12 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
         }
     }
     Appearance {
-        id: crate::ids::appearance(&surface.material),
         name: Some(surface.name.clone()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
         schema: Some(surface.shader.clone()),
-        category: None,
         base_color,
         properties,
-        textures: Vec::new(),
+        ..Appearance::new(crate::ids::appearance(&surface.material))
     }
-}
-
-/// The media type of an image file, by its extension.
-fn image_media_type(path: &str) -> Option<&'static str> {
-    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "exr" => "image/x-exr",
-        "hdr" => "image/vnd.radiance",
-        "tif" | "tiff" => "image/tiff",
-        "tga" => "image/x-tga",
-        "bmp" => "image/bmp",
-        "dds" => "image/vnd-ms.dds",
-        "ktx2" => "image/ktx2",
-        "webp" => "image/webp",
-        _ => return None,
-    })
 }
 
 fn joined(items: impl IntoIterator<Item = String>) -> String {
@@ -2154,6 +2142,15 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         ),
     );
     push(
+        UsdLossCode::MeshFaceCutApproximated,
+        tallies.approximated_faces > 0,
+        format!(
+            "{} mesh faces cross themselves, or are concave with more vertices than the decoder \
+             cuts by their shape, and have triangles that cover area outside their outline",
+            tallies.approximated_faces
+        ),
+    );
+    push(
         UsdLossCode::MeshNormalsNotTransferred,
         tallies.dropped_normals > 0,
         format!(
@@ -2285,6 +2282,17 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         format!(
             "material bindings were not transferred: {}",
             joined(tallies.binding_drops.iter().cloned())
+        ),
+    );
+    push(
+        UsdLossCode::TextureMappingApproximated,
+        !tallies.texture_mappings.is_empty(),
+        format!(
+            "{} surface inputs have texture coordinates that shear the image or come from a \
+             shader node that the decoder does not read, and keep the part of the mapping \
+             that it reads: {}",
+            tallies.texture_mappings.len(),
+            joined(tallies.texture_mappings.iter().cloned())
         ),
     );
     push(

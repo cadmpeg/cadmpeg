@@ -4,7 +4,6 @@
 use crate::design::is_link_property_type;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::DrawingId;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -16,7 +15,6 @@ use crate::native::{
 };
 
 pub(crate) fn transfer(
-    ctx: &DecodeContext<'_>,
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
 ) -> Result<Vec<DrawingRecord>, CodecError> {
@@ -99,7 +97,7 @@ pub(crate) fn transfer(
             kind,
             sources,
             relationships,
-            parameters: drawing_parameters(ctx, &read)?,
+            parameters: drawing_parameters(&read)?,
             side_entries,
         });
     }
@@ -240,14 +238,13 @@ fn is_deferred_annotation(runtime: &str) -> bool {
 }
 
 fn scalar_property(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
 ) -> Result<Option<FiniteReal>, CodecError> {
     let Some(property) = sole_named_property("drawing", properties, name)? else {
         return Ok(None);
     };
-    let value = root_value(ctx, property, name)?;
+    let value = root_value(property, name)?;
     scalar_value(name, &property.type_name, value)
         .map(Some)
         .ok_or_else(|| {
@@ -258,14 +255,13 @@ fn scalar_property(
 }
 
 fn vector_property(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
 ) -> Result<Option<FiniteVector<3>>, CodecError> {
     let Some(property) = sole_named_property("drawing", properties, name)? else {
         return Ok(None);
     };
-    let value = root_value(ctx, property, name)?;
+    let value = root_value(property, name)?;
     vector_value(value).map(Some).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "drawing property {name} has an invalid vector value"
@@ -350,7 +346,6 @@ fn typed_property<'a>(
 }
 
 fn drawing_parameters(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
 ) -> Result<BTreeMap<String, String>, CodecError> {
     const NAMES: &[&str] = &[
@@ -378,30 +373,26 @@ fn drawing_parameters(
         let Some(property) = sole_named_property("drawing", properties, name)? else {
             continue;
         };
-        validate_drawing_property(ctx, name, property)?;
-        let value = root_value(ctx, property, name)?;
+        validate_drawing_property(name, property)?;
+        let value = root_value(property, name)?;
         parameters.insert((*name).to_owned(), value.raw_xml.clone());
     }
     for name in VALIDATED_ONLY_NAMES {
         if let Some(property) = sole_named_property("drawing", properties, name)? {
-            validate_drawing_property(ctx, name, property)?;
+            validate_drawing_property(name, property)?;
         }
     }
     Ok(parameters)
 }
 
-fn validate_drawing_property(
-    ctx: &DecodeContext<'_>,
-    name: &str,
-    property: &PropertyRecord,
-) -> Result<(), CodecError> {
+fn validate_drawing_property(name: &str, property: &PropertyRecord) -> Result<(), CodecError> {
     if !carrier_type_matches(name, &property.type_name) {
         return Err(CodecError::malformed(format_args!(
             "drawing property {name} has runtime type {}, which is not its registered carrier",
             property.type_name
         )));
     }
-    let value = root_value(ctx, property, name)?;
+    let value = root_value(property, name)?;
     if matches!(name, "Direction" | "XDirection") {
         if vector_value(value).is_none() {
             return Err(CodecError::malformed(format_args!(
@@ -473,73 +464,39 @@ fn ensure_unique_property_names(properties: &[&PropertyRecord]) -> Result<(), Co
     Ok(())
 }
 
-fn root_value<'a>(
-    ctx: &DecodeContext<'_>,
-    property: &'a PropertyRecord,
-    name: &str,
-) -> Result<&'a ValueRecord, CodecError> {
+/// The value element of the drawing property `name`. An enumeration can store
+/// its list of entries beside it.
+fn root_value<'a>(property: &'a PropertyRecord, name: &str) -> Result<&'a ValueRecord, CodecError> {
     let no_root_value =
         || CodecError::malformed(format_args!("drawing property {name} has no root value"));
-    let (expected_tag, allowed_extra_tags): (&str, &[&str]) = match name {
+    let (expected_tag, list_tags): (&str, &[&str]) = match name {
         "X" | "Y" | "Scale" | "Rotation" => ("Float", &[]),
         "Direction" | "XDirection" => ("PropertyVector", &[]),
         "Caption" | "FormatSpec" | "FormatSpecOverTolerance" | "FormatSpecUnderTolerance" => {
             ("String", &[])
         }
-        "ScaleType" | "MeasureType" | "Type" | "ProjectionType" => ("Integer", &["CustomEnumList"]),
+        "ScaleType" | "MeasureType" | "Type" | "ProjectionType" => {
+            ("Integer", &["CustomEnumList", "Enum"])
+        }
         "LockPosition" | "Perspective" => ("Bool", &[]),
         _ => return Err(no_root_value()),
     };
-    let xml = ctx
-        .parse_xml(property.xml.text(), "FreeCAD XML tree")
-        .map_err(|error| {
-            let CodecError::Malformed(error) = error else {
-                return error;
-            };
-            CodecError::malformed(format_args!(
-                "drawing property {} has invalid XML: {error}",
-                property.id
-            ))
-        })?;
-    let property_node = xml.root_element();
-    let mut selected_order = None;
-    let mut order = 0;
-    for node in property_node.descendants() {
-        if !node.is_element() {
-            continue;
-        }
-        if node.id() == property_node.id() {
-            continue;
-        }
-        if node
-            .parent()
-            .is_some_and(|parent| parent.id() == property_node.id())
-        {
-            let tag = node.tag_name().name();
-            if tag != expected_tag && !allowed_extra_tags.contains(&tag) {
-                return Err(CodecError::malformed(format_args!(
-                    "drawing property {name} has unexpected root element {tag}"
-                )));
-            }
-            if tag == expected_tag && selected_order.replace(order).is_some() {
+    let mut root = None;
+    for value in property.values() {
+        let tag = value.tag.as_str();
+        if tag == expected_tag {
+            if root.replace(value).is_some() {
                 return Err(CodecError::malformed(format_args!(
                     "drawing property {name} has multiple root values"
                 )));
             }
+        } else if !list_tags.contains(&tag) {
+            return Err(CodecError::malformed(format_args!(
+                "drawing property {name} has unexpected root element {tag}"
+            )));
         }
-        order += 1;
     }
-    let selected_order = selected_order.ok_or_else(no_root_value)?;
-    property
-        .values()
-        .iter()
-        .find(|value| value.order == selected_order)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "drawing property {} has an unretained root value",
-                property.id
-            ))
-        })
+    root.ok_or_else(no_root_value)
 }
 
 fn scalar_value(name: &str, type_name: &str, value: &ValueRecord) -> Option<FiniteReal> {

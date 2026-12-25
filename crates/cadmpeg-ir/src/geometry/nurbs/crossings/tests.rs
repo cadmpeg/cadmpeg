@@ -134,6 +134,18 @@ fn the_area_under_a_curve_is_that_of_its_equation() {
 }
 
 #[test]
+fn the_area_of_a_curve_on_the_widest_domain_is_finite() {
+    let widest = curve(
+        1,
+        &[-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
+        &[(1.0, 0.0), (1.0, 1.0)],
+        None,
+    );
+    let area = widest.doubled_area(-f64::MAX, f64::MAX, Point2::new(0.0, 0.0));
+    assert_near(area, 1.0);
+}
+
+#[test]
 fn a_whole_circle_has_its_area_about_any_point() {
     for about in [(0.0, 0.0), (0.3, -0.2), (100.0, 50.0)] {
         let about = Point2::new(about.0, about.1);

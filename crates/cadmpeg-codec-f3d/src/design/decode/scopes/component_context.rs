@@ -117,46 +117,6 @@ fn owners(
     owners
 }
 
-/// Whether Fusion lists the features of the kind of `scope` under the component
-/// of their owner collection.
-pub(crate) fn owner_is_settled(scope: &DesignParameterScope) -> bool {
-    matches!(
-        scope.kind_name(),
-        "Arrange"
-            | "As-built"
-            | "Assemble"
-            | "Base Feature"
-            | "C-Pattern"
-            | "Chamfer"
-            | "CoilPrimitive"
-            | "Combine"
-            | "CopyPaste"
-            | "CopyPasteBodies"
-            | "CutPaste"
-            | "CutPasteBodies"
-            | "DeleteFace"
-            | "Draft"
-            | "Extrude"
-            | "Fillet"
-            | "GeometricRelationship"
-            | "JointOrigin"
-            | "Loft"
-            | "Mirror"
-            | "MotionLink"
-            | "Move"
-            | "OffsetFaces"
-            | "Pipe"
-            | "R-Pattern"
-            | "RemoveBody"
-            | "Revolve"
-            | "Sketch"
-            | "Split"
-            | "Sweep"
-            | "Thread"
-            | "WorkPlane"
-    )
-}
-
 /// Whether `scope` is a joint or a rigid group.
 pub(crate) fn is_joint(scope: &DesignParameterScope) -> bool {
     matches!(

@@ -19,6 +19,7 @@ use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::period::whole_periods;
+use crate::math::planar::segment::counterclockwise_sweep;
 use crate::math::planar::{
     circle_intersections, circle_touch, ellipse, line_circle_intersections, line_circle_touch,
     line_crossing,
@@ -206,35 +207,75 @@ enum Kind {
     Curve(Curve),
     /// An isolated point bounds no region and cuts no curve.
     Point,
-    Unread(Unread),
+    /// A line no longer than the tolerance, by its ends. It bounds no region.
+    /// Its ends cut a curve and join in an outline as the ends of any other
+    /// curve do.
+    Short([Point2; 2]),
+    /// A curve that is not read as a [`Curve`], by a box that holds it where
+    /// one is known.
+    Unread(Option<Bounds>),
 }
 
-/// What is known of a curve that is not read as a [`Curve`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Unread {
-    /// A box that holds the curve, where one is known.
-    bounds: Option<Bounds>,
-    /// Whether the curve alone bounds no area.
-    open: bool,
+/// The box of the poles of a spline. A spline of positive weight lies in their
+/// hull.
+fn spline_bounds(curve: &PcurveNurbs) -> Option<Bounds> {
+    let weights = curve.pole_rows();
+    (0..weights.count())
+        .all(|index| weights.weight_at(index).unwrap_or(1.0) > 0.0)
+        .then(|| Bounds::of_points(curve.control_points().iter().map(|pole| pole.get())))
+        .flatten()
 }
 
-impl Unread {
-    const UNBOUNDED: Self = Self {
-        bounds: None,
-        open: false,
-    };
+/// Two curves that cross twice and stay within the tolerance of each other
+/// between the crossings. They make one cut, and a stored interval that ends
+/// at a crossing ends at that cut.
+#[derive(Debug, Clone, Copy)]
+struct Touch {
+    /// The cut.
+    at: Point2,
+    crossings: [Point2; 2],
+}
 
-    /// A spline of positive weight lies in the hull of its poles.
-    fn spline(curve: &PcurveNurbs) -> Self {
-        let weights = curve.pole_rows();
-        let hull = (0..weights.count())
-            .all(|index| weights.weight_at(index).unwrap_or(1.0) > 0.0)
-            .then(|| Bounds::of_points(curve.control_points().iter().map(|pole| pole.get())));
+impl Touch {
+    /// Whether `point` of one of the curves lies between the crossings.
+    fn holds(&self, point: Point2, near: Nearness) -> bool {
+        let [first, second] = self.crossings.map(|crossing| distance(self.at, crossing));
+        distance(self.at, point) <= first.max(second) + near.end
+    }
+}
+
+/// The points where the carriers of two curves meet.
+#[derive(Debug, Clone, Copy)]
+struct Met {
+    points: [Option<Point2>; 2],
+    touch: Option<Touch>,
+}
+
+impl Met {
+    const NOWHERE: Self = Self::at([None, None]);
+
+    const fn at(points: [Option<Point2>; 2]) -> Self {
         Self {
-            bounds: hull.flatten(),
-            open: false,
+            points,
+            touch: None,
         }
     }
+
+    /// One cut at `at` for curves within the tolerance of each other between
+    /// `crossings`.
+    fn touching(at: Point2, crossings: [Point2; 2]) -> Self {
+        Self {
+            points: [Some(at), None],
+            touch: Some(Touch { at, crossings }),
+        }
+    }
+}
+
+/// Where the other curves of a sketch meet one curve.
+#[derive(Debug, Default)]
+struct Nodes {
+    points: Vec<Point2>,
+    touches: Vec<Touch>,
 }
 
 impl Curve {
@@ -246,10 +287,7 @@ impl Curve {
                 if distance(start, end) > near.cut {
                     Kind::Curve(Self::Line { start, end })
                 } else {
-                    Kind::Unread(Unread {
-                        bounds: Bounds::of_points([start, end]),
-                        open: true,
-                    })
+                    Kind::Short([start, end])
                 }
             }
             Some(PlanarCurve::Circle { center, radius }) => Kind::Curve(Self::Circle {
@@ -262,12 +300,7 @@ impl Curve {
                 start,
                 end,
             }) => {
-                let sweep = end.get() - start.get();
-                let sweep = if sweep > 0.0 && sweep < TAU {
-                    sweep
-                } else {
-                    sweep.rem_euclid(TAU)
-                };
+                let sweep = counterclockwise_sweep(start.get(), end.get());
                 if sweep > 0.0 {
                     Kind::Curve(Self::Arc {
                         center: center.get(),
@@ -276,7 +309,7 @@ impl Curve {
                         sweep,
                     })
                 } else {
-                    Kind::Unread(Unread::UNBOUNDED)
+                    Kind::Unread(None)
                 }
             }
             Some(PlanarCurve::Ellipse {
@@ -294,12 +327,7 @@ impl Curve {
                         radii,
                     }),
                     Some([start, end]) => {
-                        let sweep = end.get() - start.get();
-                        let sweep = if sweep > 0.0 && sweep < TAU {
-                            sweep
-                        } else {
-                            sweep.rem_euclid(TAU)
-                        };
+                        let sweep = counterclockwise_sweep(start.get(), end.get());
                         if sweep > 0.0 {
                             Kind::Curve(Self::EllipticalArc {
                                 center: center.get(),
@@ -309,14 +337,14 @@ impl Curve {
                                 sweep,
                             })
                         } else {
-                            Kind::Unread(Unread::UNBOUNDED)
+                            Kind::Unread(None)
                         }
                     }
                 }
             }
             Some(PlanarCurve::Nurbs(curve)) => match PlanarSpans::build(curve) {
                 Some(spans) => Kind::Curve(Self::Spline(Arc::new(spans))),
-                None => Kind::Unread(Unread::spline(curve)),
+                None => Kind::Unread(spline_bounds(curve)),
             },
             Some(
                 PlanarCurve::InfiniteLine { .. }
@@ -324,7 +352,7 @@ impl Curve {
                 | PlanarCurve::Hyperbola { .. }
                 | PlanarCurve::Spatial(_),
             )
-            | None => Kind::Unread(Unread::UNBOUNDED),
+            | None => Kind::Unread(None),
         }
     }
 
@@ -530,25 +558,19 @@ impl Curve {
     /// Adds to `found` the points of `other` where it meets the carrier of
     /// the curve, and returns whether they are all known. Curves that run
     /// along each other meet at no point.
-    fn meet(
-        &self,
-        other: &Self,
-        near: Nearness,
-        work: &mut usize,
-        found: &mut Vec<Point2>,
-    ) -> bool {
-        let points = match (self, other) {
+    fn meet(&self, other: &Self, near: Nearness, work: &mut usize, found: &mut Nodes) -> bool {
+        let met = match (self, other) {
             (
                 Self::Line { start, end },
                 Self::Line {
                     start: other_start,
                     end: other_end,
                 },
-            ) => [
+            ) => Met::at([
                 line_crossing(*start, *end, *other_start, *other_end, EPS_PARALLEL_SINE)
                     .map(FinitePoint2::get),
                 None,
-            ],
+            ]),
             (
                 Self::Line { start, end },
                 Self::Arc { center, radius, .. } | Self::Circle { center, radius },
@@ -627,21 +649,24 @@ impl Curve {
                     * (radii[0] - radii[1]).abs()
                     <= near.cut =>
             {
-                [None, None]
+                Met::NOWHERE
             }
             (Self::Spline(_) | Self::EllipticalArc { .. } | Self::Ellipse { .. }, _)
             | (_, Self::Spline(_) | Self::EllipticalArc { .. } | Self::Ellipse { .. }) => {
                 let met = self.meet_along_spans(other, near, work);
-                found.extend(met.iter().flatten());
+                found.points.extend(met.iter().flatten());
                 return met.is_some();
             }
         };
-        found.extend(
-            points
-                .into_iter()
-                .flatten()
-                .filter(|point| other.parameter(*point, near).is_some()),
-        );
+        let on_other = |point: &Point2| other.parameter(*point, near).is_some();
+        found
+            .points
+            .extend(met.points.into_iter().flatten().filter(on_other));
+        found.touches.extend(met.touch.filter(|touch| {
+            std::iter::once(touch.at)
+                .chain(touch.crossings)
+                .any(|point| on_other(&point) && self.parameter(point, near).is_some())
+        }));
         true
     }
 
@@ -770,19 +795,14 @@ fn angle_about(point: Point2, center: Point2, base: f64) -> f64 {
     ((point.v - center.v).portable_atan2(point.u - center.u) - base).rem_euclid(TAU)
 }
 
-fn line_circle(
-    start: Point2,
-    end: Point2,
-    center: Point2,
-    radius: f64,
-    near: Nearness,
-) -> [Option<Point2>; 2] {
+fn line_circle(start: Point2, end: Point2, center: Point2, radius: f64, near: Nearness) -> Met {
+    let crossings = line_circle_intersections(start, end, center, radius)
+        .map(|crossings| crossings.map(|(_, crossing)| crossing.get()));
     if let Some((_, touch)) = line_circle_touch(start, end, center, radius, near.cut) {
-        return [Some(touch.get()), None];
+        let at = touch.get();
+        return Met::touching(at, crossings.unwrap_or([at; 2]));
     }
-    line_circle_intersections(start, end, center, radius).map_or([None, None], |crossings| {
-        crossings.map(|(_, crossing)| Some(crossing.get()))
-    })
+    crossings.map_or(Met::NOWHERE, |crossings| Met::at(crossings.map(Some)))
 }
 
 fn line_ellipse(
@@ -792,7 +812,7 @@ fn line_ellipse(
     [ux, uy]: [f64; 2],
     [major_r, minor_r]: [f64; 2],
     near: Nearness,
-) -> [Option<Point2>; 2] {
+) -> Met {
     let local = |du: f64, dv: f64| {
         (
             (du * ux + dv * uy) / major_r,
@@ -804,7 +824,7 @@ fn line_ellipse(
     let len2 = dx * dx + dy * dy;
     let tangent_norm = (major_r * dx).portable_hypot(minor_r * dy);
     if len2 == 0.0 || tangent_norm == 0.0 {
-        return [None, None];
+        return Met::NOWHERE;
     }
     let foot = -(x0 * dx + y0 * dy) / len2;
     let fx = foot.mul_add(dx, x0);
@@ -814,7 +834,7 @@ fn line_ellipse(
     let local_scale = (major_r * minor_r * dx.portable_hypot(dy)) / tangent_norm;
     let gap = (norm - 1.0).abs() * local_scale;
     if norm > 1.0 && gap > near.cut {
-        return [None, None];
+        return Met::NOWHERE;
     }
     let at_line = |param: f64| {
         Point2::new(
@@ -822,9 +842,11 @@ fn line_ellipse(
             param.mul_add(end.v - start.v, start.v),
         )
     };
+    let half = ((1.0 - norm2).max(0.0) / len2).sqrt();
     if gap <= near.cut {
+        let crossings = [foot - half, foot + half].map(at_line);
         if norm == 0.0 {
-            return [Some(at_line(foot)), None];
+            return Met::touching(at_line(foot), crossings);
         }
         // Project the parallel-tangent point on the ellipse onto the line in
         // sketch millimetres so both curves keep the same contact tolerance.
@@ -837,38 +859,33 @@ fn line_ellipse(
         let (du, dv) = (end.u - start.u, end.v - start.v);
         let proj = ((tangent_point.u - start.u) * du + (tangent_point.v - start.v) * dv)
             / (du * du + dv * dv);
-        return [Some(at_line(proj)), None];
+        return Met::touching(at_line(proj), crossings);
     }
-    let half = ((1.0 - norm2).max(0.0) / len2).sqrt();
-    [foot - half, foot + half]
-        .map(|mut param| {
-            let norm_x = param.mul_add(dx, x0);
-            let norm_y = param.mul_add(dy, y0);
-            let deriv = 2.0 * (norm_x * dx + norm_y * dy);
-            if deriv.abs() > 0.0 {
-                param -= (norm_x * norm_x + norm_y * norm_y - 1.0) / deriv;
-            }
-            at_line(param)
-        })
-        .map(Some)
+    let crossings = [foot - half, foot + half].map(|mut param| {
+        let norm_x = param.mul_add(dx, x0);
+        let norm_y = param.mul_add(dy, y0);
+        let deriv = 2.0 * (norm_x * dx + norm_y * dy);
+        if deriv.abs() > 0.0 {
+            param -= (norm_x * norm_x + norm_y * norm_y - 1.0) / deriv;
+        }
+        at_line(param)
+    });
+    Met::at(crossings.map(Some))
 }
 
-fn circle_circle(
-    first: Point2,
-    radius: f64,
-    second: Point2,
-    other: f64,
-    near: Nearness,
-) -> [Option<Point2>; 2] {
+fn circle_circle(first: Point2, radius: f64, second: Point2, other: f64, near: Nearness) -> Met {
     if distance(first, second) <= near.cut {
-        return [None, None];
+        return Met::NOWHERE;
     }
+    let crossings = circle_intersections(first, radius, second, other)
+        .map_or([None; 2], |crossings| {
+            crossings.map(|crossing| crossing.map(FinitePoint2::get))
+        });
     if let Some(touch) = circle_touch(first, radius, second, other, near.cut) {
-        return [Some(touch.get()), None];
+        let at = touch.get();
+        return Met::touching(at, crossings.map(|crossing| crossing.unwrap_or(at)));
     }
-    circle_intersections(first, radius, second, other).map_or([None, None], |crossings| {
-        crossings.map(|crossing| crossing.map(FinitePoint2::get))
-    })
+    Met::at(crossings)
 }
 
 /// What the entities of a sketch are for cutting.
@@ -878,6 +895,8 @@ enum Slot {
     Curve(usize),
     Construction,
     Point,
+    /// A non-construction line no longer than the tolerance.
+    Short,
     /// A non-construction curve that is not read.
     Unread,
 }
@@ -893,6 +912,18 @@ struct Cuts {
     near_unread: bool,
     /// Whether the crossings with a curve that is read are not all found.
     lost: bool,
+    /// Where the curve and another make one cut of two crossings.
+    touches: Vec<Touch>,
+}
+
+impl Cuts {
+    /// Whether one touch of `curve` holds the points at both parameters.
+    fn touch_holds(&self, curve: &Curve, parameters: [f64; 2], near: Nearness) -> bool {
+        let points = parameters.map(|parameter| curve.point_at(parameter));
+        self.touches
+            .iter()
+            .any(|touch| points.iter().all(|point| touch.holds(*point, near)))
+    }
 }
 
 /// The non-construction curves of one sketch and the cut points found on
@@ -902,8 +933,10 @@ pub struct Arrangement {
     sketch: SketchId,
     near: Nearness,
     curves: Vec<Curve>,
-    /// The non-construction curves that are not read.
-    unread: Vec<Unread>,
+    /// The boxes of the non-construction curves that are not read.
+    unread: Vec<Option<Bounds>>,
+    /// The ends of the non-construction lines no longer than the tolerance.
+    short: Vec<[Point2; 2]>,
     /// The entity of each curve.
     entities: Vec<SketchEntityId>,
     slots: BTreeMap<SketchEntityId, Slot>,
@@ -1038,6 +1071,7 @@ impl Arrangement {
         let mut curves = Vec::new();
         let mut named = Vec::new();
         let mut unread = Vec::new();
+        let mut short = Vec::new();
         let mut slots = BTreeMap::new();
         for entity in entities
             .iter()
@@ -1048,13 +1082,18 @@ impl Arrangement {
                 _ if entity.construction => Slot::Construction,
                 Kind::Point => Slot::Point,
                 Kind::Curve(curve) => {
-                    admit(curves.len() + unread.len())?;
+                    admit(curves.len() + unread.len() + short.len())?;
                     curves.push(curve);
                     named.push(entity.id.clone());
                     Slot::Curve(curves.len() - 1)
                 }
+                Kind::Short(ends) => {
+                    admit(curves.len() + unread.len() + short.len())?;
+                    short.push(ends);
+                    Slot::Short
+                }
                 Kind::Unread(curve) => {
-                    admit(curves.len() + unread.len())?;
+                    admit(curves.len() + unread.len() + short.len())?;
                     unread.push(curve);
                     Slot::Unread
                 }
@@ -1078,6 +1117,7 @@ impl Arrangement {
             near,
             curves,
             unread,
+            short,
             entities: named,
             slots,
             intervals,
@@ -1104,7 +1144,7 @@ impl Arrangement {
         let Nearness { end, .. } = self.near;
         let curve = &self.curves[index];
         let around = curve.bounds();
-        let mut nodes = Vec::new();
+        let mut nodes = Nodes::default();
         let mut lost = false;
         let mut left = MAX_CROSSING_WORK / self.curves.len();
         let last = self
@@ -1121,8 +1161,13 @@ impl Arrangement {
             let mut work = allowed;
             lost |= !curve.meet(other, self.near, &mut work, &mut nodes);
             left -= allowed - work;
-            nodes.extend(other.ends().into_iter().flatten());
+            nodes.points.extend(other.ends().into_iter().flatten());
         }
+        let Nodes {
+            points: mut nodes,
+            touches,
+        } = nodes;
+        nodes.extend(self.short.iter().flatten());
         if let Some(ends) = curve.ends() {
             nodes.retain(|node| ends.iter().all(|own| distance(*own, *node) > end));
         }
@@ -1153,8 +1198,9 @@ impl Arrangement {
             near_unread: self
                 .unread
                 .iter()
-                .any(|unread| unread.bounds.is_none_or(|bounds| bounds.meets(around, end))),
+                .any(|unread| unread.is_none_or(|bounds| bounds.meets(around, end))),
             lost,
+            touches,
         }
     }
 
@@ -1180,10 +1226,12 @@ impl Arrangement {
     }
 
     /// The pieces of one curve that a stored interval covers, in ascending
-    /// parameter order.
+    /// parameter order. An interval between two crossings that make one cut
+    /// covers none.
     fn cover(&self, index: usize, [low, high]: [f64; 2]) -> Projected<Vec<Covered>> {
         let curve = &self.curves[index];
-        let cuts = self.cuts(index)?;
+        self.cuts(index)?;
+        let cuts = self.known_cuts(index);
         let unmatched = "a trimmed boundary use does not start and end at cut points";
         if curve.closed() {
             return cover_closed(curve, cuts, [low, high], self.near);
@@ -1202,13 +1250,18 @@ impl Arrangement {
             (0..=pieces.len())
                 .map(|at| pieces.get(at).map_or(last, |piece| piece.from))
                 .enumerate()
-                .map(|(at, bound)| (at, curve.arc_gap(bound, parameter)))
-                .filter(|(_, gap)| *gap <= self.near.end)
-                .min_by(|left, right| left.1.total_cmp(&right.1))
-                .map(|(at, _)| at)
+                .map(|(at, bound)| (at, bound, curve.arc_gap(bound, parameter)))
+                .filter(|(_, bound, gap)| {
+                    *gap <= self.near.end || cuts.touch_holds(curve, [*bound, parameter], self.near)
+                })
+                .min_by(|left, right| left.2.total_cmp(&right.2))
+                .map(|(at, ..)| at)
         };
         let start = nearest(low).ok_or(unmatched)?;
         let end = nearest(high).ok_or(unmatched)?;
+        if end == start && cuts.touch_holds(curve, [low, high], self.near) {
+            return Ok(Vec::new());
+        }
         if end <= start {
             return Err(unmatched);
         }
@@ -1230,6 +1283,7 @@ impl Arrangement {
             Some(Slot::Curve(index)) if !self.known_cuts(*index).lost => Ok(*index),
             Some(Slot::Construction) => Err("a boundary use names a construction entity"),
             Some(Slot::Point) => Err("a boundary use names a point"),
+            Some(Slot::Short) => Err("a boundary use names a line no longer than the tolerance"),
             Some(Slot::Curve(_) | Slot::Unread) => Err(UNREAD_CURVE),
             None => Err("a boundary use names an entity outside its sketch"),
         }
@@ -1284,23 +1338,25 @@ impl Arrangement {
         Ok(runs)
     }
 
+    /// The start and the end of a run in its own direction.
+    fn stored_ends(&self, run: &Run) -> [Point2; 2] {
+        let [low, high] = run
+            .interval
+            .map(|parameter| self.curves[run.curve].point_at(parameter));
+        if run.reversed {
+            [high, low]
+        } else {
+            [low, high]
+        }
+    }
+
     fn ring<'a, U>(&self, ring: &'a [U], hole: bool) -> Projected<Vec<BoundaryUse>>
     where
         &'a U: Into<TrimmedUse<'a>>,
     {
-        let runs = self.joined(ring)?;
-        if let [Run {
-            curve, interval, ..
-        }] = runs.as_slice()
-        {
-            let held = &self.curves[*curve];
-            if held.closed() && held.full_turn(interval[1] - interval[0], self.near) {
-                self.cuts(*curve)?;
-                return Ok(vec![BoundaryUse::whole(self.entities[*curve].clone())]);
-            }
-        }
         let mut steps = Vec::new();
-        for run in runs {
+        let runs = self.joined(ring)?;
+        for run in &runs {
             let mut covered = self.cover(run.curve, run.interval)?;
             if run.reversed {
                 covered.reverse();
@@ -1317,6 +1373,25 @@ impl Arrangement {
                     from,
                     to,
                 });
+            }
+        }
+        // The stored ends meet before they are matched to cuts, each within one
+        // tolerance of its cut.
+        for (run, next) in runs.iter().zip(runs.iter().cycle().skip(1)) {
+            let [_, end] = self.stored_ends(run);
+            let [start, _] = self.stored_ends(next);
+            if distance(end, start) > self.near.gap + 2.0 * self.near.end {
+                return Err("a trimmed boundary ring does not close");
+            }
+        }
+        if let [Step {
+            curve,
+            fragment: None,
+            ..
+        }] = steps.as_slice()
+        {
+            if self.curves[*curve].closed() {
+                return Ok(vec![BoundaryUse::whole(self.entities[*curve].clone())]);
             }
         }
         for (step, next) in steps.iter().zip(steps.iter().cycle().skip(1)) {
@@ -1393,25 +1468,34 @@ fn admit(held: usize) -> Projected<()> {
 }
 
 /// The pieces of a closed curve (circle or ellipse) that a stored interval
-/// covers. `cuts` holds the cut angles in `[0, TAU)` in ascending order.
+/// covers.
 fn cover_closed(
     curve: &Curve,
-    cuts: &[f64],
+    found: &Cuts,
     [low, high]: [f64; 2],
     near: Nearness,
 ) -> Projected<Vec<Covered>> {
     let span = high - low;
+    let turn = |from: f64| Covered {
+        fragment: None,
+        from,
+        to: from + TAU,
+    };
     if curve.full_turn(span, near) {
-        return Ok(vec![Covered {
-            fragment: None,
-            from: low,
-            to: low + TAU,
-        }]);
+        return Ok(vec![turn(low)]);
     }
+    // The cut angles in `[0, TAU)`, in ascending order.
+    let cuts = found.read.as_slice();
+    // The pieces of an interval from the cut `at` to itself: the whole curve,
+    // or none between two crossings that make the cut.
+    let from_cut_to_itself = |at: f64| {
+        (span <= TAU && found.touch_holds(curve, [low, high], near))
+            .then(|| (span > PI).then(|| turn(at)).into_iter().collect())
+    };
     let unmatched = "a trimmed boundary use does not start and end at cut points";
     let count = cuts.len();
-    if count < 2 {
-        return Err(unmatched);
+    if let [] | [_] = cuts {
+        return from_cut_to_itself(cuts.first().copied().unwrap_or(low)).ok_or(unmatched);
     }
     // Millimetres along the curve between two angles, the short way round.
     let around = |left: f64, right: f64| {
@@ -1432,27 +1516,29 @@ fn cover_closed(
     let nearest = |parameter: f64| {
         cuts.iter()
             .enumerate()
-            .map(|(at, cut)| (at, around(*cut, parameter)))
-            .filter(|(_, gap)| *gap <= near.end)
-            .min_by(|left, right| left.1.total_cmp(&right.1))
-            .map(|(at, _)| at)
+            .map(|(at, cut)| (at, *cut, around(*cut, parameter)))
+            .filter(|(_, cut, gap)| {
+                *gap <= near.end || found.touch_holds(curve, [*cut, parameter], near)
+            })
+            .min_by(|left, right| left.2.total_cmp(&right.2))
+            .map(|(at, _, gap)| (at, gap))
     };
-    let first = nearest(low).ok_or(unmatched)?;
-    let last = nearest(high).ok_or(unmatched)?;
+    let (first, first_gap) = nearest(low).ok_or(unmatched)?;
+    let (last, last_gap) = nearest(high).ok_or(unmatched)?;
     let pieces = (last + count - first) % count;
     if pieces == 0 {
-        return Err(unmatched);
+        return from_cut_to_itself(cuts[first]).ok_or(unmatched);
     }
     // The pieces run at most once past the last cut, so `at` is below twice
     // the cut count.
     let unrolled = |at: usize| cuts[at % count] + if at >= count { TAU } else { 0.0 };
     let covered_span = unrolled(first + pieces) - unrolled(first);
+    let slack = near.end.max(first_gap + last_gap);
     let span_ok = match curve {
-        Curve::Circle { radius, .. } => (covered_span - span).abs() * radius <= near.end,
+        Curve::Circle { radius, .. } => (covered_span - span).abs() * radius <= slack,
         Curve::Ellipse { radii, .. } => {
-            let tol = (near.end / ellipse::speed(*radii, low)
-                + near.end / ellipse::speed(*radii, high))
-            .min(PI);
+            let tol = (slack / ellipse::speed(*radii, low) + slack / ellipse::speed(*radii, high))
+                .min(PI);
             (covered_span - span).abs() <= tol
         }
         _ => false,

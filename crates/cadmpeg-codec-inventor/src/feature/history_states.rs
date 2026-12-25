@@ -18,6 +18,7 @@ use cadmpeg_asm::history::{
     FramedSpan, HistoryChain, RecordArchiveFrames,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -26,6 +27,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
 use super::body_selection::WrapperLink;
+use super::naming_attribute::{chain_ends_with, is_custom, leading_class, NamingAttribute};
 use super::{PmDcFeature, PmDcFeatureProperty, PmDcKernelEntityLink};
 use crate::native::ActiveCarrierRecord;
 
@@ -66,11 +68,8 @@ const SCHEMA_44_FAMILIES: [&str; 6] = [
     "INV_NMX_BLEND_TAG",
     "INV_NMX_FEATURE_TAG",
 ];
-/// Class-chain suffix of the schema-38, -40, and -42 naming tags.
-const NAMING_TAG_SUFFIX: &str = "NMx_Brep_tag-NamingMatching-attrib";
-/// Integers that follow the family string of a schema-44 naming tag, before
-/// the source-name count: the form 1 and the schema 44.
-const SCHEMA_44_PREFIX: [i64; 2] = [1, 44];
+/// The last classes of the schema-38, -40, and -42 naming tags.
+const NAMING_TAG_CHAIN: [&str; 3] = ["NMx_Brep_tag", "NamingMatching", "attrib"];
 
 /// One state of the chain, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,46 +137,20 @@ fn long(record: &Record, index: usize) -> Option<i64> {
     }
 }
 
-/// Source indices of the `count` pairs that start at payload position
-/// `first`. A pair is a source index and a signed name value.
-fn pairs(record: &Record, count_at: usize) -> Option<Vec<u32>> {
-    let count = usize::try_from(long(record, count_at)?).ok()?;
-    if count == 0 || count_at + 1 + count.checked_mul(2)? > record.chunk_len() {
-        return None;
-    }
-    let mut sources = Vec::with_capacity(count);
-    for pair in 0..count {
-        let at = count_at + 1 + pair * 2;
-        let source = u32::try_from(long(record, at)?).ok()?;
-        long(record, at + 1)?;
-        sources.push(source);
-    }
-    Some(sources)
-}
-
 /// The stored schema and the source indices of a naming attribute, or `None`
 /// when the record is not a naming tag of a recognized form.
 pub(crate) fn naming_tag(record: &Record) -> Option<(i64, Vec<u32>)> {
-    if record.name == "ATTRIB_CUSTOM-attrib" {
-        let Some(Token::Str(family)) = record.chunk(5) else {
-            return None;
-        };
-        if !SCHEMA_44_FAMILIES.contains(&family.as_str()) {
-            return None;
-        }
-        if SCHEMA_44_PREFIX
-            .iter()
-            .enumerate()
-            .any(|(offset, expected)| long(record, 6 + offset) != Some(*expected))
-        {
-            return None;
-        }
-        return Some((44, pairs(record, 8)?));
+    let named = is_custom(record)
+        || (leading_class(record)?.starts_with("NMx_")
+            && chain_ends_with(record, &NAMING_TAG_CHAIN));
+    if !named {
+        return None;
     }
-    if record.name.starts_with("NMx_") && record.name.ends_with(NAMING_TAG_SUFFIX) {
-        return Some((long(record, 5)?, pairs(record, 6)?));
+    let naming = NamingAttribute::of_record(record)?;
+    if naming.custom && !SCHEMA_44_FAMILIES.contains(&naming.family) {
+        return None;
     }
-    None
+    Some((naming.schema, naming.sources()?))
 }
 
 /// Class of one record, or `None` when a scan ignores it.
@@ -895,13 +868,42 @@ pub(crate) struct Closed<'a> {
     pub(crate) active_count: i64,
     /// States of the chain and the first state of each source index.
     pub(crate) index: StateIndex,
+    /// The save format version of the carrier header.
+    save_format_version: Option<u32>,
     frames: RefCell<Option<RecordArchiveFrames>>,
     archive: OnceCell<Option<HashMap<i64, Record>>>,
+    subtypes: OnceCell<SubtypeTable>,
+}
+
+/// The records of the carrier stream that a state selects from.
+#[derive(Clone, Copy)]
+pub(crate) struct Stream<'c> {
+    /// Records of every revision, by revision identifier.
+    pub(crate) archive: &'c HashMap<i64, Record>,
+    /// The subtype definitions of the stream, which `{ref N}` numbers in
+    /// every state.
+    pub(crate) subtypes: &'c SubtypeTable,
+}
+
+/// Subtype definitions of the carrier, in byte order: the active records,
+/// then the archived revisions. A `{ref N}` in a history state names
+/// definition `N` of this table, including a definition the state does not list.
+pub(crate) fn stream_subtype_table(
+    archive: &HashMap<i64, Record>,
+    save_format_version: Option<u32>,
+) -> SubtypeTable {
+    let mut records: Vec<&Record> = archive.values().collect();
+    records.sort_by_key(|record| (record.offset, record.index));
+    SubtypeTable::from_record_refs(&records).with_save_format_version(save_format_version)
 }
 
 impl<'a> Closed<'a> {
     /// Join a prepared chain to its state index.
-    pub(crate) fn new(chain: Chain<'a>, index: StateIndex) -> Self {
+    pub(crate) fn new(
+        chain: Chain<'a>,
+        index: StateIndex,
+        save_format_version: Option<u32>,
+    ) -> Self {
         let Chain {
             views,
             frames,
@@ -913,8 +915,10 @@ impl<'a> Closed<'a> {
             archived_ids,
             active_count,
             index,
+            save_format_version,
             frames: RefCell::new(Some(frames)),
             archive: OnceCell::new(),
+            subtypes: OnceCell::new(),
         }
     }
 
@@ -971,6 +975,18 @@ impl<'a> Closed<'a> {
                 historical_record_archive(&self.views, frames)
             })
             .as_ref()
+    }
+
+    /// The archive with its subtype definitions. `None` when the archive does
+    /// not close.
+    pub(crate) fn stream(&self) -> Option<Stream<'_>> {
+        let archive = self.archive()?;
+        Some(Stream {
+            archive,
+            subtypes: self
+                .subtypes
+                .get_or_init(|| stream_subtype_table(archive, self.save_format_version)),
+        })
     }
 }
 
@@ -1069,7 +1085,11 @@ fn read<'a>(
     };
     Ok(
         match index_chain(&chain, carrier.schema, MAX_STATE_SCAN_WORK) {
-            Reading::Read(index) => Read::Closed(Box::new(Closed::new(*chain, index))),
+            Reading::Read(index) => Read::Closed(Box::new(Closed::new(
+                *chain,
+                index,
+                header.metadata.save_format_version,
+            ))),
             Reading::Unread(reason) => Read::Unread(UnreadChain { reason, start }),
         },
     )

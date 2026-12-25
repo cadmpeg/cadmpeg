@@ -489,6 +489,27 @@ fn an_illegal_name_is_renamed() {
         .contains("`wall thickness` -> `wall_thickness`"));
 }
 
+/// A made name does not take the name that a later parameter states.
+#[test]
+fn a_renamed_parameter_leaves_a_later_legal_name_alone() {
+    let mut ir = scoped_cube();
+    for (position, name) in ["x y", "x_y", "x_y_2"].into_iter().enumerate() {
+        let millimetres = f64::from(u8::try_from(position).expect("position")) + 3.0;
+        let mut parameter = parameter(
+            &format!("p{position}"),
+            name,
+            neutral(number(millimetres, Some(UnitSymbol::Mm))),
+            Some(millimetres),
+        );
+        parameter.position = u32::try_from(position).ok();
+        ir.design.parameters.push(parameter);
+    }
+    let (_, decoded_ir) = write(&ir);
+    assert_length(&decoded_ir, "x_y", "3 mm", 3.0);
+    assert_length(&decoded_ir, "x_y_3", "4 mm", 4.0);
+    assert_length(&decoded_ir, "x_y_2", "5 mm", 5.0);
+}
+
 /// The parameters of one owner take their names in the order of their
 /// stated positions.
 #[test]
@@ -1341,6 +1362,29 @@ fn the_timeline_is_written_without_its_folders_and_rollback() {
         omitted[0].contains(&format!("{timeline} rollback (before {EXTRUDE})")),
         "{}",
         omitted[0]
+    );
+}
+
+#[test]
+fn a_timeline_that_states_no_rollback_is_written_through_its_end() {
+    let mut ir = scoped_cube();
+    let timeline = ContainerId::mint("test:design:container#timeline").expect("identity grammar");
+    let code = F3dLossCode::WriterRollbackAssumed.kind().to_string();
+    let (report, _) = write(&ir);
+    assert!(loss(&report, &code).is_empty(), "{:#?}", report.losses);
+    let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
+        panic!("the fixture's timeline is ordered");
+    };
+    *rollback = None;
+    let (report, _) = write(&ir);
+    let assumed = loss(&report, &code);
+    assert_eq!(assumed.len(), 1, "{:#?}", report.losses);
+    assert!(
+        assumed[0].starts_with(&format!(
+            "{timeline}: the document does not state the timeline's rollback"
+        )),
+        "{}",
+        assumed[0]
     );
 }
 

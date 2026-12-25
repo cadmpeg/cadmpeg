@@ -1990,3 +1990,5 @@ fn optional_double_slot_propagates_truncated_slot_error() {
         );
     }
 }
+
+mod profile_side;

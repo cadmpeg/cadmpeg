@@ -1817,6 +1817,7 @@ mod shell;
 mod spatial_dimension_handle;
 mod spatial_profile;
 mod suppression_flag;
+mod surface_extension;
 mod sweep_sources;
 mod thread_end;
 mod two_reference_point;

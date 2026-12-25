@@ -87,7 +87,9 @@ fn a_terminated_definition_joins_its_key() {
         let definition = bytes.len();
         bytes.extend(counted_node(80, 2, 50, &fixed));
         bytes.extend(END);
-        let definitions = crate::xt::attribute::attribute_definitions(&bytes);
+        let definitions = crate::xt::attribute::attribute_facts(&bytes)
+            .unwrap()
+            .classes;
         assert_eq!(definitions.len(), 1);
         let record = &definitions[0];
         assert_eq!(
@@ -101,10 +103,7 @@ fn a_terminated_definition_joins_its_key() {
         assert_eq!((record.name.as_str(), record.type_id.get()), ("NAME", 9));
         assert_eq!(record.next_definition_xmt, None);
         assert_eq!(record.field_names_xmt, None);
-        assert_eq!(
-            record.legal_owner_flags,
-            crate::xt::attribute::LegalOwnerFlags::Fourteen([true; 14])
-        );
+        assert_eq!(record.legal_owner_flags, [true; 14]);
         assert_eq!(
             record.field_codes,
             [1, 2].map(|code| crate::xt::attribute::AttributeField::try_from(code).unwrap())
@@ -165,7 +164,10 @@ fn an_index_shared_with_an_invalid_node_is_suppressed() {
         bytes.extend(counted_node(99, 0, 70, &[]));
         bytes.extend(END);
         assert!(crate::xt::attribute::entity_51_records(&bytes).is_empty());
-        assert!(crate::xt::attribute::attribute_definitions(&bytes).is_empty());
+        assert!(crate::xt::attribute::attribute_facts(&bytes)
+            .unwrap()
+            .classes
+            .is_empty());
         assert!(crate::xt::attribute::field_names_records(&bytes).is_empty());
     });
 }
@@ -224,7 +226,10 @@ fn a_key_string_of_another_type_names_no_definition() {
         ));
         bytes.extend(declared_node(80, &[255], 2, 50, &definition_fields()));
         bytes.extend(END);
-        assert!(crate::xt::attribute::attribute_definitions(&bytes).is_empty());
+        assert!(crate::xt::attribute::attribute_facts(&bytes)
+            .unwrap()
+            .classes
+            .is_empty());
     });
 }
 
@@ -238,6 +243,9 @@ fn owner_flags_of_another_type_reject_the_definition() {
         bytes.extend(declared_node(79, &[255], 4, 60, b"NAME"));
         bytes.extend(declared_node(80, &program, 2, 50, &definition_fields()));
         bytes.extend(END);
-        assert!(crate::xt::attribute::attribute_definitions(&bytes).is_empty());
+        assert!(crate::xt::attribute::attribute_facts(&bytes)
+            .unwrap()
+            .classes
+            .is_empty());
     });
 }

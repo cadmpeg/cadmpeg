@@ -9,6 +9,40 @@ use cadmpeg_ir::codec::DecodeOptions;
 use std::io::{Cursor, Write};
 
 #[test]
+fn an_entity_that_only_the_act_table_names_gives_its_channels_to_the_binding() {
+    let f3d = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let native = f3d_native(result.ir());
+    let mut entity = json::to_value(&native.act_entities[0]).unwrap();
+    entity
+        .as_object_mut()
+        .unwrap()
+        .remove("channel_entity_id_offset")
+        .unwrap();
+    let entity: crate::records::act::ActEntity = json::from_value(entity).unwrap();
+    crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+        let assignments = assets.design_assignments();
+        let materials = crate::materials::bind_with_body_bindings(
+            &ctx,
+            assets,
+            &[entity],
+            &assignments,
+            &native.design_body_bindings,
+        )
+        .unwrap();
+        assert_eq!(
+            materials.bindings[0]
+                .channels
+                .get("Appearance")
+                .map(String::as_str),
+            Some("aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb")
+        );
+    });
+}
+
+#[test]
 fn decode_transfers_generated_protein_appearance() {
     let f3d = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
     let result = crate::test_support::native_fixture::decode_full(&f3d);
@@ -715,6 +749,37 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
 }
 
+/// A body whose physical material no library states keeps its appearance, and
+/// the report names the material.
+#[test]
+fn a_physical_material_that_no_library_states_charges_a_loss() {
+    let vis = "11111111-2222-3333-4444-555555555521";
+    let protein = synthetic_rgba_protein_zip(&[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])], &[]);
+    let f3d = synthetic_rgba_f3d(
+        &[(42, 985)],
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: "22222222-2222-3333-4444-555555555521",
+            phys_token: "PrismMaterial-018",
+            body_name: "LeftPlate",
+            visual_guid: vis,
+        }],
+        &protein,
+    );
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
+    assert!(result.ir().model.mass_properties.is_empty());
+    let charges = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::BodyPhysicalMaterialUnresolved.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(charges.len(), 1);
+    assert!(charges[0].message.contains("PrismMaterial-018"));
+}
+
 /// The report names a history-only body once, with its presentation.
 #[test]
 fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
@@ -746,8 +811,16 @@ fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
     let unresolved = |bindings: &[crate::records::bodies::DesignBodyBinding]| {
         crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let materials =
-                crate::materials::decode_with_body_bindings(&ctx, scan, bindings).unwrap();
+            let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+            let assignments = assets.design_assignments();
+            let materials = crate::materials::bind_with_body_bindings(
+                &ctx,
+                assets,
+                &[],
+                &assignments,
+                bindings,
+            )
+            .unwrap();
             assert!(materials.bindings.is_empty());
             assert!(materials.physical_materials.is_empty());
             let code = F3dLossCode::BodyPresentationOwnerUnresolved.kind();

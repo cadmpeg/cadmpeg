@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::deltas::pmark_state::PmarkState;
-use cadmpeg_parasolid::deltas::section::SectionKind;
+use cadmpeg_parasolid::deltas::replay::MainLine;
 use cadmpeg_parasolid::records::deltas::{DeltasEnd, EventContent, Metadata};
 use cadmpeg_parasolid::records::DeltasRecords;
+use cadmpeg_parasolid::xt::file;
 
 #[derive(Debug)]
 pub(crate) struct PartitionError(CodecError);
@@ -29,26 +30,12 @@ pub(crate) fn payload(mut stream: View<'_>) -> Result<View<'_>, PartitionError> 
     if stream.window().starts_with(b"PS") {
         return Ok(stream);
     }
-    let marker = b"**END_OF_HEADER";
-    let bytes = stream.window();
-    let start = bytes
-        .windows(marker.len())
-        .position(|bytes| bytes == marker)
-        .ok_or_else(|| {
-            PartitionError(CodecError::Malformed(
-                "Parasolid text header is incomplete".into(),
-            ))
-        })?;
-    let end = bytes
-        .get(start..)
-        .and_then(|bytes| bytes.iter().position(|byte| *byte == b'\n'))
-        .and_then(|length| start.checked_add(length + 1))
-        .ok_or_else(|| {
-            PartitionError(CodecError::Malformed(
-                "Parasolid header line is incomplete".into(),
-            ))
-        })?;
-    stream.req_take(end)?;
+    let (start, _) = file::after_header(stream.window()).ok_or_else(|| {
+        PartitionError(CodecError::Malformed(
+            "Parasolid text header is incomplete".into(),
+        ))
+    })?;
+    stream.req_take(start)?;
     let payload = stream.req_take_child(stream.remaining())?;
     if !payload.window().starts_with(b"PS") {
         return Err(PartitionError(CodecError::Malformed(
@@ -56,36 +43,6 @@ pub(crate) fn payload(mut stream: View<'_>) -> Result<View<'_>, PartitionError> 
         )));
     }
     Ok(payload)
-}
-
-pub(crate) fn schema(
-    mut payload: View<'_>,
-) -> Result<cadmpeg_parasolid::OwnedSchemaToken, PartitionError> {
-    payload.req_take(2)?;
-    let description_len = payload.req_u32_be()?;
-    let count = payload
-        .counted(u64::from(description_len), 1)
-        .ok_or_else(|| {
-            PartitionError(CodecError::Malformed(
-                "invalid Parasolid description length".into(),
-            ))
-        })?;
-    payload.req_take(count.get())?;
-    let schema_len = payload.req_u32_be()?;
-    let count = payload.counted(u64::from(schema_len), 1).ok_or_else(|| {
-        PartitionError(CodecError::Malformed(
-            "invalid Parasolid schema length".into(),
-        ))
-    })?;
-    let bytes = payload.req_take(count.get())?;
-    cadmpeg_parasolid::find_schema_token(bytes)
-        .filter(|token| token.value().len() == bytes.len())
-        .map(Into::into)
-        .ok_or_else(|| {
-            PartitionError(CodecError::Malformed(
-                "invalid Parasolid schema declaration".into(),
-            ))
-        })
 }
 
 /// Verify that a paired Parasolid delta stream of a primary partition proves
@@ -129,201 +86,41 @@ pub(crate) fn delta_state_assumption(delta: View<'_>) -> Result<Option<String>, 
     Ok(None)
 }
 
-#[derive(Clone, Copy)]
-enum DeltaState {
-    Incomplete,
-    Empty,
-    NonEmpty,
-}
-
-#[derive(Clone, Copy)]
-enum PendingSection {
-    Start,
-    AfterLeading(bool),
-    AfterSection,
-    AfterPmark { last: PmarkState, has_nodes: bool },
-}
-
-fn finish_pmark_state(last: PmarkState, has_nodes: bool) -> DeltaState {
-    if last.preceding().is_some() {
-        DeltaState::Incomplete
-    } else if has_nodes {
-        DeltaState::NonEmpty
-    } else {
-        DeltaState::Empty
-    }
-}
-
+/// Verify that the main line reads and that the stream holds no mark beside
+/// or after the current one.
 fn verify_delta_marks(records: &DeltasRecords<'_>) -> Result<(), String> {
-    let mut current: Option<PmarkState> = None;
-    let mut current_delta = DeltaState::Incomplete;
-    let mut marks = BTreeMap::<u32, PmarkState>::new();
-    let mut delta_states = BTreeMap::<u32, DeltaState>::new();
-    let mut pending = PendingSection::Start;
-    let mut has_content = false;
-    let mut section_marks = Vec::<PmarkState>::new();
-
-    let open_pmark =
-        |sec_marks: Vec<PmarkState>, sec_nonempty: bool, states: &mut BTreeMap<u32, DeltaState>| {
-            if let Some((&last, earlier)) = sec_marks.split_last() {
-                for mark in earlier {
-                    states.insert(mark.xmt(), DeltaState::Empty);
-                }
-                PendingSection::AfterPmark {
-                    last,
-                    has_nodes: sec_nonempty,
-                }
-            } else {
-                PendingSection::AfterSection
-            }
-        };
-
-    for event in records.events() {
-        match event.content() {
-            EventContent::PartitionPrefix(prefix)
-                if current.replace(prefix.current_pmark()).is_some() =>
-            {
-                return Err("paired delta stream has more than one partition prefix".to_owned());
-            }
-            EventContent::Instance(_) => has_content = true,
-            EventContent::Metadata(Metadata::Map { entries, .. }) => {
-                if !entries.is_empty() {
-                    has_content = true;
-                }
-            }
-            EventContent::Metadata(Metadata::Pmark(mark)) => {
-                if marks.insert(mark.xmt(), *mark).is_some() {
-                    return Err(format!("paired delta stream repeats mark {}", mark.xmt()));
-                }
-                section_marks.push(*mark);
-            }
-            EventContent::Metadata(Metadata::Terminator { closes, .. }) => {
-                let sec_nonempty = std::mem::take(&mut has_content);
-                let sec_marks = std::mem::take(&mut section_marks);
-                pending = match (pending, *closes) {
-                    (PendingSection::Start, SectionKind::Leading) => {
-                        PendingSection::AfterLeading(sec_nonempty)
-                    }
-                    (PendingSection::Start, SectionKind::Map) => {
-                        current_delta = if sec_nonempty {
-                            DeltaState::NonEmpty
-                        } else {
-                            DeltaState::Empty
-                        };
-                        PendingSection::AfterSection
-                    }
-                    (PendingSection::AfterLeading(lead), SectionKind::Map) => {
-                        current_delta = if lead || sec_nonempty {
-                            DeltaState::NonEmpty
-                        } else {
-                            DeltaState::Empty
-                        };
-                        PendingSection::AfterSection
-                    }
-                    (PendingSection::Start | PendingSection::AfterLeading(_), kind) => {
-                        current_delta = DeltaState::Incomplete;
-                        if kind == SectionKind::Pmark {
-                            open_pmark(sec_marks, sec_nonempty, &mut delta_states)
-                        } else {
-                            PendingSection::AfterSection
-                        }
-                    }
-                    (PendingSection::AfterPmark { last, has_nodes }, SectionKind::Map) => {
-                        delta_states.insert(
-                            last.xmt(),
-                            if has_nodes || sec_nonempty {
-                                DeltaState::NonEmpty
-                            } else {
-                                DeltaState::Empty
-                            },
-                        );
-                        PendingSection::AfterSection
-                    }
-                    (PendingSection::AfterPmark { last, has_nodes }, kind) => {
-                        delta_states.insert(last.xmt(), finish_pmark_state(last, has_nodes));
-                        if kind == SectionKind::Pmark {
-                            open_pmark(sec_marks, sec_nonempty, &mut delta_states)
-                        } else {
-                            PendingSection::AfterSection
-                        }
-                    }
-                    (PendingSection::AfterSection, SectionKind::Pmark) => {
-                        open_pmark(sec_marks, sec_nonempty, &mut delta_states)
-                    }
-                    (PendingSection::AfterSection, _) => PendingSection::AfterSection,
-                };
-            }
-            _ => {}
-        }
-    }
-    match pending {
-        PendingSection::Start | PendingSection::AfterLeading(_) => {
-            current_delta = DeltaState::Incomplete;
-        }
-        PendingSection::AfterPmark { last, has_nodes } => {
-            delta_states.insert(last.xmt(), finish_pmark_state(last, has_nodes));
-        }
-        PendingSection::AfterSection => {}
-    }
-
-    let Some(current) = current else {
-        return Err("paired delta stream has no partition prefix".to_owned());
+    let line = MainLine::read(records)
+        .map_err(|error| format!("paired delta stream main line is invalid: {error}"))?;
+    let Some(&current) = line.marks().first() else {
+        return Err("paired delta stream has no current mark".to_owned());
     };
-    if marks.insert(current.xmt(), current).is_some() {
-        return Err(format!(
-            "paired delta stream repeats current mark {}",
-            current.xmt()
-        ));
-    }
-    delta_states.insert(current.xmt(), current_delta);
+    let xmt = current.xmt();
     if current.delta_is_forward() {
-        return Err(format!(
-            "current mark {} carries a forward delta",
-            current.xmt()
-        ));
+        return Err(format!("current mark {xmt} carries a forward delta"));
     }
     if let Some(following) = current.first_following() {
         return Err(format!(
-            "current mark {} has a following mark ({following}) in the paired delta stream",
-            current.xmt()
+            "current mark {xmt} has a following mark ({following}) in the paired delta stream"
         ));
     }
     if let Some(sibling) = current.next_sibling().or(current.prev_sibling()) {
         return Err(format!(
-            "current mark {} has a sibling mark ({sibling}) in the paired delta stream",
-            current.xmt()
+            "current mark {xmt} has a sibling mark ({sibling}) in the paired delta stream"
         ));
     }
-    check_pmark_tree(&marks)?;
-    let mut cursor = Some(current.xmt());
-    while let Some(xmt) = cursor {
-        let mark = marks[&xmt];
-        let state = delta_states.get(&xmt).copied();
-        if mark.preceding().is_none() {
-            if matches!(state, Some(DeltaState::NonEmpty)) {
-                return Err(format!(
-                    "paired delta stream main line is invalid: initial mark {} carries delta \
-                     content",
-                    mark.identifier()
-                ));
-            }
-            break;
-        }
-        if mark.delta_is_forward() {
-            return Err(format!(
-                "paired delta stream main line is invalid: main-line mark {} has a forward delta",
-                mark.identifier()
-            ));
-        }
-        if !matches!(state, Some(DeltaState::Empty | DeltaState::NonEmpty)) {
-            return Err(format!(
-                "paired delta stream main line is invalid: delta of mark {} is incomplete",
-                mark.identifier()
-            ));
-        }
-        cursor = mark.preceding();
-    }
-    Ok(())
+    let stored = records
+        .events()
+        .iter()
+        .filter_map(|event| match event.content() {
+            EventContent::Metadata(Metadata::Pmark(mark)) => Some(*mark),
+            _ => None,
+        });
+    check_pmark_tree(
+        &std::iter::once(current)
+            .chain(stored)
+            .map(|mark| (mark.xmt(), mark))
+            .collect(),
+    )
 }
 
 /// Verify that `marks` forms one rooted ordered tree reachable from its unique
@@ -981,9 +778,13 @@ mod tests {
 
     #[test]
     fn header_length_follows_its_terminal_line() {
-        for prefix in [b"**PART1;\n".as_slice(), b"**PART1;\nKEY=STREAM12;\n"] {
-            let mut bytes = prefix.to_vec();
-            bytes.extend_from_slice(b"**END_OF_HEADER****\nPS\0\0");
+        for header in [
+            b"**PART1;\n**END_OF_HEADER****\n".as_slice(),
+            b"**PART1;\nKEY=STREAM12;\n**END_OF_HEADER****\n",
+            b"**PART1;\n**END_OF_HEADER ** \n",
+        ] {
+            let mut bytes = header.to_vec();
+            bytes.extend_from_slice(b"PS\0\0");
             let root = View::over_retained(&bytes);
             let inner = payload(root).expect("complete transmit header");
             assert_eq!(inner.window(), b"PS\0\0");
@@ -991,19 +792,6 @@ mod tests {
         }
         assert!(payload(View::over_retained(b"**END_OF_HEADER")).is_err());
         assert!(payload(View::over_retained(b"**END_OF_HEADER\nZZ")).is_err());
-    }
-
-    #[test]
-    fn schema_uses_the_declared_header_field() {
-        let description = b": TRANSMIT FILE (partition) SCH_DESCRIPTION";
-        let declared = b"SCH_999_13006";
-        let bytes = transmit_prefix(description, declared);
-        assert_eq!(
-            schema(View::over_retained(&bytes))
-                .expect("schema field")
-                .value(),
-            "SCH_999_13006"
-        );
     }
 
     #[test]

@@ -761,38 +761,14 @@ fn project_brep(
 fn join_line_ends_to_curves(entities: &mut [SketchEntity]) -> Result<(), cadmpeg_core::CodecError> {
     let mut curve_ends = HashMap::<String, cadmpeg_ir::math::Point2>::new();
     for entity in entities.iter() {
-        let ends = match entity.geometry.definition() {
-            SketchGeometryDefinition::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => [start_angle.get(), end_angle.get()].map(|angle| {
-                cadmpeg_ir::math::Point2::new(
-                    center.get().u + radius.get() * angle.cos(),
-                    center.get().v + radius.get() * angle.sin(),
-                )
-            }),
-            SketchGeometryDefinition::Ellipse {
-                center,
-                major_angle,
-                radii,
-                bounds: Some(bounds),
-            } => {
-                let (center, angle) = (center.get(), major_angle.get());
-                let (major, minor) = (radii.major().get(), radii.minor().get());
-                bounds.map(|parameter| {
-                    let parameter = parameter.get();
-                    cadmpeg_ir::math::Point2::new(
-                        center.u + angle.cos() * major * parameter.cos()
-                            - angle.sin() * minor * parameter.sin(),
-                        center.v
-                            + angle.sin() * major * parameter.cos()
-                            + angle.cos() * minor * parameter.sin(),
-                    )
-                })
-            }
-            _ => continue,
+        if !matches!(
+            entity.geometry.definition(),
+            SketchGeometryDefinition::Arc { .. } | SketchGeometryDefinition::Ellipse { .. }
+        ) {
+            continue;
+        }
+        let Some(ends) = entity.geometry.ends() else {
+            continue;
         };
         for (reference, end) in entity.endpoint_refs.iter().zip(ends) {
             curve_ends.entry(reference.clone()).or_insert(end);

@@ -14,6 +14,11 @@ Patterns of a hole, each a MultiTransform of two linear patterns with pitch 10:
 F05a: 3 by 2 holes.
 F05b: 4 by 2 holes.
 
+Datum planes attached to a solid:
+
+F16f: cylinder of radius 10 and height 10, and a plane tangent to its side face at a vertex.
+F16h: block x=-10..10, y=-15..15, z=0..10, and a plane normal to a vertical edge at half its length.
+
 Expressions:
 
 F13a: body with a right-handed additive helix of pitch 5 mm, mean radius 10 mm and 4 turns, whose sketch angle, height, pitch and hand are bound to a sheet.
@@ -50,11 +55,15 @@ Appearance:
 F11b: box pad 20 x 30 x 10 in red with one blue face.
 A10a: assembly of two links to an external box part; the first link has its own blue material. The part file is not included.
 
-Assemblies of two linked files, P01a (a pad) and P02a (a revolution), which are
-not in the corpus. P01a is grounded, and P02a is at x=70. Each has a Distance
-joint between the end face of the pad and a face of the revolution:
+Assemblies of two linked files, which are not in the corpus: the grounded pad
+P01a, and the revolution P02a at x=70 or the pad P16a, a cylinder of radius 2.5.
+Each has a Distance joint between an end face of P01a and a face of the other
+part:
 
-A02a: distance 0.
-A02b: distance 5, with P02a 5 mm higher.
+A02a: the last face of P01a and P02a, distance 0.
+A02b: A02a with distance 5, and P02a 5 mm higher.
+A03b: the first face of P01a and P02a, distance 5.
+A06a: the last face of P01a and the side face of P16a, distance 0.
+A06b: A06a with the frame on P01a reversed, and P16a below the face.
 
 Source: cad-fixture-recipes-creo/generated/freecad-<version>/<recipe>.FCStd.

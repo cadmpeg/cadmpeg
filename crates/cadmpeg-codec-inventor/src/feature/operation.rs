@@ -216,6 +216,8 @@ pub(crate) enum PatternLaw {
         /// step from one instance to the next when `step` is set.
         angle: Angle,
         count: u32,
+        /// The parameter that drives the count.
+        count_parameter: Option<cadmpeg_ir::design::ids::ParameterId>,
         step: bool,
         /// The copies the pattern does not make, counted from zero along the
         /// ring.

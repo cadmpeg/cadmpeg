@@ -10,7 +10,8 @@ fn member(kind: MemberKind, name: &str, family_name: &str) -> Member {
         kind,
         name: name.to_owned(),
         family_name: family_name.to_owned(),
-        frame: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        frame: None,
+        suppressed: None,
         config_name: None,
     }
 }

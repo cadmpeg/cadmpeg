@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::WallSide;
+use cadmpeg_ir::math::planar::segment::{counterclockwise_sweep, PlanarSegment};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -28,9 +29,9 @@ struct Piece {
 
 fn piece(curve: &PlanarCurve) -> Option<Piece> {
     let [start, end] = curve.ends()?.map(FinitePoint2::get);
-    let (swept, length) = match curve {
+    let (segment, length) = match curve {
         PlanarCurve::Line { .. } => (
-            start.u * end.v - end.u * start.v,
+            PlanarSegment::Line { start, end },
             (end.u - start.u).hypot(end.v - start.v),
         ),
         PlanarCurve::Arc {
@@ -39,23 +40,24 @@ fn piece(curve: &PlanarCurve) -> Option<Piece> {
             start: from,
             end: to,
         } => {
-            let radius = radius.get();
-            let mut sweep = (to.get() - from.get()).rem_euclid(TAU);
+            let mut sweep = counterclockwise_sweep(from.get(), to.get());
             if sweep == 0.0 {
                 sweep = TAU;
             }
-            (
-                radius * radius * sweep + center.u * (end.v - start.v)
-                    - center.v * (end.u - start.u),
-                radius * sweep,
-            )
+            let segment = PlanarSegment::Arc {
+                center: center.get(),
+                radius: *radius,
+                start_angle: from.get(),
+                end_angle: from.get() + sweep,
+            };
+            (segment, radius.get() * sweep)
         }
         _ => return None,
     };
     Some(Piece {
         start,
         end,
-        swept,
+        swept: segment.doubled_area(Point2::new(0.0, 0.0)),
         length,
     })
 }
@@ -74,7 +76,7 @@ fn joins(a: Point2, b: Point2) -> bool {
 /// bounds a signed area. Side1 is on the left of the chain and Side2 on its
 /// right where that area is zero or positive, and the reverse where it is
 /// negative.
-pub(super) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[WallSide; 2]> {
+pub(in crate::design_v11) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[WallSide; 2]> {
     let mut pieces = curves.iter().map(|curve| piece(curve));
     let first = pieces.next()??;
     let (start, mut end) = (first.start, first.end);
@@ -103,6 +105,50 @@ pub(super) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[WallSide; 2]> {
     } else {
         [WallSide::Left, WallSide::Right]
     })
+}
+
+/// Whether `curves` form one open chain in any order and in any sense. `None`
+/// where a curve is no line and no circular arc.
+pub(in crate::design_v11) fn is_open(curves: &[&PlanarCurve]) -> Option<bool> {
+    let mut rest = curves
+        .iter()
+        .map(|curve| piece(curve).map(|piece| [piece.start, piece.end]))
+        .collect::<Option<Vec<_>>>()?;
+    if rest.iter().any(|[start, end]| joins(*start, *end)) {
+        return Some(false);
+    }
+    // One or two ends meet at each point, and one end lies alone at two points.
+    let ends = rest.concat();
+    let mut alone = 0;
+    for end in &ends {
+        match ends.iter().filter(|other| joins(**other, *end)).count() {
+            1 => alone += 1,
+            2 => {}
+            _ => return Some(false),
+        }
+    }
+    if alone != 2 {
+        return Some(false);
+    }
+    let Some([mut low, mut high]) = rest.pop() else {
+        return Some(false);
+    };
+    while let Some(at) = rest
+        .iter()
+        .position(|ends| ends.iter().any(|end| joins(*end, low) || joins(*end, high)))
+    {
+        let [start, end] = rest.swap_remove(at);
+        if joins(start, high) {
+            high = end;
+        } else if joins(end, high) {
+            high = start;
+        } else if joins(start, low) {
+            low = end;
+        } else {
+            low = start;
+        }
+    }
+    Some(rest.is_empty())
 }
 
 #[cfg(test)]

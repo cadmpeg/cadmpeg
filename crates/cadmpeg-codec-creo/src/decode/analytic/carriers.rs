@@ -19,7 +19,7 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
 use crate::container::ContainerScan;
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 use crate::legacy_geometry::LegacySurfaceNamespace;
 use crate::topology::HalfEdgeId;
 use crate::vecmath::{dot, normalize, unit_length};
@@ -181,30 +181,17 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             continue;
         };
         source_carriers.mark_topology_bound_plane(id.clone());
-        annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            "plane_topology_boundary",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{}",
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
+            SurfaceRecord {
+                section: "VisibGeom",
+                offset: row.offset,
+                tag: "plane_topology_boundary",
+                object: format_args!("VisibGeom:{}", row.id),
             },
         )?;
         transferred += 1;

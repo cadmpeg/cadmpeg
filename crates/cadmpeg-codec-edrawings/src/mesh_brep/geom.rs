@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Small vector helpers, fast spatial hashing, and checked slot access.
+//! Small vector helpers, a grid of cells, and checked slot access.
 
 use std::collections::HashMap;
-use std::hash::{BuildHasher, Hasher};
 
 use cadmpeg_core::convert::truncate_f64_to_i64;
+use cadmpeg_ir::index::FastBuildHasher;
 
 use super::MeshBrepError;
 
@@ -16,71 +16,6 @@ pub(super) const NONE: u32 = u32::MAX;
 
 /// One cell of a spatial hash grid.
 pub(super) type Cell = [i64; 3];
-
-const FAST_HASH_K: u64 = 0x517c_c1b7_2722_0a95;
-
-/// Deterministic non-cryptographic hasher for integer grid keys.
-#[derive(Default)]
-pub(super) struct FastBuildHasher;
-
-pub(super) struct FastHasher(u64);
-
-impl BuildHasher for FastBuildHasher {
-    type Hasher = FastHasher;
-
-    fn build_hasher(&self) -> Self::Hasher {
-        FastHasher(0)
-    }
-}
-
-impl FastHasher {
-    fn mix(&mut self, bits: u64) {
-        // wrapping-exception: modular 64-bit hash mixing is defined modulo 2^64
-        self.0 = (self.0.rotate_left(5) ^ bits).wrapping_mul(FAST_HASH_K);
-    }
-}
-
-impl Hasher for FastHasher {
-    fn finish(&self) -> u64 {
-        let mut h = self.0;
-        h ^= h >> 33;
-        // wrapping-exception: modular 64-bit hash finalizer is defined modulo 2^64
-        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
-        h ^= h >> 33;
-        // wrapping-exception: modular 64-bit hash finalizer is defined modulo 2^64
-        h = h.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
-        h ^= h >> 33;
-        h
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            if let Ok(word) = <[u8; 8]>::try_from(chunk) {
-                self.mix(u64::from_ne_bytes(word));
-            }
-        }
-        for &byte in chunks.remainder() {
-            self.mix(u64::from(byte));
-        }
-    }
-
-    fn write_u32(&mut self, value: u32) {
-        self.mix(u64::from(value));
-    }
-
-    fn write_u64(&mut self, value: u64) {
-        self.mix(value);
-    }
-
-    fn write_i64(&mut self, value: i64) {
-        self.mix(u64::from_ne_bytes(value.to_ne_bytes()));
-    }
-
-    fn write_usize(&mut self, value: usize) {
-        self.write(&value.to_ne_bytes());
-    }
-}
 
 /// Convert a `u32` index to `usize`.
 pub(super) fn to_usize(value: u32) -> Result<usize, MeshBrepError> {
@@ -106,7 +41,7 @@ pub(super) struct SpatialGrid {
 impl SpatialGrid {
     pub(super) fn with_capacity(capacity: usize) -> Self {
         Self {
-            heads: HashMap::with_capacity_and_hasher(capacity, FastBuildHasher),
+            heads: HashMap::with_capacity_and_hasher(capacity, FastBuildHasher::default()),
             items: Vec::with_capacity(capacity),
             next: Vec::with_capacity(capacity),
         }

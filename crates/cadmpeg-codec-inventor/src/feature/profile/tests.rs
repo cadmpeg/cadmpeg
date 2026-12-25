@@ -12,10 +12,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::{
-    chord_turn, edge_name, encloses, EdgeName, LoopCurve, ProfileBody, ProfileEdge, ProfileIndex,
-    ProfileWire,
-};
+use super::{edge_name, EdgeName, LoopCurve, ProfileBody, ProfileEdge, ProfileIndex, ProfileWire};
 use crate::feature::{
     PmDcEntityStyleLinkPayload, PmDcKernelEntityLink, PmDcKernelEntityLinkPayload,
     PmDcLinkedHeader, ENTITY_STYLE_LINK_TYPE, KERNEL_ENTITY_LINK_TYPE,
@@ -490,7 +487,7 @@ fn rings_of_one_region_selection_nest_among_themselves() {
     let circle = |x: f64, radius: f64| {
         vec![LoopCurve::Circle {
             center: Point2::new(x, 0.0),
-            radius,
+            radius: PositiveLength::new(radius).expect("a radius"),
         }]
     };
     let rings = [
@@ -558,7 +555,7 @@ fn an_inner_loop_belongs_to_the_innermost_region_even_when_selected_later() {
         square(10.0),
         vec![LoopCurve::Circle {
             center: Point2::new(0.0, 0.0),
-            radius: 1.0,
+            radius: PositiveLength::new(1.0).expect("a radius"),
         }],
         square(5.0),
     ];
@@ -576,11 +573,11 @@ fn a_disjoint_inner_loop_requires_unmarked_containment() {
     let rings = [
         vec![LoopCurve::Circle {
             center: Point2::new(0.0, 0.0),
-            radius: 1.0,
+            radius: PositiveLength::new(1.0).expect("a radius"),
         }],
         vec![LoopCurve::Circle {
             center: Point2::new(4.0, 0.0),
-            radius: 1.0,
+            radius: PositiveLength::new(1.0).expect("a radius"),
         }],
     ];
     let nesting = super::ring_nesting(&rings).expect("nesting");
@@ -909,92 +906,6 @@ fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
     assert!(index_ambiguous
         .material("segment", SKETCH_ORDINAL, &sketch, &[20])
         .is_none());
-}
-
-/// A dense polyline through each curve of a closed loop.
-fn loop_polylines(curves: &[LoopCurve]) -> Vec<Vec<Point2>> {
-    // The 256 chords of each arc in these tests stay within 4e-5 of it, far
-    // inside the 0.01 band that the test skips.
-    curves
-        .iter()
-        .map(|curve| match *curve {
-            LoopCurve::Arc {
-                center,
-                radius,
-                start_angle,
-                sweep,
-            } => (0..=256)
-                .map(|step| {
-                    let angle = sweep.mul_add(f64::from(step) / 256.0, start_angle);
-                    Point2::new(
-                        radius.mul_add(angle.cos(), center.u),
-                        radius.mul_add(angle.sin(), center.v),
-                    )
-                })
-                .collect::<Vec<_>>(),
-            _ => {
-                let [start, end] = curve.ends();
-                vec![start, end]
-            }
-        })
-        .collect()
-}
-
-/// The winding number of a closed loop about `point`, from its polylines.
-fn polyline_winding(polylines: &[Vec<Point2>], point: Point2) -> f64 {
-    let mut turns = 0.0;
-    for pair in polylines.iter().flat_map(|polyline| polyline.windows(2)) {
-        turns += chord_turn(pair[0], pair[1], point);
-    }
-    turns / std::f64::consts::TAU
-}
-
-#[test]
-fn an_arc_turns_by_its_chord_and_the_segment_it_bounds() {
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
-    let arc = |center: (f64, f64), radius: f64, start_angle: f64, sweep: f64| LoopCurve::Arc {
-        center: Point2::new(center.0, center.1),
-        radius,
-        start_angle,
-        sweep,
-    };
-    let radius = 0.5_f64.sqrt();
-    // From (1, 0) over the top to (0, 0), on the circle about (0.5, -0.5).
-    let upper = arc((0.5, -0.5), radius, FRAC_PI_4, FRAC_PI_2);
-    let loops = [
-        // A lens: back along the circle about (0.5, 0.5).
-        vec![upper, arc((0.5, 0.5), radius, -3.0 * FRAC_PI_4, FRAC_PI_2)],
-        // A crescent: back the long way around that circle.
-        vec![upper, arc((0.5, 0.5), radius, -3.0 * FRAC_PI_4, -1.5 * PI)],
-    ];
-    for curves in &loops {
-        let polylines = loop_polylines(curves);
-        for i in 0..=40 {
-            for j in 0..=40 {
-                let point = Point2::new(
-                    f64::from(i).mul_add(0.05, -0.5),
-                    f64::from(j).mul_add(0.05, -1.0),
-                );
-                let near_curve = [(0.5, -0.5), (0.5, 0.5)].iter().any(|center| {
-                    ((point.u - center.0).hypot(point.v - center.1) - radius).abs() < 1.0e-2
-                });
-                if near_curve {
-                    continue;
-                }
-                assert_eq!(
-                    encloses(curves, point),
-                    Some(polyline_winding(&polylines, point).round() != 0.0),
-                    "{point:?}"
-                );
-            }
-        }
-    }
-    // A point inside the circle of an arc but on the far side of its chord.
-    let crescent = [
-        arc((0.5, 0.726), 0.882, -2.174, 1.206),
-        arc((0.5, -0.417), 0.651, 0.695, -4.531),
-    ];
-    assert_eq!(encloses(&crescent, Point2::new(0.898, 0.053)), Some(false));
 }
 
 #[test]

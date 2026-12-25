@@ -11,7 +11,7 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_parasolid::geometry::nurbs::BCurve;
+use cadmpeg_parasolid::geometry::nurbs::{self, BCurve};
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 
@@ -150,7 +150,7 @@ pub(crate) fn sample(
     let Some(BCurve::Planar(stored)) = sp
         .pointer("b_curve")
         .and_then(|index| nodes.get(&index).copied())
-        .and_then(|node| geometry::b_curve(nodes, node))
+        .and_then(|node| nurbs::b_curve_of(nodes, node))
     else {
         return Ok(None);
     };
@@ -240,7 +240,7 @@ pub(crate) fn sample_on_chart_blend(
     let Some(BCurve::Planar(stored)) = sp
         .pointer("b_curve")
         .and_then(|index| nodes.get(&index).copied())
-        .and_then(|node| geometry::b_curve(nodes, node))
+        .and_then(|node| nurbs::b_curve_of(nodes, node))
         .filter(|curve| !matches!(curve, BCurve::Planar(curve) if curve.weights().is_some()))
     else {
         return Ok(None);

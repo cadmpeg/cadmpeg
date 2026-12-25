@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Component occurrences from the `NeuAsmSld` component table
+//! Component occurrences from the `NeuAsmSld` component table or the legacy
+//! component features
 //! ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#9-assembly-component-table)).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +17,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::assembly::{Member, MemberKind, MemberTable, MemberTableStop, RowFault};
+use crate::assembly::{Components, Member, MemberKind, MemberTable, MemberTableStop, RowFault};
 use crate::container::ContainerScan;
 use crate::loss::CreoLossCode;
 
@@ -38,16 +39,26 @@ pub(super) fn transfer_assembly_members(
     transfer_losses: &mut Vec<LossNote>,
     source_carriers: &SourceUnitCarriers,
 ) -> Result<(), CodecError> {
-    let Some(table) = scan.assembly.as_ref() else {
+    let Some(components) = scan.assembly.as_ref() else {
         if declares_assembly(&scan.framing.version_line) && member_sections(scan).next().is_none() {
             transfer_losses.push(CreoLossCode::AssemblyMemberTableUnread.note(
-                "the header declares an assembly, but no NeuAsmSld section holds a component \
-                 table; no component occurrence transferred",
+                "the header declares an assembly, but the file holds neither a NeuAsmSld component \
+                 table nor a legacy feature list; no component occurrence transferred",
             ));
         }
         return Ok(());
     };
-    record_table_stop(scan, table, transfer_losses);
+    match components {
+        Components::Table(table) => record_table_stop(scan, table, transfer_losses),
+        Components::Features(features) => {
+            transfer_losses.extend(features.unread.iter().map(|component| {
+                CreoLossCode::AssemblyMemberTableUnread.note(format!(
+                    "component feature at offset {}: {}; its occurrence does not transfer",
+                    component.offset, component.reason
+                ))
+            }));
+        }
+    }
     let root = super::root_definition(ctx, ir)?.id.clone();
     let mut external_documents = BTreeMap::<String, ProductDefinitionId>::new();
     let mut definitions = Vec::new();
@@ -56,9 +67,10 @@ pub(super) fn transfer_assembly_members(
     let mut unresolved_placements = Vec::new();
     let mut unresolved_references = 0_usize;
     let mut configured_occurrences = 0_usize;
-    let mut transferred = 0_usize;
+    let mut placed = 0_usize;
+    let mut unplaced = Vec::new();
     let mut identifiers = BTreeSet::new();
-    for member in &table.members {
+    for member in components.members() {
         // The component identifier, with the row's offset where an earlier
         // row stores the same one.
         let key = if identifiers.insert(member.id) {
@@ -70,9 +82,19 @@ pub(super) fn transfer_assembly_members(
             &crate::identity::MODEL_OCCURRENCE,
             &key,
         )?;
-        let Some(transform) = member_transform(&member.frame) else {
-            unresolved_placements.push(id);
-            continue;
+        let transform = match &member.frame {
+            Some(frame) => {
+                let Some(transform) = member_transform(frame) else {
+                    unresolved_placements.push(id);
+                    continue;
+                };
+                placed += 1;
+                Some(transform)
+            }
+            None => {
+                unplaced.push(id.as_str().to_owned());
+                None
+            }
         };
         let document = member_document(member);
         let prototype = match document
@@ -114,7 +136,7 @@ pub(super) fn transfer_assembly_members(
         annotate(
             annotations,
             &id,
-            "NeuAsmSld",
+            super::coverage::source_section_ref(scan, member.offset),
             u64_from_index(member.offset),
             "assembly_member",
             Exactness::Derived,
@@ -123,11 +145,11 @@ pub(super) fn transfer_assembly_members(
         if member.config_name.is_some() {
             configured_occurrences += 1;
         }
-        let mut occurrence = Occurrence::new(id.clone(), prototype, Some(transform));
+        let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
+        occurrence.suppressed = member.suppressed;
         occurrence.name = Some(member.name.clone());
         source_carriers.admit_occurrence(ir, occurrence)?;
         owned.push(id);
-        transferred += 1;
     }
     ir.model.product_definitions.extend(definitions);
     if let Some(root) = ir
@@ -145,7 +167,7 @@ pub(super) fn transfer_assembly_members(
             external_documents.len()
         )));
     }
-    if configured_occurrences > 0 {
+    if configured_occurrences > 0 && components.table().is_some() {
         transfer_losses.push(CreoLossCode::AssemblyConfigurationNameAssumed.note(format!(
             "{configured_occurrences} component occurrence(s) carry a ConfigName attribute; \
              it is read as the prototype's family-table configuration name"
@@ -168,12 +190,19 @@ pub(super) fn transfer_assembly_members(
         )),
         );
     }
-    if transferred > 0 {
+    if !unplaced.is_empty() {
+        transfer_losses.push(CreoLossCode::AssemblyMemberTableUnread.note(format!(
+            "component feature(s) with a placed_flag other than 1 state no placement that the \
+             decoder reads; without a placement: {}",
+            unplaced.join(", ")
+        )));
+    }
+    if placed > 0 {
         transfer_losses.push(
             CreoLossCode::AssemblyConstraintsNotTransferred.note(format!(
-            "component placement constraints are not decoded; {transferred} occurrence(s) carry \
+                "component placement constraints are not decoded; {placed} occurrence(s) carry \
              their stored placements"
-        )),
+            )),
         );
     }
     Ok(())
@@ -248,43 +277,43 @@ pub(super) fn give_up_unread_tables(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
 ) -> Result<Vec<GivenUpPart>, CodecError> {
+    let transferred = scan.assembly.as_ref().and_then(Components::table);
     let mut given_up = Vec::new();
     for (field, fields, region, end) in member_sections(scan) {
-        let (kind, offset, cause, why) =
-            match scan.assembly.as_ref().filter(|table| table.offset == field) {
-                Some(table) => match table
-                    .stop
-                    .as_ref()
-                    .filter(|stop| rows_given_up(scan, table, stop))
-                {
-                    Some(stop) => (
-                        "component-rows",
-                        stop.offset,
-                        match stop.row {
-                            Some(RowFault::Unread) => Cause::Undecoded,
-                            _ => Cause::Unreadable,
-                        },
-                        table_stop(table, stop),
-                    ),
-                    None => continue,
-                },
-                None => (
-                    "component-table",
-                    field,
-                    Cause::Undecoded,
-                    format!(
-                        "{}: {}",
-                        CreoLossCode::AssemblyMemberTableUnread.kind(),
-                        if fields.len() > 1 {
-                            "the section holds more than one members field"
-                        } else if crate::assembly::member_table(region).is_some() {
-                            "another NeuAsmSld section also holds a component table"
-                        } else {
-                            "the members field header is not the table array form the reader reads"
-                        }
-                    ),
+        let (kind, offset, cause, why) = match transferred.filter(|table| table.offset == field) {
+            Some(table) => match table
+                .stop
+                .as_ref()
+                .filter(|stop| rows_given_up(scan, table, stop))
+            {
+                Some(stop) => (
+                    "component-rows",
+                    stop.offset,
+                    match stop.row {
+                        Some(RowFault::Unread) => Cause::Undecoded,
+                        _ => Cause::Unreadable,
+                    },
+                    table_stop(table, stop),
                 ),
-            };
+                None => continue,
+            },
+            None => (
+                "component-table",
+                field,
+                Cause::Undecoded,
+                format!(
+                    "{}: {}",
+                    CreoLossCode::AssemblyMemberTableUnread.kind(),
+                    if fields.len() > 1 {
+                        "the section holds more than one members field"
+                    } else if crate::assembly::member_table(region).is_some() {
+                        "another NeuAsmSld section also holds a component table"
+                    } else {
+                        "the members field header is not the table array form the reader reads"
+                    }
+                ),
+            ),
+        };
         let Some(bytes) = scan.framing.data.get(offset..end) else {
             continue;
         };

@@ -150,7 +150,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
             &source,
             &curves,
             &sketch_entities,
-            false
+            1.0e-7
         ),
         Some(vec![
             SketchProfileRegion::loops(1, vec![]).unwrap(),
@@ -212,7 +212,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
             &source,
             &curves,
             &sketch_entities,
-            false,
+            1.0e-7,
         )
     };
     assert_eq!(
@@ -288,7 +288,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
         &source,
         &curves,
         &sketch_entities,
-        false
+        1.0e-7
     )
     .is_none());
 
@@ -306,7 +306,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
         &source,
         &curves,
         &sketch_entities,
-        false
+        1.0e-7
     )
     .is_none());
 }
@@ -376,6 +376,102 @@ fn sheet_metal_profile_operand(
         },
     )
     .unwrap()
+}
+
+/// Sides 0 and 2 of the loop cross at (2, 2), so that the loop has two parts.
+#[test]
+fn a_ring_around_a_part_of_a_crossing_loop_is_not_the_loop() {
+    let placement = placement();
+    let sketch_id = neutral_sketch_id(&placement);
+    let curves = [
+        stream_sketch_curve(30, 100, 0),
+        stream_sketch_curve(31, 101, 0),
+        stream_sketch_curve(32, 102, 0),
+        stream_sketch_curve(33, 103, 0),
+    ];
+    let side = |primary: u64, geometry: SketchGeometry| {
+        SketchEntity::new(
+            neutral_sketch_curve_id(&sketch_id, primary, 0),
+            sketch_id.clone(),
+            geometry,
+        )
+    };
+    let line = |start: (f64, f64), end: (f64, f64)| {
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
+    };
+    // Half of a circle whose diameter is the first side, read as an ellipse.
+    let half_ellipse =
+        SketchGeometry::Curve(cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
+            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(2.0, 2.0)).unwrap(),
+            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [8.0_f64.sqrt(); 2]
+                .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
+            range: Some([-0.75, 0.25].map(|half_turns| {
+                cadmpeg_ir::scalar::Angle::new(half_turns * std::f64::consts::PI).unwrap()
+            })),
+        });
+    let source = Sketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        frame: crate::design::test_support::sketch_frame(),
+        origin: None,
+        profiles: vec![(100..104)
+            .map(|primary| SketchEntityUse {
+                entity: neutral_sketch_curve_id(&sketch_id, primary, 0),
+                reversed: false,
+            })
+            .collect()],
+        native_ref: None,
+    };
+    let selects_loop = |first: &SketchGeometry, ring: &[(u32, [u32; 2])]| {
+        let entities = [
+            side(100, first.clone()),
+            side(101, line((4.0, 4.0), (4.0, 0.0))),
+            side(102, line((4.0, 0.0), (0.0, 4.0))),
+            side(103, line((0.0, 4.0), (0.0, 0.0))),
+        ];
+        let members = ring
+            .iter()
+            .map(|(primary, piece)| region_member(*primary, false, *piece))
+            .collect();
+        let operand = sheet_metal_profile_operand(
+            &placement,
+            vec![DesignSketchProfileRegion {
+                member_count_offset: 0,
+                region_ordinal: 0,
+                hole: false,
+                members,
+            }],
+            Vec::new(),
+        );
+        let regions = resolved_sketch_profile_regions(
+            "stream", &operand, &source, &curves, &entities, 1.0e-7,
+        );
+        let whole = vec![SketchProfileRegion::loops(0, vec![]).unwrap()];
+        assert!(regions.is_none() || regions == Some(whole), "{regions:?}");
+        regions.is_some()
+    };
+    let straight = line((0.0, 0.0), (4.0, 4.0));
+
+    let part = [(100, [2, 2]), (101, [1, 1]), (102, [1, 2])];
+    assert!(!selects_loop(&straight, &part));
+    // The crossings of an ellipse are not read.
+    assert!(!selects_loop(&half_ellipse, &part));
+
+    let every_piece = [
+        (100, [1, 2]),
+        (100, [2, 2]),
+        (101, [1, 1]),
+        (102, [1, 2]),
+        (102, [2, 2]),
+    ];
+    assert!(selects_loop(&straight, &every_piece));
+    let every_curve = [(100, [2, 2]), (101, [1, 1]), (102, [1, 2]), (103, [1, 1])];
+    assert!(selects_loop(&straight, &every_curve));
+    // Only the crossing side divides side 0.
+    let older_count = [(100, [2, 2]), (101, [1, 1])];
+    assert!(selects_loop(&straight, &older_count));
 }
 
 type ScopeProfileBinder =

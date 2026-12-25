@@ -29,13 +29,13 @@ use crate::nurbs::proc_surface::{
     EmbeddedScaledCompoundLoft, EmbeddedScaledCompoundLoftBranch, EmbeddedScaledCompoundLoftShape,
     EmbeddedSkinSurface, EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface,
     EmbeddedSweepSurfaceLayout, EmbeddedVariableBlend, EmbeddedVertexBlend,
-    EmbeddedVertexBlendBoundaryGeometry, LegacySweepLayout, LoftProfileData,
+    EmbeddedVertexBlendBoundaryGeometry, LegacySweepLayout, LoftProfileData, OffsetSupport,
     ProceduralSurfaceCache, SweepLawOrFormula, TaperReference,
 };
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance};
+use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_to_domain};
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, BlendRadiusLaw, BlendSupport, RollingBallConstruction,
     RollingBallRadiusSelector, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
@@ -593,9 +593,10 @@ fn emit_carrier_surface_dense(
                     "procedural_surface",
                     brep_key!(i, ":support")
                 );
+                let geometry = emit_offset_support(out, i, &support_id, support, format);
                 out.surfaces.push(Surface {
                     id: support_id.clone(),
-                    geometry: support,
+                    geometry,
                     source_object: None,
                 });
                 let asm = match layout {
@@ -1967,6 +1968,51 @@ fn emit_net_surface(
     ))
 }
 
+/// The geometry of the offset support `support_id`. A helix support is stated
+/// as a construction that the support surface owns.
+fn emit_offset_support(
+    out: &mut AsmBrep,
+    i: i64,
+    support_id: &SurfaceId,
+    support: OffsetSupport,
+    format: IdFormat,
+) -> SurfaceGeometry {
+    match support {
+        OffsetSupport::Surface(geometry) => geometry,
+        OffsetSupport::Helix(construction) => {
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_surface",
+                brep_key!(i, ":support:construction")
+            );
+            helix_support_geometry(out, support_id, construction_id, construction)
+        }
+    }
+}
+
+/// The geometry of a `helix_spl_line` support surface. The helix stores no
+/// cache, so `support_id` owns its construction as `construction_id`.
+fn helix_support_geometry(
+    out: &mut AsmBrep,
+    support_id: &SurfaceId,
+    construction_id: ProceduralSurfaceId,
+    construction: Box<cadmpeg_ir::geometry::helix::HelixSurfaceConstruction>,
+) -> SurfaceGeometry {
+    out.procedural_surfaces.push((
+        support_id.clone(),
+        ProceduralSurface::new(
+            construction_id.clone(),
+            ProceduralSurfaceDefinition::Helix { construction },
+            None,
+        ),
+    ));
+    SurfaceGeometry::Procedural {
+        construction: construction_id,
+        cache: None,
+    }
+}
+
 fn emit_sweep_surface(
     out: &mut AsmBrep,
     i: i64,
@@ -3242,6 +3288,7 @@ fn emit_carrier_curve_dense(
     });
     let surface_start = out.surfaces.len();
     let curve_start = out.curves.len();
+    let construction_start = out.procedural_surfaces.len();
     let mut helix_axis_assumed = false;
     let procedural = match procedural_curve_defs.remove(&i) {
         Some(super::ProceduralCurveSource::Cached {
@@ -3318,8 +3365,11 @@ fn emit_carrier_curve_dense(
                         )
                     }
                     ProceduralCurveConstruction::Intersection(embedded, discontinuity_flag) => {
-                        let surfaces = emit_curve_supports(out, i, format, embedded.surfaces.map(crate::nurbs::proc_curve::SupportSlot::into_surface));
-                        let pcurves = embedded.pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
+                        let surfaces =
+                            emit_curve_support_slots(out, i, format, embedded.surfaces);
+                        let pcurves = embedded
+                            .pcurves
+                            .map(|pcurve| pcurve.map(nurbs_support_pcurve));
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
                             context: cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                                 into_support_sides(surfaces, pcurves),
@@ -3380,27 +3430,10 @@ fn emit_carrier_curve_dense(
                             solved_domain.ok_or("missing procedural curve cache domain")?,
                         );
                         let [first, second] = context.surfaces;
-                        let mut emit_support =
-                            |side,
-                             slot: crate::nurbs::proc_curve::SupportSlot|
-                             -> Result<_, CarrierCurveError> {
-                                let Some(geometry) = slot.into_surface() else {
-                                    return Ok(None);
-                                };
-                                let id = brep_id!(
-                                    format,
-                                    SurfaceId,
-                                    "procedural_curve",
-                                    brep_key!(i, ":deformable_support", side)
-                                );
-                                out.surfaces.push(Surface {
-                                    id: id.clone(),
-                                    geometry,
-                                    source_object: None,
-                                });
-                                Ok(Some(id))
-                            };
-                        let support_ids = [emit_support(0, first)?, emit_support(1, second)?];
+                        let mut emit_support = |side, slot| {
+                            emit_support_slot(out, format, brep_key!(i, ":deformable_support", side), slot)
+                        };
+                        let support_ids = [emit_support(0, first), emit_support(1, second)];
                         let pcurves = context.pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
                         let source = match embedded.source {
                         crate::nurbs::proc_curve::EmbeddedDeformableSource::Curve(geometry) => {
@@ -3578,6 +3611,7 @@ fn emit_carrier_curve_dense(
         Err(CarrierCurveError::Invalid(cause)) => {
             out.surfaces.truncate(surface_start);
             out.curves.truncate(curve_start);
+            out.procedural_surfaces.truncate(construction_start);
             count_kind(&mut out.stats.procedural_curve_kinds, cause);
         }
     }
@@ -3621,14 +3655,7 @@ fn emit_surface_curve_layout<F>(
             )
         }
     };
-    let surfaces = emit_curve_supports(
-        out,
-        i,
-        format,
-        embedded
-            .surfaces
-            .map(crate::nurbs::proc_curve::SupportSlot::into_surface),
-    );
+    let surfaces = emit_curve_support_slots(out, i, format, embedded.surfaces);
     let pcurves = embedded
         .pcurves
         .map(|pcurve| pcurve.map(nurbs_support_pcurve));
@@ -3730,14 +3757,7 @@ fn emit_surface_offset_curve(
             (context, false, base_endpoints, Some(form))
         }
     };
-    let support_ids = emit_curve_supports(
-        out,
-        i,
-        format,
-        context
-            .surfaces
-            .map(crate::nurbs::proc_curve::SupportSlot::into_surface),
-    );
+    let support_ids = emit_curve_support_slots(out, i, format, context.surfaces);
     let pcurves = context
         .pcurves
         .map(|pcurve| pcurve.map(nurbs_support_pcurve));
@@ -3766,6 +3786,50 @@ fn emit_surface_offset_curve(
             .map_err(|_| "surface-offset fields are not finite and ordered")?,
         ),
     )
+}
+
+/// Emit the surface of one curve support slot under `key`, with the
+/// construction of a cacheless slot, and give its id.
+fn emit_support_slot(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    key: cadmpeg_ir::ids::IdentityKey,
+    slot: crate::nurbs::proc_curve::SupportSlot,
+) -> Option<SurfaceId> {
+    use crate::nurbs::proc_curve::SupportSlot;
+    let id = brep_id!(format, SurfaceId, "procedural_curve", key.clone());
+    let geometry = match slot {
+        SupportSlot::Absent | SupportSlot::DeclaredOnly => return None,
+        SupportSlot::Surface(geometry) => geometry,
+        SupportSlot::HelixLine(construction) => {
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_curve",
+                brep_key!(key, ":construction")
+            );
+            helix_support_geometry(out, &id, construction_id, construction)
+        }
+    };
+    out.surfaces.push(Surface {
+        id: id.clone(),
+        geometry,
+        source_object: None,
+    });
+    Some(id)
+}
+
+/// Emit the surfaces of the two support slots of an intcurve context.
+fn emit_curve_support_slots(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    slots: [crate::nurbs::proc_curve::SupportSlot; 2],
+) -> [Option<SurfaceId>; 2] {
+    let [first, second] = slots;
+    let mut emit_support =
+        |side, slot| emit_support_slot(out, format, brep_key!(i, ":support", side), slot);
+    [emit_support(0, first), emit_support(1, second)]
 }
 
 fn emit_curve_support_surface(
@@ -3865,24 +3929,19 @@ fn emit_spring_curve(
         EmbeddedSpringLayout::CacheFirst { context } => {
             let (context, form) = (*context)
                 .into_intersection(solved_domain.ok_or("missing procedural curve cache domain")?);
-            let [first_surface, second_surface] = context
-                .surfaces
-                .map(crate::nurbs::proc_curve::SupportSlot::into_surface);
+            let [first_surface, second_surface] =
+                emit_curve_support_slots(out, i, format, context.surfaces);
             let [first_pcurve, second_pcurve] = context.pcurves;
             cadmpeg_ir::geometry::surface_curves::SpringLayout::CacheFirst {
                 context:
                     cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                         [
                             cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                surface: first_surface.map(|surface| {
-                                    emit_curve_support_surface(out, i, format, 0, surface)
-                                }),
+                                surface: first_surface,
                                 pcurve: first_pcurve.map(emit_pcurve).map(Into::into),
                             },
                             cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                surface: second_surface.map(|surface| {
-                                    emit_curve_support_surface(out, i, format, 1, surface)
-                                }),
+                                surface: second_surface,
                                 pcurve: second_pcurve.map(emit_pcurve).map(Into::into),
                             },
                         ],
@@ -3968,14 +4027,7 @@ fn emit_law_curve(
             )
         }
     };
-    let surfaces = emit_curve_supports(
-        out,
-        i,
-        format,
-        embedded
-            .surfaces
-            .map(crate::nurbs::proc_curve::SupportSlot::into_surface),
-    );
+    let surfaces = emit_curve_support_slots(out, i, format, embedded.surfaces);
     let pcurves = embedded
         .pcurves
         .map(|pcurve| pcurve.map(nurbs_support_pcurve));
@@ -5584,25 +5636,15 @@ pub fn clamp_to_knot_domain(
     interval: cadmpeg_ir::topology::ParameterInterval,
     curve: &NurbsCurve,
 ) -> cadmpeg_ir::topology::ParameterInterval {
-    let Some([lower, upper]) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-    else {
+    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve) else {
         return interval;
     };
-    let near = |value: f64, knot: f64| {
-        (value - knot).abs() <= EPS_TOLERANT_COEDGE_KNOT_END * knot.abs().max(1.0)
-    };
+    let [below, above] = domain
+        .endpoints()
+        .map(|knot| EPS_TOLERANT_COEDGE_KNOT_END * knot.abs().max(1.0));
     let [start, end] = interval.endpoints();
-    let start = if start < lower && near(start, lower) {
-        lower
-    } else {
-        start
-    };
-    let end = if end > upper && near(end, upper) {
-        upper
-    } else {
-        end
-    };
+    let start = snap_to_domain(start, domain, [below, 0.0]);
+    let end = snap_to_domain(end, domain, [0.0, above]);
     cadmpeg_ir::units::FiniteVector::new([start, end])
         .and_then(|endpoints| {
             cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(endpoints).ok()

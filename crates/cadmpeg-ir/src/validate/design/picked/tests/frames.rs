@@ -14,7 +14,8 @@ use crate::design::construction::{
 use crate::design::container::{Container, OrderedKind, Rollback};
 use crate::design::refs::{EntityRef, Member};
 use crate::design::selection::{
-    Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+    Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, PrincipalEntity,
+    Selection,
 };
 use crate::document::CadIr;
 use crate::math::{Point3, Vector3};
@@ -275,14 +276,15 @@ fn a_container_of_a_definition_that_an_occurrence_places_reads_the_definition_s_
 }
 
 /// A point stated `Coincident` with the definition's origin, resolved at
-/// height `active` and, in configuration `large`, at height `large`.
-fn on_origin(active: f64, large: f64) -> Construction<kinds::Point> {
+/// height `active` and, in configuration `large`, at height `large`. `context`
+/// names the definition where it is another one.
+fn on_origin(active: f64, large: f64, context: Option<PickContext>) -> Construction<kinds::Point> {
     let origin = Picked {
         target: PickTarget::Principal {
             entity: PrincipalEntity::Origin,
             container: None,
         },
-        context: None,
+        context,
         native: None,
         domain: None,
         witness: None,
@@ -335,7 +337,7 @@ fn misses_in_large(rise: f64, value: f64) -> usize {
         fixture::id("configuration", "large"),
         frame([0.0, 0.0, rise], 1.0),
     );
-    with(&mut ir, |ir| bore(ir, on_origin(-100.0, value)));
+    with(&mut ir, |ir| bore(ir, on_origin(-100.0, value, None)));
     ruled(&ir, MISSES).len()
 }
 
@@ -344,4 +346,18 @@ fn a_value_in_a_configuration_reads_the_placement_resolved_in_it() {
     assert_eq!(misses_in_large(100.0, -100.0), 0);
     assert_eq!(misses_in_large(50.0, -50.0), 0);
     assert_eq!(misses_in_large(50.0, -100.0), 1);
+}
+
+#[test]
+fn a_principal_entity_of_another_definition_is_not_read_in_the_construction_s_frame() {
+    let elsewhere = PickContext::Definition(DefinitionRef {
+        definition: fixture::id("definition", "elsewhere"),
+        configuration: None,
+    });
+    for (context, judged) in [(None, true), (Some(elsewhere), false)] {
+        let mut ir = fixture::document();
+        contained(&mut ir, Some(frame([0.0, 0.0, 0.0], 1.0)), [0.0, 0.0, 0.0]);
+        with(&mut ir, |ir| bore(ir, on_origin(5.0, 5.0, context)));
+        assert_eq!(!ruled(&ir, MISSES).is_empty(), judged);
+    }
 }

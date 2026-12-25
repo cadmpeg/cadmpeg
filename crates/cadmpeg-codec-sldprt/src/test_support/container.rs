@@ -147,8 +147,6 @@ pub(crate) fn sldprt_with_body_and_envelope(body: &[u8]) -> Vec<u8> {
     configuration[107] = 3;
     configuration[117..125].copy_from_slice(&132_537_600_000_000_000u64.to_le_bytes());
     payload.extend_from_slice(&configuration);
-    payload.extend_from_slice(b"moLengthUserUnits_c");
-    payload.extend_from_slice(&[0xff, 0xfe, 0xff, 4, b'I', 0, b'N', 0]);
     f.extend(make_block(0x43, "SWObjects", &payload));
     let mut part = vec![255, 255, 1, 0, 8, 0];
     part.extend_from_slice(b"moPart_c");

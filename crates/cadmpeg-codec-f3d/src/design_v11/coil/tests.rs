@@ -577,6 +577,54 @@ fn a_coil_support_names_its_one_registered_origin_plane() {
 }
 
 #[test]
+fn a_short_compact_coil_is_read_through_the_compact_lanes_with_a_loss() {
+    use crate::layout::{
+        coil_short_ten_reference_compact_scope as short, coil_ten_reference_compact_prologue as ten,
+    };
+    let coil = |length: Option<usize>| {
+        let mut coil = stored();
+        coil.operation = Some(RecordedValue {
+            value: DesignExtrudeOperation::NewBody,
+            offset: cadmpeg_core::decode::u64_from_index(ten::OPERATION),
+        });
+        let mut document = document(coil, None);
+        document.records.design_parameter_scopes[0]
+            .try_edit(|draft| {
+                draft.reference_members =
+                    crate::records::identity::ReferenceRun::unlocated((101..111).collect());
+                if let Some(length) = length {
+                    draft.paired_byte_offset =
+                        draft.byte_offset + cadmpeg_core::decode::u64_from_index(length);
+                }
+                draft.layout_fixture_frame();
+            })
+            .unwrap();
+        document.stated()
+    };
+    for (length, assumed) in [(None, false), (Some(short::LEN), true)] {
+        let stated = coil(length);
+        assert_eq!(
+            stated.noted(F3dLossCode::CoilShortControlsAssumed),
+            assumed,
+            "{length:?}"
+        );
+        assert!(stated.complete(), "{:?}", stated.losses);
+        assert_eq!(
+            section(&stated).0,
+            &SectionShape::Circle {
+                diameter: Some(dimension("SectionSize")),
+                inner_diameter: None,
+            }
+        );
+        assert_eq!(
+            swept(&stated).helix.hand,
+            Some(Dimension::Literal(Hand::Right))
+        );
+        assert_eq!(swept(&stated).output.boolean, Some(Boolean::NewBody));
+    }
+}
+
+#[test]
 fn a_long_coil_takes_its_target_group_before_or_after_the_other_references() {
     for (role, ordinal, read) in [
         (DesignOperandRole::BODIES_A, 0, true),

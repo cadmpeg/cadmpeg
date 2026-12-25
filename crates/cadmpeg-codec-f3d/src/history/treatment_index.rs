@@ -2,9 +2,9 @@
 //! Discover treatment supports once per immutable topology transition.
 use super::blend_spine::{blend_spines, BlendSpine, EdgeRows};
 use super::topology_cache::BoundaryEdges;
-use super::topology_rows::unique_rows;
 use super::treatment_candidates::treatment_face_supports;
 use crate::history_records::fast_map::FastMap;
+use crate::history_records::keyed_rows::unique_rows;
 use crate::history_records::AsmHistoricalTopology;
 use std::sync::Arc;
 

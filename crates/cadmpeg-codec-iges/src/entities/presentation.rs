@@ -18,7 +18,7 @@ use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, Copy)]
 struct TextFontDefinition {
@@ -161,30 +161,31 @@ fn directory_line_weight_is_semantic(entry: &DirectoryEntry, global_table: Globa
     !(matches!(global_table, GlobalTable::V4_0) && matches!(entry.entity_type, 124 | 314 | 406))
 }
 
-fn appearance(
-    model: &mut Model,
-    id: AppearanceId,
-    name: Option<String>,
-    color: Color,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    if model.appearances.iter().all(|item| item.id != id) {
+/// The appearances that the colors of the file have given the model.
+#[derive(Default)]
+struct Colors(HashSet<AppearanceId>);
+
+impl Colors {
+    /// States the appearance `id` of `color` where the model has none yet.
+    fn state(
+        &mut self,
+        model: &mut Model,
+        id: &AppearanceId,
+        name: Option<String>,
+        color: Color,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(), CodecError> {
+        if self.0.contains(id) {
+            return Ok(());
+        }
         ctx.charge_entities(1, "iges_geometry_presentation")?;
+        self.0.insert(id.clone());
         model.appearances.push(Appearance {
-            id,
             name,
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: Some("IGES color".to_string()),
-            category: None,
-            base_color: Some(color),
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
+            ..Appearance::of_color(id.clone(), "IGES color", color)
         });
+        Ok(())
     }
-    Ok(())
 }
 
 fn text_font_definition(
@@ -276,6 +277,7 @@ pub(super) fn project(
     let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
+    let mut colors = Colors::default();
     let mut defined = BTreeMap::new();
     let mut text_fonts = BTreeMap::new();
     for entry in directory
@@ -519,9 +521,9 @@ pub(super) fn project(
             continue;
         };
         defined.insert(entry.sequence, color);
-        appearance(
+        colors.state(
             &mut ir.model,
-            crate::ids::appearance_color(&crate::ids::Stem::directory(entry.sequence)),
+            &crate::ids::appearance_color(&crate::ids::Stem::directory(entry.sequence)),
             name,
             color,
             ctx,
@@ -612,33 +614,30 @@ pub(super) fn project(
         }
     }
 
-    for index in 0..ir.geometry.bodies.len() {
-        let body_id = ir.geometry.bodies[index].id.clone();
-        let Some((sequence, color_number)) = sequences
-            .body(&body_id)
-            .and_then(|sequence| Some((sequence, entries.get(&sequence)?.color?)))
+    let bodies = ir.geometry.bodies.iter().map(|body| {
+        let target = AppearanceTarget::Body(body.id.clone());
+        (sequences.body(&body.id), crate::ids::Word::Body, target)
+    });
+    let faces = ir.geometry.faces.iter().map(|face| {
+        let target = AppearanceTarget::Face(face.id.clone());
+        (sequences.face(&face.id), crate::ids::Word::Face, target)
+    });
+    for (sequence, word, target) in bodies.chain(faces) {
+        let Some((sequence, color_number)) =
+            sequence.and_then(|sequence| Some((sequence, entries.get(&sequence)?.color?)))
         else {
             continue;
         };
-        let Some((appearance_id, color)) = resolve(color_number)? else {
+        let Some((appearance, color)) = resolve(color_number)? else {
             continue;
         };
-        appearance(&mut ir.model, appearance_id.clone(), None, color, ctx)?;
-
+        colors.state(&mut ir.model, &appearance, None, color, ctx)?;
         ctx.charge_entities(1, "iges_geometry_presentation")?;
-        ir.model.appearance_bindings.push(AppearanceBinding {
-            id: crate::ids::appearance_binding(&crate::ids::Stem::word_directory(
-                crate::ids::Word::Body,
-                sequence,
-            )),
-            target: AppearanceTarget::Body(body_id).into(),
-            appearance: appearance_id,
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
+        ir.model.appearance_bindings.push(AppearanceBinding::new(
+            crate::ids::appearance_binding(&crate::ids::Stem::word_directory(word, sequence)),
+            target,
+            appearance,
+        ));
     }
     for body in &mut ir.geometry.bodies {
         let Some(sequence) = sequences.body(&body.id) else {
@@ -700,34 +699,6 @@ pub(super) fn project(
         }
     }
 
-    for index in 0..ir.geometry.faces.len() {
-        let face_id = ir.geometry.faces[index].id.clone();
-        let Some((sequence, color_number)) = sequences
-            .face(&face_id)
-            .and_then(|sequence| Some((sequence, entries.get(&sequence)?.color?)))
-        else {
-            continue;
-        };
-        let Some((appearance_id, color)) = resolve(color_number)? else {
-            continue;
-        };
-        appearance(&mut ir.model, appearance_id.clone(), None, color, ctx)?;
-
-        ctx.charge_entities(1, "iges_geometry_presentation")?;
-        ir.model.appearance_bindings.push(AppearanceBinding {
-            id: crate::ids::appearance_binding(&crate::ids::Stem::word_directory(
-                crate::ids::Word::Face,
-                sequence,
-            )),
-            target: AppearanceTarget::Face(face_id).into(),
-            appearance: appearance_id,
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
-    }
     carriers::state(
         ir,
         &carriers::Sources {
@@ -738,6 +709,7 @@ pub(super) fn project(
             sequences,
         },
         &resolve,
+        &mut colors,
         ctx,
         &mut losses,
     )?;

@@ -81,13 +81,19 @@ fn decode_stops_cursor_records_after_an_overlong_nested_count() {
     );
 
     let definitions = &native.arenas()["attribute_table_definitions"];
-    for definition in definitions {
-        let attributes = definition.fields().unwrap()["attributes"]
+    let attributes = |definition: usize| {
+        definitions[definition].fields().unwrap()["attributes"]
             .as_array()
             .unwrap()
-            .clone();
-        assert!(attributes.is_empty());
-    }
+            .clone()
+    };
+    assert!(attributes(0).is_empty());
+    // The end of the record leaves out the display template of the last value.
+    let paired = attributes(1);
+    assert_eq!(paired.len(), 1);
+    let values = paired[0]["values"].as_array().unwrap();
+    assert_eq!(values.len(), 2);
+    assert!(values[1]["display_template"].is_null());
     assert_eq!(
         definitions[0].fields().unwrap()["declared_attribute_count"],
         2

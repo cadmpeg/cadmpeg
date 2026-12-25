@@ -25,6 +25,17 @@ fn operations(features: &[Feature]) -> Operations {
         .collect()
 }
 
+/// The edges of `selectors` in a stream that holds only `records`.
+fn selected(
+    ctx: &DecodeContext<'_>,
+    records: &[Record],
+    selectors: &[StoredSelector],
+    schema: u32,
+) -> Result<HashMap<u32, SelectedEdge>, CodecError> {
+    let subtypes = SubtypeTable::from_records(records);
+    super::selected(ctx, records, &subtypes, selectors, schema)
+}
+
 /// Join native edge records and return the historical edge groups read.
 fn project(
     ctx: &DecodeContext<'_>,
@@ -178,6 +189,35 @@ fn selector_forms_check_array_counts_secondary_names_and_suffix() {
             )
             .expect("framed refusal")
             .is_none());
+        }
+    }
+}
+
+#[test]
+fn a_direct_selector_that_differs_in_a_control_stays_unparsed() {
+    type Edit = fn(&mut DirectSelector);
+    let edits: [(&str, Edit); 4] = [
+        ("state is zero", |fields| fields.state = 0),
+        ("topology and naming words differ", |fields| {
+            fields.naming = 3;
+        }),
+        ("qualifier", |fields| fields.qualifier = 1),
+        ("suffix", |fields| fields.suffix = 1),
+    ];
+    for version in [16, 19, 23, 29] {
+        for (label, edit) in edits {
+            // A qualifier word exists only outside versions 16, 17 and 19 to 21.
+            if label == "qualifier" && matches!(version, 16 | 19) {
+                continue;
+            }
+            let mut fields = DirectSelector::new();
+            edit(&mut fields);
+            assert!(
+                parse(View::over_retained(&fields.bytes(version)), version)
+                    .expect("framed refusal")
+                    .is_none(),
+                "{label} in version {version}"
+            );
         }
     }
 }

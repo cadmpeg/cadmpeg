@@ -81,7 +81,15 @@ fn every_small_choice_agrees_with_a_trial_of_all_ways() {
         let mut ways = Vec::new();
         all(&choices, &mut Vec::new(), &mut ways);
         match found(&choices) {
-            Some(matching) => assert!(ways.contains(&matching.into_partners()), "{choices:?}"),
+            Some(matching) => {
+                let possible = matching.possible(|item| choices[item].iter().copied());
+                for (item, partners) in choices.iter().enumerate() {
+                    let mut taken = partners.clone();
+                    taken.retain(|partner| ways.iter().any(|way| way[item] == *partner));
+                    assert_eq!(possible[item], taken, "{choices:?}");
+                }
+                assert!(ways.contains(&matching.into_partners()), "{choices:?}");
+            }
             None => assert!(ways.is_empty(), "{choices:?}"),
         }
         let single = if let [way] = ways.as_slice() {

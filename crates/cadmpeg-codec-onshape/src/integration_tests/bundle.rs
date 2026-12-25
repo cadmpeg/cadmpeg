@@ -586,15 +586,23 @@ fn rest_zero_defaults_and_empty_constraints_can_be_omitted() {
 
 #[test]
 fn unsupported_variants_and_unresolved_quantities_get_named_losses() {
-    for (field, expected) in [
-        ("radius", "radius"),
+    for (field, code, expected) in [
+        ("radius", "onshape/parameter.expression-text", "radius"),
         (
             "tangentPropagation",
+            "onshape/history.not-supported",
             "tangent propagation needs complete input vertices and endpoint tangents",
         ),
-        ("isVariable", "isVariable"),
-        ("deterministicIds", "deterministic"),
-        ("crossSection", "circular constant-radius"),
+        (
+            "deterministicIds",
+            "onshape/history.not-supported",
+            "deterministic",
+        ),
+        (
+            "crossSection",
+            "onshape/history.design-operation-unresolved",
+            "outside the circular edge form",
+        ),
     ] {
         let bytes = changed(&fixture("plate-fillet"), |path, value| {
             if path.ends_with("features.json") {
@@ -613,9 +621,10 @@ fn unsupported_variants_and_unresolved_quantities_get_named_losses() {
         });
         let (_, report) = read(&bytes).unwrap();
         assert!(
-            report.losses().iter().any(|loss| loss.code.as_deref()
-                == Some("onshape/history.not-supported")
-                && loss.detail.contains(expected)),
+            report
+                .losses()
+                .iter()
+                .any(|loss| loss.code.as_deref() == Some(code) && loss.detail.contains(expected)),
             "{field}: {:?}",
             report.losses()
         );
@@ -846,11 +855,11 @@ fn hole_standards_and_drill_points_outside_the_mapping_name_their_loss() {
     for (edit, reason) in [
         (
             json!({"parameterId": "standardTappedOrClearance", "value": {"standard": "ISO", "size": "M4", "type": "Pipe"}}),
-            "hole standard type is not supported yet",
+            "the hole standard is outside the clearance and tapped forms",
         ),
         (
             json!({"parameterId": "tipAngle", "expression": "200 deg"}),
-            "drill point angle is not supported yet",
+            "tipAngle is outside the drill-point range",
         ),
     ] {
         let bytes = changed(&fixture("hole-forms"), |path, value| {

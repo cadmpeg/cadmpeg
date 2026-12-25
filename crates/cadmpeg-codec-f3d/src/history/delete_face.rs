@@ -12,7 +12,8 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use cadmpeg_core::matching;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// One distinct member of a group: its record index, its operands, the face
 /// that they select, and the deleted faces that its recipe leaves as
@@ -97,51 +98,28 @@ fn assign(
     faces: &BTreeSet<i64>,
     work: &WorkBudget,
 ) -> Result<Option<Vec<i64>>, BudgetExhausted> {
-    let mut chosen = vec![None; members.len()];
-    let mut owners = BTreeMap::<i64, usize>::new();
-    for (start, member) in members.iter().enumerate() {
-        if member.candidates.is_none() {
-            continue;
-        }
-        // Search a free face through the faces that earlier members can swap.
-        let mut found_by = BTreeMap::<i64, usize>::new();
-        let mut queue = VecDeque::from([start]);
-        let mut free = None;
-        'search: while let Some(at) = queue.pop_front() {
-            for &face in members[at].candidates.iter().flatten() {
-                if !work.charge_by(1) {
-                    return Err(BudgetExhausted);
-                }
-                if !faces.contains(&face) || found_by.contains_key(&face) {
-                    continue;
-                }
-                found_by.insert(face, at);
-                if let Some(&owner) = owners.get(&face) {
-                    queue.push_back(owner);
-                } else {
-                    free = Some(face);
-                    break 'search;
-                }
-            }
-        }
-        let Some(mut face) = free else {
-            return Ok(None);
-        };
-        while let Some(&at) = found_by.get(&face) {
-            owners.insert(face, at);
-            let Some(previous) = chosen[at].replace(face) else {
-                break;
-            };
-            face = previous;
-        }
-    }
-    let mut left = faces
+    let candidates = members
         .iter()
-        .copied()
-        .filter(|face| !owners.contains_key(face));
-    Ok(chosen
-        .into_iter()
-        .map(|face| face.or_else(|| left.next()))
+        .filter_map(|member| member.candidates.as_ref())
+        .collect::<Vec<_>>();
+    let matching = matching::complete_within(
+        candidates.len(),
+        |item| candidates[item].intersection(faces).copied(),
+        || work.charge().then_some(()).ok_or(BudgetExhausted),
+    )?;
+    let Some(matching) = matching else {
+        return Ok(None);
+    };
+    let chosen = matching.into_partners();
+    let taken = chosen.iter().copied().collect::<BTreeSet<_>>();
+    let mut chosen = chosen.into_iter();
+    let mut left = faces.difference(&taken).copied();
+    Ok(members
+        .iter()
+        .map(|member| match member.candidates {
+            Some(_) => chosen.next(),
+            None => left.next(),
+        })
         .collect())
 }
 

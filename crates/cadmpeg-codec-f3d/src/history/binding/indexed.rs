@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::dense::{DenseId, SlotId, SlotInterner};
 use super::Slots;
 use crate::history::rows::Rows;
-use crate::history_records::fast_map::FastMap;
 use crate::history_records::{
     AsmHistoricalBodyDesignLink, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
@@ -11,18 +11,14 @@ use crate::history_records::{
     AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius,
     AsmHistoricalTopology,
 };
-use std::collections::hash_map::Entry;
 
 /// One bit per topology family.
 type Families = u64;
 
-/// Dense slot-to-index map with direct array indexing for `0..direct_cap` and
-/// a hash overflow table for sparse or negative synthetic keys.
+/// The dense slots of the topology with the families and the edit marks of each.
 #[derive(Default)]
 struct SlotTable {
-    direct_cap: usize,
-    overflow: FastMap<i64, u32>,
-    overflow_slots: Vec<i64>,
+    interner: SlotInterner,
     families: Vec<Families>,
     marks: Vec<u32>,
     written: Vec<Families>,
@@ -32,9 +28,7 @@ struct SlotTable {
 impl SlotTable {
     fn with_direct_cap(direct_cap: usize) -> Self {
         Self {
-            direct_cap,
-            overflow: FastMap::default(),
-            overflow_slots: Vec::new(),
+            interner: SlotInterner::new(direct_cap),
             families: std::iter::repeat_n(0, direct_cap).collect(),
             marks: std::iter::repeat_n(0, direct_cap).collect(),
             written: std::iter::repeat_n(0, direct_cap).collect(),
@@ -43,55 +37,19 @@ impl SlotTable {
     }
 
     #[inline]
-    fn has_overflow(&self) -> bool {
-        !self.overflow_slots.is_empty()
-    }
-
-    #[inline]
     fn get(&self, slot: i64) -> Option<usize> {
-        if slot >= 0 {
-            if let Ok(idx) = usize::try_from(slot) {
-                if idx < self.direct_cap {
-                    return Some(idx);
-                }
-            }
-        }
-        self.overflow
-            .get(&slot)
-            .and_then(|&id| usize::try_from(id).ok())
+        self.interner.get(slot).map(DenseId::idx)
     }
 
     #[inline]
     fn intern(&mut self, slot: i64) -> Option<usize> {
-        if slot >= 0 {
-            if let Ok(idx) = usize::try_from(slot) {
-                if idx < self.direct_cap {
-                    return Some(idx);
-                }
-            }
+        let idx = self.interner.intern(slot)?.idx();
+        if idx == self.families.len() {
+            self.families.push(0);
+            self.marks.push(0);
+            self.written.push(0);
         }
-        match self.overflow.entry(slot) {
-            Entry::Occupied(entry) => usize::try_from(*entry.get()).ok(),
-            Entry::Vacant(entry) => {
-                let raw = self.direct_cap.checked_add(self.overflow_slots.len())?;
-                let id = u32::try_from(raw).ok()?;
-                self.overflow_slots.push(slot);
-                self.families.push(0);
-                self.marks.push(0);
-                self.written.push(0);
-                entry.insert(id);
-                Some(raw)
-            }
-        }
-    }
-
-    #[inline]
-    fn slot_at(&self, idx: usize) -> i64 {
-        if idx < self.direct_cap {
-            i64::try_from(idx).unwrap_or_default()
-        } else {
-            self.overflow_slots[idx - self.direct_cap]
-        }
+        Some(idx)
     }
 
     #[inline]
@@ -225,7 +183,7 @@ fn group<T>(
     let (hint, _) = iter.size_hint();
     let mut map = FamilyMap::default();
     if hint > 0 {
-        if !slots.has_overflow() {
+        if !slots.interner.has_overflow() {
             map.index.resize(slots.families.len(), u32::MAX);
         }
         map.pool.reserve(hint);
@@ -385,7 +343,7 @@ macro_rules! indexed_topology {
 
             pub(super) fn materialize(&self) -> AsmHistoricalTopology {
                 let mut out = AsmHistoricalTopology::default();
-                if !self.slots.has_overflow() {
+                if !self.slots.interner.has_overflow() {
                     for (idx, &present) in self.slots.families.iter().enumerate() {
                         if present == 0 {
                             continue;
@@ -404,7 +362,7 @@ macro_rules! indexed_topology {
                         .iter()
                         .enumerate()
                         .filter(|&(_, &present)| present != 0)
-                        .map(|(idx, _)| (self.slots.slot_at(idx), idx))
+                        .filter_map(|(idx, _)| Some((self.slots.interner.slot(SlotId::from_idx(idx)?), idx)))
                         .collect();
                     keys.sort_unstable_by_key(|&(slot, _)| slot);
                     for (_, idx) in keys {

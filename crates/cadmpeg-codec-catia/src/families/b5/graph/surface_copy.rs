@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Class-`3d` surface copies of an object stream.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
@@ -47,26 +47,10 @@ pub(in crate::families) fn surface_copies_from_frames(
     {
         return BTreeMap::new();
     }
-    let mut records = HashMap::<u32, Option<B5Record>>::new();
-    for record in frames
-        .iter()
-        .filter(|frame| {
-            frame.family == 0xb5 && matches!(frame.class, 0x3d | 0x40)
-                || super::is_guide_class(frame.family, frame.class)
-        })
-        .filter_map(|frame| super::record_from_frame(bytes, frame))
-    {
-        records
-            .entry(record.object_id)
-            .and_modify(|stored| {
-                if stored.as_ref().is_some_and(|stored| {
-                    stored.class != record.class || stored.payload != record.payload
-                }) {
-                    *stored = None;
-                }
-            })
-            .or_insert_with(|| Some(record.clone()));
-    }
+    let records = super::named_records(bytes, frames, |frame| {
+        frame.family == 0xb5 && matches!(frame.class, 0x3d | 0x40)
+            || super::is_guide_class(frame.family, frame.class)
+    });
     let record = |id: u32| records.get(&id)?.as_ref();
     let mut copies = BTreeMap::new();
     for stated in records.values().flatten() {

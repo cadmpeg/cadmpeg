@@ -4,6 +4,7 @@
 use crate::feature::history_views::{
     ResultStates, StateLimit, StateModel, LEGACY_CAP_CLASS, LEGACY_SIDE_CLASS,
 };
+use crate::feature::naming_attribute::NamingAttribute;
 use crate::feature::operation::BodyBoolean;
 use crate::feature::profile::selection::{PathCurve, PathSpan, SweepCurve};
 use crate::loss::InventorLossCode;
@@ -65,39 +66,28 @@ impl<'a> From<&'a cadmpeg_asm::brep::transfer::InspectionGeometry> for ResultGeo
     }
 }
 
+type Naming<'a> = NamingAttribute<'a, Vec<Option<AttributeValue>>>;
+
 struct NamedFace<'a> {
     face: &'a Face,
     family: &'a str,
     values: Vec<i64>,
 }
 
-/// The fields of a schema-44 generated naming record: the family, the source
-/// index of its one source name, and the family tail.
-fn current_naming(attribute: &SourceAttribute) -> Option<(&str, i64, &[Option<AttributeValue>])> {
-    if attribute.name != "ATTRIB_CUSTOM-attrib" {
+/// A schema-44 generated naming record and the source index of its one source
+/// name.
+fn current_naming(attribute: &SourceAttribute) -> Option<(Naming<'_>, i64)> {
+    let naming = NamingAttribute::of_attribute(attribute)?;
+    if !matches!(
+        naming.family,
+        "INV_NMX_GEN_TAG" | "INV_NMX_SWEEPGENERATED_TAG" | "INV_NMX_ORDERED_GEN_TAG"
+    ) {
         return None;
     }
-    let [_, _, _, _, _, Some(AttributeValue::String(family)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(44)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(source)), Some(AttributeValue::Integer(-1)), rest @ ..] =
-        attribute.values.as_slice()
-    else {
+    let [(source, -1)] = naming.pairs()?[..] else {
         return None;
     };
-    matches!(
-        family.as_str(),
-        "INV_NMX_GEN_TAG" | "INV_NMX_SWEEPGENERATED_TAG" | "INV_NMX_ORDERED_GEN_TAG"
-    )
-    .then_some((family.as_str(), *source, rest))
-}
-
-/// Every value of `values`, when each one is an integer.
-fn integers(values: &[Option<AttributeValue>]) -> Option<Vec<i64>> {
-    values
-        .iter()
-        .map(|value| match value {
-            Some(AttributeValue::Integer(value)) => Some(*value),
-            _ => None,
-        })
-        .collect()
+    Some((naming, source))
 }
 
 /// The named faces in model order with their one body, when each name selects
@@ -156,7 +146,7 @@ fn owned_faces_in(
             // leaves its face unowned, so one bad record elsewhere does not
             // stop the check. A record that names the generator first but
             // lacks the owned form refuses the sweep.
-            match legacy_name_tail(&attribute.values, generator) {
+            match legacy_name_tail(attribute, generator) {
                 LegacyOwner::Generator(tail) => {
                     if names
                         .insert(face.as_str(), ("INV_NMX_SWEEPGENERATED_TAG", tail))
@@ -170,14 +160,14 @@ fn owned_faces_in(
             }
             continue;
         }
-        let Some((family, source, rest)) = current_naming(attribute) else {
+        let Some((naming, source)) = current_naming(attribute) else {
             continue;
         };
         if source != i64::from(generator) {
             continue;
         }
         if names
-            .insert(face.as_str(), (family, integers(rest)?))
+            .insert(face.as_str(), (naming.family, naming.tail()?))
             .is_some()
         {
             return None;
@@ -1026,7 +1016,7 @@ fn loft_owned_consistent(
         };
         let name = attribute.name.as_str();
         let consistent = if name == "ATTRIB_CUSTOM-attrib" {
-            let Some((family, source, rest)) = current_naming(attribute) else {
+            let Some((naming, source)) = current_naming(attribute) else {
                 continue;
             };
             if source != i64::from(generator) {
@@ -1035,7 +1025,7 @@ fn loft_owned_consistent(
             if !faces.contains(id.as_str()) {
                 return false;
             }
-            match (family, integers(rest)) {
+            match (naming.family, naming.tail()) {
                 ("INV_NMX_GEN_TAG", Some(values)) => {
                     matches!(values[..], [0, section, 260] if uses(section))
                 }
@@ -1051,7 +1041,7 @@ fn loft_owned_consistent(
         } else if name == LEGACY_CAP_CLASS || name == LEGACY_SIDE_CLASS {
             // `legacy_owned_faces` refuses the whole loft for a legacy
             // attribute of another form, so the screen does too.
-            let Some(record) = legacy_record(&attribute.values) else {
+            let Some(record) = LegacyRecord::read(attribute) else {
                 return false;
             };
             if !record.names_source(generator) {
@@ -1060,12 +1050,11 @@ fn loft_owned_consistent(
             if !faces.contains(id.as_str()) {
                 return false;
             }
-            record.count == 1
-                && record.names()[1] == -1
+            matches!(record.names[..], [(_, -1)])
                 && if name == LEGACY_CAP_CLASS {
-                    matches!(record.tail()[..], [0, section, 260] if uses(section))
+                    matches!(record.tail[..], [0, section, 260] if uses(section))
                 } else {
-                    legacy_side_groups(record.tail(), sections).is_some_and(|(first, last)| {
+                    legacy_side_groups(&record.tail, sections).is_some_and(|(first, last)| {
                         first.iter().all(|curve| first_curves.contains(curve))
                             && last.iter().all(|curve| last_curves.contains(curve))
                     })
@@ -1315,62 +1304,36 @@ enum LegacyOwner {
     Refused,
 }
 
-/// The source-name count of a legacy naming attribute and the values that
-/// follow it, after five common fields and the carrier schema.
-fn legacy_prefix(values: &[Option<AttributeValue>]) -> Option<(i64, &[Option<AttributeValue>])> {
-    let [_, _, _, _, _, Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(count)), rest @ ..] =
-        values
-    else {
-        return None;
-    };
-    Some((*count, rest))
-}
-
 /// The source index of the first source name of a legacy naming attribute.
 fn first_source(values: &[Option<AttributeValue>]) -> Option<i64> {
-    match legacy_prefix(values)? {
-        (1.., [Some(AttributeValue::Integer(first)), ..]) => Some(*first),
+    match values.get(5..8)? {
+        [Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(1..)), Some(AttributeValue::Integer(first))] => {
+            Some(*first)
+        }
         _ => None,
     }
 }
 
-/// A legacy naming attribute of integers: `count` `(source, name)` pairs and
-/// then the tail.
+/// A legacy naming attribute of integers.
 struct LegacyRecord {
-    count: i64,
-    pairs: usize,
-    integers: Vec<i64>,
+    names: Vec<(i64, i64)>,
+    tail: Vec<i64>,
 }
 
 impl LegacyRecord {
-    fn names(&self) -> &[i64] {
-        &self.integers[..self.pairs]
-    }
-
-    fn tail(&self) -> &[i64] {
-        &self.integers[self.pairs..]
+    fn read(attribute: &SourceAttribute) -> Option<Self> {
+        let naming = NamingAttribute::of_attribute(attribute)?;
+        Some(Self {
+            names: naming.pairs()?,
+            tail: naming.tail()?,
+        })
     }
 
     fn names_source(&self, generator: u32) -> bool {
-        self.names()
-            .chunks_exact(2)
-            .any(|pair| pair[0] == i64::from(generator))
+        self.names
+            .iter()
+            .any(|(source, _)| *source == i64::from(generator))
     }
-}
-
-/// The attribute as a legacy record with a positive count that its pairs fill.
-fn legacy_record(values: &[Option<AttributeValue>]) -> Option<LegacyRecord> {
-    let (count, rest) = legacy_prefix(values)?;
-    let integers = integers(rest)?;
-    let pairs = usize::try_from(count)
-        .ok()
-        .filter(|count| *count >= 1)?
-        .checked_mul(2)?;
-    (pairs <= integers.len()).then_some(LegacyRecord {
-        count,
-        pairs,
-        integers,
-    })
 }
 
 /// The owner of a legacy naming attribute with the ten-integer sweep tail. The
@@ -1378,15 +1341,13 @@ fn legacy_record(values: &[Option<AttributeValue>]) -> Option<LegacyRecord> {
 /// after another feature's name is not the sweep's. A record whose first name
 /// is the sweep owns the face only with name value -1 and the tail `section`,
 /// `span`, `role`, and seven zeros.
-fn legacy_name_tail(values: &[Option<AttributeValue>], generator: u32) -> LegacyOwner {
-    if first_source(values) != Some(i64::from(generator)) {
+fn legacy_name_tail(attribute: &SourceAttribute, generator: u32) -> LegacyOwner {
+    if first_source(&attribute.values) != Some(i64::from(generator)) {
         return LegacyOwner::Other;
     }
     let owned = || {
-        let record = legacy_record(values)?;
-        let tail = record.tail();
-        (record.names()[1] == -1 && tail.len() == LEGACY_SWEEP_TAIL && tail[3..] == [0; 7])
-            .then(|| tail.to_vec())
+        let LegacyRecord { names, tail } = LegacyRecord::read(attribute)?;
+        (names[0].1 == -1 && tail.len() == LEGACY_SWEEP_TAIL && tail[3..] == [0; 7]).then_some(tail)
     };
     owned().map_or(LegacyOwner::Refused, LegacyOwner::Generator)
 }
@@ -1414,17 +1375,14 @@ fn legacy_owned_faces(ir: ResultGeometry<'_>, generator: u32) -> Option<Vec<Lega
             LEGACY_SIDE_CLASS => false,
             _ => continue,
         };
-        let record = legacy_record(&attribute.values)?;
+        let record = LegacyRecord::read(attribute)?;
         if !record.names_source(generator) {
             continue;
         }
-        if record.count != 1 || record.names()[1] != -1 {
+        if !matches!(record.names[..], [(_, -1)]) {
             return None;
         }
-        if names
-            .insert(face.as_str(), (cap, record.tail().to_vec()))
-            .is_some()
-        {
+        if names.insert(face.as_str(), (cap, record.tail)).is_some() {
             return None;
         }
     }

@@ -242,7 +242,7 @@ fn parser_selects_usable_schema_identifiers() {
 
 #[test]
 fn parser_recovers_an_out_of_range_schema_object_identifier_component() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
+    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -2 1 5 4 }'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let (exchange, diagnostics) =
         crate::test_support::with_service_context(source, crate::parse::parse_inner)
             .expect("an out-of-range component is recoverable");
@@ -261,12 +261,12 @@ fn parser_recovers_an_out_of_range_schema_object_identifier_component() {
     );
     assert_eq!(
         diagnostics[0].message,
-        "FILE_SCHEMA identifier AUTOMOTIVE_DESIGN_CC2 has an out-of-range object identifier component -1; the object identifier is not admitted"
+        "FILE_SCHEMA identifier AUTOMOTIVE_DESIGN_CC2 has an out-of-range object identifier component -2; the object identifier is not admitted"
     );
     assert_eq!(exchange.header()[2].name, "FILE_SCHEMA");
     assert_eq!(
         exchange.schema_identifiers().collect::<Vec<_>>(),
-        ["AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }"]
+        ["AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -2 1 5 4 }"]
     );
 }
 
@@ -328,6 +328,20 @@ fn parser_admits_a_valid_schema_object_identifier_without_a_loss() {
 }
 
 #[test]
+fn parser_admits_the_ap214_committee_draft_identifier() {
+    let identifier = "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }";
+    let source = format!("ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('{identifier}'));ENDSEC;DATA('main',('{identifier}'));#1=ITEM();ENDSEC;END-ISO-10303-21;");
+    let (exchange, diagnostics) =
+        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
+            .expect("the committee draft names a schema");
+    assert!(diagnostics.is_empty());
+    assert_eq!(
+        exchange.schema_identifiers().collect::<Vec<_>>(),
+        [identifier]
+    );
+}
+
+#[test]
 fn parser_does_not_admit_a_recovered_object_identifier_as_an_identifier() {
     // Each identifier holds one out-of-range component: a negative number
     // after the root, a root number that is not `0`, `1`, or `2`, and a root
@@ -336,7 +350,7 @@ fn parser_does_not_admit_a_recovered_object_identifier_as_an_identifier() {
     // and admits the identifier neither as a DATA section schema name nor as a
     // `FILE_POPULATION` governing schema.
     for identifier in [
-        "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }",
+        "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -2 1 5 4 }",
         "AUTOMOTIVE_DESIGN_CC2 { 3 40 }",
         "AUTOMOTIVE_DESIGN_CC2 { foo 40 }",
     ] {

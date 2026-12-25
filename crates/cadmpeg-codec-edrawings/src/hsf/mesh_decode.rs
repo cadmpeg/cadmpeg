@@ -26,31 +26,38 @@ const NARROWEST_QUANTIZED_BITS: u8 = 2;
 /// Widest accepted bit width for quantized polar normals.
 const WIDEST_QUANTIZED_BITS: u8 = 31;
 
+/// Reads `vertex_count` raw `f32` triples, which fill `bytes`; `fault` where
+/// they do not.
+fn raw_triples(
+    vertex_count: u32,
+    bytes: &[u8],
+    fault: ShellError,
+) -> Result<Vec<[f64; 3]>, ShellError> {
+    let count = usize::try_from(vertex_count).map_err(|_| ShellError::TooLarge)?;
+    let expected = count
+        .checked_mul(TRIPLE_BYTES)
+        .ok_or(ShellError::TooLarge)?;
+    if bytes.len() != expected {
+        return Err(fault);
+    }
+    let mut view = View::over_retained(bytes);
+    let mut triples = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (Some(x), Some(y), Some(z)) = (view.f32_le(), view.f32_le(), view.f32_le()) else {
+            return Err(fault);
+        };
+        triples.push([f64::from(x), f64::from(y), f64::from(z)]);
+    }
+    Ok(triples)
+}
+
 /// Decodes `vertex_count` point positions in metres.
 pub(super) fn decode_points(
     vertex_count: u32,
     points: Points<'_>,
 ) -> Result<Vec<[f64; 3]>, ShellError> {
     match points {
-        Points::Raw(bytes) => {
-            let count = usize::try_from(vertex_count).map_err(|_| ShellError::TooLarge)?;
-            let expected = count
-                .checked_mul(TRIPLE_BYTES)
-                .ok_or(ShellError::TooLarge)?;
-            if bytes.len() != expected {
-                return Err(ShellError::Points);
-            }
-            let mut view = View::over_retained(bytes);
-            let mut out = Vec::with_capacity(count);
-            for _ in 0..count {
-                let (Some(x), Some(y), Some(z)) = (view.f32_le(), view.f32_le(), view.f32_le())
-                else {
-                    return Err(ShellError::Points);
-                };
-                out.push([f64::from(x), f64::from(y), f64::from(z)]);
-            }
-            Ok(out)
-        }
+        Points::Raw(bytes) => raw_triples(vertex_count, bytes, ShellError::Points),
         Points::Quantized => Err(ShellError::QuantizedPoints),
     }
 }
@@ -127,28 +134,13 @@ pub(super) fn decode_normals(
     vertex_count: u32,
     normals: Normals<'_>,
 ) -> Result<Vec<[f64; 3]>, ShellError> {
-    let count = usize::try_from(vertex_count).map_err(|_| ShellError::TooLarge)?;
     match normals.scheme {
         NORMALS_RAW => {
-            let expected = count
-                .checked_mul(TRIPLE_BYTES)
-                .ok_or(ShellError::TooLarge)?;
-            if normals.values.len() != expected {
+            let values = raw_triples(vertex_count, normals.values, ShellError::Normals)?;
+            if !values.iter().flatten().all(|value| value.is_finite()) {
                 return Err(ShellError::Normals);
             }
-            let mut view = View::over_retained(normals.values);
-            let mut out = Vec::with_capacity(count);
-            for _ in 0..count {
-                let (Some(x), Some(y), Some(z)) = (view.f32_le(), view.f32_le(), view.f32_le())
-                else {
-                    return Err(ShellError::Normals);
-                };
-                if !x.is_finite() || !y.is_finite() || !z.is_finite() {
-                    return Err(ShellError::Normals);
-                }
-                out.push([f64::from(x), f64::from(y), f64::from(z)]);
-            }
-            Ok(out)
+            Ok(values)
         }
         NORMALS_POLAR => decode_polar_normals(vertex_count, normals.bits, normals.values),
         _ => Err(ShellError::UnsupportedNormals),

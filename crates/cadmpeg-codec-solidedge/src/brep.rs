@@ -7,7 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::edge_range::{closure, forward_range, seam_allowance, vertex_parameters};
+use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
+use cadmpeg_ir::eval::edge_range::{
+    closure, directed_range, model_curve_period, vertex_parameters,
+};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -29,6 +32,7 @@ use cadmpeg_ir::{CadIr, SourceProvenance, StreamName};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
+use cadmpeg_parasolid::xt::project::ends_along_curve;
 
 use crate::geometry::{self, Nodes};
 use crate::loss::SolidEdgeLossCode;
@@ -569,11 +573,7 @@ fn read_edge(nodes: &Nodes<'_>, edge: u32) -> Result<EdgeRead, Unread> {
                     ));
                 }
             }
-            Some(if sense == Sense::Forward {
-                [start, end]
-            } else {
-                [end, start]
-            })
+            Some(ends_along_curve(sense, None, end, start))
         }
         (None, None) => None,
         _ => return Err(broken("edge states one endpoint vertex")),
@@ -2234,55 +2234,6 @@ fn ring_vertex(
     Ok(Some(EdgeEnds::new(vertex.clone(), vertex)))
 }
 
-/// The parameter of the point of an open polyline nearest to `target`, over all
-/// of its spans. Absent unless exactly one run of adjacent spans passes within
-/// `allowance` of the target.
-fn polyline_endpoint_parameter(
-    geometry: &CurveGeometry,
-    target: Point3,
-    allowance: f64,
-) -> Option<f64> {
-    let SolvedCurveGeometry::Nurbs(curve) = geometry.solved()? else {
-        return None;
-    };
-    let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } = curve.pole_rows() else {
-        return None;
-    };
-    if curve.degree() != 1 || curve.periodic() || points.first() == points.last() {
-        return None;
-    }
-    let knots = curve.knots().as_slice();
-    let mut nearest: Option<(f64, f64)> = None;
-    let mut runs = 0_usize;
-    let mut previous_within = false;
-    for (i, pair) in points.windows(2).enumerate() {
-        let (start, end) = (knots[i + 1], knots[i + 2]);
-        if end <= start {
-            continue;
-        }
-        let origin = pair[0].get();
-        let chord = pair[1].get().vector_from(origin);
-        let squared = chord.dot(chord);
-        let fraction = if squared > 0.0 {
-            (target.vector_from(origin).dot(chord) / squared).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let distance = origin.translated(chord, fraction).distance(target);
-        let within = distance <= allowance;
-        if within && !previous_within {
-            runs += 1;
-        }
-        previous_within = within;
-        if distance.is_finite() && nearest.is_none_or(|(_, best)| distance < best) {
-            nearest = Some((start + (end - start) * fraction, distance));
-        }
-    }
-    (runs == 1)
-        .then_some(nearest?)
-        .map(|(parameter, _)| parameter)
-}
-
 /// Charges the losses of an intersection carrier read from its supports alone.
 fn charge_intersection_assumptions(
     nodes: &Nodes<'_>,
@@ -2399,15 +2350,22 @@ fn trim_edges(
                     .max(fit)
                     .max(document_linear)
             });
-            let geometry = index
+            let projected = index
                 .curves(curve.as_str(), StandardIndex)
-                .map(|c| &c.geometry);
-            let projected = geometry.and_then(|geometry| {
-                Some([
-                    polyline_endpoint_parameter(geometry, positions[0], start_admitted)?,
-                    polyline_endpoint_parameter(geometry, positions[1], end_admitted)?,
-                ])
-            });
+                .and_then(|curve| match curve.geometry.solved()? {
+                    SolvedCurveGeometry::Nurbs(nurbs) => DegreeOneSpline::of(nurbs),
+                    _ => None,
+                })
+                .filter(|polyline| !polyline.is_closed())
+                .and_then(|polyline| {
+                    let place = |position, admitted| {
+                        Some(polyline.only_foot(position, |_| admitted)?.parameter)
+                    };
+                    Some([
+                        place(positions[0], start_admitted)?,
+                        place(positions[1], end_admitted)?,
+                    ])
+                });
             if projected.is_some() {
                 projected
             } else {
@@ -2421,32 +2379,24 @@ fn trim_edges(
         } else {
             None
         };
-        let range = range.map(|parameters| {
-            let [start, end] = index
-                .curves(curve.as_str(), StandardIndex)
-                .and_then(|value| value.geometry.solved()?.period())
-                .and_then(|period| forward_range(parameters, period, seam_allowance(period)))
-                .unwrap_or(parameters);
-            if end < start {
-                reversed.insert(edge.id.clone());
-            }
-            [start.min(end), start.max(end)]
-        });
-        let range = match range {
-            None => {
-                losses.push(
-                    SolidEdgeLossCode::EdgeTrimUnresolved
-                        .note("edge endpoints could not be inverted on the carrier"),
-                );
-                None
-            }
-            Some([start, end]) if start >= end => {
-                losses.push(SolidEdgeLossCode::EdgeTrimUnresolved.note(
+        let range = if let Some(parameters) = range {
+            let directed = directed_range(parameters, model_curve_period(&index, curve));
+            match directed {
+                Some((_, Sense::Reversed)) => {
+                    reversed.insert(edge.id.clone());
+                }
+                Some((_, Sense::Forward)) => {}
+                None => losses.push(SolidEdgeLossCode::EdgeTrimUnresolved.note(
                     "edge endpoints give an empty parameter range on the carrier; the edge keeps the whole carrier",
-                ));
-                None
+                )),
             }
-            Some(range) => Some(range),
+            directed.map(|(range, _)| range)
+        } else {
+            losses.push(
+                SolidEdgeLossCode::EdgeTrimUnresolved
+                    .note("edge endpoints could not be inverted on the carrier"),
+            );
+            None
         };
         carriers.push(
             EdgeCarrier::new(Some(curve.clone()), range).unwrap_or_else(|_| {
@@ -2590,60 +2540,6 @@ mod tests {
         let range = ir.geometry.edges[0].param_range().expect("range").get();
         assert!((range[0] - 0.001).abs() < 1e-12);
         assert!((range[1] - 2.8).abs() < 1e-12);
-    }
-
-    #[test]
-    fn polyline_endpoint_search_covers_the_whole_knot_range() {
-        let curve = synthetic_polyline(&[
-            [0.0, 0.0, 0.0],
-            [0.0, 10.0, 0.0],
-            [10.0, 10.0, 0.0],
-            [10.0, 0.0, 0.0],
-        ]);
-        let parameter =
-            super::polyline_endpoint_parameter(&curve, Point3::new(10.0, 2.0, 0.0), 1e-6)
-                .expect("parameter");
-        assert!((parameter - 2.8).abs() < 1e-12);
-    }
-
-    #[test]
-    fn polyline_endpoint_past_the_domain_clamps_within_allowance() {
-        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(1.01, 0.0, 0.0), 0.02),
-            Some(1.0)
-        );
-    }
-
-    #[test]
-    fn polyline_endpoint_uses_the_stated_allowance() {
-        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.01, 0.0), 0.02),
-            Some(0.5)
-        );
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.01, 0.0), 1e-6),
-            None
-        );
-    }
-
-    #[test]
-    fn polyline_endpoint_does_not_repair_a_wrong_carrier() {
-        let curve = synthetic_polyline(&[[0.0, 1.0, 0.0], [1.0, 1.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.0, 0.0), 0.02),
-            None
-        );
-    }
-
-    #[test]
-    fn polyline_endpoint_truly_off_curve_has_no_parameter() {
-        let curve = synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
-        assert_eq!(
-            super::polyline_endpoint_parameter(&curve, Point3::new(0.5, 0.03, 0.0), 0.02),
-            None
-        );
     }
 
     #[test]

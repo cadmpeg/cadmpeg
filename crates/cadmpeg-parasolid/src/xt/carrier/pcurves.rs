@@ -24,7 +24,7 @@ use super::offset::{
 };
 use super::support_uv::{
     attempt_in_order_conflict_aware, attempt_in_order_conflict_aware_with_speculation,
-    blend_spine_cache_fit_tolerance_with_index, is_blend_surface, linear_knots,
+    blend_spine_cache_fit_tolerance_with_index, evaluate_in_order, is_blend_surface, linear_knots,
     parameterization_equivalent_surfaces_with_index, pcurve_holds_null_parameter, BlendGrids,
     CompletionLedger, LaneAttemptStop, LaneGrids, TakeOutcome,
 };
@@ -84,12 +84,17 @@ pub fn endpoint_witness_for_candidate(
         })
 }
 
-/// Return the parameter range of one pcurve carrier.
+/// Return the parameter domain of one spline pcurve carrier.
 pub(crate) fn pcurve_parameter_range(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };
-    ordered_parameter_range([*nurbs.knots().first()?, *nurbs.knots().last()?])
+    cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+        nurbs.degree(),
+        nurbs.knots(),
+        nurbs.pole_rows().count(),
+    )
+    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
 }
 
 /// Return a finite ascending parameter range, when it is nonempty.
@@ -489,7 +494,6 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches(
 ) {
     let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
     complete_tolerant_intersection_pcurves_from_serialized_branches_with_budget(
-        ctx,
         ir,
         serialized,
         annotations,
@@ -499,14 +503,12 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches(
 
 #[cfg(test)]
 fn complete_tolerant_intersection_pcurves_from_serialized_branches_with_budget(
-    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     serialized: &BTreeSet<(CurveId, SurfaceId, PcurveId)>,
     annotations: &mut AnnotationBuilder,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) {
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget(
-        ctx,
         ir,
         serialized,
         0,
@@ -519,7 +521,6 @@ fn complete_tolerant_intersection_pcurves_from_serialized_branches_with_budget(
 
 /// Complete tolerant intersection pcurves from serialized branches of one stream.
 pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget(
-    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     serialized: &BTreeSet<(CurveId, SurfaceId, PcurveId)>,
     coedge_start: usize,
@@ -718,15 +719,25 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 endpoint_tolerance,
             });
         }
-        let evaluate_task =
-            |eval_ctx: &DecodeContext<'_>,
-             task: &TolerantTask<'_>,
-             budget: &GeometryWorkBudget<'_>|
-             -> Result<[Option<PcurveGeometry>; 2], cadmpeg_core::CodecError> {
+        let evaluated = evaluate_in_order(
+            (
+                &tasks,
+                if tasks.len() >= 8 {
+                    cadmpeg_core::parallelism()
+                } else {
+                    1
+                },
+            ),
+            geometry_budget,
+            |task| {
+                task.supports
+                    .map(|support| is_blend_surface(&model_index, support).then_some(support))
+            },
+            |task, budget| {
                 let mut pcurves: [Option<PcurveGeometry>; 2] = [None, None];
                 for (side, slot) in pcurves.iter_mut().enumerate() {
                     *slot = orient_tolerant_intersection_pcurve_with_index_and_budget(
-                        eval_ctx,
+                        budget.ctx,
                         &model_index,
                         &TolerantPcurveFit {
                             curve: task.owner,
@@ -740,76 +751,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                     )?;
                 }
                 Ok(pcurves)
-            };
-        let mut evaluated = Vec::new();
-        if tasks.len() >= 8 && cadmpeg_core::parallelism() > 1 {
-            attempt_in_order_conflict_aware(
-                (geometry_budget.ctx, cadmpeg_core::parallelism()),
-                &tasks,
-                &mut BlendGrids::new(),
-                || {
-                    (!geometry_budget.exhausted())
-                        .then(|| geometry_budget.frozen_blend_frame_cache())
-                        .flatten()
-                        .map(|frozen| (frozen, geometry_budget.remaining()))
-                },
-                (
-                    |task: &TolerantTask<'_>| {
-                        [
-                            is_blend_surface(&model_index, task.supports[0])
-                                .then_some(task.supports[0]),
-                            is_blend_surface(&model_index, task.supports[1])
-                                .then_some(task.supports[1]),
-                        ]
-                    },
-                    |_, surface| {
-                        geometry_budget
-                            .blend_frame_cache()
-                            .borrow()
-                            .has_surface_warm(surface)
-                    },
-                ),
-                |fork_ctx, (frozen, allowance), _, task| {
-                    let work = GeometryWorkBudget::forked(fork_ctx, *allowance, frozen);
-                    let pcurves = evaluate_task(fork_ctx, task, &work).ok()?;
-                    Some((
-                        pcurves,
-                        work.consumed(),
-                        work.exhausted(),
-                        work.into_blend_frame_fork()?,
-                    ))
-                },
-                |_, task, fork| {
-                    let admitted = fork.filter(|fork| {
-                        let (_, work, exhausted, blend_frames) = &fork.value;
-                        !*exhausted
-                            && !geometry_budget.exhausted()
-                            && geometry_budget.remaining() >= *work
-                            && geometry_budget.admits_blend_frame_fork(blend_frames)
-                            && geometry_budget.ctx.commit_fork(fork)
-                    });
-                    match admitted {
-                        Some(fork) => {
-                            let (pcurves, work, _, blend_frames) = fork.value;
-                            geometry_budget.absorb_blend_frame_fork(blend_frames);
-                            let consumed = geometry_budget.consume_work(work);
-                            debug_assert!(consumed.is_ok());
-                            evaluated.push(pcurves);
-                            Ok(TakeOutcome::Committed)
-                        }
-                        None => {
-                            let pcurves = evaluate_task(ctx, task, geometry_budget)?;
-                            evaluated.push(pcurves);
-                            Ok(TakeOutcome::ReplayedSerial)
-                        }
-                    }
-                },
-            )?;
-        } else {
-            for task in &tasks {
-                evaluated.push(evaluate_task(ctx, task, geometry_budget)?);
-            }
-        }
+            },
+        )?;
         let mut replacements = Vec::new();
         for (task, pcurves) in tasks.into_iter().zip(evaluated) {
             if let [Some(first), Some(second)] = pcurves {
@@ -1131,87 +1074,25 @@ struct RepairProbe<'a> {
     completed: [bool; 2],
 }
 
-/// The [`edge_vertex_repair_side`] of each of `probes`, in order, with
-/// [`attempt_in_order`]. A fork attempt is taken only where `geometry_budget`
-/// holds its work and answers the blend-frame certificates it read as it
-/// would after the probes before it.
+/// The [`edge_vertex_repair_side`] of each of `probes`, in order.
 fn edge_vertex_repair_sides(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     probes: &[RepairProbe<'_>],
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Vec<Option<usize>>, cadmpeg_core::CodecError> {
-    let mut sides = Vec::new();
-    let projections = Projections::current();
-    attempt_in_order_conflict_aware(
-        (geometry_budget.ctx, cadmpeg_core::parallelism()),
-        probes,
-        &mut BlendGrids::new(),
-        || {
-            (!geometry_budget.exhausted())
-                .then(|| geometry_budget.frozen_blend_frame_cache())
-                .flatten()
-                .map(|frozen| (frozen, geometry_budget.remaining()))
-        },
-        (
-            |probe: &RepairProbe<'_>| {
-                [
-                    probe.context.sides()[0]
-                        .surface
-                        .as_ref()
-                        .filter(|surface| is_blend_surface(index, surface)),
-                    probe.context.sides()[1]
-                        .surface
-                        .as_ref()
-                        .filter(|surface| is_blend_surface(index, surface)),
-                ]
-            },
-            |_, surface| {
-                geometry_budget
-                    .blend_frame_cache()
-                    .borrow()
-                    .has_surface_warm(surface)
-            },
-        ),
-        |ctx, (frozen, allowance), _, probe| {
-            let work = GeometryWorkBudget::forked(ctx, *allowance, frozen);
-            let side = Projections::scoped(projections.as_ref(), || {
-                edge_vertex_repair_side(index, probe, &work)
+    evaluate_in_order(
+        (probes, cadmpeg_core::parallelism()),
+        geometry_budget,
+        |probe| {
+            [0, 1].map(|side| {
+                probe.context.sides()[side]
+                    .surface
+                    .as_ref()
+                    .filter(|surface| is_blend_surface(index, surface))
             })
-            .ok()?;
-            Some((
-                side,
-                work.consumed(),
-                work.exhausted(),
-                work.into_blend_frame_fork()?,
-            ))
         },
-        |_, probe, fork| {
-            let admitted = fork.filter(|fork| {
-                let (_, work, exhausted, blend_frames) = &fork.value;
-                !*exhausted
-                    && !geometry_budget.exhausted()
-                    && geometry_budget.remaining() >= *work
-                    && geometry_budget.admits_blend_frame_fork(blend_frames)
-                    && geometry_budget.ctx.commit_fork(fork)
-            });
-            match admitted {
-                Some(fork) => {
-                    let (side, work, _, blend_frames) = fork.value;
-                    geometry_budget.absorb_blend_frame_fork(blend_frames);
-                    let consumed = geometry_budget.consume_work(work);
-                    debug_assert!(consumed.is_ok());
-                    sides.push(side);
-                    Ok(TakeOutcome::Committed)
-                }
-                None => {
-                    let side = edge_vertex_repair_side(index, probe, geometry_budget)?;
-                    sides.push(side);
-                    Ok(TakeOutcome::ReplayedSerial)
-                }
-            }
-        },
-    )?;
-    Ok(sides)
+        |probe, budget| Ok(edge_vertex_repair_side(index, probe, budget)?),
+    )
 }
 
 /// The side of a complete lane whose chart-completed pcurve misses the edge

@@ -57,7 +57,7 @@ fn assert_display(
     conflicts: (usize, usize),
 ) {
     assert_eq!(projection.reads[0].symbol.as_deref(), Some(symbol));
-    assert_eq!(projection.reads[0].expression, expression);
+    assert_eq!(projection.reads[0].formula.text, expression);
     assert_eq!(projection.display_assumed, assumed);
     assert_eq!(projection.display_conflicts, conflicts);
 }

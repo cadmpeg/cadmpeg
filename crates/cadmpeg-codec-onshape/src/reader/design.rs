@@ -110,8 +110,8 @@ pub(super) struct Sources<'a> {
     pub(super) features: Vec<Source<'a>>,
     /// The variable assignments without an id, by their position.
     pub(super) unidentified: Vec<(usize, &'a Value)>,
-    /// Variable names that became ambiguous at a given timeline slot.
-    pub(super) ambiguous_variables: BTreeMap<String, Option<usize>>,
+    /// Variable names that take no readable binding at a given timeline slot.
+    pub(super) unbound_variables: BTreeMap<String, Option<usize>>,
     /// The row of each variable the captured local variable table names once.
     pub(super) variable_rows: BTreeMap<String, usize>,
     /// External Variable Studios registered for `RefTarget::External`.
@@ -218,8 +218,7 @@ impl<'a> Source<'a> {
         use cadmpeg_ir::design::ops::shared::{Limit, Span};
         match (control, operation) {
             (Control::PeerCombine, FeatureOperation::Combine(combine)) => combine.target.is_none(),
-            (Control::HollowShell | Control::OutwardShell, FeatureOperation::Shell(_))
-            | (Control::SweepBoolean, FeatureOperation::Sweep(_)) => true,
+            (Control::SweepBoolean, FeatureOperation::Sweep(_)) => true,
             (Control::LimitOffset, FeatureOperation::Extrude(extrude)) => {
                 matches!(extrude.span.as_ref(), Some(Span::Between { end, .. })
                     if matches!(end.as_ref(), Limit::ToGeometry { offset: Some(_), .. }))
@@ -431,6 +430,33 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
 }
 
 impl Source<'_> {
+    /// The table row that names the standard of a hole.
+    fn hole_standard(&self) -> Option<(&str, &Value)> {
+        features::standard_row(self.record).or_else(|| {
+            let row = features::parameter(self.record, "isoHoleTableEx").ok()?;
+            let value = row.get("value").filter(|value| !value.is_null())?;
+            Some(("isoHoleTableEx", value))
+        })
+    }
+
+    fn tapped_hole(&self) -> bool {
+        self.hole_standard()
+            .is_some_and(|(_, standard)| standard["type"] == "Tapped")
+    }
+
+    /// The parameter that holds the bore diameter of a hole.
+    fn hole_diameter_key(&self) -> &'static str {
+        if self.tapped_hole()
+            && features::parameter(self.record, self.hole_key("tapDrillDiameter")).is_ok()
+        {
+            "tapDrillDiameter"
+        } else {
+            "holeDiameter"
+        }
+    }
+
+    /// Whether the stored options of the feature give the quantity `key` an
+    /// effect.
     fn quantity_active(&self, key: &str) -> bool {
         let tag = |key| self.peek_tag(key);
         let flag = |key| self.peek_flag(key) == Ok(true);
@@ -485,21 +511,10 @@ impl Source<'_> {
                 tag("endStyle") == Some("BLIND")
                     && features::tip_angle_preset(self.record).is_none()
             }
-            (Some("hole"), "majorDiameter" | "tapDrillDiameter") => {
-                features::tapped_standard(self.record)
-                    || features::parameter(self.record, "isoHoleTableEx")
-                        .is_ok_and(|row| row["value"]["type"] == "Tapped")
-            }
-            (Some("hole"), "holeDiameter") => {
-                !(features::tapped_standard(self.record)
-                    || features::parameter(self.record, "isoHoleTableEx")
-                        .is_ok_and(|row| row["value"]["type"] == "Tapped"))
-                    || features::parameter(self.record, self.hole_key("tapDrillDiameter")).is_err()
-            }
+            (Some("hole"), "majorDiameter") => self.tapped_hole(),
+            (Some("hole"), "tapDrillDiameter" | "holeDiameter") => key == self.hole_diameter_key(),
             (Some("hole"), "tappedDepth") => {
-                (features::tapped_standard(self.record)
-                    || features::parameter(self.record, "isoHoleTableEx")
-                        .is_ok_and(|row| row["value"]["type"] == "Tapped"))
+                self.tapped_hole()
                     && !(matches!(tag("endStyle"), Some("THROUGH" | "THROUGH_ALL"))
                         && flag("isTappedThrough"))
             }
@@ -522,6 +537,51 @@ impl Source<'_> {
             }
             _ => true,
         }
+    }
+
+    /// Charge each row in use that reads a Part Studio variable and has no
+    /// design parameter.
+    pub(super) fn report_evaluated_variables(
+        &self,
+        history: &History,
+        report: &mut super::Report,
+    ) -> Reading<()> {
+        let native = super::text(self.record, "featureId")?;
+        for row in super::rows(self.record, "parameters").unwrap_or_default() {
+            let Some(key) = row.get("parameterId").and_then(Value::as_str) else {
+                continue;
+            };
+            let reads_variable = row
+                .get("expression")
+                .and_then(Value::as_str)
+                .is_some_and(|expression| expression.contains('#'));
+            if !reads_variable
+                || !features::stated_parameter(self.record, key)
+                    .is_some_and(|parameter| self.quantity_active(parameter))
+            {
+                continue;
+            }
+            let id = super::id("parameter", &format!("{native}/{key}"));
+            let driven = history
+                .parameters
+                .iter()
+                .chain(&self.parameters)
+                .any(|parameter| {
+                    parameter
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| owner.as_str() == self.id)
+                        && parameter.id.as_str() == id
+                });
+            if !driven {
+                report.push_coded(
+                    &self.name,
+                    OnshapeLossCode::VariableEvaluated,
+                    format!("{key} uses Part Studio variables; kept as its evaluated value, since driving this value from a parameter is not supported yet"),
+                );
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn prepare_quantities(&mut self, history: &History) -> Reading<()> {

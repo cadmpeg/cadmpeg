@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{object_stream_frames, object_stream_run_ranges, ObjectFrame};
+use super::{insert_frame, object_stream_frames, object_stream_run_ranges, ObjectFrame};
 use crate::test_support::test_b5::append_b5_record;
 
 #[test]
@@ -243,4 +243,25 @@ fn every_flag_starts_a_frame_where_a_frame_can_start() {
         assert_eq!(ids(&after_other_bytes).len(), usize::from(stands_alone));
     }
     assert!(ids(&frame(0xb5, 0x23)).is_empty());
+}
+
+/// The two header forms of a B5 record differ in a word before the payload.
+#[test]
+fn an_identity_names_one_record_in_any_header_form() {
+    let mut plain = Vec::new();
+    append_b5_record(&mut plain, 0x5d, 7, &[1, 2]);
+    let mut other = Vec::new();
+    append_b5_record(&mut other, 0x5d, 7, &[1, 3]);
+    let word = [0xb7, 0x0b, 0x5d, 2, 7, 0, 0, 0, 9, 9, 1, 2];
+    let held = |copies: &[&[u8]]| {
+        let bytes = copies.concat();
+        let mut frames = std::collections::HashMap::new();
+        for frame in object_stream_frames(&bytes) {
+            insert_frame(&mut frames, &bytes, frame);
+        }
+        frames[&7].map(|frame: ObjectFrame| frame.start)
+    };
+    assert_eq!(held(&[&plain, &word]), Some(0));
+    assert_eq!(held(&[&plain, &other]), None);
+    assert_eq!(held(&[&plain, &other, &plain]), None);
 }

@@ -10554,8 +10554,16 @@ value = [0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x1, 0x0, 0
 
 [[record.gap]]
 offset = 176
-size = 16
-note = "The sixteen bytes at +176; their meaning is open item DR-1191."
+size = 12
+note = "The twelve bytes at +176; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "merge"
+offset = 188
+type = "u32"
+source = "spec"
+anchor = "The u32 at +188 is the merge word"
+note = "`0` for a result of its own, `1` or `2` for a join."
 
 [[record.field]]
 name = "flags_tail"
@@ -14430,7 +14438,7 @@ anchor = "four-f32 LE tuple at `M+0x70`"
 
 [[record]]
 name = "parasolid_nurbs_curve_short"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs"
+parsed_by = "crates/cadmpeg-parasolid/src/records/primary.rs"
 kind = "byte"
 section = "2"
 anchor = "The NURBS_CURVE payload is 25 bytes"
@@ -14531,7 +14539,7 @@ anchor = "knot pointer at `+23`"
 
 [[record]]
 name = "parasolid_construction_prefix"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs"
+parsed_by = "crates/cadmpeg-parasolid/src/records/primary.rs"
 kind = "byte"
 section = "2"
 anchor = "A BODY-leading schema-13006 construction stream has an eight-byte prefix"
@@ -17258,10 +17266,56 @@ type = "f64"
 source = "spec"
 anchor = "The section diameter f64 is in metres"
 
+[[record.field]]
+name = "scale"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "The options hold f64 `1` at +8"
+value = 1.0
+
+[[record.field]]
+name = "thin"
+offset = 35
+type = "u8"
+source = "spec"
+anchor = "a thin byte (`0` or `1`) at +35"
+
+[[record.field]]
+name = "thickness"
+offset = 36
+type = "f64"
+source = "spec"
+anchor = "the wall thickness as an f64 in metres at +36"
+
+[[record.field]]
+name = "second_thickness"
+offset = 44
+type = "f64"
+source = "spec"
+anchor = "a second f64 thickness at +44"
+
+[[record.field]]
+name = "wall_type"
+offset = 52
+type = "u32"
+source = "spec"
+anchor = "the u32 wall type at +52"
+
 [[record.gap]]
 offset = 0
-size = 86
-note = "Sweep options before the section fields."
+size = 8
+note = "Sweep options before the f64 1."
+
+[[record.gap]]
+offset = 16
+size = 19
+note = "Sweep options between the f64 1 and the thin byte."
+
+[[record.gap]]
+offset = 56
+size = 30
+note = "Sweep options between the wall type and the section fields."
 
 [[record.gap]]
 offset = 98

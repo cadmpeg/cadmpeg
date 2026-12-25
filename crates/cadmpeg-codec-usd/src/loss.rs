@@ -22,6 +22,8 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum UsdLossCode {
     /// The header names no declared text version.
     SourceDialectUnverified,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// Sublayers of the layer were not composed.
     CompositionSublayersNotComposed,
     /// A reference or payload to another layer was kept as an external
@@ -76,6 +78,10 @@ pub(crate) enum UsdLossCode {
     /// Mesh faces that are degenerate or index no point were not
     /// transferred.
     MeshFaceRejected,
+    /// The triangles of a mesh face cover area outside its outline: the face
+    /// crosses itself, or is concave with too many vertices to cut by its
+    /// shape.
+    MeshFaceCutApproximated,
     /// Mesh primvars other than normals and display color were not
     /// transferred.
     MeshPrimvarNotTransferred,
@@ -104,6 +110,9 @@ pub(crate) enum UsdLossCode {
     /// A material that is not a constant `UsdPreviewSurface` was not
     /// transferred, or a texture connection of one was not transferred.
     MaterialNotTransferred,
+    /// The coordinates of a texture have a shear or a shader node that the
+    /// decoder does not carry; the texture keeps the rest of its mapping.
+    TextureMappingApproximated,
     /// A texture path names no package member and no companion file; the
     /// texture keeps the path, stated from the input.
     TextureUnlocated,
@@ -267,6 +276,11 @@ impl UsdLossCode {
                 Info,
                 T::AttributesNotTransferred,
             ),
+            Self::HeaderControlsOmitted => (
+                "metadata.header-controls-omitted",
+                Warning,
+                T::MetadataNotTransferred,
+            ),
             Self::MetadataNotTransferred => {
                 ("metadata.not-transferred", Info, T::MetadataNotTransferred)
             }
@@ -287,6 +301,9 @@ impl UsdLossCode {
                 ("mesh.subdivision-not-applied", Info, T::SubdOmitted)
             }
             Self::MeshFaceRejected => ("mesh.face-rejected", Warning, T::GeometryNotTransferred),
+            Self::MeshFaceCutApproximated => {
+                ("mesh.face-cut-approximated", Warning, T::DecodeDiagnostic)
+            }
             Self::MeshPrimvarNotTransferred => (
                 "mesh.primvar-not-transferred",
                 Info,
@@ -333,6 +350,11 @@ impl UsdLossCode {
                 "appearance.material-not-transferred",
                 Info,
                 T::MaterialNotTransferred,
+            ),
+            Self::TextureMappingApproximated => (
+                "appearance.texture-mapping-approximated",
+                Info,
+                T::AppearanceReduced,
             ),
             Self::TextureUnlocated => (
                 "appearance.texture-unlocated",

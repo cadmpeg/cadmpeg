@@ -38,12 +38,14 @@ use cadmpeg_ir::units::FinitePoint3;
 
 mod circular_spacing;
 mod mirror_origin_plane;
-mod mirror_plane_placement;
+pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
 mod path_patterns;
 mod pipe;
 mod shell;
 mod split_compact_selection;
+mod split_direction;
+mod split_operand_assumptions;
 mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
@@ -205,8 +207,14 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) sketches: super::super::sketch::Sketches,
     pub(in crate::design_v11) body_tails:
         Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
-    definitions: Vec<ProductDefinition>,
+    pub(in crate::design_v11) definitions: Vec<ProductDefinition>,
+    /// Records of the scopes that are no features of the design.
+    pub(in crate::design_v11) outside_design: Vec<u32>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
+    /// The component of the first feature.
+    pub(in crate::design_v11) component: Option<ProductDefinitionId>,
+    pub(in crate::design_v11) sketch_components:
+        HashMap<cadmpeg_ir::design::ids::SketchId, ProductDefinitionId>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -239,7 +247,10 @@ impl Document {
             sketches: super::super::sketch::Sketches::default(),
             body_tails: Vec::new(),
             definitions: Vec::new(),
+            outside_design: Vec::new(),
             occurrences: Vec::new(),
+            component: None,
+            sketch_components: HashMap::new(),
         }
     }
 
@@ -381,11 +392,13 @@ impl Document {
             .records
             .design_parameter_scopes
             .iter()
+            .filter(|scope| !self.outside_design.contains(&scope.record_index))
             .map(crate::record_ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
         let root = crate::tree::file_root_id();
         let definitions = BTreeMap::from([(String::new(), root.clone())]);
-        let spanned = BTreeSet::from([root.clone()]);
+        let mut spanned = BTreeSet::from([root.clone()]);
+        spanned.extend(self.definitions.iter().map(|held| held.id.clone()));
         let places = Places::new(
             &self.definitions,
             &self.occurrences,
@@ -417,6 +430,7 @@ impl Document {
             ));
         }
         read.tolerances = self.ir.tolerances;
+        read.sketch_components = self.sketch_components.clone();
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
@@ -429,7 +443,7 @@ impl Document {
                 fuzzy_tolerance: None,
             },
             placement: None,
-            component: None,
+            component: self.component.clone(),
             driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(
                 self.records.design_parameter_scopes[0].id.clone(),
@@ -1020,7 +1034,7 @@ fn circular(symmetric: bool) -> DesignParameterScope {
 /// A circular pattern of `count` over `angle` radians; `payload` is the
 /// symmetric byte and suppressed keys of a payload that reads, `separator`
 /// the `u8 1` separator of a 130-byte axis record.
-pub(super) fn circular_with(
+pub(in crate::design_v11) fn circular_with(
     count: u32,
     angle: f64,
     payload: Option<(bool, Vec<u32>)>,
@@ -1035,6 +1049,7 @@ pub(super) fn circular_with(
     };
     let (symmetric, suppressed) = payload.unzip();
     *slot = Some(DesignCircularPatternConstruction {
+        axis_entity: None,
         axis_separator_flag_offset: separator.then_some(0),
         symmetric: symmetric.map(|value| Located { value, offset: 0 }),
         suppressed: suppressed.map(|value| Located { value, offset: 0 }),
@@ -1062,7 +1077,7 @@ pub(super) fn circular_with(
 fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
     let seeds = || [group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)];
     let stated = Document::new([circular(false)]).groups(seeds()).stated();
-    assert!(stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
     assert!(stated.complete());
     let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
@@ -1144,6 +1159,76 @@ fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
         panic!("expected face seeds")
     };
     assert_eq!(names(&faces), [101]);
+}
+
+#[test]
+fn a_seed_scope_that_is_no_feature_leaves_its_faces_as_seeds_with_a_loss() {
+    let code = F3dLossCode::FeaturePatternFeatureSeedSubstituted;
+    let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
+    seed.try_edit(|draft| draft.history_state_id = Some(3))
+        .unwrap();
+    let mut document = Document::new([circular(false), seed])
+        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)])
+        .entities([entity(101, 40, None)]);
+    assert!(!document.stated().noted(code));
+    document.outside_design = vec![40];
+    let stated = document.stated();
+    assert!(noted_with(&stated, code, "no features of the design"));
+    let FeatureOperation::Pattern(pattern) = stated.operation else {
+        panic!("expected a pattern")
+    };
+    let PatternSeeds::Faces(faces) = &pattern.seeds else {
+        panic!("expected face seeds")
+    };
+    assert_eq!(names(faces), [101]);
+}
+
+#[test]
+fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
+    use crate::records::feature::mirror::DesignMirrorConstruction;
+    let mirrored = |seed_feature: Option<u32>| {
+        let mut scope = scope(DesignFeatureKind::Mirror);
+        let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {
+            panic!("mirror scope")
+        };
+        let at = |value| Located { value, offset: 0 };
+        *slot = Some(DesignMirrorConstruction {
+            count_record_index: 11,
+            count_offset: 0,
+            stitch_tolerance: None,
+            seed_group_record_index: 20,
+            plane_group_record_index: 30,
+            seed_feature_scope_record_index: seed_feature.map(at),
+            plane_scope_record_index: Some(at(73)),
+            plane_selection_record_index: None,
+            plane: None,
+            construction_plane_scope: None,
+            assumed_plane_scope: None,
+            combine: Some(Located {
+                value: true,
+                offset: 0,
+            }),
+        });
+        Document::new([scope, work_plane(73)])
+            .groups([group(0, 20, &[21], DesignOperandRole::BODIES_B)])
+            .stated()
+    };
+    let code = F3dLossCode::FeaturePatternFeatureSeedSubstituted;
+    for (seed_feature, assumed) in [(None, false), (Some(40), true)] {
+        let stated = mirrored(seed_feature);
+        assert_eq!(
+            noted_with(&stated, code, "no feature of the design"),
+            assumed
+        );
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("expected a pattern")
+        };
+        let PatternSeeds::Bodies { bodies, join } = &pattern.seeds else {
+            panic!("expected body seeds")
+        };
+        assert_eq!(names(bodies), [21]);
+        assert_eq!(*join, Some(true));
+    }
 }
 
 #[test]

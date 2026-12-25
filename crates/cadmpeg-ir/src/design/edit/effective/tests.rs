@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The display resolvers on small assemblies.
 
+mod parameters;
+
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;

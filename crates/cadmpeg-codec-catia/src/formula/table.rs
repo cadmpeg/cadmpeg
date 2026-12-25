@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::ParameterOverride;
-use cadmpeg_ir::design::edit::{evaluate, kind_value, Value};
+use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value, Value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
@@ -17,7 +17,7 @@ use super::expression::{self, Reading};
 use super::knowledge::{count_external, relation_name, Drivers, Knowledge, OPTION_TEXT_OPERATION};
 use super::record::{Row, Table};
 use super::FormulaTransfer;
-use super::{agree_numbers, native_integer, native_text, Candidates};
+use super::{agree, native_integer, native_text, Candidates};
 use crate::native::named_records::NamedRecord;
 
 const TABLE: &str = "DesignTable";
@@ -207,13 +207,17 @@ fn table(
             .cells
             .get(&parameter.id)
             .and_then(|cell| cell.value.as_ref());
-        match (read, &parameter.value) {
-            (Some(ParameterValue::Number(read)), Some(ParameterValue::Number(stored))) => {
-                agree_numbers(read.get(), stored.get())
-            }
-            (Some(read), Some(stored)) => read == stored,
-            _ => false,
-        }
+        let value = |value: &_| match (&parameter.kind, value) {
+            (ValueKind::Native(_), ParameterValue::Number(value)) => Some(Value::Number {
+                value: *value,
+                quantity: Quantity::REAL,
+            }),
+            (kind, value) => cache_value(kind, value),
+        };
+        let read = read.and_then(value);
+        let stored = parameter.value.as_ref().and_then(value);
+        read.zip(stored)
+            .is_some_and(|(read, stored)| agree(&stored, &read))
     });
     Ok(agrees.then(|| Table {
         native_ref: record.entity.id.clone(),

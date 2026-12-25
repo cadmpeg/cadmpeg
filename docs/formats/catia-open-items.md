@@ -910,7 +910,7 @@ model-space vertices to identify the map and permitted continuation.
 
 ### DF-4565. Fitted non-exact directrix, profile, and lift curves
 
-**Question.** Which exact neutral curve form or parameterization represents a circle or curved-support pcurve directrix of a `b2 03 2c` extrusion, a non-`0f` curved-support or circular profile of a `b2 03 2d` revolution, or a non-linear pcurve lift on a `b5 03` NURBS surface?
+**Question.** Which exact neutral curve form or parameterization represents a circle or curved-support pcurve directrix of a `b2 03 2c` extrusion, a non-`0f` curved-support or circular profile of a `b2 03 2d` revolution, a pcurve profile of an E5 class-`d2` extrusion on a curved carrier, or a non-linear pcurve lift on a `b5 03` NURBS surface?
 
 **Known.** When no exact neutral curve form applies, the decoder fits a degree-5 NURBS curve over the active parameter interval, measures the maximum deviation across 65 samples, and reports `geometry.directrix-curve-fitted` with that deviation and support kind. For `b2 03 2c` and `b2 03 2d`, exact `0x15` and `0x16` curves and planar `0x18`, `0x20`, and `0x21` curves bypass fitting.
 

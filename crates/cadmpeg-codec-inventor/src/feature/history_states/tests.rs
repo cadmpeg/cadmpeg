@@ -106,6 +106,38 @@ fn schema_44_tag_lists_every_source_of_its_pairs() {
 }
 
 #[test]
+fn a_tag_that_the_history_section_name_wraps_has_the_form_of_its_own_name() {
+    let wrapped = |mut record: Record| {
+        let chain = record
+            .name
+            .split('-')
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let (leaf, classes) = chain.split_last().expect("name chain");
+        let mut tokens: Vec<_> = classes
+            .iter()
+            .map(|class| Token::SubIdent(class.clone().into()))
+            .collect();
+        tokens.push(Token::Ident(leaf.clone().into()));
+        tokens.extend(record.tokens.iter().cloned());
+        record.name = "End-of-ASM-History-Section".into();
+        record.tokens = tokens.into();
+        record
+    };
+    let values = [38, 1, 24, -1, 3, 0, 1];
+    assert_eq!(
+        naming_tag(&wrapped(custom("INV_NMX_GEN_TAG", &[1, 44, 1, 60, -1]))),
+        Some((44, vec![60]))
+    );
+    assert_eq!(
+        naming_tag(&wrapped(tagged(FAMILY_TAG, &longs(&values)))),
+        Some((38, vec![24]))
+    );
+    let other = "NMx_Matched_Entity-NamingMatching-attrib";
+    assert_eq!(naming_tag(&wrapped(tagged(other, &longs(&values)))), None);
+}
+
+#[test]
 fn schema_44_tag_refuses_other_families_and_forms() {
     let body = [1, 44, 1, 60, -1];
     for family in [
@@ -298,7 +330,7 @@ fn a_walk_gives_the_states_from_the_newest_to_the_oldest_that_it_is_asked_for() 
     let Reading::Read(index) = index_chain(&chain, 44, MAX_STATE_SCAN_WORK) else {
         panic!("the chain reads");
     };
-    let closed = Closed::new(*chain, index);
+    let closed = Closed::new(*chain, index, None);
     let visited = |oldest| {
         let mut states = Vec::new();
         let walked = closed.walk_back_to(oldest, |state| {

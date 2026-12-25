@@ -2,6 +2,7 @@
 //! History lookup for the linked scopes of one timeline item.
 
 use super::body_recipe_operands::{recipes_by_id, LastBodyLinks};
+use super::brep_source::{entity_in_brep_source, historical_brep_source};
 use crate::history_records::{AsmDeltaState, AsmHistory};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
@@ -34,10 +35,10 @@ pub(super) fn operand_brep_history_state_pair<'a>(
                 require_direct,
                 crate::history_records::states::transition_or_header_previous_state_id,
             )?;
-            let source = super::face_resolution::historical_brep_source(&pair.2.id)?;
+            let source = historical_brep_source(&pair.2.id)?;
             faces
                 .iter()
-                .all(|face| super::face_resolution::entity_in_brep_source(face.as_str(), source))
+                .all(|face| entity_in_brep_source(face.as_str(), source))
                 .then_some(pair)
         });
         if let Some(pair) = pairs.next() {

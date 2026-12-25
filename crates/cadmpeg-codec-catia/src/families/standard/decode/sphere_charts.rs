@@ -14,6 +14,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
+use cadmpeg_ir::math::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
@@ -440,11 +441,11 @@ impl ArcLocus {
         );
         let circle_radius = self.cosine.norm();
         let angle = offset.dot(self.sine).atan2(offset.dot(self.cosine));
-        let progress = ((angle - self.start) * self.sweep.signum()).rem_euclid(TAU);
         let slack = self.tolerance / circle_radius;
-        if progress > self.sweep.abs() + slack && progress < TAU - slack {
+        if !angle_in_sweep(angle, self.start, self.start + self.sweep, slack) {
             return false;
         }
+        let progress = ((angle - self.start) * self.sweep.signum()).rem_euclid(TAU);
         self.difference(point, self.at(progress / self.sweep.abs())) <= self.tolerance
     }
 }

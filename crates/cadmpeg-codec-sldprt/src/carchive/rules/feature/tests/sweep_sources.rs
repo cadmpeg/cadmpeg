@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::carchive::reader::{Ptr, V};
-use crate::carchive::rules::feature::curve_source;
+use crate::carchive::rules::feature::sweep_options::curve_source;
 
 /// A pointer to an object of `class` with `value`.
 fn object(class: &str, value: V) -> V {

@@ -9,6 +9,7 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, InputReference};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
@@ -22,6 +23,7 @@ use crate::reader::derived::BooleanBody;
 use crate::reader::design::Source;
 use crate::reader::refusal::{Cause, Reading, Refusal};
 use crate::reader::selection::{Entities, Profile};
+use crate::reader::sketch::ModelVertex;
 use crate::reader::topology::{EdgeSample, FaceSample, InputState};
 use crate::reader::{features, query, rows};
 
@@ -287,6 +289,29 @@ fn face_witness(sample: &FaceSample) -> Option<Witness> {
         direction: Some(UnitVector3::new(sample.direction.into())?),
         ..Witness::default()
     })
+}
+
+/// The straight edge `sample` as a sketch relation's operand, within the feature that made its body.
+pub(in crate::reader::design) fn model_edge(
+    sample: &EdgeSample,
+    maker: Option<&FeatureId>,
+) -> Mapping<OrderedSelection> {
+    let mut picked = native(&sample.edge, maker.cloned().map(NativeOwner::Feature))?;
+    picked.witness = Some(witness(sample));
+    selection(vec![picked])
+}
+
+/// The model vertex `vertex` as a sketch relation's operand, within the feature that made its body.
+pub(in crate::reader::design) fn model_vertex(
+    vertex: &ModelVertex,
+    maker: Option<&FeatureId>,
+) -> Mapping<OrderedSelection> {
+    let mut picked = native(&vertex.id, maker.cloned().map(NativeOwner::Feature))?;
+    picked.witness = Some(Witness {
+        point: FinitePoint3::new(vertex.at.into()),
+        ..Witness::default()
+    });
+    selection(vec![picked])
 }
 
 fn witness(sample: &EdgeSample) -> Witness {

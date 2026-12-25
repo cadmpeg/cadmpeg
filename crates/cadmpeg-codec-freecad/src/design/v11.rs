@@ -45,6 +45,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use crate::design::clone::ReadClone;
 use crate::design::curve::ReadCurve;
 use crate::design::feature::{ReadFeature, ReadFuzzy};
 use crate::design::operation::ReadOperation;
@@ -55,6 +56,7 @@ use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord
 use crate::product::{ProductNodes, UnresolvedLink};
 
 mod agreement;
+mod attached_geometry;
 mod bindings;
 mod build_order;
 mod component_mirror;
@@ -295,16 +297,9 @@ pub(crate) fn project(
             bodies.contains(property.owner.as_str()) && property.name == "ExpressionEngine"
         })
         .flat_map(|engine| {
-            engine.values().iter().filter_map(move |value| {
-                if value.tag != "Expression" || !value.attributes.contains_key("expression") {
-                    return None;
-                }
-                let path = value.attributes.get("path")?;
-                let name = path
-                    .strip_prefix('.')
-                    .unwrap_or(path)
-                    .strip_suffix(".Enum")?;
-                Some((engine.owner.as_str(), name))
+            engine.bindings().filter_map(move |binding| {
+                binding.expression?;
+                Some((engine.owner.as_str(), binding.path.strip_suffix(".Enum")?))
             })
         })
         .collect::<BTreeSet<_>>();
@@ -349,6 +344,22 @@ pub(crate) fn project(
         bodies: body_objects,
         grouped: &grouped,
         containers: &containers,
+        attached_geometry: properties
+            .iter()
+            .filter(|property| property.name == "MapMode")
+            .filter_map(crate::attachment::map_mode_name)
+            .any(attached_geometry::needs_geometry)
+            .then(|| {
+                attached_geometry::AttachedGeometry::of(
+                    ctx,
+                    &source,
+                    properties,
+                    &ir.geometry,
+                    assembly.topology,
+                    ir.tolerances,
+                )
+            })
+            .transpose()?,
     };
     let mut texts = text_outlines::read(ctx, ir, &source, &history, losses)?;
     let mut sketches = sketches::project(&scope, &mut texts, &mut features, losses)?;
@@ -866,53 +877,60 @@ fn stage_owners<'a>(
     properties: &[PropertyRecord],
     features: &BTreeSet<&FeatureId>,
 ) -> BTreeMap<FeatureId, Stage<'a>> {
-    let mut lists = BTreeMap::<&str, Vec<&str>>::new();
-    for property in properties {
-        if property.name == "Transformations" {
-            lists.entry(property.owner.as_str()).or_default().extend(
-                property
-                    .links()
-                    .iter()
-                    .filter_map(|link| link.as_ref()?.object()),
+    let by_id = objects
+        .iter()
+        .map(|object| (object.id().as_str(), object))
+        .collect::<BTreeMap<_, _>>();
+    let mut lists = BTreeMap::<&str, Vec<&ObjectRecord>>::new();
+    for property in properties
+        .iter()
+        .filter(|property| property.name == "Transformations")
+    {
+        let Some(transform) = by_id
+            .get(property.owner.as_str())
+            .filter(|object| object.type_name.ends_with("MultiTransform"))
+        else {
+            continue;
+        };
+        lists.entry(transform.id().as_str()).or_default().extend(
+            property
+                .links()
+                .iter()
+                .filter_map(|link| by_id.get(link.as_ref()?.object()?).copied()),
+        );
+    }
+    let mut pending = objects
+        .iter()
+        .filter(|object| lists.contains_key(object.id().as_str()))
+        .filter_map(|object| {
+            let feature = super::feature_id(object).ok()?;
+            features
+                .contains(&feature)
+                .then(|| (object.id().as_str(), feature))
+        })
+        .collect::<VecDeque<_>>();
+    let mut stages = BTreeMap::<FeatureId, Stage<'a>>::new();
+    while let Some((transform, owner)) = pending.pop_front() {
+        for stage in lists.get(transform).into_iter().flatten().copied() {
+            let Ok(id) = super::feature_id(stage) else {
+                continue;
+            };
+            if features.contains(&id) || stages.contains_key(&id) {
+                continue;
+            }
+            if lists.contains_key(stage.id().as_str()) {
+                pending.push_back((stage.id().as_str(), owner.clone()));
+            }
+            stages.insert(
+                id,
+                Stage {
+                    owner: owner.clone(),
+                    name: stage.name(),
+                },
             );
         }
     }
-    let mut listing = BTreeMap::<&str, Vec<&ObjectRecord>>::new();
-    for transform in objects
-        .iter()
-        .filter(|object| object.type_name.ends_with("MultiTransform"))
-    {
-        for stage in lists.get(transform.id().as_str()).into_iter().flatten() {
-            listing.entry(*stage).or_default().push(transform);
-        }
-    }
-    let owner = |stage: &ObjectRecord| {
-        let mut seen = BTreeSet::from([stage.id().as_str()]);
-        let mut pending = VecDeque::from([stage.id().as_str()]);
-        while let Some(id) = pending.pop_front() {
-            for transform in listing.get(id).into_iter().flatten() {
-                let feature = super::feature_id(transform).ok()?;
-                if features.contains(&feature) {
-                    return Some(feature);
-                }
-                if seen.insert(transform.id().as_str()) {
-                    pending.push_back(transform.id().as_str());
-                }
-            }
-        }
-        None
-    };
-    objects
-        .iter()
-        .filter(|object| listing.contains_key(object.id().as_str()))
-        .filter_map(|object| {
-            let stage = Stage {
-                owner: owner(object)?,
-                name: object.name(),
-            };
-            Some((super::feature_id(object).ok()?, stage))
-        })
-        .collect()
+    stages
 }
 
 /// The design objects of the document and the `PartDesign::Body` objects among
@@ -1023,6 +1041,7 @@ fn feature(
                 )
                 | ReadOperation::Helix(_)
                 | ReadOperation::Import(_)
+                | ReadOperation::Clone(ReadClone { copy: Ok(_), .. })
                 | ReadOperation::Reverse(_)
         );
     Feature {
@@ -1065,7 +1084,11 @@ fn native(kind: &str) -> FeatureOperation {
 /// the operation is read, and the source's kind where it is not.
 fn operation(read: &ReadFeature) -> FeatureOperation {
     let family = match &read.operation {
-        ReadOperation::Stored | ReadOperation::Import(_) | ReadOperation::Binder(_) => {
+        ReadOperation::Clone(clone) if clone.copy.is_err() => return native(&read.kind),
+        ReadOperation::Stored
+        | ReadOperation::Import(_)
+        | ReadOperation::Binder(_)
+        | ReadOperation::Clone(_) => {
             return FeatureOperation::Stored {
                 bodies: Some(read.outputs.clone()),
                 tessellations: Vec::new(),
@@ -1093,8 +1116,8 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
         ReadOperation::HelicalSweep(_) => OperationFamily::HelicalSweep,
         ReadOperation::Primitive(_) | ReadOperation::Plane(_) => OperationFamily::Primitive,
         ReadOperation::Hole(_) => OperationFamily::Hole,
-        ReadOperation::Fillet(_) => OperationFamily::Fillet,
-        ReadOperation::Chamfer(_) => OperationFamily::Chamfer,
+        ReadOperation::Fillet(_) | ReadOperation::SizedFillet(_) => OperationFamily::Fillet,
+        ReadOperation::Chamfer(_) | ReadOperation::SizedChamfer(_) => OperationFamily::Chamfer,
         ReadOperation::Thickness(_) => OperationFamily::Shell,
         ReadOperation::Draft(_) => OperationFamily::Draft,
         ReadOperation::Combine(_) | ReadOperation::Compound(_) => OperationFamily::Combine,

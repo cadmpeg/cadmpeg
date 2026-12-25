@@ -5,33 +5,17 @@ use super::body_closures::stable_ref;
 use super::face_resolution::effective_faces;
 use super::loop_index::LoopIndex;
 use super::topology_cache::TopologyQueryCache;
+use super::topology_rows::surface_of_face;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-
-fn state_chain_transitions<'a>(
-    history: &'a AsmHistory,
-    state: &'a AsmDeltaState,
-    previous_state_id: i64,
-) -> Option<&'a [usize]> {
-    let order = history.validated_state_chain()?;
-    let start = order
-        .iter()
-        .position(|&index| std::ptr::eq(&raw const history.states()[index], state))?;
-    let end = order[start..]
-        .iter()
-        .position(|&index| history.states()[index].state_id == previous_state_id)?;
-    Some(&order[start..start + end])
-}
 
 pub(super) fn face_changes_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<HashSet<i64>> {
-    let slice = state_chain_transitions(history, state, previous_state_id)?;
     let mut changed = HashSet::new();
-    for &index in slice {
-        let transition = history.states()[index].transition.as_ref()?;
+    for transition in history.interval(state, previous_state_id)?.transitions() {
         for face in transition
             .topology
             .faces
@@ -72,11 +56,10 @@ pub(super) fn leaves_face_unchanged<'a>(
         )
         .stated_edges(face)
         .collect::<HashSet<_>>();
-    state_chain_transitions(history, state, previous_state_id).is_some_and(|slice| {
-        slice
-            .iter()
-            .filter_map(|&index| history.states()[index].transition.as_ref())
-            .all(|transition| {
+    history
+        .interval(state, previous_state_id)
+        .is_some_and(|interval| {
+            interval.transitions().all(|transition| {
                 [
                     (&transition.topology.surfaces, &surfaces),
                     (&transition.topology.edges, &edges),
@@ -90,7 +73,7 @@ pub(super) fn leaves_face_unchanged<'a>(
                         .all(|slot| !held.contains(slot))
                 })
             })
-    })
+        })
 }
 
 /// The faces that the transitions from the preceding state to `state` delete
@@ -101,11 +84,9 @@ pub(super) fn face_deletions_across_state_chain(
     previous_state_id: i64,
 ) -> Option<HashSet<i64>> {
     let mut deleted = HashSet::new();
-    for &index in state_chain_transitions(history, state, previous_state_id)?
-        .iter()
-        .rev()
-    {
-        let faces = &history.states()[index].transition.as_ref()?.topology.faces;
+    let interval = history.interval(state, previous_state_id)?;
+    for transition in interval.transitions().rev() {
+        let faces = &transition.topology.faces;
         deleted.extend(faces.deleted.iter().copied());
         for face in &faces.inserted {
             deleted.remove(face);
@@ -129,8 +110,8 @@ pub(super) fn face_turnover_across_state_chain(
 ) -> Option<FaceTurnover> {
     let mut deleted = BTreeSet::new();
     let mut inserted = BTreeSet::new();
-    for &index in state_chain_transitions(history, state, previous_state_id)? {
-        let faces = &history.states()[index].transition.as_ref()?.topology.faces;
+    for transition in history.interval(state, previous_state_id)?.transitions() {
+        let faces = &transition.topology.faces;
         deleted.extend(faces.deleted.iter().copied());
         inserted.extend(faces.inserted.iter().copied());
     }
@@ -148,11 +129,9 @@ pub(super) fn edge_changes_across_state_chain(
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<EdgeChanges> {
-    let slice = state_chain_transitions(history, state, previous_state_id)?;
     let mut deleted = HashSet::new();
     let mut updated = HashSet::new();
-    for &index in slice {
-        let transition = history.states()[index].transition.as_ref()?;
+    for transition in history.interval(state, previous_state_id)?.transitions() {
         for edge in &transition.topology.edges.deleted {
             deleted.insert(*edge);
         }
@@ -348,16 +327,9 @@ pub(super) fn preceding_support_face_slots(
         let Some(result_face) = stable_ref(result_face.as_str()) else {
             continue;
         };
-        let mut result_bindings = result_topology
-            .face_surfaces
-            .iter()
-            .filter(|binding| binding.entity == result_face);
-        let Some(carrier) = result_bindings.next().map(|binding| binding.carrier) else {
+        let Some(carrier) = surface_of_face(result_topology, result_face) else {
             continue;
         };
-        if result_bindings.next().is_some() {
-            continue;
-        }
         let mut preceding_bindings = preceding_topology.face_surfaces.iter().filter(|binding| {
             binding.carrier == carrier && preceding_faces.contains(&binding.entity)
         });

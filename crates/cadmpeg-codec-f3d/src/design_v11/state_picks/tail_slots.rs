@@ -11,8 +11,9 @@ use super::{entity_matches_slot, OperandKey};
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design_v11::read::takes_body_tails;
 use crate::design_v11::records::{BodySlotIndex, IndexedHistoryBodySlots, Records};
-use crate::history::face_resolution::historical_brep_source;
+use crate::history::brep_source::{historical_brep_source, is_history_of_blob};
 use crate::ids::native_stream;
+use crate::records::bodies::by_entity::BodyRows;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::combine::DesignCombineBodyNode;
 use crate::records::feature::scope::DesignParameterScope;
@@ -65,6 +66,7 @@ impl<'a> TailBodies<'a> {
             );
             &fallback
         };
+        let body_rows = BodyRows::new(&records.design_body_bindings);
         let mut bound = Self::default();
         for scope in &records.design_parameter_scopes {
             let Some(stream) = native_stream(&scope.id) else {
@@ -94,7 +96,7 @@ impl<'a> TailBodies<'a> {
                     .map(|node| {
                         node_slot(
                             records,
-                            body_slots,
+                            (&body_rows, body_slots),
                             scope_histories,
                             prefix,
                             head_consumed,
@@ -127,7 +129,7 @@ impl<'a> TailBodies<'a> {
             for (record, node) in single {
                 if let Some(slot) = node_slot(
                     records,
-                    body_slots,
+                    (&body_rows, body_slots),
                     scope_histories,
                     prefix,
                     head_consumed,
@@ -146,7 +148,7 @@ impl<'a> TailBodies<'a> {
                 for node in &nodes {
                     let Some(slot) = node_slot(
                         records,
-                        body_slots,
+                        (&body_rows, body_slots),
                         scope_histories,
                         prefix,
                         head_consumed,
@@ -277,9 +279,7 @@ fn disambiguated_history_state_pair<'a>(
     }
     let consumer_bound = scope_histories.get(&scope.id);
     let pair_blob = pair.and_then(|binding| {
-        (binding.body.is_some() || binding.history_only)
-            .then(|| binding.blob_name().strip_prefix("BREP."))
-            .flatten()
+        (binding.body.is_some() || binding.history_only).then(|| binding.blob_name())
     });
     if consumer_bound.is_none() && creator_bound.is_none() && pair_blob.is_none() {
         return None;
@@ -291,7 +291,7 @@ fn disambiguated_history_state_pair<'a>(
         if creator_bound.is_some_and(|held| *held != history.id) {
             return None;
         }
-        if pair_blob.is_some_and(|expected| historical_brep_source(&history.id) != Some(expected)) {
+        if pair_blob.is_some_and(|blob| !is_history_of_blob(&history.id, blob)) {
             return None;
         }
         history
@@ -312,7 +312,7 @@ fn disambiguated_history_state_pair<'a>(
 /// either is history-only or names a solved body.
 fn node_slot(
     records: &Records,
-    body_slots: &BodySlotIndex,
+    (body_rows, body_slots): (&BodyRows<'_>, &BodySlotIndex),
     scope_histories: &HashMap<String, String>,
     prefix: &str,
     head_consumed: &BTreeMap<(String, u64), BodyId>,
@@ -328,15 +328,11 @@ fn node_slot(
     };
     let creator_state = creator.history_state_id()?;
     let bound = scope_histories.get(&creator.id);
-    let mut pairs = records.design_body_bindings.iter().filter(|pair| {
-        pair.entity_suffix == u64::from(node.body_entity_suffix)
-            && native_stream(pair.id()) == Some(stream)
-    });
-    let pair = match (pairs.next(), pairs.next()) {
-        (Some(pair), None) => Some(pair),
-        (None, _) => None,
-        (Some(_), Some(_)) => return None,
-    };
+    let suffix = u64::from(node.body_entity_suffix);
+    if body_rows.is_ambiguous(stream, suffix) {
+        return None;
+    }
+    let pair = body_rows.row(stream, suffix);
     let new_component = scope.combine_operation().is_some_and(|operation| {
         matches!(
             operation.destination,
@@ -388,9 +384,7 @@ fn node_slot(
                 return *bound == history.id;
             }
             pair.is_some_and(|pair| {
-                historical_brep_source(&history.id)
-                    .is_some_and(|source| pair.blob_name().strip_prefix("BREP.") == Some(source))
-                    && has_pair_body(pair)
+                is_history_of_blob(&history.id, pair.blob_name()) && has_pair_body(pair)
             })
         });
         let (Some(held), None) = (histories.next(), histories.next()) else {
@@ -407,7 +401,7 @@ fn node_slot(
     let source = historical_brep_source(&history.id);
     let pair_body = pair.and_then(|pair| {
         pair.body.as_ref().or_else(|| {
-            (pair.history_only && pair.blob_name().strip_prefix("BREP.") == source)
+            (pair.history_only && is_history_of_blob(&history.id, pair.blob_name()))
                 .then(|| head_consumed.get(&(pair.blob_name().to_owned(), pair.asm_body_key)))
                 .flatten()
         })

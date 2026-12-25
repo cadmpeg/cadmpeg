@@ -9275,12 +9275,21 @@
                 },
                 "source_settings": {},
                 "span": {
-                  "amount": {
-                    "kind": "literal",
-                    "value": 12.0
+                  "end": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "literal",
+                      "value": 6.0
+                    }
                   },
-                  "kind": "symmetric",
-                  "measure": "total"
+                  "kind": "between",
+                  "start": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "literal",
+                      "value": 6.0
+                    }
+                  }
                 }
               }
             }

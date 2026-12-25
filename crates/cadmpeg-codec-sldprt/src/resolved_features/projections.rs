@@ -1003,7 +1003,7 @@ pub(crate) struct RadiusStation {
     pub(crate) radius: PositiveLength,
 }
 
-/// The edges of a variable fillet that share their radii.
+/// The edges of a variable fillet that share the dimensions of their radii.
 #[derive(Debug)]
 pub(crate) struct RadiusSelectionGroup<'a> {
     pub(crate) stations: Vec<RadiusStation>,
@@ -1302,11 +1302,7 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
                     return None;
                 };
                 let pair = [first_radius, second_radius];
-                let same = |candidate: &[&(PositiveLength, String); 2]| {
-                    candidate[0].0 == pair[0].0 && candidate[1].0 == pair[1].0
-                };
-                if let Some((_, grouped)) = groups.iter_mut().find(|(candidate, _)| same(candidate))
-                {
+                if let Some((_, grouped)) = groups.iter_mut().find(|(ends, _)| *ends == pair) {
                     grouped.push(selection);
                 } else {
                     groups.push((pair, vec![selection]));
@@ -1318,14 +1314,17 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
             _ => return None,
         }
     }
-    if groups.len() == 1 {
-        groups[0].1.append(&mut unassigned);
-        groups[0].1.sort_unstable_by_key(|left| left.ordinal);
-    } else if !unassigned.is_empty() {
-        return None;
-    }
-    if groups.is_empty() {
-        return None;
+    let radii = |ends: &[&(PositiveLength, String); 2]| ends.map(|(radius, _)| *radius);
+    let (first, others) = groups.split_first_mut()?;
+    if !unassigned.is_empty() {
+        if others
+            .iter()
+            .any(|(ends, _)| radii(ends) != radii(&first.0))
+        {
+            return None;
+        }
+        first.1.append(&mut unassigned);
+        first.1.sort_unstable_by_key(|left| left.ordinal);
     }
     Some(
         groups

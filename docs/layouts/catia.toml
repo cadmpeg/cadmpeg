@@ -3485,7 +3485,7 @@ anchor = "the 66-byte two-component direction payload has bounds at `+34`"
 
 [[record]]
 name = "consolidated_plane_spatial_signed_y_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.3"
 anchor = '| `d0` | `+26` signed Y component (`f64le`) |'
@@ -3529,7 +3529,7 @@ anchor = '| `(0,direction_y,0)` | `+34` | 66 |'
 
 [[record]]
 name = "consolidated_packed_plane_implicit_u_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/packed_plane.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.3"
 anchor = "An implicit U component gives a 43-byte payload."
@@ -3567,7 +3567,7 @@ anchor = "Its two V components follow the origin."
 
 [[record]]
 name = "consolidated_packed_plane_explicit_u_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/packed_plane.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.3"
 anchor = "An explicit U component gives a 51-byte payload."
@@ -5810,7 +5810,7 @@ value = 0
 
 [[record]]
 name = "consolidated_packed_plane_full_u_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.3"
 anchor = "Control `1900` stores all three U components and two V components in a 67-byte payload."
@@ -5855,7 +5855,7 @@ anchor = '`u_x,u_y,u_z,v_y,v_z` | 67 |'
 
 [[record]]
 name = "sheet_plane_signed_v_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 68 1d` stores origin XYZ"
@@ -5884,7 +5884,7 @@ anchor = "Selector `08 68 1d` stores origin XYZ"
 
 [[record]]
 name = "sheet_plane_implicit_v_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `d4 a0` stores origin XYZ"
@@ -5927,7 +5927,7 @@ anchor = "Selector `d4 a0` stores origin XYZ"
 
 [[record]]
 name = "sheet_plane_explicit_v_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `d4 20` adds V's signed Y component"
@@ -5977,7 +5977,7 @@ anchor = "Selector `d4 20` adds V's signed Y component"
 
 [[record]]
 name = "sheet_plane_explicit_v_a0_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "The 82-byte `d4 a0` form stores V's signed Y component"
@@ -6404,7 +6404,7 @@ anchor = "value := 7C 07 <value_len:u32le>"
 
 [[record]]
 name = "b2_unbounded_bitmask_plane_header"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.5"
 anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>` with `frame` in `0x18..=0x1f`"
@@ -6435,7 +6435,7 @@ anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>`"
 
 [[record]]
 name = "b2_uncompressed_unbounded_plane"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.5"
 anchor = "Uncompressed `b2 03 27` axis-mask planes store `origin:f64le[3]` at `+0`, `mask:u8` at `+24`"
@@ -6473,7 +6473,7 @@ anchor = "when `zero_mask == 0`, the unbounded form is 73 bytes"
 
 [[record]]
 name = "b2_uncompressed_bounded_plane"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.5"
 anchor = "when `zero_mask == 0`, the unbounded form is 73 bytes and the bounded form is 105 bytes"
@@ -6910,7 +6910,7 @@ anchor = "A `u32le`-headed class-`21` pcurve (`A_21` and `B_21`) stores"
 
 [[record]]
 name = "sheet_plane_a4_00_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `a4 00` stores origin"
@@ -6959,7 +6959,7 @@ note = "Offset 66 is the 2-byte selector plus 64 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_b4_50_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `b4 50` stores origin"
@@ -7008,7 +7008,7 @@ note = "Offset 42 is the 2-byte selector plus 40 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_d4_68_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `d4 68` stores origin"
@@ -7049,7 +7049,7 @@ note = "Offset 34 is the 2-byte selector plus 32 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_b4_de_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `b4 de` stores origin"
@@ -7082,7 +7082,7 @@ note = "Offset 10 is the 2-byte selector plus 8 bytes of preceding binary64 fiel
 
 [[record]]
 name = "sheet_plane_d4_e8_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `d4 e8` stores origin"
@@ -7115,7 +7115,7 @@ note = "Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_e4_58_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `e4 58` stores origin"
@@ -7156,7 +7156,7 @@ note = "Offset 34 is the 2-byte selector plus 32 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_00_1a_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 00 1a` stores origin"
@@ -7197,7 +7197,7 @@ note = "Offset 51 is the 3-byte selector plus 48 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_40_1b_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 40 1b` stores origin"
@@ -7238,7 +7238,7 @@ note = "Offset 43 is the 3-byte selector plus 40 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_50_1b_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 50 1b` stores origin"
@@ -7279,7 +7279,7 @@ note = "Offset 35 is the 3-byte selector plus 32 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_58_1b_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 58 1b` stores origin"
@@ -7312,7 +7312,7 @@ note = "Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_d0_1b_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 d0 1b` stores origin"
@@ -7345,7 +7345,7 @@ note = "Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_d8_1b_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 d8 1b` stores origin"
@@ -7370,7 +7370,7 @@ note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 field
 
 [[record]]
 name = "sheet_plane_08_00_18_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 00 18` stores origin XYZ"
@@ -7411,7 +7411,7 @@ note = "Offset 51 is the 3-byte selector plus 48 bytes of preceding binary64 fie
 
 [[record]]
 name = "sheet_plane_08_e8_1d_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs"
 kind = "byte"
 section = "6.4"
 anchor = "Selector `08 e8 1d` stores origin XYZ"

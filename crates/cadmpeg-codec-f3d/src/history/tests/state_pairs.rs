@@ -18,19 +18,16 @@ mod treatment;
 
 use crate::history::body_closures::bodies_intersecting;
 use crate::history::edge_operand_history::historical_edge_axis;
-use crate::history::face_boundaries::edge_changes_across_state_chain;
-use crate::history::face_boundaries::edge_recipe_reference_context;
-use crate::history::face_boundaries::face_changes_across_state_chain;
-use crate::history::face_boundaries::historical_loop_boundary;
-use crate::history::face_boundaries::preceding_support_face_slots;
-use crate::history::face_boundaries::EdgeBoundaryContext;
-use crate::history::face_boundaries::FaceBoundaryArena;
+use crate::history::face_boundaries::{
+    edge_changes_across_state_chain, edge_recipe_reference_context,
+    face_changes_across_state_chain, historical_loop_boundary, preceding_support_face_slots,
+    EdgeBoundaryContext, FaceBoundaryArena,
+};
 use crate::history::face_resolution::resolve_pattern_face_by_surface_radius;
 use crate::history::face_support::historical_face_support_contexts;
 use crate::history::scope_histories::bind_scope_histories;
 use crate::history::selection::boundary_edges_in_changes;
 use crate::history::selection::faces_in_topology;
-use crate::history::selection::historical_edge_context;
 use crate::history::selection::historical_identity_edge;
 use crate::history::selection::historical_pattern_identity_axes;
 use crate::history::selection::historical_pattern_identity_axes_for_selection;
@@ -53,6 +50,7 @@ use crate::history_records::AsmDeltaState;
 use crate::history_records::AsmHistoricalCoedge;
 use crate::history_records::AsmHistoricalEdge;
 use crate::history_records::AsmHistoricalRelation;
+use crate::history_records::AsmHistoricalSurfaceAxis;
 use crate::history_records::AsmHistoricalTopology;
 use crate::history_records::AsmHistoricalTransition;
 use crate::history_records::AsmHistoryRecord;
@@ -60,6 +58,7 @@ use crate::history_records::SharedVec;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::historical_context::AsmFaceBoundary;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[test]
@@ -535,6 +534,10 @@ fn circular_pattern_face_uses_unique_rigid_surface_radius() {
     );
 }
 
+fn edge_axis(edge: i64, topology: &AsmHistoricalTopology) -> Option<(Point3, Vector3)> {
+    historical_edge_axis(edge, topology, &mut Default::default())
+}
+
 #[test]
 fn historical_edge_axis_uses_the_state_specific_curve_carrier() {
     let topology = AsmHistoricalTopology {
@@ -544,39 +547,35 @@ fn historical_edge_axis_uses_the_state_specific_curve_carrier() {
         }]),
         curve_axes: SharedVec::from(vec![AsmHistoricalCurveAxis {
             curve: 27,
-            origin: cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            direction: cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            origin: Point3::new(1.0, 2.0, 3.0),
+            direction: Vector3::new(0.0, 0.0, 1.0),
         }]),
         ..AsmHistoricalTopology::default()
     };
     assert_eq!(
-        historical_edge_axis(7, &topology),
-        Some((
-            cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-        ))
+        edge_axis(7, &topology),
+        Some((Point3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 0.0, 1.0)))
     );
-    assert_eq!(historical_edge_axis(8, &topology), None);
+    assert_eq!(edge_axis(8, &topology), None);
 }
 
 #[test]
 fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
-    let surface_axis =
-        |surface, origin, direction| crate::history_records::AsmHistoricalSurfaceAxis {
-            surface,
-            origin,
-            direction,
-        };
+    let surface_axis = |surface, origin, direction| AsmHistoricalSurfaceAxis {
+        surface,
+        origin,
+        direction,
+    };
     let mut topology = AsmHistoricalTopology {
-        face_loops: SharedVec::from(vec![crate::history_records::AsmHistoricalRelation {
+        face_loops: SharedVec::from(vec![AsmHistoricalRelation {
             owner_ref: 11,
             member_refs: vec![21],
         }]),
-        loop_coedges: SharedVec::from(vec![crate::history_records::AsmHistoricalRelation {
+        loop_coedges: SharedVec::from(vec![AsmHistoricalRelation {
             owner_ref: 21,
             member_refs: vec![31],
         }]),
-        coedge_topology: SharedVec::from(vec![crate::history_records::AsmHistoricalCoedge {
+        coedge_topology: SharedVec::from(vec![AsmHistoricalCoedge {
             coedge: 31,
             owner_loop: 21,
             edge: 7,
@@ -590,16 +589,13 @@ fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
         }]),
         surface_axes: SharedVec::from(vec![surface_axis(
             41,
-            cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
         )]),
         ..AsmHistoricalTopology::default()
     };
-    let expected = Some((
-        cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-    ));
-    assert_eq!(historical_edge_axis(7, &topology), expected);
+    let expected = Some((Point3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 0.0, 1.0)));
+    assert_eq!(edge_axis(7, &topology), expected);
 
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
         entity: 11,
@@ -607,39 +603,33 @@ fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
     });
     topology.surface_axes.push(surface_axis(
         42,
-        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
     ));
-    assert_eq!(historical_edge_axis(7, &topology), None);
+    assert_eq!(edge_axis(7, &topology), None);
 
     topology.face_surfaces.pop();
-    topology
-        .face_loops
-        .push(crate::history_records::AsmHistoricalRelation {
-            owner_ref: 12,
-            member_refs: vec![22],
-        });
-    topology
-        .loop_coedges
-        .push(crate::history_records::AsmHistoricalRelation {
-            owner_ref: 22,
-            member_refs: vec![32],
-        });
-    topology
-        .coedge_topology
-        .push(crate::history_records::AsmHistoricalCoedge {
-            coedge: 32,
-            owner_loop: 22,
-            edge: 7,
-            next: 32,
-            previous: 32,
-            radial_next: 32,
-        });
+    topology.face_loops.push(AsmHistoricalRelation {
+        owner_ref: 12,
+        member_refs: vec![22],
+    });
+    topology.loop_coedges.push(AsmHistoricalRelation {
+        owner_ref: 22,
+        member_refs: vec![32],
+    });
+    topology.coedge_topology.push(AsmHistoricalCoedge {
+        coedge: 32,
+        owner_loop: 22,
+        edge: 7,
+        next: 32,
+        previous: 32,
+        radial_next: 32,
+    });
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
         entity: 12,
         carrier: 42,
     });
-    assert_eq!(historical_edge_axis(7, &topology), None);
+    assert_eq!(edge_axis(7, &topology), None);
 }
 
 #[test]
@@ -1419,7 +1409,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
     assert_eq!(topology.coedge_topology[0].edge, 7);
     assert_eq!(topology.coedge_topology[0].radial_next, 6);
     assert_eq!(
-        historical_edge_context(7, &topology),
+        EdgeContextIndex::new(&topology).context(7),
         crate::records::topology::historical_context::DesignHistoricalEdgeContext {
             edge_slot: 7,
             incident_loops: vec![
@@ -1764,7 +1754,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
 }
 
 #[test]
-fn indexed_edge_context_reads_the_first_matching_rows() {
+fn an_edge_context_reads_no_row_that_the_topology_states_twice() {
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
         member_refs,
@@ -1778,11 +1768,12 @@ fn indexed_edge_context_reads_the_first_matching_rows() {
         radial_next: coedge,
     };
     let topology = AsmHistoricalTopology {
-        face_loops: vec![relation(10, vec![100, 101]), relation(11, vec![100])].into(),
+        face_loops: vec![relation(10, vec![100, 101, 102]), relation(11, vec![102])].into(),
         loop_coedges: SharedVec::from(vec![
             relation(100, vec![1, 2, 3]),
             relation(100, vec![3, 2, 1]),
             relation(101, vec![4]),
+            relation(102, vec![5]),
         ]),
         coedge_topology: SharedVec::from(vec![
             coedge(1, 100, 7),
@@ -1794,17 +1785,15 @@ fn indexed_edge_context_reads_the_first_matching_rows() {
         ]),
         ..AsmHistoricalTopology::default()
     };
-    let index = EdgeContextIndex::new(&topology);
+    let context = EdgeContextIndex::new(&topology).context(7);
     assert_eq!(
-        historical_edge_context(7, &topology).incident_loops.len(),
-        2
+        context
+            .incident_loops
+            .iter()
+            .map(|incident| (incident.coedge_slot, incident.face_slot))
+            .collect::<Vec<_>>(),
+        [(4, 10)]
     );
-    for edge in [7, 8, 9, 99] {
-        assert_eq!(
-            index.context(edge),
-            historical_edge_context(edge, &topology)
-        );
-    }
 }
 
 mod identity;

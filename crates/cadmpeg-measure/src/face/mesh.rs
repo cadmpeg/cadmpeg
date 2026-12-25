@@ -216,6 +216,7 @@ impl<'ir> FaceInput<'_, 'ir> {
             aabbs: [aabb, None],
             readings: Box::new(readings),
             chart: None,
+            span_bases: None,
             alpha,
             tau,
             radius: None,

@@ -69,6 +69,21 @@ impl Color {
         }
     }
 
+    /// The eight-bit RGBA components nearest to this color.
+    #[must_use]
+    pub fn to_rgba8(self) -> [u8; 4] {
+        [self.r, self.g, self.b, self.a].map(Fraction::to_byte)
+    }
+
+    /// Whether eight-bit components hold the red, green and blue of this color
+    /// without rounding.
+    #[must_use]
+    pub fn is_rgb8(self) -> bool {
+        [self.r, self.g, self.b]
+            .into_iter()
+            .all(|channel| Fraction::from_byte(channel.to_byte()) == channel)
+    }
+
     /// Red component.
     pub const fn r(self) -> f64 {
         self.r.get()

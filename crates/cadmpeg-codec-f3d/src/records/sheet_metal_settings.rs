@@ -388,9 +388,6 @@ impl Serialize for DesignSheetMetalSettings {
         .serialize(serializer)
     }
 }
-rewrite_native_record!(DesignSheetMetalSettings, []; {id, record_index, byte_offset, paired_byte_offset, mask, inputs, rule_record_index, presentation_record_index, owner_record_index, context_record_index, rule_thickness, rule_thickness_offset, rule_bend_radius, rule_k_factor, rule_name, rule_reliefs, rule_values_assumed, mask_order_assumed, slot_roles_assumed});
-rewrite_native_scalar!(DesignSheetMetalSettingsInputs);
-rewrite_native_scalar!(DesignRuleReliefs);
 
 #[cfg(test)]
 mod tests;

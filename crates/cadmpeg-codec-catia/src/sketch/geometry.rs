@@ -12,9 +12,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::{nonblank_literal, CodecError};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, DerivationMode, EllipseAxes, EntityRole, Planar, PlanarCurve,
-};
+use cadmpeg_ir::design::ops::sketch::{DerivationMode, EllipseAxes, PlanarCurve};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
@@ -66,7 +64,6 @@ fn read_roster(
     let mut curves = Vec::new();
     let mut splines = Vec::new();
     let mut projected = Projected::default();
-    let mut curve_records = HashMap::new();
     for record in &roster {
         if !seen.insert(record.entity.id.as_str()) {
             continue;
@@ -76,14 +73,12 @@ fn read_roster(
         } else if record.class() == SPLINE_CLASS {
             splines.push((*record, fit_points(ctx, record, named)?));
         } else if let Some(curve) = sketch_curve(&sketch.id, record) {
-            curve_records.insert(record.entity.id.as_str(), *record);
             curves.push(curve);
         }
     }
     for record in splines.iter().flat_map(|(_, fits)| fits) {
         if seen.insert(record.entity.id.as_str()) {
             if let Some(curve) = sketch_curve(&sketch.id, record) {
-                curve_records.insert(record.entity.id.as_str(), *record);
                 curves.push(curve);
             }
         }
@@ -120,26 +115,6 @@ fn read_roster(
                 }),
         )
         .collect::<HashMap<_, _>>();
-    let mut roles = Vec::new();
-    for curve in &curves {
-        if let Some(source) = curve_records.get(curve.native_ref.as_str()) {
-            roles.extend(defining_roles(
-                source,
-                &curve.id,
-                &curve.curve,
-                &points,
-                named,
-            ));
-        }
-    }
-    for element in &projected.elements {
-        if let (Some(source), Some(curve)) = (
-            projected.records.get(element.native_ref.as_str()),
-            element.curve.as_ref(),
-        ) {
-            roles.extend(defining_roles(source, &element.id, curve, &points, named));
-        }
-    }
     sketch.splines = splines
         .iter()
         .filter_map(|(record, fits)| spline(&sketch.id, record, fits, &points))
@@ -159,7 +134,6 @@ fn read_roster(
     });
     sketch.unread_entities = unread || projected.unread;
     sketch.projections = projected.elements;
-    sketch.roles = roles;
     sketch.curves = curves;
     Ok(())
 }
@@ -214,23 +188,22 @@ pub(crate) const PROJECTED_CLASSES: [&str; 4] = [
 
 /// The elements that a sketch computes from model geometry.
 #[derive(Default)]
-struct Projected<'n, 'a> {
+struct Projected {
     elements: Vec<SketchProjection>,
-    records: HashMap<&'a str, &'n NamedRecord<'a>>,
     /// The entities of the elements that a set lists.
     listed: HashSet<u32>,
     /// A source, an offset, an element, or its curve has no reading.
     unread: bool,
 }
 
-impl<'n, 'a> Projected<'n, 'a> {
+impl Projected {
     /// Add the elements that `set` lists.
     fn read(
         &mut self,
         ctx: &DecodeContext<'_>,
         sketch: &SketchId,
         (set, mode): (&NamedRecord<'_>, &DerivationMode),
-        named: &'n NamedRecords<'a>,
+        named: &NamedRecords<'_>,
     ) -> Result<(), CodecError> {
         let source = named
             .target(set, "ImportedGeometry")
@@ -259,7 +232,6 @@ impl<'n, 'a> Projected<'n, 'a> {
             let (construction, centerline) = curve.as_ref().map_or((None, None), |curve| {
                 marks(record.properties().octets("MngFlgs"), curve)
             });
-            self.records.insert(record.entity.id.as_str(), *record);
             self.elements.push(SketchProjection {
                 id,
                 native_ref: record.entity.id.clone(),
@@ -269,46 +241,11 @@ impl<'n, 'a> Projected<'n, 'a> {
                 mode: mode.clone(),
                 source,
                 piece: (elements.len() > 1).then_some(index),
+                roles: Vec::new(),
             });
         }
         Ok(())
     }
-}
-
-/// The defining roles that `StartPoint`, `EndPoint`, and `Center` state for
-/// transferred point entities of the sketch. Targets outside `points` (such as
-/// the sketch origin or an unread point) are skipped.
-fn defining_roles(
-    record: &NamedRecord<'_>,
-    of: &SketchEntityId,
-    curve: &PlanarCurve,
-    points: &HashMap<&str, (&SketchEntityId, Point2)>,
-    named: &NamedRecords<'_>,
-) -> Vec<(SketchEntityId, EntityRole<Planar>)> {
-    let fields: &[(&str, DefiningRole)] = match curve {
-        PlanarCurve::Line { .. } => &[
-            ("StartPoint", DefiningRole::Start),
-            ("EndPoint", DefiningRole::End),
-        ],
-        PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. } => {
-            &[("Center", DefiningRole::Center)]
-        }
-        _ => &[],
-    };
-    fields
-        .iter()
-        .filter_map(|(field, role)| {
-            let target = named.target(record, field)?;
-            let (point_id, _) = points.get(target.entity.id.as_str())?;
-            Some((
-                (*point_id).clone(),
-                EntityRole {
-                    of: of.clone(),
-                    role: role.clone(),
-                },
-            ))
-        })
-        .collect()
 }
 
 /// The scalars of the curve of an element.
@@ -383,6 +320,7 @@ fn sketch_curve(sketch: &SketchId, record: &NamedRecord<'_>) -> Option<SketchCur
         curve,
         construction,
         centerline,
+        roles: Vec::new(),
     })
 }
 

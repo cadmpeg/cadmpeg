@@ -5,6 +5,7 @@
 //! decode and owner tests own the assertions.
 
 pub(crate) mod general_tolerance;
+pub(crate) mod legacy_assembly;
 pub(crate) mod test_design;
 
 use crate::container::ContainerScan;

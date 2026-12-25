@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 
 use crate::bytes::{lp_utf16_bounded_view_no_control, take_reference, Reference};
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
@@ -244,29 +244,7 @@ impl<'a> ItemTails<'a> {
         let results = slot.checked_sub(LOCAL_REFERENCE_LEN)?;
         self.names(results, RESULTS_TYPE_GUID)?;
         let state = results.checked_sub(3).filter(|state| *state > start)?;
-        let stored: [u8; 3] = self.bytes.get(state..state + 3)?.try_into().ok()?;
-        let bit = |at: usize| match self.bytes.get(at)? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        };
-        let no_result = bit(lanes)?;
-        if !no_result && stored != [0; 3] {
-            return None;
-        }
-        let flags = DesignScopeTailFlags {
-            suppression: [stored[0] != 0, stored[1] != 0],
-            unevaluated: stored[2] != 0,
-            wide_state: stored
-                .iter()
-                .any(|byte| *byte > 1)
-                .then_some(cadmpeg_ir::native::bytes::NativeBytes::new(stored)),
-            state_offset: u64_from_index(state),
-            no_result,
-            rolled_back: bit(lanes + 1)?,
-            no_result_offset: u64_from_index(lanes),
-            envelope_offset: None,
-        };
+        let flags = DesignScopeTailFlags::read(self.bytes, state, lanes)?;
         Some((flags, preceding))
     }
 

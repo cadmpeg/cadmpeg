@@ -7,7 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::BTreeMap;
 
-use crate::curve::{CurveTopologyRow, PcurveEndpoints};
+use crate::curve::{CurveTopologyRow, PcurveEndpoints, TwoChartPcurveSamples};
 use crate::legacy::{self, NumericPayload, ObjectRecord, ObjectTree, Persistence, RealRecord};
 use crate::surface::{self, SurfaceKind, SurfaceRow};
 
@@ -42,8 +42,8 @@ pub(crate) enum LegacySurfaceGeometry {
         frame: surface::PositionalFrame,
         /// Cone half angle.
         half_angle: surface::ApexConeHalfAngle,
-        /// Sign that maps the source `v` parameter to this positive-angle frame.
-        parameter_v_sign: f64,
+        /// Sign that maps both source parameters to this positive-angle frame.
+        parameter_sign: f64,
     },
     /// A torus from a complete legacy local system and two radii.
     Torus {
@@ -113,8 +113,11 @@ pub(crate) struct LegacyGeometryScan {
     /// Complete visible curve topology rows from the legacy `crv_array`
     /// namespace.
     pub(crate) topology_rows: Vec<CurveTopologyRow>,
-    /// Complete endpoint witnesses from legacy `crv_pnt_arr` samples.
+    /// The endpoints of every `crv_pnt_arr` path, as the record stores them.
     pub(crate) pcurves: Vec<PcurveEndpoints>,
+    /// The `crv_pnt_arr` paths that store samples between their endpoints, in
+    /// the charts of the emitted carriers.
+    pub(crate) two_chart_pcurves: Vec<TwoChartPcurveSamples>,
 }
 
 const PRIMITIVE_PREFIX: &str = "srf_prim_ptr(";
@@ -189,13 +192,19 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
     )?;
     carriers.append(&mut nonvisible_carriers);
     carriers.as_mut_slice().sort_by_key(|left| left.offset);
-    let (topology_rows, pcurves) = curve_namespace(&objects, &integer_fields, &real_fields);
+    let chart_signs = LegacyChartSigns::new(&carriers);
+    let (topology_rows, pcurves, two_chart_pcurves) =
+        curve_namespace(&objects, &integer_fields, &real_fields);
     Ok(LegacyGeometryScan {
         rows,
         nonvisible_rows,
         carriers,
         topology_rows,
         pcurves,
+        two_chart_pcurves: two_chart_pcurves
+            .into_iter()
+            .map(|path| chart_signs.canonical_path(path))
+            .collect(),
     })
 }
 
@@ -203,20 +212,36 @@ fn curve_namespace(
     objects: &ObjectTree<'_>,
     integer_fields: &IntegerFieldIndex<'_>,
     real_fields: &RealFieldIndex<'_>,
-) -> (Vec<CurveTopologyRow>, Vec<PcurveEndpoints>) {
+) -> (
+    Vec<CurveTopologyRow>,
+    Vec<PcurveEndpoints>,
+    Vec<TwoChartPcurveSamples>,
+) {
     let Some(elements) =
         geometry_array_elements(objects, "Sld_VisGeom", "active_geom", "crv_array")
     else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     };
     let mut topology_rows = Vec::new();
     let mut pcurves = Vec::new();
+    let mut two_chart_pcurves = Vec::new();
     for curve_object in elements {
         let Some(row) = curve_topology_row(curve_object, integer_fields) else {
             continue;
         };
-        if let Some(pcurve) = curve_pcurve(curve_object, &row, real_fields) {
-            pcurves.push(pcurve);
+        if let Some(path) = curve_samples(curve_object, &row, real_fields) {
+            if let [first, interior @ .., last] = path.samples.as_slice() {
+                pcurves.push(PcurveEndpoints {
+                    curve_id: row.id,
+                    faces: row.faces,
+                    face_0_endpoints: [first[0], last[0]],
+                    face_1_endpoints: [first[1], last[1]],
+                    offset: path.offset,
+                });
+                if !interior.is_empty() {
+                    two_chart_pcurves.push(path);
+                }
+            }
         }
         topology_rows.push(row);
     }
@@ -224,7 +249,11 @@ fn curve_namespace(
     topology_rows.dedup_by_key(|row| row.offset);
     pcurves.as_mut_slice().sort_by_key(|left| left.offset);
     pcurves.dedup_by_key(|pcurve| pcurve.offset);
-    (topology_rows, pcurves)
+    two_chart_pcurves
+        .as_mut_slice()
+        .sort_by_key(|left| left.offset);
+    two_chart_pcurves.dedup_by_key(|path| path.offset);
+    (topology_rows, pcurves, two_chart_pcurves)
 }
 
 fn geometry_array_elements<'a>(
@@ -300,47 +329,32 @@ fn curve_topology_row(
     })
 }
 
-fn curve_pcurve(
+/// The complete `crv_pnt_arr` samples of one curve, in stored order.
+fn curve_samples(
     curve_object: &ObjectRecord,
     topology: &CurveTopologyRow,
     reals: &RealFieldIndex<'_>,
-) -> Option<PcurveEndpoints> {
+) -> Option<TwoChartPcurveSamples> {
     let record = real_record(reals, curve_object.offset, "crv_pnt_arr")?;
     let NumericPayload::Array(array) = &record.payload else {
         return None;
     };
-    let [sample_count, lane_width] = array.dimensions() else {
+    let [sample_count, 4] = array.dimensions() else {
         return None;
     };
-    if *lane_width != 4 || *sample_count < 2 {
-        return None;
-    }
-    // One element per declared element, so the four-element window at each end
-    // of the expansion is the first and the last of the `sample_count` samples.
-    let mut values = array
-        .runs()
-        .iter()
-        .flat_map(|run| std::iter::repeat_n(run.value.value(), index_from_u32(run.count)));
-    let first = [
-        values.next()?,
-        values.next()?,
-        values.next()?,
-        values.next()?,
-    ];
-    let mut last = first;
-    for _ in 1..*sample_count {
-        last = [
-            values.next()?,
-            values.next()?,
-            values.next()?,
-            values.next()?,
-        ];
-    }
-    Some(PcurveEndpoints {
+    (*sample_count >= 2).then_some(())?;
+    let values = real_array_values(record)?;
+    Some(TwoChartPcurveSamples {
         curve_id: topology.id,
-        faces: topology.faces,
-        face_0_endpoints: [[first[0], first[1]], [last[0], last[1]]],
-        face_1_endpoints: [[first[2], first[3]], [last[2], last[3]]],
+        faces: topology
+            .faces
+            .map(|face| face.map_or(0, std::num::NonZeroU32::get)),
+        samples: values
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[u0, v0, u1, v1]| [[u0, v0], [u1, v1]])
+            .collect(),
         offset: record.offset,
     })
 }
@@ -565,7 +579,7 @@ fn surface_carrier(
                     frame.with_reversed_axis()
                 },
                 half_angle,
-                parameter_v_sign: signed_half_angle.signum(),
+                parameter_sign: signed_half_angle.signum(),
             }
         }
         AnalyticFamily::TorusOrSphere => {
@@ -595,32 +609,49 @@ fn surface_carrier(
     })
 }
 
-/// The pcurve `v` sign of each face, taken from the first legacy carrier of
-/// that face: the cone parameter sign for a cone, `1.0` for other carriers.
+/// The sign of the pcurve parameters of each face, taken from the first legacy
+/// carrier of that face: the cone parameter sign for a cone, `1.0` for other
+/// carriers.
+///
+/// A cone with a negative half angle is emitted with its axis reversed and its
+/// reference direction kept. The transverse direction reverses with the axis,
+/// so the same model point has both parameters negated.
 #[derive(Debug, Default, Clone, PartialEq)]
-pub(crate) struct LegacyPcurveVSigns(BTreeMap<u32, f64>);
+pub(crate) struct LegacyChartSigns(BTreeMap<u32, f64>);
 
-impl LegacyPcurveVSigns {
+impl LegacyChartSigns {
     pub(crate) fn new(carriers: &[LegacySurfaceCarrier]) -> Self {
         let mut signs = BTreeMap::new();
         for carrier in carriers {
             signs
                 .entry(carrier.surface_id)
                 .or_insert(match carrier.geometry {
-                    LegacySurfaceGeometry::Cone {
-                        parameter_v_sign, ..
-                    } => parameter_v_sign,
+                    LegacySurfaceGeometry::Cone { parameter_sign, .. } => parameter_sign,
                     _ => 1.0,
                 });
         }
         Self(signs)
     }
 
-    /// Map legacy pcurve `v` coordinates on `face_id` into the
+    /// Map legacy pcurve coordinates on `face_id` into the
     /// positive-angle frame emitted by [`LegacySurfaceGeometry::Cone`].
     pub(crate) fn canonicalize(&self, face_id: u32, endpoints: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
         let sign = self.0.get(&face_id).copied().unwrap_or(1.0);
-        endpoints.map(|[u, v]| [u, v * sign])
+        endpoints.map(|uv| uv.map(|parameter| parameter * sign))
+    }
+
+    /// `path` with the samples of each chart mapped as [`Self::canonicalize`]
+    /// maps endpoints.
+    fn canonical_path(&self, mut path: TwoChartPcurveSamples) -> TwoChartPcurveSamples {
+        let signs = path
+            .faces
+            .map(|face| self.0.get(&face).copied().unwrap_or(1.0));
+        for sample in &mut path.samples {
+            for (uv, sign) in sample.iter_mut().zip(signs) {
+                *uv = uv.map(|parameter| parameter * sign);
+            }
+        }
+        path
     }
 }
 
@@ -722,7 +753,7 @@ fn real_scalar(records: &RealFieldIndex<'_>, parent: usize, name: &str) -> Optio
 }
 
 /// The twelve row-major slots of a `[4][3]` local-system real array.
-fn local_system_slots(record: &RealRecord) -> Option<[f64; 12]> {
+pub(crate) fn local_system_slots(record: &RealRecord) -> Option<[f64; 12]> {
     let NumericPayload::Array(array) = &record.payload else {
         return None;
     };
@@ -741,7 +772,7 @@ fn local_system_slots(record: &RealRecord) -> Option<[f64; 12]> {
 #[cfg(test)]
 mod tests {
     use super::{
-        scan as scan_checked, LegacyPcurveVSigns, LegacySurfaceCarrier, LegacySurfaceGeometry,
+        scan as scan_checked, LegacyChartSigns, LegacySurfaceCarrier, LegacySurfaceGeometry,
         LegacySurfaceNamespace,
     };
     use crate::legacy::{
@@ -1146,7 +1177,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 frame: frame([1.0, 2.0, 3.0], [-0.0, -0.0, -1.0], [1.0, 0.0, 0.0]),
                 half_angle: crate::surface::ApexConeHalfAngle::new(std::f64::consts::FRAC_PI_4)
                     .expect("apex cone half angle"),
-                parameter_v_sign: -1.0,
+                parameter_sign: -1.0,
             }
         );
     }
@@ -1182,7 +1213,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
 
         let largest_admitted = f64::from_bits(std::f64::consts::FRAC_PI_2.to_bits() - 1);
         let smallest_admitted = f64::MIN_POSITIVE;
-        for (signed_half_angle, half_angle, parameter_v_sign) in [
+        for (signed_half_angle, half_angle, parameter_sign) in [
             (largest_admitted, largest_admitted, 1.0),
             (-largest_admitted, largest_admitted, -1.0),
             (smallest_admitted, smallest_admitted, 1.0),
@@ -1196,7 +1227,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 LegacySurfaceGeometry::Cone {
                     frame: frame(
                         [1.0, 2.0, 3.0],
-                        if parameter_v_sign > 0.0 {
+                        if parameter_sign > 0.0 {
                             [0.0, 0.0, 1.0]
                         } else {
                             [-0.0, -0.0, -1.0]
@@ -1205,7 +1236,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                     ),
                     half_angle: crate::surface::ApexConeHalfAngle::new(half_angle)
                         .expect("apex cone half angle"),
-                    parameter_v_sign,
+                    parameter_sign,
                 }
             );
         }
@@ -1238,7 +1269,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
     }
 
     #[test]
-    fn canonicalizes_negative_legacy_cone_v_parameters() {
+    fn a_reversed_legacy_cone_axis_negates_both_chart_parameters() {
         let carriers = [LegacySurfaceCarrier {
             namespace: LegacySurfaceNamespace::Visible,
             surface_id: 42,
@@ -1246,15 +1277,62 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 frame: frame([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
                 half_angle: crate::surface::ApexConeHalfAngle::new(std::f64::consts::FRAC_PI_4)
                     .expect("apex cone half angle"),
-                parameter_v_sign: -1.0,
+                parameter_sign: -1.0,
             },
             offset: 0,
         }];
 
         assert_eq!(
-            LegacyPcurveVSigns::new(&carriers)
+            LegacyChartSigns::new(&carriers)
                 .canonicalize(42, [[0.0, 2.0], [std::f64::consts::PI, -3.0]]),
-            [[0.0, -2.0], [std::f64::consts::PI, 3.0]],
+            [[0.0, -2.0], [-std::f64::consts::PI, 3.0]],
+        );
+        let path = crate::curve::TwoChartPcurveSamples {
+            curve_id: 7,
+            faces: [42, 43],
+            samples: vec![[[0.0, 2.0], [5.0, 6.0]], [[1.0, -3.0], [7.0, 8.0]]],
+            offset: 0,
+        };
+        assert_eq!(
+            LegacyChartSigns::new(&carriers)
+                .canonical_path(path)
+                .samples,
+            [[[0.0, -2.0], [5.0, 6.0]], [[-1.0, 3.0], [7.0, 8.0]]],
+            "only the chart of the reversed cone changes sign"
+        );
+    }
+
+    #[test]
+    fn negated_parameters_keep_the_model_point_of_a_reversed_legacy_cone() {
+        let signed_half_angle = -0.5_f64;
+        let result = scan(&cone_persistence(Some(signed_half_angle)));
+        let [carrier] = result.carriers.as_slice() else {
+            panic!("one cone carrier expected");
+        };
+        let LegacySurfaceGeometry::Cone {
+            frame, half_angle, ..
+        } = &carrier.geometry
+        else {
+            panic!("cone expected");
+        };
+        let [u, v] = [0.7_f64, -2.0_f64];
+        let radius = v * signed_half_angle.tan();
+        let source = [1.0 + radius * u.cos(), 2.0 + radius * u.sin(), 3.0 + v];
+        let [[u, v], _] = LegacyChartSigns::new(&result.carriers)
+            .canonicalize(carrier.surface_id, [[u, v], [0.0, 0.0]]);
+        let (axis, reference) = (frame.axis(), frame.ref_direction());
+        let transverse = <[f64; 3]>::from(
+            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
+        );
+        let radius = v * half_angle.get().get().tan();
+        let emitted: [f64; 3] = std::array::from_fn(|index| {
+            frame.origin()[index]
+                + v * axis[index]
+                + radius * (u.cos() * reference[index] + u.sin() * transverse[index])
+        });
+        assert!(
+            crate::vecmath::points_agree_within(source, emitted, 1.0e-12),
+            "{source:?} and {emitted:?} are one model point"
         );
     }
 

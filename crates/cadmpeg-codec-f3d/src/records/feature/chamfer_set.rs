@@ -183,8 +183,6 @@ pub(crate) enum DesignChamferSetSpec {
     },
 }
 
-mod identity_rewrite;
-
 /// The parts of a chamfer set frame that the versions of the set class and of
 /// the item base type select.
 #[derive(Clone, Copy, PartialEq, Eq)]

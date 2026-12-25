@@ -142,3 +142,27 @@ fn a_direction_selection_names_the_identity_of_its_compact_identity_record() {
         None
     );
 }
+
+#[test]
+fn an_axis_selection_names_an_axis_or_a_sketch_curve() {
+    use crate::metastream::IndexedRecordOffsets;
+    let entity = |identities: &[u64]| {
+        let mut identity = vec![0; 10];
+        for value in identities {
+            identity.extend_from_slice(&value.to_le_bytes());
+        }
+        let bytes = selection_stream(26, &identity, 1);
+        let records = IndexedRecordOffsets::build(&bytes);
+        let entity = super::super::exact_axis_entity(&bytes, &records, 23)?;
+        let value = |located: crate::records::identity::Located<u64>| located.value;
+        Some((
+            entity.identity.value,
+            entity.curve.map(value),
+            entity.curve_secondary.map(value),
+        ))
+    };
+    assert_eq!(entity(&[458]), Some((458, None, None)));
+    assert_eq!(entity(&[0, 494, 120]), Some((494, Some(120), None)));
+    assert_eq!(entity(&[7, 494, 120]), Some((494, Some(120), Some(7))));
+    assert_eq!(entity(&[458, 494]), None);
+}

@@ -561,41 +561,34 @@ impl<'a> Bundle<'a> {
         ctx: &DecodeContext<'_>,
         ir: &mut cadmpeg_ir::CadIr,
     ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-        use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+        use cadmpeg_ir::assets::{Asset, AssetId};
         let mut losses = Vec::new();
         for (path, data) in &self.members {
-            if data.is_empty() {
+            let key = cadmpeg_ir::ids::IdentityKey::encode_key_text(path);
+            let asset = Asset::embed(
+                ctx,
+                "retain Onshape member",
+                AssetId::mint(format!("onshape:document:asset#{key}"))
+                    .map_err(|e| CodecError::malformed(e.to_string()))?,
+                Some(path.as_str()).filter(|path| !path.trim().is_empty()),
+                Some(if has_extension(path, "json") {
+                    "application/json"
+                } else if has_extension(path, "step") {
+                    "application/step"
+                } else {
+                    "application/octet-stream"
+                }),
+                data.window(),
+            )?;
+            let Some(asset) = asset else {
                 losses.push(
                     crate::loss::OnshapeLossCode::EmptyMember
                         .note(format!("empty bundle member {path:?}")),
                 );
                 continue;
-            }
-            ctx.retain_bytes(
-                cadmpeg_core::decode::u64_from_index(data.window().len()),
-                "retain Onshape member",
-            )?;
+            };
             ctx.charge_entities(1, "Onshape asset")?;
-            let key = cadmpeg_ir::ids::IdentityKey::encode_key_text(path);
-            ir.model.assets.push(Asset {
-                id: AssetId::mint(format!("onshape:document:asset#{key}"))
-                    .map_err(|e| CodecError::malformed(e.to_string()))?,
-                name: cadmpeg_core::text::NonBlankString::new(path.clone()),
-                media_type: cadmpeg_core::text::NonBlankString::new(
-                    if has_extension(path, "json") {
-                        "application/json"
-                    } else if has_extension(path, "step") {
-                        "application/step"
-                    } else {
-                        "application/octet-stream"
-                    },
-                ),
-                content: AssetContent::Embedded {
-                    data: AssetData::new(data.window().to_vec())
-                        .ok_or_else(|| CodecError::malformed("empty Onshape asset"))?,
-                },
-                native_ref: None,
-            });
+            ir.model.assets.push(asset);
         }
         Ok(losses)
     }

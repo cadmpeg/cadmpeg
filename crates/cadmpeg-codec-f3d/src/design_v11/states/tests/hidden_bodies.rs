@@ -488,10 +488,44 @@ fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_l
     );
 }
 
+#[test]
+fn a_part_of_an_item_consumes_at_the_item_that_holds_it() {
+    let mut design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    for (stream, _) in design.scope.items.values_mut() {
+        PAIR_STREAM.clone_into(stream);
+    }
+    // The item 11 holds the linked scope 40.
+    let parts = std::collections::HashMap::from([((PAIR_STREAM, 40), 11)]);
+    for (consumers, placed) in [
+        (&[40][..], Some(1)),
+        (&[12, 40][..], Some(1)),
+        (&[12][..], Some(2)),
+        (&[41][..], None),
+    ] {
+        let consumed = consumed_pair_with(&design, consumers, true, &parts);
+        assert_eq!(consumed.placed, BTreeMap::from([(7, placed)]));
+        assert_eq!(
+            consumed.nodes.first().copied(),
+            placed.map(|position| (position, 7, 50))
+        );
+    }
+}
+
+/// [`consumed_pair_with`] of a timeline whose items have no parts.
+fn consumed_pair(design: &Design, consumers: &[u64], owned: bool) -> Consumed {
+    consumed_pair_with(design, consumers, owned, &std::collections::HashMap::new())
+}
+
 /// The consumed bodies of the one history of `design`, whose body map has one
 /// history-only pair of key 7 that `consumers` select. The current bodies of
-/// the history have one owner where `owned`.
-fn consumed_pair(design: &Design, consumers: &[u64], owned: bool) -> Consumed {
+/// the history have one owner where `owned`. `parts` gives the item that holds
+/// each linked scope.
+fn consumed_pair_with(
+    design: &Design,
+    consumers: &[u64],
+    owned: bool,
+    parts: &std::collections::HashMap<(&str, u64), u64>,
+) -> Consumed {
     let mut wire = cadmpeg_core::json!({
         "id": format!("{PAIR_STREAM}:design-body-binding#100"),
         "stream": PAIR_STREAM.strip_prefix("f3d:").expect("an F3D stream"),
@@ -551,6 +585,7 @@ fn consumed_pair(design: &Design, consumers: &[u64], owned: bool) -> Consumed {
             .consumed(
                 &histories,
                 &[owned.then(|| design.scope.definition.clone())],
+                parts,
                 &current,
             )
             .into_iter()

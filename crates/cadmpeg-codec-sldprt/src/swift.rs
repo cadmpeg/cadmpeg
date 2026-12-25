@@ -31,7 +31,9 @@ use cadmpeg_ir::topology::{Body, Edge, Face, Vertex};
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::container::ContainerScan;
+use crate::framed_string::{text_at, text_range};
 use crate::records::FeatureHistory;
+use crate::sole::unanimous_by;
 
 const EPS_SWIFT_RENDERED_NOMINAL_E7: f64 = 1.0e-7;
 const EPS_SWIFT_RENDERED_NOMINAL_E6: f64 = 1.0e-6;
@@ -1974,7 +1976,7 @@ fn diameter_from_applied_geometry(
     let Walk::Done(contributors) = diameter_contributors(ctx, annotation, feature_index)? else {
         return Ok(None);
     };
-    Ok(unique_diameter(contributors.into_iter()))
+    Ok(unique_diameter(contributors))
 }
 
 fn directional_distance(
@@ -2206,7 +2208,7 @@ fn location_projection(
             else {
                 return Ok(None);
             };
-            unique_measurement(projections.into_iter())
+            unique_measurement(projections)
         }
         _ => None,
     })
@@ -2359,19 +2361,12 @@ fn hole_diameter_excluding_counterbore(
     if context.is_empty() {
         return Ok(None);
     }
-    let mut counterbore_diameter: Option<PositiveReal> = None;
-    for candidate in counterbores.applied_to(&context) {
-        let Some(value) = counterbore_from_direct_geometry(candidate, feature_index) else {
-            continue;
-        };
-        if let Some(first) = counterbore_diameter {
-            if !approximately_equal(value.get(), first.get()) {
-                return Ok(None);
-            }
-        } else {
-            counterbore_diameter = Some(value);
-        }
-    }
+    let counterbore_diameter = unique_measurement(
+        counterbores
+            .applied_to(&context)
+            .iter()
+            .filter_map(|candidate| counterbore_from_direct_geometry(candidate, feature_index)),
+    );
     let Some(counterbore_diameter) = counterbore_diameter else {
         return Ok(None);
     };
@@ -2472,26 +2467,17 @@ fn counterbore_depth_from_sibling(
 ) -> Option<PositiveReal> {
     let plane = unique_direct_feature(annotation, feature_index, "GdtPlane")?;
     let context = direct_feature_context(annotation, feature_index, "GdtPlane")?;
-    let mut first: Option<PositiveReal> = None;
-    for candidate in counterbores.applied_to(&context) {
-        let Some(cylinder) = unique_direct_feature(candidate, feature_index, "GdtCylinder") else {
-            continue;
-        };
-        if !plane_terminates_cylinder(plane, cylinder) {
-            continue;
-        }
-        let Some(value) = nominal_cylinder_depth(cylinder) else {
-            continue;
-        };
-        if let Some(prior) = first {
-            if !approximately_equal(value.get(), prior.get()) {
-                return None;
-            }
-        } else {
-            first = Some(value);
-        }
-    }
-    first
+    unique_measurement(
+        counterbores
+            .applied_to(&context)
+            .iter()
+            .filter_map(|candidate| {
+                let cylinder = unique_direct_feature(candidate, feature_index, "GdtCylinder")?;
+                plane_terminates_cylinder(plane, cylinder)
+                    .then(|| nominal_cylinder_depth(cylinder))
+                    .flatten()
+            }),
+    )
 }
 
 fn unique_direct_feature<'a>(
@@ -2715,30 +2701,20 @@ fn rendered_nominal(
     }
 }
 
+/// The bytes of the code units of a string that can render a dimension: 1 to
+/// 128 units.
+const RENDERED_BYTES: std::ops::RangeInclusive<usize> = 2..=256;
+
 fn rendered_projections(payload: &[u8]) -> (Vec<RenderedDimension>, Vec<SphericalDiameterDisplay>) {
-    const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];
     let mut dimensions = Vec::new();
     let mut spherical_diameters = Vec::new();
-    for (offset, bytes) in payload.windows(STRING_MARKER.len()).enumerate() {
-        if bytes != STRING_MARKER {
+    for offset in 0..payload.len() {
+        if !text_range(payload, offset).is_some_and(|text| RENDERED_BYTES.contains(&text.len())) {
             continue;
         }
-        let Some(length_offset) = offset.checked_add(STRING_MARKER.len()) else {
+        let Some((text, _)) = text_at(payload, offset) else {
             continue;
         };
-        let Some(units) = payload.get(length_offset).map(|count| usize::from(*count)) else {
-            continue;
-        };
-        if !(1..=128).contains(&units) {
-            continue;
-        }
-        let Some(start) = length_offset.checked_add(1) else {
-            continue;
-        };
-        let mut text = String::new();
-        if decode_rendered_utf16(payload, start, units, &mut text).is_none() {
-            continue;
-        }
         dimensions.extend(rendered_dimension_literals(&text));
         spherical_diameters.extend(spherical_diameter_display_literals(&text));
     }
@@ -2837,41 +2813,6 @@ fn display_value_normalizes_to(
         .filter(|scale| approximately_equal(value.get() * **scale, semantic_value_mm.get()))
         .count();
     matches == 1
-}
-
-fn decode_rendered_utf16(
-    payload: &[u8],
-    start: usize,
-    units: usize,
-    text: &mut String,
-) -> Option<()> {
-    let mut view = View::over_retained(payload);
-    view.seek(start)?;
-    let mut remaining = units;
-    while remaining > 0 {
-        let unit = view.u16_le()?;
-        remaining = remaining.checked_sub(1)?;
-        let codepoint = if (0xd800..=0xdbff).contains(&unit) {
-            if remaining == 0 {
-                return None;
-            }
-            let low = view.u16_le()?;
-            remaining = remaining.checked_sub(1)?;
-            if !(0xdc00..=0xdfff).contains(&low) {
-                return None;
-            }
-            let upper = u32::from(unit & 0x03ff).checked_shl(10)?;
-            0x10000u32
-                .checked_add(upper)?
-                .checked_add(u32::from(low & 0x03ff))?
-        } else if (0xdc00..=0xdfff).contains(&unit) {
-            return None;
-        } else {
-            u32::from(unit)
-        };
-        text.push(char::from_u32(codepoint)?);
-    }
-    Some(())
 }
 
 fn rendered_dimension_literals(text: &str) -> Vec<RenderedDimension> {
@@ -3174,18 +3115,16 @@ fn vector<const N: usize>(entity: &Entity, names: [&str; N]) -> Option<FiniteVec
     FiniteVector::new(components)
 }
 
-fn unique_measurement<T: Copy + Into<f64>>(mut values: impl Iterator<Item = T>) -> Option<T> {
-    let first = values.next()?;
-    values
-        .all(|value| approximately_equal(value.into(), first.into()))
-        .then_some(first)
+fn unique_measurement<T: Copy + Into<f64>>(values: impl IntoIterator<Item = T>) -> Option<T> {
+    unanimous_by(values, |&value, &first| {
+        approximately_equal(value.into(), first.into())
+    })
 }
 
-fn unique_diameter<T: Copy + Into<f64>>(mut values: impl Iterator<Item = T>) -> Option<T> {
-    let first = values.next()?;
-    values
-        .all(|value| diameters_equivalent(value.into(), first.into()))
-        .then_some(first)
+fn unique_diameter<T: Copy + Into<f64>>(values: impl IntoIterator<Item = T>) -> Option<T> {
+    unanimous_by(values, |&value, &first| {
+        diameters_equivalent(value.into(), first.into())
+    })
 }
 
 fn diameters_equivalent(left: f64, right: f64) -> bool {

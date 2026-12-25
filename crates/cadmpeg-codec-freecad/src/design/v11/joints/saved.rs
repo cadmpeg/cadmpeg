@@ -9,7 +9,9 @@
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
-use super::distance::{classify, CurveType, Element, Form, Side, SurfaceType, Unresolved};
+use super::distance::{
+    classify, CurveType, Element, Extruded, Form, Side, SurfaceType, Unresolved,
+};
 use super::CONFUSION;
 
 /// The miss, in millimetres or as the sine of an angle, that rules a form
@@ -63,8 +65,10 @@ impl Frames {
 /// whether `FreeCAD` exchanges the references first.
 ///
 /// A form that adds an unread radius fits any frames far enough apart, so
-/// that it proves nothing and leaves the joint open. So does an
-/// exchange that only the unread type implies: `FreeCAD` stores the order it
+/// that it leaves the joint open, except where the axes alone rule out each
+/// other pair of element types. The joint is then a cylinder on a plane, and
+/// the radius is the one the frames give. An exchange that only the unread
+/// type implies leaves the joint open too: `FreeCAD` stores the order it
 /// solves.
 pub(super) fn settle(
     sides: [&Side; 2],
@@ -75,6 +79,8 @@ pub(super) fn settle(
     let [first_wide, second_wide] = sides.map(|side| readings(side, 1.0));
     let mut possible = Vec::<(bool, Form)>::new();
     let mut orders = [false; 2];
+    let mut aligned = 0_usize;
+    let mut radius = None;
     for (first, first_wide) in first_least.iter().zip(&first_wide) {
         for (second, second_wide) in second_least.iter().zip(&second_wide) {
             let (Ok((exchanged, form)), Ok((_, wide))) = (
@@ -85,14 +91,27 @@ pub(super) fn settle(
             };
             orders[usize::from(exchanged)] = true;
             let miss = Miss::of(form, frames.of(exchanged), distance);
+            aligned += usize::from(miss.turn <= RULED_OUT);
             if wide != form {
                 if miss.leaves_radius() {
-                    return Err(Refusal::Open);
+                    radius = Some((exchanged, form, miss));
                 }
             } else if miss.within(RULED_OUT) && !possible.contains(&(exchanged, form)) {
                 possible.push((exchanged, form));
             }
         }
+    }
+    if let Some((exchanged, form, miss)) = radius {
+        let [gap, _] = miss.lengths;
+        return match form {
+            Form::LineInPlane { extra } if aligned == 1 && !exchanged && gap > RULED_OUT => {
+                if miss.turn > CONFUSION {
+                    return Err(Refusal::Contradicted);
+                }
+                Ok((false, Form::LineInPlane { extra: extra + gap }))
+            }
+            _ => Err(Refusal::Open),
+        };
     }
     let (exchanged, form) = match possible.as_slice() {
         [] => return Err(Refusal::Contradicted),
@@ -114,15 +133,22 @@ fn readings(side: &Side, radius: f64) -> Vec<Side> {
     let face = |surface, radius| Element::Face { surface, radius };
     let edge = |curve, radius| Element::Edge { curve, radius };
     let elements = match (&side.element, side.kind.as_str()) {
-        (Err(Unresolved), "Face") if side.extrusion_end => vec![face(SurfaceType::Plane, 0.0)],
-        (Err(Unresolved), "Face") => vec![
-            face(SurfaceType::Plane, 0.0),
-            face(SurfaceType::Cylinder, radius),
-            face(SurfaceType::Cone, 0.0),
-            face(SurfaceType::Sphere, radius),
-            face(SurfaceType::Torus, 0.0),
-            face(SurfaceType::Other, 0.0),
-        ],
+        (Err(Unresolved), "Face") => match side.extruded {
+            Some(Extruded::End) => vec![face(SurfaceType::Plane, 0.0)],
+            Some(Extruded::Side) => vec![
+                face(SurfaceType::Plane, 0.0),
+                face(SurfaceType::Cylinder, radius),
+                face(SurfaceType::Other, 0.0),
+            ],
+            None => vec![
+                face(SurfaceType::Plane, 0.0),
+                face(SurfaceType::Cylinder, radius),
+                face(SurfaceType::Cone, 0.0),
+                face(SurfaceType::Sphere, radius),
+                face(SurfaceType::Torus, 0.0),
+                face(SurfaceType::Other, 0.0),
+            ],
+        },
         (Err(Unresolved), "Edge") => vec![
             edge(CurveType::Line, 0.0),
             edge(CurveType::Circle, radius),

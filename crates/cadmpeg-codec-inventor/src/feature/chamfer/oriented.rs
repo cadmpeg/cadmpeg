@@ -76,7 +76,7 @@ fn join<'a>(
             .edge_inputs
             .historical
             .get(&(token.to_owned(), edge_source))
-            .filter(|edge| edge.item == edge_item && edge.owners == 1)?;
+            .filter(|edge| edge_item.record_ordinal() == Some(edge.item) && edge.owners == 1)?;
         let faces = edge.faces?;
         joined.push((edge_source, edge, faces));
     }

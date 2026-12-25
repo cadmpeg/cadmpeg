@@ -168,35 +168,10 @@ fn attachment_collections<'a>(
     }
     let selection = crate::feature::slot_property(source, SELECTION_LIST_SLOT, index)
         .refuse(PlateRefusal::SelectionList)?;
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
-        items,
-    } = &selection.kind
-    else {
-        return Err(PlateRefusal::SelectionList);
-    };
-    let mut collections = Vec::new();
-    for reference in items.references() {
-        let wrapper = resolve_property(token, reference.index(), index)
-            .refuse(PlateRefusal::SelectionList)?;
-        let Some(super::SheetMetalProperty::EdgeSelection { edges: collection }) =
-            operands::sheet(wrapper)
-        else {
-            return Err(PlateRefusal::SelectionList);
-        };
-        let collection = resolve_property(token, collection.index(), index)
-            .refuse(PlateRefusal::SelectionList)?;
-        if !matches!(
-            collection.kind,
-            PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::EdgeCollection,
-                ..
-            }
-        ) {
-            return Err(PlateRefusal::SelectionList);
-        }
-        collections.push(collection);
-    }
+    let collections = operands::attachment_list(selection, |reference| {
+        resolve_property(token, reference.index(), index)
+    })
+    .refuse(PlateRefusal::SelectionList)?;
     Ok((selection, collections))
 }
 
@@ -277,7 +252,7 @@ fn historical_attachment(
                 });
                 continue;
             };
-            if edge.item != item
+            if item.record_ordinal() != Some(edge.item)
                 || !owners.insert(edge.owner)
                 || !inventory
                     .edge_inputs
@@ -435,7 +410,7 @@ pub(in crate::feature) fn project_partial_plate(
         source, 3, index,
     )?)
     .ok()?;
-    let side = crate::feature::plate_side(source, index);
+    let side = crate::feature::slot_property(source, 2, index).and_then(operands::plate_side);
     let result = match plate_result(ctx, source, index)? {
         Ok(result) => result,
         Err(error) => return Some(Err(error)),
@@ -514,7 +489,7 @@ fn plate_attachment<'a>(
     let attachment = property(slots[4])?;
     matches!(
         operands::sheet(attachment),
-        Some(super::SheetMetalProperty::Attachment { .. })
+        Some(super::SheetMetalProperty::Attachment(_))
     )
     .then_some(attachment)
 }

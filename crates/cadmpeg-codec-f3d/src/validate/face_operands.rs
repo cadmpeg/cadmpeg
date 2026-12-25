@@ -382,6 +382,8 @@ pub(super) fn validate_face_operands<'a>(
                                     group.role() == DesignOperandRole::ROLE_0X10
                                 })
                             }
+                            Some(design::DesignFeatureFamily::SheetMetalRip) => group
+                                .is_some_and(|group| group.role() == DesignOperandRole::BODIES_B),
                             Some(design::DesignFeatureFamily::SurfaceTrim) => {
                                 group.is_some_and(|group| {
                                     group.role() == DesignOperandRole::ROLE_0X9
@@ -513,6 +515,16 @@ pub(super) fn validate_face_operands<'a>(
                                 operand.scope_reference_ordinal,
                                 operand.recipe_kind,
                             ),
+                            Some(design::DesignFeatureFamily::CircularPattern) => {
+                                scope.circular_pattern_construction().and_then(
+                                    records::feature::patterns::DesignCircularPatternConstruction::axis_selection,
+                                ) == Some(operand.record_index())
+                                    && matches!(
+                                        operand.recipe_kind,
+                                        records::recipes::ConstructionRecipeKind::BoundedFace
+                                            | records::recipes::ConstructionRecipeKind::Face
+                                    )
+                            }
                             Some(design::DesignFeatureFamily::Hole) => matches!(
                                 operand.recipe_kind,
                                 records::recipes::ConstructionRecipeKind::BoundedFace

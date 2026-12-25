@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edge that a constant-radius blend face replaces.
 
-use super::topology_rows::unique_rows;
 use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::KeyedRows;
+use crate::history_records::keyed_rows::{unique_rows, KeyedRows};
+use crate::history_records::surface_rows::StateRows;
 use crate::history_records::{
     AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
     AsmHistoricalTopology,
 };
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
 
 /// Millimetres between a circle centre and the torus axis line that holds it.
 const BLEND_SPINE_POSITION_TOLERANCE: f64 = 1.0e-6;
@@ -339,124 +337,23 @@ const SAME_SURFACE_POSITION_TOLERANCE: f64 = 1.0e-9;
 /// Cross product of the unit directions of two carriers of one surface.
 const SAME_SURFACE_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
-/// The only plane row of a carrier with no cylinder, axis, or radius row.
-fn only_plane(topology: &AsmHistoricalTopology, surface: i64) -> Option<PlaneRow> {
-    let mut planes = topology
-        .surface_planes
-        .iter()
-        .filter(|row| row.surface == surface);
-    let plane = planes.next()?;
-    let curved = topology
-        .surface_cylinders
-        .iter()
-        .any(|row| row.surface == surface)
-        || topology
-            .surface_axes
-            .iter()
-            .any(|row| row.surface == surface)
-        || topology
-            .surface_radii
-            .iter()
-            .any(|row| row.surface == surface);
-    if planes.next().is_some() || curved {
-        return None;
-    }
-    plane.point_normal()
-}
-
-/// The only cylinder row of a carrier with no plane row.
-fn only_cylinder(topology: &AsmHistoricalTopology, surface: i64) -> Option<CylinderRow> {
-    let mut cylinders = topology
-        .surface_cylinders
-        .iter()
-        .filter(|row| row.surface == surface);
-    let cylinder = cylinders.next()?;
-    let planar = topology
-        .surface_planes
-        .iter()
-        .any(|row| row.surface == surface);
-    if cylinders.next().is_some() || planar {
-        return None;
-    }
-    Some((cylinder.axis_line()?, cylinder.radius))
-}
-
-/// Whether two carriers of different states are one surface: planes through
-/// the same points with parallel normals, or cylinders on one axis line with
-/// one radius.
+/// Whether two surfaces of different states are one plane or cylinder.
 pub(super) fn same_surface(
-    (before, before_surface): (&AsmHistoricalTopology, i64),
-    (after, after_surface): (&AsmHistoricalTopology, i64),
+    (before, before_surface): (&StateRows<'_>, i64),
+    (after, after_surface): (&StateRows<'_>, i64),
 ) -> bool {
-    compare_surfaces(
-        only_plane(before, before_surface),
-        only_plane(after, after_surface),
-        only_cylinder(before, before_surface),
-        only_cylinder(after, after_surface),
-    )
-}
-
-/// The point and the normal.
-type PlaneRow = (Point3, UnitVector3);
-/// The axis line and the radius.
-type CylinderRow = ((Point3, UnitVector3), f64);
-
-pub(super) struct SurfaceIndex {
-    planes: FastMap<i64, Option<(Point3, Vector3)>>,
-    cylinders: FastMap<i64, Option<(Point3, Vector3, f64)>>,
-}
-
-impl SurfaceIndex {
-    pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        let planes = plane_rows(topology);
-        let mut cylinders = unique_rows(
-            topology
-                .surface_cylinders
-                .iter()
-                .map(|row| (row.surface, (row.origin, row.axis, row.radius))),
-        );
-        cylinders.retain(|id, _| !planes.contains_key(id));
-        Self { planes, cylinders }
-    }
-
-    fn plane(&self, id: i64) -> Option<PlaneRow> {
-        let (origin, normal) = unique(&self.planes, id)?;
-        Some((origin, UnitVector3::normalized(normal)?))
-    }
-
-    fn cylinder(&self, id: i64) -> Option<CylinderRow> {
-        let (origin, axis, radius) = unique(&self.cylinders, id)?;
-        Some(((origin, UnitVector3::normalized(axis)?), radius))
-    }
-
-    pub(super) fn matches(&self, left: i64, other: &Self, right: i64) -> bool {
-        compare_surfaces(
-            self.plane(left),
-            other.plane(right),
-            self.cylinder(left),
-            other.cylinder(right),
-        )
-    }
-}
-
-fn compare_surfaces(
-    left_plane: Option<PlaneRow>,
-    right_plane: Option<PlaneRow>,
-    left_cylinder: Option<CylinderRow>,
-    right_cylinder: Option<CylinderRow>,
-) -> bool {
-    if let (Some(left), Some(right)) = (left_plane, right_plane) {
-        return parallel::planes(left, right, SAME_SURFACE_DIRECTION_TOLERANCE)
-            .is_some_and(|(_, distance)| distance.abs() <= SAME_SURFACE_POSITION_TOLERANCE);
-    }
-    if let (Some((left, left_radius)), Some((right, right_radius))) =
-        (left_cylinder, right_cylinder)
-    {
-        return (left_radius - right_radius).abs() <= SAME_SURFACE_POSITION_TOLERANCE
-            && parallel::lines(left, right, SAME_SURFACE_DIRECTION_TOLERANCE)
-                .is_some_and(|(_, distance)| distance <= SAME_SURFACE_POSITION_TOLERANCE);
-    }
-    false
+    before
+        .surface_carrier(before_surface)
+        .zip(after.surface_carrier(after_surface))
+        .is_some_and(|(before, after)| {
+            before
+                .same_surface(
+                    after,
+                    SAME_SURFACE_POSITION_TOLERANCE,
+                    SAME_SURFACE_DIRECTION_TOLERANCE,
+                )
+                .is_some()
+        })
 }
 
 #[cfg(test)]

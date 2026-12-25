@@ -1547,6 +1547,57 @@ fn compact_body_component_path_accepts_counted_sentinel_separators() {
     assert_eq!(components[9].local_id, Some(8));
 }
 
+/// The lane `id` of a configuration whose combine names the body `target`, then `middle`, then
+/// `tool`, from the byte `start` on.
+fn combine_lane(id: &str, start: usize, bodies: [u32; 3]) -> FeatureInputLane {
+    let mut payload = vec![0; start + 320];
+    for (index, local_id) in bodies.into_iter().enumerate() {
+        let marker = start + 100 * index;
+        payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
+        payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
+        payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+        payload[marker + 18..marker + 20].copy_from_slice(&0x8032u16.to_le_bytes());
+        payload[marker + 22..marker + 34].copy_from_slice(&[1; 12]);
+        payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());
+    }
+    FeatureInputLane {
+        names: vec![FeatureInputName {
+            object_id: ObjectId::from_value(119),
+            ..input_name("combine-name", id, 0, "Combine")
+        }],
+        ..feature_lane(id, payload)
+    }
+}
+
+/// The object of a combine stands at another place in the lane of each configuration.
+#[test]
+fn a_combine_takes_the_bodies_that_its_lanes_agree_on() {
+    let histories = [history(vec![Feature {
+        name: "Combine".into(),
+        source_id: FeatureSource::from_value(119),
+        kind: "Combine".into(),
+        input_class: Some("moCombineBodies_c".into()),
+        ..bare_feature("combine")
+    }])];
+    let read = |bodies| {
+        let lanes = [
+            combine_lane("lane#35", 100, [1, 2, 3]),
+            combine_lane("lane#36", 140, bodies),
+        ];
+        super::combine_selections(&histories, &lanes)
+            .0
+            .remove("combine")
+    };
+    assert_eq!(
+        read([1, 2, 3]),
+        Some(super::CombineSelection {
+            target: "sldprt:feature-input:body-path:35:100".into(),
+            tools: "sldprt:feature-input:body-path:35:300".into(),
+        })
+    );
+    assert_eq!(read([1, 2, 4]), None);
+}
+
 #[test]
 fn enrich_combine_uses_outermost_body_paths() {
     let mut payload = vec![0; 420];

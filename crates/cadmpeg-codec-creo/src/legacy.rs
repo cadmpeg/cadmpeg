@@ -14,6 +14,7 @@ use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
 pub(crate) mod canonical;
+pub(crate) mod compressed;
 mod numeric_array;
 pub(crate) mod type_code;
 use type_code::LegacyTypeCode;
@@ -772,76 +773,27 @@ impl Persistence {
             .map(|&offset| value_record_id::<StringCode>(offset))
     }
 
-    /// Resolve one unambiguous native model identity from legacy string rows.
-    ///
-    /// A legacy persistence tree can carry `model_name` in more than one
-    /// object, including null placeholders on view records. Prefer a
-    /// non-empty value owned by a root `Solid` object. If that role is absent,
-    /// accept one distinct non-empty value across the remaining rows; distinct
-    /// identities remain unresolved.
-    pub(crate) fn model_name(&self) -> Option<(String, usize)> {
-        let mut root_solids = BTreeSet::new();
-        for object in self
+    /// The non-blank `model_name` texts in source order. Those of the root
+    /// `P_object` name the models that the file depends on; `dependencies`
+    /// selects them or all others.
+    fn model_names(&self, dependencies: bool) -> Vec<(&StringRecord, &str)> {
+        let roots = self
             .objects
             .iter()
-            .filter(|object| object.parent.is_none() && object.name.eq_ignore_ascii_case("solid"))
-        {
-            root_solids.insert(object.offset);
-        }
-        let mut all = None::<(&str, usize)>;
-        let mut all_conflict = false;
-        let mut preferred = None::<(&str, usize)>;
-        let mut preferred_conflict = false;
-        for record in self
-            .string_values
+            .filter(|object| object.parent.is_none())
+            .map(|object| (object.offset, object.name.as_str()))
+            .collect::<BTreeMap<_, _>>();
+        self.string_values
             .iter()
             .filter(|record| record.name == "model_name")
-        {
-            let StringPayload::Scalar {
-                value: StringValue::Utf8 { text },
-            } = &record.payload
-            else {
-                continue;
-            };
-            let text = text.trim();
-            if text.is_empty() {
-                continue;
-            }
-            match all {
-                None => all = Some((text, record.offset)),
-                Some((known, _)) if known != text => all_conflict = true,
-                Some(_) => {}
-            }
-            let is_root_solid = record
-                .parent
-                .as_ref()
-                .is_some_and(|parent| root_solids.contains(parent));
-            if is_root_solid {
-                match preferred {
-                    None => preferred = Some((text, record.offset)),
-                    Some((known, _)) if known != text => preferred_conflict = true,
-                    Some(_) => {}
-                }
-            }
-        }
-        let selected = if preferred.is_some() {
-            (!preferred_conflict).then_some(preferred).flatten()
-        } else {
-            (!all_conflict).then_some(all).flatten()
-        };
-        selected.map(|(text, offset)| (text.to_owned(), offset))
-    }
-
-    /// Return the first non-null source-order `model_name` row.
-    ///
-    /// This is a source-identity fallback for legacy sections that contain
-    /// several scoped model names. [`Self::model_name`] remains the resolver
-    /// for relation evaluation and withholds conflicting identities.
-    pub(crate) fn first_source_model_name(&self) -> Option<(String, usize)> {
-        let selected = self
-            .string_values
-            .iter()
-            .filter(|record| record.name == "model_name")
+            .filter(|record| {
+                let below_p_object = record.parent.is_some()
+                    && roots
+                        .range(..=record.offset)
+                        .next_back()
+                        .is_some_and(|(_, root)| *root == "P_object");
+                below_p_object == dependencies
+            })
             .filter_map(|record| {
                 let StringPayload::Scalar {
                     value: StringValue::Utf8 { text },
@@ -850,11 +802,67 @@ impl Persistence {
                     return None;
                 };
                 let text = text.trim();
-                (!text.is_empty() && !text.eq_ignore_ascii_case("NULL"))
-                    .then_some((text, record.offset))
+                (!text.is_empty()).then_some((record, text))
             })
-            .min_by_key(|(_, offset)| *offset);
-        selected.map(|(text, offset)| (text.to_owned(), offset))
+            .collect()
+    }
+
+    /// Resolve one unambiguous native model identity from legacy string rows.
+    ///
+    /// A legacy persistence tree can carry `model_name` in more than one
+    /// object, including null placeholders on view records. Prefer the value
+    /// that the root `Solid` or `Sld_BasicData` object owns. If that role is
+    /// absent, accept one distinct value across the remaining rows; distinct
+    /// identities remain unresolved.
+    pub(crate) fn model_name(&self) -> Option<(String, usize)> {
+        let model_roots = self
+            .objects
+            .iter()
+            .filter(|object| {
+                object.parent.is_none()
+                    && (object.name.eq_ignore_ascii_case("solid") || object.name == "Sld_BasicData")
+            })
+            .map(|object| object.offset)
+            .collect::<BTreeSet<_>>();
+        let names = self.model_names(false);
+        let owned = names
+            .iter()
+            .filter(|(record, _)| {
+                record
+                    .parent
+                    .is_some_and(|parent| model_roots.contains(&parent))
+            })
+            .copied()
+            .collect::<Vec<_>>();
+        let candidates = if owned.is_empty() { names } else { owned };
+        let (record, text) = candidates.first()?;
+        candidates
+            .iter()
+            .all(|(_, other)| other == text)
+            .then(|| ((*text).to_owned(), record.offset))
+    }
+
+    /// Return the first non-null source-order `model_name` row.
+    ///
+    /// This is a source-identity fallback for legacy sections that contain
+    /// several scoped model names. [`Self::model_name`] remains the resolver
+    /// for relation evaluation and withholds conflicting identities.
+    pub(crate) fn first_source_model_name(&self) -> Option<(String, usize)> {
+        self.model_names(false)
+            .into_iter()
+            .filter(|(_, text)| !text.eq_ignore_ascii_case("NULL"))
+            .min_by_key(|(record, _)| record.offset)
+            .map(|(record, text)| (text.to_owned(), record.offset))
+    }
+
+    /// The one model that the root `P_object` names, when it names no other.
+    pub(crate) fn sole_dependency_name(&self) -> Option<(String, usize)> {
+        let names = self.model_names(true);
+        let (record, text) = names.first()?;
+        names
+            .iter()
+            .all(|(_, other)| other == text)
+            .then(|| ((*text).to_owned(), record.offset))
     }
 
     /// Number of unique local attribute declarations across all scopes.

@@ -1879,57 +1879,57 @@ fn flatten_surface_references(
     Some(components)
 }
 
+/// Reads one stored form of a surface reference at a position.
+type SurfaceForm = fn(
+    &DecodeContext<'_>,
+    &[u8],
+    usize,
+) -> Result<Option<Vec<FeatureInputComponentPathEntry>>, CodecError>;
+
+/// The stored forms of a surface reference, in the order in which they are
+/// tried.
+const SURFACE_FORMS: [SurfaceForm; 8] = [
+    |_, payload, marker| Ok(compact_surface_selection_at(payload, marker)),
+    |_, payload, marker| Ok(component_vector_path_at(payload, marker)),
+    |_, payload, marker| {
+        Ok(flatten_surface_references(
+            compact_component_reference_list_at(payload, marker),
+        ))
+    },
+    |_, payload, marker| {
+        Ok(flatten_surface_references(
+            compact_component_reference_list(payload, marker, false),
+        ))
+    },
+    |_, payload, marker| Ok(counted_surface_component_path_at(payload, marker)),
+    compact_termination_reference_path_at,
+    |_, payload, marker| Ok(compact_sketch_surface_component_path_at(payload, marker)),
+    |_, payload, marker| Ok(surface_chain_at(payload, marker)),
+];
+
+/// The surface reference at `marker`, in the first form that reads.
 fn compact_surface_reference_at(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     marker: usize,
 ) -> Result<Option<Vec<FeatureInputComponentPathEntry>>, CodecError> {
-    if let Some(path) = compact_surface_selection_at(payload, marker) {
-        return Ok(Some(path));
+    for read in SURFACE_FORMS {
+        if let Some(path) = read(ctx, payload, marker)? {
+            return Ok(Some(path));
+        }
     }
-    if let Some(path) = component_vector_path_at(payload, marker) {
-        return Ok(Some(path));
-    }
-    if let Some(path) =
-        flatten_surface_references(compact_component_reference_list_at(payload, marker))
-    {
-        return Ok(Some(path));
-    }
-    if let Some(path) =
-        flatten_surface_references(compact_component_reference_list(payload, marker, false))
-    {
-        return Ok(Some(path));
-    }
-    if let Some(path) = counted_surface_component_path_at(payload, marker) {
-        return Ok(Some(path));
-    }
-    if let Some(path) = compact_termination_reference_path_at(ctx, payload, marker)? {
-        return Ok(Some(path));
-    }
-    if let Some(path) = compact_sketch_surface_component_path_at(payload, marker) {
-        return Ok(Some(path));
-    }
-    Ok(surface_chain_at(payload, marker))
+    Ok(None)
 }
 
+/// Whether a form of the surface reference at `marker` reads as `expected`.
 pub(crate) fn surface_reference_matches_at(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     marker: usize,
     expected: &[FeatureInputComponentPathEntry],
 ) -> Result<bool, CodecError> {
-    let candidates = [
-        compact_surface_selection_at(payload, marker),
-        component_vector_path_at(payload, marker),
-        flatten_surface_references(compact_component_reference_list_at(payload, marker)),
-        flatten_surface_references(compact_component_reference_list(payload, marker, false)),
-        counted_surface_component_path_at(payload, marker),
-        compact_termination_reference_path_at(ctx, payload, marker)?,
-        compact_sketch_surface_component_path_at(payload, marker),
-        surface_chain_at(payload, marker),
-    ];
-    for components in candidates.into_iter().flatten() {
-        if components == expected {
+    for read in SURFACE_FORMS {
+        if read(ctx, payload, marker)?.as_deref() == Some(expected) {
             return Ok(true);
         }
     }

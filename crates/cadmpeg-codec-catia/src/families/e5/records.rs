@@ -9,12 +9,10 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::u64_from_index;
 
-use crate::families::a5a8::records::rolling_ball_jet_derivative;
+use crate::families::a5a8::records::{rolling_ball_jet_site, rolling_ball_site};
 use crate::layout::e5_rolling_ball_tail as d8_tail;
-use crate::math::distance;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::blends::RollingBallJetSite;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -333,8 +331,10 @@ const _: () = assert!(
     "the E5 layout token and the container E5 marker must state the same bytes"
 );
 
-const E5_D8_ARC_TOLERANCE: f64 = 1e-8;
 const E5_D8_RADIUS_TOLERANCE: f64 = 1e-8;
+/// Slack of a class-`0xd8` station: the relative difference of its radii, and
+/// the difference in radians between its stated and its measured angle.
+const E5_D8_STATION_TOLERANCE: f64 = 1e-8;
 const SPHERE_CHART_RELATIVE: f64 = 1e-8;
 
 pub(super) fn e5_records(data: &[u8]) -> impl Iterator<Item = E5Record> + '_ {
@@ -621,15 +621,14 @@ fn parse_e5_rolling_ball_jet(
                     .and_then(|size| size.checked_add(88))?)
         .then_some((view, station_count))
     })()?;
-    // Knots, multiplicities, three channel lanes, sites, and stations each
-    // contain one item per declared station.
+    // Knots, multiplicities, three channel lanes, and stations each contain one
+    // item per declared station.
     let station_count_u64 = u64_from_index(station_count);
     let mut knots = Vec::new();
     let mut multiplicities = Vec::new();
     let mut positions = Vec::new();
     let mut first_derivatives = Vec::new();
     let mut second_derivatives = Vec::new();
-    let mut sites = Vec::new();
     let mut stations = Vec::new();
 
     (|| {
@@ -698,93 +697,20 @@ fn parse_e5_rolling_ball_jet(
             Sign::Negative => radius + offset,
             Sign::Positive => radius - offset,
         };
-        for ((position, first), second) in positions
+        let section_radius = PositiveReal::new(section_radius)?.get();
+        let radius_slack = E5_D8_STATION_TOLERANCE / section_radius.min(1.0);
+        for (((position, first), second), (knot, multiplicity)) in positions
             .into_iter()
             .zip(first_derivatives)
             .zip(second_derivatives)
+            .zip(knots.into_iter().zip(multiplicities))
         {
-            let first_limit = FinitePoint3::from_coordinates(position[0], position[1], position[2]);
-            let second_limit =
-                FinitePoint3::from_coordinates(position[3], position[4], position[5]);
-            let center = FinitePoint3::from_coordinates(position[6], position[7], position[8]);
-            let radius = distance(center.get(), first_limit.get());
-            let second_radius = distance(center.get(), second_limit.get());
-            let expected_angle = if radius > 0.0 && second_radius > 0.0 {
-                first_limit
-                    .get()
-                    .vector_from(center.get())
-                    .scale(1.0 / radius)
-                    .dot(
-                        second_limit
-                            .get()
-                            .vector_from(center.get())
-                            .scale(1.0 / second_radius),
-                    )
-                    .clamp(-1.0, 1.0)
-                    .acos()
-            } else {
-                f64::NAN
-            };
-            sites.push((
-                first_limit,
-                second_limit,
-                center,
-                radius,
-                second_radius,
-                expected_angle,
-                position[9],
-                first,
-                second,
-            ));
-        }
-        if sites.iter().any(
-            |(
-                _first_limit,
-                _second_limit,
-                _center,
-                radius,
-                second_radius,
-                expected_angle,
-                stored_angle,
-                _first,
-                _second,
-            )| {
-                !radius.is_finite()
-                    || *radius <= 0.0
-                    || !second_radius.is_finite()
-                    || !relative_close(*radius, *second_radius, E5_D8_RADIUS_TOLERANCE)
-                    || !expected_angle.is_finite()
-                    || (stored_angle.get() - expected_angle).abs() > E5_D8_ARC_TOLERANCE
-                    || !relative_close(*radius, section_radius, E5_D8_RADIUS_TOLERANCE)
-            },
-        ) {
-            return None;
-        }
-        for (
-            first_limit,
-            second_limit,
-            center,
-            _radius,
-            _second_radius,
-            _expected_angle,
-            angle,
-            first,
-            second,
-        ) in sites
-        {
-            let site = RollingBallJetSite {
-                first_limit,
-                second_limit,
-                center,
-                angle,
-                first_derivative: rolling_ball_jet_derivative(first),
-                second_derivative: rolling_ball_jet_derivative(second),
-            };
-            let index = stations.len();
+            let mut site = rolling_ball_site(position, [radius_slack, E5_D8_STATION_TOLERANCE])?;
+            site.move_rails(section_radius, radius_slack * section_radius)?;
             stations.push(cadmpeg_ir::geometry::blends::RollingBallJetStation {
-                knot: *knots.get(index)?,
-                multiplicity: *multiplicities.get(index)?,
-                site,
+                knot,
+                multiplicity,
+                site: rolling_ball_jet_site(&site, first, second),
             });
         }
         Some(E5RollingBallJet {
@@ -1784,6 +1710,53 @@ mod tests {
                 && jet.stations().len() == 2
                 && jet.stations().iter().map(|station| station.multiplicity).collect::<Vec<_>>()
                 == [6, 6]));
+    }
+
+    /// The class-`0xd8` stream with the first station `row`.
+    fn d8_stream_with_station(row: [f64; 10]) -> Vec<u8> {
+        let mut bytes = crate::test_support::test_e5::e5_d8_rolling_ball_stream();
+        let knots = [2.0_f64, 5.0].map(f64::to_le_bytes).concat();
+        let first = bytes
+            .windows(knots.len())
+            .position(|window| window == knots)
+            .expect("knot lane")
+            + knots.len()
+            + 8;
+        for (index, value) in row.into_iter().enumerate() {
+            bytes[first + index * 8..][..8].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn d8_station_with_radii_inside_the_slack_states_a_jet() {
+        let bytes = d8_stream_with_station([
+            2.0,
+            0.0,
+            0.0,
+            0.0,
+            2.000_000_01,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            std::f64::consts::FRAC_PI_2,
+        ]);
+        let [jet] = &e5_rolling_ball_jets(&bytes)[..] else {
+            panic!("one jet");
+        };
+        assert!(jet.definition().is_some());
+        assert_point_close(
+            jet.stations[0].site.second_limit.get(),
+            Point3::new(0.0, 2.0, 0.0),
+        );
+    }
+
+    #[test]
+    fn d8_station_of_angle_zero_keeps_its_jet() {
+        let rail = std::f64::consts::SQRT_2;
+        let bytes = d8_stream_with_station([rail, rail, 0.0, rail, rail, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(e5_rolling_ball_jets(&bytes).len(), 1);
     }
 
     #[test]

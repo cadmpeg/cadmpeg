@@ -217,3 +217,22 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
         }
     }
 }
+
+#[test]
+fn a_repeat_count_that_no_memory_holds_is_not_a_contradiction_in_the_file() {
+    for slots in [vec![], vec![7, 8], vec![7, 7]] {
+        let mut family = crate::history_records::PagedSlots::from(slots);
+        let edit = RunEdit {
+            key: 7,
+            rows: RepeatedSlot {
+                slot: 7,
+                count: usize::MAX,
+            },
+            present: false,
+        };
+        assert_eq!(
+            edit_pages(&mut family, &|slot| *slot, &[edit]),
+            Err(AsmTransitionError::Allocation)
+        );
+    }
+}

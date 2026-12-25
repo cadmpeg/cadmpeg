@@ -9,7 +9,6 @@ use super::assign_face_key_owners;
 use super::assign_persistent_owners;
 use super::circle_overlaps_polygon;
 use super::circular_interval;
-use super::circular_interval_contains;
 use super::display_face_key;
 use super::persistent_surface_references;
 use super::planar_boundary_samples;
@@ -1202,18 +1201,6 @@ fn cylindrical_trim_uses_the_short_boundary_arc() {
     let (start, span) = circular_interval(&mut angles).unwrap();
     assert_eq!(start, 0.0);
     assert_eq!(span, std::f64::consts::FRAC_PI_2);
-    assert!(circular_interval_contains(
-        start,
-        span,
-        std::f64::consts::FRAC_PI_4,
-        0.0
-    ));
-    assert!(!circular_interval_contains(
-        start,
-        span,
-        std::f64::consts::PI,
-        0.0
-    ));
 }
 
 #[test]
@@ -1225,32 +1212,6 @@ fn a_seam_on_both_sides_of_the_angle_zero_bounds_a_full_turn() {
     let quarter = std::f64::consts::FRAC_PI_2;
     let (start, span) = circular_interval(&mut vec![quarter, 0.0, turn - 1.0e-15]).unwrap();
     assert_eq!((start, span), (0.0, quarter));
-}
-
-#[test]
-fn cylindrical_trim_accepts_quantized_points_within_boundary_tolerance() {
-    let start = 1.0;
-    let span = 0.5;
-    let tolerance = f64::EPSILON * 4096.0;
-
-    assert!(circular_interval_contains(
-        start,
-        span,
-        start - tolerance * 0.5,
-        tolerance,
-    ));
-    assert!(circular_interval_contains(
-        start,
-        span,
-        start + span + tolerance * 0.5,
-        tolerance,
-    ));
-    assert!(!circular_interval_contains(
-        start,
-        span,
-        start - tolerance * 2.0,
-        tolerance,
-    ));
 }
 
 #[test]

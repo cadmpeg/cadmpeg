@@ -577,10 +577,10 @@ fn a_ring_that_contradicts_the_transition_takes_no_cap() {
 }
 
 /// The transition shows the picked part, and one of its lines is too short for
-/// a neutral region. The cap states the same part, so its two losses name the
-/// source of the profile.
+/// a neutral region. The cap states the same part, so the profile stays a
+/// native pick, and its loss names that cause in place of an assumption.
 #[test]
-fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
+fn a_part_without_a_neutral_region_records_no_assumed_source() {
     const SHORT: u64 = 124;
     let bend = (0.0, 5.0e-6);
     let segments = [
@@ -607,9 +607,10 @@ fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
     ));
     assert!(bound.inferred);
     for (code, held) in [
-        (F3dLossCode::FeatureProfileArrangementRegionAssumed, true),
-        (F3dLossCode::FeatureProfileAfterStateCapAssumed, true),
+        (F3dLossCode::FeatureProfileArrangementRegionAssumed, false),
+        (F3dLossCode::FeatureProfileAfterStateCapAssumed, false),
         (F3dLossCode::FeatureProfileTransitionRegionAssumed, false),
+        (F3dLossCode::FeatureProfileRegionUnresolved, true),
     ] {
         assert_eq!(bound.holds(code), held, "{:?}", bound.losses);
     }
@@ -625,6 +626,7 @@ fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
     );
     assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
     assert!(!bound.holds(F3dLossCode::FeatureProfileAfterStateCapAssumed));
+    assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
 }
 
 /// A Boolean can insert a face of a target body beyond the end of the Extrude.
@@ -654,6 +656,64 @@ fn a_face_beyond_the_length_of_the_extrude_is_no_cap_beside_one_within_it() {
     let [near, below, beyond] = regions;
     assert_eq!(near, below);
     assert_eq!(near, beyond);
+}
+
+/// The cap shows the left one of three parts, and a lost curve keeps its ring
+/// open. The ring of the right part closes. The ring of the middle part closes
+/// against the flag of one line, and every line around it is also around one of
+/// the other two parts.
+#[test]
+fn a_part_that_closes_against_a_flag_is_not_left_out_of_the_profile() {
+    const SECOND: u64 = 124;
+    let segments = [
+        CAPPED_PART[0],
+        CAPPED_PART[1],
+        CAPPED_PART[2],
+        CAPPED_PART[3],
+        (DIVIDER, (2.0, 3.0), (2.0, 0.0)),
+        (SECOND, (3.0, 3.0), (3.0, 0.0)),
+    ];
+    let mut left = LEFT_PART.to_vec();
+    left.push((301, [1, 1]));
+    let right = [
+        (BOTTOM, [2, 2]),
+        (RIGHT, [1, 1]),
+        (TOP, [1, 2]),
+        (SECOND, [1, 1]),
+    ];
+    let middle = [
+        (BOTTOM, [2, 3]),
+        (SECOND, [1, 1]),
+        (TOP, [2, 3]),
+        (DIVIDER, [1, 1]),
+    ];
+    let parts: [(u32, bool, &[Member]); 3] =
+        [(0, false, &left), (1, false, &right), (2, false, &middle)];
+    for (stored, assumed) in [(&parts[..2], true), (&parts[..], false)] {
+        let bound = bind_with_work(
+            &ProfileGeometryWork::new(),
+            Form::Counted,
+            &segments,
+            &[&segments[..4]],
+            stored,
+            (Some(&[]), After::InsertedCap),
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+            assumed,
+            "{:?}",
+            bound.losses
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
+            !assumed,
+            "{:?}",
+            bound.losses
+        );
+        if assumed {
+            assert_eq!(bound.regions().len(), 2);
+        }
+    }
 }
 
 /// The Sketch lost the divider, and the loop holds every other stored curve.

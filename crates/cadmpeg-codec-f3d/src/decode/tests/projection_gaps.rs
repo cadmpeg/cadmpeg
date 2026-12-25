@@ -842,7 +842,6 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             unprojected_dimensions: 0,
             unrepaired_lost_edge_references: 1,
             unplaced_linked_scopes: Vec::new(),
-            record_ordered_linked_scopes: Vec::new(),
         }
     );
 
@@ -1154,6 +1153,7 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
                 )
                 .unwrap(),
             },
+            driving: None,
             native_ref: Some(frame),
         });
     assert_eq!(count(&typed, &sketches), 0);

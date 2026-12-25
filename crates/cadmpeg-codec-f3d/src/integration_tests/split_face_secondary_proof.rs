@@ -7,7 +7,6 @@ use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::{indexed_header, lp_ascii};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const FRAME_FINDING: &str = "Fusion Design face operand has an invalid scope or recipe frame";
@@ -142,11 +141,6 @@ fn decoded_secondary_recipe_frame_survives_native_admission_and_serde() {
     let restored: DesignFaceOperand = json::from_value(wire.clone()).unwrap();
     assert_eq!(restored, operand);
     assert_eq!(json::to_value(restored.clone()).unwrap(), wire);
-    let rewritten = crate::test_support::with_decode_context(|ctx| {
-        let mut map = IdentityMap::new(|source: &str| Ok(source.to_owned()));
-        restored.clone().rewrite_identities(ctx, &mut map).unwrap()
-    });
-    assert_eq!(json::to_value(rewritten).unwrap(), wire);
     assert_eq!(
         frame_findings(
             scope.clone(),

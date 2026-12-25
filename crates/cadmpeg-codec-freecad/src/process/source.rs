@@ -11,7 +11,9 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::design::names::Names;
-use crate::native::{id_key, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
+use crate::native::{
+    id_key, parse_finite, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord,
+};
 use crate::placement::placement_matrix_unreported;
 
 /// The class of a Python proxy.
@@ -157,12 +159,8 @@ impl<'a> Graph<'a> {
             return property.side_entries().is_empty().then(Vec::new);
         };
         let entry = self.entries.get(name.as_str()).copied()?;
-        let mut view = View::over_retained(entry.data());
-        let count = usize::try_from(view.u32_le()?).ok()?;
-        view.counted(cadmpeg_core::decode::u64_from_index(count), 24)?;
-        (0..count)
-            .map(|_| FinitePoint3::new(Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?)))
-            .collect()
+        let points = crate::real_list::read(View::over_retained(entry.data())).ok()?;
+        Some(points.into_iter().map(Into::into).collect())
     }
 }
 
@@ -177,10 +175,7 @@ pub(super) fn value(property: &PropertyRecord) -> Option<&str> {
 }
 
 pub(super) fn number(property: &PropertyRecord) -> Option<f64> {
-    value(property)?
-        .parse()
-        .ok()
-        .filter(|number: &f64| number.is_finite())
+    parse_finite(value(property)?)
 }
 
 pub(super) fn integer(property: &PropertyRecord) -> Option<i64> {
@@ -247,14 +242,7 @@ pub(super) fn base(property: &PropertyRecord, axis: &str) -> Option<f64> {
 }
 
 fn coordinate(property: &PropertyRecord, attribute: &str) -> Option<f64> {
-    property
-        .values()
-        .first()?
-        .attributes
-        .get(attribute)?
-        .parse()
-        .ok()
-        .filter(|number: &f64| number.is_finite())
+    parse_finite(property.values().first()?.attributes.get(attribute)?)
 }
 
 pub(super) fn vector(property: &PropertyRecord) -> Option<[f64; 3]> {

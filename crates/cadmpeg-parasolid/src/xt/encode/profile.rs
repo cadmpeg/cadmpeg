@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The host-supplied values that parameterize one emitted XT stream.
 
-use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::display::DisplayIndex;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::topology::{BodyKind, Color};
 
 /// The schema token an emitted stream declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +40,10 @@ pub struct EmitterProfile<'a> {
     pub color_attribute_family: &'a str,
     /// Attribute family code of the face-colour `ATTRIB_DEF` node.
     pub color_attribute_code: u32,
+    /// Whether a face without a colour of its own is written with the colour
+    /// it shows from its body or product definition. A host that stores the
+    /// body colour outside the transmit stream leaves such a face uncoloured.
+    pub inherited_face_colours: bool,
     /// Host product name used as the refusal-message prefix.
     pub product_label: &'a str,
     /// Curve-id prefix of host-derived seam curves the emitter omits, or none.
@@ -44,4 +51,31 @@ pub struct EmitterProfile<'a> {
     /// Whether an edge on a line states its range in a `TRIMMED_CURVE`; an
     /// edge that does not is bounded by its vertices alone.
     pub line_edge_trims: bool,
+}
+
+impl EmitterProfile<'_> {
+    /// The colour that the colour attribute of the face `id` states.
+    pub(super) fn face_colour(&self, display: &DisplayIndex<'_>, id: &FaceId) -> Option<Color> {
+        if self.inherited_face_colours {
+            display.color(id)
+        } else {
+            display.stated(id).and_then(|look| look.color)
+        }
+    }
+
+    /// The faces of `ir` whose written colour attribute does not state the
+    /// opacity of their colour.
+    #[must_use]
+    pub fn faces_without_opacity(&self, ir: &CadIr) -> Vec<String> {
+        let display = DisplayIndex::of(ir);
+        ir.geometry
+            .faces
+            .iter()
+            .filter(|face| {
+                self.face_colour(&display, &face.id)
+                    .is_some_and(|color| color.a() < 1.0)
+            })
+            .map(|face| face.id.to_string())
+            .collect()
+    }
 }

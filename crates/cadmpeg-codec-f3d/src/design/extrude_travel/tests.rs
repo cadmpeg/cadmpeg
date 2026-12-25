@@ -330,6 +330,52 @@ fn a_through_all_side_keeps_its_group_of_bodies_from_the_start() {
     assert!(!absent(DesignExtrudeStart::ProfilePlane, held));
 }
 
+/// A new body with a distance whose one group is its profile stores no start
+/// group. Another group, a group that does not close, or another operation can
+/// hold or lack the start group.
+#[test]
+fn a_new_body_whose_one_group_is_its_profile_starts_at_an_offset() {
+    use DesignConstructionOperandRole::{ExtrudeProfile, Other};
+    use DesignExtrudeOperation::{Join, NewBody};
+
+    let profile = || group(7, 97, &[98], ExtrudeProfile);
+    let bodies = group(7, 95, &[96], Other(DesignOperandRole::ROLE_0X5));
+    let offset = parameter(30, "ProfileOffset", "mm", 0.1);
+    for (operation, groups, unclosed, start) in [
+        (
+            NewBody,
+            vec![profile()],
+            Vec::new(),
+            TravelStart::Offset(1.0),
+        ),
+        (NewBody, vec![profile()], vec![91], TravelStart::Unread),
+        (
+            NewBody,
+            vec![profile(), bodies],
+            Vec::new(),
+            TravelStart::Unread,
+        ),
+        (NewBody, Vec::new(), Vec::new(), TravelStart::Unread),
+        (Join, vec![profile()], Vec::new(), TravelStart::Unread),
+    ] {
+        let mut form = prologue(
+            DesignExtrudeExtent::OneSidedDistance,
+            DesignExtrudeStart::FromFace,
+        );
+        let DesignExtrudePrologue::ReferenceAware {
+            operation: stored, ..
+        } = &mut form
+        else {
+            panic!("reference-aware prologue");
+        };
+        *stored = operation;
+        let mut scope = scope(form, None);
+        scope.unclosed_construction_operand_groups = unclosed;
+        let travel = read(&scope, groups.iter(), &[&offset]).unwrap();
+        assert_eq!(travel.start, start, "{operation:?}");
+    }
+}
+
 /// A group that does not close before the group of a side that goes through
 /// all is the start group where the profile and the bodies are read.
 #[test]

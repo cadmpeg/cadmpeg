@@ -51,7 +51,7 @@ type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 use crate::carchive::declaration::{declarations, Declaration};
 use crate::carchive::word::{word_at, Word, CLASS_TAG_BIT};
 use crate::container::ContainerScan;
-use crate::framed_string::MARKER as STRING_MARKER;
+use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 
 /// Configuration object streams read with a `ResolvedFeatures` stream.
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
@@ -1214,18 +1214,8 @@ fn declared_first_index(payload: &[u8]) -> Option<i64> {
     let position = declarations
         .iter()
         .position(|declaration| declaration.name == NAME_CLASS)?;
-    let mut at = declarations.get(position)?.body();
-    if payload.get(at..at.checked_add(STRING_MARKER.len())?)? != STRING_MARKER {
-        return None;
-    }
-    at = at.checked_add(STRING_MARKER.len())?;
-    let mut units = usize::from(*payload.get(at)?);
-    at = at.checked_add(1)?;
-    if units == usize::from(u8::MAX) {
-        units = usize::from(View::u16_le_at(payload, at)?);
-        at = at.checked_add(2)?;
-    }
-    at = at.checked_add(units.checked_mul(2)?)?;
+    let name = declarations.get(position)?.body();
+    let mut at = text_range(payload, name)?.end;
     let before = i64::try_from(position)
         .ok()?
         .checked_mul(DECLARATION_INDICES)?;

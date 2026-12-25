@@ -112,6 +112,27 @@ fn blob_digest_missing_malformed_and_unreferenced_blobs_are_charged() {
 }
 
 #[test]
+fn a_document_name_loses_its_control_characters_with_a_charge() {
+    let mut document = box_document("solidcraft/57");
+    document["name"] = json!("Hinge\u{7}plate");
+    let result = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(container(&document, &[])),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        result.ir().source.as_ref().unwrap().attributes["document_name"],
+        "Hingeplate"
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::SolidcraftLossCode::HeaderControlsOmitted.kind()));
+}
+
+#[test]
 fn every_member_survives_as_a_retained_record() {
     let bytes = container(
         &box_document("solidcraft/57"),
@@ -423,12 +444,18 @@ fn sketch_constraints_and_dimensions_drive_the_design_parameters() {
     let k1 = constraint("k1").to_string();
     assert!(k1.contains("origin") && k1.contains(&entity("p1")), "{k1}");
     assert_eq!(constraint("k3")["kind"], "perpendicular");
-    assert_eq!(constraint("k4")["kind"], "length");
-    let k4 = constraint("k4").to_string();
-    assert!(
-        k4.contains(&entity("l1")) && k4.contains("solidcraft:design:parameter#d1"),
-        "{k4}"
-    );
+    // The length of a line is the distance of its ends.
+    let k4 = constraint("k4");
+    assert_eq!(k4["kind"], "distance");
+    assert_eq!(k4["value"]["along"]["kind"], "aligned");
+    let k4 = k4.to_string();
+    for named in [
+        entity("p1"),
+        entity("p2"),
+        "solidcraft:design:parameter#d1".to_owned(),
+    ] {
+        assert!(k4.contains(&named), "{k4}");
+    }
     assert_eq!(constraint("k6")["kind"], "native");
     assert!(constraint("k6")
         .to_string()
@@ -1187,6 +1214,12 @@ fn body_and_face_looks_colour_the_cached_body() {
         .unwrap();
     assert_eq!(look["name"], "Blue");
     assert_eq!(look["properties"]["metallic"], 0.25);
+    let mass = &model["mass_properties"][0];
+    assert_eq!(
+        mass["target"]["entity"]["body"],
+        json!(geometry.bodies[0].id)
+    );
+    assert_eq!(mass["material"], model["physical_materials"][0]["id"]);
     // 1.2 g/cm³ in the neutral kg/mm³.
     let density = model["physical_materials"][0]["density"].as_f64().unwrap();
     assert!((density - 1.2e-6).abs() < 1e-18, "{density}");
@@ -1445,6 +1478,36 @@ fn a_canvas_image_decodes_to_an_embedded_asset() {
     assert_eq!(assets[0]["name"], "Front");
     assert_eq!(assets[0]["media_type"], "image/png");
     assert_eq!(assets[0]["content"]["kind"], "embedded");
+}
+
+#[test]
+fn an_image_or_point_member_that_does_not_expand_keeps_the_document() {
+    let png = b"\x89PNG\r\n\x1a\nimage";
+    let (image, points) = (blob_name(png, "png"), blob_name(png, "points"));
+    let undecoded = "solidcraft/document.section-undecoded".to_owned();
+    for (section, record, name) in [
+        (
+            "canvases",
+            json!([{"id": 1, "format": "png", "image_blob": image}]),
+            &image,
+        ),
+        (
+            "point_clouds",
+            json!([{"id": 1, "name": "Scan", "origin": [0.0, 0.0, 0.0], "points_blob": points}]),
+            &points,
+        ),
+    ] {
+        let mut document = box_document("solidcraft/57");
+        document[section] = record;
+        let bytes = archive(&[
+            // Not a DEFLATE stream.
+            RawEntry::compressed(name, 8, b"\xff\xff", png),
+            RawEntry::stored("document.json", &serde_json::to_vec(&document).unwrap()),
+            RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),
+        ]);
+        let codes = loss_codes(&bytes);
+        assert!(codes.contains(&undecoded), "{section}: {codes:?}");
+    }
 }
 
 #[test]

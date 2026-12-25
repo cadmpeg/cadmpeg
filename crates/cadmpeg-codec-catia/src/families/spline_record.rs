@@ -32,7 +32,7 @@ pub(in crate::families) struct SpaceSpline {
 pub(in crate::families) fn space_spline(payload: &[u8]) -> Option<Result<SpaceSpline, NurbsError>> {
     let mut view = View::over_retained(payload);
     let width = HeaderWidth::of(view)?;
-    let axis = SplineAxis::read(&mut view, width).filter(|axis| !axis.degree4_inferred)?;
+    let axis = SplineAxis::read(&mut view, width).filter(|axis| axis.inferred_degree.is_none())?;
     let rational = match width {
         HeaderWidth::Compact => compact_uint(&mut view)?,
         HeaderWidth::U32 => u32::from(view.u16_le()?),
@@ -229,7 +229,8 @@ impl ChartSpline {
             ChartSplineHead::U32 => HeaderWidth::U32,
             ChartSplineHead::Compact { .. } => HeaderWidth::Compact,
         };
-        let axis = SplineAxis::read(&mut view, width).filter(|axis| !axis.degree4_inferred)?;
+        let axis =
+            SplineAxis::read(&mut view, width).filter(|axis| axis.inferred_degree.is_none())?;
         let poles = chart_poles(&mut view, axis.pole_count)?;
         let knots = &axis.lane.knots;
         let (leading, spans, last_span, terminal_inferred) = match head {

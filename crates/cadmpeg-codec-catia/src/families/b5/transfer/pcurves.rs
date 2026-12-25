@@ -27,7 +27,7 @@ use super::super::vecmath::{add, components, coordinates, scale};
 use super::edges::ordered_subrange;
 use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE};
 use crate::analytic::azimuth_sense;
-use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
+use crate::families::freeform::rolling_ball_patch::{fit_profile, PROFILE_FIT_TOLERANCE_MM};
 use crate::math::{distance, unit_vector};
 use crate::nurbs::reverse_nurbs_curve;
 
@@ -506,33 +506,10 @@ pub(super) fn parameterized_lift(
             )?;
             Ok(point.map(|point| point.get().into()))
         };
-        let fit = |tolerance| fit_refusable_edge(range, &[], eval_3d, tolerance);
-        let fitted = match fit(0.00015)? {
-            Some(curve) => Some(curve),
-            None => fit(0.001)?,
-        };
-        let Some(curve) = fitted else {
+        let Some((curve, max_err_mm)) = fit_profile(range, eval_3d, PROFILE_FIT_TOLERANCE_MM)?
+        else {
             return Ok(None);
         };
-        let mut max_err_mm = 0.0_f64;
-        for step in 0..=64 {
-            let f = f64::from(step) / 64.0;
-            let t = (range[1] - range[0]).mul_add(f, range[0]);
-            let Some(target) = eval_3d(t)? else {
-                return Ok(None);
-            };
-            let Some(fitted_point) = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, &curve, t),
-            )?
-            else {
-                return Ok(None);
-            };
-            let p = fitted_point.get();
-            let d = (p.x - target[0])
-                .hypot(p.y - target[1])
-                .hypot(p.z - target[2]);
-            max_err_mm = max_err_mm.max(d);
-        }
         refusal.push_directrix_curve_fitted(
             "pcurve lift",
             "object id",

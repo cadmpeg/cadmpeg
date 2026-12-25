@@ -10,12 +10,9 @@ mod primitive;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeDepth;
-use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
@@ -736,36 +733,9 @@ impl super::Builder<'_, '_, '_, '_> {
         if self.joint_features.is_empty() {
             return Ok(());
         }
-        let group = crate::ids::joint_group();
-        self.ir.design.containers.push(Container::Unordered {
-            name: None,
-            id: group.clone(),
-            kind: UnorderedKind::Group,
-            members: self
-                .joint_features
-                .values()
-                .cloned()
-                .map(Member::Feature)
-                .collect(),
-        });
-        self.admit("usd_joint_group")?;
-        let definition = crate::ids::stage();
-        if let Some(scope) = self
-            .ir
-            .design
-            .scopes
-            .iter_mut()
-            .find(|scope| scope.definition == definition)
-        {
-            scope.roots.push(group);
-            return Ok(());
-        }
-        let mut scope = DesignScope {
-            roots: vec![group],
-            ..DesignScope::new(definition)
-        };
-        scope.unproduced = self.ir.unproduced_bodies(&scope);
-        self.ir.design.scopes.push(scope);
+        let joints = std::mem::take(&mut self.ir.design.features);
+        self.ir
+            .add_scope_group(&crate::ids::stage(), crate::ids::joint_group(), joints);
         self.admit("usd_joint_scope")
     }
 }

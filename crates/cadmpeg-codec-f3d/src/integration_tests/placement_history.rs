@@ -501,78 +501,34 @@ fn empty_attribute_local_children_place_identity_matrix_and_nested_occurrences()
 }
 
 #[test]
-fn later_fixed_identity_occurrence_reports_loss_and_stays_out_of_neutral_structure() {
+fn a_later_fixed_identity_occurrence_places_its_component_at_the_identity() {
     let (bulk, meta) =
         crate::test_support::empty_attribute_occurrences::later_identity_local_component_design();
     let bytes = module_document(&bulk, &meta);
     let result = super::decode(bytes);
     super::assert_valid(&result);
-    let losses = result
+    assert!(!result
         .report()
         .losses
         .iter()
-        .filter(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss.message.contains("identity flag 1")
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains("ordinal 2"));
-    // §8.1: the root component is the root definition, with no occurrence
-    // of its own.
-    assert_eq!(result.ir().model.occurrences.len(), 3);
-    assert!(result
-        .ir()
-        .model
+        .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()));
+    // §8.1: the root component holds the module twice, and the module holds
+    // its two children once.
+    let model = &result.ir().model;
+    assert_eq!(model.occurrences.len(), 4);
+    let later = model
         .occurrences
         .iter()
-        .all(|o| !o.id.as_str().ends_with("000000000404")));
-}
-
-/// The occurrence frame whose identity ordinal no matrix states is given up
-/// as a part over its own bytes, under a stub, and the pinned decode accepts
-/// the give-up.
-#[test]
-fn an_unproven_occurrence_frame_is_given_up_as_a_design_record() {
-    let (bulk, meta) =
-        crate::test_support::empty_attribute_occurrences::later_identity_local_component_design();
-    let bytes = module_document(&bulk, &meta);
-    let result = super::decode(bytes.clone());
-    let head =
-        "part design-record stream=\"FusionAssetName[Active]/Design1/BulkStream.dat\" offset=";
-    let charges = result
-        .report()
-        .losses
+        .find(|o| o.id.as_str().ends_with("000000000404"))
+        .unwrap();
+    assert_eq!(later.transform, Some(Transform::identity()));
+    let first = model
+        .occurrences
         .iter()
-        .filter(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss.message.contains("ordinal 2")
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(charges.len(), 1, "{charges:#?}");
-    assert!(
-        charges[0].message.starts_with(head),
-        "{}",
-        charges[0].message
-    );
-    let charge = crate::test_support::charged_part(
-        result.ir(),
-        std::slice::from_ref(charges[0]),
-        (cadmpeg_ir::unknown::part::Cause::Undecoded, head),
-        "",
-    );
-    let stub = result
-        .ir()
-        .native_unknowns("f3d")
-        .unwrap()
-        .into_iter()
-        .find(|stub| charge.message.contains(&format!("record={}:", stub.id)))
-        .expect("the charge names a stub");
-    assert!(result
-        .source_fidelity()
-        .retained_record(stub.id.as_str())
-        .is_some_and(|retained| retained.end_offset() > retained.offset()));
-    crate::test_support::assert_pinned_acceptance(bytes);
+        .find(|o| o.id.as_str().ends_with("000000000401"))
+        .unwrap();
+    assert_eq!(later.prototype, first.prototype);
+    assert_eq!(crate::tree::listed(model, &later.prototype).len(), 2);
 }
 
 #[test]

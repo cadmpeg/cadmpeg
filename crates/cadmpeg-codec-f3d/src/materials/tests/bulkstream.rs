@@ -2,8 +2,6 @@
 
 use super::raw_body_map_pair;
 use crate::test_support::body_map_fixture::resolved_body_binding;
-use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
-use crate::test_support::zip_fixture::{f3d_with_smbh_and_protein, with_scan};
 
 #[test]
 fn single_pass_bulkstream_matches_legacy_binding() {
@@ -100,24 +98,4 @@ fn single_pass_bulkstream_matches_legacy_binding() {
     for entity in [99, 22] {
         assert!(crate::materials::unique_body_map_pair_indexed(&pair_index, entity).is_none());
     }
-
-    let archive = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    with_scan(&archive, |scan| {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
-        let assignments = crate::materials::decode_design_assignments(scan).unwrap();
-        let split =
-            crate::materials::bind_with_body_bindings(&ctx, scan, assets, &assignments, &bindings)
-                .unwrap();
-        let combined = crate::materials::decode_with_body_bindings(&ctx, scan, &bindings).unwrap();
-        assert_eq!(split.appearances, combined.appearances);
-        assert_eq!(split.bindings, combined.bindings);
-        assert_eq!(split.physical_materials, combined.physical_materials);
-        assert_eq!(split.mass_properties, combined.mass_properties);
-        assert_eq!(
-            split.body_presentation_names,
-            combined.body_presentation_names
-        );
-        assert_eq!(split.losses, combined.losses);
-    });
 }

@@ -12,7 +12,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::design::construction::{kinds, Construction};
+use crate::design::construction::{kinds, Construction, ConstructionInput};
 use crate::design::dimension::Dimension;
 use crate::design::ops::shared::{
     Interpolation, Law, Limit, OffsetJoin, RadialDimension, SheetCutNormal, Span,
@@ -23,10 +23,17 @@ use crate::design::options::{
 };
 use crate::design::selection::{OrderedSelection, SetSelection};
 use crate::design::units::PositiveArea;
+use crate::geometry::parallel;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonZeroLength, PositiveLength,
     PositiveReal,
 };
+use crate::topology::Sense;
+use crate::units::UnitVector3;
+
+/// The largest sine of the angle between a stated direction and the profile
+/// normal that are one line. Its cosine is `1.0e-9` below one.
+const EPS_PROFILE_NORMAL_SINE: f64 = 4.472_135_954e-5;
 
 /// An extrude: a profile swept along a direction over a span measured from
 /// an origin.
@@ -109,16 +116,45 @@ pub struct Extrude {
 
 impl Extrude {
     /// Whether the material lies against the profile normal before the span
-    /// turns it (`false` where the extrude states no direction or no
-    /// reversal), or `None` along a constructed direction.
+    /// turns it, `false` where the extrude states no direction or no
+    /// reversal.
+    ///
+    /// `normal` is the profile normal where no edit turns it. A direction
+    /// built from its value and parallel to it is then the profile normal or
+    /// its reverse, and a length along the one is a length along the other.
+    /// `None` along each other constructed direction, and where a parameter
+    /// selects how lengths are measured.
     #[must_use]
-    pub fn normal_reversal(&self) -> Option<Dimension<bool>> {
+    pub fn normal_reversal(&self, normal: Option<UnitVector3>) -> Option<Dimension<bool>> {
         match &self.direction {
             None => Some(Dimension::Literal(false)),
             Some(ExtrudeDirection::ProfileNormal { reversed }) => {
                 Some(reversed.clone().unwrap_or(Dimension::Literal(false)))
             }
-            Some(ExtrudeDirection::Along { .. }) => None,
+            Some(ExtrudeDirection::Along {
+                lengths_along_normal: Some(Dimension::Parameter(_) | Dimension::Negated(_)),
+                ..
+            }) => None,
+            Some(ExtrudeDirection::Along {
+                direction,
+                lengths_along_normal: None | Some(Dimension::Literal(_)),
+            }) => {
+                let sense = parallel::directions(
+                    normal?,
+                    *direction.built_from_value()?,
+                    EPS_PROFILE_NORMAL_SINE,
+                )?;
+                Some(Dimension::Literal(sense == Sense::Reversed))
+            }
+        }
+    }
+
+    /// The inputs of the constructed direction.
+    #[must_use]
+    pub fn direction_inputs(&self) -> &[ConstructionInput] {
+        match &self.direction {
+            Some(ExtrudeDirection::Along { direction, .. }) => &direction.inputs,
+            Some(ExtrudeDirection::ProfileNormal { .. }) | None => &[],
         }
     }
 

@@ -302,6 +302,31 @@ fn a_mapped_text_is_placed_by_its_target() {
     );
 }
 
+/// Two texts of one map have the target of the map in common and not their
+/// places.
+#[test]
+fn mapped_texts_at_different_places_state_no_placement() {
+    let mapped = |second: &str| {
+        decode(&format!(
+            "#50=AXIS2_PLACEMENT_3D('',#11,#5,#6);
+#51=TEXT_STRING_REPRESENTATION('',(#20,#55),#2);
+#52=REPRESENTATION_MAP(#16,#51);
+#53=ANNOTATION_TEXT('',#52,#50);
+#54=ANNOTATION_TEXT_OCCURRENCE('',(),#53);
+#55=TEXT_LITERAL('','dia 6',#56,'',.RIGHT.,#19);
+#56=AXIS2_PLACEMENT_3D('',{second},#5,#6);"
+        ))
+    };
+    let ambiguous = StepLossCode::PresentationAnnotationPlacementAmbiguous;
+    let apart = mapped("#14");
+    assert_eq!(presentation(&apart, 54).placement, None);
+    assert!(charged(&apart, ambiguous));
+    let together = mapped("#13");
+    let placement = presentation(&together, 54).placement.as_ref();
+    assert_eq!(origin(placement.expect("placement")), ([4., 4., 0.], None));
+    assert!(!charged(&together, ambiguous));
+}
+
 #[test]
 fn a_two_dimensional_text_is_placed_on_the_one_sheet_that_lists_it() {
     let sheet = "#50=CARTESIAN_POINT('',(30.,40.));

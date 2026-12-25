@@ -9,6 +9,7 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::Tolerances;
 
 use super::{driver, of_assembly};
 use crate::assembly::{read, Assembly, Constraint};
@@ -63,7 +64,8 @@ fn project(
     joint: impl Fn(&Constraint) -> Option<FeatureId>,
 ) -> (Vec<DesignParameter>, Vec<LossNote>) {
     let mut losses = Vec::new();
-    let parameters = of_assembly(model, &root(), joint, &mut losses).unwrap();
+    let parameters =
+        of_assembly(model, &root(), joint, &Tolerances::default(), &mut losses).unwrap();
     (parameters, losses)
 }
 

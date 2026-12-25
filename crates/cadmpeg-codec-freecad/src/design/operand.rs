@@ -221,6 +221,44 @@ pub(super) enum ReadEdges {
     },
 }
 
+impl ReadEdges {
+    /// The edges whose place in stored order `keep` holds for. `None` where
+    /// the file does not name each edge.
+    pub(super) fn filtered(&self, keep: impl Fn(usize) -> bool) -> Option<Self> {
+        let Self::Named {
+            base,
+            numbers,
+            resolved,
+        } = self
+        else {
+            return None;
+        };
+        let (mut base, mut numbers) = (base.clone(), numbers.clone());
+        let mut places = 0..;
+        if let Some((_, numbers)) = &mut numbers {
+            numbers.retain(|_| places.next().is_some_and(&keep));
+        } else {
+            for link in base.links.iter_mut().flatten() {
+                link.subelements
+                    .retain(|_| places.next().is_some_and(&keep));
+            }
+            base.links
+                .retain(|link| !matches!(link, Some(link) if link.subelements.is_empty()));
+        }
+        let resolved = resolved
+            .iter()
+            .enumerate()
+            .filter(|(place, _)| keep(*place))
+            .map(|(_, edge)| edge.clone())
+            .collect();
+        Some(Self::Named {
+            base,
+            numbers,
+            resolved,
+        })
+    }
+}
+
 /// A selection of a record whose members the current model can hold.
 pub(super) enum Resolvable<'a> {
     Faces(&'a mut ReadFaces),

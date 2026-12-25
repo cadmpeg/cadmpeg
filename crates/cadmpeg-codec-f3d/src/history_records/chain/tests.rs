@@ -933,13 +933,8 @@ fn key_run_replacement_matches_a_keyed_model() {
                 set.push((key, rows));
             }
         }
-        replace_key_runs(
-            &mut family,
-            |row| row.0,
-            set.iter().map(|(key, rows)| (*key, rows.as_slice())),
-            &removed,
-        )
-        .unwrap();
+        let set = set.iter().map(|(key, rows)| (*key, rows.as_slice()));
+        edit_page_in_place(&mut family, &|row| row.0, &run_edits(set, &removed)).unwrap();
         assert_eq!(
             family,
             model.values().flatten().copied().collect::<Vec<_>>(),

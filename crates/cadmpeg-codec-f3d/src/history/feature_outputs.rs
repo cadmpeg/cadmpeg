@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature output binding, history states, and sweep result modes.
 
-use super::face_resolution::historical_brep_source;
+use super::brep_source::historical_brep_source;
 use super::historical_index::HistoricalBodyIndex;
 use crate::design::stored_results::Producer;
 use crate::history_records::fast_map::{FastMap, FastSet};
@@ -150,11 +150,11 @@ pub(crate) fn bind_source_outputs(
                 HistoryPlacement::Unresolved => {
                     unique_history_state_pair(histories, state_id, previous_state_id).or_else(
                         || {
-                            super::output_blob::output_blob_history_pair(
+                            super::brep_source::output_state_pair(
                                 producer.results.as_deref()?,
-                                state_id,
-                                previous_state_id,
+                                (state_id, previous_state_id),
                                 histories,
+                                primary_brep,
                             )
                         },
                     )

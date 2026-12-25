@@ -4,15 +4,16 @@
 
 use super::blend_spine::{
     blend_spines, cylinder_axes, edge_ends, edge_points, plane_rows, BlendSpine, CylinderAxis,
-    EdgeGeometry, EdgeRows, SurfaceIndex,
+    EdgeGeometry, EdgeRows,
 };
 use super::topology_cache::BoundaryEdges;
-use super::topology_rows::unique_rows;
 use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
 use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::keyed_rows::unique_rows;
+use crate::history_records::surface_rows::StateRows;
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory};
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -351,10 +352,9 @@ pub(super) fn treatment_faces(
                     .copied()
                     .flatten()
                     .is_some_and(|before| {
-                        let (old, new) = surfaces.get_or_insert_with(|| {
-                            (SurfaceIndex::new(input), SurfaceIndex::new(output))
-                        });
-                        old.matches(before, new, carrier)
+                        let (old, new) = surfaces
+                            .get_or_insert_with(|| (StateRows::new(input), StateRows::new(output)));
+                        super::blend_spine::same_surface((old, before), (new, carrier))
                     });
             if rerecorded {
                 continue;

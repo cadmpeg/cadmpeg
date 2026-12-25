@@ -934,36 +934,54 @@ pub(crate) fn three_faces_at_one_vertex() -> AsmHistoricalTopology {
     }
 }
 
-/// History state 4, which holds [`three_faces_at_one_vertex`].
-pub(crate) fn three_face_history() -> AsmHistory {
+/// Let `feature` leave the history state `state_id`.
+pub(crate) fn set_history_state(feature: &mut DesignParameterScope, state_id: i64) {
+    feature
+        .try_edit(|draft| draft.history_state_id = Some(state_id))
+        .unwrap();
+}
+
+/// The history `id`, whose state `state_id` holds
+/// [`three_faces_at_one_vertex`]. The faces 10, 11 and 12 carry `names` under
+/// the Design reference `reference`.
+pub(crate) fn three_face_history(
+    id: &str,
+    state_id: i64,
+    names: [&str; 3],
+    reference: i64,
+) -> AsmHistory {
+    let mut topology = three_faces_at_one_vertex();
+    topology.persistent_subentity_tags = [10, 11, 12]
+        .into_iter()
+        .zip(names)
+        .map(|(face, name)| face_name_tag(face, name, &[reference]))
+        .collect();
+    let state = AsmDeltaState {
+        node_index: 0,
+        ..delta_state(format!("{id}:state#{state_id}"), id, state_id)
+    };
     history(
-        "f3d:history".into(),
+        id.into(),
         0,
         None,
         false,
-        vec![(
-            AsmDeltaState {
-                node_index: 0,
-                ..delta_state("f3d:history:state#4".into(), "f3d:history", 4)
-            },
-            Some(three_faces_at_one_vertex()),
-            Vec::new(),
-        )],
+        vec![(state, Some(topology), Vec::new())],
     )
 }
 
-/// An authored timeline of the two scopes at `records`, in that order.
-pub(crate) fn two_scope_timeline(
+/// An authored timeline of the scopes at `records`, in that order.
+pub(crate) fn authored_timeline(
     stream: &str,
-    records: [u64; 2],
+    records: &[u64],
 ) -> crate::records::entity_header::DesignFeatureTimeline {
     crate::records::entity_header::DesignFeatureTimeline::try_new(
         crate::ids::native_design_feature_timeline_id_in_stream(stream, 0),
         crate::records::entity_header::DesignTimelineFrame::test_items(
             0,
             records
-                .map(|value| crate::records::identity::Located { value, offset: 0 })
-                .to_vec(),
+                .iter()
+                .map(|&value| crate::records::identity::Located { value, offset: 0 })
+                .collect(),
         ),
         crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
         std::num::NonZeroU64::new(1).unwrap(),

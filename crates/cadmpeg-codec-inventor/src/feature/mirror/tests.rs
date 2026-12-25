@@ -958,8 +958,8 @@ fn sheet_metal_parent(
         bytes.extend_from_slice(&(0x8000_0000 | (child + 1)).to_le_bytes());
     }
     bytes.extend_from_slice(&0_u32.to_le_bytes());
-    let payload = crate::test_support::test_fixtures::parse(&bytes, |ctx, view| {
-        crate::feature::sheet_metal::flange::parse(ctx, view, 19)
+    let payload = crate::test_support::test_fixtures::parse(&bytes, |_, view| {
+        crate::feature::sheet_metal::flange::parse(view, 19)
     })
     .expect("sheet-metal parent");
     Located::new(

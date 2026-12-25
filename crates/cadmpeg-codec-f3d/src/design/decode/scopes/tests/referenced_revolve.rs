@@ -125,7 +125,11 @@ impl Fixture {
             bytes.extend_from_slice(&[0; 7]);
             bytes.extend_from_slice(&[1, 15]);
             bytes.extend_from_slice(&1u64.to_le_bytes());
-            bytes.extend_from_slice(&[0; 2]);
+            bytes.push(0);
+            match self.second_reference {
+                Some(target) => crate::test_support::push_reference_u64(&mut bytes, target),
+                None => bytes.push(0),
+            }
             bytes.extend_from_slice(&9u32.to_le_bytes());
             bytes.extend_from_slice(&252u32.to_le_bytes());
             bytes.extend_from_slice(&0.25f64.to_le_bytes());
@@ -534,6 +538,28 @@ fn an_unmarked_379_byte_frame_preserves_the_angle_and_second_tail_reference() {
         }
     }
     assert_eq!(Fixture::unmarked().decode_with_loss().1, None);
+}
+
+/// f3d.md: the text of a custom label moves the later fields of the tail.
+#[test]
+fn a_label_moves_the_second_tail_reference() {
+    for base in [Fixture::marked(), Fixture::unmarked()] {
+        let unlabeled = Fixture {
+            second_reference: Some(60),
+            ..base
+        };
+        let labeled = Fixture {
+            label: Some("Angle 😀"),
+            ..unlabeled.clone()
+        };
+        let (construction, loss) = labeled.decode_with_loss();
+        assert!(construction.is_some());
+        assert!(loss
+            .expect("second tail reference loss")
+            .message
+            .contains("target 60"));
+        assert_eq!(construction, unlabeled.decode());
+    }
 }
 
 #[test]

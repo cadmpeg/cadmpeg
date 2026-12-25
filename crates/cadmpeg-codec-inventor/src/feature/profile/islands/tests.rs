@@ -9,7 +9,7 @@ use crate::test_support::read_entity;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::*;
@@ -258,7 +258,7 @@ fn segment(start: (f64, f64), end: (f64, f64)) -> LoopCurve {
 fn round(center: (f64, f64), radius: f64) -> LoopCurve {
     LoopCurve::Circle {
         center: Point2::new(center.0, center.1),
-        radius,
+        radius: PositiveLength::new(radius).unwrap(),
     }
 }
 
@@ -315,7 +315,7 @@ fn circles_meet_where_they_cross_touch_or_coincide_and_not_when_nested() {
 fn an_arc_meets_a_line_only_within_its_sweep() {
     let arc = LoopCurve::Arc {
         center: Point2::new(0.0, 0.0),
-        radius: 2.0,
+        radius: PositiveLength::new(2.0).unwrap(),
         start_angle: 0.0,
         sweep: std::f64::consts::FRAC_PI_2,
     };

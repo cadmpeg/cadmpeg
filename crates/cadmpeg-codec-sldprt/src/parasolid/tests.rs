@@ -103,8 +103,9 @@ fn declared_frame_above_local_cap_is_skipped_without_allocation() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
+    let frame = super::ZlibFrame::at(&payload, WRAPPED_MAGIC.len()).unwrap();
     let (result, allocations) = crate::test_support::allocation::count_allocations(|| {
-        super::inflate_zlib_frame(&ctx, &member, usize::try_from(declared).unwrap())
+        super::inflate_kernel_frame(&ctx, &payload, &frame)
     });
     assert!(result.unwrap().is_none());
     assert_eq!(allocations, 0);
@@ -508,16 +509,8 @@ fn unframed_finite_xyz_pattern_does_not_supply_construction_controls() {
     for value in [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
         stream.extend(value.to_be_bytes());
     }
-    let header = crate::parasolid::stream_header(&stream).unwrap().unwrap();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &stream,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
     assert!(
-        crate::parasolid::control_vertices::construction_curve(&ctx, &stream, &header)
+        crate::parasolid::control_vertices::construction_curve(&stream)
             .unwrap()
             .is_none()
     );

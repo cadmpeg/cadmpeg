@@ -926,8 +926,14 @@ fn linked_out<'d>(design: &'d mut Design, tail: Tail<'static>, suppressed: bool)
     let mut linking = entries.pop().expect("the linking item");
     linking.stateless = suppressed;
     let listed = [(STREAM, 10), (STREAM, 11)].into_iter().collect();
-    let found = linked(&tails, &linking, &listed, &histories(&LINKED_OUT));
-    linking.open = left_open(&items, &tails, &linking, &found);
+    let found = linked(
+        &tails,
+        &linking,
+        &listed,
+        &HashMap::new(),
+        &histories(&LINKED_OUT),
+    );
+    linking.open = left_open(&items, &tails, &linking, &listed, &found);
     entries.extend(parts(linking, found.unwrap_or_default()));
     entries.push(last);
     entries

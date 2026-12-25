@@ -2511,6 +2511,17 @@ mod linear_sweep;
 
 use linear_sweep::LinearSweep;
 
+/// The exact directrix `D` of the extrusion or linear sweep `procedural`, in
+/// the surface parameter `u` of the model evaluator, so that the surface is
+/// `D(u) + v·direction`. `None` where the construction has no such spline.
+#[must_use]
+pub fn linear_sweep_directrix<'ir>(
+    index: &ModelIndex<'ir>,
+    procedural: &'ir crate::geometry::ProceduralSurface,
+) -> Option<crate::geometry::nurbs::NurbsCurve> {
+    LinearSweep::of(index, procedural)?.exact_directrix()
+}
+
 struct Grid {
     rows: Vec<Vec<Point3>>,
     knots: [Vec<f64>; 2],

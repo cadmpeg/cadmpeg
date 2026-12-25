@@ -2,17 +2,18 @@
 //! The operation frame of a version-7 `ContourFlange` scope.
 
 use super::{
-    distance_owner, linked_rule, local, unit_vector, CARRIER_GUID, OWNER_GUID, SETTINGS_GUID,
+    distance_owner, linked_rule, local, typed, unit_vector, CARRIER_GUID, OWNER_GUID, SETTINGS_GUID,
 };
 use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::scopes::as_built_joint_code::flag;
 use crate::design::decode::scopes::parameter_scope::ParameterScopeSources;
 use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::sheet_metal_contour_v7_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::sheet_metal::contour::{
-    DesignContourCurrentFrame, DesignContourExtent, DesignContourFlangeOperation,
-    DesignContourTravel,
+    DesignContourCurrentFrame, DesignContourCurve, DesignContourExtent,
+    DesignContourFlangeOperation, DesignContourTravel,
 };
 use crate::records::feature::sheet_metal::DesignFlangeSide;
 use crate::records::identity::Located;
@@ -39,12 +40,71 @@ fn word(view: &mut View<'_>, expected: u32) -> Option<()> {
     (view.u32_le()? == expected).then_some(())
 }
 
-fn flag(view: &mut View<'_>) -> Option<bool> {
-    match view.u8()? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
+/// The member of the profile group, the record that lists its curves, and the
+/// record that identifies one curve.
+const PROFILE_SELECTION_GUID: &str = "9FAA93B5-F87B-468A-BF9A-99C18B84350A";
+const PROFILE_CHAIN_GUID: &str = "E2B2D4F5-6FEC-4B43-9B9F-7A95FF0B9F8C";
+const CURVE_IDENTITY_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
+const INDEXED_HEADER: usize = 11;
+const REFERENCE_LEN: usize = 11;
+const PROFILE_ZEROS: usize = 10;
+const IDENTITY_ZEROS: usize = 18;
+
+/// The bytes of the one record at `index`, of type `guid` and version
+/// `version`, after its indexed header and `zero_run` zero bytes.
+fn record_body<'a>(
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    types: &StreamTypes<'_>,
+    (index, guid, version): (u32, &str, u32),
+    zero_run: usize,
+) -> Option<View<'a>> {
+    if !typed(types, index, guid, version) {
+        return None;
     }
+    let start = *records.offsets(index).first()?;
+    let end = records
+        .next_offset(start.checked_add(1)?)
+        .unwrap_or(bytes.len());
+    let mut view = View::over_retained(bytes).child(start, end)?;
+    view.skip(INDEXED_HEADER)?;
+    zeros(&mut view, zero_run)?;
+    Some(view)
+}
+
+/// The curves that the one member of the group at `group` lists, in the order
+/// in which they were picked.
+fn profile_curves(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    types: &StreamTypes<'_>,
+    group: u32,
+) -> Option<Vec<DesignContourCurve>> {
+    let body = |record, zero_run| record_body(bytes, records, types, record, zero_run);
+    let mut view = body((group, GROUP_GUID, 1), PROFILE_ZEROS)?;
+    word(&mut view, 1)?;
+    let selection = local(&mut view, types, Some(PROFILE_SELECTION_GUID))?.value;
+    let mut view = body((selection, PROFILE_SELECTION_GUID, 0), PROFILE_ZEROS)?;
+    let chain = local(&mut view, types, Some(PROFILE_CHAIN_GUID))?.value;
+    let mut view = body((chain, PROFILE_CHAIN_GUID, 0), PROFILE_ZEROS)?;
+    if local(&mut view, types, Some(PROFILE_SELECTION_GUID))?.value != selection {
+        return None;
+    }
+    let count = view.u32_le()?;
+    let count = view.counted(u64::from(count), REFERENCE_LEN)?.get();
+    let curves = (0..count)
+        .map(|_| {
+            let record = local(&mut view, types, Some(CURVE_IDENTITY_GUID))?.value;
+            let mut identity = body((record, CURVE_IDENTITY_GUID, 0), IDENTITY_ZEROS)?;
+            let curve = DesignContourCurve {
+                record_index: record,
+                sketch: identity.u64_le()?,
+                curve: identity.u64_le()?,
+            };
+            identity.is_empty().then_some(curve)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    view.is_empty().then_some(curves)
 }
 
 /// Read the operation of `scope` from its indexed header to its reference
@@ -162,6 +222,8 @@ pub(super) fn operation(
             extent,
             side,
             against_owner,
+            profile_curves: profile_curves(bytes, records, types, profile_group.value)
+                .unwrap_or_default(),
             profile_group,
             bend_radius_override,
         }),

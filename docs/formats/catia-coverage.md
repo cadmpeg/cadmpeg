@@ -391,7 +391,8 @@ current levels require those matrices and representative fixtures.
   `2DPolyline` whose `DataBloc` holds the scalars of its class transfers one
   sketch entity in sketch coordinates. Line `StartPoint` and `EndPoint` fields
   and circle, arc, and ellipse `Center` fields assign start, end, and center
-  defining roles to transferred sketch points. A `2DSplineCurve` whose bounds span its
+  defining roles to transferred sketch points whose positions agree within the
+  document linear tolerance. A `2DSplineCurve` whose bounds span its
   control points transfers one native form with those points as its ordered
   fit points and no curve, and reports
   `design.sketch-spline-conditions-unread`. Any other `2D` class except an
@@ -400,18 +401,20 @@ current levels require those matrices and representative fixtures.
   selects its support transfers in the same way. An element of a set of
   projected elements transfers as a derived entity with its operation, its
   source, and its stored curve; the operation of an offset stays native. A
-  compact `ConstraintDYS` record
-  of the roster transfers one fixed (reporting `design.sketch-fixed-assumed`),
-  coincident, collinear, concentric (with equal for two circles, and point-at-center
-  using a named `Center` point or a synthesized `:center` point), tangent
-  (including ellipse and line), parallel, perpendicular, symmetric,
-  equal-distance, horizontal, vertical, or midpoint constraint, or one distance,
-  length, angle (with its directed sector from `CstAttr_Orientation` and
-  `CstAttr_Side`), circle radius, or ellipse major or minor radius, whether
-  `ftype` uses an entity name or the stated prefixed name. A dimensional
-  constraint binds its `values` parameter when present in the same scope with
-  the matching quantity kind and value, and marks a bound literal parameter
-  driven when `mode_integer` is `2`. `catia.md` §7.3 states the types and their operands. The
+  compact `ConstraintDYS` record of the roster transfers one fixed (reporting
+  `design.sketch-fixed-assumed`), coincident, collinear, concentric (with equal
+  keyed with `/equal` for two circles, and point-at-center using the standing
+  `Center` point, the sketch origin, or a minted `:center` point, omitting
+  self-coincidence), tangent (including ellipse and line), parallel,
+  perpendicular, symmetric, equal-distance, horizontal, vertical, or midpoint
+  constraint, or one aligned or directed distance (including line length as the
+  aligned distance between its standing or minted end points), angle (with its
+  directed sector from `CstAttr_Orientation` and `CstAttr_Side`), circle
+  radius, or ellipse major or minor radius, whether `ftype` uses an entity name
+  or the stated prefixed name. Each transferred dimensional constraint binds its
+  `values` parameter when present in the same scope with the matching quantity
+  kind and value, and marks a bound literal parameter driven when `mode_integer`
+  is `2`. `catia.md` §7.3 states the types and their operands. The
   operands are transferred points, lines, circles, arcs, and ellipses of the roster and
   of its projected elements,
   and the axes that the `SketchSupport` lists. Any other compact constraint

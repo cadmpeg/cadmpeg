@@ -129,6 +129,61 @@ pub(crate) fn sketch_record_head(out: &mut Vec<u8>) {
     coded_record_head(out, 1, 4);
 }
 
+/// A spline record (curve type `2`) from the first to the last of the fit
+/// points `fit` (`docs/formats/sldprt.md`, "Sketch objects"), written from
+/// the bytes the spec states: the fit-point list object, two u16 flags and a
+/// u32, two f64 `-1000`, eight zero bytes and u32 `9`, 50 further bytes, the
+/// knot vector, the control points in metres and a u32 weight count of
+/// `weights`.
+pub(crate) fn spline_record(
+    out: &mut Vec<u8>,
+    fit: &[u16],
+    knots: &[f64],
+    poles: &[[f64; 3]],
+    weights: u32,
+) -> usize {
+    let at = out.len();
+    sketch_record_head(out);
+    out[at + 29..at + 31].copy_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&fit[0].to_le_bytes());
+    out.extend_from_slice(&fit[fit.len() - 1].to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(-1.0f64).to_le_bytes());
+    out.extend_from_slice(&2i32.to_le_bytes());
+    out.extend_from_slice(&4u16.to_le_bytes());
+    let name = b"cptsSplineList_c";
+    out.extend_from_slice(&[0xff, 0xff]);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(name);
+    out.extend_from_slice(&u16::try_from(fit.len()).unwrap().to_le_bytes());
+    for &index in fit {
+        out.extend_from_slice(&0x8305u16.to_le_bytes());
+        out.extend_from_slice(&index.to_le_bytes());
+        out.extend_from_slice(&(-1i32).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&(-1000.0f64).to_le_bytes());
+    out.extend_from_slice(&(-1000.0f64).to_le_bytes());
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&9u32.to_le_bytes());
+    out.extend_from_slice(&[0; 50]);
+    out.extend_from_slice(&u32::try_from(knots.len()).unwrap().to_le_bytes());
+    for knot in knots {
+        out.extend_from_slice(&knot.to_le_bytes());
+    }
+    out.extend_from_slice(&u32::try_from(poles.len()).unwrap().to_le_bytes());
+    for pole in poles {
+        for coordinate in pole {
+            out.extend_from_slice(&coordinate.to_le_bytes());
+        }
+    }
+    out.extend_from_slice(&weights.to_le_bytes());
+    out.extend_from_slice(&[0; 10]);
+    at
+}
+
 /// Where a record writes its u16 state.
 const STATE: usize = 29;
 /// Where a record writes its u16 selector.

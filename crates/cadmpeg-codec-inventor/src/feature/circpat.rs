@@ -10,16 +10,17 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 
-use super::operation::{Operation, PatternLaw, Seed};
+use super::operation::{Operation, PatternLaw};
 use super::result::FeatureResult;
 use super::{
-    history, history_feature_id, result_from_collection, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex,
+    history, pattern, result_from_collection, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex,
 };
 use crate::design::ParameterValue;
 use crate::layout::pm_dc_pattern_suppression_pair as suppression_pair;
 use crate::layout::pm_dc_pattern_suppression_prefix as suppression;
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::{content_header, PmDcReference};
+use crate::reader::Cursor;
 
 /// Slot of the reference that lists the copies a pattern leaves out.
 pub(crate) const SUPPRESSION_SLOT: usize = 1;
@@ -38,7 +39,7 @@ fn tail(source: &PmDcPatternFeature) -> &[PmDcReference] {
 /// The property slot words of a pattern record that name records. An
 /// unqualified word in the tail of a circular pattern is a value.
 pub(crate) fn record_words(
-    source: &PmDcPatternFeature,
+    source: &super::PmDcPatternFeaturePayload,
 ) -> impl Iterator<Item = PmDcReference> + '_ {
     let circular = source.family == PmDcPatternFamily::Circular;
     source
@@ -161,6 +162,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcPatternFeature,
     index: &ProjectionIndex<'_>,
+    operands: &pattern::Operands,
     history: &history::History,
     suppressions: &HashMap<(String, u32), Vec<[u32; 2]>>,
 ) -> Option<Result<FeatureResult, CodecError>> {
@@ -200,7 +202,7 @@ pub(super) fn project(
                     model_value,
                     ..
                 } if nominal_value == model_value => {
-                    if count.replace(*model_value).is_some() {
+                    if count.replace((ordinal, *model_value)).is_some() {
                         return None;
                     }
                 }
@@ -237,30 +239,16 @@ pub(super) fn project(
     if modes > 1 {
         return None;
     }
-    let count = count?;
+    let (count_record, count) = count?;
     let angle = angle?;
     let (origin, direction) = axis?;
     if count < 2 || angle.get() <= 0.0 || !count_copies_match(source, count) {
         return None;
     }
-    let mut seeds = Vec::new();
-    let mut distinct = HashSet::new();
-    for reference in source.participants.references() {
-        let ordinal = reference.record_ordinal()?;
-        if !history.seed(ordinal, placement)?.model_history || !distinct.insert(ordinal) {
-            return None;
-        }
-        let mut identity = source.identity.clone();
-        identity.record_ordinal = ordinal;
-        let id = match history_feature_id(&identity) {
-            Ok(id) => id,
-            Err(error) => return Some(Err(error)),
-        };
-        seeds.push(Seed::Feature(id));
-    }
-    if seeds.is_empty() {
-        return None;
-    }
+    let seeds = match pattern::feature_seeds(source, history, placement)? {
+        Ok(seeds) => seeds,
+        Err(error) => return Some(Err(error)),
+    };
     let omitted = omitted(source, count, suppressions)?;
     let result = match result_from_collection(ctx, &source.identity, collection?, index)? {
         Ok(result) => result,
@@ -279,6 +267,7 @@ pub(super) fn project(
         direction,
         angle,
         count,
+        count_parameter: pattern::count_parameter(source, count_record, count, index, operands),
         step,
         omitted,
     };

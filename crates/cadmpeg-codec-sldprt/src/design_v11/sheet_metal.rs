@@ -134,34 +134,26 @@ pub(super) fn project(
     out
 }
 
+/// The operation that applies `rule` to the sheet-metal bodies of the state.
+fn apply_rule(rule: &SheetMetalRule) -> SheetMetalKind {
+    SheetMetalKind::ApplyRule {
+        rule: rule.id.clone(),
+        bodies: None,
+    }
+}
+
 fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<LossNote> {
     let mut notes = Vec::new();
     for feature in features {
-        let FeatureOperation::Native {
-            native_options,
-            source_settings,
-            ..
-        } = &mut feature.definition.operation
-        else {
-            continue;
-        };
         let Some(rule) = rules
             .iter()
             .find(|rule| rule.native_ref.is_some() && rule.native_ref == feature.native_ref)
         else {
             continue;
         };
-        let native_options = std::mem::take(native_options);
-        let source_settings = std::mem::take(source_settings);
-        feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::ApplyRule {
-                rule: rule.id.clone(),
-                bodies: None,
-            },
-            allowance: None,
-            native_options,
-            source_settings,
-        }));
+        if !restate_native(&mut feature.definition.operation, apply_rule(rule)) {
+            continue;
+        }
         notes.push(SldprtLossCode::DesignSheetTemplateFieldsUnread.note(
             "the sheet-metal template retains body selection, relief and remaining settings in its native record",
         ));
@@ -192,25 +184,9 @@ fn project_restatements(
         else {
             continue;
         };
-        let FeatureOperation::Native {
-            native_options,
-            source_settings,
-            ..
-        } = &mut feature.definition.operation
-        else {
+        if !restate_native(&mut feature.definition.operation, apply_rule(rule)) {
             continue;
-        };
-        let native_options = std::mem::take(native_options);
-        let source_settings = std::mem::take(source_settings);
-        feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::ApplyRule {
-                rule: rule.id.clone(),
-                bodies: None,
-            },
-            allowance: None,
-            native_options,
-            source_settings,
-        }));
+        }
         notes.push(SldprtLossCode::DesignSheetTemplateFieldsUnread.note(
             "the body sheet-metal record restates its template's rule; its body selection and remaining settings stay in its native record",
         ));

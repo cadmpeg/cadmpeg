@@ -5,7 +5,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use crate::feature::{property, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload};
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::{content_header, PmDcReference};
+use crate::reader::Cursor;
 
 pub(crate) const TYPE: [u8; 16] = [
     0x61, 0xb8, 0x48, 0x0c, 0xd2, 0x11, 0x05, 0x41, 0x60, 0x00, 0x93, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::loss::IgesLossCode;
 use crate::test_support::{
     assert_lossless, assert_valid_model, decode, first_nurbs_surface, mentions, nurbs_surface_at,
+    reports_text,
 };
 use cadmpeg_test_support::edit;
 
@@ -15,8 +17,10 @@ use cadmpeg_ir::math::Point3;
 use crate::test_support::test_drawing_and_trimming::test_surface_domains::alternate_asymmetric_parameter_domain_surface_file;
 use crate::test_support::test_drawing_and_trimming::test_surface_domains::asymmetric_parameter_domain_surface_file;
 use crate::test_support::test_drawing_and_trimming::test_surface_domains::subrange_nurbs_surface_file;
-use crate::test_support::test_owned::owned_test_file_with_global_and_line_fonts;
-use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+use crate::test_support::test_owned::{
+    owned_test_file, owned_test_file_with_fields, owned_test_file_with_global,
+    owned_test_file_with_global_and_line_fonts, DirectoryFields, OwnedTestEntity, FIXTURE_GLOBAL,
+};
 
 use crate::test_support::test_surface_fixtures::degree_zero_nurbs_surface_file;
 use crate::test_support::test_surface_fixtures::multispan_degree_zero_nurbs_surface_file;
@@ -558,4 +562,77 @@ fn numerical_followup_ruled_rails_align_across_overflowing_knot_domains() {
             }
         }
     });
+}
+
+#[test]
+fn a_pole_that_overflows_gives_up_only_its_surface() {
+    let global = String::from_utf8(FIXTURE_GLOBAL.to_vec())
+        .unwrap()
+        .replace("1.0,2,2HMM", "1.0,1,4HINCH");
+    let result = decode(owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(108, 0, "PLANE", "00000000", "108,0,0,1,0,0,0,0,0,0;"),
+            OwnedTestEntity::new(
+                128,
+                0,
+                "SURFACE",
+                "00000000",
+                "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1D308,0,0,0,1,0,1,1,0,0,1,0,1;",
+            ),
+        ],
+        global.as_bytes(),
+    ));
+
+    let surfaces = &result.ir().geometry.surfaces;
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(surfaces[0].id.as_str(), "iges:model:surface#D1");
+    assert!(reports_text(
+        result.report(),
+        IgesLossCode::GeometryNotProjected,
+        "non-finite surface pole"
+    ));
+    crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
+}
+
+/// The placement moves the plane origin, the revolution poles and the
+/// revolution axis past the largest finite coordinate.
+#[test]
+fn a_placement_that_overflows_gives_up_only_its_surface() {
+    let result = decode(owned_test_file_with_fields(
+        &[
+            OwnedTestEntity::new(108, 0, "PLANE", "00000000", "108,1,0,0,1D308,0,0,0,0,0;"),
+            OwnedTestEntity::new(120, 0, "LINEREV", "00000000", "120,7,9,0,1;"),
+            OwnedTestEntity::new(
+                124,
+                0,
+                "FAR",
+                "00010000",
+                "124,1,0,0,1.7D308,0,1,0,0,0,0,1,0;",
+            ),
+            OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,1D308,0,0,1D308,0,1;"),
+            OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,1D308,1,0,1D308,2,0;"),
+            OwnedTestEntity::new(
+                104,
+                2,
+                "HYPERBOL",
+                "00010000",
+                "104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;",
+            ),
+            OwnedTestEntity::new(120, 0, "HYPERREV", "00000000", "120,7,11,0,1;"),
+            OwnedTestEntity::new(108, 0, "KEPT", "00000000", "108,0,0,1,0,0,0,0,0,0;"),
+        ],
+        FIXTURE_GLOBAL,
+        DirectoryFields {
+            transforms: &[(1, 5), (3, 5), (13, 5)],
+            ..DirectoryFields::default()
+        },
+    ));
+
+    let surfaces = &result.ir().geometry.surfaces;
+    assert_eq!(surfaces.len(), 1, "{surfaces:#?}");
+    assert_eq!(surfaces[0].id.as_str(), "iges:model:surface#D15");
+    crate::test_support::assert_gives_up(
+        result.report(),
+        &[("entity", 1), ("entity", 3), ("entity", 13)],
+    );
 }

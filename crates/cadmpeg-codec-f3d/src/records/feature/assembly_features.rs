@@ -975,19 +975,6 @@ impl DesignComponentOccurrence {
             )
     }
 
-    pub(crate) fn has_unresolved_identity_ordinal(&self) -> bool {
-        matches!(
-            self.frame,
-            DesignComponentOccurrenceFrame::Fixed
-                | DesignComponentOccurrenceFrame::EmptyAttributes
-                | DesignComponentOccurrenceFrame::FixedTyped { .. }
-                | DesignComponentOccurrenceFrame::LeadingFlag(_)
-        ) && matches!(
-            self.placement,
-            DesignComponentOccurrencePlacement::Identity { .. }
-        )
-    }
-
     pub(crate) fn with_empty_attributes(mut self) -> Result<Self, String> {
         self.owner_entity_offset()
             .checked_add(Self::empty_attributes_shift())
@@ -1873,9 +1860,6 @@ impl TryFrom<DesignComponentOccurrenceWire> for DesignComponentOccurrence {
         if let Some(name) = value.instance_name {
             record = record.with_instance_name(name)?;
         }
-        if record.has_unresolved_identity_ordinal() {
-            return Err("occurrence_ordinal must be 1 when transform is absent".into());
-        }
         if value.component_guid_offset != record.component_guid_offset() {
             return Err("component_guid_offset disagrees with byte_offset".into());
         }
@@ -1925,5 +1909,3 @@ pub(crate) struct DesignCopyPasteComponentOperation {
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

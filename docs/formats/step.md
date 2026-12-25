@@ -788,7 +788,14 @@ The writer's supported schema identifiers are:
 | `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }`                                    | AP242 edition 3      |
 
 `AUTOMOTIVE_DESIGN_CC2` is the schema name of the AP214 committee draft. Its
-schema identity is AP214, with or without an object identifier.
+schema identity is AP214, with or without an object identifier. The object
+identifier of the committee draft is `{ 1 2 10303 214 -1 1 5 4 }`. The fifth
+component is the version of the part: `-1` for the committee draft, `0` for the
+draft international standard, and `1` for the first edition. CADIR decision:
+the committee draft name with exactly these components is a valid schema
+identifier, although `-1` is outside the range of an ISO/IEC 8824-1 component.
+The name compares without case. The name with other components, and another name
+with these components, follow the general component rule.
 
 `{ 1 0 10303 442 2 1 4 }` identifies ISO/TS 10303-442:2018, the AP242 module
 edition between the Edition 1 module (`442 1`) and the Edition 2 module
@@ -1232,13 +1239,22 @@ at the radian SI unit and includes its SI prefix and every conversion factor.
 Conversion-based units form an acyclic chain that ends in a dimensional base
 unit.
 
+The `DIMENSIONAL_EXPONENTS` that a `NAMED_UNIT` references states the exponents
+of length, mass, time, electric current, thermodynamic temperature, amount of
+substance and luminous intensity, in this order. The kind of the unit fixes
+them: a length unit has 1 for length and a plane angle unit has only zeros. The
+record is read when its exponents are those of the kind of every unit that
+references it. It stays an opaque record when it differs from one of them or
+when the unit has no kind with known exponents.
+
 CADIR decision: a plane-angle `CONVERSION_BASED_UNIT` whose name is `degree`,
 compared after trimming and without case, is exactly π/180 radian, and every
 angle of the exchange reads it so. A stated factor that differs from π/180 by
-more than 10⁻⁹ of π/180 produces one `geometry.angle-unit-factor-corrected`
-loss for the unit record, with the stated factor and π/180. The 10⁻⁹ bound
-lies far above the rounding of π/180 to the digits an exchange writes and far
-below the `1/57.3` approximation, whose relative error is about 7.4·10⁻⁵.
+more than 5·10⁻¹¹ radian produces one `geometry.angle-unit-factor-corrected`
+loss for the unit record, with the stated factor and π/180. The bound is half
+a unit in the ninth significant digit of π/180, so π/180 rounded to nine or
+more digits, such as `0.0174532925`, agrees with π/180. The bound lies far
+below the error of the `1/57.3` approximation, about 1.3·10⁻⁶ radian.
 
 An ISO 10303-227 plant item states its end-to-end length as a
 `MEASURE_WITH_UNIT` item named `end to end length` of a
@@ -1322,7 +1338,10 @@ not STEP unit ownership. It does not identify or select a unit occurrence,
 and entity-id or source order never selects the scale. When the exchange states no
 `LENGTH_UNIT` in any context or unscoped record, unscoped coordinates remain
 unscaled with an assumed `millimeter` default (`factor_to_mm: 1.0`), and the
-reader reports a `geometry.document-length-unit-assumed` warning. When at least
+reader reports a `geometry.document-length-unit-assumed` warning. An exchange
+whose DATA sections hold no instance states no length and no angle, so the
+reader reports neither this warning nor
+`geometry.document-angle-unit-unresolved` for it. When at least
 one declared or unscoped `LENGTH_UNIT` fails to resolve or contexts state
 conflicting length scales, unscoped values remain unscaled (`millimeter`
 default, `factor_to_mm: 1.0`) and the reader reports a
@@ -1470,6 +1489,10 @@ parameter direction. Uniform values are consecutive integers starting at
 each endpoint `degree + 1` times, and repeat each interior value once. Bezier
 values have endpoint multiplicity `degree + 1`, interior multiplicity `degree`,
 and a control count that forms an integral number of degree-sized spans.
+ISO 10303-42 admits a multiplicity of `degree + 1` at the two end knots only and
+of at most `degree` at an interior knot. The writer states an interior join of
+multiplicity `degree + 1` between two equal poles, or between two equal rows or
+columns of poles, as one pole and the multiplicity `degree`.
 Complex `B_SPLINE_CURVE` and `B_SPLINE_SURFACE` records use the same defaults
 when one of these subtype leaves is present. Rational weight aggregates have
 the same shape as their control-point aggregates.
@@ -1590,8 +1613,12 @@ branch increases the second select by one period when it is below the first;
 the reversed directed branch increases the first select by one period when it
 is below the second. The domain is `0..abs(t2-t1)` after that branch
 adjustment. A `TRIMMED_CURVE` whose basis is a `TRIMMED_CURVE` states its
-parameter selects on the local parameter `s` of that basis. The stored sense maps local parameters in the increasing or
-decreasing parent direction. A
+parameter selects on the local parameter `s` of that basis. The stored sense
+maps local parameters in the increasing or decreasing parent direction. These
+rules hold for the two-dimensional curve of a `PCURVE` too. A trimmed pcurve in
+CADIR keeps the parameter of its own basis, so the reader and the writer add the
+first select of each trim that its basis passes through. The selects are in the
+active plane-angle unit where that chain ends in a circle or an ellipse. A
 `CURVE_REPLICA` retains the complete parent relation, including a trim, and
 inherits the parent's parameter range and parameterization; its transformation
 changes model-space location and dimensions only. Deferred curve dependencies
@@ -1665,6 +1692,20 @@ replica under another transform is written as its solved carrier, charged
 placement, and a replica surface with neither form, have no STEP record: each
 face on the surface is left out with `geometry.unknown-surface-face-omitted`,
 and the surface with `geometry.carrier-not-written`.
+
+CADIR export decision: an extrusion construction that states no source
+directrix interval, position or serializer form is written as
+`SURFACE_OF_LINEAR_EXTRUSION` of its directrix and extrusion vector. A source
+extrusion is written this way when it has no solved carrier and its directrix is
+a nonperiodic B-spline with no construction of its own, not parallel to the
+extrusion vector, and the stated directrix interval lies inside the knot domain
+of that spline. An extrusion that states an interval outside the knot domain is
+not written as this construction. The written directrix is in the chart the model evaluates: its
+knots are mapped affinely where the model maps the record U bounds onto the
+directrix interval, and reversed for a reversed directrix. This applies to the extrusions
+of every source format, F3D, ASM, CATIA and Creo among them. Another source
+extrusion with a solved carrier is written as that carrier, which has its own
+chart.
 
 ISO 10303-42 defines each surface as `σ(u,v)` with independent parameters. For
 `SURFACE_OF_LINEAR_EXTRUSION`, if the directrix is `λ(u)` and the extrusion axis
@@ -2245,13 +2286,40 @@ face surface, and when multiple candidates share that surface, check their
 connectivity in parameter space. Section §5.2.2 states that every parametric
 space curve for one edge use describes the same model-space point set, and
 §4.5.49 requires each associated pcurve to have the same sense as `curve_3d`.
-A non-seam edge has no source field that selects one of multiple candidates.
+A plain `ORIENTED_EDGE` has no source field that selects one of multiple
+candidates.
+
+A seam edge bounds its face on two sides, so one loop uses the edge once in
+each direction, and each use has one of the two pcurves. The pcurves are two
+images of one curve, and one displacement in parameter space separates them.
+The loop is connected in parameter space: the uses between the end of the first
+seam use and the start of the second carry the loop from one image to the
+other. The sum of their displacements is therefore the displacement between the
+images, and its sign states which use has which image. For a cylinder whose
+loop runs along the bottom circle in the direction of increasing `u`, up the
+seam, back along the top circle, and down the seam, the upward use has the
+image at `u = 2π` and the downward use has the image at `u = 0`.
+
+CADIR decision: the reader selects the pcurve of a plain `ORIENTED_EDGE` in
+this way when the edge curve has exactly two pcurves on the face surface and
+the loop uses the edge exactly twice, in opposite directions. The reader
+follows each use between the two along its `curve_3d` from vertex to vertex in
+16 steps, and takes the displacement of the pcurve. An edge that closes has the
+displacement of its full turn. The sum must be within one quarter of one
+displacement between the images, in either direction. The loop has two sides
+between the seam uses. One side is sufficient, and two sides must agree. A side
+states nothing when a use on it has no pcurve that follows its curve, or when
+two successive uses on it do not meet at one vertex. It also states nothing
+when a joint on it is a singular point of the surface, such as a pole or an
+apex, where the surface keeps one point along the displacement. The selected
+pcurve must then pass the same witness as a sole candidate. The order of
+`associated_geometry` has no effect.
 
 CADIR decision: a typed `SEAM_EDGE` uses its explicit pcurve only when the
 reference is decoded, is a member of the edge's `SEAM_CURVE` associated
 geometry, and has the coedge face surface as its basis. An invalid reference
 does not fall back to another pcurve; the coedge remains without a pcurve and
-reports a loss. For a non-seam edge with exactly one same-surface candidate,
+reports a loss. For another edge use with exactly one same-surface candidate,
 the reader performs two directed model-space checks. First, a finite declared
 trim is evaluated at its directed endpoints. If that fails, a bounded
 one-dimensional search evaluates the pcurve from the finite seed set. A
@@ -2274,11 +2342,23 @@ near the interpolated directed endpoint parameters, and evaluates that curve
 again. Every evaluated separation must be finite and at most
 `max(STEP coincidence tolerance, document linear tolerance)`. This finite
 model-space locus and direction witness is the CADIR admission rule.
-Successful admission transfers the optional relation. The document reports one
-warning `topology.pcurve-global-fidelity-unproved` for all admitted relations.
-The warning gives the count of admitted relations, then names the first 8
+Successful admission transfers the optional relation.
+
+The carriers of some admitted relations also prove the ISO invariants. A pcurve
+line along which `u` or `v` is constant maps to a line or a conic on a cylinder,
+a cone, a sphere, or a torus, and a pcurve line or circle on a plane maps to a
+line or a circle. The relation is proved when the image and `curve_3d` are both
+lines or both circles and the image has the sense of `curve_3d`. For two lines,
+the endpoint witness bounds the separation of the whole edge. For two circles,
+the sum of the distance between the centers, the difference of the radii, and
+the radius times the distance between the unit axes must be at most the bound
+of the witness. A proved relation needs no warning.
+
+The document reports one warning `topology.pcurve-global-fidelity-unproved` for
+all admitted relations that their carriers do not prove.
+The warning gives the count of these relations, then names the first 8
 relations in decode order by their curve, their surface, and their coedge use,
-then gives the number of admitted relations that it does not name. The warning
+then gives the number of relations that it does not name. The warning
 counts a relation only when the decode commits the body that holds it: a
 discarded body transfers no relation. A failure note for a pcurve relation
 stays in the report when the decode discards the body, because that note gives
@@ -2304,10 +2384,10 @@ Endpoint search failure or an endpoint residual outside the bound omits the
 optional relation and reports `topology.pcurve-endpoints-discontinuous`.
 Locus or directed-witness failure omits it and reports
 `topology.pcurve-locus-discontinuous`. The source pcurve remains unchanged.
-When two or more same-surface candidates exist, Part 42 supplies no selector
-for the oriented edge. CADIR leaves every optional relation detached and
-reports `topology.pcurve-association-ambiguous`; it does not compare mapped
-loci, choose a STEP identity, or use list order. An unowned candidate and its
+When two or more same-surface candidates exist and the loop does not select one,
+CADIR leaves every optional relation detached and reports
+`topology.pcurve-association-ambiguous`; it does not compare mapped loci, choose
+a STEP identity, or use list order. An unowned candidate and its
 dependency closure follow the opaque-retention rule.
 
 ISO 10303-42 defines `SURFACE_CURVE.associated_geometry` as a list of one or
@@ -2359,7 +2439,10 @@ the writer reports `topology.region-void-owner-assumed`. A volume gives a role
 only where its magnitude exceeds its numeric error plus its model uncertainty.
 A positive shell whose box lies in the box of another positive shell has no
 certain role unless the box of a negative shell lies between the two boxes: it
-can be a cavity whose faces are stated outward. Where a shell gives no role, no
+can be a cavity whose faces are stated outward. A single closed shell with a
+measured box and a face without a measured volume contribution is the outer
+shell where the region has other shells, each is negative, and each lies in its
+box. Where a shell gives no role, no
 shell is positive, or a negative shell has no single container, the writer
 keeps the stated order, writes the first shell as `outer` and each later shell
 as a void, and reports
@@ -2410,6 +2493,10 @@ these subtypes are `DUCTING_SYSTEM`, `INSTRUMENTATION_AND_CONTROL_SYSTEM`,
 `frame_of_reference` in its first four places. A plain
 `PRODUCT_DEFINITION_RELATIONSHIP` relates two definitions; it places no
 occurrence.
+ISO 10303-44 names the relating product definition of an assembly component
+usage the assembly. CADIR decision: a definition that a
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` relates as the parent has the kind `Assembly`,
+and each other definition has the kind `Part`.
 CADIR decision: each linked `PRODUCT_DEFINITION`, or linked instance of one of
 these subtypes, is one product-definition view. A subtype instance whose
 `formation` is unset links to no product and is no view. A product with one definition uses identity
@@ -2626,6 +2713,54 @@ read or reported, and reports a difference with
 compared, and a count that does not read, or part
 counts that differ between properties, with `user-attribute.count-unread`.
 
+The ISO 10303-41 management resources assign categories, contexts, security
+classifications, approvals, dates, and persons to products. The decoder reads
+them as source attributes of the product definition. An item that is a
+`PRODUCT`, a `PRODUCT_DEFINITION_FORMATION`, or a `PRODUCT_DEFINITION` stands
+for each product definition of that product, formation, or definition. The
+values have a fixed order, and an omitted value stays omitted:
+
+| Source attribute | Record | Values |
+| --- | --- | --- |
+| `product_category` | `PRODUCT_RELATED_PRODUCT_CATEGORY`, `PRODUCT_TYPE` | name, description |
+| `product_category_relationship` | `PRODUCT_CATEGORY_RELATIONSHIP` whose sub-category is such a category | name and description of the parent `PRODUCT_CATEGORY`, name and description of the relationship |
+| `mechanical_context` | `MECHANICAL_CONTEXT` of a product | name, discipline type |
+| `design_context` | `DESIGN_CONTEXT` of a product definition | name, life cycle stage |
+| `security_classification` | `SECURITY_CLASSIFICATION` | level, name, purpose |
+| `approval` | `APPROVAL` | status, level |
+| `approval_date_time` | `APPROVAL_DATE_TIME` | date |
+| `approval_person_organization` | `APPROVAL_PERSON_ORGANIZATION` | role, person and organization |
+| `date_and_time_assignment` | date and time assignment | role, date |
+| `person_and_organization_assignment` | person and organization assignment | role, person and organization |
+
+An assignment is the `CC_DESIGN_` entity of the AP203 configuration-control
+schema or the `APPLIED_` entity of the later application protocols. The two
+forms state the assigned record first and the items last. A person and
+organization gives the person identifier, last name, and first name, then the
+organization identifier, name, and description. The middle names, prefix titles,
+and suffix titles that a person states are attributes of their own, whose names
+add `.middle_names`, `.prefix_titles`, and `.suffix_titles`. An assignment whose
+item is a `SECURITY_CLASSIFICATION` applies to the product definitions of that
+classification, and its attribute name has the prefix
+`security_classification.`.
+
+A `CALENDAR_DATE` states the year, then the day, then the month: the year is the
+attribute that it inherits from `DATE`. A `LOCAL_TIME` states the hour, the
+optional minute, the optional second, and a
+`COORDINATED_UNIVERSAL_TIME_OFFSET`, whose sense `.AHEAD.` is a positive offset.
+A date value is text in the extended format of ISO 8601, such as
+`1999-02-28T09:05:07.5-01:00`.
+
+CADIR decision: a management record is read only as a whole. An assignment stays
+an opaque record when one of its items is no product record, when a text value
+does not decode, or when a date or time component is outside its range. The
+records that only it references stay opaque with it.
+
+A `MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` collects styled
+items. It is read when its name is blank and its context and each of its items
+are read, because it then states nothing more. Otherwise it stays an opaque
+record.
+
 Product definitions and product-definition formations use the inherited base
 attribute prefix. A direct subtype carries that prefix in its own parameter
 list. A multiple-inheritance complex instance uses the parameters of its
@@ -2788,9 +2923,11 @@ indices address local points in listed order. A normal aggregate of length one
 applies to every local point; other normal aggregates align with the local
 point table.
 
-CADIR decision: a strip or fan row with fewer than three indices is invalid and
-is skipped. Valid rows in the same complex triangulated entity still transfer;
-the decoder does not invent a triangle from an invalid row.
+CADIR decision: a strip or fan row with fewer than three indices, or with a
+value that is no index, is invalid and is skipped, and
+`tessellation.row-invalid` reports it. Valid rows in the same complex
+triangulated entity still transfer; the decoder does not invent a triangle from
+an invalid row.
 `TESSELLATED_CURVE_SET` uses its `COORDINATES_LIST` and one-based `line_strips`
 indices to transfer each strip as a separate polyline carrier. The reader does
 not join strips or invent source parameters or a chordal bound.

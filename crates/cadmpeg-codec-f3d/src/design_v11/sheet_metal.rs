@@ -56,7 +56,9 @@ use crate::records::sheet_metal_settings::{DesignRuleReliefs, DesignSheetMetalSe
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
+mod contour;
 mod reliefs;
+pub(super) mod seams;
 
 /// A rule record as the native record that names it repeats its values, with
 /// lengths in centimetres.
@@ -1109,12 +1111,15 @@ fn length_option(value: Dimension<PositiveLength>) -> NativeOption {
     })
 }
 
-/// A contour flange. Its record does not give the side of the profile's plane
-/// that its extent lies on, so its values are native options.
+/// A contour flange. Where its record does not give the extent and the side of
+/// the sheet, or its profile does not read, its values are native options.
 pub(super) fn contour_flange(
     stored: Option<&DesignContourFlangeOperation>,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
+    if let Some(typed) = stored.and_then(|stored| contour::typed(stored, source)) {
+        return typed;
+    }
     let mut native_options = NativeOptions::new();
     let role = |role: &str, source: &Source<'_>| {
         source

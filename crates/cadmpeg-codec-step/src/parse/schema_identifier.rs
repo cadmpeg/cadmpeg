@@ -142,6 +142,9 @@ fn schema_identifier_form(identifier: &str) -> SchemaIdentifierForm<'_> {
     let Some(object_identifier) = object_identifier else {
         return SchemaIdentifierForm::Valid;
     };
+    if is_committee_draft(name, object_identifier) {
+        return SchemaIdentifierForm::Valid;
+    }
     match schema_object_identifier_form(object_identifier) {
         ObjectIdentifierForm::Valid => SchemaIdentifierForm::Valid,
         ObjectIdentifierForm::ComponentOutOfRange(component) => {
@@ -149,6 +152,21 @@ fn schema_identifier_form(identifier: &str) -> SchemaIdentifierForm<'_> {
         }
         ObjectIdentifierForm::Invalid => SchemaIdentifierForm::Invalid,
     }
+}
+
+/// The schema name and object identifier of the AP214 committee draft. The
+/// version number of a part is `-1` for its committee draft, `0` for its draft
+/// international standard, and `1` for the first edition of the standard, so
+/// this identifier names one published schema although `-1` is no ISO/IEC
+/// 8824-1 component.
+const AP214_COMMITTEE_DRAFT: (&str, [&str; 8]) = (
+    "AUTOMOTIVE_DESIGN_CC2",
+    ["1", "2", "10303", "214", "-1", "1", "5", "4"],
+);
+
+fn is_committee_draft(name: &str, object_identifier: &str) -> bool {
+    let (draft, components) = AP214_COMMITTEE_DRAFT;
+    name.eq_ignore_ascii_case(draft) && object_identifier.split_whitespace().eq(components)
 }
 
 /// Split one schema identifier into its schema name and the text between the

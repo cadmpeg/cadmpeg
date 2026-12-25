@@ -2,9 +2,8 @@
 //! The display units of the document and the literal of a parameter that
 //! states no equation (`alibre.md` §4.8).
 
-use cadmpeg_ir::design::expr::{Expression, Neutral, Node, UnaryOp};
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol, UnitSystem};
-use cadmpeg_ir::scalar::NonNegativeReal;
+use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+use cadmpeg_ir::design::units::{Unit, UnitSymbol, UnitSystem};
 
 use crate::history::ParameterKind;
 use crate::part21::{Part21, Value};
@@ -87,33 +86,8 @@ pub(crate) fn literal(
         ParameterKind::Angle => Some(display.angle.unwrap_or(UnitSymbol::Rad)),
         ParameterKind::Real | ParameterKind::Integer(_) => None,
     };
-    let factor = symbol.map_or(1.0, |symbol| symbol.canonical().0);
-    let fifteen = |value: f64| format!("{value:.14e}");
-    let wanted = fifteen(stored.abs());
-    let number = stored.abs() / factor;
-    let shortest = (0..17)
-        .filter_map(|places| format!("{number:.places$e}").parse::<f64>().ok())
-        .find(|decimal| fifteen(decimal * factor) == wanted)
-        .unwrap_or(number);
-    let unit = match symbol {
-        Some(symbol) => vec![UnitFactor {
-            symbol,
-            power: std::num::NonZeroI8::new(1)?,
-        }],
-        None => Vec::new(),
-    };
-    let literal = Node::Number {
-        value: NonNegativeReal::new(shortest)?,
-        unit: Unit(unit),
-    };
-    Some(Expression::Neutral(Neutral(if stored < 0.0 {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(literal),
-        }
-    } else {
-        literal
-    })))
+    let unit = symbol.map(Unit::from).unwrap_or_default();
+    Node::stored(stored, unit).map(|literal| Expression::Neutral(Neutral(literal)))
 }
 
 #[cfg(test)]

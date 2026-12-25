@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 
 use crate::carchive::declaration::declarations;
-use crate::framed_string::read_framed_string;
+use crate::framed_string::{string_at, MARKER as STRING_MARKER};
 use crate::layout::mate_angle_tail as angle_tail;
 use crate::layout::mate_concentric_tail as concentric_tail;
 use crate::layout::mate_distance_tail as distance_tail;
@@ -36,8 +36,6 @@ pub(super) const ARENA: &str = "assembly_mates";
 const CLASS_PREFIX: &str = "moMate";
 /// Opening of a new-class tag.
 const NEW_CLASS: [u8; 2] = [0xff, 0xff];
-/// Marker of a framed string.
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// The bit that marks a class reference tag.
 const CLASS_REFERENCE: u16 = 0x8000;
 /// The mate classes whose value is the record's `D1` parameter.
@@ -374,25 +372,6 @@ fn markers(bytes: &[u8], start: usize, end: usize) -> impl Iterator<Item = usize
         .enumerate()
         .filter(|(_, window)| *window == STRING_MARKER)
         .map(move |(offset, _)| start + offset)
-}
-
-/// The framed string at `offset` and the offset after it, or `None` for bytes
-/// that frame no string.
-fn string_at(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    offset: usize,
-) -> Result<Option<(String, usize)>, CodecError> {
-    let Some(rest) = bytes.get(offset..) else {
-        return Ok(None);
-    };
-    let mut view = View::over_retained(rest);
-    match read_framed_string(ctx, &mut view) {
-        Ok(Some(text)) => Ok(Some((text.value, offset + view.position()))),
-        Ok(None) => Ok(None),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
 }
 
 /// The record heads of a list, in stored order.

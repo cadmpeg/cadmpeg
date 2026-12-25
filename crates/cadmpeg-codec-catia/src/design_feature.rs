@@ -369,8 +369,7 @@ fn admit_compact_features(
                 curves: Vec::new(),
                 splines: Vec::new(),
                 projections: Vec::new(),
-                roles: Vec::new(),
-                centers: Vec::new(),
+                minted_points: Vec::new(),
                 unstated_constraints: false,
                 unread_entities: true,
             }))

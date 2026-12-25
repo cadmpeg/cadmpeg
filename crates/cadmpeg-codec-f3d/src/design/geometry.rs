@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-arrangement and profile-containment computational geometry.
 
-use crate::design::sketches::{SketchEntityUse, SketchGeometry};
+use crate::design::sketches::{neutral_curve, SketchEntityUse, SketchGeometry};
 use crate::history_records::sole_relation_members;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::index_from_u32;
@@ -20,15 +20,17 @@ use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain};
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::planar::segment::{
-    chord_distance, chords_meet, directed_angle_parameter, point_chord_distance, PlanarSegment,
+    chord_distance, chords_meet, directed_angle_parameter, loop_winding, point_chord_distance,
+    PlanarSegment,
 };
-use cadmpeg_ir::math::planar::{ellipse, encloses, ray_crosses};
+use cadmpeg_ir::math::planar::{ellipse, encloses};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
@@ -1410,7 +1412,7 @@ impl ProfileGeometryWork {
         self.polyline_side_assumed.set(true);
     }
 
-    /// Drop the island assumptions of the open selection, whose profile took
+    /// Drop the island assumptions of the open selection, whose profile states
     /// no sketch regions.
     pub(crate) fn discard_island_assumptions(&self) {
         self.island_absence_assumed.set(false);
@@ -3747,18 +3749,12 @@ impl MirrorAxis {
     /// of the direction. `None` when the polyline crosses the axis or lies on
     /// it.
     fn side(&self, polyline: &[Point2]) -> Option<bool> {
-        let mut side = None;
-        for point in polyline {
-            let offset = (point.u - self.origin.u) * self.direction.v
-                - (point.v - self.origin.v) * self.direction.u;
-            if offset.abs() <= self.tolerance {
-                continue;
-            }
-            if *side.get_or_insert(offset < 0.0) != (offset < 0.0) {
-                return None;
-            }
+        let left = LinearForm::left_of(self.origin, [self.direction.u, self.direction.v]);
+        match Side::of(left.hull(polyline.iter().copied())?, self.tolerance) {
+            Side::Positive => Some(true),
+            Side::Negative => Some(false),
+            Side::On | Side::Both => None,
         }
-        side
     }
 }
 
@@ -6211,23 +6207,6 @@ fn point_on_profile_boundary_use(
     }
 }
 
-/// The exact carrier one profile boundary use traces over its parameter
-/// interval, in the interval's stored direction.
-pub(super) enum BoundaryCarrier {
-    Line {
-        start: Point2,
-        end: Point2,
-    },
-    /// From `start` radians through `sweep` radians about `center`; a
-    /// negative sweep turns clockwise.
-    Arc {
-        center: Point2,
-        radius: f64,
-        start: f64,
-        sweep: f64,
-    },
-}
-
 /// `count + 1` points evenly spaced in parameter along `use_`, from its
 /// first end to its last. `None` when the curve cannot be evaluated there.
 pub(super) fn boundary_use_samples(
@@ -6275,7 +6254,7 @@ fn boundary_use_samples_entity(
 pub(super) fn boundary_use_carrier(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
-) -> Option<BoundaryCarrier> {
+) -> Option<PlanarSegment> {
     let entity = entities.iter().find(|entity| entity.id() == &use_.entity)?;
     boundary_use_carrier_entity(entity, use_)
 }
@@ -6285,7 +6264,7 @@ pub(super) fn boundary_use_carrier_indexed(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
     work: &ProfileGeometryWork,
-) -> Option<BoundaryCarrier> {
+) -> Option<PlanarSegment> {
     let entity = work.find_entity(entities, &use_.entity)?;
     boundary_use_carrier_entity(entity, use_)
 }
@@ -6293,7 +6272,7 @@ pub(super) fn boundary_use_carrier_indexed(
 fn boundary_use_carrier_entity(
     entity: &crate::design::sketches::SketchEntity,
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
-) -> Option<BoundaryCarrier> {
+) -> Option<PlanarSegment> {
     let [from, to] = use_.parameter_range.endpoints();
     match entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
@@ -6304,18 +6283,18 @@ fn boundary_use_carrier_entity(
                     start.v + parameter * (end.v - start.v),
                 )
             };
-            Some(BoundaryCarrier::Line {
+            Some(PlanarSegment::Line {
                 start: at(from),
                 end: at(to),
             })
         }
         SketchGeometry::Curve(
             PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
-        ) => Some(BoundaryCarrier::Arc {
+        ) => Some(PlanarSegment::Arc {
             center: center.get(),
-            radius: radius.get(),
-            start: from,
-            sweep: to - from,
+            radius,
+            start_angle: from,
+            end_angle: to,
         }),
         _ => None,
     }
@@ -6331,30 +6310,29 @@ pub(super) fn curve_overlaps_boundary_use(
         return false;
     };
     match (&curve.geometry, carrier) {
-        (
-            SketchGeometry::Curve(PlanarCurve::Line { start, end }),
-            BoundaryCarrier::Line { start: a, end: b },
-        ) => collinear_line_segments(
-            &PlanarSegment::Line {
-                start: start.get(),
-                end: end.get(),
-            },
-            &PlanarSegment::Line { start: a, end: b },
-            tolerance,
-        )
-        .is_some_and(|overlap| overlap > tolerance),
+        (SketchGeometry::Curve(PlanarCurve::Line { start, end }), PlanarSegment::Line { .. }) => {
+            collinear_line_segments(
+                &PlanarSegment::Line {
+                    start: start.get(),
+                    end: end.get(),
+                },
+                &carrier,
+                tolerance,
+            )
+            .is_some_and(|overlap| overlap > tolerance)
+        }
         (
             SketchGeometry::Curve(PlanarCurve::Circle { center, radius }),
-            BoundaryCarrier::Arc {
+            PlanarSegment::Arc {
                 center: other,
                 radius: other_radius,
-                sweep,
-                ..
+                start_angle,
+                end_angle,
             },
         ) => {
             point_distance(center.get(), other) <= tolerance
-                && (radius.get() - other_radius).abs() <= tolerance
-                && sweep.abs() * other_radius > tolerance
+                && (radius.get() - other_radius.get()).abs() <= tolerance
+                && (end_angle - start_angle).abs() * other_radius.get() > tolerance
         }
         _ => false,
     }
@@ -6955,7 +6933,9 @@ impl ProfileBoundary {
         }
         match self {
             Self::Polygon(vertices) => Some(encloses(vertices.iter().copied(), point)),
-            Self::CircularArcLoop(segments) => Some(point_in_circular_arc_loop(point, segments)),
+            Self::CircularArcLoop(segments) => {
+                Some(point_in_segment_loop(point, segments.iter().copied()))
+            }
             Self::Circle { center, radius } => Some(point_distance(*center, point) < radius.get()),
             Self::CertifiedLoop(loop_) => loop_.contains_point(point),
         }
@@ -6994,7 +6974,7 @@ impl ProfileBoundary {
                         .all(|edge| point_chord_distance(*center, edge) > radius.get())
             }
             (Self::CircularArcLoop(outer), Self::Circle { center, radius }) => {
-                point_in_circular_arc_loop(*center, outer)
+                point_in_segment_loop(*center, outer.iter().copied())
                     && outer
                         .iter()
                         .all(|segment| segment.distance(*center) > radius.get())
@@ -7015,13 +6995,13 @@ impl ProfileBoundary {
                 !polygon_arc_loop_intersects(inner, outer)
                     && inner
                         .first()
-                        .is_some_and(|point| point_in_circular_arc_loop(*point, outer))
+                        .is_some_and(|point| point_in_segment_loop(*point, outer.iter().copied()))
             }
             (Self::CircularArcLoop(outer), Self::CircularArcLoop(inner)) => {
                 !arc_loops_intersect(outer, inner)
-                    && inner
-                        .first()
-                        .is_some_and(|segment| point_in_circular_arc_loop(segment.ends().0, outer))
+                    && inner.first().is_some_and(|segment| {
+                        point_in_segment_loop(segment.ends().0, outer.iter().copied())
+                    })
             }
             (outer, inner) => {
                 let Some(outer) = outer.certified_loop() else {
@@ -7816,90 +7796,9 @@ fn line_profile_vertices(
     Some(vertices)
 }
 
-fn point_in_circular_arc_loop(point: Point2, segments: &[PlanarSegment]) -> bool {
-    point_in_segment_loop(point, segments.iter().copied())
-}
-
-/// Whether the closed loop of `segments` winds around `point`. Adjacent
-/// segments can evaluate their common end differently; a line closes the gap.
-fn point_in_segment_loop(point: Point2, segments: impl Iterator<Item = PlanarSegment>) -> bool {
-    let mut winding = 0;
-    let mut first = None;
-    let mut previous = None;
-    for segment in segments {
-        let (start, end) = segment.ends();
-        first.get_or_insert(start);
-        if let Some(previous) = previous.replace(end) {
-            winding += ray_winding(point, previous, start);
-        }
-        winding += match segment {
-            PlanarSegment::Line { .. } => ray_winding(point, start, end),
-            PlanarSegment::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => ray_arc_winding(
-                point,
-                (center, radius.get()),
-                end_angle - start_angle,
-                [start, end],
-            ),
-        };
-    }
-    if let (Some(first), Some(last)) = (first, previous) {
-        winding += ray_winding(point, last, first);
-    }
-    winding != 0
-}
-
-/// The signed crossings of the ray from `point` along `u` with the line from
-/// `start` to `end`.
-fn ray_winding(point: Point2, start: Point2, end: Point2) -> i32 {
-    if !ray_crosses(point, start, end) {
-        0
-    } else if end.v > start.v {
-        1
-    } else {
-        -1
-    }
-}
-
-/// The signed crossings of the ray from `point` along `u` with the arc from
-/// `start` to `end`: those of its chord, and a turn about a point in the cap
-/// between the chord and the arc. A point level with the chord has the same
-/// sum on both sides of it. The rule needs no angle of the point, so that the
-/// arc and its neighbours take a ray through their common end alike.
-fn ray_arc_winding(
-    point: Point2,
-    (center, radius): (Point2, f64),
-    sweep: f64,
-    [start, end]: [Point2; 2],
-) -> i32 {
-    let turn = if sweep > 0.0 { 1 } else { -1 };
-    if point_distance(point, center) >= radius {
-        return ray_winding(point, start, end);
-    }
-    if sweep.abs() >= std::f64::consts::TAU - FULL_CIRCLE_SPAN_TOLERANCE {
-        return ray_winding(point, start, end) + turn;
-    }
-    if start.v <= point.v && point.v < end.v {
-        return turn.max(0);
-    }
-    if end.v <= point.v && point.v < start.v {
-        return turn.min(0);
-    }
-    // A point level with a horizontal chord counts as above it.
-    let left_of_chord = match cadmpeg_ir::math::planar::orientation(start, end, point) {
-        Some(std::cmp::Ordering::Greater) => true,
-        Some(std::cmp::Ordering::Less) => false,
-        Some(std::cmp::Ordering::Equal) | None => end.u > start.u,
-    };
-    if left_of_chord == (turn < 0) {
-        turn
-    } else {
-        0
-    }
+/// Whether the closed loop of `segments` winds around `point`.
+fn point_in_segment_loop(point: Point2, segments: impl IntoIterator<Item = PlanarSegment>) -> bool {
+    loop_winding(point, segments) != 0
 }
 
 fn boundary_segment_max_distance(point: Point2, segment: &PlanarSegment) -> f64 {
@@ -8242,94 +8141,16 @@ fn historical_vertex_positions(
         })
 }
 
-/// Whether `point` lies within `tolerance` of the bounded curve of `geometry`.
-/// A periodic spline, a parabola, a hyperbola, and a text have no answer here
-/// and give `false`.
+/// Whether `point` lies within `tolerance` of the bounded curve of `geometry`,
+/// as [`PlanarCurve::passes_through`] tells.
 pub(super) fn point_on_sketch_curve(
     point: Point2,
     geometry: &SketchGeometry,
     tolerance: f64,
 ) -> bool {
-    let SketchGeometry::Curve(curve) = geometry else {
-        return false;
-    };
-    match curve {
-        PlanarCurve::Point(position) => point_distance(point, position.get()) <= tolerance,
-        PlanarCurve::Line { start, end } => {
-            point_chord_distance(point, (start.get(), end.get())) <= tolerance
-        }
-        PlanarCurve::Circle { center, radius } => {
-            (point_distance(point, center.get()) - radius.get()).abs() <= tolerance
-        }
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            (point_distance(point, center.get()) - radius.get()).abs() <= tolerance
-                && angle_in_sweep(
-                    (point.v - center.v).atan2(point.u - center.u),
-                    start.get(),
-                    end.get(),
-                    tolerance / radius.get(),
-                )
-        }
-        PlanarCurve::Ellipse {
-            center,
-            major,
-            radii,
-            range,
-        } => {
-            let radii = radii.map(PositiveLength::get);
-            ellipse::parameter(point, center.get(), major.get(), radii, tolerance).is_some_and(
-                |parameter| {
-                    range.is_none_or(|[start, end]| {
-                        angle_in_sweep(
-                            parameter,
-                            start.get(),
-                            end.get(),
-                            tolerance / ellipse::speed(radii, parameter),
-                        )
-                    })
-                },
-            )
-        }
-        PlanarCurve::Nurbs(curve) => {
-            if curve.periodic()
-                || Bounds::curve(geometry, tolerance).is_some_and(|bounds| bounds.excludes(point))
-            {
-                return false;
-            }
-            let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
-            cadmpeg_ir::eval::nurbs_pcurve_contains_point(
-                curve.degree(),
-                curve.knots(),
-                lanes.points(),
-                lanes.weights(),
-                point,
-                tolerance,
-            ) == Some(true)
-        }
-        _ => false,
-    }
-}
-
-/// Whether `angle` lies in the sweep from `start` to `end`, or within
-/// `tolerance` of either end. An `end` below `start` is a clockwise sweep.
-pub(super) fn angle_in_sweep(angle: f64, start: f64, end: f64, tolerance: f64) -> bool {
-    use std::f64::consts::TAU;
-
-    let sweep = (end - start).abs();
-    if sweep >= TAU - tolerance {
-        return true;
-    }
-    let from_start = if end >= start {
-        angle - start
-    } else {
-        start - angle
-    };
-    (from_start + tolerance).rem_euclid(TAU) <= sweep + 2.0 * tolerance
+    geometry
+        .curve()
+        .is_some_and(|curve| neutral_curve(curve).passes_through(point, tolerance))
 }
 
 fn point_distance(a: Point2, b: Point2) -> f64 {
@@ -8777,6 +8598,7 @@ fn branched_line_profiles(
         let mut current = start;
         let mut profile = Vec::new();
         let mut twice_area = 0.0;
+        let mut about = None;
         loop {
             if !visited.insert(current) {
                 if current != start {
@@ -8792,20 +8614,8 @@ fn branched_line_profiles(
             } else {
                 (stored_start, stored_end)
             };
-            match &edges[edge].0.geometry {
-                SketchGeometry::Curve(PlanarCurve::Arc {
-                    center,
-                    radius,
-                    start: start_angle,
-                    end: end_angle,
-                }) => {
-                    let s = start_angle.get();
-                    let e = end_angle.get();
-                    let d_theta = if reversed { s - e } else { e - s };
-                    let r = radius.get();
-                    let c = center.get();
-                    twice_area += r * r * d_theta + c.u * (to.v - from.v) - c.v * (to.u - from.u);
-                }
+            let about = *about.get_or_insert(from);
+            twice_area += match &edges[edge].0.geometry {
                 SketchGeometry::Curve(PlanarCurve::Ellipse {
                     center,
                     radii: [along, across],
@@ -8814,13 +8624,16 @@ fn branched_line_profiles(
                 }) => {
                     let swept = end.get() - start.get();
                     let swept = if reversed { -swept } else { swept };
-                    twice_area += along.get() * across.get() * swept + center.u * (to.v - from.v)
-                        - center.v * (to.u - from.u);
+                    along.get() * across.get() * swept + (center.u - about.u) * (to.v - from.v)
+                        - (center.v - about.v) * (to.u - from.u)
                 }
-                _ => {
-                    twice_area += from.u * to.v - from.v * to.u;
-                }
-            }
+                _ => profile_use_segment(edges[edge].0, reversed)
+                    .unwrap_or(PlanarSegment::Line {
+                        start: from,
+                        end: to,
+                    })
+                    .doubled_area(about),
+            };
             let id = edges[edge].0.id().clone();
             profile.push(SketchEntityUse {
                 entity: id,

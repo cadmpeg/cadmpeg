@@ -16,7 +16,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::analytic::{
     aabb_of, collinear, decode_face, emit, in_aabb, line_form, normal_of, on_surface, parse_tables,
-    ClosedSolid, CoedgeUse, CurveForm, FaceCarrier, FaceCycles, Tables, CARRIER_TOL,
+    ClosedSolid, CoedgeUse, CurveForm, FaceCarrier, FaceCycles, SolidFace, Tables, CARRIER_TOL,
 };
 use super::freeform::FreeformFace;
 use super::{area_vector, cross, distance, dot, sub, unit, PointRunModel, Triangle};
@@ -72,13 +72,12 @@ pub(super) fn decode(main: &[u8], surfaces: &[u8]) -> Result<Option<PointRunMode
         .filter(|curve| matches!(curve, CurveForm::Samples { .. }))
         .count();
     let records: Vec<StandardSurfaceRecord> = freeform.iter().map(|face| face.record).collect();
-    Ok(emit(&solids)?.map(|(ir, face_families)| PointRunModel {
-        ir,
-        face_families,
+    Ok(emit(&solids)?.map(|model| PointRunModel {
         freeform,
         assumed_freeform_core: roster_uses_ffff_freeform(surfaces, &records),
         sampled_edges,
         fitted_cones,
+        ..model
     }))
 }
 
@@ -212,9 +211,13 @@ fn solid(
         mesh_face_start: Some(tables.face_start),
         vertices: tables.vertices.clone(),
         ends,
+        rows: tables.rows.clone(),
         curves: carriers,
-        faces,
-        loops,
+        faces: faces
+            .into_iter()
+            .zip(loops)
+            .map(|(face, loops)| SolidFace::new(face, loops))
+            .collect(),
     })
 }
 
@@ -513,8 +516,8 @@ fn edge_curve(row: &[[f64; 3]], curve: &StandardCurveGeometry, sag: f64) -> Opti
     }
 }
 
-/// The arc of a stored circle that follows the samples of `row`.
-fn circle_form(row: &[[f64; 3]], center: [f64; 3], radius: f64) -> Option<CurveForm> {
+/// The arc of the circle about `center` that follows the samples of `row`.
+pub(super) fn circle_form(row: &[[f64; 3]], center: [f64; 3], radius: f64) -> Option<CurveForm> {
     if row
         .iter()
         .any(|point| (distance(*point, center) - radius).abs() > CARRIER_TOL)
@@ -538,7 +541,7 @@ fn circle_form(row: &[[f64; 3]], center: [f64; 3], radius: f64) -> Option<CurveF
     let mut sweep = 0.0;
     for (pair, turn) in radials.windows(2).zip(&turns) {
         let step = dot(*turn, axis).atan2(dot(pair[0], pair[1]));
-        if step <= 0.0 {
+        if step < 0.0 {
             return None;
         }
         sweep += step;

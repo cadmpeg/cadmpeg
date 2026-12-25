@@ -301,14 +301,50 @@ pub(crate) struct DesignSpherePrimitive {
     pub(crate) operation_offset: u64,
 }
 
+/// The circle of a torus that its major-diameter owner measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignTorusPosition {
+    /// The circle through the centres of the tube sections.
+    OnCenter,
+    /// The inner circle: the tube lies outside it.
+    Outside,
+    /// The outer circle: the tube lies inside it.
+    Inside,
+    /// A word with no known position.
+    Unknown(u32),
+}
+
+impl DesignTorusPosition {
+    pub(crate) fn from_code(code: u32) -> Self {
+        match code {
+            0 => Self::OnCenter,
+            1 => Self::Outside,
+            2 => Self::Inside,
+            code => Self::Unknown(code),
+        }
+    }
+}
+
 /// Exact `Torus` primitive construction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignTorusPrimitive {
-    /// Row-major local-to-model placement frame.
+    /// The placement construction of the support frame.
+    pub(crate) placement_record_index: u32,
+    /// Whether the byte before the local matrix is neither zero nor one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) local_frame_assumed: bool,
+    pub(crate) position: DesignTorusPosition,
+    /// Row-major frame of the torus in its support frame.
     pub(crate) transform: SketchPlacementMatrix,
-    /// Byte offset of the placement matrix.
-    pub(crate) transform_offset: u64,
-    /// Major diameter in source centimetres.
+    /// Byte offset of the stored matrix; `None` for an identity marker.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_transform_offset"
+    )]
+    pub(crate) transform_offset: Option<u64>,
+    /// Diameter in source centimetres of the circle that `position` names.
     pub(crate) major_diameter: PositiveReal,
     /// Referenced major-diameter record.
     pub(crate) major_diameter_record_index: u32,
@@ -480,6 +516,7 @@ mod tests {
     #[test]
     fn native_torus_refuses_nonpositive_diameter() {
         let mut wire = cadmpeg_core::json!({
+            "placement_record_index": 8, "position": "on_center",
             "transform": [[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]],
             "transform_offset": 1,
             "major_diameter": 2.0, "major_diameter_record_index": 3, "major_diameter_offset": 4,
@@ -491,5 +528,3 @@ mod tests {
         assert!(json::from_value::<DesignTorusPrimitive>(wire).is_err());
     }
 }
-
-mod identity_rewrite;

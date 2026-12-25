@@ -1773,7 +1773,7 @@ pub(crate) fn decode(
     let data = acquire(root);
     let header = parse_header(data).map_err(framing_error)?;
     if header.archive_version == ArchiveVersion::V1 {
-        return crate::legacy::decode_v1(ctx, token, data);
+        return crate::legacy::decode_v1(crate::mesh::MeshExpand::new(ctx, root), token);
     }
     let scan = scan(ctx, data)?;
     if ctx.container_only() && scan.archive.is_chunked() {

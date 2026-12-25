@@ -7,26 +7,18 @@
 //! streams or zlib-compressed streams inside a transmit wrapper. Stream
 //! descriptions identify partition, deltas, and feature-profile payloads.
 
-use cadmpeg_container::compression::{inflate_zlib_member, inflate_zlib_member_owned};
+use cadmpeg_container::compression::{inflate_zlib_exact_owned, inflate_zlib_member};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::xt::stream::{description_kind, mesh_file_after, DescriptionKind};
 use std::ops::Range;
 
-use crate::container::contains_ascii_case_insensitive;
+use crate::container::{contains_ascii_case_insensitive, WRAPPED_PAYLOAD_MAGIC};
 use crate::layout::{
     parasolid_chain_frame_header as chain_frame_hdr,
-    parasolid_chain_section_header as chain_section_hdr, zlb_wrapper_header as zlb_hdr,
+    parasolid_chain_section_header as chain_section_hdr,
 };
 
-/// The constant 16-byte prefix of the wrapped Parasolid transmit-container
-/// magic. When it is present, the actual `PS\0\0` stream is a nested zlib member
-/// rather than bytes at the block payload's start ([spec §3](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/sldprt.md#3-parasolid-stream), "wrapped"/"nested"
-/// families). Native block sections place a chain length immediately before
-/// this magic; compound one-frame wrappers place the frame header immediately
-/// after it.
-const WRAPPED_MAGIC_PREFIX: [u8; 16] = zlb_hdr::MAGIC_VALUE;
-const WRAPPED_FRAME_HEADER_LEN: usize = chain_frame_hdr::LEN;
 // resource-cap: MAX_WRAPPED_FRAME_UNCOMPRESSED = 2
 const MAX_WRAPPED_FRAME_UNCOMPRESSED: usize = 512 * 1024 * 1024;
 
@@ -95,7 +87,7 @@ pub(crate) fn extract_streams_in_section(
     if section == Some("ThirdPty/WELDMENT_STORAGE") && !has_wrapped_prefix(payload) {
         let direct = weldment::extract(payload, ctx)?;
         if !direct.streams.is_empty()
-            || memchr::memmem::find(payload, &WRAPPED_MAGIC_PREFIX).is_none()
+            || memchr::memmem::find(payload, &WRAPPED_PAYLOAD_MAGIC).is_none()
         {
             return Ok(direct);
         }
@@ -140,7 +132,7 @@ fn extract_streams_with_offsets_mode(
     }
     let mut has_magic = false;
     let mut unread = Vec::new();
-    for magic_at in memchr::memmem::find_iter(payload, &WRAPPED_MAGIC_PREFIX) {
+    for magic_at in memchr::memmem::find_iter(payload, &WRAPPED_PAYLOAD_MAGIC) {
         has_magic = true;
         let stream = if magic_at == 0 {
             single_wrapped_stream(payload, magic_at, ctx)?
@@ -283,10 +275,10 @@ fn stream_payload_present(streams: &[ExtractedStream], payload: &[u8]) -> bool {
 }
 
 fn has_wrapped_prefix(payload: &[u8]) -> bool {
-    payload.starts_with(&WRAPPED_MAGIC_PREFIX)
+    payload.starts_with(&WRAPPED_PAYLOAD_MAGIC)
         || payload
-            .get(chain_section_hdr::MAGIC..chain_section_hdr::MAGIC + WRAPPED_MAGIC_PREFIX.len())
-            == Some(&WRAPPED_MAGIC_PREFIX)
+            .get(chain_section_hdr::MAGIC..chain_section_hdr::MAGIC + WRAPPED_PAYLOAD_MAGIC.len())
+            == Some(&WRAPPED_PAYLOAD_MAGIC)
 }
 
 fn single_wrapped_stream(
@@ -294,38 +286,19 @@ fn single_wrapped_stream(
     magic_at: usize,
     ctx: &DecodeContext<'_>,
 ) -> Result<Wrapped, CodecError> {
-    let frame = (|| {
-        let frame_at = magic_at.checked_add(WRAPPED_MAGIC_PREFIX.len())?;
-        let uncompressed_size = View::u32_le_at(
-            payload,
-            frame_at.checked_add(chain_frame_hdr::UNCOMPRESSED_SIZE)?,
-        )
-        .and_then(as_usize)?;
-        let member_size = View::u32_le_at(
-            payload,
-            frame_at.checked_add(chain_frame_hdr::ZLIB_MEMBER_SIZE)?,
-        )
-        .and_then(as_usize)?;
-        let member_start = frame_at.checked_add(WRAPPED_FRAME_HEADER_LEN)?;
-        let member_end = member_start.checked_add(member_size)?;
-        Some((
-            payload.get(member_start..member_end)?,
-            uncompressed_size,
-            member_end,
-        ))
-    })();
-    let Some((member, uncompressed_size, member_end)) = frame else {
+    let frame_at = magic_at + WRAPPED_PAYLOAD_MAGIC.len();
+    let Some(frame) = ZlibFrame::at(payload, frame_at)
+        .filter(|frame| !frame.is_empty() && frame.member.end <= payload.len())
+    else {
         return Ok(Wrapped::None);
     };
-    if uncompressed_size == 0 || member.is_empty() {
-        return Ok(Wrapped::None);
-    }
-    match inflate_zlib_frame(ctx, member, uncompressed_size)? {
+    let member_end = frame.member.end;
+    match inflate_kernel_frame(ctx, payload, &frame)? {
         Some(bytes) => extracted_stream(
             magic_at,
             bytes,
             StreamCarrier::Wrapped {
-                frame: magic_at + WRAPPED_MAGIC_PREFIX.len()..member_end,
+                frame: frame_at..member_end,
                 chain_len_at: None,
             },
         )
@@ -345,7 +318,7 @@ fn chained_wrapped_stream(
     let Some(chain_len) = View::u32_le_at(payload, chain_len_at).and_then(as_usize) else {
         return Ok(Wrapped::None);
     };
-    if chain_len < WRAPPED_MAGIC_PREFIX.len() + WRAPPED_FRAME_HEADER_LEN {
+    if chain_len < WRAPPED_PAYLOAD_MAGIC.len() + chain_frame_hdr::LEN {
         return Ok(Wrapped::None);
     }
     let Some(section_end) = magic_at.checked_add(chain_len) else {
@@ -355,7 +328,7 @@ fn chained_wrapped_stream(
         return Ok(Wrapped::None);
     }
 
-    let Some(mut frame_at) = magic_at.checked_add(WRAPPED_MAGIC_PREFIX.len()) else {
+    let Some(mut frame_at) = magic_at.checked_add(WRAPPED_PAYLOAD_MAGIC.len()) else {
         return Ok(Wrapped::None);
     };
     // A frame that runs past the section, a member that does not inflate, or
@@ -374,43 +347,21 @@ fn chained_wrapped_stream(
         if remaining.iter().all(|byte| *byte == 0) {
             break None;
         }
-        if remaining.len() < WRAPPED_FRAME_HEADER_LEN {
-            break Some(start);
-        }
-        let Some(uncompressed_size) = frame_at
-            .checked_add(chain_frame_hdr::UNCOMPRESSED_SIZE)
-            .and_then(|at| View::u32_le_at(payload, at))
-            .and_then(as_usize)
+        let Some(frame) =
+            ZlibFrame::at(payload, start).filter(|frame| frame.member.end <= section_end)
         else {
             break Some(start);
         };
-        let Some(member_size) = frame_at
-            .checked_add(chain_frame_hdr::ZLIB_MEMBER_SIZE)
-            .and_then(|at| View::u32_le_at(payload, at))
-            .and_then(as_usize)
-        else {
-            break Some(start);
-        };
-        let Some(member_end) = frame_at
-            .checked_add(WRAPPED_FRAME_HEADER_LEN)
-            .and_then(|member_start| member_start.checked_add(member_size))
-            .filter(|member_end| *member_end <= section_end)
-        else {
-            break Some(start);
-        };
-        frame_at = member_end;
+        frame_at = frame.member.end;
         // A frame with no bytes on either side holds an empty stream.
-        if uncompressed_size == 0 || member_size == 0 {
+        if frame.is_empty() {
             continue;
         }
-        let Some(member) = payload.get(start + WRAPPED_FRAME_HEADER_LEN..member_end) else {
+        let Some(bytes) = inflate_kernel_frame(ctx, payload, &frame)? else {
             break Some(start);
         };
-        let Some(frame) = inflate_zlib_frame(ctx, member, uncompressed_size)? else {
-            break Some(start);
-        };
-        first_frame.get_or_insert(start..member_end);
-        frame_outputs.push(frame);
+        first_frame.get_or_insert(start..frame_at);
+        frame_outputs.push(bytes);
     };
     let whole = |cut: Option<usize>| match cut {
         Some(_) => Wrapped::Unread(chain_len_at..section_end),
@@ -466,23 +417,62 @@ fn as_usize(value: u32) -> Option<usize> {
     usize::try_from(value).ok()
 }
 
-/// The bytes of a frame whose one zlib `member` inflates to its `declared` size. A frame that
-/// declares more than the frame ceiling is not extracted; the block keeps its other stream
-/// candidates.
-fn inflate_zlib_frame(
+/// A zlib member with its stated sizes, as it follows the wrapper magic and as
+/// each frame of a chained section holds it.
+pub(crate) struct ZlibFrame {
+    uncompressed_size: usize,
+    /// The bytes of the member.
+    member: Range<usize>,
+}
+
+impl ZlibFrame {
+    /// The frame whose header is at `at` of `bytes`. Its member can run past
+    /// `bytes`.
+    pub(crate) fn at(bytes: &[u8], at: usize) -> Option<Self> {
+        let header = bytes.get(at..at.checked_add(chain_frame_hdr::LEN)?)?;
+        let size = |offset| usize::try_from(View::u32_le_at(header, offset)?).ok();
+        let start = at.checked_add(chain_frame_hdr::LEN)?;
+        Some(Self {
+            uncompressed_size: size(chain_frame_hdr::UNCOMPRESSED_SIZE)?,
+            member: start..start.checked_add(size(chain_frame_hdr::ZLIB_MEMBER_SIZE)?)?,
+        })
+    }
+
+    /// Whether the frame states no bytes on either side.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.uncompressed_size == 0 || self.member.is_empty()
+    }
+
+    /// The bytes of the member in `bytes`. `None` where it does not fill its
+    /// range or does not expand to its stated size.
+    pub(crate) fn expand(
+        &self,
+        ctx: &DecodeContext<'_>,
+        bytes: &[u8],
+    ) -> Result<Option<Vec<u8>>, CodecError> {
+        let Some(member) = bytes.get(self.member.clone()) else {
+            return Ok(None);
+        };
+        let size = ExpandSpec::Exact(u64_from_index(self.uncompressed_size));
+        match inflate_zlib_exact_owned(ctx, View::over_retained(member), size) {
+            Ok(expanded) => Ok(Some(expanded)),
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+/// The bytes of a kernel stream's `frame`. A frame that declares more than the frame ceiling is
+/// not extracted; the block keeps its other stream candidates.
+fn inflate_kernel_frame(
     ctx: &DecodeContext<'_>,
-    member: &[u8],
-    declared: usize,
+    payload: &[u8],
+    frame: &ZlibFrame,
 ) -> Result<Option<Vec<u8>>, CodecError> {
-    if declared > MAX_WRAPPED_FRAME_UNCOMPRESSED {
+    if frame.uncompressed_size > MAX_WRAPPED_FRAME_UNCOMPRESSED {
         return Ok(None);
     }
-    let size = ExpandSpec::Exact(u64_from_index(declared));
-    match inflate_zlib_member_owned(ctx, View::over_retained(member), size) {
-        Ok((bytes, consumed)) => Ok((consumed == member.len()).then_some(bytes)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    frame.expand(ctx, payload)
 }
 
 fn direct_stream_headers(payload: &[u8]) -> Result<Vec<(usize, StreamHeader)>, CodecError> {

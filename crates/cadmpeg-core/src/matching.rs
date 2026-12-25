@@ -109,6 +109,45 @@ impl<K: Copy + Ord> Matching<K> {
             .sets
             .is_empty()
     }
+
+    /// For each item, the partners from `choices` that some matching gives it,
+    /// in the order of `choices`, the choices that this matching was made from.
+    pub fn possible<T: IntoIterator<Item = K>>(&self, choices: impl Fn(usize) -> T) -> Vec<Vec<K>> {
+        // An item can take a free partner, and the partner of another item that
+        // reaches a free partner or the first item over the choices. The node
+        // `free` stands for all free partners. Its edges to the items close
+        // each way to a free partner into a ring.
+        let free = self.partners.len();
+        let owner = |partner| self.owners.get(&partner).copied().unwrap_or(free);
+        let rings = cycles(free + 1, |node| {
+            let items = (node == free).then_some(0..free);
+            let owners = (node != free).then(|| {
+                let others = choices(node).into_iter().map(owner);
+                others.filter(move |&owner| owner != node)
+            });
+            items
+                .into_iter()
+                .flatten()
+                .chain(owners.into_iter().flatten())
+        });
+        let mut ring_of = BTreeMap::new();
+        for (ring, nodes) in rings.sets.into_iter().enumerate() {
+            ring_of.extend(nodes.into_iter().map(|node| (node, ring)));
+        }
+        let can_take = |item, partner| {
+            let owner = owner(partner);
+            let ring = ring_of.get(&owner);
+            owner == item || owner == free || ring.is_some() && ring == ring_of.get(&item)
+        };
+        (0..free)
+            .map(|item| {
+                let partners = choices(item).into_iter();
+                partners
+                    .filter(|&partner| can_take(item, partner))
+                    .collect()
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]

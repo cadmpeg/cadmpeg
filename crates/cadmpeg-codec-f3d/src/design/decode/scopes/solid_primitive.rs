@@ -20,8 +20,9 @@ use crate::layout::widened_marked_reference_box_prefix as widened_box;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::{
     feature::{
-        extrude::DesignExtrudeOperation, primitives::DesignSolidPrimitive,
-        scope::DesignParameterScope,
+        extrude::DesignExtrudeOperation,
+        primitives::DesignSolidPrimitive,
+        scope::{DesignFeatureKind, DesignParameterScope},
     },
     parameters::{DesignParameter, DesignParameterOwner},
     sketch_placement::SketchPlacementMatrix,
@@ -68,6 +69,9 @@ pub(super) fn exact_solid_primitive(
     parameter_owners: &[DesignParameterOwner],
     parameters: &[DesignParameter],
 ) -> Option<DesignSolidPrimitive> {
+    if scope.kind() == DesignFeatureKind::TorusPrimitive {
+        return super::torus::decode(bytes, records, scope).map(DesignSolidPrimitive::Torus);
+    }
     let start = usize::try_from(scope.byte_offset()).ok()?;
     // A frame that the shifted reader accepts keeps the shifted reading.
     let cylinder_prologue = (scope.kind_name() == "CylinderPrimitive"
@@ -76,7 +80,7 @@ pub(super) fn exact_solid_primitive(
     .flatten();
     let mut box_members_end = None;
     let (operation, operation_offset, frame_transform) = match scope.kind_name() {
-        "SpherePrimitive" | "TorusPrimitive" => {
+        "SpherePrimitive" => {
             let operation_offset = start.checked_add(25)?;
             (
                 extrude_operation_at(bytes, operation_offset)?,
@@ -176,39 +180,6 @@ pub(super) fn exact_solid_primitive(
                     diameter,
                     diameter_record_index,
                     diameter_offset,
-                    operation,
-                    operation_offset: u64_from_index(operation_offset),
-                },
-            ))
-        }
-        "TorusPrimitive"
-            if scope.frame_length() == 486
-                && bytes.get(start + 29) == Some(&1)
-                && bytes.get(start + 30) == Some(&1)
-                && bytes.get(start + 41) == Some(&1)
-                && bytes.get(start + 52) == Some(&1)
-                && bytes.get(start + 63) == Some(&1) =>
-        {
-            let major_diameter_record_index = View::u32_le_at(bytes, start + 31)?;
-            let minor_diameter_record_index = View::u32_le_at(bytes, start + 53)?;
-            if major_diameter_record_index == minor_diameter_record_index {
-                return None;
-            }
-            let (major_diameter, major_diameter_offset) =
-                exact_primitive_diameter(bytes, records, major_diameter_record_index)?;
-            let (minor_diameter, minor_diameter_offset) =
-                exact_primitive_diameter(bytes, records, minor_diameter_record_index)?;
-            let (transform, transform_offset) = matrix(75)?;
-            Some(DesignSolidPrimitive::Torus(
-                crate::records::feature::primitives::DesignTorusPrimitive {
-                    transform,
-                    transform_offset,
-                    major_diameter,
-                    major_diameter_record_index,
-                    major_diameter_offset,
-                    minor_diameter,
-                    minor_diameter_record_index,
-                    minor_diameter_offset,
                     operation,
                     operation_offset: u64_from_index(operation_offset),
                 },
@@ -854,7 +825,7 @@ fn exact_owned_primitive_parameters<'a, const N: usize>(
     Some(owners)
 }
 
-fn exact_primitive_diameter(
+pub(super) fn exact_primitive_diameter(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,

@@ -17,7 +17,7 @@ use cadmpeg_container::compression::inflate_zlib_member_owned;
 use cadmpeg_core::bytes::{contains, find};
 use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_parasolid::xt::XtKind;
+use cadmpeg_parasolid::xt::{file, XtKind};
 
 use crate::container::Container;
 use cadmpeg_parasolid::xt::stream::{
@@ -483,13 +483,9 @@ pub(crate) fn extract_legacy_streams<'a>(
     Ok(streams)
 }
 
-/// The text-header terminator of a text-wrapped transmit section.
-const TEXT_HEADER_END: &[u8] = b"**END_OF_HEADER";
-
 /// Inflate the text-wrapped transmit sections of a legacy part payload
-/// (spec §2.4): after `**END_OF_HEADER`, zero or more `*` to the line end,
-/// the newline, an optional `+`, and one zlib member. The search resumes
-/// after each inflated member.
+/// (spec §2.4): after the end-of-header line, which only `*` fills, an
+/// optional `+` and one zlib member. The search resumes after each inflated member.
 fn append_text_wrapped_streams<'a>(
     ctx: &DecodeContext<'a>,
     part: View<'a>,
@@ -497,25 +493,12 @@ fn append_text_wrapped_streams<'a>(
 ) -> Result<(), CodecError> {
     let bytes = part.window();
     let mut search = 0;
-    while let Some(relative) = bytes
-        .get(search..)
-        .and_then(|rest| find(rest, TEXT_HEADER_END))
-    {
-        let Some(after) = search
-            .checked_add(relative)
-            .and_then(|at| at.checked_add(TEXT_HEADER_END.len()))
-        else {
-            break;
-        };
-        search = after;
-        let Some(rest) = bytes.get(after..) else {
-            break;
-        };
-        let stars = rest.iter().take_while(|byte| **byte == b'*').count();
-        if rest.get(stars) != Some(&b'\n') {
+    while let Some((length, filling)) = bytes.get(search..).and_then(file::after_header) {
+        search += length;
+        if filling.iter().any(|byte| *byte != b'*') {
             continue;
         }
-        let mut start = after + stars + 1;
+        let mut start = search;
         if bytes.get(start) == Some(&b'+') {
             start += 1;
         }

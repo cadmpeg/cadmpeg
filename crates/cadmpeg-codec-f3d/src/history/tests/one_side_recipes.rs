@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Edges that the clauses of `Fillet` and `Chamfer` edge recipes bind.
+//! Edges that the clauses of `Fillet`, `Chamfer` and circular-pattern axis
+//! edge recipes bind.
 
 use crate::history::binding_histories::BindingHistories;
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes;
@@ -380,4 +381,39 @@ fn a_one_clause_recipe_selects_no_edge_from_two_treated_edges() {
         bind(DesignFeatureKind::Fillet, [0, 1], before),
         (None, Vec::new())
     );
+}
+
+/// The axis recipe of a circular pattern names an edge that the pattern keeps.
+/// Its first prefix reference is the edge, and its clause names the two faces
+/// after it.
+#[test]
+fn the_axis_recipe_of_a_circular_pattern_binds_the_closed_edge_that_the_pattern_keeps() {
+    let program = [
+        0, -1, 2, 1, -1, 2, -1, 1, -1, 2, 1, -1, 2, -1, 1, 0, -1, 0, 0, -1, 1, 0, 2, 2, 2, 2, 1, 0,
+        1, 0,
+    ];
+    let references: [Names<'_>; 3] = [
+        &[("edge", &[50])],
+        &[("first", &[50])],
+        &[("second", &[50])],
+    ];
+    let one = [(30, &[10][..], 6, 6), (TREATED, &FACES[..], 5, 5)];
+    let two = [(TREATED, &FACES[..], 5, 5), (34, &FACES[..], 6, 6)];
+    for (edges, expected) in [(one, Some(TREATED)), (two, None)] {
+        for kind in [
+            DesignFeatureKind::CPattern,
+            DesignFeatureKind::CircularPattern,
+        ] {
+            let (operand, notes) = bind_recipe(
+                kind,
+                &program,
+                &references,
+                topology(&edges),
+                topology(&edges),
+            );
+            assert_eq!(operand.resolved_edge_slot, expected);
+            assert!(operand.recipe_reference_contexts.is_empty());
+            assert!(notes.is_empty());
+        }
+    }
 }

@@ -1,6 +1,7 @@
 //! The end specification: the depth display object and the second direction's block after a
 //! through end, and the tails of an up-to-surface end.
 
+use super::M12345;
 use super::{end_target, endspec, held_point, keep_start};
 use crate::carchive::reader::{
     ForeignEntity, Reader, Stop, Trace, WalkedEndTarget, WalkedFaceHop, WalkedFaceReference,
@@ -68,6 +69,98 @@ fn a_through_end_without_a_display_object_writes_two_bytes() {
     bytes.extend([0, 0]);
     bytes.extend(0x8001_u16.to_le_bytes());
     assert_eq!(read_endspec(&bytes, 9000), (Ok(()), end));
+}
+
+/// An end spec whose direction is a line: the direction reference, the handle block of its line, the
+/// line's range, point and direction `line`, six zero bytes, u16 `3` and the header and end `typ`.
+fn line_directed(line: [f64; 3], typ: u32) -> (Vec<u8>, usize) {
+    let mut bytes = declaration("moDirectionSpec_c");
+    bytes.extend([1, 0, 0, 0, 0, 0]);
+    bytes.extend([0; 22]);
+    bytes.extend([1, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend([0; 17]);
+    bytes.extend(M12345);
+    bytes.extend([0; 4]);
+    bytes.extend(17000_u32.to_le_bytes());
+    bytes.extend([0; 12]);
+    bytes.extend([0xff; 4]);
+    for value in [0.0, 0.7, 0.3, 0.1, -0.2].into_iter().chain(line) {
+        bytes.extend(f64::to_le_bytes(value));
+    }
+    bytes.extend([0; 6]);
+    bytes.extend([3, 0]);
+    let header = bytes.len();
+    let mut end = head(typ);
+    end[10] = 1;
+    bytes.extend(end);
+    (bytes, header)
+}
+
+#[test]
+fn an_end_spec_with_a_direction_reads_its_header_after_the_line() {
+    let line = [-1.0, 0.0, 0.0];
+    let (mut bytes, header) = line_directed(line, 1);
+    bytes.extend([0, 0]);
+    let end = bytes.len();
+    bytes.extend([0; 8]);
+    let spec = read_with(&bytes, Some(17000), |reader| {
+        endspec(reader).expect("a directed end spec");
+        reader.end_specs.pop().expect("one end spec")
+    });
+    assert_eq!(spec.header, header);
+    assert_eq!(spec.kind_at, header + 16);
+    assert_eq!(spec.end, end);
+    assert_eq!(spec.direction, Some(line));
+}
+
+/// The handle block of a direction's plane ends with an i32 `-1` in one form
+/// and with the twelve zero bytes in the other, as every handle block does.
+#[test]
+fn a_direction_plane_follows_its_handle_block_with_and_without_its_last_word() {
+    let normal = [0.0, 1.0, 0.0];
+    for last in [&[0xff; 4][..], &[]] {
+        let mut bytes = declaration("moDirectionSpec_c");
+        bytes.extend([1, 0, 0, 0, 0, 0]);
+        bytes.extend([0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+        // The null reference and fourteen zero bytes.
+        bytes.extend([0; 2 + 14]);
+        bytes.extend(M12345);
+        bytes.extend([0; 4]);
+        bytes.extend(17000_u32.to_le_bytes());
+        bytes.extend([0; 12]);
+        bytes.extend(last);
+        let frame = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
+        for value in frame.into_iter().chain(normal) {
+            bytes.extend(f64::to_le_bytes(value));
+        }
+        bytes.push(0);
+        for value in [0.0, 0.0, 0.0, 1.0] {
+            bytes.extend(f64::to_le_bytes(value));
+        }
+        bytes.extend([0; 14]);
+        let header = bytes.len();
+        bytes.extend(head(0));
+        let end = bytes.len();
+        bytes.extend([0; 8]);
+        let spec = read_with(&bytes, Some(17000), |reader| {
+            endspec(reader).expect("a directed end spec");
+            reader.end_specs.pop().expect("one end spec")
+        });
+        assert_eq!((spec.header, spec.end), (header, end));
+        assert_eq!(spec.direction, Some(normal));
+    }
+}
+
+/// A vector that is no unit vector is no line, and the end spec has no direction.
+#[test]
+fn a_direction_without_a_unit_line_states_no_direction() {
+    let (mut bytes, _) = line_directed([-1.0, 0.5, 0.0], 1);
+    bytes.extend([0; 40]);
+    read_with(&bytes, Some(17000), |reader| {
+        // The bytes after the direction read as a plain blind end.
+        endspec(reader).expect("an end spec");
+        assert!(reader.end_specs.iter().all(|spec| spec.direction.is_none()));
+    });
 }
 
 /// A 76-byte extrusion block: `00 00 01 00`, `00 01 00 00`, zero bytes, u32 `1` and eight zero

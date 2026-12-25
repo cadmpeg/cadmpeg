@@ -14,20 +14,22 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::swept::Revolve;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::extrude::profile::{ProfileLoop, ProfileRegion};
 use super::extrude::{self, add, distance_to_axis, dot, point, scale, sub, unique, vector};
 use super::item::body_faces::BodyFaces;
-use super::item::{built_from_value, new_solid, Profiled, Rows};
+use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, Entity, PlannedSketch};
 
@@ -201,11 +203,6 @@ impl SketchLine {
             direction: [run[0] / length, run[1] / length],
         })
     }
-    /// The signed distance of `at` from the line, positive on its left.
-    fn side(&self, at: [f64; 2]) -> f64 {
-        let offset = [at[0] - self.start[0], at[1] - self.start[1]];
-        self.direction[0] * offset[1] - self.direction[1] * offset[0]
-    }
 
     /// The line in model coordinates, in mm.
     fn model(&self, frame: &Frame) -> ModelLine {
@@ -248,7 +245,7 @@ fn axis(
     }
     let picked = match construction.inputs.as_slice() {
         [] => None,
-        [_] if built_from_value(construction).is_some() => None,
+        [_] if construction.built_from_value().is_some() => None,
         [input] => Some(picked_line(input, sketch)?),
         _ => return Err("its axis has more than one input"),
     };
@@ -337,56 +334,21 @@ fn beside(
     line: &SketchLine,
     tolerance: f64,
 ) -> Result<BTreeSet<usize>, &'static str> {
-    let mut least = f64::INFINITY;
-    let mut most = f64::NEG_INFINITY;
+    let left = LinearForm::left_of(Point2::new(line.start[0], line.start[1]), line.direction);
+    let mut side = Side::On;
     let mut on_axis = BTreeSet::new();
     for entry in profile
         .iter()
         .flat_map(|profile_loop| &profile_loop.entries)
     {
-        let curve = sketch.curves.get(entry.curve).ok_or(UNHELD)?;
-        let at = |index: usize| sketch.points.get(index).copied().ok_or(UNHELD);
-        let (low, high) = match curve.geometry {
-            CurveGeometry::Line { start, end } => {
-                let (a, b) = (line.side(at(start)?), line.side(at(end)?));
-                if a.abs() <= tolerance && b.abs() <= tolerance {
-                    on_axis.insert(entry.curve);
-                }
-                (a.min(b), a.max(b))
-            }
-            CurveGeometry::Arc {
-                center,
-                start,
-                end,
-                radius,
-                angles,
-            } => {
-                let (a, b) = (line.side(at(start)?), line.side(at(end)?));
-                let center = line.side(at(center)?);
-                // The arc reaches its extremes across the line where it
-                // passes the left and the right normal of the line.
-                let left = line.direction[0].portable_atan2(-line.direction[1]);
-                let spans =
-                    |angle: f64| (angle - angles[0]).rem_euclid(TAU) <= angles[1] - angles[0];
-                let mut low = a.min(b);
-                let mut high = a.max(b);
-                if spans(left) {
-                    high = high.max(center + radius);
-                }
-                if spans(left + TAU / 2.0) {
-                    low = low.min(center - radius);
-                }
-                (low, high)
-            }
-            CurveGeometry::Circle { center, radius } => {
-                let center = line.side(at(center)?);
-                (center - radius, center + radius)
-            }
-        };
-        least = least.min(low);
-        most = most.max(high);
+        let curve = sketch.planar_curve(entry.curve).ok_or(UNHELD)?;
+        let curve_side = left.side(&curve, tolerance).ok_or(UNHELD)?;
+        if curve_side == Side::On && matches!(curve, PlanarCurve::Line { .. }) {
+            on_axis.insert(entry.curve);
+        }
+        side = side.and(curve_side);
     }
-    if least < -tolerance && most > tolerance {
+    if side == Side::Both {
         return Err("its profile crosses its axis");
     }
     Ok(on_axis)
@@ -417,7 +379,7 @@ impl Turn<'_> {
 }
 
 /// Row 6: one side from the profile, a full turn: `ThroughAll`, or an
-/// amount of 2π.
+/// amount of 2π in either sense, which makes the same solid.
 fn turn<'a>(
     revolve: &'a Revolve,
     parameters: &ParameterPlan,
@@ -432,7 +394,7 @@ fn turn<'a>(
     }
     match end.as_ref() {
         Limit::ThroughAll => Ok(Turn::Literal),
-        Limit::Amount(Dimension::Literal(angle)) if (angle.get() - TAU).abs() <= angular => {
+        Limit::Amount(Dimension::Literal(angle)) if (angle.get().abs() - TAU).abs() <= angular => {
             Ok(Turn::Literal)
         }
         Limit::Amount(Dimension::Parameter(parameter)) => {

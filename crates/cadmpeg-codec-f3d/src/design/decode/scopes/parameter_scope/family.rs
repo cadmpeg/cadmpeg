@@ -23,6 +23,14 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::ConvertToSheetMetal,
     ),
     (
+        "DF92E94F-7F86-495F-814D-B3DD2D139C5E",
+        DesignFeatureKind::Rip,
+    ),
+    (
+        "25C0150F-1326-46F3-8F4F-BAA52D09251E",
+        DesignFeatureKind::CornerClosure,
+    ),
+    (
         "359F7902-43B0-445C-8F4B-FED1D15B2680",
         DesignFeatureKind::Align,
     ),

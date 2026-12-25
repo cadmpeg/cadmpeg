@@ -4,7 +4,7 @@
 use super::{rmfastload_target_object_id, PartColorDefinition, RmFastLoadObjectId};
 use crate::container::Container;
 use crate::om::color::PaletteIndex;
-use crate::om::column_row::{LinkedRow, TargetRow};
+use crate::om::column_row::{scan, LinkedRow, TargetRow};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -112,70 +112,34 @@ pub(in crate::native) fn rm_display_color_assignments(
         let record_area = record_area.bytes;
         let source_base = entry.file_span().map_or(0, |(offset, _)| offset)
             + cadmpeg_core::decode::u64_from_index(record_area_offset);
-        for row in crate::om::column_row::scan::linked_rows(record_area) {
-            let Some(color) =
-                crate::om::column_row::scan::preceding_color(record_area, row.offset())
-            else {
+        let linked = scan::linked_rows(record_area).into_iter().map(|row| {
+            let at = (row.offset(), row.target_index().atom.value());
+            let row = row.into_absolute(source_base);
+            (at, row.map(RmDisplayColorAssignmentEncoding::Linked))
+        });
+        let target = scan::target_rows(record_area).into_iter().map(|row| {
+            let at = (row.offset(), row.target_index().atom.value());
+            let row = row.into_absolute(source_base);
+            (at, row.map(RmDisplayColorAssignmentEncoding::Target))
+        });
+        for ((row_offset, target_index), encoding) in linked.chain(target) {
+            let Some(color) = scan::preceding_color(record_area, row_offset) else {
                 continue;
             };
-
             let mut matches = color_definitions
                 .iter()
                 .filter(|definition| definition.color_index == color);
-            let Some(definition) = matches.next() else {
+            let (Some(definition), None) = (matches.next(), matches.next()) else {
                 continue;
             };
-            if matches.next().is_some() {
-                continue;
-            }
-            let target_index = row.target_index().atom.value();
-            let Some(row) = row.into_absolute(source_base) else {
-                continue;
-            };
-            let Some(frame) =
-                DisplayColorFrame::new(RmDisplayColorAssignmentEncoding::Linked(row), color)
+            let Some(frame) = encoding.and_then(|encoding| DisplayColorFrame::new(encoding, color))
             else {
                 continue;
             };
-            let target_object_id = rmfastload_target_object_id(object_ids, target_index);
             push_assignment(
                 &mut assignments,
                 frame,
-                target_object_id,
-                &definition.id,
-                &entry.name,
-            );
-        }
-        for row in crate::om::column_row::scan::target_rows(record_area) {
-            let Some(color) =
-                crate::om::column_row::scan::preceding_color(record_area, row.offset())
-            else {
-                continue;
-            };
-
-            let mut matches = color_definitions
-                .iter()
-                .filter(|definition| definition.color_index == color);
-            let Some(definition) = matches.next() else {
-                continue;
-            };
-            if matches.next().is_some() {
-                continue;
-            }
-            let target_index = row.target_index().atom.value();
-            let Some(row) = row.into_absolute(source_base) else {
-                continue;
-            };
-            let Some(frame) =
-                DisplayColorFrame::new(RmDisplayColorAssignmentEncoding::Target(row), color)
-            else {
-                continue;
-            };
-            let target_object_id = rmfastload_target_object_id(object_ids, target_index);
-            push_assignment(
-                &mut assignments,
-                frame,
-                target_object_id,
+                rmfastload_target_object_id(object_ids, target_index),
                 &definition.id,
                 &entry.name,
             );

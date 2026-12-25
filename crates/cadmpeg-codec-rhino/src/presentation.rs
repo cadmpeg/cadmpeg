@@ -2736,7 +2736,7 @@ fn parse_light(
     }
     let mut links = Vec::new();
     if let Some(order) = link_order {
-        let link = format!("rhino:object:record#{order:06}");
+        let link = crate::container::object_record_id(order).to_string();
 
         links.push(link);
     }
@@ -4344,20 +4344,10 @@ pub(crate) fn install(
     let mut text_styles = Vec::new();
     let mut layers = Vec::new();
     let mut object_presentation = Vec::new();
-    let mut object_id_counts = HashMap::<Uuid, usize>::new();
 
     let mut losses = Vec::new();
     let mut opaque_records = Vec::new();
     let mut given_up = Vec::new();
-    for object in &scan.objects {
-        if let Some(identity) = object.identity() {
-            if let Some(count) = object_id_counts.get_mut(&identity.object_id) {
-                *count += 1;
-            } else {
-                object_id_counts.insert(identity.object_id, 1);
-            }
-        }
-    }
     for table in &scan.tables {
         let table_type = table.typecode & !0x0000_8000;
         for record in &table.records {
@@ -4825,7 +4815,7 @@ pub(crate) fn install(
             for group in &attributes.groups {
                 let members = group_members.entry(*group).or_default();
 
-                members.push(format!("rhino:object:record#{source_order:06}"));
+                members.push(object.identity.record_id().to_string());
             }
         }
         if object.class_uuid == LIGHT {
@@ -4888,20 +4878,11 @@ pub(crate) fn install(
                 },
                 &mut losses,
             )?;
-            let mut links = Vec::new();
-            links.push(format!("rhino:object:record#{source_order:06}"));
-
             object_presentation.push(ObjectPresentationRecord {
-                id: if identity.object_id.is_nil()
-                    || object_id_counts.get(&identity.object_id).copied() != Some(1)
-                {
-                    format!("rhino:presentation:object#record-{source_order:06}")
-                } else {
-                    format!("rhino:presentation:object#{}", identity.object_id)
-                },
+                id: format!("rhino:presentation:object#{}", identity.key),
                 source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
                 attributes: attributes_presentation,
-                links,
+                links: vec![identity.record_id().to_string()],
             });
         }
     }

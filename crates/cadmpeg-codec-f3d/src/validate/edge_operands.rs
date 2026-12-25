@@ -349,9 +349,8 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
                     && group.record_index == operand.group_record_index
             });
         let group = groups.next();
-        let expected_id = crate::ids::native_scoped_id(
+        let expected_id = design::decode::operands::edge_operands::treatment_vertex_operand_id(
             stream,
-            "edge-treatment-vertex-operand",
             operand.recipe.byte_offset(),
         );
         let valid = operand.id == expected_id

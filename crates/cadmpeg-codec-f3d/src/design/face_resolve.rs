@@ -2039,6 +2039,7 @@ pub(crate) fn placement_origin_kind(
         placement.frame.form(),
         DesignSketchFrameForm::MemberCompact { .. }
             | DesignSketchFrameForm::MemberTypedCompact { .. }
+            | DesignSketchFrameForm::MemberNullCompact { .. }
             | DesignSketchFrameForm::MemberNullExplicit { .. }
             | DesignSketchFrameForm::MemberExplicit { .. }
     );
@@ -2087,6 +2088,7 @@ fn placement_origin_scale(placement: &DesignSketchPlacement) -> f64 {
         | DesignSketchFrameForm::ScopeExplicit(_)
         | DesignSketchFrameForm::MemberCompact { .. }
         | DesignSketchFrameForm::MemberTypedCompact { .. }
+        | DesignSketchFrameForm::MemberNullCompact { .. }
         | DesignSketchFrameForm::MemberNullExplicit { .. }
         | DesignSketchFrameForm::MemberExplicit { .. } => 10.0,
         DesignSketchFrameForm::ScopeCompact

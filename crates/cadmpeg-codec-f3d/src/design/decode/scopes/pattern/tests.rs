@@ -377,6 +377,7 @@ fn run_pattern_constructions_fixture() {
             &[]
         ),
         Some(DesignCircularPatternConstruction {
+            axis_entity: None,
             axis_separator_flag_offset: None,
             symmetric: None,
             suppressed: None,

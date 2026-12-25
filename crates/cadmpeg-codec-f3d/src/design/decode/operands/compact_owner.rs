@@ -4,7 +4,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame,
 };
-use crate::ids::native_stream;
+use crate::ids::{native_scope, native_stream};
 use crate::layout::{compact_owner_body_carrier as carrier, compact_owner_body_wrapper as wrapper};
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::topology::construction::{
@@ -72,6 +72,7 @@ pub(crate) fn source_selectors(
         let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
+        let stream = native_scope(&entry.name);
         let bytes = scan.entry_bytes(&entry.name)?;
         let frames = scan_design_primary_frames(scan, &entry.name, &meta)?;
         let mut frame_at = HashMap::new();
@@ -82,7 +83,7 @@ pub(crate) fn source_selectors(
         }
         for identity in identities
             .iter()
-            .filter(|identity| native_stream(&identity.id) == Some(entry.name.as_str()))
+            .filter(|identity| native_stream(&identity.id) == Some(stream.as_str()))
         {
             let Some(&index) = frame_at.get(&(
                 u64::from(identity.following_record_index()),
@@ -98,11 +99,11 @@ pub(crate) fn source_selectors(
                 continue;
             };
             for group in groups.iter().filter(|group| {
-                native_stream(&group.id) == Some(entry.name.as_str())
+                native_stream(&group.id) == Some(stream.as_str())
                     && group.record_index == identity.group_record_index
             }) {
                 for binding in bindings.iter().filter(|binding| {
-                    native_stream(binding.id()) == Some(entry.name.as_str())
+                    native_stream(binding.id()) == Some(stream.as_str())
                         && binding.entity_suffix == body_suffix
                 }) {
                     if let Some(source) = binding.blob_name().strip_prefix("BREP.") {
@@ -119,10 +120,154 @@ pub(crate) fn source_selectors(
 
 #[cfg(test)]
 mod tests {
-    use super::suffix;
+    use super::{source_selectors, suffix};
     use crate::design::decode::meta::DesignPrimaryFrame;
     use crate::design::test_support::design_type;
     use crate::records::entity_header::SegmentTypeData;
+    use crate::records::topology::construction::{
+        DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
+        DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
+        DesignConstructionOperandIdentity, DesignConstructionOperandIdentityDraft,
+        DesignConstructionOperandRole,
+    };
+    use crate::test_support::streams_fixture::{
+        design_metastream_with_records, generated_design_bulkstream, generated_design_types,
+        GeneratedDesignMetastreamVariant,
+    };
+    use crate::test_support::zip_fixture::{
+        f3d_with_smbh_and_instance_properties_and_design_with_metastream, with_scan,
+    };
+
+    const OWNER: (&str, &str) = (
+        "CB4F4CC2-9D6F-48BA-9B1F-20C1992C9C9C",
+        "5C069ACB-169F-4555-9792-815B4671DDA0",
+    );
+    const BODY: (&str, &str) = (
+        "90055C05-546C-4EE7-B3C9-3DD922AD0C9C",
+        "70F5E801-1E8E-436E-8A09-36487F8A2859",
+    );
+
+    #[test]
+    fn a_wrapper_chain_that_ends_at_an_owner_selects_the_blob_of_its_body() {
+        const GROUP: u32 = 7000;
+        const SUFFIX: u64 = 1234;
+        let mut types = generated_design_types(GeneratedDesignMetastreamVariant::Base);
+        let owner_tag = (256 + types.len()).to_string();
+        let body_tag = (257 + types.len()).to_string();
+        types.push((OWNER.0, OWNER.1, 2, "EntityTracking", &[7040]));
+        types.push((BODY.0, BODY.1, 0, "EntityTracking", &[7041]));
+        let (mut bulk, mut primary) = generated_design_bulkstream();
+        let owner_at = u64::try_from(bulk.len()).unwrap();
+        primary.push((7040, owner_at));
+        crate::test_support::indexed_header(
+            &mut bulk,
+            owner_tag.as_bytes().try_into().unwrap(),
+            7040,
+        );
+        bulk.extend_from_slice(&[0; 10]);
+        bulk.push(1);
+        bulk.extend_from_slice(&7041_u64.to_le_bytes());
+        bulk.extend_from_slice(&[0; 3]);
+        primary.push((7041, u64::try_from(bulk.len()).unwrap()));
+        crate::test_support::indexed_header(
+            &mut bulk,
+            body_tag.as_bytes().try_into().unwrap(),
+            7041,
+        );
+        bulk.extend_from_slice(&[0; 10]);
+        bulk.extend_from_slice(&SUFFIX.to_le_bytes());
+        let archive = f3d_with_smbh_and_instance_properties_and_design_with_metastream(
+            &crate::test_support::smbh_header_fixture::synthetic_smbh(),
+            &[],
+            &bulk,
+            &design_metastream_with_records(&types, &primary),
+        );
+        with_scan(&archive, |scan| {
+            let entry = scan
+                .entries
+                .iter()
+                .find(|entry| {
+                    scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
+                })
+                .unwrap();
+            let stream = crate::ids::native_scope(&entry.name);
+            let group =
+                DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
+                    id: format!("{stream}:construction-group#90"),
+                    scope_record_index: 80,
+                    scope_reference_ordinal: 0,
+                    record_index: GROUP,
+                    byte_offset: 1000,
+                    class_tag: "289".to_owned().try_into().unwrap(),
+                    members: vec![crate::records::identity::Located {
+                        value: 100,
+                        offset: 1026,
+                    }],
+                    lost_edge_references: Vec::new(),
+                    frame: DesignConstructionOperandGroupFrame::try_from(
+                        DesignConstructionOperandGroupFrameDraft {
+                            trailing_records: vec![crate::records::identity::Located {
+                                value: 300,
+                                offset: 1100,
+                            }],
+                            opaque_index: 100,
+                            opaque_scalar: 0.5,
+                            ..crate::test_support::operand_group_frame(1021, 1128)
+                        },
+                    )
+                    .unwrap(),
+                    operand_role: DesignConstructionOperandRole::Other(
+                        crate::records::topology::extrude_selection::DesignOperandRole::PROFILE,
+                    ),
+                    role_offset: 1110,
+                    paired_class_tag: "259".to_owned().try_into().unwrap(),
+                    paired_byte_offset: 1200,
+                })
+                .unwrap();
+            let identity = DesignConstructionOperandIdentity::try_new(
+                DesignConstructionOperandIdentityDraft {
+                    id: format!("{stream}:operand-identity#1000"),
+                    group_record_index: GROUP,
+                    wrappers: Vec::new(),
+                    following_record_index: 7040,
+                    following_byte_offset: owner_at,
+                    following_class_tag: owner_tag.clone().try_into().unwrap(),
+                    tracking_path: None,
+                    persistent_identity: None,
+                },
+            )
+            .unwrap();
+            let binding = |suffix: u64, offset: u64, blob: &str| {
+                cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                    "id": format!("{stream}:design-body-binding#{offset}"),
+                    "stream": entry.name.clone(),
+                    "pair_count": 1,
+                    "pair_ordinal": 0,
+                    "asm_body_key": 11,
+                    "asm_body_key_offset": offset,
+                    "entity_suffix": suffix,
+                    "entity_suffix_offset": offset + 8,
+                    "blob_name": blob,
+                    "blob_name_offset": offset + 32,
+                }))
+                .unwrap()
+            };
+            let bindings = [
+                binding(SUFFIX, 0, "BREP.owner.smbh"),
+                binding(SUFFIX + 1, 100, "BREP.other.smbh"),
+            ];
+            let selected =
+                source_selectors(scan, std::slice::from_ref(&group), &[identity], &bindings)
+                    .unwrap();
+            assert_eq!(
+                selected,
+                std::collections::HashMap::from([(
+                    group.id.clone(),
+                    vec!["owner.smbh".to_owned()]
+                )])
+            );
+        });
+    }
 
     fn kind(guid: &str, base: &str, version: u32) -> SegmentTypeData {
         design_type(guid, Some(base), version, "EntityTracking", Vec::new())
@@ -140,16 +285,8 @@ mod tests {
                 design_type: kind,
             }
         }
-        let owner_type = kind(
-            "CB4F4CC2-9D6F-48BA-9B1F-20C1992C9C9C",
-            "5C069ACB-169F-4555-9792-815B4671DDA0",
-            2,
-        );
-        let mut body_type = kind(
-            "90055C05-546C-4EE7-B3C9-3DD922AD0C9C",
-            "70F5E801-1E8E-436E-8A09-36487F8A2859",
-            0,
-        );
+        let owner_type = kind(OWNER.0, OWNER.1, 2);
+        let mut body_type = kind(BODY.0, BODY.1, 0);
         let owner = DesignPrimaryFrame {
             entity_id: 40,
             class_tag: "264".to_owned().try_into().unwrap(),

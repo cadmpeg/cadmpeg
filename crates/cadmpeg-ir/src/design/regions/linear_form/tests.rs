@@ -135,3 +135,43 @@ fn sides_join_to_the_signs_of_all_curves() {
     assert_eq!(Side::Positive.and(Side::Negative), Side::Both);
     assert_eq!(Side::Both.and(Side::On), Side::Both);
 }
+
+#[test]
+fn the_left_of_a_line_is_positive() {
+    // The line through (1, 0) up the v axis has the origin on its left.
+    let form = LinearForm::left_of(Point2::new(1.0, 0.0), [0.0, 1.0]);
+    assert!((form.at(Point2::new(0.0, 5.0)) - 1.0).abs() <= EPS);
+    assert!((form.at(Point2::new(3.0, -2.0)) + 2.0).abs() <= EPS);
+}
+
+#[test]
+fn the_gap_between_two_planes_is_the_difference_of_the_travels_to_them() {
+    let frame = FrameValue {
+        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 1.0)).expect("point"),
+        x_axis: UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("axis"),
+        y_axis: UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("axis"),
+        z_axis: UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("axis"),
+    };
+    let up = Vector3::new(0.0, 0.0, 1.0);
+    // The plane z = 5 against the travel, and the plane z = 3 + u.
+    let level = (Point3::new(9.0, 9.0, 5.0), Vector3::new(0.0, 0.0, -1.0));
+    let slant = (
+        Point3::new(0.0, 0.0, 3.0),
+        Vector3::new(-FRAC_1_SQRT_2, 0.0, FRAC_1_SQRT_2),
+    );
+    let to = |plane| LinearForm::along_to_plane(&frame, up, plane, EPS);
+    let gap = to(level).expect("crossed") - to(slant).expect("crossed");
+    let circle = PlanarCurve::Circle {
+        center: point(0.0, 0.0),
+        radius: PositiveLength::new(1.0).expect("radius"),
+    };
+    let line = PlanarCurve::Line {
+        start: point(0.0, 0.0),
+        end: point(1.5, 0.0),
+    };
+    let [low, high] = gap.range_over([&circle, &line]).expect("range");
+    assert!((low - 0.5).abs() <= EPS && (high - 3.0).abs() <= EPS);
+    assert_eq!(gap.range_over([]), None);
+    let along = (Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(to(along), None);
+}

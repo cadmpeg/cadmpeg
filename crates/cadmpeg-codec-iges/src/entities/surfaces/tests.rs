@@ -35,8 +35,10 @@ use cadmpeg_ir::CadIr;
 use crate::loss::IgesLossCode;
 
 use crate::test_support::test_owned::owned_test_file;
+use crate::test_support::test_owned::owned_test_file_with_global;
 use crate::test_support::test_owned::owned_test_file_with_global_and_line_fonts;
 use crate::test_support::test_owned::OwnedTestEntity;
+use crate::test_support::test_owned::FIXTURE_GLOBAL;
 use crate::test_support::test_procedural_surfaces::interval_certified_linear_bezier_ruled_surface_file;
 use crate::test_support::test_surface_fixtures::circular_ruled_surface_file;
 use crate::test_support::test_surface_fixtures::composite_ruled_surface_file;
@@ -193,15 +195,12 @@ fn tabulated_directrix_types_follow_the_declared_dialect() {
 
 #[test]
 fn type_140_indicator_parameters_use_bounded_midpoint_or_unbounded_origin() {
-    fn bounds(raw: [Option<f64>; 4]) -> Option<cadmpeg_ir::geometry::RecordBounds> {
-        cadmpeg_ir::geometry::RecordBounds::try_new(raw).ok()
-    }
     assert_eq!(
-        offset_indicator_parameters(bounds([Some(-2.0), Some(6.0), Some(4.0), Some(8.0)])),
+        offset_indicator_parameters(Some([Some(-2.0), Some(6.0), Some(4.0), Some(8.0)])),
         [2.0, 6.0]
     );
     assert_eq!(
-        offset_indicator_parameters(bounds([Some(-2.0), Some(6.0), None, Some(8.0)])),
+        offset_indicator_parameters(Some([Some(-2.0), Some(6.0), None, Some(8.0)])),
         [0.0, 0.0]
     );
     assert_eq!(offset_indicator_parameters(None), [0.0, 0.0]);
@@ -209,44 +208,183 @@ fn type_140_indicator_parameters_use_bounded_midpoint_or_unbounded_origin() {
 
 #[test]
 fn decode_type_140_uses_the_bounded_support_midpoint_normal() {
-    // The midpoint normal admits the first indicator, which reaches the NURBS
-    // support that has no exact offset carrier; it rejects the second.
-    for (indicator, reason) in [
-        (
-            "-0.4082482904638631D0,-0.4082482904638631D0,0.8164965809277261D0",
-            "support surface has no exact analytic offset carrier",
-        ),
-        (
-            "0,0,1",
-            "offset indicator is not the support normal at the designated parameters",
-        ),
-    ] {
-        let result = decode(offset_nurbs_surface_file(indicator));
+    // The saddle z = uv has the normal (-1, -1, 2)/√6 at the middle of its
+    // domain and (0, 0, 1) at its origin.
+    let result = decode(offset_nurbs_surface_file(
+        "-0.4082482904638631D0,-0.4082482904638631D0,0.8164965809277261D0",
+    ));
+    let (surface, definition) = constructed_surface(&result, "iges:model:surface#D3");
+    let ProceduralSurfaceDefinition::Offset(offset) = definition else {
+        panic!("{definition:?}");
+    };
+    assert_eq!(offset.support().as_str(), "iges:model:surface#D1");
+    assert_eq!(offset.distance().get(), 1.0);
+    assert!(surface.geometry.solved().is_none());
+    let point = point_on_surface(&result, &surface.id, 0.0, 0.0);
+    assert_eq!(point.get(), Point3::new(0.0, 0.0, 1.0));
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 
-        assert!(result
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .any(|surface| surface.id.as_str() == "iges:model:surface#D1"));
-        assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
+    let result = decode(offset_nurbs_surface_file("0,0,1"));
+    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
+    assert_eq!(
+        result.report().losses.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert!(reports_text(
+        result.report(),
+        IgesLossCode::GeometryNotProjected,
+        "offset indicator is not the support normal at the designated parameters"
+    ));
+    crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
+}
+
+/// The unit square of the plane z = 0 as a Type 128 surface.
+const UNIT_SQUARE: &str =
+    "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;";
+
+#[test]
+fn an_offset_finds_a_support_that_comes_later_in_the_directory() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(140, 0, "TOP", "00000000", "140,0,0,-1,5,3;"),
+        OwnedTestEntity::new(140, 0, "MIDDLE", "00010000", "140,0,0,1,2,5;"),
+        OwnedTestEntity::new(128, 0, "BASE", "00010000", UNIT_SQUARE),
+        OwnedTestEntity::new(140, 0, "FIRST", "00000000", "140,0,0,1,7,3;"),
+    ]));
+
+    for (id, height) in [
+        ("iges:model:surface#D1", -3.0),
+        ("iges:model:surface#D3", 2.0),
+        ("iges:model:surface#D7", 9.0),
+    ] {
+        let id = SurfaceId::try_from(id).unwrap();
         assert_eq!(
-            result.report().losses.len(),
-            1,
-            "{:#?}",
-            result.report().losses
+            point_on_surface(&result, &id, 0.25, 0.5).get(),
+            Point3::new(0.25, 0.5, height)
         );
-        assert!(crate::test_support::reports(
-            &result.report().losses[0],
-            IgesLossCode::GeometryNotProjected
+    }
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn offsets_of_each_other_are_given_up() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(140, 0, "FIRST", "00000000", "140,0,0,1,1,3;"),
+        OwnedTestEntity::new(140, 0, "SECOND", "00000000", "140,0,0,1,1,1;"),
+        OwnedTestEntity::new(128, 0, "KEPT", "00000000", UNIT_SQUARE),
+    ]));
+
+    let surfaces = &result.ir().geometry.surfaces;
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(surfaces[0].id.as_str(), "iges:model:surface#D5");
+    crate::test_support::assert_gives_up(result.report(), &[("entity", 1)]);
+    let message = &result.report().losses[0].message;
+    assert!(
+        message.contains("offset support surface is missing")
+            && message.ends_with("dropped=[iges:model:surface#D3]"),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_offset_distance_that_overflows_gives_up_only_its_surface() {
+    let global = String::from_utf8(FIXTURE_GLOBAL.to_vec())
+        .unwrap()
+        .replace("1.0,2,2HMM", "1.0,1,4HINCH");
+    for support in [
+        OwnedTestEntity::new(128, 0, "SUPPORT", "00000000", UNIT_SQUARE),
+        OwnedTestEntity::new(108, 0, "SUPPORT", "00000000", "108,0,0,1,0,0,0,0,0,0;"),
+    ] {
+        let result = decode(owned_test_file_with_global(
+            &[
+                support,
+                OwnedTestEntity::new(140, 0, "OFFSET", "00000000", "140,0,0,1,1D308,1;"),
+            ],
+            global.as_bytes(),
         ));
-        assert!(
-            result.report().losses[0].message.contains(reason),
-            "{}",
-            result.report().losses[0].message
-        );
+
+        let surfaces = &result.ir().geometry.surfaces;
+        assert_eq!(surfaces.len(), 1);
+        assert_eq!(surfaces[0].id.as_str(), "iges:model:surface#D1");
+        assert!(reports_text(
+            result.report(),
+            IgesLossCode::GeometryNotProjected,
+            "non-finite offset distance"
+        ));
         crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
     }
+}
+
+/// A Type 142 at Directory sequence 7 whose model curve is `model` at
+/// sequence 1, with the pointer targets that it needs.
+fn curve_on_surface(model: OwnedTestEntity) -> [OwnedTestEntity; 4] {
+    [
+        model,
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        OwnedTestEntity::new(
+            106,
+            63,
+            "PCURVE",
+            "00010500",
+            "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        ),
+        OwnedTestEntity::new(142, 0, "CURVSRF", "00010000", "142,0,3,5,1,3;"),
+    ]
+}
+
+#[test]
+fn a_ruled_surface_takes_the_model_curve_of_a_type_142_rail() {
+    let mut entities = Vec::from(curve_on_surface(OwnedTestEntity::new(
+        110,
+        0,
+        "MODEL",
+        "00010000",
+        "110,0,0,0,1,0,0;",
+    )));
+    entities.extend([
+        OwnedTestEntity::new(110, 0, "RAIL", "00010000", "110,0,0,4,1,0,4;"),
+        OwnedTestEntity::new(118, 0, "RULED", "00000000", "118,7,9,0,0;"),
+    ]);
+    let result = decode(owned_test_file(&entities));
+
+    let (surface, definition) = constructed_surface(&result, "iges:model:surface#D11");
+    let ProceduralSurfaceDefinition::Ruled { first, second, .. } = definition else {
+        panic!("{definition:?}");
+    };
+    assert_eq!(first.as_str(), "iges:model:curve#D1");
+    assert_eq!(second.as_str(), "iges:model:curve#D9");
+    assert_eq!(
+        nurbs_surface_at(first_nurbs_surface(&result), 0.5, 0.5),
+        Ok(Point3::new(0.5, 0.0, 2.0)),
+        "{surface:?}"
+    );
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn a_revolution_names_the_model_curve_of_a_type_142_generatrix() {
+    let mut entities = Vec::from(curve_on_surface(OwnedTestEntity::new(
+        126,
+        0,
+        "MODEL",
+        "00010000",
+        "126,1,1,1,0,1,0,0,0,1,1,1,1,2,0,0,3,0,0,0,1,0,1,0;",
+    )));
+    entities.extend([
+        OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
+        OwnedTestEntity::new(120, 0, "REVOLVE", "00000000", "120,9,7,0,1.5;"),
+    ]);
+    let result = decode(owned_test_file(&entities));
+
+    let (_, definition) = constructed_surface(&result, "iges:model:surface#D11");
+    let ProceduralSurfaceDefinition::Revolution(revolution) = definition else {
+        panic!("{definition:?}");
+    };
+    assert_eq!(revolution.directrix().as_str(), "iges:model:curve#D1");
+    assert_valid_model(result.ir());
 }
 
 #[test]

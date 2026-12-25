@@ -3,10 +3,9 @@
 use super::cache::SnapshotCache;
 use super::loop_index::LoopIndex;
 use super::selection::EdgeContextIndex;
-use super::topology_rows::unique_rows;
 use crate::history_records::face_points::FaceBoundaries;
 use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::KeyedRows;
+use crate::history_records::keyed_rows::{unique_rows, KeyedRows};
 use crate::history_records::AsmHistoricalTopology;
 
 pub(super) type EdgeEndpoints = FastMap<i64, Option<[i64; 2]>>;

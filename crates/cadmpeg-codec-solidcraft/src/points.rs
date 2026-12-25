@@ -119,10 +119,11 @@ fn raw<'a>(
     record: &Value,
 ) -> Result<Option<Raw>, CodecError> {
     if let Some(name) = record.get("points_blob").and_then(Value::as_str) {
-        let Some(package) = package.filter(|package| package.contains(name)) else {
+        let Some(package) = package else {
             return Ok(None);
         };
-        return Ok(blob(package.member(ctx, name)?.window()));
+        let member = package.readable_member(ctx, name)?;
+        return Ok(member.and_then(|member| blob(member.window())));
     }
     let Some(points) = record
         .get("points")

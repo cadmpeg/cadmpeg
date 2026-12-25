@@ -4,63 +4,46 @@
 use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent};
+use cadmpeg_ir::assets::{image_media_type, Asset};
 
-pub(super) fn embedded_image_asset(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
-    asset_name: &str,
-) -> Result<Option<Asset>, CodecError> {
+/// The one Design image entry with the base name `file_name` that holds bytes.
+pub(super) fn image_entry<'s>(
+    scan: &'s ContainerScan<'_>,
+    file_name: &str,
+) -> Result<Option<(&'s str, &'s [u8])>, CodecError> {
     let mut entries = scan.entries.iter().filter(|entry| {
         scan.is_design_asset_entry(entry, ContainerRole::Image)
-            && entry.name.rsplit('/').next() == Some(asset_name)
+            && entry.name.rsplit('/').next() == Some(file_name)
     });
     let (Some(entry), None) = (entries.next(), entries.next()) else {
         return Ok(None);
     };
-    let media_type = image_media_type(asset_name);
     if entry.attributes.contains_key("payload_error") {
         return Ok(None);
     }
     let bytes = scan.entry_bytes(&entry.name)?;
-    if bytes.is_empty() {
-        return Ok(None);
-    }
-    // The asset keeps a decoded copy of the source image bytes.
-    ctx.retain_bytes(u64_from_index(bytes.len()), "retain F3D embedded image")?;
-    let data = bytes.to_vec();
-    let name = asset_name.to_owned();
-    Ok(Some(
-        Asset::try_new(
-            crate::ids::neutral_asset_id(&entry.name),
-            Some(name),
-            media_type,
-            AssetContent::Embedded {
-                data: cadmpeg_ir::assets::AssetData::new(data)
-                    .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?,
-            },
-            None,
-        )
-        .map_err(CodecError::Malformed)?,
-    ))
+    Ok((!bytes.is_empty()).then_some((entry.name.as_str(), bytes)))
 }
 
-pub(super) fn image_media_type(asset_name: &str) -> Option<String> {
-    std::path::Path::new(asset_name)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .and_then(|extension| {
-            if extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg") {
-                Some("image/jpeg")
-            } else if extension.eq_ignore_ascii_case("png") {
-                Some("image/png")
-            } else {
-                None
-            }
-        })
-        .map(str::to_owned)
+/// The asset of the image entry with the base name `file_name`.
+pub(crate) fn embedded_image_asset(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    file_name: &str,
+) -> Result<Option<Asset>, CodecError> {
+    let Some((entry, bytes)) = image_entry(scan, file_name)? else {
+        return Ok(None);
+    };
+    Asset::embed(
+        ctx,
+        "retain F3D embedded image",
+        crate::ids::neutral_asset_id(entry),
+        Some(file_name),
+        image_media_type(file_name),
+        bytes,
+    )
 }
 
 /// Decode image scopes in their owning streams, ordered by native identity.

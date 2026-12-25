@@ -5,7 +5,7 @@ use super::datums::{offset_frame, place_chains};
 use super::endpoints::{
     compact_legacy_code_one_line_endpoint_indices, compact_legacy_curve_endpoint_indices,
     distinct_one_based_u16_endpoint_pair, distinct_u16_endpoints, marker_profile_curve_role,
-    minor_arc_angles, minor_arc_geometry, one_based_u16_endpoint_pair, unique_arc_center_marker,
+    minor_arc, minor_arc_geometry, one_based_u16_endpoint_pair, unique_arc_center_marker,
     wide_indexed_curve_endpoint_indices,
 };
 use super::grid::quantize;
@@ -424,21 +424,7 @@ pub(super) fn tangent_bounded_curve(
     }
     let scale = (chord[0] * chord[0] + chord[1] * chord[1]) / denominator;
     let center = Point2::new(start.u + normal[0] * scale, start.v + normal[1] * scale);
-    let radius = (start.u - center.u).hypot(start.v - center.v);
-    let end_radius = (end.u - center.u).hypot(end.v - center.v);
-    if !radius.is_finite() || radius <= tolerance || !same_dimension_length(radius, end_radius) {
-        return None;
-    }
-    let first = (start.v - center.v).atan2(start.u - center.u);
-    let second = (end.v - center.v).atan2(end.u - center.u);
-    let (start_angle, end_angle, _) = minor_arc_angles(first, second);
-    SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center,
-        radius: Length::new(radius)?,
-        start_angle: Angle::new(start_angle)?,
-        end_angle: Angle::new(end_angle)?,
-    })
-    .ok()
+    minor_arc(start, end, center, tolerance, same_dimension_length).map(|(geometry, _)| geometry)
 }
 
 pub(super) fn slot_curve_and_center_indices(
@@ -1125,12 +1111,8 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
         entities[index].geometry = geometry;
     }
     for entity in entities {
-        let SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle,
-            ..
-        } = *entity.geometry.definition()
+        let (SketchGeometryDefinition::Arc { .. }, Some([geometry_start, _])) =
+            (entity.geometry.definition(), entity.geometry.ends())
         else {
             continue;
         };
@@ -1140,10 +1122,6 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
         let (Some(first), Some(second)) = (points.get(first_ref), points.get(second_ref)) else {
             continue;
         };
-        let geometry_start = Point2::new(
-            center.u + radius.get() * start_angle.get().cos(),
-            center.v + radius.get() * start_angle.get().sin(),
-        );
         let first_distance = (geometry_start.u - first.u).hypot(geometry_start.v - first.v);
         let second_distance = (geometry_start.u - second.u).hypot(geometry_start.v - second.v);
         if second_distance < first_distance {
@@ -1288,26 +1266,7 @@ fn orient_profile_arcs_by_geometry<E: Borrow<SketchEntity>>(
         .collect::<HashMap<_, _>>();
     let oriented = |use_: &SketchEntityUse, reversed: bool| -> Option<(Point2, Point2)> {
         let entity = by_id.get(&use_.entity)?;
-        let (start, end) = match *entity.geometry.definition() {
-            SketchGeometryDefinition::Line { start, end } => (start.get(), end.get()),
-            SketchGeometryDefinition::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => {
-                let center = center.get();
-                let radius = radius.get();
-                let at = |angle: f64| {
-                    Point2::new(
-                        center.u + radius * angle.cos(),
-                        center.v + radius * angle.sin(),
-                    )
-                };
-                (at(start_angle.get()), at(end_angle.get()))
-            }
-            _ => return None,
-        };
+        let [start, end] = entity.geometry.ends()?;
         Some(if reversed { (end, start) } else { (start, end) })
     };
     let gap = |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v);

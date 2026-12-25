@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_parasolid::geometry::nurbs::{self, BCurve, CurveFields, Knots, SurfaceFields};
+use cadmpeg_parasolid::geometry::nurbs::{self, BCurve, Knots, SurfaceFields};
 use cadmpeg_parasolid::geometry::{self, Analytic};
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
@@ -111,36 +111,10 @@ pub(crate) fn curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<CurveGeometry> 
         }
         return None;
     }
-    match b_curve(nodes, node)? {
+    match nurbs::b_curve_of(nodes, node)? {
         BCurve::Spatial(curve) => Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))),
         BCurve::Planar(_) => None,
     }
-}
-
-/// The B-spline carried by a `B_CURVE` node: a model-space curve, or a curve
-/// in the parameter space of a support surface.
-pub(crate) fn b_curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<BCurve> {
-    if node.kind() != kind::B_CURVE {
-        return None;
-    }
-    let data = referenced(nodes, node, "nurbs")?;
-    let vertices = referenced(nodes, data, "bspline_vertices")?.reals("vertices")?;
-    let mult = referenced(nodes, data, "knot_mult")?.shorts("mult")?;
-    let knots = referenced(nodes, data, "knots")?.reals("knots")?;
-    let fields = CurveFields {
-        degree: u32::from(data.short("degree")?),
-        vertex_count: usize::try_from(data.integer("n_vertices")?).ok()?,
-        vertex_dim: usize::from(data.short("vertex_dim")?),
-        rational: data.logical("rational")?,
-        periodic: data.logical("periodic")?,
-        vertices: &vertices,
-        knots: Knots {
-            count: usize::try_from(data.integer("n_knots")?).ok()?,
-            multiplicities: &mult,
-            values: &knots,
-        },
-    };
-    nurbs::b_curve(&fields).ok()
 }
 
 pub(crate) fn surface(nodes: &Nodes<'_>, node: Node<'_>) -> Option<SurfaceGeometry> {

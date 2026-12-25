@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Absence, Occurrence, Presence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -157,33 +157,28 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         .iter()
         .map(|definition| definition.id.clone())
         .collect();
-    let inactive: HashSet<_> = graph
-        .definitions
-        .iter()
-        .filter(|definition| definition.active == Some(false))
-        .map(|definition| &definition.id)
-        .collect();
-    let absent = ir.rolled_back_occurrences();
+    let presence = Presence::new(ir);
     let origin = |id: &OccurrenceId| origins.get(id).cloned().unwrap_or_else(|| id.clone());
-    let is_absent = |id: &OccurrenceId| absent.contains(origins.get(id).unwrap_or(id));
-    let suppressed: HashSet<_> = graph
+    let absent: HashMap<_, _> = graph
         .occurrences
         .iter()
-        .filter(|occurrence| {
-            occurrence.suppressed == Some(true)
-                || inactive.contains(&occurrence.prototype)
-                || is_absent(&occurrence.id)
+        .filter_map(|occurrence| {
+            let prototype = &occurrence.prototype;
+            let absence = presence.absence_of(
+                origins.get(&occurrence.id).unwrap_or(&occurrence.id),
+                graph.shared_products.get(prototype).unwrap_or(prototype),
+                occurrence.suppressed,
+            )?;
+            Some((occurrence.id.clone(), absence))
         })
-        .map(|occurrence| occurrence.id.clone())
         .collect();
     let removed = graph
         .definitions
         .iter()
         .flat_map(|definition| {
             definition.occurrences.iter().filter_map(|id| {
-                suppressed
-                    .contains(id)
-                    .then_some((definition.id.clone(), id.clone()))
+                let absence = *absent.get(id)?;
+                Some((definition.id.clone(), id.clone(), absence))
             })
         })
         .collect::<Vec<_>>();
@@ -191,11 +186,11 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         definition
             .to_mut()
             .occurrences
-            .retain(|id| !suppressed.contains(id));
+            .retain(|id| !absent.contains_key(id));
     }
     graph
         .occurrences
-        .retain(|occurrence| !suppressed.contains(&occurrence.id));
+        .retain(|occurrence| !absent.contains_key(&occurrence.id));
     prune(ir, &mut graph);
     let kept: HashSet<_> = graph
         .definitions
@@ -205,11 +200,14 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
     graph
         .split
         .retain(|(definition, _)| kept.contains(definition));
-    let removed = removed
-        .into_iter()
-        .filter(|(owner, _)| kept.contains(owner))
-        .map(|(_, id)| origin(&id));
-    (graph.rolled_back, graph.suppressed) = removed.partition(|id| absent.contains(id));
+    for (owner, id, absence) in removed {
+        if kept.contains(&owner) {
+            match absence {
+                Absence::RolledBack => graph.rolled_back.push(origin(&id)),
+                Absence::Suppressed | Absence::Inactive => graph.suppressed.push(origin(&id)),
+            }
+        }
+    }
     graph.suppressed_definitions = graph
         .omitted
         .iter()

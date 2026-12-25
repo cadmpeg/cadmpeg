@@ -570,3 +570,45 @@ fn selection_forks_wait_for_the_selection_that_closes_an_open_flag() {
         assert!(work.forks(2).is_some());
     });
 }
+
+/// Each assumption counts the selections that made it, under its own code.
+#[test]
+fn each_selection_assumption_is_charged_under_its_own_code() {
+    type Note = fn(&ProfileGeometryWork);
+    let cases: [(Note, F3dLossCode); 5] = [
+        (
+            ProfileGeometryWork::note_piece_partition_assumed,
+            F3dLossCode::FeatureProfilePiecePartitionAssumed,
+        ),
+        (
+            ProfileGeometryWork::note_shortest_loop_assumed,
+            F3dLossCode::FeatureProfileShortestLoopAssumed,
+        ),
+        (
+            ProfileGeometryWork::note_later_curve_boundary_assumed,
+            F3dLossCode::FeatureProfileLaterCurveBoundaryAssumed,
+        ),
+        (
+            ProfileGeometryWork::note_revolve_axis_side_assumed,
+            F3dLossCode::FeatureProfileRevolveAxisSideAssumed,
+        ),
+        (
+            ProfileGeometryWork::note_crossing_runs_assumed,
+            F3dLossCode::FeatureProfileCrossingRunsAssumed,
+        ),
+    ];
+    for (note, code) in cases {
+        let work = super::local_profile_work();
+        note(&work);
+        work.finish_selection();
+        work.finish_selection();
+        note(&work);
+        work.finish_selection();
+        let losses = work.losses();
+        let [loss] = losses.as_slice() else {
+            panic!("one {code:?}: {losses:?}");
+        };
+        assert_eq!(loss.code, code.kind());
+        assert!(loss.message.starts_with("2 "), "{}", loss.message);
+    }
+}

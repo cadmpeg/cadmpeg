@@ -88,7 +88,7 @@ pub(crate) enum OperandKind {
 }
 
 /// The sampled geometry of one edge of a stored state, in millimetres.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) struct EdgeSample {
     pub(in crate::reader) edge: String,
     pub(in crate::reader) interior: [f64; 3],
@@ -136,7 +136,10 @@ pub(crate) struct State {
     edges: BTreeMap<String, Value>,
     absent_edges: BTreeMap<String, String>,
     complete_vertices: bool,
-    vertices: BTreeSet<String>,
+    /// The vertices of the bodies, each with its point in millimetres where it states one.
+    vertices: BTreeMap<String, Option<[f64; 3]>>,
+    /// The body of each vertex and edge, where the state gives it.
+    owners: BTreeMap<String, String>,
 }
 pub(crate) struct Inputs<'a> {
     bundle: &'a Bundle<'a>,
@@ -422,12 +425,15 @@ impl<'a> Inputs<'a> {
                         ),
                     );
                 }
-                return load_response(
+                let mut state = load_response(
                     response,
                     ordinal,
                     feature,
                     &mut self.sampling_report.borrow_mut(),
-                );
+                )?;
+                // The snapshot does not state the body of a vertex or an edge.
+                state.owners.clear();
+                return Ok(state);
             }
             return Err(format!(
                 "bodydetails for rollback index {ordinal} is missing"
@@ -1027,7 +1033,8 @@ fn load_response(
     let mut live_faces = BTreeSet::new();
     let mut edges = BTreeMap::new();
     let mut bodies = BTreeSet::new();
-    let mut vertices = BTreeSet::new();
+    let mut vertices = BTreeMap::new();
+    let mut owners = BTreeMap::new();
     let mut complete_vertices = true;
     let mut samples = Vec::new();
     for body in rows(response, "bodies")? {
@@ -1047,7 +1054,10 @@ fn load_response(
         let mut body_vertices = BTreeSet::new();
         for vertex in optional_rows(body, "vertices")? {
             let vertex_id = text(vertex, "id")?;
-            if !vertices.insert(vertex_id.to_owned()) || !body_vertices.insert(vertex_id.to_owned())
+            owners.insert(vertex_id.to_owned(), text(body, "id")?.to_owned());
+            let at = vertex.get("point").and_then(|at| vector(at, 1000.0).ok());
+            if vertices.insert(vertex_id.to_owned(), at).is_some()
+                || !body_vertices.insert(vertex_id.to_owned())
             {
                 return Err("bodydetails repeats an input vertex id".into());
             }
@@ -1056,6 +1066,7 @@ fn load_response(
             return Err("bodydetails exceeds the vertex limit".into());
         }
         for edge in optional_rows(body, "edges")? {
+            owners.insert(text(edge, "id")?.to_owned(), text(body, "id")?.to_owned());
             complete_vertices &=
                 edge.get("vertices")
                     .and_then(Value::as_array)
@@ -1135,6 +1146,7 @@ fn load_response(
         absent_edges: BTreeMap::new(),
         complete_vertices,
         vertices,
+        owners,
     })
 }
 
@@ -1571,6 +1583,32 @@ impl State {
         }
         Ok(())
     }
+
+    /// The bodies that can hold the vertex or edge `id`: the one that the state
+    /// gives, or else every body.
+    pub(in crate::reader) fn holders(&self, id: &str) -> &[String] {
+        match self.owners.get(id) {
+            Some(body) => std::slice::from_ref(body),
+            None if self.vertices.contains_key(id) || self.edges.contains_key(id) => {
+                &self.input.bodies
+            }
+            None => &[],
+        }
+    }
+
+    /// The point of the vertex `id`, in millimetres.
+    pub(in crate::reader) fn vertex(&self, id: &str) -> Option<[f64; 3]> {
+        *self.vertices.get(id)?
+    }
+
+    /// The straight edge `id`; its interior point is its middle.
+    pub(in crate::reader) fn straight_edge(&self, id: &str) -> Option<&EdgeSample> {
+        let edge = self.edges.get(id)?;
+        if edge.pointer("/curve/type").and_then(Value::as_str) != Some("LINE") {
+            return None;
+        }
+        self.input.samples.iter().find(|sample| sample.edge == id)
+    }
     pub(in crate::reader) fn plane_operand(&self, id: &str) -> Option<&'static str> {
         if self.faces.contains_key(id) {
             return self.face_frame(id).ok().map(|_| "plane");
@@ -1584,7 +1622,7 @@ impl State {
                 },
             );
         }
-        self.vertices.contains(id).then_some("point")
+        self.vertices.contains_key(id).then_some("point")
     }
 
     pub(crate) fn face_frame(&self, face_id: &str) -> Mapping<Value> {
@@ -1759,7 +1797,8 @@ impl State {
             live_faces: BTreeSet::new(),
             absent_edges: BTreeMap::new(),
             complete_vertices: true,
-            vertices: BTreeSet::new(),
+            vertices: BTreeMap::new(),
+            owners: BTreeMap::new(),
             edges: edges
                 .into_iter()
                 .filter_map(|edge| Some((edge.get("id")?.as_str()?.to_owned(), edge)))

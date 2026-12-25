@@ -88,7 +88,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 use super::tree::Timeline;
 use crate::design_read::parameters::Parameter;
 use crate::equation::{self, Naming, ParameterNames};
-use crate::history::literals::{conic_rho_number, dimension_display};
+use crate::history::literals::{
+    conic_rho_number, dimension_display, DimensionText, DisplayNumber, EPS_STORED_DISPLAY,
+};
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{native_parameter_is_length, parse_native_parameter_literal};
 use crate::history::project::{
@@ -112,10 +114,6 @@ const UNREAD_KIND: &str = "sldprt:dimension";
 /// display's number.
 const EPS_DISPLAY_READING: f64 = 1.0e-12;
 
-/// Relative tolerance within which a stored value is a number a display
-/// shows, beyond the display's own rounding.
-const EPS_STORED_DISPLAY: f64 = 1.0e-9;
-
 /// Millimetres in a metre: a length scalar stores metres.
 const MM_PER_M: f64 = 1000.0;
 
@@ -132,6 +130,9 @@ pub(super) struct Decoded<'a> {
     /// The keys of `named` whose feature follows from the order of the object
     /// numbers ([`holders`]).
     pub(super) numbered: HashSet<(&'a str, &'a str)>,
+    /// The dimensions whose scalars are the lengths that the display objects
+    /// of their feature show.
+    pub(super) shown: HashSet<(&'a str, &'a str)>,
 }
 
 /// A scalar a history feature holds under a dimension's name: what its
@@ -199,6 +200,7 @@ impl<'a> Decoded<'a> {
             stated,
             named,
             numbered: HashSet::new(),
+            shown: HashSet::new(),
         }
     }
 
@@ -219,7 +221,7 @@ impl<'a> Decoded<'a> {
         &self,
         id: &ParameterId,
         name: &str,
-        display: Option<Shown>,
+        display: Option<DisplayNumber>,
         unit: Option<UnitSymbol>,
         places: Option<u32>,
     ) -> Result<Option<Typed>, Unvalued> {
@@ -272,6 +274,7 @@ impl<'a> Decoded<'a> {
             kind,
             value,
             assumed,
+            by_scalar: false,
         }))
     }
 
@@ -292,7 +295,7 @@ impl<'a> Decoded<'a> {
         &self,
         feature: &str,
         name: &str,
-        display: Shown,
+        display: DisplayNumber,
         unit: Option<UnitSymbol>,
         places: Option<u32>,
     ) -> Result<Typed, Unvalued> {
@@ -341,6 +344,7 @@ impl<'a> Decoded<'a> {
             assumed: counted
                 .iter()
                 .all(|scalar| matches!(scalar.stated, Some(Statement::Assumed(_)))),
+            by_scalar: true,
         })
     }
 
@@ -365,7 +369,7 @@ impl<'a> Decoded<'a> {
         feature: &str,
         name: &str,
         kind: &ValueKind,
-        display: Shown,
+        display: DisplayNumber,
         unit: Option<UnitSymbol>,
         places: Option<u32>,
     ) -> Option<(ParameterValue, bool)> {
@@ -379,7 +383,7 @@ impl<'a> Decoded<'a> {
             _ => return None,
         };
         let display = if class == ArchiveParameterClass::Angle && display.rounding >= 0.5 {
-            Shown {
+            DisplayNumber {
                 rounding: 0.0,
                 ..display
             }
@@ -514,6 +518,9 @@ struct Typed {
     kind: ValueKind,
     value: Option<ParameterValue>,
     assumed: bool,
+    /// The scalars that the feature holds under the dimension's name gave the
+    /// value.
+    by_scalar: bool,
 }
 
 /// Whether a stored record gave the value of the decoder's `parameter`: a
@@ -527,54 +534,6 @@ fn stored(parameter: &Parameter, display: Option<f64>) -> bool {
                 .as_ref()
                 .is_some_and(|value| !reads_display(value, display))
         })
-}
-
-/// A bare display: the number Keywords shows, and half a unit in its last
-/// decimal place, the most the shown number can differ from the value.
-#[derive(Debug, Clone, Copy)]
-struct Shown {
-    number: f64,
-    rounding: f64,
-}
-
-impl Shown {
-    /// The display `text` shows where it is a bare number.
-    fn of(text: &str) -> Option<Self> {
-        let body = display_body(text);
-        let number = body
-            .parse::<f64>()
-            .ok()
-            .filter(|number| number.is_finite())?;
-        let rounding = if body.contains(['e', 'E']) {
-            0.0
-        } else {
-            let places = body.split_once('.').map_or(0, |(_, places)| places.len());
-            0.5 * 10f64.powi(-i32::try_from(places).ok()?)
-        };
-        Some(Self { number, rounding })
-    }
-
-    /// This display as a length the part shows at `places` decimal places
-    /// (`docs/formats/sldprt.md`): the text is the value rounded to those
-    /// places, with trailing zeros dropped or kept, so the value is within
-    /// half a unit in the last of those places, or in the display's own last
-    /// place where that is finer. `None` keeps the display's own place.
-    fn at_places(self, places: Option<u32>) -> Self {
-        let Some(places) = places else {
-            return self;
-        };
-        let rounding = i32::try_from(places).map_or(0.0, |places| 0.5 * 10f64.powi(-places));
-        Self {
-            rounding: self.rounding.min(rounding),
-            ..self
-        }
-    }
-
-    /// Whether `value` is a number this display shows.
-    fn shows(self, value: f64) -> bool {
-        (value - self.number).abs()
-            <= self.rounding + EPS_STORED_DISPLAY * value.abs().max(self.number.abs())
-    }
 }
 
 /// A bare number Keywords shows for a length, and the millimetres in one of
@@ -605,10 +564,10 @@ pub(crate) fn displayed_length(
     places: Option<u32>,
 ) -> Option<DisplayedLength> {
     let text = text.trim();
-    if text.contains(['e', 'E']) || display_body(text) != text {
+    if text.contains(['e', 'E']) || DimensionText::of(text).number != text {
         return None;
     }
-    let shown = Shown::of(text)?.at_places(places);
+    let shown = DisplayNumber::of(text)?.at_places(places);
     if shown.number == 0.0 && metres == 0.0 {
         // Zero is zero in each unit, so the text shows the record's value.
         return match unit?.canonical() {
@@ -684,7 +643,7 @@ fn same_parameter(a: StatedParameter, b: StatedParameter) -> bool {
 /// length unit is not read.
 fn agrees(
     stated: StatedParameter,
-    display: Shown,
+    display: DisplayNumber,
     unit: Option<UnitSymbol>,
     places: Option<u32>,
 ) -> Option<bool> {
@@ -705,7 +664,12 @@ fn agrees(
 /// in the part's length unit `unit` at its length precision `places`, as
 /// radians in degrees, or as itself. That one reading states the class of
 /// the scalar's cell.
-fn sole_reading(value: f64, display: Shown, unit: Option<UnitSymbol>, places: Option<u32>) -> bool {
+fn sole_reading(
+    value: f64,
+    display: DisplayNumber,
+    unit: Option<UnitSymbol>,
+    places: Option<u32>,
+) -> bool {
     [
         StatedParameter::Length(value),
         StatedParameter::Angle(value),
@@ -777,48 +741,6 @@ pub(crate) fn typed_cache(
         (ValueKind::Native(_), Stored::Real(real)) => number(real.get()),
         _ => None,
     }
-}
-
-/// The number of a dimension display that states no unit (see
-/// [`display_body`]): the number Keywords shows in the document's unit
-/// (`docs/formats/sldprt.md`).
-pub(crate) fn bare_display_number(text: &str) -> Option<f64> {
-    display_body(text)
-        .parse::<f64>()
-        .ok()
-        .filter(|number| number.is_finite())
-}
-
-/// The number text of a dimension display, after its count, its diameter or
-/// radius modifier, and a parenthesized comment.
-pub(crate) fn display_body(text: &str) -> &str {
-    let mut body = text.trim();
-    if let Some((count, rest)) = body.split_once(['X', 'x']) {
-        if !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()) {
-            body = rest.trim_start();
-        }
-    }
-    for modifier in [
-        "<MOD-DIAM>",
-        "&lt;MOD-DIAM&gt;",
-        "<MOD-RHO>",
-        "&lt;MOD-RHO&gt;",
-        "\u{2300}",
-        "\u{00d8}",
-        "R",
-        "r",
-    ] {
-        if let Some(rest) = body.strip_prefix(modifier) {
-            body = rest.trim_start();
-            break;
-        }
-    }
-    if let Some((number, comment)) = body.split_once('(') {
-        if comment.trim_end().ends_with(')') {
-            body = number.trim_end();
-        }
-    }
-    body
 }
 
 /// One parameter of the source, before its expression is read.
@@ -1242,6 +1164,7 @@ impl<'a> Entries<'a> {
         let mut class_unread = NamedCount::default();
         let mut assumed = NamedCount::default();
         let mut numbered = NamedCount::default();
+        let mut shown = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
         let mut unread_added = Vec::new();
@@ -1261,6 +1184,9 @@ impl<'a> Entries<'a> {
                 let key = (entry.feature.id.as_str(), entry.name.as_str());
                 if reading.value.is_some() && readings.decoded.numbered.contains(&key) {
                     numbered.push(entry.id.as_str());
+                }
+                if reading.by_scalar && readings.decoded.shown.contains(&key) {
+                    shown.push(entry.id.as_str());
                 }
                 if reading.assumed {
                     assumed.push(entry.id.as_str());
@@ -1336,6 +1262,14 @@ impl<'a> Entries<'a> {
                  no record binds to a sketch. Its object number follows that of their sketch with \
                  no other history record between, and its value shows their display: {numbered}",
                 numbered.count()
+            )));
+        }
+        if !shown.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
+                "{} dimensions take the length that a display object of their feature shows. The \
+                 feature holds no scalar under their name, and the display object states no name: \
+                 its length shows their number: {shown}",
+                shown.count()
             )));
         }
         if !assumed.is_empty() {
@@ -1588,6 +1522,9 @@ struct Reading {
     /// The kind is a class a compound-file lane's own declarations alone
     /// give the scalar's class token.
     assumed: bool,
+    /// The scalars that the feature holds under the dimension's name gave the
+    /// value.
+    by_scalar: bool,
     /// The decoder's class sources name different classes for the
     /// dimension's scalars, and the length the equation manager stores
     /// beside it gave its value.
@@ -1619,6 +1556,7 @@ impl Reading {
             display: self.display,
             origin: self.origin,
             assumed: self.assumed,
+            by_scalar: false,
             decided: self.decided,
             unvalued: None,
         })
@@ -1715,6 +1653,7 @@ fn conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
         display: None,
         origin: Origin::Records,
         assumed: false,
+        by_scalar: false,
         decided: false,
         unvalued: None,
     })
@@ -1753,13 +1692,14 @@ fn read(
             display: None,
             origin: Origin::Records,
             assumed: false,
+            by_scalar: false,
             decided: false,
             unvalued: None,
         };
     }
     let named = named_parameters(text, entry.owner.as_ref(), names);
     let references = !named.is_empty();
-    let shown = Shown::of(text);
+    let shown = DisplayNumber::of(text);
     let bare = shown.map(|shown| shown.number);
     let parsed = bare
         .is_none()
@@ -1774,6 +1714,7 @@ fn read(
             display: None,
             origin: Origin::Records,
             assumed: false,
+            by_scalar: false,
             decided: false,
             unvalued: None,
         };
@@ -1784,7 +1725,7 @@ fn read(
         .and_then(|properties| properties.get("Value"));
     let parsed = parsed.or_else(|| {
         stored
-            .filter(|value| bare_display_number(value).is_none())
+            .filter(|value| DisplayNumber::of(value).is_none())
             .and_then(|value| parse_native_parameter_literal(feature, name, value))
     });
     let parsed = parsed.filter(|value| {
@@ -1805,6 +1746,7 @@ fn read(
         .filter(|_| !decoded.pmi_bound(&entry.id, name));
     let mut unread = None;
     let mut assumed = false;
+    let mut by_scalar = false;
     let mut decided = false;
     let (kind, value) = match parsed.and_then(cache) {
         Some((kind, value)) => {
@@ -1817,7 +1759,7 @@ fn read(
         None if count.is_some() => (ValueKind::Integer, count.map(ParameterValue::Integer)),
         None => {
             let (unit, length_places) = (readings.length_unit, readings.length_places);
-            let named = || {
+            let by_name = || {
                 shown.filter(|_| !references).map(|shown| {
                     decoded.named_dimension(&feature.id, name, shown, unit, length_places)
                 })
@@ -1832,16 +1774,17 @@ fn read(
                         && !decoded.pmi_bound(&entry.id, name)
                         && !readings.confirmed.contains(&entry.id) =>
                 {
-                    Some(Ok(match named() {
+                    Some(Ok(match by_name() {
                         Some(Ok(named)) if named.kind == typed.kind => named,
                         _ => typed,
                     }))
                 }
-                dimension => dimension.transpose().or_else(named),
+                dimension => dimension.transpose().or_else(by_name),
             };
             match reading {
                 Some(Ok(reading)) => {
                     assumed = reading.assumed;
+                    by_scalar = reading.by_scalar && reading.value.is_some();
                     (reading.kind, reading.value)
                 }
                 unvalued => {
@@ -1945,6 +1888,7 @@ fn read(
         Some((_, true)) => Origin::ClassUnread,
         _ => Origin::Records,
     };
+    by_scalar |= unclassed.is_some();
     let value = value.or(unclassed.map(|(value, _)| value));
     let display = display
         .filter(|_| kind == ValueKind::Quantity(Quantity::LENGTH))
@@ -1974,6 +1918,7 @@ fn read(
                     value: Some(literal),
                     display,
                     assumed,
+                    by_scalar,
                     decided,
                     unvalued: None,
                 },
@@ -1997,6 +1942,7 @@ fn read(
             display,
             origin,
             assumed,
+            by_scalar,
             decided,
             unvalued,
         },
@@ -2026,6 +1972,7 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
                         kind,
                         value: Some(value),
                         assumed: from_lane,
+                        ..
                     })) => {
                         assumed = from_lane;
                         Some((kind, value))
@@ -2054,6 +2001,7 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
                 kind,
                 value: Some(value),
                 assumed: from_lane,
+                ..
             } = readings
                 .decoded
                 .dimension(&entry.id, name, None, readings.length_unit, None)
@@ -2095,6 +2043,7 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
         display,
         origin: Origin::Records,
         assumed,
+        by_scalar: false,
         decided: false,
         unvalued: None,
     }
@@ -2292,7 +2241,7 @@ fn manager_length(number: f64, stored: f64, unit: Option<UnitSymbol>) -> Option<
 /// the stored number itself nor the stored number in degrees
 /// (`docs/formats/sldprt.md`).
 fn manager_rounded(
-    shown: Shown,
+    shown: DisplayNumber,
     stored: f64,
     unit: Option<UnitSymbol>,
     places: Option<u32>,

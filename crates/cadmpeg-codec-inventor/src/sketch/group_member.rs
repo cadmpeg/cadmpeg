@@ -10,7 +10,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::InventorLossCode;
-use crate::pmdc::{reference_list, state_content_header, Cursor};
+use crate::pmdc::{reference_list, state_content_header};
+use crate::reader::Cursor;
 
 /// The record type of a planar-sketch member group.
 const GROUP_TYPE: [u8; 16] = [

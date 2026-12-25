@@ -3,6 +3,7 @@
 
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::historical_face_id;
+use super::topology_rows::surface_of_face;
 use crate::history_records::states::{histories_of_scope, scope_state_pair};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{HashMap, HashSet};
@@ -139,14 +140,7 @@ pub(super) fn profile_face_group_cardinality_candidates(
         .copied()
         .filter(|face| preceding_faces.contains(*face))
     {
-        let mut bindings = topology
-            .face_surfaces
-            .iter()
-            .filter(|binding| binding.entity == face);
-        let Some(carrier) = bindings.next().map(|binding| binding.carrier) else {
-            continue;
-        };
-        if bindings.next().is_none() {
+        if let Some(carrier) = surface_of_face(topology, face) {
             faces_by_carrier.entry(carrier).or_default().push(face);
         }
     }

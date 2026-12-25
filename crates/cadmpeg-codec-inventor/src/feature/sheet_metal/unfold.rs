@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `PmApp` unfold-rule records and the active unfold-rule selection.
 
-use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
-use crate::pmdc::{Cursor, PmDcReference};
+use crate::pmdc::PmDcReference;
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
@@ -165,14 +166,10 @@ pub(crate) fn parse_selection(
     let mut cursor = Cursor::new(source);
     let header_value = cursor.u32("style-category header value")?;
     let header_id = cursor.u16("style-category header id")?;
-    let count = cursor.u32("style-category name length")?;
-    let mut view = cursor.into_view();
-    let len = bounded_len(u64::from(count), 1, view.remaining())
-        .ok_or_else(|| CodecError::malformed("Inventor style-category name exceeds record"))?;
-    if crate::reader::take(&mut view, len, "style-category name")? != UNFOLD_CATEGORY {
+    let len = index_from_u32(cursor.u32("style-category name length")?);
+    if cursor.take(len, "style-category name")? != UNFOLD_CATEGORY {
         return Ok(None);
     }
-    let mut cursor = Cursor::new(view);
     let value = cursor.u32("style-category value")?;
     let reference = cursor.reference("style-category reference")?;
     let form = cursor.u32("style-category form")?;
@@ -181,7 +178,7 @@ pub(crate) fn parse_selection(
         .then(|| cursor.u32_array::<2>("style-category entry values"))
         .transpose()?;
     let count = cursor
-        .view()
+        .view
         .counted(u64::from(count), 8)
         .ok_or_else(|| CodecError::malformed("Inventor style-category entries exceed record"))?;
     let mut entries = Vec::new();

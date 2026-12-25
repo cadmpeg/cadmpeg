@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed prefixes of binary geometric-tolerance rows.
 
-use crate::psb::{compact, framing, optional};
+use crate::psb::{annotation_array, array_header, compact, expect, framing, optional};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -54,10 +54,6 @@ pub(crate) struct PlacementPrefix {
 pub(crate) enum AttachmentPrefix {
     Other,
     Inline { reference_type: u32, id: u32 },
-}
-
-struct ArrayHeader {
-    count: usize,
 }
 
 struct NamedPrefix<'a> {
@@ -123,8 +119,7 @@ pub(crate) fn prefixes_for_annotation_slots<'a>(
         }
         let mut array = section.child(array_offset, sibling_offset)?;
         array.seek(array_offset.checked_add(GEOM_TOL_ARRAY.len())?)?;
-        let header = array_header(&mut array)?;
-        let leading_nulls = skip_leading_nulls(&mut array, header.count)?;
+        let (header, leading_nulls) = annotation_array(&mut array)?;
         let named = named_prefix(section.child(array.position(), sibling_offset)?)?;
         let array_count = u32::try_from(header.count).ok()?;
         if named.prefix.owner_id >= array_count {
@@ -350,11 +345,7 @@ fn value_text<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
 
 /// Read the positional `tol_text` elements and return their common owner slot.
 fn positional_texts(row: &mut View<'_>) -> Option<u32> {
-    expect(row, &[ARRAY_OPEN])?;
-    let count = compact(row)?;
-    let count = row.counted(u64::from(count), 1)?.get();
-    class_reference(row)?;
-    expect(row, &[ARRAY_CLOSE])?;
+    let count = array_header(row, compact)?.count;
     let mut owner = None;
     for index in 0..count {
         if index > 0 && row.unread().first() == Some(&0xf1) {
@@ -444,32 +435,6 @@ fn text_attributes(view: &mut View<'_>) -> Option<()> {
         compact(view)?;
     }
     Some(())
-}
-
-fn array_header(view: &mut View<'_>) -> Option<ArrayHeader> {
-    match view.unread() {
-        [0xf1..=0xf3, ..] => view.skip(1)?,
-        [0xf4, 0x04, ..] => view.skip(2)?,
-        _ => {}
-    }
-    expect(view, &[ARRAY_OPEN])?;
-    let encoded_count = compact(view)?;
-    let count = view.counted(u64::from(encoded_count), 1)?.get();
-    class_reference(view)?;
-    expect(view, &[ARRAY_CLOSE])?;
-    Some(ArrayHeader { count })
-}
-
-fn skip_leading_nulls(view: &mut View<'_>, count: usize) -> Option<usize> {
-    let mut slots = 0_usize;
-    while view.unread().first() == Some(&NULL_ELEMENT) {
-        view.skip(1)?;
-        slots = slots.checked_add(1)?;
-        if slots >= count {
-            return None;
-        }
-    }
-    Some(slots)
 }
 
 fn placement_prefix(mut view: View<'_>) -> Option<PlacementPrefix> {
@@ -573,10 +538,6 @@ fn nul_terminated<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
 fn class_reference(view: &mut View<'_>) -> Option<u32> {
     expect(view, &[CLASS_REFERENCE])?;
     compact(view)
-}
-
-fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
-    (view.take(bytes.len())? == bytes).then_some(())
 }
 
 pub(super) fn unique_field(view: View<'_>, needle: &[u8]) -> Option<usize> {

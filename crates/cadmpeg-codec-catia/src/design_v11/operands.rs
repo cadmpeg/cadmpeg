@@ -757,14 +757,27 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(value(target)?.filter(|value| value.kind == kind))
     }
 
+    /// The parameter of the value of kind `kind` that field `name` selects,
+    /// where `accepts` takes the stored value.
+    fn parameter(
+        &self,
+        record: &NamedRecord<'a>,
+        name: &str,
+        kind: ScalarKind,
+        accepts: impl FnOnce(f64) -> bool,
+    ) -> Result<Option<ParameterId>, CodecError> {
+        Ok(self
+            .value(record, name, kind)?
+            .filter(|value| accepts(value.stored))
+            .map(|value| value.id))
+    }
+
     fn length(
         &self,
         record: &NamedRecord<'a>,
         name: &str,
     ) -> Result<Option<ParameterId>, CodecError> {
-        Ok(self
-            .value(record, name, ScalarKind::Length)?
-            .map(|value| value.id))
+        self.parameter(record, name, ScalarKind::Length, |_| true)
     }
 
     fn positive(
@@ -772,10 +785,9 @@ impl<'r, 'a> Reader<'r, 'a> {
         record: &NamedRecord<'a>,
         name: &str,
     ) -> Result<Option<ParameterId>, CodecError> {
-        Ok(self
-            .value(record, name, ScalarKind::Length)?
-            .filter(|value| PositiveLength::new(value.stored).is_some())
-            .map(|value| value.id))
+        self.parameter(record, name, ScalarKind::Length, |stored| {
+            PositiveLength::new(stored).is_some()
+        })
     }
 
     /// The value of field `name` where it is not negative.
@@ -785,10 +797,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         name: &str,
         kind: ScalarKind,
     ) -> Result<Option<ParameterId>, CodecError> {
-        Ok(self
-            .value(record, name, kind)?
-            .filter(|value| value.stored >= 0.0)
-            .map(|value| value.id))
+        self.parameter(record, name, kind, |stored| stored >= 0.0)
     }
 
     /// The angle between zero and a half turn that field `name` selects.
@@ -797,10 +806,10 @@ impl<'r, 'a> Reader<'r, 'a> {
         record: &NamedRecord<'a>,
         name: &str,
     ) -> Result<Option<Dimension<InteriorAngle>>, CodecError> {
+        let inside = |stored| InteriorAngle::new(degrees_to_radians(stored)).is_some();
         Ok(self
-            .value(record, name, ScalarKind::Angle)?
-            .filter(|value| InteriorAngle::new(degrees_to_radians(value.stored)).is_some())
-            .map(|value| Dimension::Parameter(value.id)))
+            .parameter(record, name, ScalarKind::Angle, inside)?
+            .map(Dimension::Parameter))
     }
 
     /// The class and the number of the kind record that `Type` selects.
@@ -1878,9 +1887,8 @@ impl<'r, 'a> Reader<'r, 'a> {
         name: &str,
     ) -> Result<Option<Dimension<u32>>, CodecError> {
         Ok(self
-            .value(record, name, ScalarKind::Integer)?
-            .filter(|value| value.stored >= 1.0)
-            .map(|value| Dimension::Parameter(value.id)))
+            .parameter(record, name, ScalarKind::Integer, |stored| stored >= 1.0)?
+            .map(Dimension::Parameter))
     }
 
     /// The seed's step count from the first instance. The stored position

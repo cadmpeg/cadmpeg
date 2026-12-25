@@ -24,52 +24,6 @@ const SCHEMA_PROGRAM_FOOTER: &[u8] = b"\x4e\x11\x00\x00\x00DASSAULT-SYSTEMES\x05
 pub(crate) const SCHEMA_PROGRAM_OFFSET_FROM_CATALOG: usize =
     CATALOG_OPEN.len() + SCHEMA_PROGRAM_PREFIX.len();
 
-/// One typed parameter clause in a legacy relation signature.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LegacyRelationParameter {
-    /// Expression-local parameter.
-    pub(crate) parameter: String,
-    /// Source value type.
-    pub(crate) value_type: String,
-}
-
-/// Result of a complete legacy relation signature.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum LegacyRelationResult {
-    /// `VoidType` result with a named output parameter.
-    Void {
-        /// Output parameter for the void relation.
-        output: LegacyRelationParameter,
-    },
-    /// Non-void result type with no output parameter.
-    Typed(String),
-}
-
-/// Parsed roles in a complete legacy relation signature.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LegacyRelationSignature {
-    /// Ordered input parameters.
-    pub(crate) inputs: Vec<LegacyRelationParameter>,
-    /// Result type and optional void output.
-    result: LegacyRelationResult,
-}
-
-impl LegacyRelationSignature {
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        Vec<LegacyRelationParameter>,
-        Option<LegacyRelationParameter>,
-        String,
-    ) {
-        let (output, result_type) = match self.result {
-            LegacyRelationResult::Void { output } => (Some(output), "VoidType".to_owned()),
-            LegacyRelationResult::Typed(result_type) => (None, result_type),
-        };
-        (self.inputs, output, result_type)
-    }
-}
-
 /// Stored legacy identity record lead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
@@ -583,58 +537,6 @@ pub(crate) fn parse_schema_identifiers(
         identifiers.push(identifier);
     }
     identifiers
-}
-
-/// Parse a complete legacy relation type signature.
-pub(crate) fn parse_relation_signature(source: &str) -> Option<LegacyRelationSignature> {
-    let source = source.strip_suffix('\n').unwrap_or(source);
-    let (clauses, result_type) = source.rsplit_once(") : ")?;
-    let clauses = clauses.strip_prefix('(')?;
-    let result_type = result_type.trim();
-    if result_type.is_empty() {
-        return None;
-    }
-    let mut inputs = Vec::new();
-    let mut output = None;
-    let mut names = std::collections::HashSet::new();
-    if !clauses.trim().is_empty() {
-        for clause in clauses.split(',') {
-            let (parameter, role_type) = clause.split_once(':')?;
-            let parameter = parameter.trim();
-            let role_type = role_type.trim();
-            let (output_role, value_type) = if let Some(value_type) = role_type.strip_prefix("#In")
-            {
-                (false, value_type.trim())
-            } else {
-                let value_type = role_type.strip_prefix("#Out")?;
-                (true, value_type.trim())
-            };
-            if parameter.is_empty() || value_type.is_empty() || names.contains(parameter) {
-                return None;
-            }
-            names.insert(parameter);
-            let parameter = LegacyRelationParameter {
-                parameter: parameter.to_owned(),
-                value_type: value_type.to_owned(),
-            };
-            if output_role {
-                if output.replace(parameter).is_some() {
-                    return None;
-                }
-            } else {
-                inputs.push(parameter);
-            }
-        }
-    }
-    let result = if result_type == "VoidType" {
-        let output = output?;
-        LegacyRelationResult::Void { output }
-    } else if output.is_none() {
-        LegacyRelationResult::Typed(result_type.to_owned())
-    } else {
-        return None;
-    };
-    Some(LegacyRelationSignature { inputs, result })
 }
 
 pub(crate) fn valid_identifier(name: &str) -> bool {

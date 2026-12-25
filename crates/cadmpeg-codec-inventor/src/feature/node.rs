@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The nodes of the model history, in the form their records state them.
 
+use std::collections::BTreeSet;
+
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -10,6 +13,7 @@ use super::history::WorkGeometryHolder;
 use super::operation::{Operation, Operations};
 use super::PmDcFeatureLabel;
 use crate::record_identity::RecordIdentity;
+use crate::sketch::read::SketchReads;
 
 /// One node of a model's history.
 ///
@@ -173,6 +177,54 @@ impl<'a> Nodes<'a> {
             .iter()
             .filter_map(move |node| Some((node, node.operation(self.operations)?)))
     }
+}
+
+/// Adds a node to `nodes` for each sketch whose owner has none. The browser
+/// history does not name such a sketch, and a sketch without a source record
+/// gets no node.
+pub(crate) fn state_unlisted_sketches(
+    ctx: &DecodeContext<'_>,
+    nodes: &mut Vec<Node>,
+    planar: &SketchReads,
+    spatial: &[crate::sketch::spatial::Record],
+) -> Result<(), CodecError> {
+    let mut named = nodes
+        .iter()
+        .map(|node| node.id.clone())
+        .collect::<BTreeSet<_>>();
+    let planar = planar
+        .sketches
+        .iter()
+        .chain(&planar.partial_sketches)
+        .filter_map(|sketch| {
+            let record = sketch.native_ref.clone()?;
+            Some((sketch.owner.clone(), record, sketch.name.clone()))
+        });
+    let spatial = spatial.iter().filter_map(|record| {
+        let owner = super::history_feature_id(&record.identity).ok()?;
+        Some((owner, record.id(), None))
+    });
+    for (id, record, name) in planar.chain(spatial) {
+        if !named.insert(id.clone()) {
+            continue;
+        }
+        ctx.charge_entities(1, "project Inventor history feature")?;
+        nodes.push(Node {
+            id,
+            record,
+            ordinal: 0,
+            name,
+            suppressed: None,
+            placed: false,
+            below_end: false,
+            flat_pattern: false,
+            holder: WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
+            kind: NodeKind::Sketch,
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::dialect::DialectLayers;
+use cadmpeg_core::text::insert_attribute_text;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -56,17 +57,24 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let decodes_history = version.is_some() && ctx.depth() >= DecodeDepth::Design;
     let mut attributes = BTreeMap::new();
     if let Some(header) = source.header() {
-        if let Some(name) = &header.name {
-            attributes.insert(
+        for (key, text) in [
+            (
                 cadmpeg_core::nonblank_const!(ATTRIBUTE_DOCUMENT_NAME),
-                name.clone(),
-            );
-        }
-        if let Some(units) = &header.units {
-            attributes.insert(
+                &header.name,
+            ),
+            (
                 cadmpeg_core::nonblank_const!(ATTRIBUTE_UNITS),
-                units.clone(),
-            );
+                &header.units,
+            ),
+        ] {
+            let Some(text) = text else {
+                continue;
+            };
+            if insert_attribute_text(&mut attributes, key.clone(), text) {
+                losses.push(SolidcraftLossCode::HeaderControlsOmitted.note(format!(
+                    "source attribute {key} contained control characters that were omitted"
+                )));
+            }
         }
         attributes.insert(
             cadmpeg_core::nonblank_const!(ATTRIBUTE_FEATURES),
@@ -339,10 +347,9 @@ fn retained_records(
     match &source.package {
         Some(package) => {
             for name in package.roles().keys() {
-                let view = match package.member(ctx, name) {
-                    Ok(view) => view,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => package.stored(name)?,
+                let view = match package.readable_member(ctx, name)? {
+                    Some(view) => view,
+                    None => package.stored(name)?,
                 };
                 retain(name, view.window())?;
             }

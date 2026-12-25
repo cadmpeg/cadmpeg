@@ -18,8 +18,6 @@ pub(crate) struct DesignComponentItem {
     pub(crate) collection: Located<u32>,
 }
 
-rewrite_native_record!(DesignComponentItem, []; {item, collection});
-
 /// Whether `scope` can change the bodies of its component: it stores another
 /// history state than the one before it, or it stores none and is of a kind
 /// that can make a body.

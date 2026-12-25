@@ -4,7 +4,7 @@
 //! and charge a bound face that they do not support alone.
 
 use super::body_closures::stable_ref;
-use super::extrude_target::{changed_faces, exact_plane, Inputs};
+use super::extrude_target::{changed_faces, exact_plane, profile_frame, Inputs};
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::OwnNameFace;
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
@@ -168,16 +168,17 @@ impl StateChange<'_> {
             return false;
         }
         // Neither the cap at the start of an extrusion nor a side wall supports
-        // its end.
-        let ahead = |(origin, normal): Plane| {
+        // its end. The travel goes to a parallel plane on either side of the
+        // start plane, whatever its stored direction.
+        let off_start = |(origin, normal): Plane| {
             limit.start
                 || limit.travel.is_some_and(|(start, direction)| {
                     (normal.as_raw().dot(direction).abs() - 1.0).abs() <= self.angular_tolerance
-                        && origin.vector_from(start).dot(direction) > self.linear_tolerance
+                        && origin.vector_from(start).dot(direction).abs() > self.linear_tolerance
                 })
         };
         self.changed.contains(&face)
-            || plane.is_some_and(|plane| ahead(plane) && self.has_cap(plane))
+            || plane.is_some_and(|plane| off_start(plane) && self.has_cap(plane))
     }
 }
 
@@ -216,22 +217,8 @@ fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a
             start: true,
         });
     }
-    let frame = extrusion
-        .profile
-        .planar()
-        .and_then(|planar| planar.sketch())
-        .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
-        .map(|sketch| sketch.frame);
-    let direction = frame
-        .zip(travel.sign())
-        .and_then(|(frame, sign)| frame.normal.get().scale(sign).unit());
-    let start = frame.and_then(|frame| match travel.start {
-        TravelStart::ProfilePlane => Some(frame.origin.get()),
-        TravelStart::Offset(offset) => {
-            Some(frame.origin.get().translated(frame.normal.get(), offset))
-        }
-        TravelStart::Faces { .. } | TravelStart::Unread => None,
-    });
+    let frame = profile_frame(&extrusion.profile, sketches);
+    let sweep = frame.and_then(|frame| travel.sweep(&frame));
     let mut end = |end: &'a TravelEnd, sole: bool| {
         if let TravelEnd::Faces { group, offset } = end {
             limits.push(Limit {
@@ -243,10 +230,12 @@ fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a
                         distance,
                         profile_normal: frame
                             .and_then(|frame| UnitVector3::normalized(frame.normal.get())),
-                        travel: direction.filter(|_| sole),
+                        travel: sweep.map(|(direction, _)| direction).filter(|_| sole),
                     },
                 },
-                travel: start.zip(direction).filter(|_| sole),
+                travel: sweep
+                    .and_then(|(direction, start)| Some((start?, direction)))
+                    .filter(|_| sole),
                 start: false,
             });
         }
@@ -298,7 +287,7 @@ fn bind_limit(
         return;
     };
     let states = face_changes_across_state_chain(history, current, previous.state_id)
-        .zip(changed_faces(input.histories, history, current, previous))
+        .zip(changed_faces(history, current, previous))
         .zip(history.topology(current))
         .map(|((changed, touched), after)| StateChange {
             before: &before,

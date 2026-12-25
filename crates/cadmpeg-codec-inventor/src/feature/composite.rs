@@ -11,6 +11,7 @@ use cadmpeg_ir::ids::{BodyId, IdentityKey};
 use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
+use super::base;
 use super::body_selection::Scope;
 use super::node::Node;
 use super::result::FeatureResult;
@@ -212,13 +213,12 @@ fn current_body<'a>(
     {
         return None;
     }
-    let source = format!("B{carrier_token}:record:{carrier_ordinal}");
-    let mut matches = keys.iter().filter(|key| {
-        key.source_brep.as_deref() == Some(source.as_str())
-            && key.asm_body_key == Some(u64::from(link.entity_id))
-    });
-    let key = matches.next()?;
-    matches.next().is_none().then_some(key)
+    base::one(base::keyed_bodies(
+        link,
+        carrier_token,
+        carrier_ordinal,
+        keys,
+    ))
 }
 
 /// Resolve one composite to its ordered result links and current bodies. The

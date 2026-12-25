@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, IdentityKey};
 use cadmpeg_ir::topology::Color;
@@ -41,6 +41,20 @@ pub(super) enum Assignment<T> {
 }
 
 impl AppearancePlan {
+    /// Adds the binding `id` of `appearance` to `target`, as `object_id` states it.
+    pub(super) fn bind(
+        &mut self,
+        id: AppearanceBindingId,
+        target: AppearanceTarget,
+        appearance: &AppearanceId,
+        object_id: &str,
+    ) {
+        self.bindings.push(AppearanceBinding {
+            source_entity_id: Some(object_id.to_owned()),
+            ..AppearanceBinding::new(id, target, appearance.clone())
+        });
+    }
+
     pub(super) fn apply(self, ir: &mut CadIr) {
         if !self.body_updates.is_empty() {
             let mut bodies = ir

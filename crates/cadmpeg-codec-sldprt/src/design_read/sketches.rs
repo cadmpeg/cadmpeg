@@ -544,6 +544,34 @@ impl SketchGeometry {
             Definition::Native { .. } => return None,
         })
     }
+
+    /// The start and the end of the curve, where it has two.
+    pub(crate) fn ends(&self) -> Option<[Point2; 2]> {
+        let ends = match self.definition() {
+            SketchGeometryDefinition::Nurbs { curve } => curve.end_poles()?,
+            _ => self.planar_curve()?.ends()?,
+        };
+        Some(ends.map(FinitePoint2::get))
+    }
+
+    /// The ends of an edge on the curve. The edge of a circle and of a full
+    /// ellipse starts and ends at the parameter 0.
+    pub(crate) fn edge_ends(&self) -> Option<[Point2; 2]> {
+        self.ends().or_else(|| {
+            let curve = self.planar_curve().filter(PlanarCurve::closes)?;
+            Some([curve.conic_point(0.0)?.get(); 2])
+        })
+    }
+
+    /// Whether `point` lies within `tolerance` of the curve and of its bounds.
+    pub(crate) fn passes_through(&self, point: Point2, tolerance: f64) -> bool {
+        match self.definition() {
+            SketchGeometryDefinition::Nurbs { curve } => curve.passes_through(point, tolerance),
+            _ => self
+                .planar_curve()
+                .is_some_and(|curve| curve.passes_through(point, tolerance)),
+        }
+    }
 }
 
 impl TryFrom<SketchGeometryDefinition> for SketchGeometry {

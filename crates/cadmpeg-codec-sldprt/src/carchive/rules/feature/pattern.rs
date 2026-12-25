@@ -5,11 +5,13 @@
 use super::axis::axistail;
 use super::dimension::DISPLAY;
 use super::{
-    bodyhead, feature, isclass, item1, named_object_has_id, named_object_start, next_named_object,
-    objat, u32s, units_after_head, ver_or, M12345, PATTERN_INSTANCE_LIMIT, PMARK,
-    REVOLVE_HEAD_REACH,
+    body_selector, bodyhead, feature, isclass, item1, named_object_has_id, named_object_start,
+    next_named_object, objat, u32s, units_after_head, ver_or, M12345, PATTERN_INSTANCE_LIMIT,
+    PMARK, REVOLVE_HEAD_REACH,
 };
-use crate::carchive::reader::{bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, V};
+use crate::carchive::reader::{
+    bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, WalkedMirror, V,
+};
 use cadmpeg_core::decode::View;
 
 /// The most bytes before a pattern's matrix index helper.
@@ -176,16 +178,13 @@ pub(super) fn pattern_body_count(list: &Ptr) -> Option<usize> {
         .then_some(entries.len())
 }
 
-/// One of a body pattern's two identifier rosters: a u32 count, that many u32,
-/// a u32 word (i32 `-1`, `0` or another value) and eight zero bytes.
-fn pattern_body_ids(reader: &mut Reader<'_>) -> Res<Vec<V>> {
-    let count = reader.u32()?;
-    if count > PATTERN_BODY_ID_LIMIT {
-        return Err(bad("pattern body identifier count"));
+/// One of a body pattern's two identifier rosters: a body selector whose last two words are
+/// zero.
+pub(super) fn pattern_body_ids(reader: &mut Reader<'_>) -> Res<Vec<V>> {
+    let (ids, _) = body_selector(reader)?;
+    if !reader.zeros(reader.p - 8, 8) {
+        return Err(bad("pattern body identifier zeros"));
     }
-    let ids = u32s(reader, count)?;
-    reader.u32()?;
-    reader.expect_zeros(8, "pattern body identifier zeros")?;
     Ok(ids)
 }
 
@@ -304,7 +303,7 @@ pub(super) fn pattern_body_end(
     Ok(end.ok())
 }
 
-/// The most body identifiers a pattern's roster states.
+/// The most body identifiers of a counted end row.
 const PATTERN_BODY_ID_LIMIT: u32 = 64;
 /// The most rows a circular pattern's counted end states.
 const PATTERN_BODY_ROW_LIMIT: u32 = 4096;
@@ -697,6 +696,12 @@ fn pattern_fields(
         reader.st.sk.set_mirror(false);
         let pl = pl?;
         reader.note_pattern_mirror_plane(site, &pl);
+        if let (V::Str(name), Some(plane)) = (count.get("name"), reader.entity_from(site)) {
+            reader.mirrors.push(WalkedMirror {
+                name: name.clone(),
+                plane,
+            });
+        }
         if pl.obj_class() == Some("moCompFace_c") {
             // The face's handle block and plane values up to the next named object.
             let Some(next) = reader

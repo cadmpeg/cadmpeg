@@ -30,6 +30,7 @@
 
 use crate::{fast_map, FastMap};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::declared_measures::DeclaredQuantity;
@@ -220,68 +221,225 @@ impl<'ir> MeasureSession<'_, 'ir> {
     /// traversal by vertex identity, and the faces with a ring left
     /// unchecked when the face's slice ran out.
     fn ring_findings(&self, pass: &PassAllowance) -> (Vec<Finding>, BTreeSet<&'ir str>) {
+        self.ring_findings_with_workers(pass, cadmpeg_core::parallelism())
+            .0
+    }
+
+    /// Runs [`Self::ring_findings`] with an explicit worker count, returning
+    /// the findings/unchecked set alongside how many prefix faces committed
+    /// through the parallel frontier.
+    fn ring_findings_with_workers(
+        &self,
+        pass: &PassAllowance,
+        workers: usize,
+    ) -> ((Vec<Finding>, BTreeSet<&'ir str>), usize) {
+        const RING_BATCH_CAP: usize = 32;
+        struct RingFrontier {
+            next: usize,
+            reserved: usize,
+            active: usize,
+            results: Vec<Option<(Vec<Finding>, bool, usize)>>,
+        }
+
+        let faces = &self.input.ir.geometry.faces;
+        if faces.len() < 64 || workers <= 1 {
+            return (self.ring_findings_range(faces, pass), 0);
+        }
+        let face_limit = pass.face_limit();
+        let edge_limit = pass.edge_limit();
+        let Some(spare) = pass.remaining().checked_sub(face_limit) else {
+            return (self.ring_findings_range(faces, pass), 0);
+        };
+        if face_limit == 0 || spare < face_limit {
+            return (self.ring_findings_range(faces, pass), 0);
+        }
+
+        let frontier = Mutex::new(RingFrontier {
+            next: 0,
+            reserved: 0,
+            active: 0,
+            results: std::iter::repeat_with(|| None).take(faces.len()).collect(),
+        });
+        let cvar = Condvar::new();
+        let worker_count = workers.min(faces.len());
+        cadmpeg_core::parallelism::Schedule::at_once(worker_count).map(worker_count, |_| loop {
+            let range = {
+                let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
+                loop {
+                    let avail_slots = spare
+                        .checked_sub(state.reserved)
+                        .map_or(0, |rem| rem / face_limit);
+                    if state.next < faces.len() && avail_slots > 0 {
+                        let remaining_faces = faces.len() - state.next;
+                        let target_batch = (avail_slots / worker_count).clamp(1, RING_BATCH_CAP);
+                        let batch = target_batch.min(avail_slots).min(remaining_faces);
+                        let Some(reserve) = batch.checked_mul(face_limit) else {
+                            cvar.notify_all();
+                            return;
+                        };
+                        let Some(next_reserved) = state.reserved.checked_add(reserve) else {
+                            cvar.notify_all();
+                            return;
+                        };
+                        let start = state.next;
+                        let end = start + batch;
+                        state.next = end;
+                        state.reserved = next_reserved;
+                        state.active += 1;
+                        break (start, end, reserve);
+                    }
+                    if state.active == 0 || state.next >= faces.len() {
+                        cvar.notify_all();
+                        return;
+                    }
+                    state = cvar.wait(state).unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+            let (start, end, reserve) = range;
+            let mut batch_out = Vec::with_capacity(end - start);
+            let mut batch_used = 0_usize;
+            for face in &faces[start..end] {
+                let local_pass = PassAllowance::with_limits(face_limit, face_limit, edge_limit);
+                let slice = local_pass.face_slice();
+                let (face_findings, face_unchecked) = self.ring_findings_with_slice(face, &slice);
+                drop(slice);
+                let face_used = local_pass.used().min(face_limit);
+                batch_used = batch_used.checked_add(face_used).unwrap_or(reserve);
+                batch_out.push((face_findings, face_unchecked, face_used));
+            }
+            let refund = reserve.checked_sub(batch_used);
+            let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
+            for (offset, entry) in batch_out.into_iter().enumerate() {
+                state.results[start + offset] = Some(entry);
+            }
+            if let Some(next_reserved) =
+                refund.and_then(|refund| state.reserved.checked_sub(refund))
+            {
+                state.reserved = next_reserved;
+            }
+            state.active -= 1;
+            cvar.notify_all();
+        });
+
+        let state = frontier
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut findings = Vec::new();
         let mut unchecked = BTreeSet::new();
-        for face in &self.input.ir.geometry.faces {
-            let slice = pass.face_slice();
-            for loop_id in face.loops.stated() {
-                let Some(face_loop) = self.owners.loop_(loop_id.as_str()) else {
-                    continue;
-                };
-                let LoopBoundary::Ring(ring) = &face_loop.boundary else {
-                    continue;
-                };
-                let Some(coedges) = ring
-                    .coedges()
-                    .iter()
-                    .map(|coedge| self.owners.coedge(coedge.as_str()))
-                    .collect::<Option<Vec<_>>>()
-                else {
-                    continue;
-                };
-                let ends: Vec<(&str, &str)> = coedges
-                    .iter()
-                    .map(|coedge| self.owners.oriented_ends(coedge))
-                    .collect();
-                let Some(steps) = slice.remaining().checked_sub(ends.len()) else {
-                    unchecked.insert(face.id.as_str());
-                    break;
-                };
-                let (result, work) = traverse_counted(&ends, steps);
-                if slice.charge(work).is_err() {
-                    unchecked.insert(face.id.as_str());
-                    break;
-                }
-                let message = match result {
-                    Ok(traversal) => match traversal.listed {
-                        ListedOrder::Traversal => continue,
-                        ListedOrder::Reversed => {
-                            "the ring lists its coedges in reversed traversal order"
-                        }
-                        ListedOrder::Other => "the ring lists its coedges out of traversal order",
-                    },
-                    Err(LoopOrderError::Failed) => {
-                        "the ring's coedges form no closed traversal by vertex identity"
-                    }
-                    Err(LoopOrderError::Ambiguous) => {
-                        "the ring's coedges are not listed in traversal order and form several \
-                         closed traversals"
-                    }
-                    Err(LoopOrderError::Exhausted) => {
-                        unchecked.insert(face.id.as_str());
-                        continue;
-                    }
-                };
-                findings.push(warning(
-                    (
-                        Check::RingOrder,
-                        cadmpeg_ir::rule_name!("measure/findings.loop-coedge-ring-order"),
-                    ),
-                    face_loop.id.as_str(),
-                    vec![face.id.as_str().to_owned()],
-                    message.to_owned(),
-                ));
+        let mut committed = 0_usize;
+        let mut total_used = 0_usize;
+        for (idx, entry) in state.results.into_iter().enumerate() {
+            let Some((face_findings, face_unchecked, face_used)) = entry else {
+                break;
+            };
+            let Some(next_used) = total_used.checked_add(face_used) else {
+                break;
+            };
+            if next_used > spare {
+                break;
             }
+            total_used = next_used;
+            findings.extend(face_findings);
+            if face_unchecked {
+                unchecked.insert(faces[idx].id.as_str());
+            }
+            committed = idx + 1;
+        }
+        if total_used > 0 {
+            // discarded-value: frontier reservations kept total_used <= spare < pass.remaining().
+            let _ = pass.charge_committed(total_used);
+        }
+        if committed < faces.len() {
+            let (tail_findings, tail_unchecked) =
+                self.ring_findings_range(&faces[committed..], pass);
+            findings.extend(tail_findings);
+            unchecked.extend(tail_unchecked);
+        }
+        ((findings, unchecked), committed)
+    }
+
+    fn ring_findings_range(
+        &self,
+        faces: &'ir [Face],
+        pass: &PassAllowance,
+    ) -> (Vec<Finding>, BTreeSet<&'ir str>) {
+        let mut findings = Vec::new();
+        let mut unchecked = BTreeSet::new();
+        for face in faces {
+            let slice = pass.face_slice();
+            let (face_findings, face_unchecked) = self.ring_findings_with_slice(face, &slice);
+            findings.extend(face_findings);
+            if face_unchecked {
+                unchecked.insert(face.id.as_str());
+            }
+        }
+        (findings, unchecked)
+    }
+
+    fn ring_findings_with_slice(
+        &self,
+        face: &'ir Face,
+        slice: &crate::budget::ItemBudget<'_>,
+    ) -> (Vec<Finding>, bool) {
+        let mut findings = Vec::new();
+        let mut unchecked = false;
+        for loop_id in face.loops.stated() {
+            let Some(face_loop) = self.owners.loop_(loop_id.as_str()) else {
+                continue;
+            };
+            let LoopBoundary::Ring(ring) = &face_loop.boundary else {
+                continue;
+            };
+            let Some(coedges) = ring
+                .coedges()
+                .iter()
+                .map(|coedge| self.owners.coedge(coedge.as_str()))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let ends: Vec<(&str, &str)> = coedges
+                .iter()
+                .map(|coedge| self.owners.oriented_ends(coedge))
+                .collect();
+            let Some(steps) = slice.remaining().checked_sub(ends.len()) else {
+                unchecked = true;
+                break;
+            };
+            let (result, work) = traverse_counted(&ends, steps);
+            if slice.charge(work).is_err() {
+                unchecked = true;
+                break;
+            }
+            let message = match result {
+                Ok(traversal) => match traversal.listed {
+                    ListedOrder::Traversal => continue,
+                    ListedOrder::Reversed => {
+                        "the ring lists its coedges in reversed traversal order"
+                    }
+                    ListedOrder::Other => "the ring lists its coedges out of traversal order",
+                },
+                Err(LoopOrderError::Failed) => {
+                    "the ring's coedges form no closed traversal by vertex identity"
+                }
+                Err(LoopOrderError::Ambiguous) => {
+                    "the ring's coedges are not listed in traversal order and form several \
+                     closed traversals"
+                }
+                Err(LoopOrderError::Exhausted) => {
+                    unchecked = true;
+                    continue;
+                }
+            };
+            findings.push(warning(
+                (
+                    Check::RingOrder,
+                    cadmpeg_ir::rule_name!("measure/findings.loop-coedge-ring-order"),
+                ),
+                face_loop.id.as_str(),
+                vec![face.id.as_str().to_owned()],
+                message.to_owned(),
+            ));
         }
         (findings, unchecked)
     }
@@ -506,6 +664,16 @@ impl<'ir> Stage<'_, 'ir> {
         faces: &[(&'ir Face, FaceNeeds)],
         work: Work,
     ) -> Result<Vec<(FaceResult<'ir>, bool)>, ResourceLimit> {
+        self.faces_with_reuse(measured, faces, work, false)
+    }
+
+    fn faces_with_reuse(
+        &self,
+        measured: &Measured<'ir>,
+        faces: &[(&'ir Face, FaceNeeds)],
+        work: Work,
+        reuse_cached: bool,
+    ) -> Result<Vec<(FaceResult<'ir>, bool)>, ResourceLimit> {
         let owners = &self.measurer.owners;
         let index: &ModelIndex<'ir> = &owners.index;
         let fidelity = self.measurer.input.fidelity;
@@ -532,7 +700,18 @@ impl<'ir> Stage<'_, 'ir> {
                     placement: placement_in(placements, body),
                     flux_origin: body.and_then(|body| measured.origins.get(body).copied()),
                 };
-                input.measure_for(&eval, face, needs)
+                if reuse_cached {
+                    let prev = measured.faces.get(face.id.as_str());
+                    input.measure_with_cached(
+                        &eval,
+                        face,
+                        needs,
+                        prev.and_then(|r| r.chart.as_ref()),
+                        prev.and_then(|r| r.span_bases.as_ref()),
+                    )
+                } else {
+                    input.measure_for(&eval, face, needs)
+                }
             },
         )
     }
@@ -610,7 +789,7 @@ impl<'ir> Stage<'_, 'ir> {
             })
             .filter_map(|(face, needs)| owners.face(face).map(|face| (face, needs)))
             .collect();
-        let results = self.faces(measured, &detailed, Work::Orientation)?;
+        let results = self.faces_with_reuse(measured, &detailed, Work::Orientation, true)?;
         for ((face, _), (result, exhausted)) in detailed.into_iter().zip(results) {
             if !exhausted {
                 measured.faces.insert(face.id.as_str(), result);
@@ -1523,5 +1702,141 @@ mod tests {
             0,
             "workers must not jump ahead to evaluate ultra-heavy tail faces past the prefix cutoff"
         );
+    }
+
+    #[test]
+    fn ring_findings_parallel_matches_serial_and_starvation() {
+        let base = defective_cube();
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let surf = base.geometry.surfaces[0].clone();
+        let shell = base.geometry.shells[0].clone();
+        ir.geometry.surfaces.push(surf);
+        ir.geometry.shells.push(shell);
+        // Replicate the defective cube's faces/loops/coedges/edges/vertices 14× (84 faces >= 64).
+        for rep in 0..14_usize {
+            let remap = |s: &str| format!("{s}_r{rep}");
+            for v in &base.geometry.vertices {
+                let mut v = v.clone();
+                v.id = cadmpeg_ir::ids::VertexId::mint(remap(v.id.as_str())).unwrap();
+                ir.geometry.vertices.push(v);
+            }
+            for e in &base.geometry.edges {
+                let mut e = e.clone();
+                e.id = cadmpeg_ir::ids::EdgeId::mint(remap(e.id.as_str())).unwrap();
+                e.ends = e.ends.map(|ends| cadmpeg_ir::topology::EdgeEnds {
+                    start: cadmpeg_ir::ids::VertexId::mint(remap(ends.start.as_str())).unwrap(),
+                    end: cadmpeg_ir::ids::VertexId::mint(remap(ends.end.as_str())).unwrap(),
+                });
+                ir.geometry.edges.push(e);
+            }
+            for c in &base.geometry.coedges {
+                let mut c = c.clone();
+                c.id = cadmpeg_ir::ids::CoedgeId::mint(remap(c.id.as_str())).unwrap();
+                c.edge = cadmpeg_ir::ids::EdgeId::mint(remap(c.edge.as_str())).unwrap();
+                c.owner_loop = cadmpeg_ir::ids::LoopId::mint(remap(c.owner_loop.as_str())).unwrap();
+                c.radial_next =
+                    cadmpeg_ir::ids::CoedgeId::mint(remap(c.radial_next.as_str())).unwrap();
+                ir.geometry.coedges.push(c);
+            }
+            for lp in &base.geometry.loops {
+                let mut lp = lp.clone();
+                lp.id = cadmpeg_ir::ids::LoopId::mint(remap(lp.id.as_str())).unwrap();
+                lp.face = cadmpeg_ir::ids::FaceId::mint(remap(lp.face.as_str())).unwrap();
+                let coedges: Vec<_> = lp
+                    .coedges()
+                    .iter()
+                    .map(|id| cadmpeg_ir::ids::CoedgeId::mint(remap(id.as_str())).unwrap())
+                    .collect();
+                lp.boundary = cadmpeg_ir::topology::LoopBoundary::Ring(
+                    cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new()).unwrap(),
+                );
+                ir.geometry.loops.push(lp);
+            }
+            for f in &base.geometry.faces {
+                let mut f = f.clone();
+                f.id = cadmpeg_ir::ids::FaceId::mint(remap(f.id.as_str())).unwrap();
+                f.loops = match &f.loops {
+                    cadmpeg_ir::topology::FaceLoops::Classified { outer, inner } => {
+                        cadmpeg_ir::topology::FaceLoops::Classified {
+                            outer: cadmpeg_ir::ids::LoopId::mint(remap(outer.as_str())).unwrap(),
+                            inner: inner
+                                .iter()
+                                .map(|id| {
+                                    cadmpeg_ir::ids::LoopId::mint(remap(id.as_str())).unwrap()
+                                })
+                                .collect(),
+                        }
+                    }
+                    cadmpeg_ir::topology::FaceLoops::Unspecified { loops } => {
+                        cadmpeg_ir::topology::FaceLoops::Unspecified {
+                            loops: loops
+                                .iter()
+                                .map(|id| {
+                                    cadmpeg_ir::ids::LoopId::mint(remap(id.as_str())).unwrap()
+                                })
+                                .collect(),
+                        }
+                    }
+                    other => other.clone(),
+                };
+                ir.geometry.faces.push(f);
+            }
+        }
+        assert!(ir.geometry.faces.len() >= 64);
+        let session = MeasureSession::new(
+            MeasureInput {
+                ir: &ir,
+                fidelity: None,
+                geometry_transferred: true,
+            },
+            MeasureOptions::default(),
+        );
+        let pass_full_par = PassAllowance::with_limits(1 << 20, 1000, 1000);
+        let pass_full_ser = PassAllowance::with_limits(1 << 20, 1000, 1000);
+        let ((f_par, u_par), committed_full) =
+            session.ring_findings_with_workers(&pass_full_par, 8);
+        let (f_ser, u_ser) = session.ring_findings_range(&ir.geometry.faces, &pass_full_ser);
+        assert_eq!(f_par, f_ser);
+        assert_eq!(u_par, u_ser);
+        assert_eq!(pass_full_par.used(), pass_full_ser.used());
+        assert_eq!(committed_full, ir.geometry.faces.len());
+        assert!(!f_par.is_empty());
+
+        // Per-face cap exhaustion with plenty of pass allowance must commit
+        // all faces in parallel without falling back serially.
+        let pass_cap_par = PassAllowance::with_limits(1 << 20, 4, 4);
+        let pass_cap_ser = PassAllowance::with_limits(1 << 20, 4, 4);
+        let ((cf_par, cu_par), committed_cap) =
+            session.ring_findings_with_workers(&pass_cap_par, 8);
+        let (cf_ser, cu_ser) = session.ring_findings_range(&ir.geometry.faces, &pass_cap_ser);
+        assert_eq!(cf_par, cf_ser);
+        assert_eq!(cu_par, cu_ser);
+        assert_eq!(pass_cap_par.used(), pass_cap_ser.used());
+        assert_eq!(committed_cap, ir.geometry.faces.len());
+        assert!(!cu_par.is_empty());
+
+        // Tight pass allowance stops dispatching at the prefix cutoff and
+        // matches serial findings, unchecked faces, and work usage exactly.
+        let pass_cut_par = PassAllowance::with_limits(160, 40, 40);
+        let pass_cut_ser = PassAllowance::with_limits(160, 40, 40);
+        let ((xf_par, xu_par), committed_cut) =
+            session.ring_findings_with_workers(&pass_cut_par, 8);
+        let (xf_ser, xu_ser) = session.ring_findings_range(&ir.geometry.faces, &pass_cut_ser);
+        assert_eq!(xf_par, xf_ser);
+        assert_eq!(xu_par, xu_ser);
+        assert_eq!(pass_cut_par.used(), pass_cut_ser.used());
+        assert!(committed_cut > 0 && committed_cut < ir.geometry.faces.len());
+        assert!(!xu_par.is_empty());
+
+        let pass_tight_par = PassAllowance::with_limits(25, 1000, 1000);
+        let pass_tight_ser = PassAllowance::with_limits(25, 1000, 1000);
+        let ((tf_par, tu_par), committed_tight) =
+            session.ring_findings_with_workers(&pass_tight_par, 8);
+        let (tf_ser, tu_ser) = session.ring_findings_range(&ir.geometry.faces, &pass_tight_ser);
+        assert_eq!(tf_par, tf_ser);
+        assert_eq!(tu_par, tu_ser);
+        assert_eq!(pass_tight_par.used(), pass_tight_ser.used());
+        assert_eq!(committed_tight, 0);
+        assert!(!tu_par.is_empty());
     }
 }

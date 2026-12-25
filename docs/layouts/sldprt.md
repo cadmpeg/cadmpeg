@@ -2744,6 +2744,7 @@ Parsed by:
 | 123 | 8 | `unit_second` | `f64` | little | spec | f64 `1` at +123 · value `1.0` |
 | 131 | 8 | `unit_third` | `f64` | little | spec | f64 `1` at +131 · value `1.0` |
 | 160 | 16 | `flags_lead` | `bytes[16]` | little | spec | the sixteen bytes `01 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00` at +160 · value `[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` |
+| 188 | 4 | `merge` | `u32` | little | spec | `0` for a result of its own, `1` or `2` for a join. |
 | 192 | 9 | `flags_tail` | `bytes[9]` | little | spec | the nine bytes `01 01 01 01 01 00 00 00 00` at +192 · value `[1, 1, 1, 1, 1, 0, 0, 0, 0]` |
 
 Unstated regions:
@@ -2755,7 +2756,7 @@ Unstated regions:
 - `64..72` (8 B): The two u32 words at +64; their meaning is open item DR-1191.
 - `96..99` (3 B): The three bytes at +96; their meaning is open item DR-1191.
 - `139..160` (21 B): The 21 bytes at +139; their meaning is open item DR-1191.
-- `176..192` (16 B): The sixteen bytes at +176; their meaning is open item DR-1191.
+- `176..188` (12 B): The twelve bytes at +176; their meaning is open item DR-1191.
 
 ## `axis_tail_version_15000_prefix`
 
@@ -3998,7 +3999,7 @@ Spec §2 · layout: byte offsets · size: 25 B
 Offsets begin after the type and optional first-of-type schema marker. This layout uses short XMT/pointer fields; extended indices shift subsequent fields.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
+- `crates/cadmpeg-parasolid/src/records/primary.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -4023,7 +4024,7 @@ Spec §2 · layout: byte offsets · size: 8 B
 Relative to the end of the schema token. Zero user-field width and a first BODY define this supported construction-stream prefix.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
+- `crates/cadmpeg-parasolid/src/records/primary.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -4869,13 +4870,20 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `scale` | `f64` | little | spec | The options hold f64 `1` at +8 · value `1.0` |
+| 35 | 1 | `thin` | `u8` | little | spec | a thin byte (`0` or `1`) at +35 |
+| 36 | 8 | `thickness` | `f64` | little | spec | the wall thickness as an f64 in metres at +36 |
+| 44 | 8 | `second_thickness` | `f64` | little | spec | a second f64 thickness at +44 |
+| 52 | 4 | `wall_type` | `u32` | little | spec | the u32 wall type at +52 |
 | 86 | 2 | `circular_section` | `u16` | little | spec | Their circular-section selector u16 |
 | 88 | 2 | `section_word` | `u16` | little | spec | A zero section word follows the selector · value `0` |
 | 90 | 8 | `diameter` | `f64` | little | spec | The section diameter f64 is in metres |
 
 Unstated regions:
 
-- `0..86` (86 B): Sweep options before the section fields.
+- `0..8` (8 B): Sweep options before the f64 1.
+- `16..35` (19 B): Sweep options between the f64 1 and the thin byte.
+- `56..86` (30 B): Sweep options between the wall type and the section fields.
 - `98..105` (7 B): Sweep options after the section diameter.
 
 ## `sweep_reference_blob_trailer`

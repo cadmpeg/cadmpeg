@@ -43,4 +43,5 @@ mod listed_curves;
 mod profile_curves;
 mod profile_points;
 mod spatial;
+mod spatial_arc;
 mod spatial_boundaries;

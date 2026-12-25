@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Records and queries of assembly fixtures.
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::assembly::Place;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::document::EntityRewrite;
+use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind, Storage};
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -27,6 +32,39 @@ pub fn part_definition(id: &str, bodies: Vec<BodyId>) -> ProductDefinition {
     definition.kind = Some(ProductDefinitionKind::Part);
     definition.bodies = bodies;
     definition
+}
+
+/// Moves each identity of the unit cube into the `spare` namespace.
+struct IntoSpare<'c> {
+    ctx: &'c DecodeContext<'c>,
+}
+
+impl EntityRewrite for IntoSpare<'_> {
+    type Error = CodecError;
+
+    fn rewrite<T: RewriteIdentities>(&mut self, entity: T) -> Result<T, CodecError> {
+        let mut map = IdentityMap::new(|id: &str| Ok(id.replacen(":cube:", ":spare:", 1)));
+        let entity = entity.rewrite_identities(self.ctx, &mut map)?;
+        map.finish()?;
+        Ok(entity)
+    }
+}
+
+/// The unit cube, and as the second body a copy of it that shares no record
+/// with it.
+///
+/// # Panics
+///
+/// Panics if the unit cube is not admitted.
+#[must_use]
+pub fn two_cubes() -> CadIr {
+    let cube = || unit_cube().expect("unit cube fixture is admitted");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut ir = cube();
+    ir.geometry
+        .extend_rewritten(cube().geometry, &mut IntoSpare { ctx: &ctx })
+        .expect("rewrite the second cube");
+    ir
 }
 
 /// The placement that moves by (`x`, `y`, `z`).
@@ -86,7 +124,7 @@ pub fn push_placing_timeline(ir: &mut CadIr, occurrence: &OccurrenceId, built: b
         }),
         placement: None,
     });
-    ir.design.scope_entry(&owner).roots.push(timeline);
+    ir.scope_entry(&owner).roots.push(timeline);
 }
 
 /// The occurrences from a root definition's occurrence down to `id`, when

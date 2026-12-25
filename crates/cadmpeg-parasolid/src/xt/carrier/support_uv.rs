@@ -40,6 +40,7 @@ use cadmpeg_core::decode::{work_units, DecodeContext, Forked, ResourceLimit, Wor
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::{analytic_surface_parameters, finite_or_refusal};
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
@@ -51,7 +52,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 #[cfg(test)]
@@ -522,14 +524,37 @@ fn support_uv_lane_matches_surface_with_budget(
     else {
         return Ok(false);
     };
-    for (uv, point) in values.iter().zip(points) {
+    lane_lies_on_chart(
+        index,
+        (surface, geometry),
+        points,
+        values.iter().map(|uv| {
+            if uv.iter().any(|value| missing_support_parameter(*value)) {
+                return None;
+            }
+            support_surface_parameters(index, geometry, **uv).map(FinitePoint2::get)
+        }),
+        fit_tolerance,
+        geometry_budget,
+    )
+}
+
+/// Whether each pair of `lane`, in model parameters, evaluates on `surface`
+/// within `tolerance` of its chart point. False from the first pair that has
+/// no value.
+fn lane_lies_on_chart(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    (surface, geometry): (&SurfaceId, &SurfaceGeometry),
+    points: &[Point3],
+    lane: impl Iterator<Item = Option<Point2>>,
+    tolerance: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+    for (uv, point) in lane.zip(points) {
         if geometry_budget.exhausted() {
             return Ok(false);
         }
-        if uv.iter().any(|value| missing_support_parameter(*value)) {
-            return Ok(false);
-        }
-        let Some(uv) = support_surface_parameters(index, geometry, **uv) else {
+        let Some(uv) = uv else {
             return Ok(false);
         };
         let Some(candidate) = decoded_surface_point_with_geometry_and_budget(
@@ -544,7 +569,7 @@ fn support_uv_lane_matches_surface_with_budget(
         else {
             return Ok(false);
         };
-        if Point3::distance(candidate, *point) > fit_tolerance {
+        if Point3::distance(candidate, *point) > tolerance {
             return Ok(false);
         }
     }
@@ -581,24 +606,14 @@ pub(crate) fn serialized_lane_transfers(
     };
     let tolerance =
         with_blend_spine_tolerance(index, surface, chordal_error, SpineTolerance::Stated);
-    for (uv, point) in lane.iter().zip(points) {
-        let Some(candidate) = decoded_surface_point_with_geometry_and_budget(
-            index,
-            surface,
-            geometry,
-            uv.u,
-            uv.v,
-            0,
-            geometry_budget,
-        )?
-        else {
-            return Ok(false);
-        };
-        if Point3::distance(candidate, *point) > tolerance {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    lane_lies_on_chart(
+        index,
+        (surface, geometry),
+        points,
+        lane.iter().copied().map(Some),
+        tolerance,
+        geometry_budget,
+    )
 }
 
 fn assign_ext11_support_uv_to_surfaces_with_index(
@@ -1054,98 +1069,24 @@ pub(crate) fn complete_ext11_support_uv_with_budget_and_workers(
             missing,
         });
     }
-    let mut assigned_list = Vec::new();
-    let workers = workers.max(1);
-    if tasks.len() >= 4 && workers > 1 {
-        attempt_in_order_conflict_aware(
-            (geometry_budget.ctx, workers),
-            &tasks,
-            &mut BlendGrids::new(),
-            || {
-                (!geometry_budget.exhausted())
-                    .then(|| geometry_budget.frozen_blend_frame_cache())
-                    .flatten()
-                    .map(|frozen| (frozen, geometry_budget.remaining()))
-            },
-            (
-                |task: &Ext11Task<'_>| {
-                    [
-                        is_blend_surface(&model_index, task.surfaces[0])
-                            .then_some(task.surfaces[0]),
-                        is_blend_surface(&model_index, task.surfaces[1])
-                            .then_some(task.surfaces[1]),
-                    ]
-                },
-                |_: &BlendGrids, surface: &SurfaceId| {
-                    geometry_budget
-                        .blend_frame_cache()
-                        .borrow()
-                        .has_surface_warm(surface)
-                },
-            ),
-            |ctx, (frozen, allowance), _, task| {
-                let work = GeometryWorkBudget::forked(ctx, *allowance, frozen);
-                let assigned = assign_ext11_support_uv_to_surfaces_with_index(
-                    &model_index,
-                    task.surfaces,
-                    &task.points,
-                    task.fit_tolerance,
-                    task.ext11,
-                    &work,
-                )
-                .ok()?;
-                Some((
-                    assigned,
-                    work.consumed(),
-                    work.exhausted(),
-                    work.into_blend_frame_fork()?,
-                ))
-            },
-            |_, task, fork| {
-                let admitted = fork.filter(|fork| {
-                    let (_, work, exhausted, blend_frames) = &fork.value;
-                    !*exhausted
-                        && !geometry_budget.exhausted()
-                        && geometry_budget.remaining() >= *work
-                        && geometry_budget.admits_blend_frame_fork(blend_frames)
-                        && geometry_budget.ctx.commit_fork(fork)
-                });
-                match admitted {
-                    Some(fork) => {
-                        let (assigned, work, _, blend_frames) = fork.value;
-                        geometry_budget.absorb_blend_frame_fork(blend_frames);
-                        let consumed = geometry_budget.consume_work(work);
-                        debug_assert!(consumed.is_ok());
-                        assigned_list.push(assigned);
-                        Ok(TakeOutcome::Committed)
-                    }
-                    None => {
-                        let assigned = assign_ext11_support_uv_to_surfaces_with_index(
-                            &model_index,
-                            task.surfaces,
-                            &task.points,
-                            task.fit_tolerance,
-                            task.ext11,
-                            geometry_budget,
-                        )?;
-                        assigned_list.push(assigned);
-                        Ok(TakeOutcome::ReplayedSerial)
-                    }
-                }
-            },
-        )?;
-    } else {
-        for task in &tasks {
-            assigned_list.push(assign_ext11_support_uv_to_surfaces_with_index(
+    let assigned_list = evaluate_in_order(
+        (&tasks, if tasks.len() >= 4 { workers } else { 1 }),
+        geometry_budget,
+        |task| {
+            task.surfaces
+                .map(|surface| is_blend_surface(&model_index, surface).then_some(surface))
+        },
+        |task, budget| {
+            assign_ext11_support_uv_to_surfaces_with_index(
                 &model_index,
                 task.surfaces,
                 &task.points,
                 task.fit_tolerance,
                 task.ext11,
-                geometry_budget,
-            )?);
-        }
-    }
+                budget,
+            )
+        },
+    )?;
     let mut replacements = Vec::new();
     for (task, assigned) in tasks.into_iter().zip(assigned_list) {
         let Some(assigned) = assigned else {
@@ -2580,6 +2521,73 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
         speculate,
         take,
     )
+}
+
+/// Evaluate `tasks` on up to `workers` threads into one value for each, in
+/// task order. `blend_supports` names the blend surfaces an evaluation reads
+/// frames of.
+///
+/// A value from a fork stands only where the tasks before it left the fork's
+/// reads and allowance valid, so the values and the charges to `budget` do not
+/// depend on `workers`.
+///
+/// # Errors
+///
+/// Propagates the first refusal of an evaluation on `budget`.
+pub(super) fn evaluate_in_order<'t, T: Sync, R: Send>(
+    (tasks, workers): (&'t [T], usize),
+    budget: &GeometryWorkBudget<'_>,
+    blend_supports: impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
+    evaluate: impl Fn(&'t T, &GeometryWorkBudget<'_>) -> Result<R, cadmpeg_core::CodecError> + Sync,
+) -> Result<Vec<R>, cadmpeg_core::CodecError> {
+    let mut values = Vec::new();
+    attempt_in_order_conflict_aware(
+        (budget.ctx, workers.max(1)),
+        tasks,
+        &mut BlendGrids::new(),
+        || {
+            (!budget.exhausted())
+                .then(|| budget.frozen_blend_frame_cache())
+                .flatten()
+                .map(|frozen| (frozen, budget.remaining()))
+        },
+        (blend_supports, |_, surface| {
+            budget
+                .blend_frame_cache()
+                .borrow()
+                .has_surface_warm(surface)
+        }),
+        |ctx, (frozen, allowance), _, task| {
+            let work = GeometryWorkBudget::forked(ctx, *allowance, frozen);
+            let value = evaluate(task, &work).ok()?;
+            if work.exhausted() {
+                return None;
+            }
+            Some((value, work.consumed(), work.into_blend_frame_fork()?))
+        },
+        |_, task, fork| {
+            let accepted = fork.filter(|fork| {
+                let (_, work, frames) = &fork.value;
+                !budget.exhausted()
+                    && budget.remaining() >= *work
+                    && budget.admits_blend_frame_fork(frames)
+                    && budget.ctx.commit_fork(fork)
+            });
+            let (value, outcome) = match accepted {
+                Some(fork) => {
+                    let (value, work, frames) = fork.value;
+                    budget.absorb_blend_frame_fork(frames);
+                    let charged = budget.consume_work(work);
+                    debug_assert!(charged.is_ok());
+                    (value, TakeOutcome::Committed)
+                }
+                None => (evaluate(task, budget)?, TakeOutcome::ReplayedSerial),
+            };
+            values.push(value);
+            Ok(outcome)
+        },
+    )?;
+    Ok(values)
 }
 
 pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: Sync, R: Send>(
@@ -5044,95 +5052,34 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         }
         // Sort to match canonical BTreeMap<(CurveId, SurfaceId), _> order.
         endpoint_tasks.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        if !endpoint_tasks.is_empty() {
-            let workers = workers.max(1);
-            let projections = super::geometry_work::projections::Projections::current();
-            attempt_in_order_conflict_aware(
-                (
-                    geometry_budget.ctx,
-                    if endpoint_tasks.len() >= 4 {
-                        workers
-                    } else {
-                        1
-                    },
-                ),
+        let endpoints = evaluate_in_order(
+            (
                 &endpoint_tasks,
-                &mut BlendGrids::new(),
-                || {
-                    (!geometry_budget.exhausted())
-                        .then(|| geometry_budget.frozen_blend_frame_cache())
-                        .flatten()
-                        .map(|frozen| (frozen, geometry_budget.remaining()))
+                if endpoint_tasks.len() >= 4 {
+                    workers
+                } else {
+                    1
                 },
-                (
-                    |task| {
-                        [
-                            is_blend_surface(&model_index, task.0 .1).then_some(task.0 .1),
-                            None,
-                        ]
-                    },
-                    |_, surface| {
-                        geometry_budget
-                            .blend_frame_cache()
-                            .borrow()
-                            .has_surface_warm(surface)
-                    },
-                ),
-                |ctx, (frozen, allowance), _, task| {
-                    let work = GeometryWorkBudget::forked(ctx, *allowance, frozen);
-                    let endpoints = super::geometry_work::projections::Projections::scoped(
-                        projections.as_ref(),
-                        || {
-                            pcurve_surface_endpoints_with_index_and_budget(
-                                &model_index,
-                                task.0 .1,
-                                task.1,
-                                None,
-                                &work,
-                            )
-                        },
-                    )
-                    .ok()?;
-                    Some((
-                        endpoints,
-                        work.consumed(),
-                        work.exhausted(),
-                        work.into_blend_frame_fork()?,
-                    ))
-                },
-                |_, task, fork| {
-                    let accepted = fork.filter(|fork| {
-                        let (_, consumed, exhausted, frames) = &fork.value;
-                        !*exhausted
-                            && !geometry_budget.exhausted()
-                            && geometry_budget.remaining() >= *consumed
-                            && geometry_budget.admits_blend_frame_fork(frames)
-                            && geometry_budget.ctx.commit_fork(fork)
-                    });
-                    match accepted {
-                        Some(fork) => {
-                            let (endpoints, consumed, _, frames) = fork.value;
-                            if geometry_budget.consume_work(consumed).is_err() {
-                                return Ok(TakeOutcome::Break);
-                            }
-                            geometry_budget.absorb_blend_frame_fork(frames);
-                            candidate_endpoints.insert(task.0, endpoints);
-                            Ok(TakeOutcome::Committed)
-                        }
-                        None => {
-                            let endpoints = pcurve_surface_endpoints_with_index_and_budget(
-                                &model_index,
-                                task.0 .1,
-                                task.1,
-                                None,
-                                geometry_budget,
-                            )?;
-                            candidate_endpoints.insert(task.0, endpoints);
-                            Ok(TakeOutcome::ReplayedSerial)
-                        }
-                    }
-                },
-            )?;
+            ),
+            geometry_budget,
+            |((_, surface), _)| {
+                [
+                    is_blend_surface(&model_index, surface).then_some(*surface),
+                    None,
+                ]
+            },
+            |((_, surface), pcurve), budget| {
+                Ok(pcurve_surface_endpoints_with_index_and_budget(
+                    &model_index,
+                    surface,
+                    pcurve,
+                    None,
+                    budget,
+                )?)
+            },
+        )?;
+        for ((key, _), endpoints) in endpoint_tasks.iter().zip(endpoints) {
+            candidate_endpoints.insert(*key, endpoints);
         }
         let mut pending = Vec::new();
         let default_schedule = Schedule::default();
@@ -5343,6 +5290,8 @@ const COMPLETED_PCURVE_SAMPLES: usize = 32;
 /// Newton steps that move a lifted pcurve sample to the nearest point of its
 /// edge curve.
 const COMPLETED_PCURVE_FOOT_STEPS: usize = 16;
+/// The full step and its halvings that the search tries.
+const COMPLETED_PCURVE_FOOT_TRIALS: usize = 13;
 /// Central-difference step of the edge curve's derivative, as a share of the
 /// lane's parameter range.
 const COMPLETED_PCURVE_DIFFERENCE: f64 = 1.0e-7;
@@ -5557,6 +5506,29 @@ fn completed_pcurve_departure(
             geometry_budget,
         )
     };
+    let jet = |parameter: FiniteReal| {
+        let parameter = parameter.get();
+        let Some(point) = at(parameter)?.and_then(FinitePoint3::new) else {
+            return Ok(None);
+        };
+        let (behind, ahead) = ((parameter - step).max(lower), (parameter + step).min(upper));
+        let tangent = match (at(behind)?, at(ahead)?) {
+            (Some(before), Some(after)) => {
+                FiniteVector3::new(after.vector_from(before).scale(1.0 / (ahead - behind)))
+            }
+            _ => None,
+        };
+        Ok::<_, ResourceLimit>(Some(FootJet {
+            point,
+            partials: tangent.map(|tangent| [tangent]),
+        }))
+    };
+    let search = FootSearch {
+        axes: [FootAxis::between([lower, upper])],
+        steps: COMPLETED_PCURVE_FOOT_STEPS,
+        trials: COMPLETED_PCURVE_FOOT_TRIALS,
+        reach: 0.0,
+    };
     let mut departure = 0.0_f64;
     for sample in 0..=COMPLETED_PCURVE_SAMPLES {
         let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
@@ -5590,40 +5562,13 @@ fn completed_pcurve_departure(
         let Some(point) = point else {
             return Ok(None);
         };
-        let mut parameter = t.clamp(lower, upper);
-        let Some(mut here) = at(parameter)? else {
+        let Some(t) = FiniteReal::new(t) else {
             return Ok(None);
         };
-        let mut best = here.distance(point);
-        for _ in 0..COMPLETED_PCURVE_FOOT_STEPS {
-            let (behind, ahead) = ((parameter - step).max(lower), (parameter + step).min(upper));
-            let (Some(before), Some(after)) = (at(behind)?, at(ahead)?) else {
-                break;
-            };
-            let width = ahead - behind;
-            let derivative = after.vector_from(before);
-            let derivative = cadmpeg_ir::math::Vector3::new(
-                derivative.x / width,
-                derivative.y / width,
-                derivative.z / width,
-            );
-            let speed = derivative.dot(derivative);
-            if !(speed > 0.0 && speed.is_finite()) {
-                break;
-            }
-            let next =
-                (parameter + derivative.dot(point.vector_from(here)) / speed).clamp(lower, upper);
-            let Some(found) = at(next)? else {
-                break;
-            };
-            best = best.min(found.distance(point));
-            if next == parameter {
-                break;
-            }
-            parameter = next;
-            here = found;
-        }
-        departure = departure.max(best);
+        let Some(foot) = curve_foot(&search, point, t, &jet)? else {
+            return Ok(None);
+        };
+        departure = departure.max(foot.distance);
     }
     Ok(departure.is_finite().then_some(departure))
 }

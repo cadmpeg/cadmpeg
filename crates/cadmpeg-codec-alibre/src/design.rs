@@ -57,10 +57,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Fraction, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
-use cadmpeg_ir::geometry::analytic::LineCurve;
-use cadmpeg_ir::geometry::InlineCurve;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-
 use crate::autograph::Autograph;
 use crate::equation;
 use crate::history::{
@@ -1660,17 +1656,9 @@ pub(crate) fn project(
                 let curve = match curve {
                     crate::history::SpatialCurve::Point(at) => SpatialCurve::Point(point3(*at)?),
                     crate::history::SpatialCurve::Line { start, end } => {
-                        let along =
-                            Vector3::new(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
-                        let range = IncreasingParameterInterval::new([0.0, along.norm()])
-                            .ok_or_else(|| invalid("a spatial sketch line has no length"))?;
-                        SpatialCurve::Bounded(BoundedCurve {
-                            carrier: InlineCurve::Line(LineCurve::new(
-                                point3(*start)?,
-                                unit3([along.x, along.y, along.z])?,
-                            )),
-                            range: Some(range),
-                        })
+                        BoundedCurve::segment(point3(*start)?, point3(*end)?)
+                            .map(SpatialCurve::Bounded)
+                            .ok_or_else(|| invalid("a spatial sketch line has no length"))?
                     }
                 };
                 spatial_entities.push(SketchEntity::<Spatial> {
@@ -1716,7 +1704,7 @@ pub(crate) fn project(
             native_ref: None,
         });
     }
-    let equations = equation::read(&history.parameters, &projection.parameters)?;
+    let equations = equation::read(&history.parameters, &projection.parameters, &ir.tolerances)?;
     for ((at, parameter), equation) in history.parameters.iter().enumerate().zip(equations) {
         let expression = equation::expression(parameter, equation, &mut notes);
         parameters.push(projection.parameter(at, parameter, expression)?);

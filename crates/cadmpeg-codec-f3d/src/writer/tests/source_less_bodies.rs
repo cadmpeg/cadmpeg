@@ -117,6 +117,61 @@ fn generated_source_less_writes_an_empty_display_name_as_no_name() {
     assert_eq!(decoded.ir().geometry.bodies[0].name, None);
 }
 
+/// The groups `(attribute, ordinal, token)` on one face of a cube with a
+/// persistent link of its body, after a write and a decode.
+fn written_tags<const N: usize>(tags: [(&str, u32, &str); N]) -> Vec<(String, u32)> {
+    use crate::records::sketch_links::{PersistentDesignLink, PersistentSubentityTag};
+    use cadmpeg_ir::attributes::AttributeTarget;
+
+    let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    let body = AttributeTarget::Body(source_less.geometry.bodies[0].id.clone());
+    let face = AttributeTarget::Face(source_less.geometry.faces[0].id.clone());
+    let mut native = f3d_native_mut(&mut source_less);
+    native.persistent_design_links = vec![PersistentDesignLink {
+        id: "f3d:design:persistent-design-link#5:0".into(),
+        target: body,
+        design_id: "311".to_owned().try_into().unwrap(),
+        design_reference: 7,
+        ordinal: 0,
+    }];
+    native.persistent_subentity_tags = tags
+        .map(|(attribute, ordinal, token)| PersistentSubentityTag {
+            id: format!("f3d:design:persistent-subentity-tag#{attribute}:{ordinal}"),
+            target: face.clone(),
+            selector: 1,
+            token: cadmpeg_core::text::NonBlankString::new(token).unwrap(),
+            token_integer: 0,
+            discriminator: 0,
+            design_references: vec![301],
+            ordinal,
+        })
+        .into();
+    drop(native);
+
+    let encoded = write(&source_less, "face with persistent tags");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
+    let native = f3d_native(round_trip.ir());
+    assert_eq!(native.persistent_design_links.len(), 1);
+    native
+        .persistent_subentity_tags
+        .iter()
+        .map(|tag| (tag.token.as_str().to_owned(), tag.ordinal))
+        .collect()
+}
+
+#[test]
+fn a_face_with_two_tag_attributes_keeps_the_groups_of_both() {
+    assert_eq!(
+        written_tags([("10", 0, "8"), ("20", 0, "42"), ("10", 1, "9")]),
+        [("8", 0), ("9", 1), ("42", 2)].map(|(token, ordinal)| (token.to_owned(), ordinal))
+    );
+}
+
+#[test]
+fn tag_groups_with_a_gap_in_their_numbers_are_the_only_records_that_the_write_omits() {
+    assert_eq!(written_tags([("10", 0, "8"), ("10", 2, "9")]), []);
+}
+
 #[test]
 fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes() {
     use crate::records::{
@@ -157,7 +212,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
     ];
     native.persistent_subentity_tags = vec![
         PersistentSubentityTag {
-            id: "f3d:generated:persistent-subentity-tag#0".into(),
+            id: "f3d:generated:persistent-subentity-tag#0:0".into(),
             target: AttributeTarget::Face(face_id.clone()),
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("8").unwrap(),
@@ -167,7 +222,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
             ordinal: 0,
         },
         PersistentSubentityTag {
-            id: "f3d:generated:persistent-subentity-tag#1".into(),
+            id: "f3d:generated:persistent-subentity-tag#1:0".into(),
             target: AttributeTarget::Edge(edge_id.clone()),
             selector: 2,
             token: cadmpeg_core::text::NonBlankString::new("-1").unwrap(),
@@ -177,7 +232,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
             ordinal: 0,
         },
         PersistentSubentityTag {
-            id: "f3d:generated:persistent-subentity-tag#2".into(),
+            id: "f3d:generated:persistent-subentity-tag#0:1".into(),
             target: AttributeTarget::Face(face_id.clone()),
             selector: 3,
             token: cadmpeg_core::text::NonBlankString::new("42").unwrap(),
@@ -438,7 +493,7 @@ fn generated_source_less_drops_lossy_design_link_metadata() {
         &source_less,
         None,
         "export/native.records-omitted",
-        "contiguous ordinals",
+        "persistent links whose group numbers have a gap",
     );
 }
 

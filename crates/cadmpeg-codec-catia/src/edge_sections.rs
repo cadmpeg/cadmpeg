@@ -34,6 +34,7 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
 use crate::loss::CatiaLossCode;
+use crate::places::first_by_id;
 
 mod exact;
 mod fit;
@@ -172,17 +173,6 @@ pub(crate) fn complete(
         );
     }
     Ok(())
-}
-
-pub(crate) fn first_by_id<'a, K, V>(items: impl Iterator<Item = (&'a K, V)>) -> HashMap<&'a K, V>
-where
-    K: Eq + std::hash::Hash,
-{
-    let mut index = HashMap::new();
-    for (id, item) in items {
-        index.entry(id).or_insert(item);
-    }
-    index
 }
 
 const fn is_solved(geometry: &CurveGeometry) -> bool {
@@ -551,11 +541,7 @@ fn coedge_pcurves<'a>(
             let Some(pcurve) = pcurves.get(&pcurve_use.pcurve) else {
                 continue;
             };
-            let Some(range) = pcurve_use
-                .parameter_range
-                .map(DirectedParameterRange::endpoints)
-                .or_else(|| pcurve.metadata.parameter_range().map(FiniteVector::get))
-            else {
+            let Some(range) = pcurve.stated_range_of(pcurve_use) else {
                 continue;
             };
             candidates.push(PcurveCandidate {

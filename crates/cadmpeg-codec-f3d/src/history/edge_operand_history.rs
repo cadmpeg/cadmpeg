@@ -3,6 +3,7 @@
 
 use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
+use super::cache::SnapshotCache;
 use super::face_boundaries::{
     collect_reference_edge_sets, edge_changes_across_state_chain, edge_recipe_reference_context_by,
     face_boundary_edges, face_changes_across_state_chain, EdgeBoundaryContext, EdgeChanges,
@@ -14,7 +15,9 @@ use super::face_operand_history::{
 use super::projection_was_finalized;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::reference_edge::{side_one_common_edge, side_one_recipe_edge};
+use super::selection::EdgeContextIndex;
 use super::topology_cache::TopologyQueryCache;
+use super::topology_rows::surface_of_face;
 use super::treatment_candidates::{
     terminal_edge_recipe_faces, terminal_edge_recipe_reference_faces, treatment_radius_candidates,
 };
@@ -717,12 +720,24 @@ fn bind_edge_operand_transition<'a>(
     );
     let edge_contexts = topology_queries
         .edge_contexts
-        .get(topology, super::selection::EdgeContextIndex::new);
+        .get(topology, EdgeContextIndex::new);
     operand.changed_boundary_edge_contexts = operand
         .changed_boundary_edge_slots
         .iter()
         .map(|&edge| edge_contexts.context(edge))
         .collect::<Vec<_>>();
+    if crate::design::design_feature_family(&scope.kind())
+        == Some(crate::design::DesignFeatureFamily::CircularPattern)
+    {
+        operand.resolved_edge_slot = clause_edge(operand, topology, topology_queries);
+        operand.resolved_axis = operand
+            .resolved_edge_slot
+            .and_then(|edge| {
+                historical_edge_axis(edge, topology, &mut topology_queries.edge_contexts)
+            })
+            .and_then(|(origin, direction)| design_axis(origin, direction));
+        return Ok(EdgeReading::Plain);
+    }
     // Contexts whose persistent names join their Design references as a
     // union, and contexts whose names select the faces common to all their
     // Design references.
@@ -804,7 +819,7 @@ fn bind_edge_operand_transition<'a>(
         }
         let edge_contexts = topology_queries
             .edge_contexts
-            .get(topology, super::selection::EdgeContextIndex::new);
+            .get(topology, EdgeContextIndex::new);
         let contexts = candidate_edges
             .into_iter()
             .map(|edge| edge_contexts.context(edge))
@@ -827,7 +842,7 @@ fn bind_edge_operand_transition<'a>(
                 )
             });
         let resolved_axis = if let Some(edge) = operand.resolved_edge_slot {
-            historical_edge_axis(edge, topology)
+            historical_edge_axis(edge, topology, &mut topology_queries.edge_contexts)
                 .and_then(|(origin, direction)| design_axis(origin, direction))
         } else {
             None
@@ -839,7 +854,7 @@ fn bind_edge_operand_transition<'a>(
     }
     let edge_contexts = topology_queries
         .edge_contexts
-        .get(topology, super::selection::EdgeContextIndex::new);
+        .get(topology, EdgeContextIndex::new);
     let changed_edge_contexts = topology
         .edges
         .iter()
@@ -890,15 +905,7 @@ fn bind_edge_operand_transition<'a>(
     // names join, then as the faces that any of its names joins.
     // An edge flange or a hem reads a recipe with endpoint clauses only.
     if !clause_candidates.is_empty() && (is_treatment || operand.recipe_structure.is_some()) {
-        let any_name = crate::records::dimensions::reference_lanes(&operand.recipe_references)
-            .into_iter()
-            .map(|lane| {
-                face_slots(
-                    lane.iter()
-                        .flat_map(super::face_resolution::effective_faces),
-                )
-            })
-            .collect::<Vec<_>>();
+        let any_name = named_faces(operand);
         let [common, union] = [
             &common_reference_contexts,
             &operand.recipe_reference_contexts,
@@ -1054,10 +1061,46 @@ fn face_slots<'f>(faces: impl IntoIterator<Item = &'f cadmpeg_ir::ids::FaceId>) 
         .collect()
 }
 
+/// The faces that any name of each prefix reference of `operand` joins.
+fn named_faces(
+    operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+) -> Vec<BTreeSet<i64>> {
+    crate::records::dimensions::reference_lanes(&operand.recipe_references)
+        .into_iter()
+        .map(|lane| {
+            face_slots(
+                lane.iter()
+                    .flat_map(super::face_resolution::effective_faces),
+            )
+        })
+        .collect()
+}
+
+/// The one edge of `topology` that the endpoint clauses of the recipe of
+/// `operand` bind.
+fn clause_edge<'a>(
+    operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Option<i64> {
+    let lanes = named_faces(operand);
+    match clause_edge_slots(
+        operand,
+        &lanes,
+        &topology.edges.to_vec(),
+        topology,
+        topology_queries,
+    )[..]
+    {
+        [edge] => Some(edge),
+        _ => None,
+    }
+}
+
 /// The edges of `candidates` that the endpoint clauses of the recipe of
-/// `operand` bind. A recipe program starts with the ordinal of a
-/// prefix reference to the edge, or `-1`, and a tag. The face count and the
-/// fields that follow are those of one face-recipe node.
+/// `operand` bind. A recipe program starts with the ordinal of a prefix
+/// reference to the edge, or `-1`, and a tag. The face count and the fields
+/// that follow are those of one face-recipe node.
 ///
 /// `lanes` gives the faces of each prefix reference.
 fn clause_edge_slots<'a>(
@@ -1242,9 +1285,12 @@ pub(super) fn design_axis(
     )
 }
 
-pub(super) fn historical_edge_axis(
+/// The axis of the curve of `edge`, or the one axis that the surfaces beside an
+/// edge without a curve axis share.
+pub(super) fn historical_edge_axis<'a>(
     edge: i64,
-    topology: &AsmHistoricalTopology,
+    topology: &'a AsmHistoricalTopology,
+    contexts: &mut SnapshotCache<'a, AsmHistoricalTopology, EdgeContextIndex<'a>>,
 ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
     if let Some(axis) = topology
         .edge_curves
@@ -1256,17 +1302,12 @@ pub(super) fn historical_edge_axis(
         return Some((axis.origin, axis.direction));
     }
     let mut support_surfaces = HashSet::new();
-    for carrier in super::selection::historical_edge_context(edge, topology)
+    for carrier in contexts
+        .get(topology, EdgeContextIndex::new)
+        .context(edge)
         .incident_loops
         .into_iter()
-        .filter_map(|context| {
-            let mut bindings = topology
-                .face_surfaces
-                .iter()
-                .filter(|binding| binding.entity == context.face_slot);
-            let carrier = bindings.next()?.carrier;
-            bindings.next().is_none().then_some(carrier)
-        })
+        .filter_map(|context| surface_of_face(topology, context.face_slot))
     {
         support_surfaces.insert(carrier);
     }
@@ -1425,7 +1466,7 @@ pub(super) fn bind_active_edge_operand_for_scope<'a>(
         });
         let resolved_axis = if let Some((edge, topology)) = operand.resolved_edge_slot.zip(topology)
         {
-            historical_edge_axis(edge, topology)
+            historical_edge_axis(edge, topology, &mut topology_queries.edge_contexts)
                 .and_then(|(origin, direction)| design_axis(origin, direction))
         } else {
             None
@@ -1508,7 +1549,7 @@ fn resolve_swept_edge_in_topology<'a>(
     }
     let edge_contexts = topology_queries
         .edge_contexts
-        .get(topology, super::selection::EdgeContextIndex::new);
+        .get(topology, EdgeContextIndex::new);
     let contexts = candidate_edges
         .into_iter()
         .map(|edge| edge_contexts.context(edge))
@@ -1744,7 +1785,7 @@ pub(super) fn bind_active_edge_operand_candidates<'a>(
         let boundary_edges = face_boundary_edges(&candidate_faces, topology, topology_queries);
         let edge_contexts = topology_queries
             .edge_contexts
-            .get(topology, super::selection::EdgeContextIndex::new);
+            .get(topology, EdgeContextIndex::new);
         let contexts = boundary_edges
             .iter()
             .copied()
@@ -1884,7 +1925,7 @@ fn bind_cross_history_pattern_direction_edges(
     let terminals: Vec<(&AsmHistory, i64, &str, &AsmHistoricalTopology)> = histories
         .iter()
         .filter_map(|history| {
-            let source = super::face_resolution::historical_brep_source(&history.id)?;
+            let source = super::brep_source::historical_brep_source(&history.id)?;
             let state = terminal_state(history)?;
             let topology = held.topology(history, state)?;
             Some((history, state.state_id, source, topology))
@@ -1955,7 +1996,7 @@ fn bind_cross_history_pattern_direction_edges(
         let boundary_edges: Vec<i64> = candidate_edges.into_iter().collect();
         let edge_contexts = topology_queries
             .edge_contexts
-            .get(topology, super::selection::EdgeContextIndex::new);
+            .get(topology, EdgeContextIndex::new);
         let contexts: Vec<_> = boundary_edges
             .iter()
             .copied()

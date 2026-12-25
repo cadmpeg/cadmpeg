@@ -353,10 +353,16 @@ fn extrusion_fits_a_pcurve_profile_on_a_nurbs_surface_and_chains_sweeps() {
     append_e5_record(&mut stream, 0x00, FACE, &[]);
 
     let mut surfaces = vec![flat_nurbs_surface(10)];
+    let mut refusal = LaneRefusals::new();
     crate::test_support::with_service_context(|ctx| {
-        append_e5_swept_surfaces(ctx, &stream, &mut surfaces, &mut LaneRefusals::new())
+        append_e5_swept_surfaces(ctx, &stream, &mut surfaces, &mut refusal)
             .expect("swept surfaces");
     });
+    let fitted = crate::loss::CatiaLossCode::GeometryDirectrixCurveFitted
+        .note("")
+        .code;
+    let notes = refusal.take_notes();
+    assert_eq!(notes.iter().filter(|note| note.code == fitted).count(), 2);
     assert_eq!(surfaces.len(), 3);
     assert_eq!(surfaces[1].record_id, 11);
     assert_eq!(surfaces[2].record_id, SWEPT);

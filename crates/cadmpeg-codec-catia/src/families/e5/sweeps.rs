@@ -26,7 +26,7 @@ use super::graph::{parse_pcurve_payload, E5Pcurve};
 use super::records::{
     e5_planes, e5_records, expand_nurbs_axis, read_nurbs_axis, turn_axis, E5Procedure, E5Surface,
 };
-use crate::families::freeform::rolling_ball_patch::fit_edge_with_error;
+use crate::families::freeform::rolling_ball_patch::fit_profile;
 use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::{f64_le, f64_point, f64_vector, read_f64_array};
 
@@ -40,10 +40,6 @@ const OFFSET_SURFACE_CLASS: u8 = 0xd7;
 const NORMAL_ALIGNMENT_TOLERANCE: f64 = 1.0e-9;
 /// Distance target for fitting a profile curve on a non-planar surface.
 const PROFILE_FIT_TARGET_MM: f64 = 5.0e-5;
-/// Largest accepted sample distance for a fitted non-planar profile curve.
-const PROFILE_FIT_LIMIT_MM: f64 = 0.1;
-/// Interior check points used to verify a fitted non-planar profile curve.
-const PROFILE_FIT_CHECKS: usize = 32;
 
 /// A profile curve in model space, with the factor from the native parameter
 /// to the parameter of the curve.
@@ -462,12 +458,13 @@ impl Profiles<'_> {
         match class {
             0x78 => jet_curve(payload, refusal).map(native),
             0x82 => nurbs_curve(payload, refusal).map(native),
-            0x96 => allow_surface_profile
-                .then(|| self.surface_profile(ctx, &parse_pcurve_payload(class, payload)?))?,
+            0x96 => allow_surface_profile.then(|| {
+                self.surface_profile(ctx, &parse_pcurve_payload(class, payload)?, refusal)
+            })?,
             0x97 | 0x98 | 0xa0 | 0xaa => {
                 let pcurve = parse_pcurve_payload(class, payload)?;
                 self.plane_profile(&pcurve, refusal).or_else(|| {
-                    allow_surface_profile.then(|| self.surface_profile(ctx, &pcurve))?
+                    allow_surface_profile.then(|| self.surface_profile(ctx, &pcurve, refusal))?
                 })
             }
             _ => None,
@@ -505,7 +502,12 @@ impl Profiles<'_> {
 
     /// Fit a model-space NURBS profile to a p-curve lying on a non-planar
     /// decoded carrier, keeping its native parameter.
-    fn surface_profile(&self, ctx: &DecodeContext<'_>, pcurve: &E5Pcurve) -> Option<Profile> {
+    fn surface_profile(
+        &self,
+        ctx: &DecodeContext<'_>,
+        pcurve: &E5Pcurve,
+        refusal: &mut LaneRefusals,
+    ) -> Option<Profile> {
         let mut carrier = pcurve.surface_record_id();
         if let Some(&(0xd4, payload)) = self.records.get(&carrier) {
             let (target, tail) = single_reference(payload)?;
@@ -534,46 +536,26 @@ impl Profiles<'_> {
         if !lo.is_finite() || !hi.is_finite() || lo >= hi {
             return None;
         }
-        let lift = |parameter: f64| -> Option<[f64; 3]> {
-            if self.limit.borrow().is_some() {
+        let lift = |parameter| {
+            super::decode::e5_lift_pcurve_at(ctx, pcurve, surface, parameter)
+                .map(|point| point.map(<[f64; 3]>::from))
+        };
+        let (curve, error) = match fit_profile([lo, hi], lift, PROFILE_FIT_TARGET_MM) {
+            Ok(fitted) => fitted?,
+            Err(limit) => {
+                self.limit.replace(Some(limit));
                 return None;
-            }
-            match super::decode::e5_lift_pcurve_at(ctx, pcurve, surface, parameter) {
-                Ok(point) => point.map(<[f64; 3]>::from),
-                Err(error) => {
-                    self.limit.replace(Some(error));
-                    None
-                }
             }
         };
-        let curve = fit_edge_with_error([lo, hi], lift, PROFILE_FIT_TARGET_MM)?;
-        if self.limit.borrow().is_some() {
-            return None;
-        }
-        let geometry = SolvedCurveGeometry::Nurbs(curve);
-        for step in 0..=PROFILE_FIT_CHECKS {
-            let fraction = f64::from(u32::try_from(step).ok()?)
-                / f64::from(u32::try_from(PROFILE_FIT_CHECKS).ok()?);
-            let parameter = lo + (hi - lo) * fraction;
-            let expected = lift(parameter)?;
-            let actual = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, &geometry, parameter),
-            );
-            let actual = match actual {
-                Ok(Some(point)) => point.get(),
-                Ok(None) => return None,
-                Err(limit) => {
-                    self.limit.replace(Some(limit.into()));
-                    return None;
-                }
-            };
-            let expected = Point3::new(expected[0], expected[1], expected[2]);
-            if actual.distance(expected) > PROFILE_FIT_LIMIT_MM {
-                return None;
-            }
-        }
+        refusal.push_directrix_curve_fitted(
+            "sweep profile",
+            "surface record",
+            u64::from(pcurve.surface_record_id()),
+            error,
+            "surface",
+        );
         Some(Profile {
-            geometry: CurveGeometry::Solved(geometry),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
             scale: FiniteReal::ONE,
         })
     }

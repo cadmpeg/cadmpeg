@@ -7,6 +7,7 @@ use crate::test_support::test_prt::prt_with_partition;
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_parasolid::test_support::transmit::transmit_header_of;
+use cadmpeg_parasolid::xt::attribute::attribute_facts;
 
 use crate::container;
 use crate::parasolid::{self, StreamKind};
@@ -437,8 +438,7 @@ fn partition_values_require_a_unique_entity_reference() {
 fn partition_character_values_can_be_owned_by_a_field_name_list() {
     {
         let mut bytes = parasolid_entity_records_stream();
-        let definition_offset =
-            cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes)[0].offset;
+        let definition_offset = attribute_facts(&bytes).unwrap().classes[0].offset;
         bytes[definition_offset + 24..definition_offset + 26].copy_from_slice(&34u16.to_be_bytes());
         bytes.extend_from_slice(&[0, 0x63]);
         bytes.extend_from_slice(&1u32.to_be_bytes());
@@ -1054,18 +1054,6 @@ fn unindexed_primary_candidates_require_schema_owned_records() {
 }
 
 #[test]
-fn legal_owner_flags_carry_binary_values_and_exact_layout_length() {
-    use cadmpeg_parasolid::xt::attribute::LegalOwnerFlags;
-
-    let flags = LegalOwnerFlags::try_from(&[1; 14][..]).unwrap();
-    assert_eq!(flags.as_slice(), &[true; 14]);
-    assert_eq!(&flags.padded()[..14], &[1; 14]);
-    assert_eq!(&flags.padded()[14..], &[0; 2]);
-    assert!(LegalOwnerFlags::try_from(&[0; 15][..]).is_err());
-    assert!(LegalOwnerFlags::try_from(&[2; 16][..]).is_err());
-}
-
-#[test]
 fn a_packed_member_reporting_fewer_bytes_than_a_zlib_member_holds_is_refused_by_name() {
     use crate::parasolid::{packed_member_advance, MIN_ZLIB_MEMBER_LEN};
 
@@ -1183,7 +1171,7 @@ fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
     stream.extend_from_slice(&[0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
     stream.extend_from_slice(&[2, 3]);
     stream.extend_from_slice(&[0, 0x4f]);
-    let definitions = cadmpeg_parasolid::xt::attribute::attribute_definitions(&stream);
+    let definitions = attribute_facts(&stream).unwrap().classes;
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0].name.as_str(), "CLASS");
 

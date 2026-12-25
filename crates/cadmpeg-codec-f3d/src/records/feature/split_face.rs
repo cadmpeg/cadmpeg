@@ -1,3 +1,5 @@
+use super::direction_frame::DesignDirectionFrame;
+use super::scope::DesignWorkPlaneInputSelection;
 use crate::records::feature::work_geometry::PointDirectionVersion;
 use crate::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -54,6 +56,15 @@ pub(crate) struct DesignSplitFaceOperation {
     pub(crate) input_count: Option<Located<u32>>,
     #[serde(default)]
     pub(crate) inputs_complete: bool,
+    /// Frame of the vector.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) direction_frame: DesignDirectionFrame,
+    /// Bytes between the complete input run and the end of the carrier.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) carrier_tail_length: u64,
+    /// The input selections that store one persistent identity alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) input_selections: Vec<DesignWorkPlaneInputSelection>,
 }
 
 impl DesignSplitFaceOperation {
@@ -67,6 +78,9 @@ impl DesignSplitFaceOperation {
             inputs: Vec::new(),
             input_count: None,
             inputs_complete: false,
+            direction_frame: DesignDirectionFrame::Owner,
+            carrier_tail_length: 0,
+            input_selections: Vec::new(),
         }
     }
 
@@ -139,9 +153,11 @@ impl DesignSplitFaceOperation {
         }
         let Some(frame) = self.carrier_frame else {
             return self.direction.is_none()
+                && self.direction_frame == DesignDirectionFrame::Owner
                 && self.input_count.is_none()
                 && self.inputs.is_empty()
-                && !self.inputs_complete;
+                && !self.inputs_complete
+                && self.carrier_tail_length == 0;
         };
         if !(frame.primary_offset < frame.secondary_offset
             && frame.secondary_offset < frame.end_offset)
@@ -172,7 +188,9 @@ impl DesignSplitFaceOperation {
             return false;
         }
         let Some(count) = self.input_count else {
-            return self.inputs.is_empty() && !self.inputs_complete;
+            return self.inputs.is_empty()
+                && !self.inputs_complete
+                && self.carrier_tail_length == 0;
         };
         let Some(mut cursor) = count
             .offset
@@ -221,7 +239,11 @@ impl DesignSplitFaceOperation {
             };
             cursor = after;
         }
-        !self.inputs_complete || cursor == carrier_end
+        if self.inputs_complete {
+            cursor.checked_add(self.carrier_tail_length) == Some(carrier_end)
+        } else {
+            self.carrier_tail_length == 0
+        }
     }
 
     pub(crate) fn carrier_type_assumed(&self) -> bool {
@@ -382,17 +404,6 @@ pub(crate) enum DesignSplitFaceMethod {
     ClosestPoint,
     AlongVector,
 }
-
-rewrite_native_record!(DesignSplitFaceOperation, []; {method_offset, control, direction_reference, carrier_frame, direction, inputs, input_count, inputs_complete});
-rewrite_native_record!(DesignSplitFaceCarrierFrame, []; {primary_offset, secondary_offset, end_offset, version});
-rewrite_native_record!(DesignSplitFaceMethodControl, []; {family, projection, extension});
-rewrite_native_enum!(DesignSplitFaceDirectionReference, []; {
-    Unavailable,
-    Null,
-    Local { target, inline_type_guid },
-    CrossSegment { target, inline_type_guid, segment, same_document_asset },
-    CrossDocument { target, inline_type_guid, segment, asset_guid, target_type_guid, external_type_guid_present, link_name, version },
-});
 
 #[cfg(test)]
 mod tests;

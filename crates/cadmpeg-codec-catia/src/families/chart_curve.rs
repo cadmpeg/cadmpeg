@@ -12,7 +12,7 @@ use crate::wire::bytes::{compact_int, f64_le, finite_f64_lane, read_f64_array};
 const UNIT_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
 /// A curve in the chart of a surface, and its parameter range. The parameter
-/// is the arc length.
+/// is the arc length when the direction of a line is unit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct ChartCurve {
     pub(in crate::families) shape: ChartShape,
@@ -28,6 +28,7 @@ pub(in crate::families) enum ChartShape {
     Circle {
         center: [f64; 2],
         radius: f64,
+        clockwise: bool,
     },
 }
 
@@ -37,8 +38,13 @@ impl ChartCurve {
             ChartShape::Line { origin, direction } => {
                 std::array::from_fn(|axis| direction[axis].mul_add(arc_length, origin[axis]))
             }
-            ChartShape::Circle { center, radius } => {
-                let (sine, cosine) = (arc_length / radius).sin_cos();
+            ChartShape::Circle {
+                center,
+                radius,
+                clockwise,
+            } => {
+                let angle = arc_length / radius;
+                let (sine, cosine) = if clockwise { -angle } else { angle }.sin_cos();
                 [
                     radius.mul_add(cosine, center[0]),
                     radius.mul_add(sine, center[1]),
@@ -55,12 +61,13 @@ impl ChartCurve {
     }
 
     /// The class-`18` line of the payload `tail` after the surface reference
-    /// of an object record.
+    /// of an object record. Its direction can have any length.
     pub(in crate::families) fn object_line(tail: &[u8]) -> Option<Self> {
         let mut at = 0;
         let control = compact_int(tail, &mut at)?;
         let (scalars, count) = line_scalars(tail.get(at..)?)?;
-        Self::directed_line(LineRecord::wide(control, &scalars[..count])?)
+        let line = LineRecord::wide(control, &scalars[..count])?.line();
+        (line.direction != [0.0; 2]).then(|| line.into())
     }
 
     /// The line of a record that states its direction and a coordinate.
@@ -91,6 +98,7 @@ impl ChartCurve {
         Self::circle(
             read_f64_array::<2>(tail, 0)?,
             read_f64_array::<3>(tail, 16)?,
+            false,
         )
     }
 
@@ -98,24 +106,36 @@ impl ChartCurve {
     /// of an object record: the center and its knot spans, the radius, the
     /// range, the sense, and the range origin.
     pub(in crate::families) fn object_circle(tail: &[u8]) -> Option<Self> {
-        if tail.len() != 58 || tail[16..18] != [0x05, 0x05] || f64_le(tail, 42)?.get() != 1.0 {
+        if tail.len() != 58 || tail[16..18] != [0x05, 0x05] {
             return None;
         }
+        let [radius, start, end, sense, _] = read_f64_array::<5>(tail, 18)?;
+        let clockwise = match sense.get() {
+            1.0 => false,
+            -1.0 => true,
+            _ => return None,
+        };
         Self::circle(
             read_f64_array::<2>(tail, 0)?,
-            read_f64_array::<3>(tail, 18)?,
+            [radius, start, end],
+            clockwise,
         )
     }
 
-    fn circle(center: [FiniteReal; 2], radii: [FiniteReal; 3]) -> Option<Self> {
-        let [radius, start, end] = radii.map(FiniteReal::get);
+    fn circle(
+        center: [FiniteReal; 2],
+        [radius, start, end]: [FiniteReal; 3],
+        clockwise: bool,
+    ) -> Option<Self> {
+        let radius = radius.get();
         PositiveLength::new(radius)?;
         Some(Self {
             shape: ChartShape::Circle {
                 center: center.map(FiniteReal::get),
                 radius,
+                clockwise,
             },
-            range: IncreasingParameterInterval::new([start, end])?.endpoints(),
+            range: IncreasingParameterInterval::new([start.get(), end.get()])?.endpoints(),
         })
     }
 
@@ -467,6 +487,22 @@ mod tests {
             assert!((u - 1.0).abs() < 1.0e-12 && (v - 6.0).abs() < 1.0e-12);
         }
         assert_eq!(ChartCurve::addressed_circle(&addressed([20.0, 0.0])), None);
-        assert_eq!(ChartCurve::object_circle(&object(-1.0)), None);
+        let clockwise = ChartCurve::object_circle(&object(-1.0)).expect("clockwise circle");
+        let [u, v] = clockwise.point(2.0 * std::f64::consts::PI);
+        assert!((u - 1.0).abs() < 1.0e-12 && (v + 2.0).abs() < 1.0e-12);
+        assert_eq!(ChartCurve::object_circle(&object(0.5)), None);
+    }
+
+    #[test]
+    fn an_object_line_has_a_direction_of_any_length() {
+        let directed = |direction: [f64; 2]| {
+            ChartCurve::object_line(&bytes(
+                &[0x01],
+                &[2.0, 3.0, direction[0], direction[1], 1.0, 5.0],
+            ))
+        };
+        let line = directed([4.0, -2.0]).expect("line");
+        assert_eq!(line.point(5.0), [22.0, -7.0]);
+        assert_eq!(directed([0.0, 0.0]), None);
     }
 }

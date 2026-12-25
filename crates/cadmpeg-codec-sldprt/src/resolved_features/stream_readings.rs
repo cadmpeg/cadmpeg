@@ -6,17 +6,19 @@ use std::collections::{HashMap, HashSet};
 
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::sketches::{
-    Sketch, SketchEntity, SketchGeometryDefinition, SketchGeometryKind, SketchPlacement,
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
 };
 use crate::design_read::DesignRead;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry};
+use cadmpeg_ir::math::planar::segment::counterclockwise_sweep;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 
 use super::sketch_projection::is_profile_stream_sketch;
 use crate::loss::SldprtLossCode;
@@ -118,7 +120,7 @@ pub(super) fn addition<'a>(
         .collect::<HashSet<_>>();
     let mut marks = Vec::new();
     for curve in &curves {
-        marks.extend(curve_marks(ctx, curve.geometry.definition())?);
+        marks.extend(curve_marks(ctx, &curve.geometry)?);
     }
     let addition = Addition {
         loops: !marker.profiles.is_empty() && !same_loop_geometry(marker, stream, entities),
@@ -143,93 +145,16 @@ pub(super) fn addition<'a>(
 /// The ends and the centre of a curve, in sketch coordinates.
 fn curve_marks(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    definition: &SketchGeometryKind,
+    geometry: &SketchGeometry,
 ) -> Result<Vec<Point2>, cadmpeg_core::CodecError> {
-    Ok(match *definition {
-        SketchGeometryDefinition::Line { start, end } => vec![start.get(), end.get()],
-        SketchGeometryDefinition::Circle { center, .. } => vec![center.get()],
-        SketchGeometryDefinition::Ellipse {
-            center,
-            major_angle,
-            radii,
-            bounds,
-        } => {
-            let center = center.get();
-            let mut marks = vec![center];
-            if let Some(bounds) = bounds {
-                let (sin, cos) = major_angle.get().sin_cos();
-                for angle in bounds {
-                    let u = radii.major().get() * angle.get().cos();
-                    let v = radii.minor().get() * angle.get().sin();
-                    marks.push(Point2::new(
-                        center.u + cos * u - sin * v,
-                        center.v + sin * u + cos * v,
-                    ));
-                }
-            }
-            marks
-        }
-        SketchGeometryDefinition::Nurbs { ref curve } => {
-            let points = curve
-                .control_points()
-                .iter()
-                .map(|point| point.get())
-                .collect::<Vec<_>>();
-            let Some(domain) = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-                curve.degree(),
-                curve.knots(),
-                points.len(),
-            ) else {
-                return Ok(Vec::new());
-            };
-            let weights = curve.weights().map(|weights| {
-                weights
-                    .into_iter()
-                    .map(cadmpeg_ir::scalar::NonZeroReal::get)
-                    .collect::<Vec<_>>()
-            });
-            let mut marks = Vec::new();
-            for parameter in domain.endpoints() {
-                match cadmpeg_ir::eval::nurbs_pcurve_uv(
-                    ctx,
-                    curve.degree(),
-                    curve.knots(),
-                    &points,
-                    weights.as_deref(),
-                    parameter,
-                ) {
-                    Ok(point) => marks.push(point.get()),
-                    Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
-                        return Err(limit.into())
-                    }
-                    Err(_) => {}
-                }
-            }
-            marks
-        }
-        SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => {
-            let (center, radius) = (center.get(), radius.get());
-            vec![
-                center,
-                on_circle(center, radius, start_angle.get()),
-                on_circle(center, radius, end_angle.get()),
-            ]
-        }
-        _ => Vec::new(),
-    })
-}
-
-/// The point of the circle about `center` of `radius` at `angle`.
-fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
-    Point2::new(
-        center.u + radius * angle.cos(),
-        center.v + radius * angle.sin(),
-    )
+    let Some(curve) = geometry.planar_curve() else {
+        return Ok(Vec::new());
+    };
+    let mut marks = Vec::new();
+    for point in [CurvePoint::Center, CurvePoint::Start, CurvePoint::End] {
+        marks.extend(curve.evaluated_point(ctx, point)?.map(FinitePoint2::get));
+    }
+    Ok(marks)
 }
 
 /// Why a feature's marker sketch stays unbound beside its profile stream.
@@ -791,21 +716,18 @@ fn loop_traces(
                             radius: radius.get(),
                         },
                         SketchGeometryDefinition::Arc {
-                            center,
                             radius,
                             start_angle,
                             end_angle,
+                            ..
                         } => {
-                            let (center, radius) = (center.get(), radius.get());
+                            let curve = entity.geometry.planar_curve()?;
                             let (start, end) = (start_angle.get(), end_angle.get());
-                            let sweep = (end - start).rem_euclid(std::f64::consts::TAU);
+                            let middle = start + counterclockwise_sweep(start, end) / 2.0;
                             Trace::Arc {
-                                ends: [
-                                    lift(on_circle(center, radius, start)),
-                                    lift(on_circle(center, radius, end)),
-                                ],
-                                middle: lift(on_circle(center, radius, start + sweep / 2.0)),
-                                radius,
+                                ends: curve.ends()?.map(|end| lift(end.get())),
+                                middle: lift(curve.conic_point(middle)?.get()),
+                                radius: radius.get(),
                             }
                         }
                         _ => return None,

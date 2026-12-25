@@ -14,6 +14,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::Tolerances;
 
 use crate::assembly::{Assembly, Constraint, MateKind};
 use crate::equation::{self, stored_value, value_kind};
@@ -98,6 +99,7 @@ pub(crate) fn of_assembly(
     model: &Assembly,
     scope: &ProductDefinitionId,
     joint: impl Fn(&Constraint) -> Option<FeatureId>,
+    tolerances: &Tolerances,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignParameter>, CodecError> {
     let ids: Vec<ParameterId> = model
@@ -105,7 +107,7 @@ pub(crate) fn of_assembly(
         .iter()
         .map(|parameter| assembly_id(parameter.record))
         .collect();
-    let equations = equation::read(&model.parameters, &ids)?;
+    let equations = equation::read(&model.parameters, &ids, tolerances)?;
     let mut unowned = BTreeSet::new();
     let mut stated = Vec::new();
     for ((parameter, id), equation) in model.parameters.iter().zip(ids).zip(equations) {

@@ -26,6 +26,9 @@ use super::direct_face::{
     DesignOffsetFacesOperation, DesignShellOperation, DesignThickenOperation,
 };
 use super::emboss::DesignEmbossConstruction;
+use super::extrude::limit_face::DesignExtrudeLimitFace;
+use super::extrude::opposed_normal::DesignExtrudeOpposedNormal;
+use super::extrude::profile_places::DesignProfilePlaces;
 use super::extrude::{
     DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
     DesignExtrudeTargetWords, DesignExtrudeWalls,
@@ -82,6 +85,12 @@ cadmpeg_core::named_optional_field!(
     deserialize_occurrence_transfer_intent,
     super::occurrence_transfer::DesignOccurrenceTransferIntent,
     "occurrence_transfer_intent"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_component_pattern,
+    super::patterns::DesignComponentPatternRun,
+    "component_pattern"
 );
 
 cadmpeg_core::named_optional_field!(
@@ -359,6 +368,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_target_words,
     DesignExtrudeTargetWords,
     "extrude_target_words"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_extrude_opposed_normal,
+    DesignExtrudeOpposedNormal,
+    "extrude_opposed_normal"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_fixed_chamfer_parameters,
@@ -658,8 +672,6 @@ pub(crate) struct DesignSplitScope {
     pub(crate) extend_tool: Option<crate::records::identity::Located<bool>>,
 }
 
-rewrite_native_record!(DesignSplitScope, []; {extend_tool});
-
 impl ScopePayloadCompleteness for DesignSplitScope {
     fn is_uninterpreted(&self) -> bool {
         false
@@ -716,6 +728,35 @@ pub(crate) struct DesignScopeTailFlags {
 }
 
 impl DesignScopeTailFlags {
+    /// The flags of a tail whose three state bytes lie at `state` and whose
+    /// no-result and rolled-back bytes lie at `lanes`. State bytes are set only
+    /// with the no-result flag.
+    pub(crate) fn read(bytes: &[u8], state: usize, lanes: usize) -> Option<Self> {
+        let stored: [u8; 3] = bytes.get(state..state.checked_add(3)?)?.try_into().ok()?;
+        let bit = |at: usize| match bytes.get(at)? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        };
+        let no_result = bit(lanes)?;
+        if !no_result && stored != [0; 3] {
+            return None;
+        }
+        Some(Self {
+            suppression: [stored[0] != 0, stored[1] != 0],
+            unevaluated: stored[2] != 0,
+            wide_state: stored
+                .iter()
+                .any(|byte| *byte > 1)
+                .then_some(cadmpeg_ir::native::bytes::NativeBytes::new(stored)),
+            state_offset: cadmpeg_core::decode::u64_from_index(state),
+            no_result,
+            rolled_back: bit(lanes.checked_add(1)?)?,
+            no_result_offset: cadmpeg_core::decode::u64_from_index(lanes),
+            envelope_offset: None,
+        })
+    }
+
     /// Whether state byte 0 or 1 marks the feature suppressed.
     pub(crate) fn suppressed(&self) -> bool {
         self.suppression.contains(&true)
@@ -1002,33 +1043,6 @@ macro_rules! design_feature_kinds {
             Native(DesignNativeFeatureName),
         }
 
-        impl cadmpeg_ir::schema::rewrite::typed::RewriteIdentities for DesignScopePayload {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("walk native typed references")?;
-                match self {
-                    $(Self::$variant(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$fixed(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$required(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$unit => Ok(()),)+
-                    Self::Native(name) => name.visit_identity_references(ctx, visitor),
-                }
-            }
-            fn rewrite_identities(
-                self,
-                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-                map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
-            ) -> Result<Self, cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("rewrite native scope payload")?;
-                match self {
-                    $(Self::$variant(value) => Ok(Self::$variant(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$fixed(value) => Ok(Self::$fixed(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$required(value) => Ok(Self::$required(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$unit => Ok(Self::$unit),)+
-                    Self::Native(name) => Ok(Self::Native(name)),
-                }
-            }
-        }
-
         /// Mutable construction fields with a fixed feature family.
         pub(crate) enum DesignScopePayloadMut<'a> {
             $($variant(&'a mut $payload),)+
@@ -1108,6 +1122,8 @@ design_feature_kinds! {
         ContourFlange => "ContourFlange": Option<super::sheet_metal::contour::DesignContourFlangeOperation>,
         Bend => "Bend": Option<super::sheet_metal::fold::DesignBendOperation>,
         ConvertToSheetMetal => "ConvertToSheetMetal": Option<super::sheet_metal::convert::DesignConvertOperation>,
+        Rip => "Rip": Option<super::sheet_metal::seam::DesignRipOperation>,
+        CornerClosure => "Corner Closure": Option<super::sheet_metal::seam::DesignCornerClosureOperation>,
         Unfold => "Unfold": Option<super::sheet_metal::fold::DesignUnfoldOperation>,
         Refold => "Refold": Option<super::sheet_metal::fold::DesignRefoldOperation>,
         Sketch => "Sketch": Option<DesignSketchEntityBinding>,
@@ -1297,6 +1313,9 @@ pub(crate) struct DesignParameterScope {
     /// The occurrences that an insert, a paste or a derived instance places.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    /// The seeds and the copies of a component pattern.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) component_pattern: Option<super::patterns::DesignComponentPatternRun>,
     /// What an extrusion or a revolution selects as its profile and its axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) swept_selection: Option<super::swept_selection::DesignSweptSelection>,
@@ -1462,6 +1481,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_placed_occurrences"
     )]
     placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_component_pattern"
+    )]
+    component_pattern: Option<super::patterns::DesignComponentPatternRun>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1736,6 +1761,18 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_convert_operation"
     )]
     convert_operation: Option<super::sheet_metal::convert::DesignConvertOperation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_rip_operation"
+    )]
+    rip_operation: Option<super::sheet_metal::seam::DesignRipOperation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_corner_closure_operation"
+    )]
+    corner_closure_operation: Option<super::sheet_metal::seam::DesignCornerClosureOperation>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2325,6 +2362,9 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_profile.is_none()
                 && extrude.extrude_native_profiles.is_none()
                 && extrude.join_consumed_bodies.is_none()
+                && extrude.extrude_limit_faces.is_empty()
+                && extrude.extrude_opposed_normal.is_none()
+                && extrude.extrude_profile_places.is_empty()
         }
     }
 }
@@ -2417,6 +2457,19 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_join_consumed_bodies"
     )]
     pub(crate) join_consumed_bodies: Option<Vec<DesignCombineBodyNode>>,
+    /// The faces of other components that end sides of the Extrude.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) extrude_limit_faces: Vec<DesignExtrudeLimitFace>,
+    /// The stored profile normal, where the Sketch has the opposite z axis.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_opposed_normal"
+    )]
+    pub(crate) extrude_opposed_normal: Option<DesignExtrudeOpposedNormal>,
+    /// The components of each profile group that selects in another component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) extrude_profile_places: Vec<DesignProfilePlaces>,
 }
 
 /// Sweep construction and its independently decoded profile operand.
@@ -2735,6 +2788,12 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         }
         if wire.convert_operation.is_some() {
             present.push("convert_operation");
+        }
+        if wire.rip_operation.is_some() {
+            present.push("rip_operation");
+        }
+        if wire.corner_closure_operation.is_some() {
+            present.push("corner_closure_operation");
         }
         if wire.unfold_operation.is_some() {
             present.push("unfold_operation");
@@ -3206,6 +3265,10 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             DesignFeatureKind::ConvertToSheetMetal => {
                 DesignScopePayload::ConvertToSheetMetal(wire.convert_operation.take())
             }
+            DesignFeatureKind::Rip => DesignScopePayload::Rip(wire.rip_operation.take()),
+            DesignFeatureKind::CornerClosure => {
+                DesignScopePayload::CornerClosure(wire.corner_closure_operation.take())
+            }
             DesignFeatureKind::ContourFlange => {
                 DesignScopePayload::ContourFlange(wire.contour_flange_operation.take())
             }
@@ -3279,6 +3342,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.contour_flange_operation.is_some()
             || wire.bend_operation.is_some()
             || wire.convert_operation.is_some()
+            || wire.rip_operation.is_some()
+            || wire.corner_closure_operation.is_some()
             || wire.unfold_operation.is_some()
             || wire.refold_operation.is_some()
             || wire.mesh_face_groups.is_some()
@@ -3339,6 +3404,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let occurrence_transfer = wire.occurrence_transfer.take();
         let occurrence_transfer_intent = wire.occurrence_transfer_intent.take();
         let placed_occurrences = wire.placed_occurrences.take();
+        let component_pattern = wire.component_pattern.take();
         let swept_selection = wire.swept_selection.take();
         let mesh_sources = std::mem::take(&mut wire.mesh_sources);
         let mesh_tessellation = wire.mesh_tessellation.take();
@@ -3432,6 +3498,20 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 "occurrence_transfer_intent disagrees with scope".into(),
             ));
         }
+        if component_pattern.as_ref().is_some_and(|run| {
+            !run.is_consistent()
+                || !matches!(
+                    admitted.kind(),
+                    DesignFeatureKind::RPattern
+                        | DesignFeatureKind::RectangularPattern
+                        | DesignFeatureKind::CPattern
+                        | DesignFeatureKind::CircularPattern
+                )
+        }) {
+            return Err(DesignParameterScopePayloadError(
+                "component_pattern disagrees with scope".into(),
+            ));
+        }
         if let Some(name) = wire.display_name.as_deref() {
             let units = name.encode_utf16().count();
             if wire.kind != DesignFeatureKind::WorkPlane
@@ -3520,6 +3600,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.occurrence_transfer = occurrence_transfer;
         admitted.occurrence_transfer_intent = occurrence_transfer_intent;
         admitted.placed_occurrences = placed_occurrences;
+        admitted.component_pattern = component_pattern;
         admitted.swept_selection = swept_selection;
         if mesh_tessellation.as_ref().is_some_and(|tessellation| {
             admitted.kind_name() != "MeshTessellate"
@@ -3645,6 +3726,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             occurrence_transfer: scope.occurrence_transfer,
             occurrence_transfer_intent: scope.occurrence_transfer_intent,
             placed_occurrences: scope.placed_occurrences,
+            component_pattern: scope.component_pattern,
             swept_selection: scope.swept_selection,
             mesh_sources: scope.mesh_sources,
             mesh_tessellation: scope.mesh_tessellation,
@@ -3703,6 +3785,8 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             contour_flange_operation: None,
             bend_operation: None,
             convert_operation: None,
+            rip_operation: None,
+            corner_closure_operation: None,
             unfold_operation: None,
             refold_operation: None,
             mesh_face_groups: None,
@@ -3871,6 +3955,8 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::ContourFlange(value) => wire.contour_flange_operation = value,
             DesignScopePayload::Bend(value) => wire.bend_operation = value,
             DesignScopePayload::ConvertToSheetMetal(value) => wire.convert_operation = value,
+            DesignScopePayload::Rip(value) => wire.rip_operation = value,
+            DesignScopePayload::CornerClosure(value) => wire.corner_closure_operation = value,
             DesignScopePayload::Unfold(value) => wire.unfold_operation = value,
             DesignScopePayload::Refold(value) => wire.refold_operation = value,
             DesignScopePayload::Fillet(value) => {
@@ -4336,6 +4422,7 @@ impl DesignParameterScope {
             occurrence_transfer: None,
             occurrence_transfer_intent: None,
             placed_occurrences: None,
+            component_pattern: None,
             swept_selection: None,
             mesh_sources: Vec::new(),
             mesh_tessellation: None,
@@ -4672,6 +4759,22 @@ impl DesignParameterScope {
     ) -> Option<&super::sheet_metal::convert::DesignConvertOperation> {
         match &self.payload {
             DesignScopePayload::ConvertToSheetMetal(value) => value.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn rip_operation(&self) -> Option<&super::sheet_metal::seam::DesignRipOperation> {
+        match &self.payload {
+            DesignScopePayload::Rip(value) => value.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn corner_closure_operation(
+        &self,
+    ) -> Option<&super::sheet_metal::seam::DesignCornerClosureOperation> {
+        match &self.payload {
+            DesignScopePayload::CornerClosure(value) => value.as_ref(),
             _ => None,
         }
     }
@@ -5189,6 +5292,23 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_target_words)
     }
 
+    /// The faces of other components that end sides of the Extrude.
+    pub(crate) fn extrude_limit_faces(&self) -> &[DesignExtrudeLimitFace] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_limit_faces.as_slice())
+    }
+
+    pub(crate) fn extrude_opposed_normal(&self) -> Option<DesignExtrudeOpposedNormal> {
+        self.extrude()
+            .and_then(|extrude| extrude.extrude_opposed_normal)
+    }
+
+    /// The components of each profile group that selects in another component.
+    pub(crate) fn extrude_profile_places(&self) -> &[DesignProfilePlaces] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_profile_places.as_slice())
+    }
+
     pub(crate) fn assumes_symmetric_distance_each_side(&self, indexed_along: bool) -> bool {
         !indexed_along
             && self
@@ -5538,8 +5658,6 @@ mod tests;
 
 mod serialize;
 
-mod identity_rewrite;
-
 cadmpeg_core::named_optional_field!(
     deserialize_bend_operation,
     super::sheet_metal::fold::DesignBendOperation,
@@ -5549,6 +5667,16 @@ cadmpeg_core::named_optional_field!(
     deserialize_convert_operation,
     super::sheet_metal::convert::DesignConvertOperation,
     "convert_operation"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_rip_operation,
+    super::sheet_metal::seam::DesignRipOperation,
+    "rip_operation"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_corner_closure_operation,
+    super::sheet_metal::seam::DesignCornerClosureOperation,
+    "corner_closure_operation"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_unfold_operation,

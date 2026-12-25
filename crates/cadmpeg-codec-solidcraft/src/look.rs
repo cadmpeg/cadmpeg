@@ -7,16 +7,19 @@
 //! binds to the bodies and faces it colours, once per distinct look. A body
 //! that the document gives a material binds the material's name as the
 //! `physical_material` channel; a user material is an appearance and a
-//! physical material with its density. A hidden body is not visible. A look
+//! physical material with its density, which the mass record of each body of
+//! that material names. A hidden body is not visible. A look
 //! of a whole component is retained without decoding.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{Identity, IdentityKey};
+use cadmpeg_ir::ids::{BodyId, Identity, IdentityKey, MassPropertiesId};
+use cadmpeg_ir::physics::{MassProperties, PhysicsTarget};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, Color};
 use serde_json::{Map, Value};
@@ -111,6 +114,8 @@ pub(crate) struct Looks<'a> {
     records: BTreeMap<String, Value>,
     /// The binding records.
     bindings: Vec<Value>,
+    /// The material name of each body that has one.
+    assigned: Vec<(BodyId, String)>,
     /// The recorded looks whose opacity is not in `[0, 1]`, by name.
     unread_opacities: BTreeSet<String>,
 }
@@ -147,6 +152,7 @@ impl<'a> Looks<'a> {
             visibility: visibility.is_some(),
             records: BTreeMap::new(),
             bindings: Vec::new(),
+            assigned: Vec::new(),
             unread_opacities: BTreeSet::new(),
         }
     }
@@ -225,6 +231,9 @@ impl<'a> Looks<'a> {
             .appearances
             .and_then(|appearances| appearances.get("bodies")?.get(&name))
             .and_then(|look| self.record(look));
+        if let Some(material) = &material {
+            self.assigned.push((body.id.clone(), material.clone()));
+        }
         let channels = material.as_ref().map_or_else(
             || json!({}),
             |material| json!({"physical_material": material}),
@@ -273,6 +282,7 @@ impl<'a> Looks<'a> {
     /// not read.
     pub(crate) fn finish(
         mut self,
+        ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         annotations: &mut AnnotationBuilder,
     ) -> Result<Option<LossNote>, CodecError> {
@@ -309,6 +319,31 @@ impl<'a> Looks<'a> {
                 .physical_materials
                 .push(cadmpeg_core::serde_erase::json::from_value(record).map_err(malformed)?);
         }
+        let materials: BTreeMap<_, _> = ir
+            .model
+            .physical_materials
+            .iter()
+            .filter_map(|material| Some((material.name.as_deref()?, &material.id)))
+            .collect();
+        for (body, name) in &self.assigned {
+            let Some(&material) = materials.get(name.as_str()) else {
+                continue;
+            };
+            ctx.charge_entities(1, "solidcraft body material")?;
+            let id = MassPropertiesId::compose(
+                &cadmpeg_ir::identity_namespace!("solidcraft", "design", "mass-properties"),
+                IdentityKey::encode_segment(body.as_str()),
+            );
+            let target = PhysicsTarget::Body { body: body.clone() };
+            ir.model.mass_properties.push(MassProperties {
+                material: Some(material.clone()),
+                ..MassProperties::new(id, target.into())
+            });
+        }
+        ctx.charge_entities(
+            u64_from_index(self.records.len() + self.bindings.len()),
+            "solidcraft looks",
+        )?;
         for record in self.records.into_values() {
             ir.model
                 .appearances

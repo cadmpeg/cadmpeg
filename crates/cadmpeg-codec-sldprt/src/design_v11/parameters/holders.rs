@@ -13,8 +13,13 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{Decoded, NamedScalar};
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureInputScalarRole};
+use crate::records::{
+    ArchiveParameterClass, Feature, FeatureHistory, FeatureInputLane, FeatureInputScalarRole,
+};
 use crate::resolved_features::assembly::is_supplemental_config_lane;
+use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
+use crate::resolved_features::profiles::ExactProfiles;
+use crate::resolved_features::scalars::FeatureObjects;
 
 impl<'a> Decoded<'a> {
     /// Gives each sketch of `histories` the scalars of the `Config-N` lanes
@@ -64,6 +69,51 @@ impl<'a> Decoded<'a> {
             if let Entry::Vacant(entry) = self.named.entry(dimension) {
                 entry.insert(scalars);
                 self.numbered.insert(dimension);
+            }
+        }
+    }
+
+    /// Gives the dimensions of `histories` whose feature holds no scalar
+    /// under their name the lengths that the display dimensions of the
+    /// feature's object show. A feature that shows a dimension of another
+    /// class gives none: the number of the dimension can be the value of that
+    /// one.
+    pub(in crate::design_v11) fn hold_displayed_dimensions(
+        &mut self,
+        histories: &'a [FeatureHistory],
+        lanes: &[FeatureInputLane],
+        exact: &ExactProfiles,
+    ) {
+        for lane in lanes {
+            let objects = FeatureObjects::new(histories, lane);
+            for record in histories.iter().flat_map(|history| &history.features) {
+                let mut missing = record
+                    .parameters
+                    .keys()
+                    .map(|name| (record.id.as_str(), name.as_str()))
+                    .filter(|dimension| !self.named.contains_key(dimension))
+                    .peekable();
+                if missing.peek().is_none() {
+                    continue;
+                }
+                let lengths = objects
+                    .span(record)
+                    .and_then(|span| exact.displayed_lengths(&lane.id, &span))
+                    .unwrap_or_default();
+                if lengths.is_empty() {
+                    continue;
+                }
+                let scalars = lengths.iter().map(|&length| NamedScalar {
+                    stated: Some(Statement::Parameter(StatedParameter::Length(length))),
+                    driving: false,
+                    value: Some(length),
+                    class: Some(ArchiveParameterClass::Length),
+                });
+                let scalars = scalars.collect::<Vec<_>>();
+                for dimension in missing.collect::<Vec<_>>() {
+                    self.named.insert(dimension, scalars.clone());
+                    self.shown.insert(dimension);
+                }
             }
         }
     }

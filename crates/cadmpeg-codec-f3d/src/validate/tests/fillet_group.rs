@@ -262,6 +262,9 @@ fn fixed_fillet_unassigned_group_laws_retain_native_validation() {
         crate::design::decode::operands::fillets::fixed_fillet_assignment_is_unresolved(
             &native.design_parameter_scopes[0],
             &native.design_construction_operand_groups,
+            &crate::design::decode::operands::fillets::edge_operand_keys(
+                &native.design_edge_operands,
+            ),
         )
     );
     let findings = super::findings_of(&native, |ctx, findings| {

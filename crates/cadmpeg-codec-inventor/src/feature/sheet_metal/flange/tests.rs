@@ -12,7 +12,7 @@ fn flange_children_follow_the_state_header_without_stamps() {
         for value in [3_u32, 1, 0, 0x8000_0005, 6, 0x8000_0007, 0] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        let flange = with_view(&bytes, |ctx, view| parse(ctx, view, version)).expect("flange");
+        let flange = with_view(&bytes, |_, view| parse(view, version)).expect("flange");
         assert_eq!(flange.header.source_index, 73);
         assert!(flange.header.stamps.is_empty());
         assert_eq!(flange.state, -1);
@@ -27,10 +27,10 @@ fn flange_children_follow_the_state_header_without_stamps() {
             [(5, true), (6, false), (7, true)]
         );
         for end in 0..bytes.len() {
-            assert!(with_view(&bytes[..end], |ctx, view| parse(ctx, view, version)).is_err());
+            assert!(with_view(&bytes[..end], |_, view| parse(view, version)).is_err());
         }
         bytes.push(0);
-        assert!(with_view(&bytes, |ctx, view| parse(ctx, view, version)).is_err());
+        assert!(with_view(&bytes, |_, view| parse(view, version)).is_err());
     }
 }
 
@@ -49,7 +49,7 @@ fn contour_flange_parent_has_the_flange_layout_and_its_own_kind() {
     for value in [3_u32, 3, 16, 0x8000_0005, 0x8000_0006, 0x8000_0007, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    let payload = with_view(&bytes, |ctx, view| parse(ctx, view, 31)).expect("contour flange");
+    let payload = with_view(&bytes, |_, view| parse(view, 31)).expect("contour flange");
     let located = |type_id| {
         Located::new(
             payload.clone(),

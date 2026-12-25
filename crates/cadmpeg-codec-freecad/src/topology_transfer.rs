@@ -14,6 +14,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::{canonical_conic_range, snap_to_domain};
+use cadmpeg_ir::geometry::analytic::ParabolaCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::pcurve::{PcurveMetadata, PcurveNurbsPoles, WeightedPole2};
@@ -37,8 +38,8 @@ use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, Tessellatio
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
-    ShellMember, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, PcurveUse,
+    Point, Region, Sense, Shell, ShellMember, Unstated, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
@@ -846,37 +847,40 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
             let components = self.face_components(&face_uses, transform)?;
             let mut shell_ids = Vec::new();
+            let mut states_member = false;
             for (component_index, component) in components.iter().enumerate() {
                 let component_id = if component_index == 0 {
                     shell_id.clone()
                 } else {
                     self.shell_component_id(&key, component_index)?
                 };
-                let mut faces = Vec::new();
                 let mut wire_edges = Vec::new();
+                let mut unstated = None;
                 let coedge_start = ir.geometry.coedges.len();
                 for &face_index in component {
-                    if let Some(face) = self.append_face(
+                    let face = self.append_face(
                         ir,
                         &component_id,
                         face_uses[face_index],
                         transform,
                         reversed,
                         &mut wire_edges,
-                    )? {
-                        faces.push(face);
+                    )?;
+                    match face {
+                        Some(_) => states_member = true,
+                        None => unstated = Some(Unstated::Members),
                     }
                 }
                 retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
-                if faces.is_empty() && wire_edges.is_empty() {
-                    return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
-                }
-                ir.geometry.shells.push(Shell::with_members(
+                states_member |= !wire_edges.is_empty();
+                let mut shell = Shell::with_members(
                     component_id.clone(),
                     region.clone(),
                     wire_edges,
                     Vec::new(),
-                ));
+                );
+                shell.unstated = unstated;
+                ir.geometry.shells.push(shell);
                 self.bind_topology(
                     TextShapeKind::Shell,
                     shape_index,
@@ -884,6 +888,9 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     component_id.as_str(),
                 )?;
                 shell_ids.push(component_id);
+            }
+            if !states_member {
+                return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
             }
             return Ok(shell_ids);
         }
@@ -1118,6 +1125,10 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
             id
         } else {
+            self.losses.push(FreecadLossCode::TopologyFaceSurfaceUnstated.note(format!(
+                "payload {} face shape {} states no surface and no triangulation: the face is not stated",
+                self.payload.id, face_use.shape,
+            )));
             return Ok(None);
         };
         if let Some((index, _, mesh, _)) = located_triangulation {
@@ -2044,9 +2055,10 @@ fn face_support_surface(mut surface: &TextSurface) -> &TextSurface {
     surface
 }
 
-/// The interval that an edge states on one of its pcurves, when it is not
-/// empty. A degenerated edge has no 3D curve, and its interval states which
-/// part of the collapsed side of the face it covers.
+/// The interval that an edge states on one of its pcurves, when it rises. An
+/// empty or a falling one bounds nothing; the pcurve itself keeps the two
+/// parameters that the source states. A degenerated edge has no 3D curve, and
+/// its interval states which part of the collapsed side of the face it covers.
 fn bounded_pcurve_range(range: Option<[FiniteReal; 2]>) -> Option<[FiniteReal; 2]> {
     range.filter(|range| range[0] < range[1])
 }
@@ -2055,21 +2067,20 @@ fn normalize_pcurve_parameter_range(
     geometry: &PcurveGeometry,
     range: Option<[FiniteReal; 2]>,
 ) -> Option<[FiniteReal; 2]> {
-    let mut range = range?;
+    let range = range?;
     let domain = match geometry {
         PcurveGeometry::Nurbs { nurbs } if nurbs.periodic() => return Some(range),
-        PcurveGeometry::Nurbs { nurbs } => {
-            let degree = usize::try_from(nurbs.degree()).ok()?;
-            [
-                *nurbs.knots().get(degree)?,
-                *nurbs
-                    .knots()
-                    .get(nurbs.knots().len().checked_sub(degree + 1)?)?,
-            ]
-        }
+        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+            nurbs.degree(),
+            nurbs.knots(),
+            nurbs.pole_rows().count(),
+        )?,
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
-            let parameter_range = trimmed_pcurve.parameter_range();
-            parameter_range.endpoints()
+            let stated = trimmed_pcurve.parameter_range().endpoints();
+            let Some(domain) = IncreasingParameterInterval::new(stated) else {
+                return Some(range);
+            };
+            domain
         }
         PcurveGeometry::Offset(offset_pcurve) => {
             let basis = offset_pcurve.basis();
@@ -2083,24 +2094,14 @@ fn normalize_pcurve_parameter_range(
     let scale = range
         .into_iter()
         .map(FiniteReal::get)
-        .chain(domain)
+        .chain(domain.endpoints())
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
     // Snap neighborhoods must not overlap, even on a small or translated domain.
-    let tolerance =
-        (scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY).min((0.25 * domain[1] - 0.25 * domain[0]).abs());
-    for value in &mut range {
-        if (domain[0]..=domain[1]).contains(&value.get()) {
-            continue;
-        }
-        let lower_distance = (value.get() - domain[0]).abs();
-        let upper_distance = (value.get() - domain[1]).abs();
-        if lower_distance < upper_distance && lower_distance <= tolerance {
-            *value = FiniteReal::new(domain[0])?;
-        } else if upper_distance < lower_distance && upper_distance <= tolerance {
-            *value = FiniteReal::new(domain[1])?;
-        }
-    }
-    Some(range)
+    let neighborhood = 0.25 * domain.upper() - 0.25 * domain.lower();
+    let tolerance = (scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY).min(neighborhood);
+    let [start, end] =
+        range.map(|parameter| snap_to_domain(parameter.get(), domain, [tolerance; 2]));
+    Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
 }
 
 /// The pcurve placed onto its support's parameter frame.
@@ -2920,6 +2921,15 @@ fn is_parabola(geometry: &SolvedCurveGeometry) -> bool {
     }
 }
 
+/// The OCCT parameters `u = 2ft` of the neutral `range` of `parabola`, whose
+/// focal distance is `f`. [`normalize_occt_curve_range`] is the inverse.
+pub(crate) fn occt_parabola_range(parabola: &ParabolaCurve, range: [f64; 2]) -> Option<[f64; 2]> {
+    let focal_distance = parabola.focal_distance().get();
+    let [start, end] =
+        range.map(|t| cadmpeg_ir::math::product_quotient([2.0, focal_distance, t], []));
+    Some([start?.get(), end?.get()])
+}
+
 pub(crate) fn normalize_occt_curve_range(
     geometry: &SolvedCurveGeometry,
     range: Option<[FiniteReal; 2]>,
@@ -2984,3 +2994,6 @@ mod trimmed_curve_tests;
 
 #[cfg(test)]
 mod trimmed_support_tests;
+
+#[cfg(test)]
+mod unstated_face_tests;

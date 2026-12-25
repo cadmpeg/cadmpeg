@@ -1338,6 +1338,31 @@ fn box_with_mass() -> cadmpeg_ir::CadIr {
     ir
 }
 
+/// A body with no density of its own has the density of its material.
+#[test]
+fn a_body_states_the_density_of_its_material() {
+    use cadmpeg_ir::scalar::PositiveReal;
+
+    let mut ir = box_with_mass();
+    let material = cadmpeg_ir::ids::PhysicalMaterialId::mint("test:usd:material#steel").unwrap();
+    ir.model.physical_materials = vec![cadmpeg_ir::physics::PhysicalMaterial {
+        id: material.clone(),
+        name: Some("Steel".to_owned()),
+        density: PositiveReal::new(7.8e-6),
+        static_friction: None,
+        dynamic_friction: None,
+        restitution: None,
+    }];
+    let mass = &mut ir.model.mass_properties[0];
+    mass.mass = None;
+    mass.material = Some(material);
+    let (text, _) = encode(&ir);
+    assert!(text.contains("float physics:density = 7800\n"), "{text}");
+    ir.model.mass_properties[0].density = PositiveReal::new(2.0e-6);
+    let (text, _) = encode(&ir);
+    assert!(text.contains("float physics:density = 2000\n"), "{text}");
+}
+
 /// A body written as a group of prims (its B-rep and its mesh) carries its
 /// mass on the group prim, in kilograms and metres.
 #[test]

@@ -254,7 +254,7 @@ fn a_step_effect_walk_over_its_work_cap_leaves_the_feature_unclassified() {
         first: HashMap::new(),
         schema_mismatch: BTreeSet::new(),
     };
-    let closed = Closed::new(chain, index);
+    let closed = Closed::new(chain, index, None);
     let feature = "inventor:pmdc:feature#segment-1";
     let records = vec![FeatureHistoryState {
         id: "inventor:pmdc:feature-history-state#segment-1".to_owned(),

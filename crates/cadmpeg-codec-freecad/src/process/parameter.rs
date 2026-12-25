@@ -260,9 +260,22 @@ impl<'a> Parameters<'a> {
             {
                 names.insert(address.to_owned());
             }
-            for name in names {
+            // The feature that lists a pattern stage owns the parameters of
+            // the stage. A path names them by the stage's object.
+            let stage = parameter.name.as_ref().and_then(|name| {
+                let (stage, property) = name.as_str().split_once('.')?;
+                let object = id_key(graph.names.named(stage)?.id());
+                let (holder, _) = id_key(parameter.id.as_str()).rsplit_once(':')?;
+                (holder == object && object != owner)
+                    .then(|| (object.to_owned(), property.to_owned()))
+            });
+            let keys = names
+                .into_iter()
+                .map(|name| (owner.to_owned(), name))
+                .chain(stage);
+            for key in keys {
                 design
-                    .entry((owner.to_owned(), name))
+                    .entry(key)
                     .and_modify(|found| *found = None)
                     .or_insert_with(|| Some((parameter.id.clone(), parameter.kind.clone())));
             }

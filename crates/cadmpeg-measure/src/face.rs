@@ -16,7 +16,7 @@ mod readings;
 
 use crate::boundary::{FaceFrame, LoopKind, ResolvedFace, ResolvedLoop};
 use crate::canonical::placement::Placement;
-use crate::canonical::surface::Chart;
+use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::canonical::{Carrier, Sources};
 use crate::context::{Eval, Work};
 use crate::edges::EdgeGeometry;
@@ -33,7 +33,9 @@ use crate::geom::Aabb;
 use crate::orientation::{declared_normal, face_orientation, opposite};
 use crate::owners::Owners;
 use crate::reason::{CaveatCode, UnavailableReason};
-use crate::region::{classify, loop_shape, winding, FiniteContext, LoopShape, Region, RegionInput};
+use crate::region::{
+    classify, loop_shape_with_bases, winding, FiniteContext, LoopShape, Region, RegionInput,
+};
 use crate::report::{
     CarrierMeasures, CarrierParameters, Caveat, CoedgeMeasures, FaceMeasures, FaceOrientation,
     FaceQuantities, ListedOrder, LoopMeasures, LoopRole, RegionRule, StatusTally, Witness,
@@ -75,6 +77,8 @@ pub(crate) struct FaceResult<'ir> {
     readings: Box<FaceReadings>,
     /// The face's chart, when it resolves.
     pub(crate) chart: Option<Chart<'ir>>,
+    /// Lazily populated per-face span bases for NURBS charts.
+    pub(crate) span_bases: Option<std::sync::Arc<FaceSpanBases>>,
     /// The allowance of the face's boundary.
     pub(crate) alpha: f64,
     /// The model tolerance of the face's boundary.
@@ -345,6 +349,17 @@ impl<'ir> FaceInput<'_, 'ir> {
         face: &'ir Face,
         needs: FaceNeeds,
     ) -> Result<FaceResult<'ir>, ResourceLimit> {
+        self.measure_with_cached(eval, face, needs, None, None)
+    }
+
+    pub(super) fn measure_with_cached(
+        &self,
+        eval: &Eval<'_, '_>,
+        face: &'ir Face,
+        needs: FaceNeeds,
+        cached_chart: Option<&Chart<'ir>>,
+        cached_span_bases: Option<&std::sync::Arc<FaceSpanBases>>,
+    ) -> Result<FaceResult<'ir>, ResourceLimit> {
         let id = face.id.as_str();
         let owners = self.owners;
         let coedges: Vec<_> = face
@@ -413,15 +428,30 @@ impl<'ir> FaceInput<'_, 'ir> {
                 );
             }
         }
-        let chart: Outcome<Chart<'ir>> = match &carrier {
-            Ok(carrier) => settle(
-                carrier
-                    .chart()
-                    .cloned()
-                    .and_then(|chart| chart.settled(eval))
-                    .map(|chart| chart.collapsing_within(tau)),
-            )?,
-            Err(missing) => Err(missing.clone()),
+        let chart: Outcome<Chart<'ir>> = if let Some(cached) = cached_chart {
+            Ok(cached.clone())
+        } else {
+            match &carrier {
+                Ok(carrier) => settle(
+                    carrier
+                        .chart()
+                        .cloned()
+                        .and_then(|chart| chart.settled(eval))
+                        .map(|chart| chart.collapsing_within(tau)),
+                )?,
+                Err(missing) => Err(missing.clone()),
+            }
+        };
+        let face_span_bases: Option<std::sync::Arc<FaceSpanBases>> = match &chart {
+            Ok(Chart::Nurbs(nurbs))
+                if nurbs.evaluation.is_none() && nurbs.column_offset.is_none() =>
+            {
+                Some(cached_span_bases.map_or_else(
+                    || std::sync::Arc::new(FaceSpanBases::default()),
+                    Clone::clone,
+                ))
+            }
+            _ => None,
         };
         let boundary: Outcome<Boundary<'ir>> = match (&chart, &self.placement) {
             (Ok(chart), Ok(placement)) => {
@@ -436,6 +466,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                         needs,
                         implicit_outer,
                     },
+                    face_span_bases.as_deref(),
                 ))?
             }
             (Err(missing), _) | (_, Err(missing)) => Err(missing.clone()),
@@ -610,6 +641,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                     scale,
                     boundary_model: lengths.boundary * tau_b,
                     placement: &area_placement,
+                    span_bases: face_span_bases.as_deref(),
                 };
                 match settle(face_area(eval, &input).map_err(|failure| failure.at(id)))? {
                     Ok(face_area) => (face_area.area, face_area.verdict),
@@ -843,6 +875,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                         Work::Row | Work::Body => MEASURE_COMPONENTS,
                         Work::Orientation | Work::Box => ORIENTATION_COMPONENTS,
                     },
+                    span_bases: face_span_bases.as_deref(),
                 };
                 Some(settle(
                     face_flux(eval, &frame, region, &resolved).map_err(|failure| failure.at(id)),
@@ -861,6 +894,7 @@ impl<'ir> FaceInput<'_, 'ir> {
             aabbs,
             readings: Box::new(readings),
             chart: chart.as_ref().ok().cloned(),
+            span_bases: face_span_bases,
             alpha,
             tau,
             radius,
@@ -909,6 +943,7 @@ impl<'ir> FaceInput<'_, 'ir> {
         face: &'ir Face,
         chart: &Chart<'ir>,
         options: BoundaryOptions,
+        face_span_bases: Option<&FaceSpanBases>,
     ) -> Measure<Boundary<'ir>> {
         let BoundaryOptions {
             placement,
@@ -949,7 +984,13 @@ impl<'ir> FaceInput<'_, 'ir> {
         for resolution in &resolved.loops {
             let shape = match &resolution.outcome {
                 Ok(resolved_loop) if matches!(resolved_loop.kind, LoopKind::Ring) => {
-                    Some(loop_shape(eval, chart, resolved_loop, exact_loop_area)?)
+                    Some(loop_shape_with_bases(
+                        eval,
+                        chart,
+                        resolved_loop,
+                        exact_loop_area,
+                        face_span_bases,
+                    )?)
                 }
                 _ => None,
             };

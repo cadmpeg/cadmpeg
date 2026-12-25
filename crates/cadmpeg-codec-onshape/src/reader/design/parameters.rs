@@ -333,8 +333,8 @@ fn variables<'a>(
         }
     }
     for (name, entries) in &mut bindings {
-        if let Some(&ambig_at) = sources.ambiguous_variables.get(*name) {
-            entries.push((ambig_at, None));
+        if let Some(&unbound_at) = sources.unbound_variables.get(*name) {
+            entries.push((unbound_at, None));
         }
         entries.sort_unstable_by_key(|(timeline, _)| *timeline);
     }

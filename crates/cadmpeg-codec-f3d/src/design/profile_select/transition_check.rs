@@ -9,7 +9,7 @@ use super::{
 };
 use crate::design::geometry::{
     boundary_use_carrier_indexed, boundary_use_samples_indexed, detached_curves,
-    entities_share_carrier, profile_nesting, sketch_geometry_parameter_range, BoundaryCarrier,
+    entities_share_carrier, profile_nesting, sketch_geometry_parameter_range,
 };
 use crate::design::profiles::{
     PlanarProfileRef, RegionRing, SketchProfileBoundaryUse, SketchProfileRegion,
@@ -22,6 +22,7 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::planar::{encloses, polygon_area_twice};
 use cadmpeg_ir::math::Point2;
 use std::collections::{HashMap, HashSet};
@@ -66,6 +67,9 @@ struct Stored {
     sides: HashMap<SketchEntityId, [bool; 2]>,
     /// The regions whose rings close with their stored pieces.
     closed: Vec<SketchProfileRegion>,
+    /// The regions whose rings close only with an edge of several curves or
+    /// against the traversal flags of some lines.
+    assumed: Vec<SketchProfileRegion>,
     /// Whether `closed` is the whole profile.
     complete: bool,
     /// Whether the rings leave out a curve around the profile: a ring names a
@@ -133,6 +137,29 @@ impl Stored {
     /// Take the direction in which an exterior ring holds `curve`.
     fn take_side(&mut self, curve: &SketchEntityId, reversed: bool) {
         self.sides.entry(curve.clone()).or_default()[usize::from(reversed)] = true;
+    }
+
+    /// Take the region that `rings` enclose. `false` when they do not close
+    /// without an assumption.
+    fn take_region(
+        &mut self,
+        rings: &[Ring],
+        sketch: &Sketch,
+        resolution: ScopedExtrudeProfileResolution<'_>,
+    ) -> Result<bool, CodecError> {
+        if let Some(region) = own_rings::region(rings, sketch, resolution, Coincident::Refused)? {
+            if !self.closed.contains(&region) {
+                self.closed.push(region);
+            }
+            return Ok(true);
+        }
+        self.assumed.extend(own_rings::region(
+            rings,
+            sketch,
+            resolution,
+            Coincident::AssumedWithLinesAgainstFlags,
+        )?);
+        Ok(false)
     }
 
     /// Take the hole rings of the selected `regions`. A region that shares a
@@ -246,6 +273,7 @@ fn of_operand(
         hole_lost: Vec::new(),
         sides: HashMap::new(),
         closed: Vec::new(),
+        assumed: Vec::new(),
         complete: whole,
         absent: !whole,
     };
@@ -319,15 +347,11 @@ fn of_operand(
                 selection.curve_identities,
                 resolution.entities,
             );
-            let region = match rings {
-                Some(rings) => own_rings::region(&rings, sketch, resolution, Coincident::Refused)?,
-                None => None,
+            let closes = match rings {
+                Some(rings) => stored.take_region(&rings, sketch, resolution)?,
+                None => false,
             };
-            match region {
-                Some(region) if !stored.closed.contains(&region) => stored.closed.push(region),
-                Some(_) => {}
-                None => stored.complete = false,
-            }
+            stored.complete &= closes;
         }
         stored.complete &= selected.resolution().is_some();
     }
@@ -383,6 +407,7 @@ fn of_group(
         hole_lost: Vec::new(),
         sides: HashMap::new(),
         closed,
+        assumed: Vec::new(),
         complete: true,
         absent: false,
     };
@@ -419,6 +444,7 @@ fn of_open_group(
         hole_lost: Vec::new(),
         sides: HashMap::new(),
         closed: Vec::new(),
+        assumed: Vec::new(),
         complete: false,
         absent: false,
     };
@@ -511,13 +537,7 @@ fn of_open_group(
                     continue;
                 }
                 exterior.append(&mut holes);
-                if let Some(region) =
-                    own_rings::region(&exterior, sketch, resolution, Coincident::Refused)?
-                {
-                    if !stored.closed.contains(&region) {
-                        stored.closed.push(region);
-                    }
-                }
+                stored.take_region(&exterior, sketch, resolution)?;
             }
         }
     }
@@ -567,6 +587,12 @@ fn compare(
         }
     }
     regions.extend(lacking);
+    // The rings of these parts state an area too, which the profile must hold.
+    for region in &stored.assumed {
+        if covers(&regions, region, sketch, resolution)? != Some(true) {
+            return Ok(Checked::Refused);
+        }
+    }
     if !holds_outline(&regions, &stored, sketch, resolution)
         || !(stored.absent || adds_no_outline(&regions, &stored, sketch, resolution))
         || lies_on_other_sides(&regions, &stored, sketch, resolution)?
@@ -1157,34 +1183,21 @@ fn area_and_length(
         .enumerate()
     {
         let mut doubled = 0.0;
+        let mut about = None;
         for use_ in ring {
-            let (swept, run) = match boundary_use_carrier_indexed(
-                use_,
-                resolution.entities,
-                resolution.profile_work,
-            )? {
-                BoundaryCarrier::Line { start, end } => (
-                    start.u * end.v - end.u * start.v,
-                    (end.u - start.u).hypot(end.v - start.v),
-                ),
-                BoundaryCarrier::Arc {
-                    center,
-                    radius,
-                    start,
-                    sweep,
-                } => {
-                    let end = start + sweep;
-                    (
-                        radius * radius * sweep
-                            + radius
-                                * (center.u * (end.sin() - start.sin())
-                                    - center.v * (end.cos() - start.cos())),
-                        radius * sweep.abs(),
-                    )
-                }
-            };
+            let segment =
+                boundary_use_carrier_indexed(use_, resolution.entities, resolution.profile_work)?;
+            let swept = segment.doubled_area(*about.get_or_insert(segment.ends().0));
             doubled += if use_.reversed { -swept } else { swept };
-            length += run;
+            length += match segment {
+                PlanarSegment::Line { start, end } => (end.u - start.u).hypot(end.v - start.v),
+                PlanarSegment::Arc {
+                    radius,
+                    start_angle,
+                    end_angle,
+                    ..
+                } => radius.get() * (end_angle - start_angle).abs(),
+            };
         }
         let enclosed = 0.5 * doubled.abs();
         area += if position == 0 { enclosed } else { -enclosed };

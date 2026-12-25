@@ -2,7 +2,9 @@
 //! Exact `UP_TO_NEXT` target proof: the first stored planar input face that every
 //! ray of a closed convex line profile meets. Face footprints are line boundaries;
 //! no sample, area or bounding box decides coverage.
+use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
 use cadmpeg_ir::math::planar::encloses;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use serde_json::Value;
 
 use super::super::selection::{Picked, Profile as Selected};
@@ -110,46 +112,25 @@ fn scale(segments: &[Segment]) -> f64 {
             .fold(1.0, f64::max)
 }
 
-/// Orders segments into one closed chain: each member's start meets the previous end.
-/// Returns each member's index and whether it runs against its stored direction.
-fn chain(segments: &[Segment]) -> Mapping<Vec<(usize, bool)>> {
-    let tolerance = scale(segments);
-    let mut remaining: Vec<usize> = (0..segments.len()).collect();
-    let first = remaining.pop().ok_or("a stored boundary has no curves")?;
-    let (start, mut end) = segments
-        .get(first)
-        .copied()
-        .ok_or("a stored boundary curve is missing")?;
-    let mut members = vec![(first, false)];
-    while gap(start, end) > tolerance {
-        let mut matches = Vec::new();
-        for (position, &index) in remaining.iter().enumerate() {
-            let (a, b) = segments
-                .get(index)
-                .copied()
-                .ok_or("a stored boundary curve is missing")?;
-            if gap(end, a) <= tolerance {
-                matches.push((position, false));
-            }
-            if gap(end, b) <= tolerance {
-                matches.push((position, true));
-            }
-        }
-        let [(position, reversed)] = matches.as_slice() else {
-            return Err("the stored boundary is open or contradictory".into());
-        };
-        let index = remaining.remove(*position);
-        let (a, b) = segments
-            .get(index)
-            .copied()
-            .ok_or("a stored boundary curve is missing")?;
-        end = if *reversed { a } else { b };
-        members.push((index, *reversed));
+/// The segments as one closed chain, in which the end of each one meets the start of the next.
+fn chain(segments: &[Segment]) -> Mapping<Vec<Link>> {
+    let mut joints = PointGrid::<Point, 2>::new(scale(segments));
+    let ends: Vec<_> = segments
+        .iter()
+        .map(|&(start, end)| [joints.weld(start), joints.weld(end)])
+        .collect();
+    let mut chains = chains(&ends);
+    if chains
+        .iter()
+        .any(|chain| !matches!(chain, Chain::Closed(_)))
+    {
+        return Err("the stored boundary is open or contradictory".into());
     }
-    if !remaining.is_empty() {
-        return Err("a stored boundary has disconnected curves".into());
+    match (chains.pop(), chains.is_empty()) {
+        (Some(Chain::Closed(links)), true) => Ok(links),
+        (None, _) => Err("a stored boundary has no curves".into()),
+        _ => Err("a stored boundary has disconnected curves".into()),
     }
-    Ok(members)
 }
 
 /// A closed polygon in chain order.
@@ -157,13 +138,13 @@ fn chain(segments: &[Segment]) -> Mapping<Vec<(usize, bool)>> {
 struct Ring(Vec<Point>);
 
 impl Ring {
-    fn new(segments: &[Segment], order: &[(usize, bool)]) -> Mapping<Self> {
+    fn new(segments: &[Segment], order: &[Link]) -> Mapping<Self> {
         order
             .iter()
-            .map(|&(index, reversed)| {
+            .map(|link| {
                 segments
-                    .get(index)
-                    .map(|&(a, b)| if reversed { b } else { a })
+                    .get(link.curve)
+                    .map(|&(a, b)| if link.reversed { b } else { a })
                     .ok_or_else(|| "a stored boundary curve is missing".to_owned())
             })
             .collect::<Mapping<Vec<_>>>()
@@ -622,12 +603,12 @@ fn read_profile(
     let lift = |[u, v]: Point| along(along(origin, u, x), v, y);
     let mut corners = Vec::new();
     let mut ends = Vec::new();
-    for &(index, flipped) in &order {
+    for link in &order {
         let (a, b) = segments
-            .get(index)
+            .get(link.curve)
             .copied()
             .ok_or("a source curve is missing")?;
-        let (a, b) = if flipped { (b, a) } else { (a, b) };
+        let (a, b) = if link.reversed { (b, a) } else { (a, b) };
         corners.push(lift(a));
         ends.push(lift(b));
     }

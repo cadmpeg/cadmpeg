@@ -17,7 +17,7 @@ fn fixture() -> (Flange, PmDcFeature, Vec<PmDcFeatureProperty>) {
     for value in [3_u32, 3, 16, 101, 201, 301, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    let mut payload = parse(&bytes, |ctx, view| flange::parse(ctx, view, 29)).expect("flange");
+    let mut payload = parse(&bytes, |_, view| flange::parse(view, 29)).expect("flange");
     payload.attachment_edges = Some(AttachmentEdges {
         selection: reference(121),
         state: Some(StateRef {

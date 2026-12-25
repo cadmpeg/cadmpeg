@@ -40,6 +40,40 @@ pub fn is_decimal_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
+/// The number of bytes of the unsigned decimal number that `text` starts
+/// with: digits with at most one point among or beside them, and an exponent
+/// where digits follow its letter and sign. `None` where `text` starts with
+/// no digit, or point and digit.
+pub fn number_length(text: &[u8]) -> Option<usize> {
+    let digits = |from: usize| {
+        let rest = text.get(from..).unwrap_or_default();
+        from + rest.iter().take_while(|byte| byte.is_ascii_digit()).count()
+    };
+    let whole = digits(0);
+    let mut end = whole;
+    if text.get(whole) == Some(&b'.') {
+        end = digits(whole + 1);
+    }
+    if whole == 0 && end < 2 {
+        return None;
+    }
+    if matches!(text.get(end), Some(b'e' | b'E')) {
+        let signed = matches!(text.get(end + 1), Some(b'+' | b'-'));
+        let first = end + 1 + usize::from(signed);
+        let last = digits(first);
+        if last > first {
+            end = last;
+        }
+    }
+    Some(end)
+}
+
+/// The number that `text` writes in ASCII decimal digits and nothing else, or
+/// `None` where it does not fit `T`.
+pub fn decimal_number<T: std::str::FromStr>(text: &str) -> Option<T> {
+    is_decimal_digits(text).then(|| text.parse().ok()).flatten()
+}
+
 /// `text` with each `%XX` escape replaced by its byte, or `None` when an
 /// escape is malformed or the result is not UTF-8.
 pub fn percent_decoded(text: &str) -> Option<String> {
@@ -665,9 +699,34 @@ mod tests {
 
     use super::{
         attribute_text_checked, guid_text, is_guid_hyphenated, named_entries,
-        named_entries_reporting, percent_decoded, stored_guid_text, NamedEntryError,
+        named_entries_reporting, number_length, percent_decoded, stored_guid_text, NamedEntryError,
         NonBlankString, NonWhitespaceChar,
     };
+
+    #[test]
+    fn a_number_ends_before_an_exponent_without_digits() {
+        for (text, number) in [
+            ("12", "12"),
+            ("12mm", "12"),
+            ("1.5*a", "1.5"),
+            (".5", ".5"),
+            ("5.", "5."),
+            ("5.e2", "5.e2"),
+            ("1.2.3", "1.2"),
+            ("1e5", "1e5"),
+            ("1E-5+2", "1E-5"),
+            ("1e", "1"),
+            ("1e+", "1"),
+            ("1em", "1"),
+        ] {
+            let length = number_length(text.as_bytes()).unwrap();
+            assert_eq!(&text[..length], number);
+            assert!(number.parse::<f64>().is_ok());
+        }
+        for text in ["", ".", ".e5", "e5", "-1", "a1"] {
+            assert_eq!(number_length(text.as_bytes()), None, "{text}");
+        }
+    }
 
     #[test]
     fn a_guid_reads_its_first_three_fields_as_little_endian_only_when_stored() {

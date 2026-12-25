@@ -83,10 +83,8 @@ struct Carrier {
     placement: Option<Located>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Located {
-    /// The placement record.
-    id: u64,
     transform: Transform,
     /// Whether the placement is two-dimensional, in the plane z = 0.
     flat: bool,
@@ -599,7 +597,6 @@ impl Reader<'_, '_> {
             let (transform, turned) =
                 frames::flat_placement(self.source.exchange, self.source.geometry, id)?;
             return Some(Located {
-                id,
                 transform,
                 flat: true,
                 turned,
@@ -607,7 +604,6 @@ impl Reader<'_, '_> {
         }
         let placement = *self.source.geometry.placements.get(&id)?;
         Some(Located {
-            id,
             transform: super::super::geometry::placement_transform(placement)?,
             flat: false,
             turned: false,
@@ -718,11 +714,9 @@ impl Reader<'_, '_> {
         if located.is_empty() {
             located.extend(carriers.iter().filter_map(|carrier| carrier.placement));
         }
-        located.sort_by_key(|placement| placement.id);
-        located.dedup_by_key(|placement| placement.id);
         let carrier = match located[..] {
             [] => None,
-            [carrier] => Some(carrier),
+            [first, ref others @ ..] if others.iter().all(|other| *other == first) => Some(first),
             _ => {
                 if plane.is_none() {
                     self.losses.push(

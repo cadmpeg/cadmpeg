@@ -61,6 +61,17 @@ impl ReadFeature {
                     Some(&self.object),
                 ));
             }
+            if let ReadOperation::Clone(read) = &self.operation {
+                let reason = *read.copy.as_ref().err()?;
+                return Some(super::document_loss(
+                    FreecadLossCode::FeatureCloneNotTransferred,
+                    format!(
+                        "FCStd design object {:?} is a Draft clone that remains native: {reason}",
+                        self.object
+                    ),
+                    Some(&self.object),
+                ));
+            }
             if !matches!(self.operation, ReadOperation::Native(_)) {
                 return None;
             }

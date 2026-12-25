@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The features of the timelines of a design, read from its parameter scopes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
@@ -53,19 +53,23 @@ pub(crate) fn ordinals<'a>(
         if let Ok(found) = authored_scope_ordinals_for_stream(&stream, timelines) {
             order.positions.extend(found.positions);
             order.datum_envelopes.extend(found.datum_envelopes);
+            order.leaders.extend(found.leaders);
+            order.items.extend(found.items);
         }
     }
     order
 }
 
 /// The feature of each scope that `ordinals` positions, in the order of
-/// `scopes`.
+/// `scopes`. A linked scope that repeats the operation of a timeline item
+/// takes the name and the suppression of the item.
 pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     ordinals: &ScopeOrder<'_>,
     placements: &[DesignSketchPlacement],
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature<'a>> {
+    let leaders = leaders(scopes, ordinals);
     scopes
         .iter()
         .filter_map(|scope| {
@@ -74,6 +78,16 @@ pub(crate) fn read<'a>(
             let placement = (scope.kind() == DesignFeatureKind::Sketch)
                 .then(|| exact_scope_placement(scope, placements))
                 .flatten();
+            if let Some(item) = leaders.get(scope.id.as_str()) {
+                return Some(Feature {
+                    scope,
+                    id: neutral_feature_id(scope),
+                    ordinal,
+                    name: name(item, &mut Vec::new()),
+                    suppressed: suppressed(item, &mut Vec::new()),
+                    sketch: None,
+                });
+            }
             Some(Feature {
                 scope,
                 id: neutral_feature_id(scope),
@@ -91,6 +105,48 @@ pub(crate) fn read<'a>(
             })
         })
         .collect()
+}
+
+/// The timeline item of each linked scope of `scopes` that repeats the
+/// operation of the item, by scope id.
+fn leaders<'a>(
+    scopes: &'a [DesignParameterScope],
+    ordinals: &ScopeOrder<'_>,
+) -> HashMap<&'a str, &'a DesignParameterScope> {
+    if ordinals.leaders.is_empty() {
+        return HashMap::new();
+    }
+    let by_record = scopes
+        .iter()
+        .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
+        .collect::<HashMap<_, _>>();
+    scopes
+        .iter()
+        .filter_map(|scope| {
+            let stream = native_stream(&scope.id)?;
+            let item = ordinals.leaders.get(&(stream, scope.record_index))?;
+            Some((scope.id.as_str(), *by_record.get(&(stream, *item))?))
+        })
+        .collect()
+}
+
+/// The features of the linked scopes that repeat the operation of each
+/// timeline item, by the feature of the item.
+pub(crate) fn linked_features(
+    scopes: &[DesignParameterScope],
+    ordinals: &ScopeOrder<'_>,
+) -> BTreeMap<FeatureId, BTreeSet<FeatureId>> {
+    let leaders = leaders(scopes, ordinals);
+    let mut linked = BTreeMap::<_, BTreeSet<_>>::new();
+    for scope in scopes {
+        if let Some(item) = leaders.get(scope.id.as_str()) {
+            linked
+                .entry(neutral_feature_id(item))
+                .or_default()
+                .insert(neutral_feature_id(scope));
+        }
+    }
+    linked
 }
 
 /// The ids of the scopes that are features of a timeline.

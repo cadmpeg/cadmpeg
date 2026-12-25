@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Deterministic vertex welding.
 
-use super::geom::{cell_of, sub, to_u32, to_usize, Slot, SpatialGrid, NONE, V3};
+use cadmpeg_ir::math::point_grid::PointGrid;
+
+use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::MeshBrepError;
 
 /// Welded vertex table.
@@ -20,67 +22,24 @@ pub(super) fn weld(
     tolerance: f64,
 ) -> Result<Welded, MeshBrepError> {
     let mut used = vec![false; positions.len()];
-    let mut used_count = 0_usize;
     for triangle in triangles {
         for &index in triangle {
-            let slot = usize::try_from(index)
-                .ok()
-                .and_then(|i| used.get_mut(i))
-                .ok_or(MeshBrepError::Internal("triangle index out of range"))?;
-            if !*slot {
-                *slot = true;
-                used_count += 1;
-            }
+            *used
+                .get_mut(to_usize(index)?)
+                .ok_or(MeshBrepError::Internal("triangle index out of range"))? = true;
         }
     }
-    let inverse = 1.0 / tolerance;
-    let limit = tolerance * tolerance;
-    let mut grid = SpatialGrid::with_capacity(used_count);
-    let mut welded = Welded {
-        positions: Vec::with_capacity(used_count),
-        map: vec![NONE; positions.len()],
-    };
-    for (index, (&position, &is_used)) in positions.iter().zip(&used).enumerate() {
-        if !is_used {
-            continue;
+    let mut grid = PointGrid::new(tolerance);
+    let mut map = vec![NONE; positions.len()];
+    for ((&position, used), target) in positions.iter().zip(used).zip(&mut map) {
+        if used {
+            *target = to_u32(grid.weld(position))?;
         }
-        let cell = cell_of(position, inverse)?;
-        let mut best = NONE;
-        for dx in -1_i64..=1 {
-            for dy in -1_i64..=1 {
-                for dz in -1_i64..=1 {
-                    let (Some(x), Some(y), Some(z)) = (
-                        cell[0].checked_add(dx),
-                        cell[1].checked_add(dy),
-                        cell[2].checked_add(dz),
-                    ) else {
-                        continue;
-                    };
-                    for candidate in grid.iter_cell([x, y, z]) {
-                        if candidate >= best {
-                            continue;
-                        }
-                        let delta = sub(*welded.positions.slot(to_usize(candidate)?)?, position);
-                        let distance2 =
-                            delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
-                        if distance2 <= limit {
-                            best = candidate;
-                        }
-                    }
-                }
-            }
-        }
-        let target = if best == NONE {
-            let id = to_u32(welded.positions.len())?;
-            welded.positions.push(position);
-            grid.insert(cell, id)?;
-            id
-        } else {
-            best
-        };
-        *welded.map.slot_mut(index)? = target;
     }
-    Ok(welded)
+    Ok(Welded {
+        positions: grid.into_points(),
+        map,
+    })
 }
 
 /// Weld only the vertices listed in sorted ascending order in `subset`.
@@ -91,50 +50,15 @@ pub(super) fn weld_subset(
     subset: &[u32],
     tolerance: f64,
 ) -> Result<(Vec<u32>, usize), MeshBrepError> {
-    let inverse = 1.0 / tolerance;
-    let limit = tolerance * tolerance;
-    let mut grid = SpatialGrid::with_capacity(subset.len());
-    let mut kept: Vec<u32> = Vec::with_capacity(subset.len());
+    let mut grid = PointGrid::new(tolerance);
+    let mut kept: Vec<u32> = Vec::new();
     let mut reps: Vec<u32> = Vec::with_capacity(subset.len());
-    let mut merged = 0_usize;
     for &vertex in subset {
-        let position = *positions.slot(to_usize(vertex)?)?;
-        let cell = cell_of(position, inverse)?;
-        let mut best = NONE;
-        for dx in -1_i64..=1 {
-            for dy in -1_i64..=1 {
-                for dz in -1_i64..=1 {
-                    let (Some(x), Some(y), Some(z)) = (
-                        cell[0].checked_add(dx),
-                        cell[1].checked_add(dy),
-                        cell[2].checked_add(dz),
-                    ) else {
-                        continue;
-                    };
-                    for candidate in grid.iter_cell([x, y, z]) {
-                        if candidate >= best {
-                            continue;
-                        }
-                        let orig = *kept.slot(to_usize(candidate)?)?;
-                        let delta = sub(*positions.slot(to_usize(orig)?)?, position);
-                        let distance2 =
-                            delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
-                        if distance2 <= limit {
-                            best = candidate;
-                        }
-                    }
-                }
-            }
-        }
-        if best == NONE {
-            let slot = to_u32(kept.len())?;
+        let number = grid.weld(*positions.slot(to_usize(vertex)?)?);
+        if number == kept.len() {
             kept.push(vertex);
-            grid.insert(cell, slot)?;
-            reps.push(vertex);
-        } else {
-            reps.push(*kept.slot(to_usize(best)?)?);
-            merged += 1;
         }
+        reps.push(*kept.slot(number)?);
     }
-    Ok((reps, merged))
+    Ok((reps, subset.len() - kept.len()))
 }

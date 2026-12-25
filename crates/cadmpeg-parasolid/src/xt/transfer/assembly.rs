@@ -22,7 +22,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::{Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -322,7 +322,6 @@ impl Minted<'_> {
         ir: &mut CadIr,
         xmt: u32,
         bodies: Vec<BodyId>,
-        node: &str,
     ) -> Result<usize, CodecError> {
         if let Some(&at) = self.definitions.get(&xmt) {
             return Ok(at);
@@ -333,17 +332,10 @@ impl Minted<'_> {
         let mut definition = ProductDefinition::new(id, Storage::Embedded);
         definition.kind = Some(ProductDefinitionKind::Part);
         definition.bodies = bodies;
-        definition.native_ref = Some(self.native_ref(node, xmt)?);
         let at = ir.model.product_definitions.len();
         ir.model.product_definitions.push(definition);
         self.definitions.insert(xmt, at);
         Ok(at)
-    }
-
-    /// The native identity of one part record.
-    fn native_ref(&self, node: &str, xmt: u32) -> Result<Identity, CodecError> {
-        self.scope
-            .id_from_display_kind(&node.to_ascii_lowercase(), xmt)
     }
 
     /// The position of the root definition of the decode, stated on its first
@@ -508,7 +500,7 @@ fn attach_stream(
                         reading: RootReading::Part,
                     });
                     (
-                        minted.definition(ir, assembly.xmt, bodies, "ASSEMBLY")?,
+                        minted.definition(ir, assembly.xmt, bodies)?,
                         Transform::identity(),
                         None,
                     )
@@ -535,28 +527,23 @@ fn attach_stream(
                         }
                     }
                     match bodies {
-                        Some(bodies) => (
-                            minted.definition(ir, part, bodies, "BODY")?,
-                            transform,
-                            None,
-                        ),
+                        Some(bodies) => (minted.definition(ir, part, bodies)?, transform, None),
                         None => (
-                            minted.definition(ir, part, owned(part), "ASSEMBLY")?,
+                            minted.definition(ir, part, owned(part))?,
                             transform,
                             Some(part),
                         ),
                     }
                 }
                 RootForm::Assembly => (
-                    minted.definition(ir, assembly.xmt, owned(assembly.xmt), "ASSEMBLY")?,
+                    minted.definition(ir, assembly.xmt, owned(assembly.xmt))?,
                     Transform::identity(),
                     Some(assembly.xmt),
                 ),
             };
         let root = minted.root(ir)?;
         let definition = ir.model.product_definitions[definition].id.clone();
-        let mut occurrence = Occurrence::new(id, definition, Some(transform));
-        occurrence.native_ref = Some(minted.native_ref("ASSEMBLY", assembly.xmt)?);
+        let occurrence = Occurrence::new(id, definition, Some(transform));
         push_occurrence(ctx, ir, admitted, root, occurrence)?;
         starts.extend(nested);
     }
@@ -607,14 +594,14 @@ fn attach_stream(
                     report(issues, instance, cause);
                     continue;
                 }
-                minted.definition(ir, part, owned(part), "ASSEMBLY")?
+                minted.definition(ir, part, owned(part))?
             } else if stream.bodies.contains(&part) {
                 let bodies = neutral_bodies(&minted, part, known)?;
                 if bodies.is_empty() {
                     report(issues, instance, UnplacedCause::BodyNotTransferred(part));
                     continue;
                 }
-                minted.definition(ir, part, bodies, "BODY")?
+                minted.definition(ir, part, bodies)?
             } else {
                 report(issues, instance, UnplacedCause::PartUnresolved(part));
                 continue;
@@ -633,8 +620,7 @@ fn attach_stream(
                 instance.xmt,
             )?;
             let definition = ir.model.product_definitions[definition].id.clone();
-            let mut occurrence = Occurrence::new(id, definition, Some(transform));
-            occurrence.native_ref = Some(minted.native_ref("INSTANCE", instance.xmt)?);
+            let occurrence = Occurrence::new(id, definition, Some(transform));
             push_occurrence(ctx, ir, admitted, owner, occurrence)?;
             placed.insert(instance.xmt);
         }

@@ -131,7 +131,7 @@
         "product_occurrences": [
           {
             "definition_uuid": "61616161-6161-6161-6161-616161616161",
-            "id": "rhino:product:occurrence#record-000000",
+            "id": "rhino:product:occurrence#record-000000-offset-534",
             "links": [
               "rhino:object:record#000000",
               "rhino:product:definition#61616161-6161-6161-6161-616161616161"

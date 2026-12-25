@@ -160,6 +160,8 @@ pub(crate) enum StepLossCode {
     TessellationPlacementUnresolved,
     /// A detached tessellation item has multiple distinct repositioning placements.
     TessellationPlacementAmbiguous,
+    /// A strip or fan row of a complex triangulated item states no triangle.
+    TessellationRowInvalid,
     /// A geometric validation item states no quantity that a declared measure carries.
     ValidationItemUnsupported,
     /// A material property is not read: its description, definition,
@@ -598,6 +600,7 @@ impl StepLossCode {
             Self::TessellationItemUndeclared => "tessellation.item-undeclared",
             Self::TessellationPlacementUnresolved => "tessellation.placement-unresolved",
             Self::TessellationPlacementAmbiguous => "tessellation.placement-ambiguous",
+            Self::TessellationRowInvalid => "tessellation.row-invalid",
             Self::ValidationItemUnsupported => "validation.item-unsupported",
             Self::MaterialPropertyUnread => "material.property-unread",
             Self::NoExportableSolids => "export.no-exportable-solids",
@@ -1009,6 +1012,7 @@ impl StepLossCode {
             }
             Self::TessellationRequiresAp242
             | Self::TessellationInvalidCardinality
+            | Self::TessellationRowInvalid
             | Self::TessellationPmiUnwritable
             | Self::TessellationDisplayOmitted => LossTaxonomy::TessellationOmitted,
             Self::TessellationRoleUnresolved => LossTaxonomy::ReferenceGraphNotClosed,
@@ -1176,6 +1180,7 @@ mod tests {
                 "tessellation.item-undeclared",
                 "tessellation.placement-unresolved",
                 "tessellation.placement-ambiguous",
+                "tessellation.row-invalid",
                 "validation.item-unsupported",
                 "material.property-unread",
                 "export.no-exportable-solids",

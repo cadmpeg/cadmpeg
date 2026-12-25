@@ -15,9 +15,9 @@ use crate::layout::{
     work_point_sketch_point_compact_identity as compact_identity,
     work_point_sketch_point_identity as sketch_point_identity,
 };
-use crate::metastream::next_indexed_record_offset;
+use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
 use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{DesignParameterScope, DesignWorkPlaneInputSelection};
 use crate::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandIdentity,
@@ -322,6 +322,41 @@ fn typed_nested_selection_asset_start(
     after_type_guid.checked_add(6)
 }
 
+/// The identity record that ends a selection envelope, and the record after it.
+struct NestedIdentity {
+    identity_at: usize,
+    next_at: usize,
+    next_record_index: u32,
+}
+
+/// Walk the records after the prefix of selection `record_index`: its paired
+/// header, then `NESTED` records numbered in sequence, the last of which holds
+/// the identity. The record that follows has any number.
+fn nested_identity<const NESTED: u32>(
+    bytes: &[u8],
+    after_context_id: usize,
+    record_index: u32,
+) -> Option<NestedIdentity> {
+    let mut identity_at = next_indexed_record_offset(bytes, after_context_id.checked_add(8)?)?;
+    for ordinal in 0..=NESTED {
+        if ordinal > 0 {
+            identity_at =
+                next_indexed_record_offset(bytes, identity_at.checked_add(indexed_header::LEN)?)?;
+        }
+        if indexed_record_header_at(bytes, identity_at)?.record_index
+            != record_index.checked_add(ordinal)?
+        {
+            return None;
+        }
+    }
+    let next_at = next_indexed_record_offset(bytes, identity_at.checked_add(indexed_header::LEN)?)?;
+    Some(NestedIdentity {
+        identity_at,
+        next_at,
+        next_record_index: indexed_record_header_at(bytes, next_at)?.record_index,
+    })
+}
+
 /// Direct sketch-point identity carried by a `WorkPoint` input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WorkPointSketchPointFrame {
@@ -355,29 +390,11 @@ pub(super) fn parse_work_point_sketch_point_frame(
 ) -> Option<WorkPointSketchPointFrame> {
     let start = usize::try_from(byte_offset).ok()?;
     let prefix = parse_entity_selection_prefix(bytes, start, record_index)?;
-    let paired_at = next_indexed_record_offset(bytes, prefix.after_context_id + 8)?;
-    let nested_one_at = next_indexed_record_offset(bytes, paired_at + indexed_header::LEN)?;
-    let nested_two_at = next_indexed_record_offset(bytes, nested_one_at + indexed_header::LEN)?;
-    let identity_at = next_indexed_record_offset(bytes, nested_two_at + indexed_header::LEN)?;
-    let next_at = next_indexed_record_offset(bytes, identity_at + indexed_header::LEN)?;
-    let expected = [
-        record_index,
-        record_index.checked_add(1)?,
-        record_index.checked_add(2)?,
-        record_index.checked_add(3)?,
-    ];
-    for (offset, expected) in [paired_at, nested_one_at, nested_two_at, identity_at]
-        .into_iter()
-        .zip(expected)
-    {
-        let (_, after_tag) = lp_ascii_filtered_view(bytes, offset, 0..=2000, u8::is_ascii_graphic)?;
-        if View::u32_le_at(bytes, after_tag)? != expected {
-            return None;
-        }
-    }
-    let (_, after_next_tag) =
-        lp_ascii_filtered_view(bytes, next_at, 0..=2000, u8::is_ascii_graphic)?;
-    let next_record_index = View::u32_le_at(bytes, after_next_tag)?;
+    let NestedIdentity {
+        identity_at,
+        next_at,
+        next_record_index,
+    } = nested_identity::<3>(bytes, prefix.after_context_id, record_index)?;
     if next_record_index != record_index.checked_add(4)? {
         return None;
     }
@@ -463,6 +480,31 @@ pub(in crate::design::decode) fn parse_entity_selection_frame(
     parse_entity_selection_frame_with(bytes, record_index, byte_offset, class_tag, false)
 }
 
+/// The entity selection at `record_index`, whose primary header is at `start`,
+/// when it stores one persistent identity alone.
+pub(in crate::design::decode) fn sole_identity_selection(
+    bytes: &[u8],
+    record_index: u32,
+    start: usize,
+) -> Option<DesignWorkPlaneInputSelection> {
+    let header = indexed_record_header_at(bytes, start)
+        .filter(|header| header.record_index == record_index)?;
+    let frame = parse_entity_selection_frame(
+        bytes,
+        record_index,
+        u64::try_from(start).ok()?,
+        header.class_tag.as_str(),
+    )?;
+    frame
+        .secondary
+        .is_none()
+        .then_some(DesignWorkPlaneInputSelection {
+            record_index,
+            primary_identity: frame.primary_identity,
+            primary_identity_offset: frame.primary_identity_offset,
+        })
+}
+
 /// `parse_entity_selection_frame`; `sketch_point` also admits the compact
 /// sketch-point identity of a Loft point member.
 pub(in crate::design::decode) fn parse_entity_selection_frame_with(
@@ -474,29 +516,11 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
 ) -> Option<EntitySelectionFrame> {
     let start = usize::try_from(byte_offset).ok()?;
     let prefix = parse_entity_selection_prefix(bytes, start, record_index)?;
-    let paired_at = next_indexed_record_offset(bytes, prefix.after_context_id + 8)?;
-    let nested_one_at = next_indexed_record_offset(bytes, paired_at + 11)?;
-    let nested_two_at = next_indexed_record_offset(bytes, nested_one_at + 11)?;
-    let identity_at = next_indexed_record_offset(bytes, nested_two_at + 11)?;
-    let next_at = next_indexed_record_offset(bytes, identity_at + 11)?;
-    let expected = [
-        record_index,
-        record_index.checked_add(1)?,
-        record_index.checked_add(2)?,
-        record_index.checked_add(3)?,
-    ];
-    for (offset, expected) in [paired_at, nested_one_at, nested_two_at, identity_at]
-        .into_iter()
-        .zip(expected)
-    {
-        let (_, after_tag) = lp_ascii_filtered_view(bytes, offset, 0..=2000, u8::is_ascii_graphic)?;
-        if View::u32_le_at(bytes, after_tag)? != expected {
-            return None;
-        }
-    }
-    let (_, after_next_tag) =
-        lp_ascii_filtered_view(bytes, next_at, 0..=2000, u8::is_ascii_graphic)?;
-    let next_record_index = View::u32_le_at(bytes, after_next_tag)?;
+    let NestedIdentity {
+        identity_at,
+        next_at,
+        next_record_index,
+    } = nested_identity::<3>(bytes, prefix.after_context_id, record_index)?;
     let (primary_identity_offset, primary_identity, secondary) = if bytes
         .get(identity_at + marked_curve::ZERO_PREFIX..identity_at + marked_curve::PRESENCE)?
         == [0; 9]
@@ -641,27 +665,11 @@ pub(in crate::design::decode) fn parse_compact_three_record_entity_selection_fra
     {
         return None;
     }
-    let paired_at = next_indexed_record_offset(bytes, after_context_id + 8)?;
-    let nested_one_at = next_indexed_record_offset(bytes, paired_at + 11)?;
-    let identity_at = next_indexed_record_offset(bytes, nested_one_at + 11)?;
-    let next_at = next_indexed_record_offset(bytes, identity_at + 11)?;
-    let expected = [
-        record_index,
-        record_index.checked_add(1)?,
-        identity_record_index,
-    ];
-    for (offset, expected) in [paired_at, nested_one_at, identity_at]
-        .into_iter()
-        .zip(expected)
-    {
-        let (_, after_tag) = lp_ascii_filtered_view(bytes, offset, 0..=2000, u8::is_ascii_graphic)?;
-        if View::u32_le_at(bytes, after_tag)? != expected {
-            return None;
-        }
-    }
-    let (_, after_next_tag) =
-        lp_ascii_filtered_view(bytes, next_at, 0..=2000, u8::is_ascii_graphic)?;
-    let next_record_index = View::u32_le_at(bytes, after_next_tag)?;
+    let NestedIdentity {
+        identity_at,
+        next_at,
+        next_record_index,
+    } = nested_identity::<2>(bytes, after_context_id, record_index)?;
     if next_record_index != next_expected
         || bytes.get(identity_at + 11..identity_at + 21)? != [0; 10]
         || identity_at.checked_add(29)? != next_at

@@ -198,6 +198,23 @@ pub(crate) struct NurbsChart<'ir> {
     pub(crate) control_hull: Option<Aabb>,
 }
 
+/// Lazily computed per-face NURBS span basis tables for both parameter directions,
+/// shared across boundary classification, area, flux, and detailed re-measures.
+#[derive(Debug, Default)]
+pub(crate) struct FaceSpanBases {
+    u: std::sync::OnceLock<Option<Vec<Option<SpanBasis>>>>,
+    v: std::sync::OnceLock<Option<Vec<Option<SpanBasis>>>>,
+}
+
+impl FaceSpanBases {
+    /// Return the precomputed span bases along `u` when `along_u`, else along `v`,
+    /// computing that direction at most once for this face.
+    pub(crate) fn get(&self, chart: &Chart<'_>, along_u: bool) -> Option<&[Option<SpanBasis>]> {
+        let cell = if along_u { &self.u } else { &self.v };
+        cell.get_or_init(|| chart.span_bases(along_u)).as_deref()
+    }
+}
+
 /// A chart in model space.
 #[derive(Debug, Clone)]
 pub(crate) enum Chart<'ir> {
@@ -929,8 +946,15 @@ impl Chart<'_> {
         }
     }
 
-    /// The point and first partials of an analytic chart at `(u, v)`.
-    pub(crate) fn closed_partials(&self, u: f64, v: f64) -> Option<Partials> {
+    /// The point and first partials of an analytic chart at `(u, v)`, reusing
+    /// precomputed `(sin(std_u), cos(std_u))` for cylinders, cones, spheres,
+    /// and tori (where `std_u = torus.standard(u, v).0`).
+    pub(crate) fn closed_partials_with_u_trig(
+        &self,
+        u: f64,
+        v: f64,
+        (u_sine, u_cosine): (f64, f64),
+    ) -> Option<Partials> {
         Some(match self {
             Self::Plane(plane) => Partials {
                 point: offset(
@@ -941,44 +965,41 @@ impl Chart<'_> {
                 dv: plane.ev.scale(plane.h),
             },
             Self::Cylinder(cylinder) => {
-                let (sine, cosine) = u.sin_cos();
                 let r = cylinder.radius;
                 Partials {
                     point: offset(
                         cylinder.origin,
                         combine(&[
-                            (r * cosine, cylinder.e1),
-                            (r * sine, cylinder.e2),
+                            (r * u_cosine, cylinder.e1),
+                            (r * u_sine, cylinder.e2),
                             (cylinder.h * v, cylinder.axis),
                         ]),
                     ),
-                    du: combine(&[(-r * sine, cylinder.e1), (r * cosine, cylinder.e2)]),
+                    du: combine(&[(-r * u_sine, cylinder.e1), (r * u_cosine, cylinder.e2)]),
                     dv: cylinder.axis.scale(cylinder.h),
                 }
             }
             Self::Cone(cone) => {
-                let (sine, cosine) = u.sin_cos();
                 let rho = cone.rho0 + cone.tau * v;
                 let k = cone.ratio;
                 Partials {
                     point: offset(
                         cone.origin,
                         combine(&[
-                            (rho * cosine, cone.e1),
-                            (rho * k * sine, cone.e2),
+                            (rho * u_cosine, cone.e1),
+                            (rho * k * u_sine, cone.e2),
                             (cone.h * v, cone.axis),
                         ]),
                     ),
-                    du: combine(&[(-rho * sine, cone.e1), (rho * k * cosine, cone.e2)]),
+                    du: combine(&[(-rho * u_sine, cone.e1), (rho * k * u_cosine, cone.e2)]),
                     dv: combine(&[
-                        (cone.tau * cosine, cone.e1),
-                        (cone.tau * k * sine, cone.e2),
+                        (cone.tau * u_cosine, cone.e1),
+                        (cone.tau * k * u_sine, cone.e2),
                         (cone.h, cone.axis),
                     ]),
                 }
             }
             Self::Sphere(sphere) => {
-                let (u_sine, u_cosine) = u.sin_cos();
                 let (v_sine, v_cosine) = v.sin_cos();
                 let r = sphere.radius;
                 Partials {
@@ -1002,9 +1023,8 @@ impl Chart<'_> {
                 }
             }
             Self::Torus(torus) => {
-                let (u, v) = torus.standard(u, v);
+                let (_, v) = torus.standard(u, v);
                 let direction = if torus.reversed { -1.0 } else { 1.0 };
-                let (u_sine, u_cosine) = u.sin_cos();
                 let (v_sine, v_cosine) = v.sin_cos();
                 let ring = torus.major + torus.minor * v_cosine;
                 Partials {
@@ -1026,6 +1046,17 @@ impl Chart<'_> {
             }
             Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         })
+    }
+
+    /// The point and first partials of an analytic chart at `(u, v)`.
+    pub(crate) fn closed_partials(&self, u: f64, v: f64) -> Option<Partials> {
+        let u_trig = match self {
+            Self::Plane(_) => (0.0, 0.0),
+            Self::Cylinder(_) | Self::Cone(_) | Self::Sphere(_) => u.sin_cos(),
+            Self::Torus(torus) => torus.standard(u, v).0.sin_cos(),
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
+        };
+        self.closed_partials_with_u_trig(u, v, u_trig)
     }
 
     /// The rate at which the parameters that the closed inversion of an
@@ -1807,6 +1838,44 @@ mod tests {
                     (slope + density).abs() < 1.0e-6 * density.max(1.0),
                     "{chart:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn closed_partials_with_u_trig_is_bit_identical_to_closed_partials() {
+        let mut all = charts().to_vec();
+        all.push(Chart::Torus(super::TorusChart {
+            center: Point3::new(1.0, -2.0, 3.0),
+            e1: Vector3::new(1.0, 0.0, 0.0),
+            e2: Vector3::new(0.0, 1.0, 0.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+            major: 5.0,
+            minor: 1.5,
+            sheet: None,
+            reversed: true,
+            horn: false,
+        }));
+        for chart in &all {
+            for u in [-1.2, 0.0, 0.4, 2.1] {
+                let trig = match chart {
+                    Chart::Torus(torus) if torus.reversed => (u + std::f64::consts::PI).sin_cos(),
+                    Chart::Plane(_) => (0.0, 0.0),
+                    _ => u.sin_cos(),
+                };
+                for v in [-0.7, 0.1, 0.8] {
+                    let want = chart.closed_partials(u, v).unwrap();
+                    let got = chart.closed_partials_with_u_trig(u, v, trig).unwrap();
+                    assert_eq!(got.point.x.to_bits(), want.point.x.to_bits());
+                    assert_eq!(got.point.y.to_bits(), want.point.y.to_bits());
+                    assert_eq!(got.point.z.to_bits(), want.point.z.to_bits());
+                    assert_eq!(got.du.x.to_bits(), want.du.x.to_bits());
+                    assert_eq!(got.du.y.to_bits(), want.du.y.to_bits());
+                    assert_eq!(got.du.z.to_bits(), want.du.z.to_bits());
+                    assert_eq!(got.dv.x.to_bits(), want.dv.x.to_bits());
+                    assert_eq!(got.dv.y.to_bits(), want.dv.y.to_bits());
+                    assert_eq!(got.dv.z.to_bits(), want.dv.z.to_bits());
+                }
             }
         }
     }

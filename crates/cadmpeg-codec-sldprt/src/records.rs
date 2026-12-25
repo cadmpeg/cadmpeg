@@ -393,26 +393,6 @@ pub(crate) const MOVE_FACE_PROPERTIES: [&str; 2] = ["Mode", "Direction"];
 /// The end condition whose absence makes the decoder fill an extrusion's
 /// termination from the feature-input lane.
 pub(crate) const EXTRUSION_TERMINATION_GATE: [&str; 1] = ["EndCondition"];
-/// The record fields of a circular pattern the decoder fills from its walked
-/// object: the axis, the seed's source id, and the names of the dimensions
-/// that hold the count and the angle.
-pub(crate) const CIRCULAR_PATTERN_WALKED_PROPERTIES: [&str; 5] = [
-    "AxisOrigin",
-    "AxisDirection",
-    CIRCULAR_PATTERN_SEED_SOURCES,
-    CIRCULAR_PATTERN_COUNT_DIMENSION,
-    CIRCULAR_PATTERN_ANGLE_DIMENSION,
-];
-
-/// The source ids of a walked circular pattern's seeds.
-pub(crate) const CIRCULAR_PATTERN_SEED_SOURCES: &str = "SeedSources";
-
-/// The name of the dimension that holds a walked circular pattern's count.
-pub(crate) const CIRCULAR_PATTERN_COUNT_DIMENSION: &str = "CountDimension";
-
-/// The name of the dimension that holds a walked circular pattern's angle.
-pub(crate) const CIRCULAR_PATTERN_ANGLE_DIMENSION: &str = "AngleDimension";
-
 /// One parametric construction-history feature (e.g. an extrude or fillet operation).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Feature {

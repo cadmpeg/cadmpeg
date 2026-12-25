@@ -438,15 +438,17 @@ fn two_sided_lateral_bounds_require_continuations_at_both_ends() {
     };
     let after = prism_moved(Vector3::new(0.0, 0.0, -1.0));
     let outline = [Piece::Line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))];
+    let plane = crate::history_records::AsmHistoricalPlane {
+        surface: 1,
+        origin: Point3::new(0.0, 0.0, 0.0),
+        normal: Vector3::new(0.0, 1.0, 0.0),
+    };
     let side = |low, high| super::DeletedSide {
-        carrier: super::SideCarrier::Plane((
-            Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::units::UnitVector3::Y_AXIS,
-        )),
+        carrier: super::Carrier::Plane(&plane),
         low,
         high,
     };
-    let agrees = |deleted: &[super::DeletedSide]| {
+    let agrees = |deleted: &[super::DeletedSide<'_>]| {
         super::inserted_sides_agree(
             &after,
             &[2],

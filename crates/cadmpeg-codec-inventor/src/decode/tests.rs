@@ -246,6 +246,36 @@ fn a_named_property_keeps_each_different_value() {
 }
 
 #[test]
+fn a_document_without_a_root_product_holds_its_named_properties() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking fmtid");
+    let document =
+        known_property_set_fmtid("Inventor Document Summary Information").expect("document fmtid");
+    for (kind, target, unmapped) in [
+        (
+            super::DocumentKind::Part,
+            AttributeTarget::ProductDefinition(super::root_product_id()),
+            0,
+        ),
+        (super::DocumentKind::Unknown, AttributeTarget::Document, 1),
+    ] {
+        let mut metadata = MetadataProjection::default();
+        consider(&mut metadata, &tracking, 41, Some("Designer"), "Grace");
+        consider(&mut metadata, &document, 2, Some("Category"), "Frame");
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        super::project_document_properties(&ctx, &mut ir, &kind, &mut metadata, &mut 0)
+            .expect("the properties are stated");
+        let [attribute] = ir.model.attributes.as_slice() else {
+            panic!("one attribute: {:#?}", ir.model.attributes);
+        };
+        assert_eq!(attribute.name, "Designer");
+        assert_eq!(attribute.values, [Some(text("Grace"))]);
+        assert_eq!(attribute.target, target.into());
+        assert_eq!(metadata.unmapped, unmapped);
+    }
+}
+
+#[test]
 fn a_number_and_its_text_are_different_values_of_a_named_property() {
     let mut projection = MetadataProjection::default();
     consider(&mut projection, &[0; 16], 2, Some("Revision"), "1");
@@ -272,8 +302,14 @@ fn named_properties_are_attributes_of_the_root_definition() {
     let mut projection = MetadataProjection::default();
     consider(&mut projection, &[0; 16], 99, Some("Inspector"), "Q7");
     let mut ir = cadmpeg_ir::CadIr::empty();
-    super::project_named_properties(&ctx, &mut ir, projection.named, &mut 0)
-        .expect("one attribute fits the service policy");
+    super::project_document_properties(
+        &ctx,
+        &mut ir,
+        &super::DocumentKind::Part,
+        &mut projection,
+        &mut 0,
+    )
+    .expect("one attribute fits the service policy");
     let [attribute] = ir.model.attributes.as_slice() else {
         panic!("one property is one attribute");
     };
@@ -1115,6 +1151,42 @@ fn kernel_stats_report_unread_tolerant_coedge_extensions() {
     assert!(losses[1]
         .1
         .starts_with("3 tolerant coedge record(s) keep their parameter interval"));
+}
+
+#[test]
+fn kernel_stats_report_reduced_surfaces_and_unread_records() {
+    let mut stats = cadmpeg_asm::brep::stats::Stats {
+        partial_procedural_supports: 2,
+        ..Default::default()
+    };
+    for (kind, count) in [
+        ("cached-procedural-surface-untyped", 3),
+        ("procedural-surface-fields-unprojected", 4),
+        ("mesh_data", 5),
+    ] {
+        stats.other_record_kinds.insert(kind.into(), count);
+    }
+    let losses = codes(&stats);
+    let starts = [
+        (
+            InventorLossCode::GeometryProceduralSurfaceUntyped,
+            "3 surface construction(s) ",
+        ),
+        (
+            InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected,
+            "4 blend construction(s) ",
+        ),
+        (
+            InventorLossCode::GeometryBlendSupportPartial,
+            "2 rolling-ball blend definition(s) ",
+        ),
+        (InventorLossCode::KernelRecordsUnread, "5 record(s) "),
+    ];
+    assert_eq!(losses.len(), starts.len());
+    for ((code, message), (expected, start)) in losses.iter().zip(starts) {
+        assert_eq!(*code, expected.kind());
+        assert!(message.starts_with(start), "{message}");
+    }
 }
 
 #[test]

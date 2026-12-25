@@ -9,12 +9,13 @@ use cadmpeg_ir::geometry::{
     nurbs::{arc::RationalArc, NurbsCurve},
     pcurve::PcurveGeometry,
     revolved::{RevolvedForm, RevolvedProfile},
+    section::{equal_cylinders, CrossingEllipse, CylinderCrossing},
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point3;
 
 use crate::curve::TwoChartPcurveSamples;
-use crate::decode::analytic::stored_samples::{paired_points, EPS_STORED_SAMPLE};
+use crate::decode::analytic::stored_samples::{record_points, EPS_STORED_SAMPLE};
 use crate::decode::analytic::vertices::{finite_model_point, model_points_agree};
 use crate::decode::uniqueness::exactly_one;
 use crate::vecmath::{add, dot, normalize, points_agree_within, scale};
@@ -246,6 +247,46 @@ fn bounded_curve(
     .ok()
 }
 
+/// Two cylinders of one radius with crossing axes.
+struct EqualCylinders {
+    crossing: CylinderCrossing,
+    radius: f64,
+    tolerance: f64,
+}
+
+impl EqualCylinders {
+    fn of(first: &CylinderSurface, second: &CylinderSurface) -> Option<Self> {
+        let radius = first.radius().get();
+        let tolerance = EPS_POSITION * radius.max(1.0);
+        ((radius - second.radius().get()).abs() <= tolerance).then_some(())?;
+        let [first, second] =
+            [first, second].map(|cylinder| (cylinder.origin().get(), *cylinder.frame().axis()));
+        let crossing = equal_cylinders(first, second, EPS_AXIS.sqrt())?;
+        (crossing.gap <= tolerance).then_some(Self {
+            crossing,
+            radius,
+            tolerance,
+        })
+    }
+
+    fn angle(&self, ellipse: &CrossingEllipse, point: [f64; 3]) -> Option<f64> {
+        self.crossing
+            .angle(ellipse, point.into(), self.radius, self.tolerance)
+    }
+
+    fn arc(&self, ellipse: &CrossingEllipse, start: f64, sweep: f64) -> Option<NurbsCurve> {
+        let major = ellipse.major_direction.as_raw();
+        let minor = self.crossing.minor_direction.as_raw();
+        RationalArc::circular([start, start + sweep], [0.0, 1.0])?
+            .curve(
+                self.crossing.center,
+                major.scale(self.radius * ellipse.stretch),
+                minor.scale(self.radius),
+            )
+            .ok()
+    }
+}
+
 fn equal_cylinder_curve(
     first: &CylinderSurface,
     second: &CylinderSurface,
@@ -253,49 +294,16 @@ fn equal_cylinder_curve(
     endpoints: [[f64; 3]; 2],
 ) -> Option<NurbsCurve> {
     (samples.len() >= 3).then_some(())?;
-    let radius = first.radius().get();
-    let tolerance = EPS_POSITION * radius.max(1.0);
-    ((radius - second.radius().get()).abs() <= tolerance).then_some(())?;
-    let first_axis: [f64; 3] = (*first.frame().axis().as_raw()).into();
-    let second_axis: [f64; 3] = (*second.frame().axis().as_raw()).into();
-    let axis_dot = dot(first_axis, second_axis);
-    let denominator = 1.0 - axis_dot * axis_dot;
-    (denominator > EPS_AXIS).then_some(())?;
-    let normal = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first_axis)
-            .cross(cadmpeg_ir::math::Vector3::from(second_axis)),
-    ))?;
-    let first_origin: [f64; 3] = first.origin().get().into();
-    let second_origin: [f64; 3] = second.origin().get().into();
-    let displacement = subtract(second_origin, first_origin);
-    (dot(displacement, normal).abs() <= tolerance).then_some(())?;
-    let along_first =
-        (dot(displacement, first_axis) - axis_dot * dot(displacement, second_axis)) / denominator;
-    let center = add(first_origin, scale(first_axis, along_first));
-    let local = |point: [f64; 3]| {
-        let displacement = subtract(point, center);
-        [
-            dot(displacement, first_axis),
-            dot(displacement, second_axis),
-            dot(displacement, normal),
-        ]
+    let cylinders = EqualCylinders::of(first, second)?;
+    let on_ellipse = |ellipse: &CrossingEllipse| {
+        let angles = samples
+            .iter()
+            .map(|point| cylinders.angle(ellipse, *point))
+            .collect::<Option<Vec<_>>>()?;
+        Some((*ellipse, angles))
     };
-    let branch = branch_sign(
-        samples.iter().map(|point| {
-            let [first, second, _] = local(*point);
-            first * second
-        }),
-        tolerance * tolerance,
-    )?;
-    let radial_scale = (1.0 + branch * axis_dot) / denominator.sqrt();
-    let raw = samples.iter().map(|point| {
-        let [first, second, normal] = local(*point);
-        let radial = first / radial_scale;
-        ((second - branch * first).abs() <= tolerance
-            && (radial.hypot(normal) - radius).abs() <= tolerance)
-            .then_some(normal.atan2(radial))
-    });
-    let angles = one_way_angles(raw.collect::<Option<Vec<_>>>()?)?;
+    let (ellipse, angles) = exactly_one(cylinders.crossing.ellipses.iter().filter_map(on_ellipse))?;
+    let angles = one_way_angles(angles)?;
     let start = *angles.first()?;
     let sweep = angles.last()? - start;
     (sweep.abs() < std::f64::consts::PI - EPS_PARAMETER).then_some(())?;
@@ -308,14 +316,7 @@ fn equal_cylinder_curve(
         [false, true] => (start + sweep, -sweep),
         _ => return None,
     };
-    let radial = add(first_axis, scale(second_axis, branch));
-    RationalArc::circular([start, start + sweep], [0.0, 1.0])?
-        .curve(
-            center.into(),
-            scale(radial, radius / denominator.sqrt()).into(),
-            scale(normal, radius).into(),
-        )
-        .ok()
+    cylinders.arc(&ellipse, start, sweep)
 }
 
 /// The image of a spline on a circular cylinder or cone, where the control
@@ -711,30 +712,6 @@ fn parallel_axis_cone_curve(
     })
 }
 
-/// The model points of the stored samples. `reconciled` gives the one point
-/// for the points that the two charts give to the sample with this index.
-fn mapped_samples(
-    ctx: &DecodeContext<'_>,
-    record: &TwoChartPcurveSamples,
-    surfaces: [&SurfaceGeometry; 2],
-    reconciled: impl Fn(usize, [[f64; 3]; 2]) -> Option<[f64; 3]>,
-) -> Result<Option<Vec<[f64; 3]>>, CodecError> {
-    let mut mapped = ctx.alloc_filled(
-        record.samples.len(),
-        [0.0; 3],
-        "Creo paired cylinder samples",
-    )?;
-    for (index, (sample, target)) in record.samples.iter().zip(&mut mapped).enumerate() {
-        let Some(point) =
-            paired_points(ctx, surfaces, *sample)?.and_then(|pair| reconciled(index, pair))
-        else {
-            return Ok(None);
-        };
-        *target = point;
-    }
-    Ok(Some(mapped))
-}
-
 /// The curve in which two cylinders meet, or a cylinder and a cone with a
 /// parallel axis, when it projects back onto both surfaces.
 pub(super) fn carrier(
@@ -748,7 +725,7 @@ pub(super) fn carrier(
     };
     let curve = match (first, second) {
         (SolvedSurfaceGeometry::Cylinder(first), SolvedSurfaceGeometry::Cylinder(second)) => {
-            let Some(samples) = mapped_samples(ctx, record, surfaces, |index, [first, second]| {
+            let Some(samples) = record_points(ctx, record, surfaces, |index, [first, second]| {
                 if agrees(first, second) {
                     return Some(first);
                 }
@@ -771,7 +748,7 @@ pub(super) fn carrier(
         (SolvedSurfaceGeometry::Cylinder(cylinder), SolvedSurfaceGeometry::Cone(cone))
         | (SolvedSurfaceGeometry::Cone(cone), SolvedSurfaceGeometry::Cylinder(cylinder)) => {
             let on_cylinder = usize::from(matches!(second, SolvedSurfaceGeometry::Cylinder(_)));
-            let Some(samples) = mapped_samples(ctx, record, surfaces, |_, pair| {
+            let Some(samples) = record_points(ctx, record, surfaces, |_, pair| {
                 points_agree_within(pair[0], pair[1], EPS_STORED_SAMPLE)
                     .then_some(pair[on_cylinder])
             })?

@@ -9,10 +9,10 @@ use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    DerivationMode, EntityRole, Planar, PlanarCurve, SketchRelation,
+    DerivationMode, EntityRole, Planar, PlanarCurve, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 /// The placement a sketch's support record states: origin, normal, and the
 /// in-plane u axis.
@@ -45,6 +45,8 @@ pub(crate) struct SketchCurve {
     pub(crate) construction: Option<bool>,
     /// Whether the line is a rotation axis. `None` where the mark is unread.
     pub(crate) centerline: Option<bool>,
+    /// Defining roles that curve fields state for this point.
+    pub(crate) roles: Vec<EntityRole<Planar>>,
 }
 
 /// A spline through transferred point curves of its sketch, in parameter
@@ -74,16 +76,8 @@ pub(crate) struct SketchProjection {
     pub(crate) source: Option<u32>,
     /// The place among the elements of the source, where it has several.
     pub(crate) piece: Option<u32>,
-}
-
-/// A center point synthesized for a circle or ellipse that names no `Center`
-/// point record, so a point-at-center constraint can state coincidence.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SketchCenter {
-    pub(crate) id: SketchEntityId,
-    /// The circle, arc, or ellipse whose center this point represents.
-    pub(crate) of: SketchEntityId,
-    pub(crate) position: FinitePoint2,
+    /// Defining roles that curve fields state for this point.
+    pub(crate) roles: Vec<EntityRole<Planar>>,
 }
 
 /// One sketch the decoder admits.
@@ -106,10 +100,9 @@ pub(crate) struct SketchRecord {
     pub(crate) splines: Vec<SketchSpline>,
     /// Elements that the sketch computes from model geometry.
     pub(crate) projections: Vec<SketchProjection>,
-    /// Defining roles that curve fields state for transferred points.
-    pub(crate) roles: Vec<(SketchEntityId, EntityRole<Planar>)>,
-    /// Synthesized center points for point-at-center constraints.
-    pub(crate) centers: Vec<SketchCenter>,
+    /// Points minted for constraints that name a curve end or center where no
+    /// transferred point entity stands.
+    pub(crate) minted_points: Vec<SketchEntity<Planar>>,
     /// A `ConstraintDYS` record of the sketch did not transfer as a typed constraint.
     pub(crate) unstated_constraints: bool,
     /// An element of the sketch, or the mark of one, is unread.

@@ -454,17 +454,8 @@ pub(super) fn decode(
             };
             let id = AppearanceId::from(ids::presentation(kind!("appearance"), key));
             ir.model.appearances.push(Appearance {
-                id: id.clone(),
                 name,
-                asset_guid: None,
-                library_id: None,
-                visual_guid: None,
-                physical_token: None,
-                schema: Some("step_surface_style".into()),
-                category: None,
-                base_color: Some(color),
-                textures: Vec::new(),
-                properties: BTreeMap::new(),
+                ..Appearance::of_color(id.clone(), "step_surface_style", color)
             });
             appearance_ids.insert(appearance_key, id.clone());
             id
@@ -520,20 +511,19 @@ pub(super) fn decode(
                 let source_entity_id = matches!(target, AppearanceTarget::Unresolved)
                     .then(|| format!("#{target_step}"));
                 ir.model.appearance_bindings.push(AppearanceBinding {
-                    id: ids::presentation(
-                        kind!("binding"),
-                        IdentityKey::from(style_id)
-                            .colon(ordinal)
-                            .dash(target_ordinal),
-                    )
-                    .into(),
-                    target: target.into(),
-                    appearance: appearance_id.clone(),
-                    precedence: None,
                     source_entity_id,
                     visible,
-                    channels: BTreeMap::new(),
-                    native_ref: None,
+                    ..AppearanceBinding::new(
+                        ids::presentation(
+                            kind!("binding"),
+                            IdentityKey::from(style_id)
+                                .colon(ordinal)
+                                .dash(target_ordinal),
+                        )
+                        .into(),
+                        target,
+                        appearance_id.clone(),
+                    )
                 });
             }
         }

@@ -998,7 +998,7 @@ pub(crate) fn transfers_non_default_extrusion_termination_branches() {
         })
     ));
     assert!(
-        matches!(&negative.span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::Amount(_)))
+        matches!(&negative.span, Some(Span::Between { start, end }) if matches!((start.as_ref(), end.as_ref()), (Limit::Amount(_), Limit::Amount(_))))
     );
     for (owner, name, expected) in [
         ("ToFace", "Offset", 2.5),
@@ -1009,6 +1009,7 @@ pub(crate) fn transfers_non_default_extrusion_termination_branches() {
         ("PartExtrusion", "TaperAngle", 2_f64.to_radians()),
         ("PartExtrusion", "TaperAngleRev", 4_f64.to_radians()),
         ("NegativeProfileNormal", "LengthFwd", 5.0),
+        ("NegativeProfileNormal", "LengthRev", -1.0),
     ] {
         let parameter = result
             .ir()
@@ -1129,7 +1130,7 @@ fn derives_extrusion_direction_from_a_non_sketch_profile_frame() {
 fn transfers_part_extrusion_symmetric_direction_magnitude() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
-    use cadmpeg_ir::design::ops::shared::Span;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::options::BodyForm;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
@@ -1164,10 +1165,14 @@ fn transfers_part_extrusion_symmetric_direction_magnitude() {
         panic!("extrude")
     };
     assert!(
-        matches!(&extrude.span, Some(Span::Symmetric { amount: Some(Dimension::Literal(length)), .. }) if length.get() == 12.0)
+        matches!(&extrude.span, Some(Span::Between { start, end }) if [start, end].iter().all(|limit| {
+            matches!(limit.as_ref(), Limit::Amount(Dimension::Literal(length)) if length.get() == 6.0)
+        }))
     );
     assert_eq!(extrude.output.body, Some(BodyForm::Sheet));
-    assert!(extrude.draft.as_ref().unwrap().end.is_some());
+    // An absent `TaperAngleRev` leaves the reverse half without a taper.
+    let draft = extrude.draft.as_ref().unwrap();
+    assert!(draft.start.is_none() && draft.end.is_some());
     assert!(result.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "TaperAngle") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 3_f64.to_radians()).abs() < EPS_ANGLE)));
     assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }

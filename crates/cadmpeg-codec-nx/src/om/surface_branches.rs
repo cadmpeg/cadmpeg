@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface construction branch framing domains.
 
-use super::branch_items::BranchItems;
+use super::branch_items::{read_terminal, BranchItems};
 use super::discriminators::SurfaceBranchMode;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
@@ -212,20 +212,8 @@ fn branch_group_frame(payload: &[u8], at: usize) -> Option<BranchGroupFrame> {
         .get(at)
         .copied()
         .and_then(|value| SurfaceBranchMode::try_from(value).ok())?;
-    if payload.get(at + 1) != Some(&0x01) {
-        return None;
-    }
-    let declared_count @ 2.. = payload.get(at + 2).copied()? else {
-        return None;
-    };
-    let mut cursor = at + 3;
-    let mut members = Vec::new();
-    for _ in 1..declared_count {
-        let token = payload.get(cursor..).and_then(PayloadIndexToken::read)?;
-        cursor += token.raw().len();
-        members.push((token, ()));
-    }
-    let members = BranchItems::new(members).ok()?;
+    let (members, mut cursor) = BranchItems::read(payload, at + 1)?;
+    let declared_count = members.declared_count();
     let witnessed = payload.get(cursor..cursor + 2) == Some(&[0x01, declared_count]);
     if witnessed {
         cursor += 2;
@@ -243,21 +231,13 @@ fn branch_group_frame(payload: &[u8], at: usize) -> Option<BranchGroupFrame> {
         return None;
     }
     cursor += zero_count;
-    if payload.get(cursor..cursor + 3) != Some(&[0xff, 0x01, 0x02]) {
-        return None;
-    }
-    cursor += 3;
-    let terminal = payload.get(cursor..).and_then(PayloadIndexToken::read)?;
-    cursor += terminal.raw().len();
-    if payload.get(cursor) != Some(&0x00) {
-        return None;
-    }
+    let (terminal, end) = read_terminal(payload, cursor)?;
     Some(BranchGroupFrame {
         mode,
         witnessed,
-        members,
+        members: members.map_indexed(|_, token| (token, ())),
         terminal,
-        end: cursor + 1,
+        end,
     })
 }
 

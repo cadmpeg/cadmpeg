@@ -269,12 +269,12 @@ fn the_legacy_shifted_measurement_word_sets_the_measure_and_charges_an_opaque_wo
             })
         );
         assert!(reading_of(&stated).is_none());
-        assert_eq!(
-            charged(
+        assert!(
+            !charged(
                 &stated,
                 F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed
             ),
-            target_option != 0
+            "{target_option}"
         );
     }
 }

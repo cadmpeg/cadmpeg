@@ -58,6 +58,13 @@ pub(crate) struct DesignCircularPatternConstruction {
     pub(crate) axis_record_index: u32,
     /// Referenced persistent selection operand.
     pub(crate) selection_record_index: u32,
+    /// The entity that the selection operand names by its persistent identity.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_axis_entity"
+    )]
+    pub(crate) axis_entity: Option<DesignPatternAxisEntity>,
     /// Byte offset of the `u8 1` separator of a 130-byte axis record.
     #[serde(
         default,
@@ -81,6 +88,49 @@ pub(crate) struct DesignCircularPatternConstruction {
         deserialize_with = "deserialize_circular_suppressed"
     )]
     pub(crate) suppressed: Option<Located<Vec<u32>>>,
+}
+
+/// The entity that a selection operand names by its persistent identity: an
+/// origin axis, a work axis, or a curve of a sketch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignPatternAxisEntity {
+    /// Identity of the axis, or of the sketch that owns `curve`.
+    pub(crate) identity: Located<u64>,
+    /// Primary persistent identity of the sketch curve.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_axis_curve"
+    )]
+    pub(crate) curve: Option<Located<u64>>,
+    /// Secondary persistent identity of the sketch curve, where it is nonzero.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_axis_curve_secondary"
+    )]
+    pub(crate) curve_secondary: Option<Located<u64>>,
+}
+
+cadmpeg_core::named_optional_field!(deserialize_axis_curve, Located<u64>, "curve");
+cadmpeg_core::named_optional_field!(
+    deserialize_axis_curve_secondary,
+    Located<u64>,
+    "curve_secondary"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_axis_entity,
+    DesignPatternAxisEntity,
+    "axis_entity"
+);
+
+impl DesignCircularPatternConstruction {
+    /// The selection operand of an axis record that stores the axis line.
+    pub(crate) fn axis_selection(&self) -> Option<u32> {
+        matches!(self.axis, DesignCircularPatternAxis::Inline { .. })
+            .then_some(self.selection_record_index)
+    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_symmetric, Located<bool>, "symmetric");
@@ -120,8 +170,15 @@ impl DesignPlane {
 
 /// Entity kind of a circular-pattern axis that a face of revolution supplies.
 pub(crate) const AXIS_OF_FACE: u32 = 6;
+/// Entity kind of a circular-pattern axis that an origin axis or a work axis
+/// supplies.
+pub(crate) const AXIS_ENTITY: u32 = 7;
+/// Entity kind of a circular-pattern axis that a linear edge supplies.
+pub(crate) const AXIS_ALONG_LINEAR_EDGE: u32 = 8;
 /// Entity kind of a circular-pattern axis that a circular edge supplies.
 pub(crate) const AXIS_OF_CIRCULAR_EDGE: u32 = 9;
+/// Entity kind of a circular-pattern axis that a sketch line supplies.
+pub(crate) const AXIS_ALONG_SKETCH_LINE: u32 = 10;
 /// Entity kind of a circular-pattern axis that a sketch circle or arc supplies.
 pub(crate) const AXIS_OF_CIRCULAR_SKETCH_CURVE: u32 = 11;
 
@@ -945,6 +1002,57 @@ impl DesignRectangularPatternConstruction {
     }
 }
 
+/// Instance key of the seed position of a pattern.
+pub(crate) const COMPONENT_PATTERN_SEED_KEY: u32 = 1;
+
+/// The occurrences that the prologue of a component pattern lists.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignComponentPatternRun {
+    pub(crate) seeds: Vec<DesignOccurrenceKey>,
+    /// The positions that hold copies, in stored order.
+    pub(crate) instances: Vec<DesignComponentPatternInstance>,
+    /// Occurrence steps of the scope that place no listed occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unlisted_steps: Vec<u32>,
+}
+
+/// The copies of the seeds at one position of a component pattern.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignComponentPatternInstance {
+    /// Instance key, as in the suppressed-instance list of the payload.
+    pub(crate) key: u32,
+    /// One copy for each seed, in seed order.
+    pub(crate) copies: Vec<DesignComponentPatternCopy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignComponentPatternCopy {
+    pub(crate) step_record_index: u32,
+    pub(crate) occurrence_guid: DesignOccurrenceKey,
+}
+
+impl DesignComponentPatternRun {
+    /// Whether each instance holds one copy for each seed at a distinct key.
+    pub(crate) fn is_consistent(&self) -> bool {
+        let mut keys = std::collections::HashSet::from([COMPONENT_PATTERN_SEED_KEY]);
+        !self.seeds.is_empty()
+            && self.instances.iter().all(|instance| {
+                instance.key != 0
+                    && keys.insert(instance.key)
+                    && instance.copies.len() == self.seeds.len()
+            })
+    }
+
+    /// The key of the instance at the one-based `position` of the run.
+    pub(crate) fn key(&self, position: u32) -> Option<u32> {
+        let position = usize::try_from(position).ok()?.checked_sub(1)?;
+        self.instances.get(position).map(|instance| instance.key)
+    }
+}
+
 /// Serialized placements of one linearized rectangular-pattern instance run.
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(try_from = "DesignRectangularPatternInstancesWire")]
@@ -1642,8 +1750,6 @@ mod tests {
         assert!(DesignRectangularPatternConstruction::try_from(wire).is_err());
     }
 }
-
-mod identity_rewrite;
 
 /// Type GUID and version of the `PathPattern` settings record.
 pub(crate) const PATH_PATTERN_SETTINGS_TYPE: (&str, u32) =

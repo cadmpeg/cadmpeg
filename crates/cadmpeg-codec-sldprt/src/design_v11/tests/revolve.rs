@@ -10,7 +10,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Targets};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
@@ -1346,19 +1346,26 @@ fn a_two_sided_turn_keeps_a_first_side_whose_value_is_not_read() {
         .is_some());
 }
 
+/// A turn to both sides of the profile is the same solid in either sense.
 #[test]
-fn a_symmetric_turn_is_not_stated_one_sided() {
-    let mut part = part(
-        QUARTER,
-        &with_centreline(),
-        vec![sensed(about_y(), TurnSense::Stored)],
-    );
-    state_end_condition(&mut part, "Symmetric");
-    let (revolve, unread) = part.revolve("Revolve1");
-    assert!(revolve.span.is_none());
-    assert!(unread
-        .iter()
-        .any(|note| note.contains("the symmetric extent of a revolve")));
+fn a_symmetric_turn_states_its_whole_angle() {
+    for turn in [about_y(), sensed(about_y(), TurnSense::Stored)] {
+        let mut part = part(QUARTER, &with_centreline(), vec![turn]);
+        state_end_condition(&mut part, "Symmetric");
+        let (revolve, unread) = part.revolve("Revolve1");
+        assert!(matches!(
+            revolve.span,
+            Some(Span::Symmetric {
+                amount: Some(Dimension::Parameter(_)),
+                measure: Some(SymmetricMeasure::Total),
+                limit: None,
+            })
+        ));
+        assert!(!unread.iter().any(|note| note.contains("revolve")));
+        assert!(part
+            .note(SldprtLossCode::DesignRevolveSenseAssumed)
+            .is_none());
+    }
 }
 
 #[test]

@@ -35,6 +35,12 @@ pub(crate) enum InventorLossCode {
     GeometryKernelCarrierNotTransferred,
     /// Faces use procedural surfaces without a decoded carrier.
     GeometryProceduralSurfaceNotTransferred,
+    /// Surface constructions are not typed; their solved caches are read.
+    GeometryProceduralSurfaceUntyped,
+    /// Blend constructions are read without their native fields.
+    GeometryProceduralSurfaceFieldsUnprojected,
+    /// Only one of the two supports of a rolling-ball blend resolves.
+    GeometryBlendSupportPartial,
     /// Edges rest on procedural curve records without a decoded carrier.
     GeometryProceduralCurveUndecoded,
     /// Edges carry a curve fitted to the intersection of their surfaces.
@@ -650,6 +656,9 @@ pub(crate) enum InventorLossCode {
     KernelDialectUnverified,
     /// The selected kernel carrier did not expose a parseable kernel header.
     KernelCarrierUnparseable,
+    /// Kernel records of kinds that the decoder does not read are not in the
+    /// document.
+    KernelRecordsUnread,
     /// An independently framed kernel product string is unreadable.
     KernelHeaderMetadataUnresolved,
     /// An optional kernel tolerance cannot enter document units.
@@ -732,6 +741,11 @@ impl InventorLossCode {
             Self::GeometryProceduralSurfaceNotTransferred => {
                 "geometry.procedural-surface-not-transferred"
             }
+            Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
+            Self::GeometryProceduralSurfaceFieldsUnprojected => {
+                "geometry.procedural-surface-fields-unprojected"
+            }
+            Self::GeometryBlendSupportPartial => "geometry.blend-support-partial",
             Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
@@ -1054,6 +1068,7 @@ impl InventorLossCode {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
+            Self::KernelRecordsUnread => "source.kernel-records-unread",
             Self::KernelHeaderMetadataUnresolved => "source.kernel-header-metadata-unresolved",
             Self::KernelHeaderToleranceUnresolved => "source.kernel-header-tolerance-unresolved",
             Self::ContainerNoncanonical => "container.noncanonical",
@@ -1113,9 +1128,11 @@ impl InventorLossCode {
             | Self::SurfaceTorusSheetUnresolved
             | Self::AssemblyChangedSolidNative
             | Self::AssemblyCosmeticWeldNative => LossTaxonomy::GeometryNotTransferred,
-            Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
-                LossTaxonomy::ProceduralReduced
-            }
+            Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
+            | Self::GeometryBlendSupportPartial
+            | Self::GeometryProceduralCurveUndecoded
+            | Self::GeometryProceduralCurveApproximated => LossTaxonomy::ProceduralReduced,
             Self::TopologyFaceBoundaryUnstated
             | Self::TopologyFacesNotEmitted
             | Self::TopologyBodyOutsideFinalSolid => LossTaxonomy::TopologyNotTransferred,
@@ -1135,7 +1152,9 @@ impl InventorLossCode {
             | Self::GeometryTolerantCoedgeExtensionUnsettled
             | Self::GeometryTolerantCoedgeExtensionTailUnread
             | Self::SurfaceTorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
-            Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
+            Self::KernelCarrierUnparseable | Self::KernelRecordsUnread => {
+                LossTaxonomy::RecordNotTyped
+            }
             Self::KernelHeaderMetadataUnresolved
             | Self::ContainerNoncanonical
             | Self::PropertySetCodePageAssumed
@@ -1423,6 +1442,9 @@ mod tests {
             [
                 "geometry.kernel-carrier-not-transferred",
                 "geometry.procedural-surface-not-transferred",
+                "geometry.procedural-surface-untyped",
+                "geometry.procedural-surface-fields-unprojected",
+                "geometry.blend-support-partial",
                 "geometry.procedural-curve-undecoded",
                 "geometry.procedural-curve-approximated",
                 "geometry.pcurve-undecoded",
@@ -1671,6 +1693,7 @@ mod tests {
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
+                "source.kernel-records-unread",
                 "source.kernel-header-metadata-unresolved",
                 "source.kernel-header-tolerance-unresolved",
                 "container.noncanonical",

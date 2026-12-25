@@ -11,6 +11,8 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, index_from_u32};
+use cadmpeg_core::text::number_length;
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
 
@@ -1019,7 +1021,7 @@ pub(crate) fn expression_records_with_model_name(
     }
     labels.sort_unstable_by_key(|left| left.0);
 
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let cache = scalar::ScalarCache::from_section(payload);
     let mut records = Vec::new();
     for (index, &(offset, label_len, backup)) in labels.iter().enumerate() {
         let end = labels
@@ -1323,35 +1325,8 @@ fn extend_expression_dependencies(dependencies: &mut Vec<String>, expression: &s
             if bytes.get(cursor) == Some(&delimiter) {
                 cursor += 1;
             }
-        } else if bytes[cursor].is_ascii_digit()
-            || (bytes[cursor] == b'.' && bytes.get(cursor + 1).is_some_and(u8::is_ascii_digit))
-        {
-            while bytes
-                .get(cursor)
-                .is_some_and(|byte| byte.is_ascii_digit() || *byte == b'.')
-            {
-                cursor += 1;
-            }
-            if bytes
-                .get(cursor)
-                .is_some_and(|byte| matches!(byte, b'e' | b'E'))
-                && bytes.get(cursor + 1).is_some_and(|byte| {
-                    byte.is_ascii_digit()
-                        || (matches!(byte, b'+' | b'-')
-                            && bytes.get(cursor + 2).is_some_and(u8::is_ascii_digit))
-                })
-            {
-                cursor += 1;
-                if bytes
-                    .get(cursor)
-                    .is_some_and(|byte| matches!(byte, b'+' | b'-'))
-                {
-                    cursor += 1;
-                }
-                while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
-                    cursor += 1;
-                }
-            }
+        } else if let Some(length) = number_length(&bytes[cursor..]) {
+            cursor += length;
         } else if bytes[cursor] == b'[' {
             if let Some(end) = bytes[cursor + 1..].iter().position(|byte| *byte == b']') {
                 cursor += end + 2;
@@ -2491,18 +2466,51 @@ fn relation_unit_symbol(symbol: &str) -> Option<RelationUnit> {
     })
 }
 
+/// The unit of the neutral vocabulary that a Creo unit name states.
+pub(crate) fn neutral_unit(name: &str) -> Option<UnitSymbol> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "nm" => UnitSymbol::Nm,
+        "um" | "micron" => UnitSymbol::Um,
+        "mm" => UnitSymbol::Mm,
+        "cm" => UnitSymbol::Cm,
+        "m" => UnitSymbol::M,
+        "km" => UnitSymbol::Km,
+        "in" | "inch" => UnitSymbol::In,
+        "ft" | "foot" => UnitSymbol::Ft,
+        "yd" => UnitSymbol::Yd,
+        "mi" => UnitSymbol::Mi,
+        "rad" | "radian" => UnitSymbol::Rad,
+        "deg" | "degree" => UnitSymbol::Deg,
+        "s" | "sec" | "second" => UnitSymbol::S,
+        "min" | "minute" => UnitSymbol::Min,
+        "h" | "hr" | "hour" => UnitSymbol::H,
+        "g" => UnitSymbol::G,
+        "kg" => UnitSymbol::Kg,
+        "lb" | "lbm" => UnitSymbol::Lb,
+        _ => return None,
+    })
+}
+
 fn multiplicative_relation_unit_symbol(symbol: &str) -> Option<(f64, RelationDimension)> {
+    if let Some(unit) = neutral_unit(symbol) {
+        let (scale, quantity) = unit.canonical();
+        let scale = if quantity == Quantity::ANGLE {
+            scale.to_degrees()
+        } else {
+            scale
+        };
+        return Some((
+            scale,
+            RelationDimension {
+                length: quantity.length,
+                mass: quantity.mass,
+                time: quantity.time,
+                angle: quantity.angle,
+                temperature: 0,
+            },
+        ));
+    }
     Some(match symbol {
-        _ if symbol.eq_ignore_ascii_case("mm") => (1.0, RelationDimension::LENGTH),
-        _ if symbol.eq_ignore_ascii_case("cm") => (10.0, RelationDimension::LENGTH),
-        _ if symbol.eq_ignore_ascii_case("m") => (1_000.0, RelationDimension::LENGTH),
-        _ if symbol.eq_ignore_ascii_case("in") || symbol.eq_ignore_ascii_case("inch") => {
-            (25.4, RelationDimension::LENGTH)
-        }
-        _ if symbol.eq_ignore_ascii_case("ft") || symbol.eq_ignore_ascii_case("foot") => {
-            (304.8, RelationDimension::LENGTH)
-        }
-        _ if symbol.eq_ignore_ascii_case("micron") => (0.001, RelationDimension::LENGTH),
         _ if symbol.eq_ignore_ascii_case("sq_mm") => (1.0, RelationDimension::LENGTH.scale(2)?),
         _ if symbol.eq_ignore_ascii_case("sq_cm") => (100.0, RelationDimension::LENGTH.scale(2)?),
         _ if symbol.eq_ignore_ascii_case("sq_m") => {
@@ -2523,34 +2531,11 @@ fn multiplicative_relation_unit_symbol(symbol: &str) -> Option<(f64, RelationDim
         _ if symbol.eq_ignore_ascii_case("cu_ft") => {
             (28_316_846.592, RelationDimension::LENGTH.scale(3)?)
         }
-        _ if symbol.eq_ignore_ascii_case("kg") => (1.0, RelationDimension::MASS),
-        _ if symbol.eq_ignore_ascii_case("g") => (0.001, RelationDimension::MASS),
         _ if symbol.eq_ignore_ascii_case("mg") => (0.000_001, RelationDimension::MASS),
-        _ if symbol.eq_ignore_ascii_case("lb") || symbol.eq_ignore_ascii_case("lbm") => {
-            (0.453_592_37, RelationDimension::MASS)
-        }
         _ if symbol.eq_ignore_ascii_case("slug") => (14.593_902_937_206_4, RelationDimension::MASS),
         _ if symbol.eq_ignore_ascii_case("tonne") => (1_000.0, RelationDimension::MASS),
-        _ if symbol.eq_ignore_ascii_case("s")
-            || symbol.eq_ignore_ascii_case("sec")
-            || symbol.eq_ignore_ascii_case("second") =>
-        {
-            (1.0, RelationDimension::TIME)
-        }
         _ if symbol.eq_ignore_ascii_case("msec") => (0.001, RelationDimension::TIME),
-        _ if symbol.eq_ignore_ascii_case("min") || symbol.eq_ignore_ascii_case("minute") => {
-            (60.0, RelationDimension::TIME)
-        }
-        _ if symbol.eq_ignore_ascii_case("hr") || symbol.eq_ignore_ascii_case("hour") => {
-            (3_600.0, RelationDimension::TIME)
-        }
         _ if symbol.eq_ignore_ascii_case("day") => (86_400.0, RelationDimension::TIME),
-        _ if symbol.eq_ignore_ascii_case("deg") || symbol.eq_ignore_ascii_case("degree") => {
-            (1.0, RelationDimension::ANGLE)
-        }
-        _ if symbol.eq_ignore_ascii_case("rad") || symbol.eq_ignore_ascii_case("radian") => {
-            (180.0 / std::f64::consts::PI, RelationDimension::ANGLE)
-        }
         _ if symbol.eq_ignore_ascii_case("n") || symbol.eq_ignore_ascii_case("newton") => {
             (1_000.0, RelationDimension::FORCE)
         }
@@ -5050,30 +5035,7 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
 
     fn number(&mut self) -> Option<V> {
         let start = self.cursor;
-        while self
-            .source
-            .get(self.cursor)
-            .is_some_and(|byte| byte.is_ascii_digit() || *byte == b'.')
-        {
-            self.cursor += 1;
-        }
-        if self
-            .source
-            .get(self.cursor)
-            .is_some_and(|byte| matches!(byte, b'e' | b'E'))
-        {
-            self.cursor += 1;
-            if self
-                .source
-                .get(self.cursor)
-                .is_some_and(|byte| matches!(byte, b'+' | b'-'))
-            {
-                self.cursor += 1;
-            }
-            while self.source.get(self.cursor).is_some_and(u8::is_ascii_digit) {
-                self.cursor += 1;
-            }
-        }
+        self.cursor += number_length(&self.source[start..])?;
         let value = std::str::from_utf8(&self.source[start..self.cursor])
             .ok()?
             .parse()
@@ -6726,7 +6688,7 @@ fn topology_rows_with_face_ids(
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
 ) -> Vec<CurveTopologyRow> {
-    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    let scalars = scalar::ScalarCache::from_section(payload);
     topology_rows_from_section(&CurveSection::new(payload, &scalars, face_ids))
 }
 
@@ -7735,7 +7697,7 @@ fn parameter_records_with_face_ids(
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
 ) -> Result<Vec<CurveParameterRecord>, cadmpeg_core::CodecError> {
-    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    let scalars = scalar::ScalarCache::from_section(payload);
     parameter_records_from_section(ctx, &CurveSection::new(payload, &scalars, face_ids))
 }
 
@@ -8354,7 +8316,7 @@ fn two_chart_pcurve_samples_with_modes_and_legacy(
     face_ids: Option<&BTreeSet<u32>>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<TwoChartSampleModes, cadmpeg_core::CodecError> {
-    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    let scalars = scalar::ScalarCache::from_section(payload);
     let section = CurveSection::new(payload, &scalars, face_ids);
     two_chart_pcurve_samples_from_section(ctx, &section, losses)
 }
@@ -8966,7 +8928,7 @@ pub(crate) fn prototype_pcurve_endpoints(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<PrototypePcurveEndpoints> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let cache = scalar::ScalarCache::from_section(payload);
     let mut result = Vec::new();
     let mut search = 0;
     while let Some(namespace) = find(payload, b"crv_array\0", search) {

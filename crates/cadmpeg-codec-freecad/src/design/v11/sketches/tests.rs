@@ -31,6 +31,8 @@ use super::{offset_steps, OffsetBindings};
 use crate::test_support::test_archive::archive;
 use crate::FcstdCodec;
 
+mod operand_shapes;
+
 const EPS_ANGLE: f64 = 1.0e-12;
 
 /// A Body whose sketch lies on the Body's XY plane, offset by 1 mm along X
@@ -1174,6 +1176,72 @@ fn an_external_geometry_is_a_projection_of_its_linked_subelement() {
     );
 }
 
+/// An external geometry of each source kind keeps its link, and a flag that
+/// no field states stays in the source settings.
+#[test]
+fn external_geometry_keeps_its_source_and_its_unread_flags() {
+    let external = |sub: &str, flags: u32| {
+        format!(
+            r#"<Geometry type="Part::GeomPoint" ref="Source.{sub}"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="Source.{sub}" Flags="{flags}"/></GeoExtensions><GeomPoint X="5" Y="6" Z="0"/></Geometry>"#
+        )
+    };
+    let cases = [
+        ("Edge1", 0, LinkState::Current, true, None),
+        ("Vertex2", 1, LinkState::Current, false, None),
+        ("Face3", 2, LinkState::Locked, true, None),
+        ("Edge4", 8, LinkState::Broken, true, None),
+        ("Edge5", 4, LinkState::Current, true, Some(4)),
+        ("Edge6", 7, LinkState::Locked, false, Some(7)),
+    ];
+    let links = cases
+        .iter()
+        .map(|(sub, ..)| link("Source", sub))
+        .collect::<String>();
+    let cached = cases
+        .iter()
+        .map(|(sub, flags, ..)| external(sub, *flags))
+        .collect::<String>();
+    let sketch = format!(
+        r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property><Property name="ExternalGeometry" type="App::PropertyLinkSubList"><LinkSubList count="{}">{links}</LinkSubList></Property><Property name="ExternalGeo" type="Part::PropertyGeometryList"><GeometryList count="{}"><Geometry type="Part::GeomLineSegment" id="-1"><LineSegment StartX="0" StartY="0" EndX="1" EndY="0"/></Geometry><Geometry type="Part::GeomLineSegment" id="-2"><LineSegment StartX="0" StartY="0" EndX="0" EndY="1"/></Geometry>{cached}</GeometryList></Property>"#,
+        cases.len(),
+        cases.len() + 2
+    );
+    let ir = decode(&document(&[
+        ("Sketcher::SketchObject", "Sketch", sketch),
+        ("Part::Feature", "Source", String::new()),
+    ]));
+    for (index, (sub, _, state, construction, unread)) in cases.into_iter().enumerate() {
+        let held = entity(&ir, &format!("external:{index}"));
+        let EntityDefinition::Defined { form, solved } = &held.definition else {
+            panic!("{held:?}")
+        };
+        let EntityForm::Derived(derivation) = form.as_ref() else {
+            panic!("{held:?}")
+        };
+        assert!(matches!(solved, Some(PlanarCurve::Point(_))), "{held:?}");
+        assert_eq!(derivation.link, Some(state), "{sub}");
+        assert_eq!(held.construction, Some(construction), "{sub}");
+        let Picks::Named(members) = &derivation.source.picks else {
+            panic!("{derivation:?}")
+        };
+        assert!(
+            matches!(
+                members.as_slice()[0].native.as_ref().map(|name| &name.value),
+                Some(NativeNameValue::Text(name)) if name.as_str() == sub
+            ),
+            "{sub}: {members:?}"
+        );
+        assert_eq!(
+            held.source_settings
+                .get(&cadmpeg_ir::codec_name!("fcstd:external_geometry_flags")),
+            unread
+                .map(|flags| NativeOption::Integer(Dimension::Literal(flags)))
+                .as_ref(),
+            "{sub}"
+        );
+    }
+}
+
 #[test]
 fn an_offset_rotation_is_a_yaw_about_z() {
     let rows = [
@@ -1394,7 +1462,15 @@ fn a_native_constraint_names_the_fact_it_lacks() {
         ),
         (
             r#"<Constrain Name="" Type="15" First="1" FirstPos="0" Second="2" SecondPos="0"/>"#,
-            "stores no InternalAlignmentType and index",
+            "stores no readable InternalAlignmentType",
+        ),
+        (
+            r#"<Constrain Name="" Type="15" First="1" FirstPos="0" Second="2" SecondPos="0" InternalAlignmentType="77" InternalAlignmentIndex="-1"/>"#,
+            "has InternalAlignmentType 77, which the decoder does not know",
+        ),
+        (
+            r#"<Constrain Name="" Type="99" First="1" FirstPos="0" Second="9" SecondPos="0"/>"#,
+            "has a Type that the decoder does not know",
         ),
         (
             r#"<Constrain Name="" First="1" FirstPos="0"/>"#,
@@ -1812,6 +1888,20 @@ fn a_deactivated_or_named_internal_alignment_is_a_native_relation() {
             cadmpeg_core::nonblank_literal!("EllipseMajorDiameter")
         )))
     );
+}
+
+#[test]
+fn a_distance_of_a_point_and_a_line_is_aligned() {
+    let distance = r#"<Constrain Name="" Type="6" First="2" FirstPos="3" Second="0" SecondPos="0" Value="5"/>"#;
+    let ir = decode(&with_constraint(&[], distance));
+    let aligned = SketchRelation::Distance {
+        a: point("3:center"),
+        b: Operand::Entity(entity_id("1")),
+        along: Some(DistanceAxis::Aligned),
+        doubled: None,
+        value: bound(&ir, 8),
+    };
+    assert_eq!(*relations(&ir)[7], aligned);
 }
 
 #[test]

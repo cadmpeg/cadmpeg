@@ -525,6 +525,20 @@ fn a_whole_closed_curve_carries_no_fragment() {
 }
 
 #[test]
+fn an_arc_whose_ends_differ_by_a_whole_turn_is_the_whole_circle() {
+    for from in [0.0, 0.1, 0.7] {
+        let mut entities = vec![
+            arc("whole", (0.0, 0.0), 10.0, from, from + TAU),
+            elliptical_arc("oval", (50.0, 0.0), (8.0, 5.0), 0.0, from, from + TAU),
+        ];
+        entities.push(line("cut", (0.0, -10.0), (0.0, 10.0)));
+        let arrangement = arrange(&entities);
+        assert_cuts(arrangement.cuts(0).expect("cuts"), &[0.5 * PI, 1.5 * PI]);
+        assert!(arrangement.cuts(1).expect("cuts").is_empty());
+    }
+}
+
+#[test]
 fn a_curve_of_unknown_extent_refuses_every_used_curve() {
     let mut entities = square_and_cut();
     entities.push(entity(
@@ -1417,4 +1431,189 @@ fn uses_that_run_on_along_a_line_are_one() {
     // Uses with a gap or an overlap between them are not one.
     assert!(ring([[0.0, 0.3], [0.4, 1.0]]).is_err());
     assert!(ring([[0.0, 0.4], [0.3, 1.0]]).is_err());
+}
+
+/// A line along the bottom of a bow that dips 5e-6 below it, and the sides
+/// that join their ends.
+fn bow_and_base() -> (Vec<SketchEntity<Planar>>, [f64; 2], f64) {
+    let (size, depth) = (50.0, 5.0e-6);
+    let center = (0.0, size - depth);
+    let half = 0.2_f64.asin();
+    let span = [-FRAC_PI_2 - half, -FRAC_PI_2 + half];
+    let height = center.1 + size * span[0].sin();
+    let entities = vec![
+        line("base", (-10.0, 0.0), (10.0, 0.0)),
+        arc("bow", center, size, span[0], span[1]),
+        line("left", (-10.0, height), (-10.0, 0.0)),
+        line("right", (10.0, 0.0), (10.0, height)),
+    ];
+    (entities, span, (2.0 * size * depth).sqrt())
+}
+
+#[test]
+fn curves_within_the_tolerance_between_two_crossings_make_one_cut() {
+    let (entities, [low, high], reach) = bow_and_base();
+    let arrangement = arrange(&entities);
+    assert_cuts(arrangement.cuts(0).expect("base cuts"), &[0.5]);
+    assert_cuts(arrangement.cuts(1).expect("bow cuts"), &[-FRAC_PI_2]);
+    // The stored intervals end at the crossings.
+    let (along, about) = (reach / 20.0, reach / 50.0);
+    let west = [
+        stored("base", [0.0, 0.5 - along], false),
+        stored("bow", [low, -FRAC_PI_2 - about], true),
+        stored("left", [0.0, 1.0], false),
+    ];
+    let east = [
+        stored("base", [0.5 + along, 1.0], false),
+        stored("right", [0.0, 1.0], false),
+        stored("bow", [-FRAC_PI_2 + about, high], true),
+    ];
+    let shape_of = |ring: &[Stored]| arrangement.ring(ring, false).map(|ring| shape(&ring));
+    assert_eq!(
+        shape_of(&west),
+        Ok(expected(&[
+            ("base", Some((0, 2))),
+            ("bow", Some((0, 2))),
+            ("left", None),
+        ]))
+    );
+    assert_eq!(
+        shape_of(&east),
+        Ok(expected(&[
+            ("base", Some((1, 2))),
+            ("right", None),
+            ("bow", Some((1, 2))),
+        ]))
+    );
+    // An end beyond the crossing is at no cut.
+    let beyond = [
+        stored("base", [0.0, 0.5 - 1.1 * along], false),
+        stored("bow", [low, -FRAC_PI_2 - about], true),
+        stored("left", [0.0, 1.0], false),
+    ];
+    assert!(shape_of(&beyond).is_err());
+    // Nothing lies between the crossings.
+    let between = [
+        stored("base", [0.5 - along, 0.5 + along], true),
+        stored("bow", [-FRAC_PI_2 - about, -FRAC_PI_2 + about], false),
+    ];
+    assert!(shape_of(&between).is_err());
+}
+
+#[test]
+fn a_closed_curve_between_the_crossings_of_one_cut_is_whole() {
+    // A circle or an ellipse that another curve cuts off by 1e-8 or less, with
+    // the crossings on both.
+    let round = |half: f64| [FRAC_PI_2 + half, FRAC_PI_2 + TAU - half];
+    let chord = |half: f64| [0.5 - half / 20.0, 0.5 + half / 20.0];
+    let circle_half = (2.0 * 5.0 * 4.0e-9_f64).sqrt();
+    let oval_half = (2.0 * 1.0e-8 / 4.0_f64).sqrt();
+    let lens_half = (20.0 * 3.0e-9_f64).sqrt();
+    let cases = [
+        (
+            circle("closed", (0.0, 0.0), 5.0),
+            line("other", (-10.0, 5.0 - 4.0e-9), (10.0, 5.0 - 4.0e-9)),
+            round(circle_half / 5.0),
+            stored("other", chord(circle_half), true),
+        ),
+        (
+            ellipse("closed", (0.0, 0.0), (8.0, 4.0), 0.0),
+            line("other", (-10.0, 4.0 - 1.0e-8), (10.0, 4.0 - 1.0e-8)),
+            round(oval_half),
+            stored("other", chord(8.0 * oval_half), true),
+        ),
+        (
+            circle("closed", (5.0 + 3.0e-9, 0.0), 5.0),
+            circle("other", (0.0, 0.0), 10.0),
+            [lens_half / 5.0, TAU - lens_half / 5.0],
+            stored("other", [-lens_half / 10.0, lens_half / 10.0], false),
+        ),
+    ];
+    for (closed, other, interval, sliver) in cases {
+        let arrangement = arrange(&[closed, other]);
+        assert_eq!(arrangement.cuts(0).expect("cuts").len(), 1);
+        let ring = [stored("closed", interval, false), sliver];
+        assert_eq!(
+            arrangement.ring(&ring, false),
+            Ok(vec![BoundaryUse::whole(entity_id("closed"))])
+        );
+    }
+}
+
+#[test]
+fn a_crossing_beside_the_end_of_a_curve_is_that_end() {
+    // The line crosses the circle of the arc 3e-5 on each side of the arc's
+    // start.
+    let reach = 3.0e-5;
+    let depth = reach * reach / 40.0;
+    let arrangement = arrange(&[
+        arc("arc", (0.0, 0.0), 20.0, 0.0, 1.0),
+        line("line", (20.0 - depth, -5.0), (20.0 - depth, 5.0)),
+    ]);
+    assert!(arrangement.cuts(0).expect("cuts").is_empty());
+    let whole = arrangement
+        .cover(0, [reach / 20.0, 1.0])
+        .expect("whole arc");
+    assert_eq!(fragments(&whole), vec![None]);
+}
+
+#[test]
+fn a_line_no_longer_than_the_tolerance_cuts_only_a_curve_it_lies_on() {
+    let half_disc = [
+        stored("bow", [0.0, PI], false),
+        stored("chord", [0.0, 1.0], false),
+    ];
+    let with = |at: (f64, f64), length: f64| {
+        let entities = [
+            arc("bow", (0.0, 0.0), 1.0, 0.0, PI),
+            line("chord", (-1.0, 0.0), (1.0, 0.0)),
+            line("short", at, (at.0 + length, at.1)),
+        ];
+        region_of(&entities, &half_disc, NO_HOLES).map(|region| shape(&region.outer))
+    };
+    for length in [0.0, 1.0e-6] {
+        // Inside the box of the arc and off both curves.
+        assert_eq!(
+            with((0.8, 0.8), length),
+            Ok(expected(&[("bow", None), ("chord", None)]))
+        );
+    }
+    let entities = [
+        line("chord", (-1.0, 0.0), (1.0, 0.0)),
+        line("short", (0.5, 0.0), (0.5, 1.0e-6)),
+    ];
+    let arrangement = arrange(&entities);
+    assert_cuts(arrangement.cuts(0).expect("cuts"), &[0.75]);
+    assert!(arrangement
+        .ring(&[stored("short", [0.0, 1.0], false)], false)
+        .is_err());
+}
+
+#[test]
+fn stored_ends_that_do_not_meet_are_refused_where_curves_run_together() {
+    // The two circles stay within the tolerance of each other for millimetres
+    // about (-10, 0), and make one cut there.
+    let arrangement = arrange(&[
+        circle("round", (0.0, 0.0), 10.0),
+        circle("beside", (1.5e-5, 0.0), 10.0 + 1.0e-5),
+        line("chord", (-8.0, 6.0), (-8.0, -6.0)),
+    ]);
+    let ring = |half: f64| {
+        arrangement
+            .ring(
+                &[
+                    stored("round", [-half, half], false),
+                    stored("chord", [0.0, 1.0], false),
+                ],
+                false,
+            )
+            .map(|ring| ring.len())
+    };
+    let half = 6.0_f64.atan2(-8.0);
+    assert!(ring(half).is_ok());
+    // The arc ends 1.7 mm before the chord.
+    assert_eq!(
+        ring(half - 0.17),
+        Err("a trimmed boundary ring does not close")
+    );
 }

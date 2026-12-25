@@ -1,6 +1,6 @@
 # Autodesk Fusion fixtures
 
-This directory contains CC0-1.0 test fixtures for Autodesk Fusion (`.f3d` and `.f3z`), following the donation rules in [`../README.md`](../README.md). Every file was authored from a new design in Autodesk Fusion `2704.1.53` or `2706.1.17` (noted per section). Unless stated otherwise, lengths are in millimetres (`mm`) and angles are in degrees (`°`).
+This directory contains CC0-1.0 test fixtures for Autodesk Fusion (`.f3d` and `.f3z`), following the donation rules in [`../README.md`](../README.md). Every file was authored from a new design in Autodesk Fusion `2704.1.53`, `2706.1.17`, or `2707.1.38` (noted per section). Unless stated otherwise, lengths are in millimetres (`mm`) and angles are in degrees (`°`).
 
 Except where noted as UI-authored or manually saved, fixtures were built through the Fusion API, which recorded the body count, face count, surface area, volume, copy translations, occurrence transforms, or timeline state after each timeline operation.
 
@@ -169,6 +169,18 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `extrude_horizontally_flipped_text.f3d` | horizontal | `9.8977..18.7381 mm` | `0..8.2674 mm` |
 | `extrude_vertically_flipped_text.f3d` | vertical | `0..8.8404 mm` | `10.4707..18.7381 mm` |
 
+### Extrude to a face of another component
+
+Built through the Fusion API in Fusion `2706.1.17`. In `extrude_to_moved_component.f3d`, component `A` holds a `40 × 30 × 10 mm` box and stands `7 mm` above the root component by a captured position. Component `B` holds a one-sided New Body Extrude of a `20 × 15 mm` rectangle on its `XY` plane that ends at the bottom face of the box. The new body spans `z = 0..7 mm` and has `2100 mm³`. A later Hole cuts the box in `A`.
+
+### Extrude of a root Sketch in a component that moves
+
+Built through the Fusion API in Fusion `2706.1.17`. Component `B` holds a `10 mm` box, and an Extrude in `B` cuts a rectangle of a Sketch of the root component `5 mm` deep. In `extrude_root_sketch_nested_moved.f3d`, `B` stands in component `S`, which is turned `90°` about `Z` and moves after the cut. The pocket spans `x = 2..6 mm` and `y = 1..4 mm` in `B`. In `extrude_root_sketch_pasted_moved.f3d`, `B` is pasted into component `A` after the cut, and `A` then turns and moves. The pocket spans `x = 2..6 mm` and `y = 2..6 mm` in `B`.
+
+### Extrude of a redefined Sketch
+
+Built through the Fusion API in Fusion `2706.1.17`. In `extrude_sketch_redefined.f3d`, an Extrude makes a `10 mm` rod from a radius-`5 mm` circle on the `XY` plane. The Sketch is then redefined onto a construction plane with normal `−Z`, without a new pick of the profile. The rod spans `z = −10..0 mm` and has `785.398 mm³`.
+
 ### Tapered Cuts
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` contains a radius-`4 mm` circle at `(20, 15) mm`. `Extrude2` cuts that circle through all of the block with a taper angle. The API read the edges and the volume at the end of the timeline.
@@ -196,6 +208,18 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | File | Target object | Removed |
 | --- | --- | --- |
 | `extrude_cut_to_bottom_face.f3d` | Bottom face, `z = 0`, offset `0 mm` | `z = 0..10 mm` |
+
+### Operations on several components
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` holds a `40 × 30 × 10 mm` box at the root origin. Component `B` holds a `20 × 10 × 10 mm` box and is turned by `+90°` about `Z` and placed at `(70, 0, 0) mm`. In `extrude_cut_three_components.f3d`, component `C` holds a `10 × 10 × 10 mm` box and is placed at `(80, 0, 0) mm`, and `Extrude2` cuts the rectangle `x = 30..85`, `y = 2..6 mm` of a root Sketch from `z = 0` to `5 mm` out of the three boxes. In `fillet_two_components.f3d`, `Fillet1` rounds the vertical edges at `(40, 30)` and `(70, 20) mm` with radius `2 mm`. Each operation is one timeline item, and each component has its own feature with its own parameters.
+
+| File | Body | Volume (mm³) | Faces | Parameters of the feature |
+| --- | --- | ---: | ---: | --- |
+| `extrude_cut_three_components.f3d` | `ABox` | `11800` | 10 | `d7`, `d8` |
+| `extrude_cut_three_components.f3d` | `BBox` | `1800` | 10 | `d9`, `d10` |
+| `extrude_cut_three_components.f3d` | `CBox` | `900` | 10 | `d11`, `d12` |
+| `fillet_two_components.f3d` | `ABox` | `11991.415927` | 7 | `d5`, `d6` |
+| `fillet_two_components.f3d` | `BBox` | `1991.415927` | 7 | `d7`, `d8` |
 
 ### Extrude to construction planes
 
@@ -307,6 +331,17 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `BBox` | `0..20`, `0..10`, `0..12` | `60..70`, `10..30`, `0..12` |
 | `BBox (1)` | `80..100`, `0..10`, `0..12` | `60..70`, `90..110`, `0..12` |
 
+In `mirror_bodies_root_origin_plane.f3d`, one `Mirror` from the Mirror dialog reflects three boxes across the XZ origin plane of the root component: `RootBox` of the root component, `ABox` of component `A`, and `BBox` of component `B`. `A:1` stands at `(30, 5, 0) mm` without a turn, and `B:1` stands as above. Fusion lists one `Mirror` feature in each of the three components.
+
+| Body in Fusion | x, y, z in its component (mm) | x, y, z in the root (mm) |
+| --- | --- | --- |
+| `RootBox` | `0..20`, `0..15`, `0..10` | `0..20`, `0..15`, `0..10` |
+| Copy of `RootBox` | `0..20`, `−15..0`, `0..10` | `0..20`, `−15..0`, `0..10` |
+| `ABox` | `0..15`, `0..10`, `0..8` | `30..45`, `5..15`, `0..8` |
+| `ABox (1)` | `0..15`, `−20..−10`, `0..8` | `30..45`, `−15..−5`, `0..8` |
+| `BBox` | `0..20`, `0..10`, `0..12` | `60..70`, `10..30`, `0..12` |
+| `BBox (1)` | `−40..−20`, `0..10`, `0..12` | `60..70`, `−30..−10`, `0..12` |
+
 ### Silhouette splits
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.
@@ -382,6 +417,10 @@ Built through the Fusion API in Fusion `2706.1.17` for the values of a sheet-met
 
 Built through the Fusion API in Fusion `2706.1.17` for the width and the miter flag of an edge flange (DR-160, DR-564). `edge_flange_two_mitered.f3d` is a `60 × 40 × 2 mm` plate converted to sheet metal, with one `20 mm` edge flange along the full edges at x = 60 mm and y = 40 mm and mitered corners. It yields `1 body` of `8979.97 mm³`.
 
+### Rips and corner closures
+
+Built through the Fusion API in Fusion `2706.1.17` from a `60 × 40 × 2 mm` plate converted to sheet metal. `rip_between_points.f3d` cuts the plate with a `1 mm` gap from the edge at x = 0 mm, `5 mm` from its end at y = 40 mm, to the edge at x = 60 mm at y = 0 mm. It yields `2 bodies` of `2031.11 mm³` and `2630.54 mm³`. `corner_closure_square_relief.f3d` has a `15 mm` edge flange at x = 60 mm and another at y = 40 mm, and a Corner Closure between them with a `6 mm` square corner relief. It yields `1 body` of `7949.34 mm³`.
+
 ### Ribs and webs
 
 Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.
@@ -440,6 +479,18 @@ Built through the Fusion API in Fusion `2706.1.17` for the endpoint clauses of a
 | File | Edges of the `2 mm` set, by midpoint | Volume (mm³) | Faces |
 | --- | --- | ---: | ---: |
 | `fillet_three_edges_at_corner.f3d` | `(20, 0, 10)`, `(40, 15, 10)`, `(40, 0, 5)` | `11932.6666` | 10 |
+
+### Directions along origin axes
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.
+
+| File | Description |
+| --- | --- |
+| `split_face_origin_axis.f3d` | `40 × 30 × 10 mm` block; a Split Face of the top face with a Sketch circle of radius `5 mm` on a plane `20 mm` above `XY`, projected along the Z origin axis |
+| `ruled_origin_axis.f3d` | Surface over `x = 0..40 mm`, `z = 0..20 mm` at `y = 0`; a Ruled Surface of `5 mm` along the Y origin axis on its edge at `z = 20 mm` |
+| `silhouette_split_turned_component.f3d` | Component `A`, turned `180°` about `X` and moved to `(50, 0, 0) mm`, with a sphere of radius `8 mm`; a Silhouette Split of the sphere into solid bodies along the Z origin axis of `A`. The body that keeps its name is at `z = 0..8 mm` in `A` |
+| `ruled_direction_sibling_component.f3d` | Component `B`, turned `90°` about `X` and moved to `(50, 0, 0) mm`, and component `C`, turned `90°` about `Y` and moved to `(100, 0, 0) mm`; in `B` a Ruled Surface of `10 mm` along the edge of the box of `C` on the Z axis of `C`. The new face is at `x = 70..80 mm`, `y = -15..0 mm`, `z = 0` in the root component, so it runs along X of the root component and of `B` |
+| `split_face_direction_sibling_component.f3d` | The same components; in `B` a Split Face of a `20 mm` cube with a Sketch circle of radius `5 mm`, projected along the edge of the box of `C` on the X axis of `C`. Fusion reports a reference failure and splits the faces at `x = 50 mm` and `x = 70 mm` of the root component, along X of `B` |
 
 ### Coils
 
@@ -517,6 +568,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `contour_flange_negative.f3d` | `-25 mm` | `0..25 mm` |
 | `contour_flange_two_sides.f3d` | `25 mm` and `10 mm` | `-25..10 mm` |
 
+### Contour flange side
+
+Built through the Fusion API in Fusion `2706.1.17` with one Contour Flange of `2.5 mm` that runs `25 mm` along the normal of its sketch. Both profiles hold a line between `(0, 0)` and `(30, 0)` and a line from `(30, 0)` to `(30, -20)`.
+
+| File | Sketch | First line drawn | First pick | Side | Volume (mm³) |
+| --- | --- | --- | --- | --- | ---: |
+| `contour_flange_side_two.f3d` | XZ | from `(0, 0)` | first line | Two | `3180.66` |
+| `contour_flange_second_curve_first.f3d` | XY | from `(30, 0)` | second line | One | `2868.16` |
+
 ### Copy/Paste Bodies
 
 Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 mm` boxes (`5`, `6`, `7`, or `8 mm` tall) into a new component `Target`, whose occurrence is at `y = +30 mm`, using one `Copy/Paste Bodies` operation.
@@ -529,6 +589,10 @@ Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 m
 | `copy_paste_three_bodies.f3d` | Three boxes from one component | 6 | `3600` | 36 |
 
 `cut_paste_body_into_component.f3d` moves the `20 × 20 × 10 mm` box `P2` of the root into the component `K` with one `Cut/Paste Bodies`. The occurrence `K:1` is at `y = +40 mm`. `P2` keeps its place in the root and is a body of `K` after the paste; the box `P1` stays in the root.
+
+### Revolve of a root Sketch in a component that moves
+
+Built through the Fusion API in Fusion `2706.1.17`. In `revolve_root_sketch_moved.f3d`, component `B` holds a `10 mm` box at `x = 50 mm`. A Revolve in `B` cuts a `4 × 4 mm` rectangle of a Sketch of the root component in a full turn about the side `y = 2 mm` of the rectangle. `B` then moves to `x = 60 mm`. The cut spans `x = 2..6 mm`, `y = 0..6 mm` and `z = 0..4 mm` in `B`, which keeps `919.123 mm³`.
 
 ### Revolve of two sides with a negative angle
 
@@ -643,6 +707,23 @@ Placed through the Fusion UI in Fusion `2706.1.17`. The block is `40 × 30 × 10
 | `cyl_on_face_sketch.f3d` | side face `x = 40` of the block, `D 6`, `H 8`, join | `(40, 14, 5)`, `+x` | `12226.1947` |
 | `cyl_join_two.f3d` | root `XY`, `D 16`, `H 10`, join of two `20 × 30 × 10` blocks at `x 0..20` and `30..50` | `(25, 15, 0)`, `+z` | `13488.6682` |
 
+### Emboss
+
+Built through the Fusion API in Fusion `2707.1.38`.
+
+| File | Description | Volume (mm³) | Area (mm²) | Faces |
+| --- | --- | ---: | ---: | ---: |
+| `emboss_raised.f3d` | `40 × 30 × 10 mm` box with a corner at the origin; Emboss of one circle, `D 8` at `(20, 15) mm`, on the top face, depth `+1 mm`, no offset, no rotation, tangent chain off | `12050.2655` | `3825.1327` | 8 |
+
+### Torus primitives
+
+Placed through the Fusion UI in Fusion `2706.1.17`; the dialog `Inner Diameter` is `20 mm` and `Torus Diameter` is `4 mm`. Every fixture yields `1 body`.
+
+| File | Torus | Extents (mm) | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `torus_join_face.f3d` | top face of a `40 × 30 × 10` block at `(20, 15)`, `On Center`, join | block `z 0..12` | `12394.7842` |
+| `torus_outside.f3d` | root `XY` at the origin, `Outside`, new body | `x −14..14, y −14..14, z −2..2` | `947.482` |
+
 ## Pattern fixtures
 
 ### Rectangular patterns
@@ -733,6 +814,15 @@ Built on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(40, 40) mm`, patter
 | `suppressed_symmetric_both.f3d` | `3 × 3`, both `Symmetric` | `(−6, −6)` and `(+6, +6) mm` suppressed | `31560.18` | 13 |
 | `suppressed_direction_two_only.f3d` | `4` along `Y` only | `+6` and `+18 mm` suppressed | `31874.34` | 8 |
 
+### Component patterns
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` holds a `40 × 30 × 10 mm` box and component `B` a small box. `B:1` stands at `(50, 0, 0) mm`, and one pattern repeats this occurrence with `Compute Adjust`. Fusion read back the position of each occurrence.
+
+| File | Pattern | Copies of `B:1` (mm) |
+| --- | --- | --- |
+| `component_pattern_zero_spacing.f3d` | Rectangular, `3` at `20 mm` along `X` and `3` at `0 mm` in direction two | `B:4` and `B:7` at `x = 50`, `B:2`, `B:5` and `B:8` at `x = 70`, `B:3`, `B:6` and `B:9` at `x = 90` |
+| `component_pattern_circular.f3d` | Circular, `4` over `360°` about the `Z` origin axis | `B:2` at `(0, 50)`, `B:3` at `(−50, 0)`, `B:4` at `(0, −50)` |
+
 ### Path patterns
 
 Built through the Fusion API in Fusion `2706.1.17`. An `80 × 80 × 5 mm` plate has a `4 mm` hole cut at `(10, 10) mm`. A second Sketch on the top face holds a line from `(10, 10)` to `(40, 10) mm` and an arc from the end of the line to `(60, 30) mm`. The hole is patterned along these curves with `Compute Adjust`. The patterns of the `path_pattern_start_*` files are made in the Fusion UI.
@@ -756,13 +846,14 @@ Built through the Fusion API in Fusion `2706.1.17`. A `40 × 40 × 5 mm` plate h
 | `circular_compute_identical.f3d` | `360°`, `Compute Identical` |
 | `circular_symmetric_optimized.f3d` | `90°` total, `Symmetric`, `Compute Optimized` |
 
-#### Circular edge axis, sketch arc axis and negative angle
+#### Circular edge axis, face axis, sketch arc axis and negative angle
 
 Built through the Fusion API in Fusion `2706.1.17` on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(20, 40) mm`, which the pattern repeats, and exported without a cloud save. Fusion read back the centre of each hole.
 
 | File | Pattern | Holes of the pattern (mm) | Volume (mm³) |
 | --- | --- | --- | ---: |
 | `circular_axis_edge.f3d` | `2` over `180°` about the top circular edge of a boss (`12 mm` diameter, `4 mm` high) at `(40, 40) mm` | `(20, 40)`, `(60, 40)` | `32263.89` |
+| `circular_axis_face.f3d` | `2` over `180°` about the cylindrical face of the same boss | `(20, 40)`, `(60, 40)` | `32263.89` |
 | `circular_axis_sketch_arc.f3d` | `2` over `180°` about a sketch arc of `10 mm` radius about `(40, 40) mm` on the top face; the plate has the same boss | `(20, 40)`, `(60, 40)` | `32263.89` |
 | `circular_negative_angle.f3d` | `3` over `−90°` about an upward construction axis through `(40, 40) mm` | `(20, 40)`, `(25.86, 54.14)`, `(40, 60)` | `31748.67` |
 
@@ -772,6 +863,7 @@ Built through the Fusion API in Fusion `2706.1.17` on a `5 mm` plate about the o
 
 | File | Axis | Holes of the pattern (mm) | Volume (mm³) |
 | --- | --- | --- | ---: |
+| `circular_axis_hole_wall.f3d` | Wall of a `10 mm` hole about the origin; the axis of its cylinder is `−Z` | `(30, 0)`, `(21.21, −21.21)`, `(0, −30)` | `31418.81` |
 | `circular_axis_sketch_circle_down.f3d` | Sketch circle about the origin; the normal of its Sketch is `−Z` | `(30, 0)`, `(21.21, −21.21)`, `(0, −30)` | `31811.50` |
 
 #### Suppressed circular instances

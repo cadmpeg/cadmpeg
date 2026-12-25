@@ -16,6 +16,7 @@ use cadmpeg_ir::math::planar::{
     circle_intersections, circle_touch, line_circle_intersections, line_circle_touch, line_crossing,
 };
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::{
@@ -124,7 +125,7 @@ fn affects_loops(
         .any(|index| loops_meet(&[curve], &loops[*index]))
         || nested
             .iter()
-            .any(|(outer, _)| encloses(&loops[selected[*outer]], curve.middle()) != Some(false))
+            .any(|(outer, _)| encloses(&loops[selected[*outer]], curve.middle()))
 }
 
 /// The faces of one material: the exterior, then each free loop, each with the
@@ -182,14 +183,14 @@ fn line_circle((start, end): (Point2, Point2), round: LoopCurve) -> Vec<Point2> 
     else {
         return Vec::new();
     };
-    line_circle_intersections(start, end, center, radius)
+    line_circle_intersections(start, end, center, radius.get())
         .into_iter()
         .flatten()
         .chain(line_circle_touch(
             start,
             end,
             center,
-            radius,
+            radius.get(),
             EPS_PROFILE_WIRE_POINT_MM,
         ))
         .map(|(_, point)| point.get())
@@ -224,12 +225,13 @@ fn circle_circle(left: LoopCurve, right: LoopCurve) -> Vec<Point2> {
     };
     let between = distance(a, b);
     if between <= EPS_PROFILE_WIRE_POINT_MM {
-        return if (ra - rb).abs() <= EPS_PROFILE_WIRE_POINT_MM {
+        return if (ra.get() - rb.get()).abs() <= EPS_PROFILE_WIRE_POINT_MM {
             vec![polar(a, ra, 0.0), left.middle(), right.middle()]
         } else {
             Vec::new()
         };
     }
+    let [ra, rb] = [ra, rb].map(PositiveLength::get);
     circle_intersections(a, ra, b, rb)
         .into_iter()
         .flatten()

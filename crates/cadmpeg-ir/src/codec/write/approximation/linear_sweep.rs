@@ -17,6 +17,13 @@ use crate::math::Vector3;
 use crate::scalar::FiniteReal;
 use crate::units::FinitePoint3;
 
+/// The sine of the angle below which a directrix chord lies along the sweep.
+const EPS_PARALLEL: f64 = 1e-12;
+
+/// How far, as a fraction of the knot domain width, a stated directrix interval
+/// may stand past the domain and still lie in it.
+const EPS_KNOT_DOMAIN: f64 = 1.0e-9;
+
 /// A surface swept along `direction`: the point at `(u, v)` is the directrix
 /// point at the carrier parameter of `u`, moved by `v` times `direction`.
 pub(super) struct LinearSweep<'ir> {
@@ -235,6 +242,73 @@ impl<'ir> LinearSweep<'ir> {
                 return None;
             }
         }
+        let moved = self.remapped()?;
+        let [start, end] = nurbs_curve_parameter_domain(&moved)?.endpoints();
+        (start <= u_range[0] && u_range[1] <= end).then_some(moved)
+    }
+
+    /// The whole stored directrix spline as a spline in the surface parameter
+    /// `u`. `None` where the map is not stated, the stated interval leaves the
+    /// spline, or the directrix is a line along the sweep, which sweeps no area.
+    pub(super) fn exact_directrix(&self) -> Option<NurbsCurve> {
+        let directrix = self.spline?;
+        let [lower, upper] = nurbs_curve_parameter_domain(directrix)?.endpoints();
+        // The stated interval on the directrix parameter, before any reversal.
+        // It is compared as stored: mapping the interval's end forward can
+        // round past the last knot.
+        let stated = match self.carrier {
+            Carrier::Identity {
+                domain: Some(domain),
+                reversed,
+            } => Some(if reversed {
+                [-domain[1], -domain[0]]
+            } else {
+                domain
+            }),
+            Carrier::Identity { domain: None, .. } => None,
+            Carrier::Affine {
+                directrix,
+                reversed,
+                ..
+            } => Some(if reversed {
+                [-directrix[1], -directrix[0]]
+            } else {
+                directrix
+            }),
+            Carrier::Unstated => return None,
+        };
+        // Rounding can put a stated end past its knot by a few ulps.
+        let slack = EPS_KNOT_DOMAIN * (upper - lower).max(1.0);
+        if stated.is_some_and(|[start, end]| start < lower - slack || end > upper + slack) {
+            return None;
+        }
+        let moved = self.remapped()?;
+        let points = moved.control_points();
+        let first = points.first()?.get();
+        let length = self.direction.norm();
+        let sweeps_area = points.iter().any(|point| {
+            let point = point.get();
+            let chord = Vector3::new(point.x - first.x, point.y - first.y, point.z - first.z);
+            chord.cross(self.direction).norm() > EPS_PARALLEL * chord.norm() * length
+        });
+        sweeps_area.then_some(moved)
+    }
+
+    /// The stored directrix spline with its knots mapped into `u`.
+    fn remapped(&self) -> Option<NurbsCurve> {
+        let directrix = self.spline?;
+        // Equal intervals state no map. Arithmetic on them can move a knot.
+        let carrier = match self.carrier {
+            Carrier::Affine {
+                surface,
+                directrix,
+                reversed,
+            } if surface == directrix => Carrier::Identity {
+                domain: Some(surface),
+                reversed,
+            },
+            carrier => carrier,
+        };
         let mut knots = directrix
             .knots()
             .as_slice()
@@ -253,9 +327,7 @@ impl<'ir> LinearSweep<'ir> {
         if !knots_nondecreasing(&knots) {
             return None;
         }
-        let moved = NurbsCurve::new(directrix.degree(), knots, poles, false).ok()?;
-        let [start, end] = nurbs_curve_parameter_domain(&moved)?.endpoints();
-        (start <= u_range[0] && u_range[1] <= end).then_some(moved)
+        NurbsCurve::new(directrix.degree(), knots, poles, false).ok()
     }
 
     /// Whether `moved` meets the surface at `v = 0` within `tolerance` at the

@@ -224,3 +224,33 @@ pub(crate) fn context() -> cadmpeg_core::decode::DecodeContext<'static> {
     .expect("context")
     .0
 }
+
+/// The formula that `neutral` states over `references`. Its text names each
+/// parameter by the key of its id.
+pub(crate) fn formula(
+    neutral: &str,
+    references: &[&cadmpeg_ir::design::ids::ParameterId],
+) -> crate::design::Formula {
+    use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+    let refs = references
+        .iter()
+        .map(|id| ParameterRef {
+            target: RefTarget::Parameter((*id).clone()),
+            through: None,
+        })
+        .collect::<Vec<_>>();
+    let mut text = neutral.to_owned();
+    let mut placed = Vec::new();
+    for (index, id) in references.iter().enumerate() {
+        let mark = format!("${index}");
+        let name = id.as_str().rsplit('#').next().expect("key");
+        let start = text.find(&mark).expect("reference mark");
+        text.replace_range(start..start + mark.len(), name);
+        placed.push((start..start + name.len(), (*id).clone()));
+    }
+    crate::design::Formula {
+        text,
+        references: placed,
+        tree: cadmpeg_ir::design::expr::parse(neutral, &refs, &[]).ok(),
+    }
+}

@@ -1271,7 +1271,7 @@ Offsets are relative to the payload after the 4+w-byte B-family frame header. He
 Spec §6.3 · layout: byte offsets · size: 66 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1288,7 +1288,7 @@ Spec §6.3 · layout: byte offsets · size: 43 B
 Offsets are relative to the B27 payload after its B-family frame header. Controls 0x1968 and 0x1c38 select the implicit positive unit U component.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/consolidated/packed_plane.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1304,7 +1304,7 @@ Spec §6.3 · layout: byte offsets · size: 51 B
 Offsets are relative to the B27 payload after its B-family frame header. Controls 0x1960 and 0x1c30 select one stored U component.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/consolidated/packed_plane.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2027,7 +2027,7 @@ Parsed by:
 Spec §6.3 · layout: byte offsets · size: 67 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2042,7 +2042,7 @@ Parsed by:
 Spec §6.4 · layout: byte offsets · size: 35 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2055,7 +2055,7 @@ Parsed by:
 Spec §6.4 · layout: byte offsets · size: 74 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2070,7 +2070,7 @@ Parsed by:
 Spec §6.4 · layout: byte offsets · size: 82 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2086,7 +2086,7 @@ Parsed by:
 Spec §6.4 · layout: byte offsets · size: 82 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2278,7 +2278,7 @@ Spec §6.5 · layout: byte offsets · size: 3 B
 Three-byte header of an unbounded `b2 03 27` bitmask plane payload.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2293,7 +2293,7 @@ Spec §6.5 · layout: byte offsets · size: 73 B
 Full 73-byte unbounded `b2 03 27` axis-mask plane payload with `zero_mask == 0`.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2309,7 +2309,7 @@ Spec §6.5 · layout: byte offsets · size: 105 B
 Full 105-byte bounded `b2 03 27` axis-mask plane payload with `zero_mask == 0`.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2468,7 +2468,7 @@ Spec §6.4 · layout: byte offsets · size: 98 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2485,7 +2485,7 @@ Spec §6.4 · layout: byte offsets · size: 74 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2502,7 +2502,7 @@ Spec §6.4 · layout: byte offsets · size: 66 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2518,7 +2518,7 @@ Spec §6.4 · layout: byte offsets · size: 42 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2533,7 +2533,7 @@ Spec §6.4 · layout: byte offsets · size: 58 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2548,7 +2548,7 @@ Spec §6.4 · layout: byte offsets · size: 66 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2564,7 +2564,7 @@ Spec §6.4 · layout: byte offsets · size: 67 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2580,7 +2580,7 @@ Spec §6.4 · layout: byte offsets · size: 51 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2596,7 +2596,7 @@ Spec §6.4 · layout: byte offsets · size: 43 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2612,7 +2612,7 @@ Spec §6.4 · layout: byte offsets · size: 35 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2627,7 +2627,7 @@ Spec §6.4 · layout: byte offsets · size: 35 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2642,7 +2642,7 @@ Spec §6.4 · layout: byte offsets · size: 27 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2656,7 +2656,7 @@ Spec §6.4 · layout: byte offsets · size: 75 B
 Selector bytes followed by the stated binary64 fields; no bounds are stored.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2672,7 +2672,7 @@ Spec §6.4 · layout: byte offsets · size: 27 B
 Selector bytes followed by the stated binary64 fields; no bounds are stored.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

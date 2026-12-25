@@ -47,7 +47,9 @@ use cadmpeg_ir::topology::Face;
 
 use crate::brep::attrib::NativeIdentity;
 use crate::records::FeatureHistory;
-use crate::resolved_features::hops::{code, wrapper_words};
+use crate::resolved_features::hops::{
+    circular_instance, code, split_wrapped, wrapper_words, Wrapped,
+};
 
 /// The `mo*SurfIdRep_c` classes whose role the hop states, by class code.
 pub(in crate::design_v11) mod class {
@@ -63,6 +65,9 @@ pub(in crate::design_v11) mod class {
     pub(in crate::design_v11) const END_FACE_3INT: u32 = 81;
     /// `moFilletSurfIdRep_c`: a fillet or chamfer face, by its ordinal.
     pub(in crate::design_v11) const FILLET: u32 = 72;
+    /// `moThinOffsetSurfIdRep_c`: the face of a thin wall offset from that of a
+    /// sketch entity, whose one field is the entity's id.
+    pub(in crate::design_v11) const THIN_OFFSET: u32 = 78;
     /// `moSurfaceIdRep_c`: the four-word set of a feature's faces.
     pub(super) const SURFACE: u32 = 36;
     /// `moWzdHoleSurfIdRep_c`: a face that a Hole Wizard operation makes.
@@ -172,10 +177,8 @@ impl Copies {
                 vec![index(first)?, index(second)?]
             }
             (Self::Linear { second: false }, code::LINEAR_PATTERN, &[first, 0])
-            | (Self::Circular, code::CIRCULAR_PATTERN, &[first])
-            | (Self::Circular, code::CIRCULAR_PATTERN_2, &[first, 0])
             | (Self::Steps, code::COPY, &[first]) => vec![index(first)?],
-            (Self::Circular, code::CIRCULAR_PATTERN_2, &[0, second]) => vec![-index(second)?],
+            (Self::Circular, ..) => vec![circular_instance(code, words)?],
             _ => return None,
         };
         Some(InstanceIndex(coordinates))
@@ -487,9 +490,15 @@ impl<'a> Names<'a> {
             if self.linked.contains(&producer) {
                 return linked_face(feature, code, words, fields);
             }
-            let (words, inner) = fields.split_at_checked(words)?;
+            let Wrapped { words, inner, .. } = split_wrapped(list)?;
             let of = Box::new(self.hop(inner, depends)?);
-            if let (code::DERIVED | code::SPLIT_LINE, &[index]) = (code, words) {
+            // `MIRROR_PATTERN_2` is a copy of a mirror about two planes. The `Mirror`
+            // layout has one plane and one instance, so no instance names that copy.
+            if let (
+                code::DERIVED | code::DERIVED_2 | code::SPLIT_LINE | code::MIRROR_PATTERN_2,
+                &[index],
+            ) = (code, words)
+            {
                 return Some(TopoName::Generated {
                     kind: NameKind::Face,
                     feature: feature.clone(),
@@ -750,6 +759,72 @@ mod tests {
             Some(TopoName::Split { feature: Some(_), piece: Some(2), side: None, from })
                 if Some(&*from) == names.face(&of, |_| true).as_ref()
         ));
+    }
+
+    /// A mirror pattern about two planes tells its copies apart by the word of
+    /// the hop, and each copy is named by the feature, that word and the name
+    /// of the face it copies.
+    #[test]
+    fn the_copies_of_a_mirror_about_two_planes_have_names() {
+        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let mirror = FeatureId::mint("synthetic:test:feature#mirror").unwrap();
+        let mut names = names(&feature, Vec::new());
+        names
+            .producers
+            .insert(46, Producer::Feature(mirror.clone()));
+        names.copies.insert(46, Copies::MirrorPattern);
+        let of = [74, 45, 3, 0, 5];
+        let copy = |word: u32| [&[132, 46, 7, 0, word][..], &of].concat();
+        let expected = |word: u32| TopoName::Generated {
+            kind: NameKind::Face,
+            feature: mirror.clone(),
+            role: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "132")
+                .map(GenerationRole::Other),
+            generator: Some(Generator::Entity(Box::new(
+                names.face(&of, |_| true).unwrap(),
+            ))),
+            index: Some(word),
+        };
+        for word in [1, 2] {
+            assert_eq!(names.face(&copy(word), |_| true), Some(expected(word)));
+        }
+        let end = [40, 45, 3, 0, 1, 0];
+        assert_eq!(
+            names.merged(&[&copy(2), &end], |_| true),
+            Some(TopoName::Merged {
+                feature: None,
+                from: BTreeSet::from([expected(2), names.face(&end, |_| true).unwrap()]),
+            })
+        );
+    }
+
+    /// A face that a feature derives from another one is named by that feature,
+    /// the code of its hop and the name of the other face.
+    #[test]
+    fn a_derived_face_is_named_by_the_face_that_it_derives() {
+        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let deriver = FeatureId::mint("synthetic:test:feature#deriver").unwrap();
+        let of = [74, 45, 3, 0, 5];
+        let mut names = names(&feature, Vec::new());
+        names
+            .producers
+            .insert(46, Producer::Feature(deriver.clone()));
+        for code in [55, 62, 109] {
+            let list = [&[code, 46, 7, 0, 3][..], &of].concat();
+            let Some(TopoName::Generated {
+                feature,
+                role: Some(GenerationRole::Other(role)),
+                generator: Some(Generator::Entity(from)),
+                index: Some(3),
+                ..
+            }) = names.face(&list, |_| true)
+            else {
+                panic!("a derived face of the code {code}")
+            };
+            assert_eq!(feature, deriver);
+            assert_eq!(role.as_str(), format!("sldprt:{code}"));
+            assert_eq!(Some(*from), names.face(&of, |_| true));
+        }
     }
 
     #[test]

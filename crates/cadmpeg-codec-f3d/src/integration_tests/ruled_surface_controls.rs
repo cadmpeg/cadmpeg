@@ -133,20 +133,23 @@ fn a_guid_that_is_not_the_null_guid_stays_a_native_option() {
 
 #[test]
 fn a_ruled_surface_along_a_direction_states_its_unit_vector() {
-    let ruled = ruled(Controls {
-        ruled_type: DIRECTION,
-        direction: Some([0.0, 0.0, 2.5]),
-        ..Controls::default()
-    });
-    let mode = &ruled["section"]["value"]["mode"];
-    assert_eq!(mode["kind"], "direction", "{ruled}");
-    let resolved = &mode["value"]["direction"]["resolved"];
-    assert_eq!(
-        ["x", "y", "z"].map(|axis| resolved[axis].as_f64()),
-        [Some(0.0), Some(0.0), Some(1.0)],
-        "{ruled}"
-    );
-    assert_eq!(ruled["corner"]["kind"], "round", "{ruled}");
+    for name in [None, Some("Renamed")] {
+        let ruled = ruled(Controls {
+            ruled_type: DIRECTION,
+            direction: Some([0.0, 0.0, 2.5]),
+            name,
+            ..Controls::default()
+        });
+        let mode = &ruled["section"]["value"]["mode"];
+        assert_eq!(mode["kind"], "direction", "{ruled}");
+        let resolved = &mode["value"]["direction"]["resolved"];
+        assert_eq!(
+            ["x", "y", "z"].map(|axis| resolved[axis].as_f64()),
+            [Some(0.0), Some(0.0), Some(1.0)],
+            "{ruled}"
+        );
+        assert_eq!(ruled["corner"]["kind"], "round", "{ruled}");
+    }
 }
 
 #[test]

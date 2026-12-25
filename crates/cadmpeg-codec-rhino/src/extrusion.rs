@@ -303,7 +303,9 @@ pub(crate) fn decode(
     let mut boundaries = Vec::new();
     let mut orientations = Vec::new();
     for source in source_boundaries {
-        let source_nurbs = exact_nurbs(&source, version_offset)?;
+        let exact = exact_nurbs(&source, version_offset)?;
+        warnings.append_prefixed(exact.warnings, format_args!("extrusion profile"));
+        let source_nurbs = exact.curve;
         orientations.push(exact_orientation(
             expand.ctx(),
             &source_nurbs,
@@ -1148,7 +1150,7 @@ pub(crate) mod tests {
         payload_with_profile(minor, caps, cache, polyline_wrapper(false, true))
     }
 
-    fn payload_with_profile(
+    pub(crate) fn payload_with_profile(
         minor: i32,
         caps: [bool; 2],
         cache: Option<Vec<u8>>,
@@ -1474,7 +1476,7 @@ pub(crate) mod tests {
         curve: &DecodedCurve,
         offset: usize,
     ) -> Result<i8, crate::curves::GeometryError> {
-        let curve = crate::curves::exact_nurbs(curve, offset)?;
+        let curve = crate::curves::exact_nurbs(curve, offset)?.curve;
         exact_orientation(ctx, &curve, offset)
     }
 

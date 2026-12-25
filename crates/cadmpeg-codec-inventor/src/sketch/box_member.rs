@@ -20,7 +20,8 @@ use crate::layout::{
     pm_dc_box_group_body as group_body_layout,
 };
 use crate::loss::InventorLossCode;
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::{content_header, PmDcReference};
+use crate::reader::Cursor;
 
 /// The record type of a box frame.
 const FRAME_TYPE: [u8; 16] = [

@@ -349,3 +349,105 @@ fn a_bounded_plane_face_is_dropped_with_its_given_up_boundary() {
         .iter()
         .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
 }
+
+/// The sense of the one coedge of each loop of the face `face_id`, outer loop
+/// first.
+fn loop_senses(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    face_id: &str,
+) -> Vec<cadmpeg_ir::topology::Sense> {
+    let geometry = &result.ir().geometry;
+    face_by_id(result.ir(), face_id)
+        .loops
+        .stated()
+        .map(|id| {
+            let loop_ = geometry.loops.iter().find(|loop_| loop_.id == *id).unwrap();
+            first_coedge(result.ir(), loop_).sense
+        })
+        .collect()
+}
+
+#[test]
+fn a_bounded_plane_runs_its_boundary_counterclockwise_about_its_normal() {
+    use cadmpeg_ir::topology::Sense::{Forward, Reversed};
+
+    let counterclockwise =
+        "126,4,1,1,1,1,0,0,0,1,2,3,4,4,1,1,1,1,1,0,0,0,1,0,0,1,1,0,0,1,0,0,0,0,0,4,0,0,1;";
+    let clockwise =
+        "126,4,1,1,1,1,0,0,0,1,2,3,4,4,1,1,1,1,1,0,0,0,0,1,0,1,1,0,1,0,0,0,0,0,0,4,0,0,1;";
+    for (normal, form, boundary, sense) in [
+        ("1", 100, "100,0,0,0,1,0,1,0;", Forward),
+        ("-1", 100, "100,0,0,0,1,0,1,0;", Reversed),
+        ("1", 126, counterclockwise, Forward),
+        ("1", 126, clockwise, Reversed),
+        ("-1", 126, clockwise, Forward),
+    ] {
+        let result = decode(owned_test_file_with_global_and_line_fonts(
+            &[
+                OwnedTestEntity::new(
+                    108,
+                    1,
+                    "PLANE",
+                    "00000000",
+                    format!("108,0,0,{normal},0,3,0,0,0,0;"),
+                ),
+                OwnedTestEntity::new(form, 0, "BOUNDARY", "00010000", boundary),
+            ],
+            GLOBAL_V5_0,
+            &[(1, 1), (3, 1)],
+        ));
+
+        assert_eq!(
+            loop_senses(&result, "iges:model:face#bounded-plane-D1"),
+            [sense],
+            "{normal} {boundary}"
+        );
+        crate::test_support::assert_valid_model(result.ir());
+    }
+}
+
+/// The plane of the hole faces against the plane of its parent. The hole
+/// runs clockwise about the normal of the face, which is the parent's.
+#[test]
+fn a_legacy_hole_runs_clockwise_about_the_normal_of_its_face() {
+    use cadmpeg_ir::topology::Sense::{Forward, Reversed};
+
+    let forward_hole = "106,1,5,0,2,2,4,2,4,4,2,4,2,2;";
+    let clockwise_hole = "106,1,5,0,2,2,2,4,4,4,4,2,2,2;";
+    for (hole_normal, hole, sense) in [
+        ("1", forward_hole, Reversed),
+        ("-1", forward_hole, Reversed),
+        ("1", clockwise_hole, Forward),
+    ] {
+        let result = decode(owned_test_file_with_global_and_line_fonts(
+            &[
+                OwnedTestEntity::new(108, 1, "PPLANE", "00000000", "108,0,0,1,0,5,0,0,0,0,1,9,0;"),
+                OwnedTestEntity::new(
+                    108,
+                    -1,
+                    "CPLANE",
+                    "00010000",
+                    format!("108,0,0,{hole_normal},0,7,0,0,0,0,1,9,0;"),
+                ),
+                OwnedTestEntity::new(
+                    106,
+                    63,
+                    "OUTER",
+                    "00010000",
+                    "106,1,5,0,0,0,10,0,10,10,0,10,0,0;",
+                ),
+                OwnedTestEntity::new(106, 63, "INNER", "00010000", hole),
+                OwnedTestEntity::new(402, 9, "PERFOR8", "00000200", "402,1,1,1,3;"),
+            ],
+            GLOBAL_V5_0,
+            &[(1, 1), (3, 1), (5, 1), (7, 1)],
+        ));
+
+        assert_eq!(
+            loop_senses(&result, "iges:model:face#legacy-single-parent-D9"),
+            [Forward, sense],
+            "{hole_normal} {hole}"
+        );
+        crate::test_support::assert_valid_model(result.ir());
+    }
+}

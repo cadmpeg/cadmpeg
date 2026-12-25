@@ -3,7 +3,8 @@ use super::*;
 use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::operands::PlateSide;
 use crate::feature::operation::NO_OPERATIONS;
-use crate::feature::{plate_result, plate_side, FeatureFamily, PLATE_SIDE_TYPE};
+use crate::feature::sheet_metal::operands::plate_side;
+use crate::feature::{plate_result, FeatureFamily, PLATE_SIDE_TYPE};
 
 fn enumeration(
     family: PmDcFeatureEnumFamily,
@@ -47,7 +48,6 @@ fn plate_side_enumeration_uses_the_versioned_content_header_and_exact_end() {
 
 #[test]
 fn plate_sides_require_the_boolean_or_proven_enumeration_value() {
-    let source = test_feature(100, 17, &[(2, 1)]);
     for (kind, expected) in [
         (
             PmDcFeaturePropertyKind::Boolean {
@@ -77,9 +77,7 @@ fn plate_sides_require_the_boolean_or_proven_enumeration_value() {
         (enumeration(PmDcFeatureEnumFamily::PlateSide, 3, 0), None),
         (enumeration(PmDcFeatureEnumFamily::Auxiliary, 2, 0), None),
     ] {
-        let properties = [test_property(1, kind)];
-        let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
-        assert_eq!(plate_side(&source, &index), expected);
+        assert_eq!(plate_side(&test_property(1, kind)), expected);
     }
 }
 
@@ -225,13 +223,12 @@ fn corner_round_without_continuity_uses_its_exact_radius_and_edges() {
 
 #[test]
 fn each_bend_attachment_slot_keeps_the_plate_native() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let index = test_projection_index(&[], &[], &[], &[], &[], &[], &[], &[]);
     for slot in [4, 9, 10, 11, 12, 13] {
-        let source = test_feature(100, 17, &[(slot, 7)]);
-        assert!(crate::feature::project_plate(&ctx, &source, &index).is_none());
+        assert!(crate::feature::is_bent_plate(&test_feature(
+            100,
+            17,
+            &[(slot, 7)]
+        )));
     }
 }
 

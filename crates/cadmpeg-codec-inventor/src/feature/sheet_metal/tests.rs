@@ -65,7 +65,7 @@ fn attachment_keeps_order_qualifiers_states_and_optional_reference() {
         bytes.extend_from_slice(&[0, 1, 2]);
         bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
         let parsed = exact_record(&bytes, ATTACHMENT_TYPE, version);
-        let expected = SheetMetalProperty::Attachment {
+        let mut expected = Attachment {
             control: PmDcReference::from_packed(0x8000_0001),
             thickness: PmDcReference::from_packed(0x8000_0002),
             first_mode: PmDcReference::from_packed(0x8000_0003),
@@ -85,19 +85,16 @@ fn attachment_keeps_order_qualifiers_states_and_optional_reference() {
         assert_eq!(
             parsed.kind,
             PmDcFeaturePropertyKind::SheetMetal {
-                definition: expected.clone()
+                definition: SheetMetalProperty::Attachment(expected.clone())
             }
         );
         bytes.extend_from_slice(&12_u32.to_le_bytes());
         let extended = decode(&bytes, ATTACHMENT_TYPE, version).expect("extended attachment");
-        let mut expected_extended = expected;
-        if let SheetMetalProperty::Attachment { extension, .. } = &mut expected_extended {
-            *extension = Some(PmDcReference::from_packed(12));
-        }
+        expected.extension = Some(PmDcReference::from_packed(12));
         assert_eq!(
             extended.kind,
             PmDcFeaturePropertyKind::SheetMetal {
-                definition: expected_extended
+                definition: SheetMetalProperty::Attachment(expected)
             }
         );
         for end in bytes.len() - 3..bytes.len() {
@@ -136,12 +133,15 @@ fn contour_attachment_has_the_extended_attachment_fields_and_one_final_byte() {
                 .collect::<Vec<_>>()
         );
         let SheetMetalProperty::ContourAttachment {
-            directions,
-            radius,
-            states,
-            extension,
+            attachment:
+                Attachment {
+                    directions,
+                    radius,
+                    states,
+                    extension,
+                    ..
+                },
             value,
-            ..
         } = definition
         else {
             panic!("contour attachment variant");
@@ -177,13 +177,10 @@ fn contour_attachment_without_an_extension_ends_after_the_second_option_and_one_
                 .map(|index| PmDcReference::from_packed(0x8000_0000 | index))
                 .collect::<Vec<_>>()
         );
-        let SheetMetalProperty::ContourAttachment {
-            extension, value, ..
-        } = definition
-        else {
+        let SheetMetalProperty::ContourAttachment { attachment, value } = definition else {
             panic!("contour attachment variant");
         };
-        assert_eq!(extension, None);
+        assert_eq!(attachment.extension, None);
         assert_eq!(value, 0);
         let mut long = bytes.clone();
         long.push(0);
@@ -650,7 +647,8 @@ fn a_native_face_plate_names_its_first_refused_check() {
     let (inventory, mut feature) = native_corner_round();
     feature.kind = crate::feature::node::NodeKind::Feature("Plate".to_owned());
     let source = inventory.features[0].id();
-    let refusals = std::collections::BTreeMap::from([(source, "direction-normal")]);
+    let refusals =
+        std::collections::BTreeMap::from([(source, refusal::PlateRefusal::DirectionNormal)]);
     let losses = face_losses(&refusals, read(vec![(feature.clone(), None)]));
     assert_eq!(losses.len(), 1);
     assert_eq!(

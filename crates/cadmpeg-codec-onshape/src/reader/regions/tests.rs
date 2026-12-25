@@ -241,6 +241,87 @@ fn unrelated_semicircle_does_not_enclose_the_rectangle_hole_witness() {
 }
 
 #[test]
+fn a_line_that_ends_on_the_outer_loop_from_outside_does_not_divide_the_face() {
+    for (from, divides) in [([-3.0, 3.0], false), ([-3.0, 0.5], true)] {
+        let mut sketches = frame_sketches();
+        let mut added = sketches[0].entities[0].clone();
+        added.id =
+            cadmpeg_ir::design::ids::SketchEntityId::mint("synthetic:model:sketch-entity#added")
+                .unwrap();
+        added.geometry = geometry_from_json(&line(from, [-3.0, 1.0]));
+        sketches[0].entities.push(added);
+        let witness = edge(
+            "synthetic:model:sketch-entity#4",
+            json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+        );
+        let region = exterior_region(
+            "synthetic:model:sketch#frame",
+            &[witness],
+            &sketches,
+            &mut Recovery::default(),
+        );
+        assert_eq!(region.is_err(), divides);
+    }
+}
+
+#[test]
+fn a_loop_that_only_touches_the_outer_loop_from_outside_does_not_change_the_face() {
+    let circle = |u: f64, v: f64, radius: f64| {
+        vec![json!({"kind":"circle","center":{"u":u,"v":v},"radius":radius})]
+    };
+    let polygon = |corners: &[[f64; 2]]| {
+        (0..corners.len())
+            .map(|i| line(corners[i], corners[(i + 1) % corners.len()]))
+            .collect::<Vec<_>>()
+    };
+    for (name, added, refused) in [
+        ("touches at its seam", circle(-5.0, 0.0, 1.0), false),
+        ("touches away from its seam", circle(-3.0, 1.5, 0.5), false),
+        ("crosses", circle(-2.0, 0.0, 0.5), true),
+        ("touches from inside", circle(-3.75, -0.5, 0.25), true),
+        (
+            "touches with a corner",
+            polygon(&[[-3.0, 1.0], [-2.5, 2.0], [-3.5, 2.0]]),
+            false,
+        ),
+        (
+            "runs along a side",
+            polygon(&[[-3.5, 1.0], [-2.5, 1.0], [-2.5, 2.0], [-3.5, 2.0]]),
+            false,
+        ),
+        (
+            "crosses with a corner",
+            polygon(&[[-3.0, 0.5], [-2.5, 2.0], [-3.5, 2.0]]),
+            true,
+        ),
+    ] {
+        let mut sketches = frame_sketches();
+        for (index, geometry) in added.iter().enumerate() {
+            let mut entity = sketches[0].entities[0].clone();
+            entity.id =
+                SketchEntityId::mint(format!("synthetic:model:sketch-entity#added-{index}"))
+                    .unwrap();
+            entity.geometry = geometry_from_json(geometry);
+            sketches[0].entities.push(entity);
+        }
+        let witness = edge(
+            "synthetic:model:sketch-entity#4",
+            json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+        );
+        let region = exterior_region(
+            "synthetic:model:sketch#frame",
+            &[witness],
+            &sketches,
+            &mut Recovery::default(),
+        );
+        assert_eq!(region.is_err(), refused, "{name}");
+        if let Ok(region) = region {
+            assert_eq!((region.outer.len(), region.holes.len()), (4, 1), "{name}");
+        }
+    }
+}
+
+#[test]
 fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
     let mut sketches = frame_sketches();
     sketches[0].entities[0].id = cadmpeg_ir::design::ids::SketchEntityId::mint(format!(

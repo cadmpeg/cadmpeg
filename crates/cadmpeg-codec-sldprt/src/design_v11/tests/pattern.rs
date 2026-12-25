@@ -33,6 +33,7 @@ use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 
 mod axis_reference;
+mod body_list;
 mod direction_reference;
 mod sketch_lines;
 
@@ -74,6 +75,8 @@ struct Stored<'a> {
     mirror: Option<WalkedEntity>,
     /// The sketch lines that its references hold.
     lines: Vec<[f64; 7]>,
+    /// The numbers of the features whose bodies its body list names.
+    bodies: Vec<u32>,
 }
 
 /// The pattern of a part whose sketch `Sketch1` precedes it, with the
@@ -157,12 +160,14 @@ fn pattern(
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
-    let mut exact = sketch_lines::exact(&native.feature_input_lanes[0], &stored.lines);
+    let lane = &native.feature_input_lanes[0];
+    let mut exact = sketch_lines::exact(lane, &stored.lines);
+    body_list::insert(&mut exact, lane, &stored.bodies);
     let mirrors = stored.mirror.iter().map(|plane| WalkedMirror {
         name: "Pattern1".into(),
         plane: plane.clone(),
     });
-    exact.insert_mirrors(&native.feature_input_lanes[0].id, mirrors.collect());
+    exact.insert_mirrors(&lane.id, mirrors.collect());
     objects.witnessed.exact_profiles = &exact;
     let record = &native.feature_histories[0].features[1];
     let mut operands = stored.operands;
@@ -227,7 +232,7 @@ fn pattern(
     let native = matches!(&pattern.seeds, PatternSeeds::Features { features, .. }
         if matches!(&features.picks, Picks::Named(picks)
             if picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: None })))
-        || stored.body_sources.is_some()
+        || stored.body_sources.is_some() && !stored.bodies.contains(&8)
         || stored.axis_reference.is_some()
             && !(stored.plane_source && stored.axis_entity == Some(WalkedEntity::Datum(8)));
     // A stored face the pattern's object names by its native local identity
@@ -453,6 +458,36 @@ fn a_circular_pattern_of_two_directions_has_a_reverse_arm() {
     }
 }
 
+/// A pattern of two directions can also hold the whole angle of each, the count times the step. A
+/// dimension of another angle is none.
+#[test]
+fn a_circular_pattern_of_two_directions_keeps_its_whole_angles() {
+    for (whole, kept) in [("60deg", 2), ("70deg", 1)] {
+        let dimensions = [
+            ("D1", "8"),
+            ("D2", "45deg"),
+            ("D3", "360deg"),
+            ("D4", "3"),
+            ("D5", "20deg"),
+            ("D6", whole),
+        ];
+        pattern(
+            "moCirPattern_c",
+            &dimensions,
+            Stored::default(),
+            |pattern, _, id| {
+                let options = &pattern.native_options;
+                assert_eq!(options.len(), kept);
+                let first = options.get(&cadmpeg_ir::codec_name!("sldprt:total_angle"));
+                let held = Dimension::Parameter(id("D3"));
+                assert_eq!(first, Some(&NativeOption::Angle(held)));
+                let second = cadmpeg_ir::codec_name!("sldprt:second_total_angle");
+                assert_eq!(options.contains_key(&second), kept == 2);
+            },
+        );
+    }
+}
+
 #[test]
 fn a_circular_pattern_with_no_objects_and_no_dimensions_keeps_its_operands_unread() {
     let stored = Stored::default();
@@ -666,16 +701,18 @@ fn a_mirror_of_bodies_with_no_objects_keeps_its_operands_unread() {
     );
 }
 
-/// The plane reference of a body mirror names a face. A face of an unknown
-/// feature leaves the plane unread.
+/// The plane reference of a mirror names a face. A face of an unknown feature
+/// leaves the plane unread.
 #[test]
-fn a_mirror_of_bodies_takes_the_face_that_its_plane_reference_names() {
-    for (number, read) in [(8, true), (999, false)] {
+fn a_mirror_takes_the_face_that_its_plane_reference_names() {
+    let classes = ["moMirrorSolid_c", "moMirrorPattern_c"];
+    let cases = classes.map(|class| [(class, 8, true), (class, 999, false)]);
+    for (class, number, read) in cases.concat() {
         let stored = Stored {
             mirror: Some(WalkedEntity::Face(vec![40, number, 7, 0, 1, 0])),
             ..Stored::default()
         };
-        pattern("moMirrorSolid_c", &[], stored, |pattern, _, _| {
+        pattern(class, &[], stored, |pattern, _, _| {
             let PatternLayout::Mirror(layout) = &pattern.layout else {
                 panic!("the layout is a mirror");
             };

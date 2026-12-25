@@ -10,6 +10,7 @@ use cadmpeg_ir::unknown::part::{Cause, Part};
 use crate::layout::meta_body_prefix as meta_prefix;
 use crate::layout::meta_reverse_header as reverse_header;
 use crate::layout::meta_type_descriptor as type_desc;
+use crate::reader::Cursor;
 
 pub(crate) mod long_references;
 pub(crate) mod references;
@@ -401,12 +402,12 @@ pub(crate) fn parse_meta_tables<'a>(
                 (index + 1) * type_desc::LEN,
                 "type descriptor",
             )?;
-            let mut entry = crate::pmdc::Cursor::new(entry);
+            let mut entry = Cursor::scoped("RSe", entry);
             types.push(TypeDescriptor {
                 index: u32::try_from(index).map_err(|_| {
                     CodecError::Malformed("Inventor numeric value exceeds target range".into())
                 })?,
-                id: entry.take_array("type descriptor id")?,
+                id: entry.array("type descriptor id")?,
                 fields: [
                     (
                         entry.u16("type descriptor field 0 key")?,
@@ -547,7 +548,7 @@ pub(crate) fn frame_bulk_records<'a>(
     segment_version_major: u8,
     token: Option<&str>,
 ) -> Result<(RseRecordTable<'a>, PartOutcome<'a>), CodecError> {
-    let mut cursor = Cursor::new(bulk);
+    let mut cursor = Cursor::scoped("RSe", bulk);
     let mut records = Vec::new();
     for block in tables.blocks.iter().filter(|block| block.stored) {
         let selector = cursor.u32("record type selector")?;
@@ -563,7 +564,7 @@ pub(crate) fn frame_bulk_records<'a>(
                 ))
             })?;
         let payload_offset = cadmpeg_core::decode::u64_from_index(cursor.position());
-        let payload = cursor.view(
+        let payload = cursor.child(
             usize::try_from(block.payload_len).map_err(|_| {
                 CodecError::Malformed("Inventor numeric value exceeds target range".into())
             })?,
@@ -775,20 +776,15 @@ fn uses_extended_record_trailer(segment_version_major: u8) -> bool {
 }
 
 fn parse_extended_record_trailer(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
-    if !cursor.record_trailer_presence()? {
+    if !cursor.boolean("record trailer presence")? {
         return Ok(());
     }
-    let property_count = cursor.u32("record trailer property count")?;
-    if property_count & 0x8000_0000 != 0 {
-        return Ok(());
+    if cursor.peek_u32("record trailer property count")? & 0x8000_0000 != 0 {
+        return cursor.skip(4, "record trailer property count");
     }
-    if property_count > 65_536 {
-        return Err(CodecError::Malformed(
-            "RSe record trailer property count exceeds 65536".into(),
-        ));
-    }
+    let property_count = cursor.count("record trailer property count", 65_536)?;
     for _ in 0..property_count {
-        cursor.sized_bytes(65_536, "record trailer property name")?;
+        skip_counted_bytes(cursor, 65_536, "record trailer property name")?;
         match cursor.u32("record trailer property type")? {
             1 => cursor.skip(3, "record trailer property")?,
             3 | 7 => cursor.skip(4, "record trailer property")?,
@@ -796,10 +792,9 @@ fn parse_extended_record_trailer(cursor: &mut Cursor<'_>) -> Result<(), CodecErr
             11 => cursor.skip(10, "record trailer property")?,
             14 => {
                 cursor.skip(2, "record trailer byte-array type")?;
-                let len = usize::try_from(cursor.u32("record trailer byte-array length")?)
-                    .map_err(|_| {
-                        CodecError::Malformed("Inventor numeric value exceeds target range".into())
-                    })?;
+                let len = cadmpeg_core::decode::index_from_u32(
+                    cursor.u32("record trailer byte-array length")?,
+                );
                 cursor.skip(len, "record trailer byte array")?;
             }
             value => {
@@ -809,25 +804,11 @@ fn parse_extended_record_trailer(cursor: &mut Cursor<'_>) -> Result<(), CodecErr
             }
         }
     }
-    let list_type = cursor.u16("record trailer list type")?;
-    let list_marker = cursor.u16("record trailer list marker")?;
-    if list_type != 6 || list_marker != 0x3000 {
-        return Err(CodecError::malformed(format_args!(
-            "RSe record trailer list marker is ({list_type:#06x}, {list_marker:#06x})"
-        )));
-    }
-    let reference_count = cursor.u32("record trailer reference count")?;
-    if reference_count > 65_536 {
-        return Err(CodecError::Malformed(
-            "RSe record trailer reference count exceeds 65536".into(),
-        ));
-    }
-    if reference_count != 0 {
-        cursor.skip(8, "record trailer reference header")?;
-        for _ in 0..reference_count {
-            cursor.sized_bytes(65_536, "record trailer reference name")?;
-            cursor.skip(4, "record trailer reference value")?;
-        }
+    let (reference_count, _) =
+        cursor.list_head(6, 8, "record trailer list", Cursor::u32_array::<2>)?;
+    for _ in 0..reference_count {
+        skip_counted_bytes(cursor, 65_536, "record trailer reference name")?;
+        cursor.skip(4, "record trailer reference value")?;
     }
     Ok(())
 }
@@ -855,10 +836,6 @@ fn child<'a>(
     parent
         .child(parent.start() + start, parent.start() + end)
         .ok_or_else(|| CodecError::malformed(format_args!("RSe {name} range is invalid")))
-}
-
-struct Cursor<'a> {
-    source: View<'a>,
 }
 
 #[cfg(test)]
@@ -921,59 +898,13 @@ fn test_counted(body: &mut Vec<u8>, values: &[u32], item_size: usize) {
     );
 }
 
-impl<'a> Cursor<'a> {
-    const fn new(source: View<'a>) -> Self {
-        Self { source }
-    }
-
-    /// The offset already read, relative to the start of the window.
-    fn position(&self) -> usize {
-        self.source.read_len()
-    }
-
-    /// Reads the extended record trailer presence flag, which states only
-    /// whether a trailer follows.
-    fn record_trailer_presence(&mut self) -> Result<bool, CodecError> {
-        let value = crate::reader::u8(&mut self.source, "record trailer presence")?;
-        match value {
-            0 => Ok(false),
-            1 => Ok(true),
-            value => Err(CodecError::malformed(format_args!(
-                "RSe record trailer presence is {value}"
-            ))),
-        }
-    }
-
-    fn u16(&mut self, name: &'static str) -> Result<u16, CodecError> {
-        crate::reader::u16(&mut self.source, name)
-    }
-
-    fn u32(&mut self, name: &'static str) -> Result<u32, CodecError> {
-        crate::reader::u32(&mut self.source, name)
-    }
-
-    fn skip(&mut self, len: usize, name: &'static str) -> Result<(), CodecError> {
-        self.view(len, name).map(|_| ())
-    }
-
-    fn view(&mut self, len: usize, name: &'static str) -> Result<View<'a>, CodecError> {
-        // The take proves the range with no arithmetic: a `len` the window does
-        // not hold is the located truncation it states, on every target, and
-        // the window it returns is exactly the bytes it advanced over.
-        crate::reader::take_child(&mut self.source, len, name)
-    }
-
-    fn sized_bytes(&mut self, maximum: usize, name: &'static str) -> Result<(), CodecError> {
-        let len = usize::try_from(self.u32(name)?).map_err(|_| {
-            CodecError::Malformed("Inventor numeric value exceeds target range".into())
-        })?;
-        if len > maximum {
-            return Err(CodecError::malformed(format_args!(
-                "RSe {name} exceeds {maximum} bytes"
-            )));
-        }
-        self.skip(len, name)
-    }
+fn skip_counted_bytes(
+    cursor: &mut Cursor<'_>,
+    maximum: usize,
+    field: &'static str,
+) -> Result<(), CodecError> {
+    let len = cursor.count(field, maximum)?;
+    cursor.skip(len, field)
 }
 
 #[cfg(test)]
@@ -987,7 +918,6 @@ mod tests {
     };
     use crate::layout::meta_body_prefix as meta_prefix;
     use crate::test_support::test_fixtures::push_u32;
-    use crate::test_support::truncation::assert_located_truncations;
     use crate::test_support::truncation::located_truncation;
     use cadmpeg_core::decode::{DecodeContext, View};
 
@@ -998,7 +928,7 @@ mod tests {
         push_u32(&mut bytes, 0);
         push_u32(&mut bytes, 99);
         with_view(&bytes, |view| {
-            let error = parse_extended_record_trailer(&mut Cursor::new(view))
+            let error = parse_extended_record_trailer(&mut Cursor::scoped("RSe", view))
                 .expect_err("unsupported trailer type");
             assert!(error.to_string().contains("property type 99"));
         });
@@ -1133,8 +1063,8 @@ mod tests {
         for byte in 0..=u8::MAX {
             let bytes = [byte];
             with_view(&bytes, |view| {
-                let mut cursor = Cursor::new(view);
-                let observed = match cursor.record_trailer_presence() {
+                let mut cursor = Cursor::scoped("RSe", view);
+                let observed = match cursor.boolean("record trailer presence") {
                     Ok(true) => "present".to_owned(),
                     Ok(false) => "absent".to_owned(),
                     Err(error) => error.to_string(),
@@ -1142,11 +1072,13 @@ mod tests {
                 let expected = match byte {
                     0 => "absent".to_owned(),
                     1 => "present".to_owned(),
-                    value => format!("malformed container: RSe record trailer presence is {value}"),
+                    value => format!(
+                        "malformed container: RSe record trailer presence is {value}, expected 0 or 1"
+                    ),
                 };
                 assert_eq!(observed, expected);
 
-                let mut record = Cursor::new(view);
+                let mut record = Cursor::scoped("RSe", view);
                 let through_record = match parse_extended_record_trailer(&mut record) {
                     Ok(()) => "accepted".to_owned(),
                     Err(error) => error.to_string(),
@@ -1158,50 +1090,6 @@ mod tests {
                 }
             });
         }
-    }
-
-    #[test]
-    fn an_absent_record_trailer_presence_byte_is_truncation() {
-        with_view(&[], |view| {
-            let mut cursor = Cursor::new(view);
-            let observed = match cursor.record_trailer_presence() {
-                Ok(present) => format!("read {present}"),
-                Err(error) => error.to_string(),
-            };
-            assert_eq!(
-                observed,
-                "truncated input during record trailer presence at space 0 offset 0"
-            );
-        });
-    }
-
-    #[test]
-    fn a_truncated_rse_record_read_is_located_and_names_its_field() {
-        let short = [0_u8; 1];
-        assert_located_truncations([
-            (
-                "record trailer list type",
-                located_truncation(
-                    Cursor::new(View::over_retained(&short)).u16("record trailer list type"),
-                ),
-            ),
-            (
-                "record type selector",
-                located_truncation(
-                    Cursor::new(View::over_retained(&short)).u32("record type selector"),
-                ),
-            ),
-            (
-                "record payload",
-                located_truncation(
-                    Cursor::new(View::over_retained(&short)).view(2, "record payload"),
-                ),
-            ),
-            (
-                "record trailer presence",
-                located_truncation(Cursor::new(View::over_retained(&[])).record_trailer_presence()),
-            ),
-        ]);
     }
 
     #[test]
@@ -1370,7 +1258,7 @@ mod tests {
         push_u32(&mut trailer, u32::MAX);
         assert_eq!(trailer.len(), 19);
         with_view(&trailer, |view| {
-            let mut cursor = Cursor::new(view);
+            let mut cursor = Cursor::scoped("RSe", view);
             let observed = match parse_extended_record_trailer(&mut cursor) {
                 Ok(()) => "the record trailer parsed".to_owned(),
                 Err(error) => error.to_string(),

@@ -491,6 +491,8 @@ fn a_pattern_face_seed_group_member_is_a_face_operand() {
                 .collect::<Vec<_>>()
             };
             assert_eq!(operands(1), [100]);
+            // The parameter owners can precede the group.
+            assert_eq!(operands(4), [100]);
             assert!(operands(0).is_empty());
         });
     });
@@ -679,6 +681,79 @@ fn surface_untrim_loop_groups_retain_exact_edge_recipe_members() {
             assert_eq!(operands[0].next_record_index, 104);
             assert_eq!(operands[0].recipe_program, [-1, -1, 2, 0, -1, 1, -1, 7]);
         });
+    });
+}
+
+#[test]
+fn a_corner_member_has_an_id_in_the_stream_of_its_group() {
+    use crate::records::identity::{Located, ReferenceRun};
+    use crate::records::topology::construction::DesignConstructionOperandRole;
+
+    let mut bytes = Vec::new();
+    for index in [100, 100, 101, 102, 103] {
+        indexed_header(&mut bytes, *b"777", index);
+    }
+    bytes.extend_from_slice(&18u32.to_le_bytes());
+    let recipe_at = bytes.len();
+    bytes.extend_from_slice(b"vertex_recipe_data");
+    for value in [-1i32, 3, 1, -1, 2, -1, 0, -1, 0, 0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    indexed_header(&mut bytes, *b"777", 105);
+    let mut scope = DesignParameterScope::empty(
+        &format!("{STREAM}:design-parameter-scope#50"),
+        DesignFeatureKind::Fillet,
+        50,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::unlocated(vec![70, 90, 100]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let mut selection = group(50, 90);
+    selection.scope_reference_ordinal = 1;
+    selection.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
+    selection
+        .try_set_members(vec![Located {
+            value: 100,
+            offset: 1026,
+        }])
+        .unwrap();
+    let header = DesignRecordHeader {
+        id: format!("{STREAM}:design-record-header#0"),
+        record_index: 100,
+        class_tag: "777".to_owned().try_into().unwrap(),
+        byte_offset: 0,
+    };
+    let recipe = ConstructionRecipe {
+        id: format!("{STREAM}:construction-recipe#{recipe_at}"),
+        byte_offset: u64::try_from(recipe_at).unwrap(),
+        kind: ConstructionRecipeKind::Vertex,
+        design: None,
+        recipe_index: 0,
+        record_index: None,
+    };
+    let archive = crate::test_support::body_reference_tail_fixture::archive(&bytes, &[]);
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        let operands =
+            crate::design::decode::operands::edge_operands::decode_edge_treatment_vertex_operands(
+                scan,
+                &[scope],
+                &[selection],
+                &[header],
+                &[recipe],
+            )
+            .unwrap();
+        let [corner] = operands.as_slice() else {
+            panic!("one corner: {operands:?}");
+        };
+        assert_eq!(crate::ids::native_stream(&corner.id), Some(STREAM));
+        assert_eq!(
+            (corner.group_record_index, corner.group_member_ordinal),
+            (90, 0)
+        );
     });
 }
 

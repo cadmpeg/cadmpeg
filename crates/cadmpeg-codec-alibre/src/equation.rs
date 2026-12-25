@@ -2,29 +2,26 @@
 //! Parameter equations: the text of attribute 1 of a parameter record as an
 //! expression over the parameters of the part (`alibre.md` §4.4.1).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::graph::cycles;
+use cadmpeg_core::text::{number_length, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::bounds::MAX_EXPRESSION_DEPTH;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value, EvalError};
 use cadmpeg_ir::design::expr::{
-    AddOp, Expression, ExpressionDialect, ExpressionToken, MulOp, Neutral, Node, UnaryOp,
+    CanonicalText, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::Tolerances;
 
 use crate::history::{Parameter, ParameterKind};
 use crate::loss::AlibreLossCode;
-
-/// How far the value of an equation may differ from the stored value:
-/// absolute below a magnitude of 1 and relative above it, in millimetres,
-/// radians, or the unitless value.
-const VALUE_TOLERANCE: f64 = 1e-9;
 
 /// What the decoder reads of one equation.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,29 +63,6 @@ fn run(text: &str, from: usize, member: impl Fn(char) -> bool) -> usize {
     })
 }
 
-/// The end of the number at `start`: digits, a fraction, and an exponent that
-/// holds a digit.
-fn number_end(text: &str, start: usize) -> usize {
-    let digits = |from| run(text, from, |character| character.is_ascii_digit());
-    let mut end = digits(start);
-    if text[end..].starts_with('.') {
-        end = digits(end + 1);
-    }
-    if text[end..].starts_with(['e', 'E']) {
-        let sign = end + 1;
-        let first = if text[sign..].starts_with(['+', '-']) {
-            sign + 1
-        } else {
-            sign
-        };
-        let last = digits(first);
-        if last > first {
-            end = last;
-        }
-    }
-    end
-}
-
 /// The tokens of the text. A character that starts no name and no number is a
 /// mark.
 fn lexemes(text: &str) -> Vec<Lexeme<'_>> {
@@ -102,14 +76,13 @@ fn lexemes(text: &str) -> Vec<Lexeme<'_>> {
         let (token, end) = if character.is_alphabetic() || character == '_' {
             let end = run(text, at, |c| c.is_alphanumeric() || c == '_');
             (Token::Name(&text[at..end]), end)
-        } else if character.is_ascii_digit() || character == '.' {
-            let end = number_end(text, at);
-            match text[at..end].parse::<f64>() {
-                Ok(number) => (Token::Number(number), end),
-                Err(_) => (Token::Mark(character), at + character.len_utf8()),
-            }
         } else {
-            (Token::Mark(character), at + character.len_utf8())
+            let number = number_length(&text.as_bytes()[at..])
+                .and_then(|length| Some((text[at..at + length].parse().ok()?, at + length)));
+            match number {
+                Some((number, end)) => (Token::Number(number), end),
+                None => (Token::Mark(character), at + character.len_utf8()),
+            }
         };
         found.push(Lexeme {
             token,
@@ -151,124 +124,48 @@ fn reference(id: &ParameterId) -> ParameterRef {
     }
 }
 
-struct Parser<'a> {
-    lexemes: &'a [Lexeme<'a>],
-    at: usize,
-    names: &'a Names<'a>,
-    ids: &'a [ParameterId],
-}
-
 type Tree = Node<ParameterRef>;
 
-impl Parser<'_> {
-    fn peek(&self) -> Option<Token<'_>> {
-        self.lexemes.get(self.at).map(|lexeme| lexeme.token)
-    }
-
-    fn takes(&mut self, mark: char) -> bool {
-        let found = self.peek() == Some(Token::Mark(mark));
-        if found {
-            self.at += 1;
-        }
-        found
-    }
-
-    /// A run of `+` and `-`. `depth` counts the parentheses and signs around
-    /// it.
-    fn sum(&mut self, depth: usize) -> Result<Tree, String> {
-        let mut left = self.product(depth)?;
-        loop {
-            let op = if self.takes('+') {
-                AddOp::Add
-            } else if self.takes('-') {
-                AddOp::Subtract
-            } else {
-                return Ok(left);
-            };
-            left = Node::add(left, op, self.product(depth)?);
-        }
-    }
-
-    fn product(&mut self, depth: usize) -> Result<Tree, String> {
-        let mut left = self.operand(depth)?;
-        loop {
-            let op = if self.takes('*') {
-                MulOp::Multiply
-            } else if self.takes('/') {
-                MulOp::Divide
-            } else {
-                return Ok(left);
-            };
-            left = Node::mul(left, op, self.operand(depth)?);
-        }
-    }
-
-    fn operand(&mut self, depth: usize) -> Result<Tree, String> {
-        if depth >= MAX_EXPRESSION_DEPTH {
-            return Err(format!(
-                "it nests deeper than the {MAX_EXPRESSION_DEPTH} levels of an expression"
-            ));
-        }
-        let Some(lexeme) = self.lexemes.get(self.at).copied() else {
-            return Err("it ends where an operand belongs".to_owned());
-        };
-        self.at += 1;
-        match lexeme.token {
-            Token::Mark('-') => Ok(Node::Unary {
-                op: UnaryOp::Negate,
-                operand: Box::new(self.operand(depth + 1)?),
-            }),
-            Token::Mark('(') => {
-                let inner = self.sum(depth + 1)?;
-                if self.takes(')') {
-                    Ok(inner)
-                } else {
-                    Err("a parenthesis does not close".to_owned())
-                }
+/// The text as ordinary arithmetic over the parameters, or the reason that it
+/// is not.
+fn arithmetic(
+    lexemes: &[Lexeme<'_>],
+    names: &Names<'_>,
+    ids: &[ParameterId],
+) -> Result<Tree, String> {
+    let mut text = CanonicalText::default();
+    let mut tokens = lexemes.iter().map(|lexeme| lexeme.token).peekable();
+    while let Some(token) = tokens.next() {
+        match (token, tokens.peek()) {
+            (Token::Mark(mark @ ('+' | '-' | '*' | '/' | '(' | ')')), _) => text.mark(mark),
+            (Token::Mark(mark), _) => return Err(format!("the mark {mark:?} is not read")),
+            (Token::Number(_), Some(Token::Name(name))) => {
+                return Err(format!(
+                    "the unit or name {name:?} after a number is not read"
+                ))
             }
-            Token::Mark(mark) => Err(format!("the mark {mark:?} is not read")),
-            Token::Number(number) => {
-                if let Some(Token::Name(name)) = self.peek() {
-                    return Err(format!(
-                        "the unit or name {name:?} after a number is not read"
-                    ));
-                }
-                Ok(Node::Number {
-                    value: NonNegativeReal::new(number)
-                        .ok_or_else(|| "a number is not finite".to_owned())?,
-                    unit: Unit(Vec::new()),
-                })
+            (Token::Number(number), _) => text
+                .number(number, None)
+                .map_err(|_| "a number is not finite".to_owned())?,
+            (Token::Name(name), Some(Token::Mark('('))) => {
+                return Err(format!("the function {name:?} is not read"))
             }
-            Token::Name(name) => {
-                if self.peek() == Some(Token::Mark('(')) {
-                    return Err(format!("the function {name:?} is not read"));
-                }
-                match self.names.get(name) {
-                    Some(Some(at)) => self
-                        .ids
-                        .get(*at)
-                        .map(|id| Node::Reference(reference(id)))
-                        .ok_or_else(|| format!("the parameter {name:?} has no record")),
-                    Some(None) => Err(format!("two parameters hold the name {name:?}")),
-                    None => Err(format!("no parameter holds the name {name:?}")),
-                }
-            }
+            (Token::Name(name), _) => match names.get(name) {
+                Some(Some(at)) => text.reference(reference(
+                    ids.get(*at)
+                        .ok_or_else(|| format!("the parameter {name:?} has no record"))?,
+                )),
+                Some(None) => return Err(format!("two parameters hold the name {name:?}")),
+                None => return Err(format!("no parameter holds the name {name:?}")),
+            },
         }
     }
-
-    fn whole(mut self) -> Result<Tree, String> {
-        let tree = self.sum(0)?;
-        match self.peek() {
-            None if tree.depth() > MAX_EXPRESSION_DEPTH => Err(format!(
-                "it nests deeper than the {MAX_EXPRESSION_DEPTH} levels of an expression"
-            )),
-            None => Ok(tree),
-            Some(Token::Mark(mark)) => Err(format!("the mark {mark:?} is not read")),
-            Some(Token::Name(_) | Token::Number(_)) => {
-                Err("two operands stand side by side".to_owned())
-            }
-        }
-    }
+    text.tree().map_err(|_| {
+        format!(
+            "it is not one expression of names, numbers, + - * /, and parentheses with at most \
+             {MAX_EXPRESSION_DEPTH} levels"
+        )
+    })
 }
 
 /// The value kind that a parameter record states.
@@ -295,15 +192,14 @@ fn disagreement(
     parameter: &Parameter,
     parameters: &[Parameter],
     at_id: &BTreeMap<&ParameterId, usize>,
+    tolerances: &Tolerances,
 ) -> Option<String> {
-    let mut stored = |reference: &ParameterRef| {
-        let RefTarget::Parameter(id) = &reference.target else {
-            return None;
-        };
-        let target = parameters.get(*at_id.get(id)?)?;
-        cache_value(&value_kind(target.kind), &stored_value(target)?)
-    };
-    let value = match evaluate(tree, &mut stored) {
+    let held =
+        |parameter: &Parameter| cache_value(&value_kind(parameter.kind), &stored_value(parameter)?);
+    let value = evaluate(tree, &mut |reference| {
+        held(parameters.get(*at_id.get(reference.local()?)?)?)
+    });
+    let value = match value {
         Ok(value) => value,
         Err(EvalError::Type(_)) => {
             return Some(
@@ -313,18 +209,19 @@ fn disagreement(
         }
         Err(error) => return Some(error.to_string()),
     };
-    let kind = value_kind(parameter.kind);
-    match (kind_value(&kind, value), stored_value(parameter)) {
-        (Err(_), _) => Some("its value is not of the kind of the parameter".to_owned()),
-        (Ok(ParameterValue::Number(found)), Some(ParameterValue::Number(stored))) => {
-            let (found, stored) = (found.get(), stored.get());
-            let scale = found.abs().max(stored.abs()).max(1.0);
-            ((found - stored).abs() > VALUE_TOLERANCE * scale)
-                .then(|| format!("its value is {found}, and the record stores {stored}"))
-        }
-        (Ok(found), Some(stored)) if found == stored => None,
-        (Ok(_), _) => Some("its value is not the stored value".to_owned()),
+    let Ok(found) = kind_value(&value_kind(parameter.kind), value.clone()) else {
+        return Some("its value is not of the kind of the parameter".to_owned());
+    };
+    if held(parameter).is_some_and(|stored| value.agrees(&stored, tolerances, false)) {
+        return None;
     }
+    Some(match found {
+        ParameterValue::Number(found) => {
+            let (found, stored) = (found.get(), parameter.value);
+            format!("its value is {found}, and the record stores {stored}")
+        }
+        _ => "its value is not the stored value".to_owned(),
+    })
 }
 
 /// Whether the text is a name, or a name divided by a number.
@@ -383,37 +280,12 @@ fn kept(
     })
 }
 
-/// Whether each parameter lies on a cycle of the graph, or on a path between
-/// two cycles. `targets` lists the parameters that each equation names.
-fn cyclic(targets: &[Vec<usize>]) -> Vec<bool> {
-    let mut sources = vec![Vec::new(); targets.len()];
-    for (at, named) in targets.iter().enumerate() {
-        for target in named {
-            sources[*target].push(at);
-        }
-    }
-    let mut on_cycle = vec![true; targets.len()];
-    for (onward, back) in [(targets, sources.as_slice()), (sources.as_slice(), targets)] {
-        let mut open: Vec<usize> = onward.iter().map(Vec::len).collect();
-        let mut ends: Vec<usize> = (0..open.len()).filter(|at| open[*at] == 0).collect();
-        while let Some(at) = ends.pop() {
-            on_cycle[at] = false;
-            for before in &back[at] {
-                open[*before] -= 1;
-                if open[*before] == 0 {
-                    ends.push(*before);
-                }
-            }
-        }
-    }
-    on_cycle
-}
-
 /// Reads the equation of each parameter: `None` where the record states none.
 /// `ids` holds the design parameter of each record.
 pub(crate) fn read(
     parameters: &[Parameter],
     ids: &[ParameterId],
+    tolerances: &Tolerances,
 ) -> Result<Vec<Option<Equation>>, CodecError> {
     let mut names = Names::new();
     for (at, parameter) in parameters.iter().enumerate() {
@@ -443,30 +315,26 @@ pub(crate) fn read(
                 .collect()
         })
         .collect();
-    let cyclic = cyclic(&targets);
+    let cyclic: BTreeSet<usize> = cycles(targets.len(), |at| targets[at].iter().copied())
+        .members()
+        .collect();
     parameters
         .iter()
         .zip(&texts)
-        .zip(cyclic)
-        .map(|((parameter, text), cyclic)| {
+        .enumerate()
+        .map(|(at, (parameter, text))| {
             let Some((text, lexemes)) = text else {
                 return Ok(None);
             };
-            if cyclic {
+            if cyclic.contains(&at) {
                 return Ok(Some(Equation::Kept {
                     expression: kept(text, &[], &names, ids)?,
                     reason: "it depends on its own parameter through the equations it names"
                         .to_owned(),
                 }));
             }
-            let parser = Parser {
-                lexemes,
-                at: 0,
-                names: &names,
-                ids,
-            };
-            let read = parser.whole().and_then(|tree| {
-                match disagreement(&tree, parameter, parameters, &at_id) {
+            let read = arithmetic(lexemes, &names, ids).and_then(|tree| {
+                match disagreement(&tree, parameter, parameters, &at_id, tolerances) {
                     Some(reason) => Err(reason),
                     None => Ok(tree),
                 }

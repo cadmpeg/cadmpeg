@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lofts and loft cuts (`moBlend_c`, `moBlendCut_c`).
 
-use super::{bodyhead, feature, framed_members, isclass, objat, units, BODY_SELECTOR_IDS, PMARK};
+use super::{
+    bodies_with_selectors, bodyhead, feature, framed_members, isclass, objat, units, PMARK,
+};
 use crate::carchive::reader::{bad, Reader, Res, V};
 
 /// The most bytes a loft's block spans between its objects.
@@ -21,6 +23,24 @@ const LOFT_MEMBERS: &[&str] = &[
 
 /// The u32 `1` and u16 `1` before a loft cut's units.
 const LOFT_CUT_UNITS_LEAD: [u8; 6] = [1, 0, 0, 0, 1, 0];
+
+/// The bytes that end a solid loft, after the word that states whether it merges its result. Its
+/// 201-byte options block ends with four zero bytes more.
+const LOFT_ENDS: [&[u8]; 2] = [&[1; 5], &[1, 1, 1, 1, 1, 0, 0, 0, 0]];
+
+/// Keep the merge word of the solid loft (`moBlend_c`) that ends at the read position.
+pub(crate) fn note_merge(r: &mut Reader<'_>) {
+    let name = r.open.last().and_then(|(_, at)| r.names.get(at).cloned());
+    let mut ends = LOFT_ENDS.iter().filter_map(|end| {
+        let at = r.p.checked_sub(end.len())?;
+        r.eq(at, end).then_some(at)
+    });
+    let end = ends.next();
+    let word = end.and_then(|end| r.pu32(end.checked_sub(size_of::<u32>())?).ok());
+    if let (Some(name), Some(word)) = (name, word) {
+        r.loft_merges.push((name, word));
+    }
+}
 
 /// `moBlend_c`, `moBlendCut_c`: a loft or a loft cut: a feature, a body head,
 /// the profile ids, a closing id, the option words (a loft cut's units), a
@@ -118,23 +138,31 @@ pub(super) fn body_list_head_at(r: &Reader<'_>, at: usize) -> bool {
 /// body selector before each body after the first.
 pub(super) fn head_bodies(r: &mut Reader<'_>) -> Res<V> {
     r.skip(4);
-    let found = r.u16()?;
-    let mut bodies = Vec::new();
-    for i in 0..found {
-        if i != 0 {
-            if let Some(len) = body_selector_before_object(r) {
-                r.skip(len);
-            }
-        }
-        bodies.push(r.ptr(None)?);
-    }
-    Ok(V::from(bodies))
+    bodies_with_selectors(r).map(V::from)
 }
 
-/// The length of the body selector at the read position when the next body follows it: a u32
-/// count, that many identifiers and twelve bytes.
-fn body_selector_before_object(r: &Reader<'_>) -> Option<usize> {
-    let raw = r.pu32(r.p).ok()?;
-    let len = 4 + 4 * usize::try_from(raw).ok()? + 12;
-    (0 < raw && raw <= BODY_SELECTOR_IDS && objat(r, r.p + len) && !objat(r, r.p)).then_some(len)
+#[cfg(test)]
+mod tests {
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn the_merge_word_of_a_loft_stands_before_five_bytes_of_one() {
+        let merge = |bytes: &[u8]| {
+            read_with(bytes, None, |reader| {
+                reader.open.push(("moBlend_c".into(), 0));
+                reader.names.insert(0, "Loft1".to_owned());
+                reader.p = bytes.len();
+                super::note_merge(reader);
+                reader.loft_merges.clone()
+            })
+        };
+        let ends =
+            |word: u8, last: u8| [&[1, 0, 0, 0, word, 0, 0, 0][..], &[1, 1, 1, 1, last]].concat();
+        assert_eq!(merge(&ends(0, 1)), [("Loft1".to_owned(), 0)]);
+        assert_eq!(merge(&ends(2, 1)), [("Loft1".to_owned(), 2)]);
+        let block = [&ends(1, 1)[..], &[0; 4]].concat();
+        assert_eq!(merge(&block), [("Loft1".to_owned(), 1)]);
+        assert_eq!(merge(&ends(1, 0)), []);
+        assert_eq!(merge(&[1; 5]), []);
+    }
 }

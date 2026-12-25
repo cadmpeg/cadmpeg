@@ -9,13 +9,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sheet_metal::{BendPosition, HeightDatum};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::topology::Sense;
 
+use super::body::ReadBody;
 use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection};
 use super::operation::ReadOperation;
@@ -148,13 +150,7 @@ pub(super) fn is_command(
     matches!(
         object.type_name.as_str(),
         "PartDesign::FeaturePython" | "Part::FeaturePython"
-    ) && property(properties, "Proxy").is_some_and(|proxy| {
-        proxy.type_name == "App::PropertyPythonObject"
-            && proxy.values().iter().any(|value| {
-                value.attributes.get("class").map(String::as_str) == Some(class)
-                    && value.attributes.get("module").map(String::as_str) == Some(module)
-            })
-    })
+    ) && property(properties, "Proxy").is_some_and(|proxy| proxy.is_python_class(module, class))
 }
 
 pub(super) fn read(
@@ -421,6 +417,7 @@ pub(super) fn settle(
         })
         .collect::<Vec<_>>();
     let bases = super::unfold::bases(properties, features);
+    let entering = entering(&bodies, features);
     for feature in features.iter_mut() {
         match &mut feature.operation {
             ReadOperation::BendWall(read) => {
@@ -440,8 +437,14 @@ pub(super) fn settle(
                         .iter()
                         .any(|body| body.children.contains(&feature.id))
                 };
+                let follows = || {
+                    let plate = edge_numbers(&wall.edges).map(|(plate, _)| plate);
+                    plate.is_some() && entering.get(&feature.id).map(String::as_str) == plate
+                };
                 let settled = if !wall.unfold {
                     stored.settle(&feature.object, wall)
+                } else if held() && !follows() {
+                    Err("it is stored in its unfolded state, and its plate is not the state that the member before it leaves")
                 } else if held() {
                     stored.settle_unfolded(&feature.object, wall).map(|flat| {
                         wall.corner = None;
@@ -472,7 +475,40 @@ pub(super) fn settle(
             _ => {}
         }
     }
-    super::refold::settle(&stored, &bodies, sketches, features);
+    super::refold::settle(&stored, &bodies, &entering, sketches, features);
+}
+
+/// The object whose result each member of a Body starts from: the last member
+/// before it that can change the state of the Body.
+fn entering(bodies: &[ReadBody], features: &[ReadFeature]) -> HashMap<FeatureId, String> {
+    let by_id = features
+        .iter()
+        .map(|feature| (&feature.id, feature))
+        .collect::<HashMap<_, _>>();
+    let mut entering = HashMap::new();
+    for body in bodies {
+        let mut last: Option<&str> = None;
+        for child in &body.children {
+            if let Some(object) = last {
+                entering.insert(child.clone(), object.to_owned());
+            }
+            let Some(feature) = by_id.get(child) else {
+                continue;
+            };
+            // A flat pattern is a result beside the history of its Body.
+            if !matches!(
+                feature.operation,
+                ReadOperation::Sketch(_)
+                    | ReadOperation::Spreadsheet
+                    | ReadOperation::Datum(_)
+                    | ReadOperation::Binder(_)
+                    | ReadOperation::Unfold(_)
+            ) {
+                last = Some(feature.object.as_str());
+            }
+        }
+    }
+    entering
 }
 
 /// A sketch shapes the wall.
@@ -496,6 +532,7 @@ pub(super) struct StoredShapes<'a> {
     edges: HashMap<&'a str, &'a cadmpeg_ir::topology::Edge>,
     faces: HashMap<&'a str, &'a cadmpeg_ir::topology::Face>,
     surfaces: HashMap<&'a str, &'a cadmpeg_ir::geometry::Surface>,
+    curves: HashMap<&'a str, &'a cadmpeg_ir::geometry::Curve>,
     /// The edges that bound a face.
     pub(super) face_edges: HashMap<&'a str, Vec<&'a str>>,
     /// The faces that an edge bounds.
@@ -664,7 +701,7 @@ fn agrees(
 }
 
 impl<'a> StoredShapes<'a> {
-    fn new(
+    pub(super) fn new(
         ir: &'a CadIr,
         properties: &'a [PropertyRecord],
         occurrences: &'a [TopologyOccurrence],
@@ -738,6 +775,11 @@ impl<'a> StoredShapes<'a> {
                 .iter()
                 .map(|surface| (surface.id.as_str(), surface))
                 .collect(),
+            curves: topology
+                .curves
+                .iter()
+                .map(|curve| (curve.id.as_str(), curve))
+                .collect(),
             face_edges,
             edge_faces,
         }
@@ -765,6 +807,18 @@ impl<'a> StoredShapes<'a> {
             *self.points.get(ends.start.as_str())?,
             *self.points.get(ends.end.as_str())?,
         ])
+    }
+
+    /// The curve of edge `id`, in model coordinates.
+    pub(super) fn curve(&self, id: &str) -> Option<Cow<'a, SolvedCurveGeometry>> {
+        let edge = self.edges.get(id)?;
+        let curve = self.curves.get(edge.curve()?.as_str())?;
+        curve.geometry.solved()?.flattened()
+    }
+
+    /// The parameters of the curve at the start and the end of edge `id`.
+    pub(super) fn range(&self, id: &str) -> Option<[f64; 2]> {
+        Some(self.edges.get(id)?.param_range()?.get())
     }
 
     /// The surface of face `id`, in model coordinates.

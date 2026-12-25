@@ -12,11 +12,15 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchRelation,
 };
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, PlanarCurve, SketchPlane, SketchText, TextLayout,
+    DefiningRole, EntityDefinition, EntityForm, PlanarCurve, Sketch, SketchPlane, SketchText,
+    TextLayout,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::planar::segment::{angle_in_sweep, counterclockwise_sweep};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -280,18 +284,6 @@ const DISTANCE_GAP_AGREEMENT_MM: f64 = 1.0e-4;
 /// noise and below a visible sketch angle.
 const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
 
-/// Counter-clockwise sweep from `start` to `end`, in radians. A stored end
-/// that comes before the start is the long turn. A sweep of one full turn is
-/// zero, the same rule the region arrangement uses.
-fn ccw_sweep(start: f64, end: f64) -> f64 {
-    let sweep = end - start;
-    if sweep > 0.0 && sweep < std::f64::consts::TAU {
-        sweep
-    } else {
-        sweep.rem_euclid(std::f64::consts::TAU)
-    }
-}
-
 struct Carrier {
     center: [f64; 2],
     radius: f64,
@@ -354,7 +346,7 @@ fn round_carriers(points: &[[f64; 2]], curves: &[Value]) -> Vec<Carrier> {
                 carriers.push(Carrier {
                     center,
                     radius,
-                    span: Some((start_angle, ccw_sweep(start_angle, end_angle))),
+                    span: Some((start_angle, counterclockwise_sweep(start_angle, end_angle))),
                 });
             }
             _ => {}
@@ -373,9 +365,8 @@ fn on_carrier(carrier: &Carrier, point: [f64; 2]) -> bool {
     let Some((start, sweep)) = carrier.span else {
         return true;
     };
-    let along = (dv.atan2(du) - start).rem_euclid(std::f64::consts::TAU);
     let margin = CARRIER_SNAP_MM / carrier.radius;
-    along <= sweep + margin || along >= std::f64::consts::TAU - margin
+    angle_in_sweep(dv.atan2(du), start, start + sweep, margin)
 }
 
 /// Millimetres. Two round carriers count as the same circle when their centers
@@ -1474,6 +1465,19 @@ fn principal_origin_plane(
     Some(json!({"type": "origin", "name": name}))
 }
 
+/// The normal of the plane of `sketch`, where the plane is a principal plane
+/// or is built from its value, so that no edit turns it.
+pub(super) fn fixed_normal(sketch: &Sketch) -> Option<UnitVector3> {
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        return None;
+    };
+    if plane.built_from_value().is_none() && principal_plane(plane).is_none() {
+        return None;
+    }
+    let (_, [x, y, z]) = sketch_plane_frame(plane)?;
+    UnitVector3::new(Vector3::new(x, y, z))
+}
+
 pub(super) fn sketch_plane_frame(
     plane: &cadmpeg_ir::design::construction::Construction<
         cadmpeg_ir::design::construction::kinds::Frame,
@@ -1924,14 +1928,6 @@ mod tests {
     use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, SketchLoop};
     use cadmpeg_ir::design::selection::BoundaryUse;
     use cadmpeg_ir::units::FinitePoint2;
-    use std::f64::consts::{FRAC_PI_2, TAU};
-
-    #[test]
-    fn an_end_before_the_start_is_the_long_turn() {
-        assert!((ccw_sweep(FRAC_PI_2, 0.0) - 3.0 * FRAC_PI_2).abs() <= 1e-9);
-        assert_eq!(ccw_sweep(0.0, TAU), 0.0);
-        assert_eq!(ccw_sweep(0.0, FRAC_PI_2), FRAC_PI_2);
-    }
 
     #[test]
     fn shared_line_endpoints_use_one_point() {

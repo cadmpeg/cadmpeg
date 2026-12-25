@@ -6,13 +6,17 @@ use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::regions::chains::{begun_by_least, chains, Chain};
+use cadmpeg_ir::design::regions::chains::path;
+use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::topology::Sense;
 
 const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
 /// The distance within which a path curve and a sketch entity are one curve.
 const SAME_CURVE_TOLERANCE_MM: f64 = 1.0e-7;
+/// The relative difference within which two knots are one knot.
+const SAME_KNOT_TOLERANCE: f64 = 1.0e-12;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4
 const MAX_SWEEP_PATH_CURVES: usize = 1024;
 
@@ -50,7 +54,7 @@ pub(super) struct Curve<G> {
     pub(super) assumed: Option<Assumption>,
 }
 
-/// Whether `left` and `right` are one line or one arc, as two readings of the
+/// Whether `left` and `right` are one curve, as two readings of the
 /// same record differ in the last digits of their coordinates.
 pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool {
     let near = |left: Point2, right: Point2| {
@@ -98,36 +102,17 @@ pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool 
             near(center.get(), other_center.get())
                 && (radius.get() - other_radius.get()).abs() <= SAME_CURVE_TOLERANCE_MM
         }
+        (
+            SketchGeometryDefinition::Nurbs { curve },
+            SketchGeometryDefinition::Nurbs { curve: other },
+        ) => curve.is_same_curve(
+            other,
+            Sense::Forward,
+            ParameterRelation::Equal,
+            SAME_KNOT_TOLERANCE,
+            near,
+        ),
         _ => false,
-    }
-}
-
-fn planar_ends(geometry: &SketchGeometry) -> Option<(Point3, Point3)> {
-    let point = |point: Point2| Point3::new(point.u, point.v, 0.0);
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
-            Some((point(start.get()), point(end.get())))
-        }
-        SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => {
-            let at = |angle: f64| {
-                Point3::new(
-                    center.get().u + radius.get() * angle.cos(),
-                    center.get().v + radius.get() * angle.sin(),
-                    0.0,
-                )
-            };
-            Some((at(start_angle.get()), at(end_angle.get())))
-        }
-        SketchGeometryDefinition::Circle { center, radius } => {
-            let point = Point3::new(center.get().u + radius.get(), center.get().v, 0.0);
-            Some((point, point))
-        }
-        _ => None,
     }
 }
 
@@ -206,7 +191,9 @@ pub(super) fn planar(
         {
             return None;
         }
-        let (start, end) = planar_ends(&geometry)?;
+        let [start, end] = geometry
+            .edge_ends()?
+            .map(|end| Point3::new(end.u, end.v, 0.0));
         if curves.len() == MAX_SWEEP_PATH_CURVES {
             return None;
         }
@@ -388,25 +375,18 @@ fn ordered<G>(curves: Vec<Curve<G>>) -> Option<(Vec<Curve<G>>, bool)> {
         .iter()
         .map(|curve| [curve.start, curve.end].map(|point| joints.weld(point)))
         .collect();
-    let offset = |curve: usize| curves[curve].offset;
-    let mut found = chains(&ends);
-    let (mut links, closed) = match (found.pop()?, found.is_empty()) {
-        (Chain::Open(links), true) => (links, false),
-        (Chain::Closed(links), true) if links.len() > 1 => (begun_by_least(links, offset), true),
-        _ => return None,
-    };
-    let forward = links.iter().filter(|link| !link.reversed).count();
-    let backward = links.len() - forward;
-    let [first, last] = [links.first()?, links.last()?].map(|link| offset(link.curve));
-    if forward < backward || (forward == backward && !closed && last < first) {
-        links[usize::from(closed)..].reverse();
+    let path = path(&ends, |curve| curves[curve].offset)?;
+    if path.closed && path.links.len() == 1 {
+        return None;
     }
+    let orientation_assumed = !path.stated();
     let mut taken: Vec<_> = curves.into_iter().map(Some).collect();
-    let curves = links
+    let curves = path
+        .links
         .iter()
         .map(|link| taken[link.curve].take())
         .collect::<Option<Vec<_>>>()?;
-    Some((curves, closed || forward.min(backward) > 0))
+    Some((curves, orientation_assumed))
 }
 
 #[cfg(test)]

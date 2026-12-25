@@ -111,6 +111,7 @@ mod metadata;
 mod native;
 mod parasolid;
 mod pmi;
+mod property_sections;
 mod records;
 mod resolved_features;
 mod rollback;

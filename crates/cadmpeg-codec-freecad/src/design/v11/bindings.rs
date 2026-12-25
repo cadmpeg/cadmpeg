@@ -101,9 +101,9 @@ pub(super) fn bind_suppression(features: &mut [Feature], parameters: &[DesignPar
     }
 }
 
-/// Charges each bound Boolean property whose parameter neither its feature nor
-/// the feature's sketch reads: an edit of what the expression reads does not
-/// change the feature. The feature of a pattern stage is the one that lists it.
+/// Charges each Boolean parameter that neither its feature nor the feature's
+/// sketch reads: an edit of the parameter does not change the feature. The
+/// feature of a pattern stage is the one that lists it.
 pub(super) fn charge_unread_flags(
     stored: &[StoredParameter],
     parameters: &[DesignParameter],
@@ -146,10 +146,15 @@ pub(super) fn charge_unread_flags(
             if reads(&flag.id) || hand(&flag.id).is_some_and(|hand| reads(&hand)) {
                 continue;
             }
+            let subject = if value(flag, "expression_native_ref").is_some() {
+                format!("the binding {} = {}", flag.name, flag.expression)
+            } else {
+                format!("the property {}", flag.name)
+            };
             losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
-                "feature {owner}: the binding {} = {} has no place in the design operation; the \
-                 parameter {} holds the expression and the feature keeps the stored value",
-                flag.name, flag.expression, flag.id
+                "feature {owner}: {subject} has no place in the design operation; the parameter {} \
+                 holds it and the feature keeps the stored value",
+                flag.id
             )));
         }
     }

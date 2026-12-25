@@ -246,10 +246,9 @@
         {
           "id": "rhino:object:face#record-000000-offset-177.slot-0",
           "loops": {
-            "kind": "unspecified",
-            "loops": [
-              "rhino:object:loop#record-000000-offset-177.slot-0"
-            ]
+            "inner": [],
+            "kind": "classified",
+            "outer": "rhino:object:loop#record-000000-offset-177.slot-0"
           },
           "sense": "forward",
           "shell": "rhino:object:shell#record-000000-offset-177.component-0",

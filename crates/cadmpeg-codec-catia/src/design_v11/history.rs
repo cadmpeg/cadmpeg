@@ -12,8 +12,8 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::body::{Template, TemplateInstance};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve,
-    Sketch, SketchConstraint, SketchEntity, SketchRelation,
+    DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Planar, Sketch,
+    SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
@@ -730,19 +730,16 @@ impl Statements<'_, '_> {
         if record.unstated_constraints {
             self.charges.constraints.push(record.id.as_str().to_owned());
         }
-        let mut roles = BTreeMap::<_, Vec<_>>::new();
+        let mut fit_roles = BTreeMap::<_, Vec<_>>::new();
         for spline in &record.splines {
             for (index, fit) in spline.fits.iter().enumerate() {
                 let index = u32::try_from(index)
                     .map_err(|_| CodecError::malformed("CATIA sketch spline fit index"))?;
-                roles.entry(fit).or_default().push(EntityRole {
+                fit_roles.entry(fit).or_default().push(EntityRole {
                     of: spline.id.clone(),
                     role: DefiningRole::Fit(index),
                 });
             }
-        }
-        for (holder, role) in &record.roles {
-            roles.entry(holder).or_default().push(role.clone());
         }
         let free = record.curves.iter().map(|curve| {
             (
@@ -750,6 +747,7 @@ impl Statements<'_, '_> {
                 &curve.native_ref,
                 EntityDefinition::Free(curve.curve.clone()),
                 (curve.construction, curve.centerline),
+                curve.roles.as_slice(),
             )
         });
         let splines = record.splines.iter().map(|spline| {
@@ -763,6 +761,7 @@ impl Statements<'_, '_> {
                     solved: None,
                 },
                 (None, None),
+                &[][..],
             )
         });
         let mut projections = Vec::with_capacity(record.projections.len());
@@ -789,18 +788,21 @@ impl Statements<'_, '_> {
                     solved: element.curve.clone(),
                 },
                 (element.construction, element.centerline),
+                element.roles.as_slice(),
             ));
         }
-        for (id, native_ref, definition, (construction, centerline)) in
+        for (id, native_ref, definition, (construction, centerline), stored_roles) in
             free.chain(splines).chain(projections)
         {
             self.ctx
                 .charge_entities(1, "project a CATIA sketch entity")?;
+            let mut roles = fit_roles.remove(id).unwrap_or_default();
+            roles.extend(stored_roles.iter().cloned());
             self.sketch_entities.push(SketchEntity {
                 id: id.clone(),
                 sketch: record.id.clone(),
                 definition,
-                roles: roles.remove(id).unwrap_or_default(),
+                roles,
                 construction,
                 centerline,
                 native: None,
@@ -809,24 +811,10 @@ impl Statements<'_, '_> {
                 native_ref: native_record_id(native_ref.clone()),
             });
         }
-        for center in &record.centers {
+        for point in &record.minted_points {
             self.ctx
                 .charge_entities(1, "project a CATIA sketch entity")?;
-            self.sketch_entities.push(SketchEntity {
-                id: center.id.clone(),
-                sketch: record.id.clone(),
-                definition: EntityDefinition::Free(PlanarCurve::Point(center.position)),
-                roles: vec![EntityRole {
-                    of: center.of.clone(),
-                    role: DefiningRole::Center,
-                }],
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: None,
-            });
+            self.sketch_entities.push(point.clone());
         }
         self.charges.splines.extend(
             record

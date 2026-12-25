@@ -152,6 +152,29 @@ fn retained_utf16_document_envelope_uses_the_shared_recognizer_and_patcher() {
 }
 
 #[test]
+fn a_changed_active_configuration_keeps_the_lead_byte_and_the_encoding() {
+    let xml = |name: &str| {
+        format!(r#"<swSolidWorks><swModel swConfigurationName="{name}"/></swSolidWorks>"#)
+    };
+    let utf8 = |text: &str| [&[0x86], text.as_bytes()].concat();
+    let utf16 = |text: &str| {
+        let mut bytes = vec![0x85, 0xff, 0xfe];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        bytes
+    };
+    for (stored, expected) in [
+        (utf8(&xml("Old")), utf8(&xml("New"))),
+        (utf16(&xml("Old")), utf16(&xml("New"))),
+    ] {
+        let patched =
+            with_ctx(|ctx| super::super::patch_active_configuration_xml(ctx, &stored, "New"))
+                .unwrap()
+                .unwrap();
+        assert_eq!(patched, Some(expected));
+    }
+}
+
+#[test]
 fn semantic_writer_round_trips_active_configuration() {
     for (stored, name, attribute) in [
         (

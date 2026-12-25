@@ -3,7 +3,7 @@
 
 use crate::bytes::property_block::PropertyBlock;
 use crate::design::constraints::scalar_close;
-use crate::design::geometry::{angle_in_sweep, point_on_sketch_curve, sketch_entity_endpoints};
+use crate::design::geometry::{point_on_sketch_curve, sketch_entity_endpoints};
 use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
     NativeOperandField, SketchAxis, SketchConstraintDefinition, SketchGeometry,
@@ -35,6 +35,7 @@ use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
+use cadmpeg_ir::math::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::topology::Sense;
 
@@ -3159,6 +3160,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                 id: constraint.id,
                 sketch,
                 definition,
+                driving: constraint.driving,
                 native_ref: constraint.native_ref,
             })
         })();
@@ -3268,6 +3270,7 @@ pub(crate) fn project_spatial_dimension_constraints(
             id: crate::ids::neutral_dimension_constraint_id(parameter_id, "companion-payload"),
             sketch,
             definition,
+            driving: parameter.driving(),
             native_ref: Some(constraint_native_ref),
         });
     }

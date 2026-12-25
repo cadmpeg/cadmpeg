@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Traversal direction of a Type 144 boundary about its support normal.
+//! Traversal direction of a face boundary about its support normal.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -7,9 +7,11 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::bezier::value;
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 
 use super::super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
@@ -51,9 +53,9 @@ thread_local! {
 /// sampled parameter curve that runs once around steps far below it.
 const TURN_JUMP_FRACTION: f64 = 0.5;
 
-/// The traversal of a Type 144 boundary against the neutral loop direction.
+/// The traversal of a face boundary against the neutral loop direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum BoundaryWinding {
+pub(in crate::entities) enum BoundaryWinding {
     /// The source order keeps the face on the neutral side.
     Kept,
     /// The source order runs backward.
@@ -397,6 +399,85 @@ fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
     })
 }
 
+/// The parameters of the corners of a piecewise-linear curve.
+fn corner_parameters(geometry: &SolvedCurveGeometry) -> Option<Vec<f64>> {
+    match geometry {
+        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.degree() == 1 => Some(nurbs.knots().to_vec()),
+        SolvedCurveGeometry::Transformed(placed) => corner_parameters(placed.basis()),
+        _ => None,
+    }
+}
+
+/// The points of a model curve over `range`: its ends and every corner
+/// between them on a piecewise-linear curve, and equal steps on any other. It
+/// is absent when the curve does not evaluate.
+fn model_curve_points(
+    geometry: &CurveGeometry,
+    range: [f64; 2],
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<Point3>>, CodecError> {
+    let parameters = match geometry.solved().and_then(corner_parameters) {
+        Some(corners) => std::iter::once(range[0])
+            .chain(
+                corners
+                    .into_iter()
+                    .filter(|corner| range[0] < *corner && *corner < range[1]),
+            )
+            .chain([range[1]])
+            .collect(),
+        None => sample_parameters(range).collect::<Vec<_>>(),
+    };
+    let mut points = Vec::new();
+    for parameter in parameters {
+        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::curve_point(ctx, geometry, parameter),
+        )?)?
+        else {
+            return Ok(None);
+        };
+        points.push(point.get());
+    }
+    Ok(Some(points))
+}
+
+/// The signed area of the closed polygon through `points` about `normal`:
+/// positive when it runs counterclockwise about it.
+fn polygon_area_about(points: &[Point3], normal: Vector3) -> Option<SignedArea> {
+    let origin = points.first().copied()?;
+    let (mut low, mut high) = (origin, origin);
+    let mut twice = 0.0;
+    for (position, point) in points.iter().enumerate() {
+        let next = points[(position + 1) % points.len()];
+        twice += point
+            .vector_from(origin)
+            .cross(next.vector_from(origin))
+            .dot(normal);
+        low = Point3::new(low.x.min(point.x), low.y.min(point.y), low.z.min(point.z));
+        high = Point3::new(
+            high.x.max(point.x),
+            high.y.max(point.y),
+            high.z.max(point.z),
+        );
+    }
+    Some(SignedArea {
+        twice,
+        extent: high.distance(low),
+    })
+}
+
+/// The winding of one closed model curve on a plane as the outer or an inner
+/// boundary of a face whose oriented normal is `normal`.
+pub(in crate::entities) fn closed_curve_winding(
+    (geometry, range): (&CurveGeometry, [f64; 2]),
+    normal: Vector3,
+    outer: bool,
+    ctx: &DecodeContext<'_>,
+) -> Result<BoundaryWinding, CodecError> {
+    let area = model_curve_points(geometry, range, ctx)?
+        .and_then(|points| polygon_area_about(&points, normal));
+    Ok(winding_from_area(area, outer))
+}
+
 /// The signed model-space area of a boundary on a plane about the plane
 /// normal: positive when it runs counterclockwise about that normal.
 fn planar_model_boundary_signed_area(
@@ -417,47 +498,15 @@ fn planar_model_boundary_signed_area(
         let Some(range) = item.source_edge.param_range() else {
             return Ok(None);
         };
-        let mut item_points = Vec::new();
-        for parameter in sample_parameters(range.get()) {
-            let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::curve_point(ctx, &curve.geometry, parameter),
-            )?)?
-            else {
-                return Ok(None);
-            };
-            item_points.push(point.get());
-        }
+        let Some(mut item_points) = model_curve_points(&curve.geometry, range.get(), ctx)? else {
+            return Ok(None);
+        };
         if item.sense == Sense::Reversed {
             item_points.reverse();
         }
         points.extend(item_points);
     }
-    let Some(origin) = points.first().copied() else {
-        return Ok(None);
-    };
-    let (mut low, mut high) = (origin, origin);
-    let mut twice = 0.0;
-    for (position, point) in points.iter().enumerate() {
-        let next = points[(position + 1) % points.len()];
-        twice += point
-            .vector_from(origin)
-            .cross(next.vector_from(origin))
-            .dot(normal);
-        low = cadmpeg_ir::math::Point3::new(
-            low.x.min(point.x),
-            low.y.min(point.y),
-            low.z.min(point.z),
-        );
-        high = cadmpeg_ir::math::Point3::new(
-            high.x.max(point.x),
-            high.y.max(point.y),
-            high.z.max(point.z),
-        );
-    }
-    Ok(Some(SignedArea {
-        twice,
-        extent: high.distance(low),
-    }))
+    Ok(polygon_area_about(&points, normal))
 }
 
 /// `twice_area` about the oriented normal of `support`: the sign is inverted

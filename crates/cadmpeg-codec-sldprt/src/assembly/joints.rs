@@ -14,10 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::{
-    AxisValue, Construction, ConstructionInput, InputReference, InputRole, PlaneValue, Relation,
-    Subject,
-};
+use cadmpeg_ir::design::construction::{AxisValue, Construction, PlaneValue, Relation};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -404,9 +401,9 @@ impl Operand<'_> {
         let point = self.local_point();
         let direction = self.local_direction();
         match self.kind {
-            EntityKind::Plane => JointConnector::Plane(construction(
-                pick,
-                Relation::Coincident,
+            EntityKind::Plane => JointConnector::Plane(Construction::on_pick(
+                Some(Relation::Coincident),
+                named(vec![pick]),
                 point.zip(direction).map(|(origin, normal)| PlaneValue {
                     origin,
                     normal,
@@ -419,20 +416,24 @@ impl Operand<'_> {
                 } else {
                     Relation::AxisOf
                 };
-                JointConnector::Axis(construction(
-                    pick,
-                    relation,
+                JointConnector::Axis(Construction::on_pick(
+                    Some(relation),
+                    named(vec![pick]),
                     point
                         .zip(direction)
                         .map(|(origin, direction)| AxisValue { origin, direction }),
                 ))
             }
-            EntityKind::Point => {
-                JointConnector::Point(construction(pick, Relation::Coincident, point))
-            }
-            EntityKind::Sphere => {
-                JointConnector::Point(construction(pick, Relation::Center, point))
-            }
+            EntityKind::Point => JointConnector::Point(Construction::on_pick(
+                Some(Relation::Coincident),
+                named(vec![pick]),
+                point,
+            )),
+            EntityKind::Sphere => JointConnector::Point(Construction::on_pick(
+                Some(Relation::Center),
+                named(vec![pick]),
+                point,
+            )),
             EntityKind::Other => JointConnector::Entity(named(vec![pick])),
         }
     }
@@ -440,46 +441,6 @@ impl Operand<'_> {
     /// Whether the connector of the entity picks no resolved entity.
     fn unresolved(&self) -> bool {
         self.lost || self.kind == EntityKind::Other
-    }
-}
-
-fn construction<K: cadmpeg_ir::design::construction::ConstructionKind>(
-    pick: Picked,
-    relation: Relation,
-    resolved: Option<K::Value>,
-) -> Construction<K> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation,
-            }),
-            reference: Some(InputReference::Picks(named(vec![pick]))),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    }
-}
-
-/// A construction whose one input the decoder did not read.
-fn unread_construction<K: cadmpeg_ir::design::construction::ConstructionKind>() -> Construction<K> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(unread())),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::new(),
     }
 }
 
@@ -803,12 +764,12 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
                     JointConnector::Plane(plane) => plane,
                     _ => {
                         reasons.push("its symmetry plane is no plane".to_owned());
-                        unread_construction()
+                        Construction::on_pick(None, unread(), None)
                     }
                 },
                 None => {
                     reasons.push("its symmetry plane is not walked".to_owned());
-                    unread_construction()
+                    Construction::on_pick(None, unread(), None)
                 }
             };
             let rest = (0..operands.len().max(2))

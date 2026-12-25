@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The first check that keeps an attached plate in its native form.
+//! The first check that keeps a sheet-metal plate in its native form.
 
-/// The first admission check that an attached plate fails.
-///
-/// The variants appear in the order the projection evaluates them. The kebab
-/// string of each variant is the pinned `detail` of the loss note.
+/// The first admission check that an attached plate, a contour flange or a
+/// face plate fails. The kebab string of each variant is the pinned `detail` of the loss note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum PlateRefusal {
+    /// The label participants and children of a contour flange are not one planar
+    /// sketch and the plate, bend, and corner records in that order.
+    Members,
     /// The plate has no unique sheet-metal style record in its segment.
     Style,
-    /// The plate does not have the 17-property form.
+    /// The plate does not have a property count of its form.
     PropertyCount,
     /// The style and the plate come from different save-version majors.
     StyleVersion,
-    /// A property slot the form requires null is not null.
+    /// A property slot the form requires null is not null, or the attachment
+    /// list of a contour flange is unread.
     ReservedSlot,
-    /// Slot 16 is not the part-operation enumeration `(5, 3)`.
+    /// Slot 12 of a contour flange selects this many input edges.
+    EdgeAttached(usize),
+    /// Slot 16 is not the part operation of the form.
     PartOperation,
     /// Slot 6 is not a surface-body property.
     ResultBody,
@@ -33,6 +37,13 @@ pub(crate) enum PlateRefusal {
     AttachmentControl,
     /// Slot 1 or an attachment direction is not a stored direction.
     Direction,
+    /// Slot 1 of a face plate is not along the profile-plane normal.
+    DirectionNormal,
+    /// Slot 1 of a contour flange is not along the profile-plane normal.
+    TravelDirection,
+    /// The first attachment direction of a contour flange is not slot 1, or the
+    /// second is not a stored direction.
+    AttachmentDirection,
     /// Slot 1 is not antiparallel to the first attachment direction.
     PlateDirection,
     /// The first attachment direction is not along the sketch u or v axis.
@@ -45,9 +56,10 @@ pub(crate) enum PlateRefusal {
     ThicknessReference,
     /// An attachment Boolean has a value the form does not admit.
     AttachmentBoolean,
-    /// An attachment mode is not the enumeration `(9, 1)`.
+    /// An attachment mode is not the enumeration of the form.
     AttachmentMode,
-    /// The attachment state bytes are not `[1, 1, 1]`.
+    /// The attachment state bytes are not `[1, 1, 1]`, or the final byte of a
+    /// contour attachment is not 0.
     AttachmentStates,
     /// The optional extension state does not repeat the attachment operands.
     AttachmentExtension,
@@ -57,8 +69,18 @@ pub(crate) enum PlateRefusal {
     Transition,
     /// A dimension reference does not resolve to a positive or non-negative length.
     Length,
-    /// Slot 2 is not the along-normal thickness side.
+    /// Slot 3 of a contour flange is not a positive travel length.
+    Distance,
+    /// The thickness is not a positive length.
+    Thickness,
+    /// The attachment radius of a contour flange is not a nonnegative length.
+    Radius,
+    /// Slot 2 is not a thickness side of the form.
     Side,
+    /// The bend of a contour flange does not repeat the plate operands.
+    Bend,
+    /// The corner of a contour flange does not repeat the plate operands.
+    Corner,
     /// Slot 12 does not hold a list of selection wrappers over edge collections of edge items.
     SelectionList,
     /// The plate stores no attachment selection: a plate with null slots 5 and 12.
@@ -69,7 +91,8 @@ pub(crate) enum PlateRefusal {
     InputGeometry,
     /// The plate has no unique planar profile sketch.
     ProfileSketch,
-    /// The profile sketch has no closed whole-sketch region or placement.
+    /// The profile sketch has no placement or no curves of the form: a closed
+    /// region, or an open chain for a contour flange.
     Profile,
     /// The result collection does not resolve to one body.
     Result,
@@ -117,6 +140,16 @@ impl PlateRefusal {
             Self::Result => "result",
             Self::InputProducer => "input-producer",
             Self::BendPair => "bend-pair",
+            Self::Members => "members",
+            Self::EdgeAttached(_) => "edge-attached",
+            Self::DirectionNormal => "direction-normal",
+            Self::TravelDirection => "travel-direction",
+            Self::AttachmentDirection => "attachment-direction",
+            Self::Distance => "distance",
+            Self::Thickness => "thickness",
+            Self::Radius => "radius",
+            Self::Bend => "bend",
+            Self::Corner => "corner",
         }
     }
 }

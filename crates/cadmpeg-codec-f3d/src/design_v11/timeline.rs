@@ -6,8 +6,10 @@
 //! record, else of the scope that the stream's authored order places at the
 //! item's position: an object's owned `Base Feature` scope takes the object's
 //! position, and a `JointOrigin` scope takes the position of the `Assemble`
-//! envelope bound to it. A reverse-normal linked scope that is no item is a
-//! member of its own before the item that follows it. An item with no such
+//! envelope bound to it. A linked scope that is no item and that repeats the
+//! operation of an item in another component is a member of its own before the
+//! item that follows it, with the name, the suppression and the rolled-back
+//! flag of the item that links it. An item with no such
 //! scope is a feature of the family its record type establishes, or a native
 //! feature named by that type. A timeline group item is no feature: each
 //! group is a folder over the run of its member items.
@@ -32,7 +34,7 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::{self, Family};
-use crate::design::feature_project::scope_order::timeline_item_ordinals;
+use crate::design::feature_project::scope_order::{timeline_item_ordinals, TimelineRun};
 use crate::design::features::Feature as Stored;
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
@@ -46,7 +48,8 @@ use crate::records::feature::timeline_group::DesignTimelineGroup;
 #[derive(Default)]
 pub(super) struct Projected {
     /// One ordered timeline per timeline record that lists an item, in
-    /// stream and `MetaStream` order.
+    /// stream and `MetaStream` order, with the timelines of a flat pattern
+    /// after those of the design.
     pub(super) containers: Vec<Container>,
     /// The features of the items, in member order.
     pub(super) features: Vec<Feature>,
@@ -133,10 +136,13 @@ pub(super) fn project(
     groups: &[DesignTimelineGroup],
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, Projected>, CodecError> {
-    let mut streams = BTreeMap::<&str, Vec<&DesignFeatureTimeline>>::new();
+    let mut streams = BTreeMap::<(bool, &str), Vec<&DesignFeatureTimeline>>::new();
     for timeline in timelines {
         if let Some(stream) = native_stream(timeline.id()) {
-            streams.entry(stream).or_default().push(timeline);
+            streams
+                .entry((crate::ids::is_flat_pattern_stream(stream), stream))
+                .or_default()
+                .push(timeline);
         }
     }
     let mut scopes_of = HashMap::<&str, Vec<&DesignParameterScope>>::new();
@@ -161,7 +167,7 @@ pub(super) fn project(
         groups.sort_by_key(|group| group.record_index);
     }
     let mut documents = BTreeMap::<String, Projected>::new();
-    for (stream, mut records) in streams {
+    for ((_, stream), mut records) in streams {
         records.sort_by_key(|timeline| timeline.source_ordinal);
         let item_types = ItemTypes::new(types, stream);
         let stream_groups = groups_of.get(stream).map_or(&[][..], Vec::as_slice);
@@ -184,7 +190,9 @@ pub(super) fn project(
                 .or_default();
             let mut members = Vec::with_capacity(items.len());
             let mut rolled_back = Vec::with_capacity(items.len());
-            let mut positions = HashMap::<u64, usize>::new();
+            let mut positions = HashMap::<u64, (usize, usize)>::new();
+            let mut states = HashMap::<u64, (Option<Dimension<bool>>, Option<bool>)>::new();
+            let mut before = None;
             let entries = order.entries(&items.iter().map(|item| item.value).collect::<Vec<_>>());
             for entry in entries {
                 ctx.charge_entities(1, "project F3D v11 timeline item")?;
@@ -221,15 +229,29 @@ pub(super) fn project(
                         feature.suppressed = Some(Dimension::Literal(suppressed));
                     }
                 }
-                rolled_back.push(
-                    scope
-                        .and_then(|scope| scope.tail_flags)
-                        .or_else(|| tail.copied())
-                        .map(|flags| flags.rolled_back),
-                );
-                if let Entry::Item(record) = entry {
-                    positions.insert(record, members.len());
+                let mut after_marker = scope
+                    .and_then(|scope| scope.tail_flags)
+                    .or_else(|| tail.copied())
+                    .map(|flags| flags.rolled_back);
+                match entry {
+                    Entry::Item(record) => {
+                        positions.insert(record, (members.len(), members.len()));
+                        states.insert(record, (feature.suppressed.clone(), after_marker));
+                        before = Some(record);
+                    }
+                    Entry::Follower(record) => {
+                        if let Some((suppressed, rolled)) =
+                            order.leaders.get(&record).and_then(|item| states.get(item))
+                        {
+                            feature.suppressed.clone_from(suppressed);
+                            after_marker = *rolled;
+                        }
+                        if let Some((_, last)) = before.and_then(|item| positions.get_mut(&item)) {
+                            *last = members.len();
+                        }
+                    }
                 }
+                rolled_back.push(after_marker);
                 members.push(Member::Feature(feature.id.clone()));
                 let tail_key = stored.map_or_else(
                     || (stream.to_owned(), record),
@@ -318,8 +340,9 @@ fn rollback(
         .map_or(Rollback::End, Rollback::Before)
 }
 
-/// The folders of the timeline `id` whose member of each item record is at
-/// `positions`: one per group of `groups` whose members are items of this
+/// The folders of the timeline `id` whose members of each item record, the
+/// item and the linked scopes that follow it, are the run `positions`: one per
+/// group of `groups` whose members are items of this
 /// timeline, outermost first. A group whose members are not one run of the
 /// timeline, or whose run crosses the run of another group, charges a loss
 /// and has no folder. A group that no item of the timeline (`listed`) names
@@ -327,7 +350,7 @@ fn rollback(
 fn folders(
     id: &ContainerId,
     groups: &[&DesignTimelineGroup],
-    positions: &HashMap<u64, usize>,
+    positions: &HashMap<u64, (usize, usize)>,
     listed: &HashSet<u64>,
     losses: &mut Vec<LossNote>,
 ) -> Vec<Folder> {
@@ -338,14 +361,21 @@ fn folders(
             .iter()
             .filter_map(|member| positions.get(&u64::from(*member)).copied())
             .collect::<Vec<_>>();
-        let (Some(&first), Some(&last)) = (placed.iter().min(), placed.iter().max()) else {
+        let (Some(first), Some(last)) = (
+            placed.iter().map(|(first, _)| *first).min(),
+            placed.iter().map(|(_, last)| *last).max(),
+        ) else {
             continue;
         };
+        let held = placed
+            .iter()
+            .map(|(first, last)| last - first + 1)
+            .sum::<usize>();
         let (Ok(first), Ok(last)) = (u32::try_from(first), u32::try_from(last)) else {
             continue;
         };
         if placed.len() != group.members.len()
-            || usize::try_from(last - first).ok() != Some(placed.len() - 1)
+            || usize::try_from(last - first).ok() != Some(held - 1)
         {
             losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
                 "timeline {id}: the members of group {} are no run of its items; they stand in no folder",
@@ -378,8 +408,8 @@ fn folders(
     folders
 }
 
-/// One entry of a timeline's member run: an item, or a reverse-normal linked
-/// scope that is no item, which stands before the item that follows it.
+/// One entry of a timeline's member run: an item, or a linked scope that is no
+/// item, which stands before the item that follows it.
 enum Entry {
     Item(u64),
     Follower(u64),
@@ -401,6 +431,8 @@ struct StreamOrder<'a> {
     features: HashMap<u64, &'a Stored<'a>>,
     /// The position of each item or follower record.
     records: HashMap<u64, u64>,
+    /// The item of each follower that repeats the operation of the item.
+    leaders: HashMap<u64, u64>,
     /// The features placed at each position, in record order.
     placed: HashMap<u64, Vec<&'a Stored<'a>>>,
 }
@@ -414,7 +446,11 @@ impl<'a> StreamOrder<'a> {
             .map(|scope| (scope.record_index, *scope))
             .collect::<HashMap<_, _>>();
         // A stream whose items state no order places no feature either.
-        let records = timeline_item_ordinals(scopes, &by_record, run).unwrap_or_default();
+        let TimelineRun {
+            ordinals: records,
+            leaders,
+            ..
+        } = timeline_item_ordinals(scopes, &by_record, run).unwrap_or_default();
         let records = beside_thread_companions(records, stored);
         let mut placed = HashMap::<u64, Vec<&Stored<'_>>>::new();
         let mut features = HashMap::new();
@@ -432,6 +468,10 @@ impl<'a> StreamOrder<'a> {
                 .collect(),
             features,
             records,
+            leaders: leaders
+                .into_iter()
+                .map(|(record, item)| (u64::from(record), u64::from(item)))
+                .collect(),
             placed,
         }
     }

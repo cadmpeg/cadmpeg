@@ -82,23 +82,9 @@ pub(in crate::decode) fn section_arc_geometry(
     let center = points.get(&segment.center_id?)?;
     let first = points.get(&segment.point_ids()[0])?;
     let second = points.get(&segment.point_ids()[1])?;
-    let offset = |point: &[f64; 2]| [point[0] - center[0], point[1] - center[1]];
-    let first_offset = offset(first);
-    let second_offset = offset(second);
-    let first_radius = first_offset[0].hypot(first_offset[1]);
-    let second_radius = second_offset[0].hypot(second_offset[1]);
-    let scale = first_radius.max(second_radius);
-    if !first_radius.is_finite()
-        || !second_radius.is_finite()
-        || first_radius <= EPS_POINT_NONZERO
-        || (first_radius - second_radius).abs() > EPS_RADIUS_AGREEMENT * scale
-    {
-        return None;
-    }
-    let [center, first, second] =
-        [center, first, second].map(|point| Point2::new(point[0], point[1]));
-    let [start, end] = ccw_range(center, second, first)?;
-    SectionGeometry::arc(center, Length::new(first_radius)?, start, end).ok()
+    let radius = (first[0] - center[0]).hypot(first[1] - center[1]);
+    (radius > EPS_POINT_NONZERO).then_some(())?;
+    SectionArcCarrier::new(*center, radius)?.arc(*first, *second)
 }
 
 pub(in crate::decode) fn section_circle_geometry(
@@ -332,13 +318,46 @@ impl SectionArcCarrier {
         let center = self.center.get();
         ([center.u, center.v], self.radius.get())
     }
+
+    /// Whether `point` lies on the circle, within the relative agreement of a
+    /// saved section.
+    pub(super) fn holds(self, point: [f64; 2]) -> bool {
+        let (center, radius) = self.raw();
+        let distance = (point[0] - center[0]).hypot(point[1] - center[1]);
+        distance.is_finite()
+            && (distance - radius).abs() <= EPS_RADIUS_AGREEMENT * radius.max(distance)
+    }
+
+    /// The arc with the ends `first` and `second`, which runs counterclockwise
+    /// from the second to the first. `None` where an end is off the circle.
+    pub(super) fn arc(self, first: [f64; 2], second: [f64; 2]) -> Option<SectionGeometry> {
+        (self.holds(first) && self.holds(second)).then_some(())?;
+        let [start_angle, end_angle] = ccw_range(
+            self.center.get(),
+            Point2::new(second[0], second[1]),
+            Point2::new(first[0], first[1]),
+        )?;
+        Some(SectionGeometry::Arc {
+            center: self.center,
+            radius: self.radius,
+            start_angle,
+            end_angle,
+        })
+    }
 }
 
 pub(in crate::decode) fn saved_section_arc_carrier(
     definition: &crate::feature::definitions::FeatureDefinition,
     segment: &crate::feature::definitions::FeatureSegment,
 ) -> Option<SectionArcCarrier> {
-    let arc = saved_section_arc_record(definition, segment)?;
+    saved_arc_carrier(saved_section_arc_record(definition, segment)?)
+}
+
+/// The circle of a saved arc. Its ends give a radius that is not stored, or
+/// one coordinate of the center that is not.
+fn saved_arc_carrier(
+    arc: &crate::feature::definitions::FeatureSavedArc,
+) -> Option<SectionArcCarrier> {
     let [center_u, center_v, _] = arc.center;
     if let ([Some(center_u), Some(center_v)], Some(radius)) = (
         [center_u, center_v],
@@ -397,61 +416,21 @@ pub(in crate::decode) fn saved_section_arc_carrier(
     SectionArcCarrier::new([center_u, center_v], radius)
 }
 
-/// The arc facts recovered from a saved-section row.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(in crate::decode) struct SavedSectionArc {
-    pub(in crate::decode) center: cadmpeg_ir::units::FinitePoint2,
-    pub(in crate::decode) radius: cadmpeg_ir::scalar::PositiveLength,
-    pub(in crate::decode) start_angle: Angle,
-    pub(in crate::decode) end_angle: Angle,
-}
-
-impl SavedSectionArc {
-    fn into_geometry(self) -> Option<SectionGeometry> {
-        SectionGeometry::arc(
-            self.center.into(),
-            self.radius.into(),
-            self.start_angle,
-            self.end_angle,
-        )
-        .ok()
-    }
+fn saved_arc_geometry(
+    arc: &crate::feature::definitions::FeatureSavedArc,
+) -> Option<SectionGeometry> {
+    let [[Some(first_u), Some(first_v), _], [Some(second_u), Some(second_v), _]] = arc.endpoints
+    else {
+        return None;
+    };
+    saved_arc_carrier(arc)?.arc([first_u, first_v], [second_u, second_v])
 }
 
 pub(in crate::decode) fn saved_section_arc(
     definition: &crate::feature::definitions::FeatureDefinition,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SavedSectionArc> {
-    let arc = saved_section_arc_record(definition, segment)?;
-    let carrier = saved_section_arc_carrier(definition, segment)?;
-    let ([center_u, center_v], radius) = carrier.raw();
-    let [[Some(first_u), Some(first_v), _], [Some(second_u), Some(second_v), _]] = arc.endpoints
-    else {
-        return None;
-    };
-    let first = [first_u - center_u, first_v - center_v];
-    let second = [second_u - center_u, second_v - center_v];
-    let first_radius = first[0].hypot(first[1]);
-    let second_radius = second[0].hypot(second[1]);
-    let scale = radius.max(first_radius).max(second_radius);
-    if !first_radius.is_finite()
-        || !second_radius.is_finite()
-        || (first_radius - radius).abs() > EPS_RADIUS_AGREEMENT * scale
-        || (second_radius - radius).abs() > EPS_RADIUS_AGREEMENT * scale
-    {
-        return None;
-    }
-    let [start_angle, end_angle] = ccw_range(
-        carrier.center.get(),
-        Point2::new(second_u, second_v),
-        Point2::new(first_u, first_v),
-    )?;
-    Some(SavedSectionArc {
-        center: carrier.center,
-        radius: carrier.radius,
-        start_angle,
-        end_angle,
-    })
+) -> Option<SectionGeometry> {
+    saved_arc_geometry(saved_section_arc_record(definition, segment)?)
 }
 
 pub(in crate::decode) fn saved_section_segment_point_coordinates(
@@ -469,8 +448,9 @@ pub(in crate::decode) fn saved_section_segment_point_coordinates(
             ])
         }
         crate::feature::definitions::FeatureSegmentKind::Arc(_) => {
-            let center = *saved_section_arc(definition, segment)?.center.as_raw();
             let arc = saved_section_arc_record(definition, segment)?;
+            saved_arc_geometry(arc)?;
+            let center = saved_arc_carrier(arc)?.center.get();
             let [[Some(first_u), Some(first_v), _], [Some(second_u), Some(second_v), _]] =
                 arc.endpoints
             else {
@@ -518,41 +498,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             ))
         }
         crate::feature::definitions::FeatureSavedEntity::Arc(arc) => {
-            let ([Some(center_u), Some(center_v)], Some(radius)) = (
-                [arc.center[0], arc.center[1]],
-                arc.radius.filter(|radius| *radius > EPS_POINT_NONZERO),
-            ) else {
-                return None;
-            };
-            let [[Some(first_u), Some(first_v), _], [Some(second_u), Some(second_v), _]] =
-                arc.endpoints
-            else {
-                return None;
-            };
-            let first = [first_u - center_u, first_v - center_v];
-            let second = [second_u - center_u, second_v - center_v];
-            let scale = radius
-                .max(first[0].hypot(first[1]))
-                .max(second[0].hypot(second[1]));
-            if ![radius, first[0], first[1], second[0], second[1], scale]
-                .into_iter()
-                .all(f64::is_finite)
-                || (first[0].hypot(first[1]) - radius).abs() > EPS_RADIUS_AGREEMENT * scale
-                || (second[0].hypot(second[1]) - radius).abs() > EPS_RADIUS_AGREEMENT * scale
-            {
-                return None;
-            }
-            let center = Point2::new(center_u, center_v);
-            let [start, end] = ccw_range(
-                center,
-                Point2::new(second_u, second_v),
-                Point2::new(first_u, first_v),
-            )?;
-            Some((
-                arc.entity_id,
-                SectionGeometry::arc(center, Length::new(radius)?, start, end).ok()?,
-                arc.offset,
-            ))
+            Some((arc.entity_id, saved_arc_geometry(arc)?, arc.offset))
         }
         crate::feature::definitions::FeatureSavedEntity::Circle(circle) => {
             let ([Some(center_u), Some(center_v)], Some(radius)) = (
@@ -857,7 +803,7 @@ pub(in crate::decode) fn resolved_section_segment_geometry_with_missing_line(
 ) -> Option<SectionGeometry> {
     let stored = section_segment_geometry(points, segment);
     let saved = saved_section_line_geometry(definition, segment)
-        .or_else(|| saved_section_arc(definition, segment).and_then(SavedSectionArc::into_geometry))
+        .or_else(|| saved_section_arc(definition, segment))
         .or_else(|| {
             missing_line
                 .filter(|(offset, _)| *offset == segment.offset)

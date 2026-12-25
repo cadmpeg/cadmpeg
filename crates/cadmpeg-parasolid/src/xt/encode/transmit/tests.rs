@@ -28,6 +28,21 @@ fn a_written_length_reads_back_to_its_millimetre_value() {
     assert!(product_misses > 0);
 }
 
+#[test]
+fn a_weighted_pole_beyond_the_real_range_is_refused() {
+    let poles = super::weighted_metres_vec(
+        cadmpeg_ir::math::Point3::new(1.0e300, 0.0, 0.0),
+        1.0e20,
+        &profile(),
+    );
+    let mut out = super::Sink {
+        bytes: Vec::new(),
+        declared: None,
+    };
+    assert!(super::write_real_array(&mut out, 2, &poles).is_err());
+    assert!(out.is_empty());
+}
+
 fn cube_stream() -> Vec<u8> {
     let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let profile = profile();

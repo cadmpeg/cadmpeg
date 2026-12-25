@@ -357,8 +357,6 @@ pub(crate) mod zlb_wrapper_header {
         0x23, 0x1d, 0xd5, 0x71, 0xda, 0x81, 0x48, 0xa2, 0xa8, 0x58, 0x98, 0xb2, 0x1b, 0x89, 0xef,
         0x99,
     ];
-    /// Offset of `uncompressed_size` (`u32`, little-endian). Spec §1.
-    pub(crate) const UNCOMPRESSED_SIZE: usize = 16;
     /// Offset of `zlib_member_size` (`u32`, little-endian). Spec §1.
     pub(crate) const ZLIB_MEMBER_SIZE: usize = 20;
 }
@@ -3742,34 +3740,6 @@ pub(crate) mod display_lists_extended_metadata {
     pub(crate) const FACE_KEY: usize = 100;
 }
 
-/// Byte offsets for the `parasolid_nurbs_curve_short` record.
-///
-/// Spec §2. Record length 25 B.
-///
-/// ```text
-/// Offsets begin after the type and optional first-of-type schema marker. This layout uses short XMT/pointer fields; extended indices shift subsequent fields.
-/// ```
-pub(crate) mod parasolid_nurbs_curve_short {
-    /// Record length in bytes. Spec §2.
-    pub(crate) const LEN: usize = 25;
-}
-
-/// Byte offsets for the `parasolid_construction_prefix` record.
-///
-/// Spec §2. Record length 8 B.
-///
-/// ```text
-/// Relative to the end of the schema token. Zero user-field width and a first BODY define this supported construction-stream prefix.
-/// ```
-pub(crate) mod parasolid_construction_prefix {
-    /// Record length in bytes. Spec §2.
-    pub(crate) const LEN: usize = 8;
-    /// Stated value of `user_field_width` (`u32`). Spec §2.
-    pub(crate) const USER_FIELD_WIDTH_VALUE: u32 = 0x0000_0000;
-    /// Stated value of `first_node_type` (`u16`). Spec §2.
-    pub(crate) const FIRST_NODE_TYPE_VALUE: u16 = 0x000c;
-}
-
 /// Byte offsets for the `visual_component_body_prefix` record.
 ///
 /// Spec §8. Record length 17 B.
@@ -4645,6 +4615,14 @@ pub(crate) mod sweep_options {
     pub(crate) const SECTION_WORD_VALUE: u16 = 0x0000;
     /// Offset of `diameter` (`f64`, little-endian). Spec §2.
     pub(crate) const DIAMETER: usize = 90;
+    /// Offset of `scale` (`f64`, little-endian). Spec §2.
+    pub(crate) const SCALE: usize = 8;
+    /// Stated value of `scale` (`f64`). Spec §2.
+    pub(crate) const SCALE_VALUE: f64 = 1.0;
+    /// Offset of `thin` (`u8`). Spec §2.
+    pub(crate) const THIN: usize = 35;
+    /// Offset of `wall_type` (`u32`, little-endian). Spec §2.
+    pub(crate) const WALL_TYPE: usize = 52;
 }
 
 /// Byte offsets for the `sweep_reference_blob_trailer` record.

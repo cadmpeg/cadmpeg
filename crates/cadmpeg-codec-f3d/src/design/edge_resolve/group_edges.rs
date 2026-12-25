@@ -23,6 +23,7 @@ use crate::records::topology::construction::{
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::topology::historical_context::AsmFaceBoundary;
+use cadmpeg_core::matching;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::EdgeId;
@@ -590,30 +591,28 @@ pub(crate) fn bind(
                 } else {
                     None
                 };
-                let (bound, assumed) = if peeled.is_none()
-                    && whole
-                    && equal_radius_blend_groups.contains(&group.id)
-                {
-                    let clause_edges = group
-                        .members()
-                        .iter()
-                        .map(|member| {
-                            find_group_operand(group, member.value, operands)
-                                .map_or(&[][..], |operand| operand.clause_edge_slots.as_slice())
-                        })
-                        .collect::<Vec<_>>();
-                    match clause_member_slots(&members, &clause_edges, slots) {
-                        Some(bound) => (Some(bound), None),
-                        None => (
-                            None,
-                            blend_member_slots(&members, &clause_edges, slots).or_else(|| {
-                                blend_member_slots(&members, &vec![&[][..]; members.len()], slots)
-                            }),
-                        ),
-                    }
-                } else {
-                    (None, None)
-                };
+                let (bound, assumed) =
+                    if peeled.is_none() && whole && equal_radius_blend_groups.contains(&group.id) {
+                        let clause_edges = group
+                            .members()
+                            .iter()
+                            .map(|member| {
+                                find_group_operand(group, member.value, operands)
+                                    .map_or(&[][..], |operand| operand.clause_edge_slots.as_slice())
+                            })
+                            .collect::<Vec<_>>();
+                        match clause_member_slots(&members, &clause_edges, slots) {
+                            Some((bound, true)) => (Some(bound), None),
+                            Some((assumed, false)) => (None, Some(assumed)),
+                            None => {
+                                let unbound = vec![&[][..]; members.len()];
+                                let in_order = clause_member_slots(&members, &unbound, slots);
+                                (None, in_order.map(|(assumed, _)| assumed))
+                            }
+                        }
+                    } else {
+                        (None, None)
+                    };
                 if assumed.is_some() {
                     losses.push(crate::loss::F3dLossCode::FeatureFilletMemberEdgeOrderAssumed.note(
                         format!(
@@ -1015,59 +1014,32 @@ fn clause_allows(clause: &[i64], edge: i64) -> bool {
     clause.is_empty() || clause.contains(&edge)
 }
 
-/// The one assignment of the unstated edges that the endpoint clauses of the
-/// member recipes allow. `None` when they allow no assignment or several.
+/// Each member with an edge of its own, and whether no other assignment
+/// exists. In member order, a member without an edge takes the first free edge
+/// in slot order that its endpoint clauses allow, and earlier members exchange
+/// theirs where a later one has none left. `None` when the clauses allow no
+/// assignment.
 fn clause_member_slots(
     members: &[Option<i64>],
     clause_edges: &[&[i64]],
     slots: &[i64],
-) -> Option<Vec<Option<i64>>> {
-    let mut remaining = unstated_edges(members, slots)?;
+) -> Option<(Vec<Option<i64>>, bool)> {
+    let remaining = unstated_edges(members, slots)?;
+    let open = (0..members.len())
+        .filter(|&position| members[position].is_none())
+        .collect::<Vec<_>>();
+    let choices = |item: usize| {
+        let clause = clause_edges[open[item]];
+        let free = remaining.iter().copied();
+        free.filter(move |&edge| clause_allows(clause, edge))
+    };
+    let matching = matching::complete(open.len(), choices)?;
+    let only = matching.is_only(choices);
     let mut assigned = members.to_vec();
-    // A unique assignment always leaves a member with one free edge.
-    while !remaining.is_empty() {
-        let (position, edge) = assigned
-            .iter()
-            .zip(clause_edges)
-            .enumerate()
-            .filter(|(_, (own, _))| own.is_none())
-            .find_map(|(position, (_, clause))| {
-                let mut free = remaining
-                    .iter()
-                    .copied()
-                    .filter(|edge| clause_allows(clause, *edge));
-                let edge = free.next()?;
-                free.next().is_none().then_some((position, edge))
-            })?;
+    for (&position, edge) in open.iter().zip(matching.into_partners()) {
         assigned[position] = Some(edge);
-        remaining.remove(&edge);
     }
-    Some(assigned)
-}
-
-/// The members with the unstated edges in increasing slot order. Each member
-/// takes the first free edge that its endpoint clauses allow.
-fn blend_member_slots(
-    members: &[Option<i64>],
-    clause_edges: &[&[i64]],
-    slots: &[i64],
-) -> Option<Vec<Option<i64>>> {
-    let mut remaining = unstated_edges(members, slots)?;
-    members
-        .iter()
-        .zip(clause_edges)
-        .map(|(own, clause)| {
-            if own.is_some() {
-                return Some(*own);
-            }
-            let edge = remaining
-                .iter()
-                .copied()
-                .find(|edge| clause_allows(clause, *edge))?;
-            remaining.remove(&edge);
-            Some(Some(edge))
-        })
-        .collect()
+    Some((assigned, only))
 }
 
 #[cfg(test)]

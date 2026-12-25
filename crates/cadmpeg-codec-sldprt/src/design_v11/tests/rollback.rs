@@ -766,3 +766,29 @@ fn an_imported_current_body_is_outside_the_empty_partitions_index_space() {
     assert_eq!(content.delta.records.bodies.len(), 1);
     assert_ne!(current.bodies[0], content.delta.records.bodies[0].id);
 }
+
+/// The session admits the records that an evaluation keeps of a stored state, and refuses the
+/// decode where they do not fit.
+#[test]
+fn the_kept_records_of_a_stored_state_are_admitted() {
+    use cadmpeg_core::decode::test_support::charged_at;
+    use cadmpeg_core::decode::ResourceDimension;
+
+    let bytes = earlier_sphere_fixture(SphereTip::Changed);
+    let (result, admitted) = charged_at(
+        ResourceDimension::Entities,
+        "admit SLDPRT stored state records",
+        || {
+            SldprtCodec
+                .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+                .unwrap()
+        },
+    );
+    let [state] = result.ir().design.evaluations.as_slice() else {
+        panic!("one stored state")
+    };
+    let delta = &state.content.as_ref().unwrap().delta;
+    let records = delta.records.entity_count() + delta.removed.len();
+    assert!(records > 0);
+    assert_eq!(admitted, u64::try_from(records).unwrap());
+}

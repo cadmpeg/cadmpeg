@@ -2,6 +2,9 @@
 //! Draft, pattern, split, thread, and legacy face resolution.
 
 use super::body_closures::stable_ref;
+use super::brep_source::{
+    active_brep_face_matches_source, entity_in_brep_source, historical_brep_source,
+};
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use super::topology_cache::TopologyQueryCache;
 use super::{
@@ -44,15 +47,7 @@ pub(super) fn draft_surface_geometry(
     topology: &crate::history_records::AsmHistoricalTopology,
     face: i64,
 ) -> Option<DraftSurfaceGeometry> {
-    let mut bindings = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face)
-        .map(|binding| binding.carrier);
-    let carrier = bindings.next()?;
-    if bindings.next().is_some() {
-        return None;
-    }
+    let carrier = super::topology_rows::surface_of_face(topology, face)?;
     if let Some(plane) = topology
         .surface_planes
         .iter()
@@ -553,19 +548,6 @@ pub(super) fn cyclic_point_subsequence(
     reversed_matches
 }
 
-pub(crate) fn active_brep_face_matches_source(
-    face: &cadmpeg_ir::ids::FaceId,
-    source: &str,
-) -> bool {
-    face.as_str().starts_with("f3d:brep:entity#") || entity_in_brep_source(face.as_str(), source)
-}
-
-pub(super) fn entity_in_brep_source(id: &str, source: &str) -> bool {
-    id.strip_prefix("f3d:brep/")
-        .and_then(|tail| tail.strip_prefix(source))
-        .is_some_and(|tail| tail.starts_with('/'))
-}
-
 #[derive(Debug, PartialEq)]
 pub(super) enum LegacyFaceResolution {
     Historical(i64),
@@ -612,15 +594,6 @@ pub(super) fn select_legacy_extrude_face_candidate(
     } else {
         None
     }
-}
-
-pub(crate) fn historical_brep_source(state_id: &str) -> Option<&str> {
-    state_id
-        .rsplit_once("/BREP.")
-        .or_else(|| state_id.rsplit_once("BREP."))?
-        .1
-        .split_once(":asm-")
-        .map(|(source, _)| source)
 }
 
 pub(super) fn resolve_direct_face_recipe_clauses(

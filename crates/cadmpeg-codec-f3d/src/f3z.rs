@@ -21,6 +21,7 @@ mod archive;
 mod derives;
 mod member_keys;
 pub(crate) mod merge;
+pub(crate) mod native_ids;
 mod session;
 
 pub use session::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
@@ -641,7 +642,7 @@ fn finalize_result(
                         history_owners: &job.owners,
                         fidelity: &source_fidelity,
                     };
-                    let tails = tails_index.tails(&job.scopes);
+                    let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
                     crate::design_v11::states::prepare_projection_with_workers_and_ids(
                         run_ctx,
                         ir_ref,
@@ -791,11 +792,7 @@ fn finalize_result(
                     committed += 1;
                     continue;
                 }
-                let order: Vec<usize> =
-                    lpt_job_order(wave_count, |offset| job_weights[committed + offset])
-                        .into_iter()
-                        .map(|offset| committed + offset)
-                        .collect();
+                let wave: Vec<usize> = (committed..wave_end).collect();
                 let outer_workers = wave_count.min(max_light_wave);
                 let inner_workers = (workers / outer_workers).clamp(1, 4);
                 let forks = ctx.fork_each_with(
@@ -803,7 +800,7 @@ fn finalize_result(
                         workers: outer_workers,
                         max_inflight_weight: Some(LIGHT_WAVE_INFLIGHT_WEIGHT),
                     },
-                    &order,
+                    &wave,
                     |&idx| job_weights[idx],
                     |local, &idx| {
                         let job = &jobs[idx];
@@ -816,25 +813,14 @@ fn finalize_result(
                         Some(result.map_err(|error| error.to_string()))
                     },
                 );
-                let mut slots: Vec<Option<_>> = (0..wave_count).map(|_| None).collect();
-                for (fork, &idx) in forks.into_iter().zip(&order) {
-                    slots[idx - committed] = Some(fork);
-                }
-                let wave_start = committed;
-                let mut wave_refused = false;
-                for (offset, slot) in slots.iter_mut().enumerate() {
-                    let Some(fork) = slot.take() else {
-                        wave_refused = true;
-                        break;
-                    };
+                for fork in forks {
                     if !ctx.commit_fork(&fork) {
-                        wave_refused = true;
                         break;
                     }
-                    settle(&mut ir, wave_start + offset, fork.value)?;
+                    settle(&mut ir, committed, fork.value)?;
                     committed += 1;
                 }
-                if wave_refused {
+                if committed < wave_end {
                     break;
                 }
             }
@@ -858,7 +844,7 @@ fn finalize_result(
                         history_owners: &job.owners,
                         fidelity: &source_fidelity,
                     };
-                    let tails = tails_index.tails(&job.scopes);
+                    let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
                     crate::design_v11::states::add_owned_states(
                         ctx,
                         &ir,
@@ -897,15 +883,9 @@ fn finalize_result(
                 }
             })
             .collect();
-        let shared_picks_base = (!requests.is_empty())
-            .then(|| crate::design_v11::state_picks::SharedBaseGeometry::new(&ir.geometry));
-        let mut resolved = crate::design_v11::state_picks::resolve_scopes(
-            &mut ir,
-            shared_picks_base.as_ref(),
-            &records,
-            &requests,
-        )?
-        .into_iter();
+        let mut resolved =
+            crate::design_v11::state_picks::resolve_scopes(&mut ir, &records, &requests)?
+                .into_iter();
         let mut cleared = std::collections::BTreeSet::new();
         for member in pending_picks {
             body.losses.extend(member.losses);
@@ -945,6 +925,9 @@ fn finalize_result(
     if projected.states_omitted {
         body.omit(Product::StoredStates);
     }
+    if ctx.wants(Product::ModelingHistory) {
+        crate::decode::report_unstated_embosses(&ir, &mut body.losses);
+    }
     crate::design_v11::mark_incomplete_scopes(&mut ir, &mut body.losses);
     crate::geometry_admission::record_projected(&mut body.coverage, projected.line_endpoints);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
@@ -968,24 +951,6 @@ fn finalize_result(
         body,
         source_fidelity,
     })
-}
-
-fn lpt_job_order(count: usize, size: impl Fn(usize) -> u64) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..count).collect();
-    order.sort_by_key(|&idx| (std::cmp::Reverse(size(idx)), idx));
-    order
-}
-
-#[cfg(test)]
-mod lpt_tests {
-    use super::lpt_job_order;
-
-    #[test]
-    fn lpt_job_order_sorts_descending_with_index_tie_break() {
-        let sizes = [10_u64, 50, 50, 5, 100, 10];
-        let order = lpt_job_order(sizes.len(), |idx| sizes[idx]);
-        assert_eq!(order, vec![4, 1, 2, 0, 5, 3]);
-    }
 }
 
 #[cfg(test)]

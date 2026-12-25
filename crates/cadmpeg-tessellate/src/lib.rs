@@ -34,6 +34,7 @@ mod triangulate;
 
 pub use face::{CoedgeTrace, FaceMesh, Refusal};
 pub use pcurve::DerivedPcurve;
+pub use triangulate::polygon;
 
 use std::collections::{HashMap, HashSet};
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::test_geometry::{self};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 use cadmpeg_ir::annotations::Annotations;
@@ -9,7 +10,7 @@ use cadmpeg_ir::geometry::analytic::{
 };
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
@@ -930,7 +931,7 @@ fn context(ir: &CadIr) -> &IntcurveSupportContext {
 }
 
 fn line_pcurve(origin: Point2, direction: Point2) -> PcurveGeometry {
-    PcurveGeometry::Line(LinePcurve::try_new(origin, direction).expect("line"))
+    test_geometry::line_pcurve(origin, direction)
 }
 
 /// The edge is the helix `(3 cos t, 3 sin t, 2 t)`.
@@ -1519,8 +1520,8 @@ fn hints_rejects_far_start_and_hinted_distance_falls_back_globally() {
     let samples = [ORIGIN, Point3::new(10.0, 0.0, 0.0)];
     let ir = edge_between([plane(ORIGIN, Z, X), plane(ORIGIN, Y, X)], &samples, false);
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-    let surfaces = super::first_by_id(ir.geometry.surfaces.iter().map(|s| (&s.id, s)));
-    let curves = super::first_by_id(ir.geometry.curves.iter().map(|c| (&c.id, c)));
+    let surfaces = crate::places::first_by_id(ir.geometry.surfaces.iter().map(|s| (&s.id, s)));
+    let curves = crate::places::first_by_id(ir.geometry.curves.iter().map(|c| (&c.id, c)));
     let s0 = super::Support::new(
         &index,
         surfaces[&ir.geometry.surfaces[0].id],

@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::construction::ScalarDimension;
+use std::f64::consts::TAU;
+
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
@@ -15,18 +17,18 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::stated_relation::{
-    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement, StoredOperand,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::records::{self, only, Records};
-use super::relations::{native_name, native_operands, operand_options};
+use super::relations::{native_name, operand_options};
 use super::{Context, Sketches};
 use crate::design_read::spatial_sketches::{
     self as record, SpatialSketchConstraintDefinitionInput as Kind,
@@ -115,6 +117,11 @@ pub(super) fn restate(
             restated.helper_points.insert(entity.id().clone(), helper);
         }
         let curve = curve(&entity.geometry);
+        let shape = match entity.geometry.definition() {
+            Geometry::Point { .. } => "point",
+            Geometry::Line { .. } => "line",
+            Geometry::Arc(_) => "arc",
+        };
         if curve.is_none() {
             restated.native_entities.push(entity.id().clone());
         }
@@ -123,7 +130,7 @@ pub(super) fn restate(
             sketch: read.id.clone(),
             definition: curve.map_or_else(
                 || EntityDefinition::Defined {
-                    form: Box::new(EntityForm::Native(native_name("line"))),
+                    form: Box::new(EntityForm::Native(native_name(shape))),
                     solved: None,
                 },
                 EntityDefinition::Free,
@@ -168,6 +175,7 @@ pub(super) fn restate(
                     between: [(point, None), (line, None)],
                     along: DistanceAxis::Aligned,
                     doubled: false,
+                    signed: false,
                 },
                 Vec::new(),
                 NativeOptions::new(),
@@ -179,10 +187,12 @@ pub(super) fn restate(
             } => (
                 native_kind.as_str(),
                 StatedRelation::Other(Vec::new()),
-                native_operands(operands, at, |operand| {
-                    let native = operand.native_ref.as_deref()?;
-                    carried.get(native).map(|id| (*id).clone())
-                }),
+                StoredOperand::operands(
+                    &cadmpeg_ir::codec_id!("sldprt"),
+                    at,
+                    operands.iter().map(StoredOperand::from),
+                    |operand| Some(Operand::Entity((*carried.get(operand.record?)?).clone())),
+                ),
                 operand_options(operands),
             ),
         };
@@ -214,14 +224,37 @@ fn curve(geometry: &record::SpatialSketchGeometry) -> Option<SpatialCurve> {
     match geometry.definition() {
         Geometry::Point { position } => Some(SpatialCurve::Point(*position)),
         Geometry::Line { start, end } => {
-            let along = end.get().vector_from(start.get());
-            let direction = UnitVector3::normalized_nonzero(FiniteVector3::new(along)?)?;
-            Some(SpatialCurve::Bounded(BoundedCurve {
-                carrier: InlineCurve::Line(LineCurve::new(*start, direction)),
-                range: Some(IncreasingParameterInterval::new([0.0, along.norm()])?),
-            }))
+            BoundedCurve::segment(*start, *end).map(SpatialCurve::Bounded)
         }
+        Geometry::Arc(arc) => arc_curve(arc),
     }
+}
+
+/// The circle of `arc` with its start at the parameter zero.
+fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
+    let center = arc.center.get();
+    let [first, last] = [arc.start, arc.end].map(|end| end.get().vector_from(center));
+    let radius = first.norm();
+    let normal = arc.normal;
+    // The start can depart from the plane of the normal by the tolerance of the arc.
+    let along = first.dot(normal);
+    let across = Vector3::new(
+        first.x - along * normal.x,
+        first.y - along * normal.y,
+        first.z - along * normal.z,
+    );
+    let across = *UnitVector3::normalized(across)?.as_raw();
+    let angle = first.cross(last).dot(normal).atan2(first.dot(last));
+    let turn = if arc.start == arc.end {
+        TAU
+    } else {
+        angle.rem_euclid(TAU)
+    };
+    let circle = CircleCurve::try_new(center, normal, across, radius).ok()?;
+    Some(SpatialCurve::Bounded(BoundedCurve {
+        carrier: InlineCurve::Circle(circle),
+        range: Some(IncreasingParameterInterval::new([0.0, turn])?),
+    }))
 }
 
 /// The parameter that the dimension `kind` names and the quantity it
@@ -257,6 +290,36 @@ impl SketchPlaces<Spatial> for Places<'_> {
         Some(match self.0.get(entity)?.definition() {
             Geometry::Point { .. } => EntityClass::Point,
             Geometry::Line { .. } => EntityClass::Line,
+            Geometry::Arc(_) => EntityClass::Circle,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
+
+    use super::{arc_curve, record};
+
+    /// The stored points of an arc can depart from one circle by a rounding.
+    #[test]
+    fn an_arc_with_rounded_points_has_a_circle() {
+        const DEPARTURE: f64 = 5.0e-6;
+        let points = |start: [f64; 3], pole: [f64; 3]| {
+            [start, [0.0, 10.0, 0.0], [0.0; 3], pole]
+                .map(|[x, y, z]| FinitePoint3::new(Point3::new(x, y, z)).unwrap())
+        };
+        for (start, pole) in [
+            ([10.0, 0.0, 0.0], [0.0, 0.0, 10.0 + DEPARTURE]),
+            ([10.0, 0.0, DEPARTURE], [0.0, 0.0, 10.0]),
+        ] {
+            for reversed in [false, true] {
+                let arc = record::SpatialArc::from_points(points(start, pole), reversed);
+                let arc = arc.expect("an arc within the tolerance");
+                assert!((arc.normal.norm() - 1.0).abs() < 1.0e-12);
+                assert!(arc_curve(&arc).is_some());
+            }
+        }
     }
 }

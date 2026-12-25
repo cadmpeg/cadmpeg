@@ -29,15 +29,16 @@ use super::Reader;
 use crate::classification::{classify, FeatureClass};
 use crate::design_v11::sketch::{model_point, off_plane};
 use crate::history::literals::{
-    parse_length_mm, parse_point3_mm, parse_vector3, strip_diameter_modifier, valid_direction,
+    parse_point3_mm, parse_positive_length_mm, parse_vector3, strip_diameter_modifier,
+    valid_direction, DimensionText, DisplayNumber,
 };
 use crate::records;
 use crate::resolved_features::hole_profile::{
-    drawn_hole, DrawnHole, HoleHead as Head, HoleTip, Shown,
+    DrawnHole, HoleHead as Head, HoleTip, ProfileSizes, Shown,
 };
 use crate::resolved_features::holes::catalog::{EndCondition, Family, HoleData, TypeEnd};
 use crate::resolved_features::holes::{
-    axial_hole_profile, stated_recesses, thread_major_diameter, ProfileGeometry,
+    outlined_hole, stated_recesses, thread_major_diameter, ProfileGeometry,
 };
 use crate::resolved_features::transforms::Frame;
 use crate::sole::sole;
@@ -414,20 +415,17 @@ pub(super) fn hole_profile<'a>(
         match held {
             Some((kind, Some(value))) if *kind == LENGTH => PositiveLength::new(*value),
             Some((kind, _)) if *kind != LENGTH && !matches!(kind, ValueKind::Native(_)) => None,
-            _ => crate::history::literals::parse_length_mm(
-                strip_diameter_modifier(text).unwrap_or(text),
-            )
-            .and_then(|value| PositiveLength::try_from(value).ok())
-            .or_else(|| {
+            _ => parse_positive_length_mm(DimensionText::of(text).number).or_else(|| {
                 let (factor, quantity) = context.entries.length_unit?.canonical();
                 if quantity != cadmpeg_ir::design::units::Quantity::LENGTH {
                     return None;
                 }
-                PositiveLength::new(super::super::parameters::bare_display_number(text)? * factor)
+                PositiveLength::new(DisplayNumber::of(text)?.number * factor)
             }),
         }
     };
-    if let Some(hole) = drawn_hole(profile, &length) {
+    let sizes = ProfileSizes::of(profile, &length)?;
+    if let Some(hole) = sizes.drawn_hole() {
         return Some(ProfileEvidence::Dimensions(hole));
     }
     let sketch = context
@@ -446,7 +444,7 @@ pub(super) fn hole_profile<'a>(
             _ => {}
         }
     }
-    axial_hole_profile(profile, &geometry, &length).map(ProfileEvidence::Geometry)
+    outlined_hole(&sizes, &geometry).map(ProfileEvidence::Geometry)
 }
 
 /// A hole start from `candidate`. A face whose walk stopped inside the
@@ -1017,16 +1015,36 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if let Some(thread) = thread.as_mut() {
         thread.standard = standard.take();
     }
-    let targets = context
-        .read
-        .objects
-        .hole_bodies
-        .get(&reader.record.id)
-        .and_then(|ids| scope_bodies(ids))
-        .map_or_else(
-            || Targets::unread(Anchor::Input),
-            |picks| Targets::Selected(reader.selection(picks)),
-        );
+    let ids = context.read.objects.hole_bodies.get(&reader.record.id);
+    let named = context.read.objects.hole_targets.get(&reader.record.id);
+    let named = named.and_then(|named| reader.body_picks(&named.iter().collect::<Vec<_>>()));
+    let targets = if let Some(bodies) = named {
+        // The identifiers are more than the bodies that the hole names, so they do not
+        // name the same selection.
+        let mut bodies = bodies;
+        let ids = ids.filter(|ids| !ids.is_empty());
+        let ids = ids.map(|ids| vec![super::body::local_ids(ids)]);
+        bodies.native = ids.and_then(|ids| ids.try_into().ok());
+        if bodies.native.is_some() {
+            reader.out.hole_body_ids.push(reader.feature.id.clone());
+        }
+        Targets::Selected(bodies)
+    } else {
+        let chained = context.read.objects.hole_makers.get(&reader.record.id);
+        let chained = chained.and_then(|makers| chained_bodies(&reader, makers));
+        match (chained, ids) {
+            (Some(picks), Some(ids)) => {
+                let mut bodies = reader.selection(picks);
+                bodies.native = vec![super::body::local_ids(ids)].try_into().ok();
+                reader.out.hole_chains.push(reader.feature.id.clone());
+                Targets::Selected(bodies)
+            }
+            _ => ids.and_then(|ids| scope_bodies(ids)).map_or_else(
+                || Targets::unread(Anchor::Input),
+                |picks| Targets::Selected(reader.selection(picks)),
+            ),
+        }
+    };
     FeatureOperation::Hole(Box::new(Hole {
         positions,
         start,
@@ -1040,6 +1058,58 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// The bodies that a hole cuts, from the records `makers` of the features that
+/// made its body identifiers. Each feature gives the body that it changes an
+/// identifier of its own, so the identifiers of one body run back from the last
+/// feature that changes it to the one that makes it. `None` where a feature
+/// before that one states no Boolean, and where the last one is a cut.
+fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Option<Picks<O>> {
+    use super::swept::{source_boolean, SourceBoolean};
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+    use cadmpeg_ir::design::options::BooleanOp;
+
+    let context = reader.context;
+    let mut bodies = Vec::new();
+    for (index, maker) in makers.iter().enumerate() {
+        if makers[..index].contains(maker) {
+            // A feature gives one body one identifier.
+            return None;
+        }
+        let last = index + 1 == makers.len();
+        let mut records = context
+            .read
+            .histories
+            .iter()
+            .flat_map(|history| &history.features);
+        let record = records.find(|record| record.id == *maker)?;
+        let feature = context.features.get(maker)?;
+        if !context.precedes(feature, &reader.feature.id) {
+            return None;
+        }
+        let stored = context.read.objects.operations.get(maker).cloned();
+        let makes = match source_boolean(record).or(stored.map(SourceBoolean::Apply)) {
+            Some(SourceBoolean::NewBody) => true,
+            // A cut makes no body, so the feature that made it is missing.
+            Some(SourceBoolean::Apply(BooleanOp::Cut | BooleanOp::Intersect)) if last => {
+                return None;
+            }
+            _ if last => true,
+            Some(SourceBoolean::Apply(_)) => false,
+            None => return None,
+        };
+        if makes {
+            bodies.push(Some(Picked::new(PickTarget::Entity(TopoName::Generated {
+                kind: NameKind::Body,
+                feature: feature.clone(),
+                role: None,
+                generator: None,
+                index: None,
+            }))));
+        }
+    }
+    super::picks::named(bodies.into_iter())
 }
 
 /// What the stored solid shows of the points of a position sketch that it
@@ -1155,10 +1225,7 @@ fn other_length(
             _ => {}
         }
     }
-    let text = strip_diameter_modifier(text).unwrap_or(text);
-    if let Some(value) =
-        parse_length_mm(text).and_then(|value| PositiveLength::try_from(value).ok())
-    {
+    if let Some(value) = parse_positive_length_mm(DimensionText::of(text).number) {
         return Some(Dimension::Literal(value));
     }
     let factor = match reader.context.entries.length_unit {
@@ -1168,7 +1235,7 @@ fn other_length(
         }
         None => 1.0,
     };
-    let number = super::super::parameters::bare_display_number(text)?;
+    let number = DisplayNumber::of(text)?.number;
     PositiveLength::new(number * factor).map(Dimension::Literal)
 }
 
@@ -1260,16 +1327,19 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
 /// where several dimensions show it; its length is its other dimension, else
 /// that of its face.
 pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
-    let mut major_diameter = None;
-    let mut length = Some(ThreadLength::Full);
-    for name in reader.dimensions() {
-        let text = &reader.record.parameters[name];
-        if strip_diameter_modifier(text).is_some() {
-            major_diameter = reader.named_size(name, &LENGTH, PositiveLength::new);
-        } else if let Some(value) = reader.named_size(name, &LENGTH, PositiveLength::new) {
-            length = Some(ThreadLength::Blind(value));
+    let (diameter, blind) = thread_dimensions(reader.record);
+    let mut major_diameter =
+        diameter.and_then(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
+    let length = match blind {
+        None => Some(ThreadLength::Full),
+        Some(name) => {
+            let value = reader.named_size(name, &LENGTH, PositiveLength::new);
+            if value.is_none() {
+                reader.unread("the length of a thread");
+            }
+            value.map(ThreadLength::Blind)
         }
-    }
+    };
     let context = reader.context;
     let faces = context.read.faces(reader.record);
     let holes = holes_on_path(context, &faces);
@@ -1311,6 +1381,10 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     if pitch.is_some() {
         reader.inferred("definition.operation.value.spec.pitch");
     }
+    let pitch = pitch.or_else(|| {
+        let stored = context.read.thread_pitch(reader.record)?;
+        PositiveLength::new(stored).map(Dimension::Literal)
+    });
     reader.unread(match (standard.is_some(), pitch.is_some()) {
         (false, false) => "the standard, the pitch and the hand of a thread",
         (false, true) => "the standard and the hand of a thread",

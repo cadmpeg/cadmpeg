@@ -1390,52 +1390,16 @@ fn a_direct_face_selector_has_the_type_and_field_order_of_the_direct_edge_select
                 usize::try_from(count).expect("count")
             );
         }
+        let mut five = DirectSelector::new();
+        five.generators = vec![1, 2, 3, 4, 5];
+        assert!(parse_direct_bytes(&five.bytes(version), version)
+            .expect("framed refusal")
+            .is_none());
         let mut empty = DirectSelector::new();
         empty.secondary.clear();
         assert!(parse_direct_bytes(&empty.bytes(version), version)
             .expect("framed")
             .is_some());
-    }
-}
-
-#[test]
-fn a_direct_face_selector_that_differs_in_any_control_stays_unparsed() {
-    type Edit = fn(&mut DirectSelector);
-    let edits: [(&str, Edit); 11] = [
-        ("state is zero", |f| f.state = 0),
-        ("form", |f| f.form = 4),
-        ("topology and naming words differ", |f| f.naming = 3),
-        ("qualifier", |f| f.qualifier = 1),
-        ("no generator", |f| f.generators.clear()),
-        ("five generators", |f| f.generators = vec![1, 2, 3, 4, 5]),
-        ("zero generator", |f| f.generators = vec![31, 0]),
-        ("repeated generator", |f| f.generators = vec![31, 31]),
-        ("zero secondary name", |f| f.secondary = vec![0]),
-        ("secondary name equals a generator", |f| {
-            f.secondary = vec![31];
-        }),
-        ("suffix", |f| f.suffix = 1),
-    ];
-    for version in [16, 19, 23, 29] {
-        for (label, edit) in edits {
-            let mut fields = DirectSelector::new();
-            edit(&mut fields);
-            // A qualifier word exists only outside versions 16 and 19 to 21.
-            if label == "qualifier" && matches!(version, 16 | 17 | 19..=21) {
-                continue;
-            }
-            assert!(
-                parse_direct_bytes(&fields.bytes(version), version)
-                    .expect("framed refusal")
-                    .is_none(),
-                "{label} in version {version}"
-            );
-        }
-        let bytes = DirectSelector::new().bytes(version);
-        assert!(parse_direct_bytes(&bytes[..bytes.len() - 1], version).is_err());
-        let mut extra = bytes.clone();
-        extra.push(0);
-        assert!(parse_direct_bytes(&extra, version).is_err());
     }
 }
 

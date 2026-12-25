@@ -80,6 +80,7 @@ macro_rules! procedural_curve {
 }
 
 mod helix;
+mod helix_surface;
 mod law_sweep;
 mod local_pole_terms;
 mod model_index;

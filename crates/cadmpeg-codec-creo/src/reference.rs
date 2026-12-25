@@ -714,7 +714,7 @@ fn named_conic_local_system(
 pub(crate) fn named_conics(payload: &[u8]) -> Vec<ReferenceConic> {
     const LIST: &[u8] = b"ent_list(conic)\0";
     const NEXT_LIST: &[u8] = b"\xe0\x00ent_list(";
-    let cache = ScalarCache::from_section_checked(payload);
+    let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
     let mut search = 0;
     while let Some(offset) = find_in(payload, LIST, search, payload.len()) {
@@ -991,7 +991,7 @@ pub(crate) fn positional_conics(
     payload: &[u8],
     unresolved_flip_prefix: &mut bool,
 ) -> Result<Vec<ReferenceConic>, CodecError> {
-    let cache = ScalarCache::from_section_checked(payload);
+    let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
     for row in entity_list_rows(payload, b"ent_list(conic)\0") {
         *unresolved_flip_prefix |= unresolved_ellipse_flip_prefix(row.body, row.type_id);
@@ -1014,7 +1014,7 @@ pub(crate) fn lines(payload: &[u8]) -> Vec<ReferenceLine> {
     const ENTITY: &[u8] = b"\xe0\x00entity(";
     const ROW_START: &[u8] = b"\xf6\xe2";
 
-    let cache = ScalarCache::from_section_checked(payload);
+    let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
     let mut search = 0;
     while let Some(prototype) = cadmpeg_core::bytes::find_from(payload, PROTOTYPE, search) {
@@ -1187,7 +1187,7 @@ fn matching_row_id(payload: &[u8], close: usize, id: u32) -> bool {
 /// Decode complete positional `line3d` rows whose endpoint distance equals
 /// their stored original length.
 pub(crate) fn line3d_lines(payload: &[u8]) -> Vec<ReferenceLine> {
-    let cache = ScalarCache::from_section_checked(payload);
+    let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
     for row in entity_list_rows(payload, b"ent_list(line3d)\0") {
         let Some((start, end, original_length)) = line3d_fields(row.body, &cache) else {
@@ -1303,7 +1303,7 @@ fn arc_z_fields(body: &[u8], cache: &ScalarCache, entity_id: u32) -> Option<Refe
 /// endpoints satisfy the model-Z circle equation. Diameter-compressed rows
 /// derive the center from their endpoint midpoint.
 pub(crate) fn arc_z_circles(payload: &[u8]) -> Vec<ReferenceCircle> {
-    let cache = ScalarCache::from_section_checked(payload);
+    let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
     for row in entity_list_rows(payload, b"ent_list(arc_z)\0") {
         let Some(mut circle) = arc_z_fields(row.body, &cache, row.entity_id) else {

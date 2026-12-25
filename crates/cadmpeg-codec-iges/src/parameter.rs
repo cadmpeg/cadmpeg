@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter Data assembly and count-driven token spans.
 
+use crate::attribute_table;
 use crate::card::{
     counted_string, right_justified_number, CardScan, CountedString, CountedStringFault,
     FramingDefect, FramingRecoveries, PhysicalLine, Section,
@@ -9,6 +10,7 @@ use crate::card::{
 use crate::directory::{DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex};
 use crate::global::{GlobalTable, NumericLimits, RealPrecision, ResolvedGlobal};
 use crate::loss::IgesLossCode;
+use crate::profile::general_note_form_admitted;
 use cadmpeg_core::decode::bounded_len;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -1348,7 +1350,9 @@ fn entity_primary_end_for_global_table_in(
         (302, 5001..=9999) => Some(associativity_definition_primary_end(record)),
         (208, 0) => Some(list_end(record, declared_count(record, 6), 7, 1)),
         (210, 0) => Some(list_end(record, positive_count(record, 2), 3, 1)),
-        (212, 0..=8 | 100..=102 | 105) => Some(list_end(record, positive_count(record, 1), 2, 12)),
+        (212, form) if general_note_form_admitted(form) => {
+            Some(list_end(record, positive_count(record, 1), 2, 12))
+        }
         (213, 0) => Some(list_end(record, positive_count(record, 12), 13, 20)),
         (143, 0) => Some(bounded_surface_primary_end(record)),
         (144, 0) => Some(trimmed_surface_primary_end(record)),
@@ -1696,43 +1700,12 @@ pub(crate) fn drawing_primary_end(record: &ParameterRecord, form: i64) -> usize 
 }
 
 fn attribute_table_definition_primary_end(record: &ParameterRecord, form: i64) -> usize {
-    let Some(attribute_count) = positive_count(record, 3) else {
-        return record.tokens.len();
-    };
-    let value_stride = match form {
-        0 => 0,
-        1 => 1,
-        2 => 2,
-        _ => return record.tokens.len(),
-    };
-    walked_end(record, 4, attribute_count, |cursor| {
-        let value_count = record
-            .integer_or(cursor + 2, 1)
-            .and_then(|value| usize::try_from(value).ok())?;
-        cursor
-            .checked_add(3)?
-            .checked_add(value_count.checked_mul(value_stride)?)
-    })
-}
-
-fn attribute_table_definition_values_per_row(record: &ParameterRecord) -> Option<usize> {
-    let attribute_count = positive_count(record, 3)?;
-    let mut cursor = 4_usize;
-    let mut values_per_row = 0_usize;
-    for attribute_index in 0..attribute_count {
-        let count_index = cursor.checked_add(2)?;
-        record.tokens.get(cursor)?;
-        record.tokens.get(cursor + 1)?;
-        let value_count = match record.tokens.get(count_index) {
-            Some(_) => record.integer_or(count_index, 1),
-            None if attribute_index + 1 == attribute_count => Some(1),
-            None => None,
-        }
-        .and_then(|value| usize::try_from(value).ok())?;
-        values_per_row = values_per_row.checked_add(value_count)?;
-        cursor = count_index.checked_add(1)?;
-    }
-    Some(values_per_row)
+    let end = record.tokens.len();
+    attribute_table::attributes(record, form, end)
+        .filter(|(attributes, _)| {
+            !attributes.is_empty() && attributes.iter().all(|stated| stated.count.is_some())
+        })
+        .map_or(end, |(_, after)| after.min(end))
 }
 
 fn attribute_table_instance_primary_end(
@@ -1758,18 +1731,13 @@ fn attribute_table_instance_primary_end(
     let Some(definition_record) = records.record(definition_entry.sequence) else {
         return record.tokens.len();
     };
-    let Some(values_per_row) = attribute_table_definition_values_per_row(definition_record) else {
-        return record.tokens.len();
-    };
-    let (value_start, row_count) = if entry.form == 0 {
-        (1_usize, 1_usize)
-    } else {
-        let Some(row_count) = positive_count(record, 1) else {
-            return record.tokens.len();
-        };
-        (2, row_count)
-    };
-    list_end(record, Some(row_count), value_start, values_per_row)
+    let end = record.tokens.len();
+    if entry.form != 0 && positive_count(record, 1).is_none() {
+        return end;
+    }
+    attribute_table::values_per_row(definition_record, definition_record.tokens.len())
+        .and_then(|width| attribute_table::instance_values(record, entry.form, width, end))
+        .map_or(end, |values| values.end)
 }
 
 fn loop_primary_end(record: &ParameterRecord) -> usize {

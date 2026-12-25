@@ -37,7 +37,7 @@ fn persistence_extension_identity_joins_order_and_name() {
 fn persistence_link_diagnostics_become_unreadable_payloads() {
     let cases = [
         ("<Property name=\"L\" type=\"App::PropertyLink\"/>",
-            "App::PropertyLink requires one Link value"),
+            "App::PropertyLink requires exactly one Link value"),
         ("<Property name=\"L\" type=\"App::PropertyLinkList\"><LinkList count=\"bad\"/></Property>",
             "App::PropertyLinkList count is invalid"),
         ("<Property name=\"L\" type=\"App::PropertyLinkSub\"><LinkSub value=\"A\" count=\"1\"><Sub/></LinkSub></Property>",

@@ -13,12 +13,13 @@ use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{
-    base_geometry_line_font_valid, base_geometry_use_flag_valid, declared_affine_progression,
-    is_finite_nonzero_vector, normal_matches_plane, validate_declared_transform_frame,
-    DeclaredInterval, DeclaredTransformFrameError, PlanarPairBudget,
+    base_geometry_line_font_valid, base_geometry_use_flag_valid, classify_control_point_plane,
+    declared_affine_progression, is_finite_nonzero_vector, normal_matches_plane,
+    validate_declared_transform_frame, ControlPointPlane, DeclaredInterval,
+    DeclaredTransformFrameError, PlanarPairBudget,
 };
 
 /// The circle carrier of the first curve of `result`.
@@ -32,6 +33,39 @@ fn first_circle(
         panic!("expected a circle carrier");
     };
     circle
+}
+
+#[test]
+fn close_control_points_do_not_tilt_the_plane_of_a_curve() {
+    let mut points = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(0.002, 0.0, 0.0009),
+        Point3::new(5.0, 5.0, 0.0),
+        Point3::new(10.0, 0.0, 0.0),
+    ];
+    let normal = |points: &[Point3]| match classify_control_point_plane(points, 1.0e-3) {
+        ControlPointPlane::Unique(normal) => normal,
+        ControlPointPlane::NonPlanar | ControlPointPlane::NoUniquePlane => {
+            panic!("the points lie on one plane")
+        }
+    };
+    assert_eq!(normal(&points), Vector3::new(0.0, 0.0, 1.0));
+    points.reverse();
+    assert!(normal(&points).z > 1.0 - 1.0e-6);
+}
+
+/// The two turns of an S-shaped polygon enclose equal areas on its two sides.
+#[test]
+fn the_first_turn_of_an_s_shaped_polygon_sets_its_normal() {
+    for side in [1.0, -1.0] {
+        let points = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [2.0, 1.0]]
+            .map(|[x, y]| Point3::new(x, side * y, 0.0));
+        let ControlPointPlane::Unique(normal) = classify_control_point_plane(&points, 1.0e-3)
+        else {
+            panic!("the points lie on one plane")
+        };
+        assert_eq!(normal, Vector3::new(0.0, 0.0, side));
+    }
 }
 
 #[test]
@@ -733,6 +767,31 @@ fn decode_recovers_inconsistent_type_126_planar_and_closed_flags() {
     }
 }
 
+/// The widest triangle of these control points tilts from the declared plane,
+/// so far that the last point lies off it by more than the resolution.
+#[test]
+fn decode_accepts_a_declared_plane_that_holds_every_control_point() {
+    let points = "0,0,0,50,40,-0.0009,100,0,0.0009,90,-39,0.0009";
+    for (normal, recovered) in [([0, 0, 1], false), ([1, 0, 0], true)] {
+        let parameters = format!(
+            "126,3,1,1,0,1,0,0,0,1,2,3,3,1,1,1,1,{points},0,3,{},{},{};",
+            normal[0], normal[1], normal[2]
+        );
+        let result = decode(polynomial_nurbs_curve_file(parameters.as_bytes()));
+        assert_eq!(result.ir().geometry.curves.len(), 1);
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == IgesLossCode::SplineClaimRecovered.kind()),
+            recovered,
+            "normal={normal:?}: {:?}",
+            result.report().losses
+        );
+    }
+}
+
 #[test]
 fn decode_uses_strict_global_resolution_for_type_126_closed_flag() {
     for (endpoint, prop2, decoded) in [
@@ -1062,9 +1121,12 @@ fn decode_gives_up_transform_roundoff_beyond_its_declared_precision_as_undecoded
 
 #[test]
 fn decode_applies_declared_double_precision_to_transform_coefficients() {
-    let result = decode(transformed_circular_arc_file(
+    // An unspecified maximum coordinate leaves only the declared precision.
+    let result = decode(transformed_circular_arc_file_with_global(
+        0,
         b"124,.8D0,-.6000001D0,0,0,.6D0,.8D0,0,0,0,0,1,0;",
         b"100,0,0,0,1,0,0,1;",
+        &matrix_resolution::global("0.001", "0.0"),
     ));
 
     assert!(result.ir().geometry.curves.is_empty());
@@ -1243,10 +1305,14 @@ fn transform_translation_overflow_after_inch_scaling_is_rejected() {
             1,
             &BTreeMap::from([(1, &entry)]),
             &BTreeMap::from([(1, &record)]),
-            25.4,
-            crate::global::RealPrecision {
-                single_significance: 6,
-                double_significance: 15,
+            crate::global::MatrixContext {
+                length_factor_mm: 25.4,
+                precision: crate::global::RealPrecision {
+                    single_significance: 6,
+                    double_significance: 15,
+                },
+                minimum_resolution_mm: 0.0,
+                maximum_coordinate_mm: None,
             },
             &mut BTreeSet::new(),
             decode_ctx,
@@ -1267,7 +1333,7 @@ fn transform_failures_render_original_diagnostics_without_allocating_early() {
         (TransformFailure::MissingParameters(7), "transformation D7 parameters are missing"),
         (TransformFailure::NonNumericCoefficient { sequence: 7, index: 12 }, "transformation D7 coefficient 12 is not numeric"),
         (TransformFailure::NonFiniteCoefficient(7), "transformation D7 has a non-finite coefficient"),
-        (TransformFailure::NotOrthonormal(7), "transformation D7 linear part is not orthonormal within its declared numeric precision"),
+        (TransformFailure::NotOrthonormal(7), "transformation D7 linear part is not orthonormal within its declared numeric precision or the minimum resolution"),
         (TransformFailure::WrongDeterminant { sequence: 7, form: 1 }, "transformation D7 determinant disagrees with form 1 within its declared numeric precision"),
         (TransformFailure::FirstAxis(7), "transformation D7 first axis cannot be normalized"),
         (TransformFailure::SecondAxis(7), "transformation D7 second axis cannot be normalized"),
@@ -1310,6 +1376,8 @@ fn decode_reports_transform_translation_overflow_after_inch_scaling() {
 mod ownership;
 
 mod lexical_recovery;
+mod matrix_resolution;
+mod spline_claims;
 
 #[test]
 fn decode_wraps_a_free_line_in_one_body_region_and_shell() {
@@ -1422,4 +1490,209 @@ fn type126_parallel_staging_matches_serial_and_refuses_deterministically() {
         ),
         "{err:?}"
     );
+}
+
+/// The parameter range of the curve of the entity at Directory sequence
+/// `sequence`.
+#[track_caller]
+fn curve_range(result: &cadmpeg_ir::codec::DecodeResult, sequence: u32) -> [f64; 2] {
+    let id = format!("iges:model:curve#D{sequence}");
+    result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id.as_str() == id)
+        .and_then(|curve| curve.parameter_range)
+        .unwrap_or_else(|| panic!("no range of {id}"))
+        .endpoints()
+}
+
+/// The Global minimum resolution of the file is 0.001, so ends 0.0009 apart
+/// coincide and ends 0.0011 apart do not.
+#[test]
+fn an_arc_with_ends_within_the_minimum_resolution_is_a_complete_turn() {
+    let turn = [0.0, std::f64::consts::TAU];
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(100, 0, "OVER", "00000000", "100,0,0,0,10,0,10,.0009;"),
+        OwnedTestEntity::new(100, 0, "UNDER", "00000000", "100,0,0,0,10,0,10,-.0009;"),
+        OwnedTestEntity::new(100, 0, "SHORT", "00000000", "100,0,0,0,10,0,10,.0011;"),
+        OwnedTestEntity::new(
+            104,
+            1,
+            "ELLIPSE",
+            "00000000",
+            "104,1,0,4,0,0,-400,0,20,0,20,.0009;",
+        ),
+    ]));
+
+    assert_eq!(curve_range(&result, 1), turn);
+    assert_eq!(curve_range(&result, 3), turn);
+    assert!((curve_range(&result, 5)[1] - 1.1e-4).abs() < 1.0e-9);
+    assert_eq!(curve_range(&result, 7), turn);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
+}
+
+/// Each arc runs from the end of one curve to the start of the next, 0.0009
+/// away. An owner that names no second curve, or one vertex for both ends,
+/// states no such chain.
+#[test]
+fn a_short_arc_in_a_chain_of_curves_stays_short() {
+    const CIRCLE: (i64, i64, &str) = (100, 0, "100,0,0,0,10,0,10,.0009;");
+    const ELLIPSE: (i64, i64, &str) = (104, 1, "104,1,0,4,0,0,-400,0,20,0,20,.0009;");
+    let line = |text: &str| OwnedTestEntity::new(110, 0, "LINE", "00010000", text);
+    let plane = || OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;");
+    let vertices =
+        || OwnedTestEntity::new(502, 1, "VERTICES", "00010001", "502,2,10,0,0,10,.0009,0;");
+    let owner = |entity_type, form, text: &str| {
+        OwnedTestEntity::new(entity_type, form, "OWNER", "00000000", text)
+    };
+    let short = 9.0e-5;
+    let turn = std::f64::consts::TAU;
+    for (name, (entity_type, form, arc), others, sweep) in [
+        (
+            "Type 102",
+            CIRCLE,
+            vec![line("110,10,.0009,0,5,5,0;"), owner(102, 0, "102,2,1,3;")],
+            short,
+        ),
+        (
+            "Type 102 of an ellipse",
+            ELLIPSE,
+            vec![line("110,20,.0009,0,5,5,0;"), owner(102, 0, "102,2,1,3;")],
+            short,
+        ),
+        (
+            "Type 102 through Type 142",
+            CIRCLE,
+            vec![
+                line("110,10,.0009,0,5,5,0;"),
+                plane(),
+                line("110,10,0,0,10,.0009,0;"),
+                OwnedTestEntity::new(142, 0, "CURVSRF", "00010000", "142,0,5,7,1,2;"),
+                owner(102, 0, "102,2,9,3;"),
+            ],
+            short,
+        ),
+        (
+            "Type 102 with a point",
+            CIRCLE,
+            vec![
+                OwnedTestEntity::new(116, 0, "POINT", "00010000", "116,10,0,0,0;"),
+                owner(102, 0, "102,2,3,1;"),
+            ],
+            turn,
+        ),
+        (
+            "Type 141",
+            CIRCLE,
+            vec![
+                line("110,10,.0009,0,10,0,0;"),
+                plane(),
+                owner(141, 0, "141,0,1,5,2,1,1,0,3,1,0;"),
+            ],
+            short,
+        ),
+        (
+            "Type 141 with one curve",
+            CIRCLE,
+            vec![plane(), owner(141, 0, "141,0,1,3,1,1,1,0;")],
+            turn,
+        ),
+        (
+            "Type 504",
+            CIRCLE,
+            vec![vertices(), owner(504, 1, "504,1,1,3,1,3,2;")],
+            short,
+        ),
+        (
+            "Type 504 with one vertex",
+            CIRCLE,
+            vec![vertices(), owner(504, 1, "504,1,1,3,1,3,1;")],
+            turn,
+        ),
+    ] {
+        let mut entities = Vec::from([OwnedTestEntity::new(
+            entity_type,
+            form,
+            "ARC",
+            "00010000",
+            arc,
+        )]);
+        entities.extend(others);
+        let result = decode(owned_test_file(&entities));
+
+        let end = curve_range(&result, 1)[1];
+        assert!((end - sweep).abs() < 1.0e-9, "{name}: {end}");
+        assert_valid_model(result.ir());
+    }
+}
+
+/// The arc is a half circle of radius 0.0004 in the (u, v) space of a
+/// surface, where the Global minimum resolution of 0.001 is no distance.
+#[test]
+fn a_small_arc_in_parameter_space_keeps_its_sweep() {
+    let half = |start: &str, end: &str| {
+        OwnedTestEntity::new(
+            100,
+            0,
+            "PCURVE",
+            "00010500",
+            format!("100,0,0,0,{start},0,{end},0;"),
+        )
+    };
+    let plane = || OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;");
+    let model = || OwnedTestEntity::new(110, 0, "MODEL", "00010000", "110,.0004,0,0,-.0004,0,0;");
+    for (name, others) in [
+        (
+            "Type 142",
+            vec![
+                plane(),
+                model(),
+                OwnedTestEntity::new(142, 0, "CURVSRF", "00000000", "142,0,3,1,5,1;"),
+            ],
+        ),
+        (
+            "Type 142 through Type 102",
+            vec![
+                plane(),
+                model(),
+                half("-.0004", ".0004"),
+                OwnedTestEntity::new(102, 0, "PCHAIN", "00010500", "102,2,1,7;"),
+                OwnedTestEntity::new(142, 0, "CURVSRF", "00000000", "142,0,3,9,5,1;"),
+            ],
+        ),
+        (
+            "Type 141",
+            vec![
+                plane(),
+                model(),
+                half("-.0004", ".0004"),
+                OwnedTestEntity::new(141, 0, "BOUNDARY", "00000000", "141,1,1,3,1,5,1,2,1,7;"),
+            ],
+        ),
+        (
+            "Type 508",
+            vec![
+                model(),
+                OwnedTestEntity::new(
+                    502,
+                    1,
+                    "VERTICES",
+                    "00010001",
+                    "502,2,.0004,0,0,-.0004,0,0;",
+                ),
+                OwnedTestEntity::new(504, 1, "EDGES", "00010001", "504,1,3,5,1,5,2;"),
+                OwnedTestEntity::new(508, 1, "LOOP", "00000000", "508,1,0,7,1,1,1,0,1;"),
+            ],
+        ),
+    ] {
+        let mut entities = Vec::from([half(".0004", "-.0004")]);
+        entities.extend(others);
+        let result = decode(owned_test_file(&entities));
+
+        let end = curve_range(&result, 1)[1];
+        assert!((end - std::f64::consts::PI).abs() < 1.0e-9, "{name}: {end}");
+    }
 }

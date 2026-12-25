@@ -12,12 +12,11 @@ use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history_records::fast_map::FastSet;
+use crate::history_records::surface_rows::{Carrier, StateRows};
 use crate::history_records::AsmHistoricalTopology;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
 
 mod two_sided;
@@ -231,65 +230,10 @@ fn changed_outline(
 
 /// A lateral face that a transition deletes: its carrier and the heights of
 /// its vertices above the sketch plane.
-struct DeletedSide {
-    carrier: SideCarrier,
+struct DeletedSide<'a> {
+    carrier: Carrier<'a>,
     low: f64,
     high: f64,
-}
-
-enum SideCarrier {
-    /// A point and the normal.
-    Plane((Point3, UnitVector3)),
-    Cylinder {
-        axis: (Point3, UnitVector3),
-        radius: f64,
-    },
-}
-
-impl SideCarrier {
-    fn of(topology: &AsmHistoricalTopology, face: i64) -> Option<Self> {
-        let surface = topology
-            .face_surfaces
-            .iter()
-            .find(|row| row.entity == face)?
-            .carrier;
-        if let Some(plane) = topology
-            .surface_planes
-            .iter()
-            .find(|row| row.surface == surface)
-        {
-            return plane.point_normal().map(Self::Plane);
-        }
-        let cylinder = topology
-            .surface_cylinders
-            .iter()
-            .find(|row| row.surface == surface)?;
-        Some(Self::Cylinder {
-            axis: cylinder.axis_line()?,
-            radius: cylinder.radius,
-        })
-    }
-
-    fn coincides(&self, other: &Self, tolerance: f64) -> bool {
-        match (self, other) {
-            (Self::Plane(plane), Self::Plane(other)) => {
-                parallel::planes(*plane, *other, SAME_SIDE_SINE)
-                    .is_some_and(|(_, distance)| distance.abs() <= tolerance)
-            }
-            (
-                Self::Cylinder { axis, radius },
-                Self::Cylinder {
-                    axis: other_axis,
-                    radius: other_radius,
-                },
-            ) => {
-                (radius - other_radius).abs() <= tolerance
-                    && parallel::lines(*axis, *other_axis, SAME_SIDE_SINE)
-                        .is_some_and(|(_, distance)| distance <= tolerance)
-            }
-            _ => false,
-        }
-    }
 }
 
 fn unit(vector: Vector3) -> Option<Vector3> {
@@ -299,12 +243,13 @@ fn unit(vector: Vector3) -> Option<Vector3> {
 
 /// The lateral faces among `faces` in `before`: faces on a plane or
 /// cylinder carrier that is not parallel to the sketch.
-fn deleted_sides(
-    before: &AsmHistoricalTopology,
+fn deleted_sides<'a>(
+    before: &'a AsmHistoricalTopology,
     faces: &[i64],
     frame: &PlaneFrame,
-) -> Vec<DeletedSide> {
+) -> Vec<DeletedSide<'a>> {
     let mut sides = Vec::new();
+    let rows = StateRows::new(before);
     let index = HistoricalTopologyIndex::new(before);
     for face in faces {
         if !matches!(
@@ -313,10 +258,8 @@ fn deleted_sides(
         ) {
             continue;
         }
-        let (Some(carrier), Some(loops)) = (
-            SideCarrier::of(before, *face),
-            oriented_loops(&index, *face),
-        ) else {
+        let (Some(carrier), Some(loops)) = (rows.carrier(*face), oriented_loops(&index, *face))
+        else {
             continue;
         };
         let heights = loops
@@ -340,13 +283,14 @@ fn deleted_sides(
 fn inserted_sides_agree(
     after: &AsmHistoricalTopology,
     faces: &[i64],
-    deleted: &[DeletedSide],
+    deleted: &[DeletedSide<'_>],
     frame: &PlaneFrame,
     outline: &[Piece],
     travel: (f64, f64),
     tolerance: f64,
 ) -> bool {
     let mut side_count = 0;
+    let rows = StateRows::new(after);
     let index = HistoricalTopologyIndex::new(after);
     for face in faces {
         let Some(binding) = after.face_surfaces.iter().find(|row| row.entity == *face) else {
@@ -403,11 +347,16 @@ fn inserted_sides_agree(
             }
         }
         let mut spans = vec![travel];
-        if let Some(carrier) = SideCarrier::of(after, *face) {
+        if let Some(carrier) = rows.carrier(*face) {
             spans.extend(
                 deleted
                     .iter()
-                    .filter(|side| side.carrier.coincides(&carrier, tolerance))
+                    .filter(|side| {
+                        let sense = side
+                            .carrier
+                            .same_surface(carrier, tolerance, SAME_SIDE_SINE);
+                        sense.is_some()
+                    })
                     .map(|side| (side.low, side.high)),
             );
         }

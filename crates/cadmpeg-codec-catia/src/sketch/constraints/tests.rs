@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{AngleSector, RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::selection::PrincipalEntity;
 
 use super::{
-    relations, Member, Shape, StoredConstraint, CONSTRAINT_DOCUMENT, CONSTRAINT_TYPE_OFFSET,
+    relation, Member, Shape, StoredConstraint, CONSTRAINT_DOCUMENT, CONSTRAINT_TYPE_OFFSET,
     CONSTRAINT_TYPE_PREFIX,
 };
 use crate::native::feature_tree::NamedFields;
@@ -31,14 +32,8 @@ fn read(payload: &[u8]) -> Option<StoredConstraint> {
     StoredConstraint::read(&NamedFields::of(payload, &catalog()))
 }
 
-fn curve(shape: Shape) -> Member {
-    Member::Curve(
-        cadmpeg_ir::design::ids::SketchEntityId::mint(
-            "catia:outer:sketch-entity#0000000000-0000000001".to_owned(),
-        )
-        .unwrap(),
-        shape,
-    )
+fn entity() -> SketchEntityId {
+    SketchEntityId::mint("catia:outer:sketch-entity#0000000000-0000000001").unwrap()
 }
 
 #[test]
@@ -132,134 +127,121 @@ fn a_repeated_or_unwalked_field_leaves_the_constraint_native() {
 
 #[test]
 fn a_dimension_without_a_value_has_no_relation() {
-    let (line, circle) = (curve(Shape::Line), curve(Shape::Circle));
+    let id = entity();
+    let [line, circle] = [Shape::Line(false), Shape::Circle].map(|shape| Member::Curve(&id, shape));
     for (kind, operands) in [
         (33, vec![&line, &line]),
-        (37, vec![&line]),
         (38, vec![&line, &line]),
         (44, vec![&circle]),
     ] {
         assert!(
-            !relations(kind, &operands, Some(2.0), None).is_empty(),
+            relation(kind, &operands, Some(2.0), None).is_some(),
             "{kind}"
         );
-        assert_eq!(relations(kind, &operands, None, None), Vec::new(), "{kind}");
+        assert_eq!(relation(kind, &operands, None, None), None, "{kind}");
     }
 }
 
 #[test]
 fn types_forty_nine_and_fifty_take_a_line_and_their_own_axis() {
-    let line = curve(Shape::Line);
+    let id = entity();
+    let line = Member::Curve(&id, Shape::Line(false));
     let horizontal = Member::Frame(PrincipalEntity::XAxis);
     let vertical = Member::Frame(PrincipalEntity::YAxis);
     assert!(matches!(
-        relations(49, &[&line, &horizontal], None, None).as_slice(),
-        [SketchRelation::Horizontal { b: None, .. }]
+        relation(49, &[&line, &horizontal], None, None),
+        Some(SketchRelation::Horizontal { b: None, .. })
     ));
     assert!(matches!(
-        relations(50, &[&vertical, &line], None, None).as_slice(),
-        [SketchRelation::Vertical { b: None, .. }]
+        relation(50, &[&vertical, &line], None, None),
+        Some(SketchRelation::Vertical { b: None, .. })
     ));
-    assert_eq!(relations(49, &[&line, &vertical], None, None), Vec::new());
-    assert_eq!(relations(50, &[&line, &horizontal], None, None), Vec::new());
-    assert_eq!(relations(49, &[&line, &line], None, None), Vec::new());
+    assert_eq!(relation(49, &[&line, &vertical], None, None), None);
+    assert_eq!(relation(50, &[&line, &horizontal], None, None), None);
+    assert_eq!(relation(49, &[&line, &line], None, None), None);
 }
 
 /// The stored distance of a circle is measured from its edge, and the
 /// record does not state which edge.
 #[test]
 fn a_distance_from_a_circle_has_no_relation() {
-    let (point, line, circle) = (
-        curve(Shape::Point),
-        curve(Shape::Line),
-        curve(Shape::Circle),
-    );
+    let id = entity();
+    let [point, line, circle] =
+        [Shape::Point, Shape::Line(false), Shape::Circle].map(|shape| Member::Curve(&id, shape));
     for other in [&point, &line, &circle] {
-        assert_eq!(
-            relations(33, &[&circle, other], Some(2.0), None),
-            Vec::new()
-        );
-        assert_eq!(
-            relations(33, &[other, &circle], Some(2.0), None),
-            Vec::new()
-        );
+        assert_eq!(relation(33, &[&circle, other], Some(2.0), None), None);
+        assert_eq!(relation(33, &[other, &circle], Some(2.0), None), None);
     }
 }
 
 #[test]
 fn an_angle_keeps_its_directed_sector() {
-    let line = curve(Shape::Line);
+    let id = entity();
+    let line = Member::Curve(&id, Shape::Line(false));
     let sector = AngleSector::Directed {
         second_reversed: true,
         clockwise: false,
     };
-    let emitted = relations(38, &[&line, &line], Some(45.0), Some(sector.clone()));
     assert!(matches!(
-        emitted.as_slice(),
-        [SketchRelation::Angle { sector: Some(got), .. }] if *got == sector
-    ));
-}
-
-#[test]
-fn type_thirty_four_on_two_circles_is_concentric_and_equal() {
-    let circle = curve(Shape::Circle);
-    let emitted = relations(34, &[&circle, &circle], None, None);
-    assert!(matches!(
-        emitted.as_slice(),
-        [
-            SketchRelation::Concentric { .. },
-            SketchRelation::Equal { members }
-        ] if members.len() == 2
+        relation(38, &[&line, &line], Some(45.0), Some(sector.clone())),
+        Some(SketchRelation::Angle { sector: Some(got), .. }) if got == sector
     ));
 }
 
 #[test]
 fn type_thirty_two_fixes_one_operand() {
+    let id = entity();
     for operand in [
-        curve(Shape::Point),
-        curve(Shape::Line),
-        curve(Shape::Circle),
-        curve(Shape::Ellipse(false)),
+        Member::Curve(&id, Shape::Point),
+        Member::Curve(&id, Shape::Line(false)),
+        Member::Curve(&id, Shape::Circle),
+        Member::Curve(&id, Shape::Ellipse(false)),
         Member::Frame(PrincipalEntity::Origin),
     ] {
         assert!(matches!(
-            relations(32, &[&operand], None, None).as_slice(),
-            [SketchRelation::Fixed { .. }]
+            relation(32, &[&operand], None, None),
+            Some(SketchRelation::Fixed { .. })
         ));
     }
 }
 
 #[test]
 fn ellipse_radii_tangent_and_coincident_follow_axis_order() {
-    let (point, line) = (curve(Shape::Point), curve(Shape::Line));
-    let (major_first, minor_first) = (curve(Shape::Ellipse(false)), curve(Shape::Ellipse(true)));
+    let id = entity();
+    let [point, line, major_first, minor_first] = [
+        Shape::Point,
+        Shape::Line(false),
+        Shape::Ellipse(false),
+        Shape::Ellipse(true),
+    ]
+    .map(|shape| Member::Curve(&id, shape));
     assert!(matches!(
-        relations(52, &[&major_first], Some(2.0), None).as_slice(),
-        [SketchRelation::Radial {
+        relation(52, &[&major_first], Some(2.0), None),
+        Some(SketchRelation::Radial {
             measure: RadialMeasure::MinorRadius,
             ..
-        }]
+        })
     ));
     assert!(matches!(
-        relations(53, &[&major_first], Some(3.0), None).as_slice(),
-        [SketchRelation::Radial {
+        relation(53, &[&major_first], Some(3.0), None),
+        Some(SketchRelation::Radial {
             measure: RadialMeasure::MajorRadius,
             ..
-        }]
+        })
     ));
     assert!(matches!(
-        relations(52, &[&minor_first], Some(3.0), None).as_slice(),
-        [SketchRelation::Radial {
+        relation(52, &[&minor_first], Some(3.0), None),
+        Some(SketchRelation::Radial {
             measure: RadialMeasure::MajorRadius,
             ..
-        }]
+        })
     ));
     assert!(matches!(
-        relations(53, &[&minor_first], Some(2.0), None).as_slice(),
-        [SketchRelation::Radial {
+        relation(53, &[&minor_first], Some(2.0), None),
+        Some(SketchRelation::Radial {
             measure: RadialMeasure::MinorRadius,
             ..
-        }]
+        })
     ));
     for pair in [
         [&minor_first, &line],
@@ -267,14 +249,14 @@ fn ellipse_radii_tangent_and_coincident_follow_axis_order() {
         [&major_first, &line],
     ] {
         assert!(matches!(
-            relations(36, &pair, None, None).as_slice(),
-            [SketchRelation::Tangent { contact: None, .. }]
+            relation(36, &pair, None, None),
+            Some(SketchRelation::Tangent { contact: None, .. })
         ));
     }
     for pair in [[&point, &minor_first], [&minor_first, &point]] {
         assert!(matches!(
-            relations(34, &pair, None, None).as_slice(),
-            [SketchRelation::Coincident { .. }]
+            relation(34, &pair, None, None),
+            Some(SketchRelation::Coincident { .. })
         ));
     }
 }

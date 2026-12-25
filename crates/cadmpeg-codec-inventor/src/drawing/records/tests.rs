@@ -143,7 +143,13 @@ fn both_view_forms_keep_every_operand_and_the_extension() -> TestResult {
 #[test]
 fn modeled_document_reference_keeps_each_path_form() -> TestResult {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    for path in ["generated.ipt", "generated.iam", "C:\\generated\\part.ipt"] {
+    for path in [
+        "generated.ipt",
+        "generated.iam",
+        "C:\\generated\\part.ipt",
+        "generated.IPT",
+        "generated.IAM",
+    ] {
         let record = record(Family::Browser, MODEL_REFERENCE, model_reference(path))?;
         let Fields::ModelReference {
             path: stored, tail, ..
@@ -157,14 +163,7 @@ fn modeled_document_reference_keeps_each_path_form() -> TestResult {
         let restored: Record = json::from_value(json::to_value(&record)?)?;
         assert!(restored.valid(&ctx)?);
     }
-    for path in [
-        "",
-        "generated.idw",
-        "generated.ipt.extra",
-        "generated.IPT",
-        "generated.IAM",
-        "generated",
-    ] {
+    for path in ["", "generated.idw", "generated.ipt.extra", "generated"] {
         assert!(record(Family::Browser, MODEL_REFERENCE, model_reference(path)).is_err());
     }
     Ok(())

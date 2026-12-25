@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The rows of one historical topology family by key.
 
+use super::fast_map::FastMap;
 use super::{AsmHistoricalRelation, AsmHistoricalRow, SharedVec, SharedVecIter};
 
 /// The first row rank and the occupied keys in a block of 64 consecutive slots.
@@ -281,6 +282,25 @@ impl<'a> KeyedRows<'a, AsmHistoricalRelation> {
         self.get(owner)
             .map(|relation| relation.member_refs.as_slice())
     }
+}
+
+/// The rows of one state by key, with `None` at a key that several rows have.
+pub(crate) fn unique_rows<K: Eq + std::hash::Hash, V>(
+    rows: impl IntoIterator<Item = (K, V)>,
+) -> FastMap<K, Option<V>> {
+    let rows = rows.into_iter();
+    let (least, most) = rows.size_hint();
+    sized_unique_rows(most.unwrap_or(least), rows)
+}
+
+pub(crate) fn sized_unique_rows<K: Eq + std::hash::Hash, V>(
+    capacity: usize,
+    rows: impl IntoIterator<Item = (K, V)>,
+) -> FastMap<K, Option<V>> {
+    let mut table =
+        FastMap::with_capacity_and_hasher(capacity, std::hash::BuildHasherDefault::default());
+    cadmpeg_core::decode::extend_unique(&mut table, rows);
+    table
 }
 
 #[cfg(test)]

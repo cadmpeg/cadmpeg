@@ -2,6 +2,7 @@
 //! Hem gap length forms.
 
 use super::added_cylinders::{coaxial_radii, parallel_directions, AddedCylinders};
+use super::cache::SnapshotCache;
 use super::edge_operand_history::historical_edge_axis;
 use super::EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7;
 use crate::history_records::{AsmHistoricalCylinder, AsmHistory};
@@ -17,7 +18,8 @@ pub(super) fn hem_gap_length_form_for_scope(
 ) -> Option<DesignHemGapForm> {
     let added = AddedCylinders::of_scope(scope, histories)?;
     let edge_direction =
-        historical_edge_axis(edge_slot, &added.before).map(|(_, direction)| direction);
+        historical_edge_axis(edge_slot, &added.before, &mut SnapshotCache::default())
+            .map(|(_, direction)| direction);
     hem_gap_length_form(added.iter().filter(|cylinder| {
         edge_direction.is_none_or(|direction| parallel_directions(direction, cylinder.axis))
     }))

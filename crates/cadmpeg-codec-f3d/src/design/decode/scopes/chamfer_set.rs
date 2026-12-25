@@ -99,33 +99,12 @@ impl ChamferVersions {
     }
 }
 
-impl std::fmt::Display for ChamferVersions {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let stated =
-            |version: Option<u32>| version.map_or("none".to_owned(), |version| version.to_string());
-        write!(
-            out,
-            "scope class version {}, set class version {} and item base version {}",
-            stated(self.scope),
-            stated(self.set),
-            stated(self.item)
-        )
-    }
-}
-
 /// The layout of a set list.
 #[derive(Clone, Copy)]
 struct ListLayout {
     /// The number of zero bytes before the flag byte of the prefix.
     zero_bytes: usize,
     set: ChamferSetLayout,
-}
-
-impl ListLayout {
-    /// Whether `f3d.md` states the layout. The other layouts are assumed.
-    fn is_stated(self) -> bool {
-        self.zero_bytes == 1 && self.set == ChamferSetLayout::STATED
-    }
 }
 
 /// The set list that the prefix of `scope` names, when the prefix and every set
@@ -168,7 +147,7 @@ pub(super) fn chamfer_set_list(
             )
         }))?,
     };
-    losses.extend(layout_assumptions(scope, versions, fits_versions, &list));
+    losses.extend(layout_assumptions(scope, fits_versions, &list));
     Some(list)
 }
 
@@ -179,41 +158,26 @@ fn is_equal_distance(set: &DesignChamferSet) -> bool {
 /// The loss for the parts of `list` that are read by an assumed layout.
 fn layout_assumptions(
     scope: &DesignParameterScope,
-    versions: ChamferVersions,
     fits_versions: bool,
     list: &DesignChamferSetList,
 ) -> Option<LossNote> {
-    let mut assumed: Vec<std::borrow::Cow<'static, str>> = Vec::new();
+    let mut assumed = Vec::new();
     let any = |test: fn(&DesignChamferSet) -> bool| list.sets.iter().any(test);
-    let layout = versions.layout();
-    match layout.filter(|_| fits_versions) {
-        Some(layout) => {
-            if !layout.is_stated() {
-                assumed.push(
-                    format!("{versions} select the layout that fits the list").into(),
-                );
-            }
-            if !layout.set.item_byte
-                && any(|set| {
-                    !is_equal_distance(set) || set.face_group_record_index.is_some()
-                })
-            {
-                assumed.push("a set with two distances, an angle, or a face group also omits the byte after its set number".into());
-            }
-        }
-        None => assumed.push("the registered class versions do not select a known layout that fits the list, whose prefix and sets are each read by the one layout that fits them".into()),
+    if !fits_versions {
+        assumed.push("the registered class versions do not select a known layout that fits the list, whose prefix and sets are each read by the one layout that fits them");
     }
-    if any(|set| !is_equal_distance(set) && set.face_group_record_index.is_some()) {
-        assumed.push("a set with two distances or an angle stores its face group where an equal-distance set does (DR-1125)".into());
+    if any(|set| {
+        !is_equal_distance(set)
+            && set.group_record_index.is_some()
+            && set.face_group_record_index.is_some()
+    }) {
+        assumed.push("a set with two distances or an angle stores its face group where an equal-distance set does (DR-1125)");
     }
     if any(|set| set.rolled_back || set.no_result && set.entry_count != 0) {
-        assumed.push("the rolled-back flag, or the no-result flag of a set with entries, does not change the set".into());
+        assumed.push("the rolled-back flag, or the no-result flag of a set with entries, does not change the set");
     }
     if !list.flag {
-        assumed.push("the clear flag byte before the entry count does not change the list".into());
-    }
-    if layout.is_some_and(|layout| layout.zero_bytes == 0) && list.entry_keys.is_empty() {
-        assumed.push("the sets of a list without entries have the set number zero".into());
+        assumed.push("the clear flag byte before the entry count does not change the list");
     }
     (!assumed.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureChamferSetLayoutAssumed.note(format!(
@@ -301,12 +265,10 @@ fn set_list(
     let mut sets = Vec::new();
     let mut groups = group_references.into_iter();
     for (ordinal, set_record_index) in set_references.into_iter().enumerate() {
-        let (set_number, entries) = match &set_entry_counts {
-            Some(counts) => (
-                u32::try_from(ordinal).ok()?.checked_add(1)?,
-                *counts.get(ordinal)?,
-            ),
-            None => (0, 0),
+        let set_number = u32::try_from(ordinal).ok()?.checked_add(1)?;
+        let entries = match &set_entry_counts {
+            Some(counts) => *counts.get(ordinal)?,
+            None => 0,
         };
         let set = sole(layouts.iter().filter_map(|layout| {
             chamfer_set(
@@ -357,8 +319,8 @@ pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec
 }
 
 /// The chamfer set record `record_index` with 1-based `set_number` and
-/// `entry_count` prefix entries, or with `set_number` zero for an empty entry
-/// run, when its frame has `layout`.
+/// `entry_count` prefix entries, when its frame has `layout`. A set of an empty
+/// entry run stores its number or zero.
 fn chamfer_set(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -397,7 +359,11 @@ fn chamfer_set(
     let group_record_index = members.reference()?.record();
     let face_group_record_index = members.reference()?.record();
     members.zeros(1)?;
-    if members.0.u32_le()? != set_number || (layout.item_byte && members.0.u8()? != 1) {
+    let stored_number = members.0.u32_le()?;
+    if stored_number != set_number && (stored_number != 0 || entry_count != 0) {
+        return None;
+    }
+    if layout.item_byte && members.0.u8()? != 1 {
         return None;
     }
     let no_result = members.flag()?;

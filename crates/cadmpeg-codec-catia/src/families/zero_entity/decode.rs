@@ -23,8 +23,7 @@ use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
 use crate::assemble::{
-    annotate, clear_trial_topology, give_up_faces, link_payload_carriers,
-    neutral_model_is_admissible, preserve_raw_payload,
+    annotate, give_up_faces, link_payload_carriers, preserve_raw_payload, try_topology,
 };
 use crate::container::{self, ContainerScan};
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
@@ -442,11 +441,11 @@ fn transfer_closed_wire_loops(
                             source_curve_procedurals.get(curve).and_then(Option::as_ref);
                         let oriented = if reversed {
                             match source_procedural {
-                                Some(procedural) => crate::nurbs::reverse_helix_definition(
+                                Some(procedural) => crate::nurbs::reverse_procedural_definition(
                                     &procedural.definition,
                                     source_range,
                                     refusal,
-                                    "zero-entity helix edge reversed onto its coedge",
+                                    "zero-entity procedural edge curve reversed onto its coedge",
                                 )
                                 .map(|(definition, edge_range)| {
                                     (
@@ -963,47 +962,30 @@ pub(in crate::families) fn try_decode_zero_entity(
         }
     }
 
-    let topology_counts = if let Some(allocation_topology) = &allocation_topology {
-        let mut candidate_ir = std::mem::replace(&mut ir, CadIr::empty());
-        let mut candidate_annotations = annotations.copy_transaction();
-        let counts = crate::families::zero_entity::topology_transfer::transfer_closed_face_topology(
-            &mut admission,
-            &mut candidate_ir,
-            &mut candidate_annotations,
-            crate::families::zero_entity::topology_transfer::ZeroEntityClosedTopology {
-                allocation_topology,
-                support_runs: &support_runs,
-                surface_ids_by_position: &surface_ids_by_position,
-                support_curve_ids: &support_curve_ids,
-                ownership_root: ownership_root.as_ref(),
+    let topology_counts = match &allocation_topology {
+        Some(allocation_topology) => admitted!(try_topology(
+            ctx,
+            &mut ir,
+            &mut annotations,
+            &unknowns,
+            |trial, trial_annotations| {
+                crate::families::zero_entity::topology_transfer::transfer_closed_face_topology(
+                    &mut admission,
+                    trial,
+                    trial_annotations,
+                    crate::families::zero_entity::topology_transfer::ZeroEntityClosedTopology {
+                        allocation_topology,
+                        support_runs: &support_runs,
+                        surface_ids_by_position: &surface_ids_by_position,
+                        support_curve_ids: &support_curve_ids,
+                        ownership_root: ownership_root.as_ref(),
+                    },
+                    refusal,
+                )
             },
-            refusal,
-        );
-        let admissible = match &counts {
-            Ok(Some(_)) => match neutral_model_is_admissible(ctx, &mut candidate_ir, &unknowns) {
-                Ok(admissible) => admissible,
-                Err(limit) => return Some(Err(limit)),
-            },
-            _ => false,
-        };
-        match counts {
-            Ok(Some(counts)) if admissible => {
-                ir = candidate_ir;
-                annotations = candidate_annotations.into_retained();
-                Some(counts)
-            }
-            Err(error) => return Some(Err(error)),
-            _ => {
-                // Only source carriers precede this transfer. Remove its
-                // speculative topology before the wire fallback uses them.
-                clear_trial_topology(&mut candidate_ir);
-                candidate_ir.geometry.vertices.clear();
-                candidate_ir.geometry.points.clear();
-                ir = candidate_ir;
-                None
-            },
-        }
-    } else { None };
+        )),
+        None => None,
+    };
     let wire_counts = if topology_counts.is_some() {
         WireTransferCounts::default()
     } else {

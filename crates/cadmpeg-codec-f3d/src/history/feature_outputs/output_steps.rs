@@ -11,7 +11,6 @@ use crate::history_records::{
     AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory, AsmTopologyScope,
 };
 use cadmpeg_core::parallelism::Schedule;
-use std::sync::{Condvar, Mutex, PoisonError};
 
 /// A state number and the bodies that its transition changes.
 type StateOutput = (i64, Vec<i64>);
@@ -227,41 +226,16 @@ fn chunked_outputs(
     let chunk_count = workers.min(12).min(len / 16).max(1);
     let chunk_len = len.div_ceil(chunk_count);
     let spacing = checkpoint_spacing(history.states().len());
-    let needs_warm = !history.has_checkpoints_through(len - 1);
-    let ready = (
-        Mutex::new(if needs_warm { None } else { Some(usize::MAX) }),
-        Condvar::new(),
-    );
-    crate::scoped::scope(|scope| {
-        let producer = needs_warm.then(|| {
-            scope.spawn(|| {
-                history.warm_checkpoints_streaming(len - 1, |bucket| {
-                    let (lock, cvar) = &ready;
-                    let mut cur = lock.lock().unwrap_or_else(PoisonError::into_inner);
-                    *cur = Some(cur.map_or(bucket, |prev| prev.max(bucket)));
-                    cvar.notify_all();
-                });
-            })
-        });
+    history.with_checkpoints(len - 1, |checkpoints| {
         let chunks = Schedule::at_once(cadmpeg_core::parallelism()).map(chunk_count, |chunk| {
             let start = chunk * chunk_len;
             let end = ((chunk + 1) * chunk_len).min(len);
             if start >= end {
                 return Vec::new();
             }
-            let needed = start / spacing.max(1);
-            if needed > 0 {
-                let (lock, cvar) = &ready;
-                let mut cur = lock.lock().unwrap_or_else(PoisonError::into_inner);
-                while cur.is_none_or(|bucket| bucket < needed) {
-                    cur = cvar.wait(cur).unwrap_or_else(PoisonError::into_inner);
-                }
-            }
+            checkpoints.wait(start / spacing.max(1));
             chunk_outputs(history, states, start..end)
         });
-        if let Some(handle) = producer {
-            drop(handle.join());
-        }
         chunks.into_iter().flatten().collect()
     })
 }

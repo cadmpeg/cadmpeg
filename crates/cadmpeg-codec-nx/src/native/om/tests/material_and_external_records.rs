@@ -335,7 +335,8 @@ fn active_configuration_join_result() -> Vec<crate::native::om::ConfigurationAtt
     let configurations = crate::test_support::with_decode_context(|ctx| {
         super::super::configurations(ctx, &container)
     })
-    .expect("arrangement table");
+    .expect("arrangement table")
+    .expect("readable arrangement table");
     let attributes = crate::test_support::with_decode_context(|ctx| {
         super::super::part_attributes(ctx, &container)
     })
@@ -353,7 +354,8 @@ fn active_configuration_join_route_preserves_relation() {
     assert_eq!(uses[0].name, "Model");
 }
 
-fn arrangement_configuration_result() -> Result<Vec<super::super::Configuration>, CodecError> {
+fn arrangement_configuration_result(
+) -> Result<Result<Vec<super::super::Configuration>, &'static str>, CodecError> {
     let file = prt_with_arrangements();
     let container = crate::container::scan_bytes(file.as_slice()).expect("arrangement container");
 
@@ -362,7 +364,9 @@ fn arrangement_configuration_result() -> Result<Vec<super::super::Configuration>
 
 #[test]
 fn arrangement_configuration_route_preserves_order() {
-    let configurations = arrangement_configuration_result().expect("arrangement table");
+    let configurations = arrangement_configuration_result()
+        .expect("arrangement table")
+        .expect("readable arrangement table");
     assert_eq!(configurations.len(), 2);
     assert_eq!(configurations[0].name, "Model");
     assert_eq!(configurations[1].name, "Exploded");

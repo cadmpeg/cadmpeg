@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use super::super::{
-    EntityKind, EntityPool, FastMap, FastSet, LiveState, PagedBits, ScopeMeta, ScopeStates,
-    TopoIndex,
+    BaseGeometry, EntityKind, EntityPool, FastMap, FastSet, LiveState, PagedBits, ScopeMeta,
+    ScopeStates, TopoIndex, TopoLayer,
 };
 use super::*;
 use cadmpeg_ir::design::anchored::AnchoredStates as _;
@@ -128,14 +128,14 @@ fn scope_states_shares_empty_and_restated_deltas_while_keeping_distinct_state_pt
         native_ref: None,
     });
 
+    let base = BaseGeometry::new(&ir.geometry);
     let meta = ScopeMeta::collect(&ir, &scope_def).unwrap();
     let states = ScopeStates::build(
-        &ir.geometry,
+        &base,
         &ir.design.scopes,
         &ir.design.evaluations,
         &scope_def,
         meta,
-        None,
     )
     .unwrap();
 
@@ -219,10 +219,10 @@ fn entity_pool_slot_index_matches_brute_force_scan() {
     let vertex_idx = pool.intern_vertex(&vertex_id);
     Arc::make_mut(&mut state_a.vertices).insert(vertex_idx);
 
-    let empty_topology = Topology::default();
+    let empty_layer = TopoLayer::default();
     let states = ScopeStates {
         pool,
-        topo: TopoIndex::new(&empty_topology, None),
+        topo: TopoIndex::new(&empty_layer),
         owned_features: FastSet::default(),
         entering: FastMap::default(),
         rollbacks: FastMap::default(),

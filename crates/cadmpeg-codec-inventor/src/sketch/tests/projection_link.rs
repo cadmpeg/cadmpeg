@@ -59,8 +59,8 @@ fn add_projection_link(
         item_bytes.extend_from_slice(&(-1i32).to_le_bytes());
     }
     item_bytes.extend_from_slice(&0u32.to_le_bytes());
-    let item = parse(&item_bytes, |ctx, source| {
-        parse_edge_item(ctx, source, 22).expect("edge item")
+    let item = parse(&item_bytes, |_, source| {
+        parse_edge_item(source, 22).expect("edge item")
     });
     inventory.edge_items.push(Located::new(
         item,

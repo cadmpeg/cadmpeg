@@ -5,6 +5,7 @@ use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
 use crate::placement::{placement_components, placement_matrix};
+use crate::real_list;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::native::native_record_id;
@@ -15,7 +16,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::{NonZeroU64, NonZeroUsize};
 
 use crate::brep::ShapePayloadMeta;
-use crate::layout::link_array_side_entry_header as link_array;
 use crate::native::{
     malformed, parse_bool, ContainerNode, CopyOnChangePolicy as NativeCopyOnChangePolicy,
     LinkArrayCardinality, LinkOccurrence, ObjectRecord, ProductNode, ProductNodeRecord,
@@ -1418,14 +1418,14 @@ fn project(
             cadmpeg_core::nonblank_literal!("Vendor"),
             cadmpeg_core::nonblank_literal!("Manufacturer"),
         ] {
-            if let Some(value) = metadata_string(ctx, owned, name.as_str())? {
+            if let Some(value) = metadata_string(owned, name.as_str()) {
                 bom_properties.insert(name, value);
             }
         }
         let part_runtime = source_object
             .is_some_and(|object| product_kind(&object.type_name) == Some(ProductKind::Part));
         if part_runtime {
-            if let Some(value) = metadata_string(ctx, owned, "PartNumber")? {
+            if let Some(value) = metadata_string(owned, "PartNumber") {
                 bom_properties.insert(cadmpeg_core::nonblank_literal!("PartNumber"), value);
             }
         }
@@ -1438,9 +1438,9 @@ fn project(
             id: definition_id(object)?,
             kind: Some(kind),
             source_name: source_object.map(|object| object.name().to_owned()),
-            label: metadata_string(ctx, owned, "Label")?,
-            description: metadata_string(ctx, owned, "Description")?,
-            part_number: metadata_string(ctx, owned, part_number_carrier)?
+            label: metadata_string(owned, "Label"),
+            description: metadata_string(owned, "Description"),
+            part_number: metadata_string(owned, part_number_carrier)
                 .filter(|value| !value.is_empty()),
             title: None,
             bom_properties,
@@ -2182,16 +2182,15 @@ fn parse_placement_list(
     else {
         return Ok(Vec::new());
     };
-    let positions = list_layout::<7>(view, "PlacementList")?;
-    let mut placements = Vec::new();
-    for positions in positions {
-        let [px, py, pz, qx, qy, qz, qw] = positions.map(read_real);
-        let values = [px?, py?, pz?, qx?, qy?, qz?, qw?];
-        placements.push(placement_components(&values).ok_or_else(|| {
-            CodecError::Malformed("PlacementList contains an invalid placement value".into())
-        })?);
-    }
-    Ok(placements)
+    real_list::read::<7>(view)
+        .map_err(|fault| CodecError::malformed(format_args!("PlacementList {fault}")))?
+        .iter()
+        .map(|values| {
+            placement_components(values.as_raw()).ok_or_else(|| {
+                CodecError::Malformed("PlacementList contains an invalid placement value".into())
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn parse_vector_list(
@@ -2201,20 +2200,8 @@ pub(crate) fn parse_vector_list(
     let Some(view) = side_bytes(property, "App::PropertyVectorList", "VectorList", entries)? else {
         return Ok(Vec::new());
     };
-    let positions = list_layout::<3>(view, &property.name)?;
-    let mut vectors = Vec::new();
-    for positions in positions {
-        let [x, y, z] = positions.map(read_real);
-        vectors.push(
-            cadmpeg_ir::units::FiniteVector::new([x?, y?, z?]).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{}: vector components must be finite",
-                    property.name
-                ))
-            })?,
-        );
-    }
-    Ok(vectors)
+    real_list::read(view)
+        .map_err(|fault| CodecError::malformed(format_args!("{} {fault}", property.name)))
 }
 
 fn side_bytes<'a>(
@@ -2314,90 +2301,12 @@ fn single_value<'a>(
     root: &str,
 ) -> Result<&'a crate::native::ValueRecord, CodecError> {
     require_root(property, expected_type, name, root)?;
-    if property.values().len() != 1 {
-        return Err(CodecError::malformed(format_args!(
+    property.sole_value(root).ok_or_else(|| {
+        CodecError::malformed(format_args!(
             "product property {} has multiple values for {name}",
             property.id
-        )));
-    }
-    Ok(&property.values()[0])
-}
-
-#[derive(Clone, Copy)]
-enum RealWidth {
-    Single,
-    Double,
-}
-
-impl RealWidth {
-    fn bytes(self) -> usize {
-        match self {
-            Self::Single => 4,
-            Self::Double => 8,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct RealPosition<'a> {
-    view: View<'a>,
-    offset: usize,
-    width: RealWidth,
-}
-
-fn list_layout<'a, const N: usize>(
-    view: View<'a>,
-    name: &str,
-) -> Result<impl ExactSizeIterator<Item = [RealPosition<'a>; N]>, CodecError> {
-    let len = view.end() - view.start();
-    if len < link_array::LEN {
-        return Err(CodecError::malformed(format_args!("{name} is truncated")));
-    }
-    let mut head = view;
-    head.seek(view.start())
-        .ok_or_else(|| CodecError::malformed(format_args!("{name} header is out of bounds")))?;
-    let count = usize::try_from(
-        head.req_u32_le()
-            .map_err(|error| CodecError::malformed(format_args!("link-array count: {error:?}")))?,
-    )
-    .map_err(CodecError::malformed)?;
-    let encoded_len = |width: RealWidth| {
-        count
-            .checked_mul(N)
-            .and_then(|count| count.checked_mul(width.bytes()))
-            .and_then(|bytes| link_array::LEN.checked_add(bytes))
-    };
-    let width = if encoded_len(RealWidth::Double) == Some(len) {
-        RealWidth::Double
-    } else if encoded_len(RealWidth::Single) == Some(len) {
-        RealWidth::Single
-    } else {
-        return Err(CodecError::malformed(format_args!(
-            "{name} count {count} does not match {len} bytes"
-        )));
-    };
-    Ok((0..count).map(move |index| {
-        std::array::from_fn(|component| RealPosition {
-            view,
-            offset: view.start() + link_array::LEN + (index * N + component) * width.bytes(),
-            width,
-        })
-    }))
-}
-
-fn read_real(position: RealPosition<'_>) -> Result<f64, CodecError> {
-    let mut cursor = position.view;
-    cursor
-        .seek(position.offset)
-        .ok_or_else(|| CodecError::malformed("real position is out of bounds"))?;
-    match position.width {
-        RealWidth::Double => cursor.req_f64_le().map_err(|error| {
-            CodecError::malformed(format_args!("link-array component: {error:?}"))
-        }),
-        RealWidth::Single => cursor.req_f32_le().map(f64::from).map_err(|error| {
-            CodecError::malformed(format_args!("link-array component: {error:?}"))
-        }),
-    }
+        ))
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2420,39 +2329,13 @@ fn product_kind(kind: &str) -> Option<ProductKind> {
     }
 }
 
-fn metadata_string(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<String>, CodecError> {
-    let Some(property) = properties.iter().find(|property| property.name == name) else {
-        return Ok(None);
-    };
+fn metadata_string(properties: &[&PropertyRecord], name: &str) -> Option<String> {
+    let property = properties.iter().find(|property| property.name == name)?;
     if property.type_name != "App::PropertyString" {
-        return Ok(None);
+        return None;
     }
-    let document = match ctx.parse_xml(property.xml.text(), "FreeCAD XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(None);
-        }
-    };
-    let root = document.root_element();
-    if !root.has_tag_name("Property") {
-        return Ok(None);
-    }
-    let mut values = root.children().filter(roxmltree::Node::is_element);
-    let Some(value) = values.next() else {
-        return Ok(None);
-    };
-    if values.next().is_some()
-        || !value.has_tag_name("String")
-        || value.children().any(|node| node.is_element())
-    {
-        return Ok(None);
-    }
-    Ok(value.attribute("value").map(str::to_owned))
+    let value = property.sole_value("String")?;
+    value.attributes.get("value").cloned()
 }
 
 fn bool_value(property: &PropertyRecord, name: &str) -> Result<bool, CodecError> {

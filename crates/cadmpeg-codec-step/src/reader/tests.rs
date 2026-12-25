@@ -802,7 +802,7 @@ fn retention_reports_every_deleted_carrier_category() {
 
 #[test]
 fn decode_charges_one_loss_for_an_out_of_range_schema_object_identifier() {
-    let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
+    let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -2 1 5 4 }'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let result = decode_source(source);
 
     let losses = result
@@ -815,7 +815,7 @@ fn decode_charges_one_loss_for_an_out_of_range_schema_object_identifier() {
     assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Warning);
     assert_eq!(
         losses[0].message,
-        "FILE_SCHEMA identifier AUTOMOTIVE_DESIGN_CC2 has an out-of-range object identifier component -1; the object identifier is not admitted"
+        "FILE_SCHEMA identifier AUTOMOTIVE_DESIGN_CC2 has an out-of-range object identifier component -2; the object identifier is not admitted"
     );
     let provenance = losses[0].provenance.as_ref().expect("source provenance");
     assert_eq!(wire::field::<String>(&provenance, "format"), "step");
@@ -826,7 +826,7 @@ fn decode_charges_one_loss_for_an_out_of_range_schema_object_identifier() {
     assert_eq!(provenance.tag.as_deref(), Some("schema_identifier"));
     assert_eq!(
         result.ir().source.as_ref().unwrap().attributes["schema"],
-        "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }"
+        "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -2 1 5 4 }"
     );
 }
 

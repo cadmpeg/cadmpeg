@@ -169,7 +169,7 @@ fn an_extended_visual_block_can_end_after_its_five_strings_and_four_bytes() {
     bytes.extend(b"moUnitsTable_c");
     let short = |bytes: &[u8]| {
         run(bytes, 18_000, HashMap::new(), |r| {
-            let end = super::short_visual_tail_end(r, 0)?;
+            let end = super::short_visual_tail_end(r, 0);
             r.p = end.unwrap_or(0);
             Ok(V::None)
         })

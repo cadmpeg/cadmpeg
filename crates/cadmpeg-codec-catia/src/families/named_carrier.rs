@@ -10,8 +10,8 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 use crate::families::consolidated::allocation::AllocationJournal;
+use crate::families::consolidated::plane_record::plane_record;
 use crate::families::e5::records::stored_plane_axes;
-use crate::families::freeform::standard_carriers::decode_masked_plane;
 use crate::layout::b5_line_profile as b5_line;
 use crate::layout::b5_plane_payload as b5_plane;
 use crate::wire::bytes::{f64_le, f64_point, f64_vector};
@@ -79,7 +79,7 @@ impl CarrierClass {
     /// The carrier of a consolidated B-family payload.
     pub(super) fn consolidated(self, payload: &[u8]) -> Option<NamedCarrier> {
         match self {
-            Self::Plane => decode_masked_plane(payload).map(NamedCarrier::Plane),
+            Self::Plane => plane_record(payload).map(|(plane, _)| NamedCarrier::Plane(plane)),
             Self::Line => line(payload),
             Self::Point => point(payload),
         }

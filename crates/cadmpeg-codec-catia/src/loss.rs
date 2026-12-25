@@ -57,6 +57,8 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum CatiaLossCode {
     /// The storage layout matched no declared dialect's structural invariants.
     SourceDialectUnverified,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// Container document kind is not a `.CATPart` (`CATProduct`, `CGR`, `CATShape`, or `CATDrawing`).
     SourceNonPartDocumentKind,
     /// A decode route refused source records and then transferred no model, so
@@ -107,6 +109,9 @@ pub(crate) enum CatiaLossCode {
     GeometrySurfaceWeightGridInferred,
     /// A degree-4 multi-span axis expands with interior multiplicity 2.
     GeometryNurbsDegree4InteriorInferred,
+    /// A multi-span axis of a degree above 5 expands with an interior multiplicity of the degree
+    /// less 2.
+    GeometryNurbsInteriorMultiplicityInferred,
     /// A model-space curve supplies a bounded plane projection.
     GeometryPlanePcurveProjected,
     /// A witnessed conic branch exceeds the incident face bounds, or only these bounds give the
@@ -613,6 +618,11 @@ pub(crate) enum CatiaLossCode {
     /// places a component that the document does not store. The part number of
     /// that component can differ from the recorded one.
     AssemblyInstancePartNumberAssumed,
+    /// The path of a component is the first of several stored filenames.
+    ///
+    /// `docs/formats/catia.md` §3.7. Counts the components whose filenames have
+    /// one stem and whose stated kind selects none of them.
+    AssemblyComponentPathAssumed,
     /// A connection between components of a product was not transferred.
     ///
     /// `docs/formats/catia.md` §3.7.9. Charged once with the number of
@@ -739,11 +749,13 @@ impl CatiaLossCode {
             Self::TopologyStandardSearchBounded => "topology.standard-search-bounded",
             Self::TopologyPlanarBoundaryBounded => "topology.planar-boundary-bounded",
             Self::SourceDialectUnverified => "source.dialect-unverified",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::SourceNonPartDocumentKind => "source.non-part-document-kind",
             Self::AssemblyPlacementsNotTransferred => "assembly.placements-not-transferred",
             Self::AssemblyInstancesNotTransferred => "assembly.instances-not-transferred",
             Self::AssemblyComponentLinkUnread => "assembly.component-link-unread",
             Self::AssemblyInstancePartNumberAssumed => "assembly.instance-part-number-assumed",
+            Self::AssemblyComponentPathAssumed => "assembly.component-path-assumed",
             Self::AssemblyConstraintAttributeUnread => "assembly.constraint-attribute-unread",
             Self::AssemblyConstraintsNotTransferred => "assembly.constraints-not-transferred",
             Self::AssemblyFeatureInputsNotTransferred => "assembly.feature-inputs-not-transferred",
@@ -804,6 +816,9 @@ impl CatiaLossCode {
             Self::GeometrySurfaceWeightGridInferred => "geometry.surface-weight-grid-inferred",
             Self::GeometryNurbsDegree4InteriorInferred => {
                 "geometry.nurbs-degree4-interior-inferred"
+            }
+            Self::GeometryNurbsInteriorMultiplicityInferred => {
+                "geometry.nurbs-interior-multiplicity-inferred"
             }
             Self::GeometryPlanePcurveProjected => "geometry.plane-pcurve-projected",
             Self::GeometrySheetSurfaceFitted => "geometry.sheet-surface-fitted",
@@ -1039,6 +1054,7 @@ impl CatiaLossCode {
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
+            Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
@@ -1092,6 +1108,7 @@ impl CatiaLossCode {
             | Self::GeometrySurfaceWeightsInferred
             | Self::GeometrySurfaceWeightGridInferred
             | Self::GeometryNurbsDegree4InteriorInferred
+            | Self::GeometryNurbsInteriorMultiplicityInferred
             | Self::GeometryPlanePcurveProjected
             | Self::GeometryConicBranchBoundsInferred
             | Self::GeometryAntipodalSemicircleInferred
@@ -1196,7 +1213,8 @@ impl CatiaLossCode {
             }
             Self::AssemblyInstancesNotTransferred
             | Self::AssemblyComponentLinkUnread
-            | Self::AssemblyInstancePartNumberAssumed => LossTaxonomy::AssemblyComponentsExternal,
+            | Self::AssemblyInstancePartNumberAssumed
+            | Self::AssemblyComponentPathAssumed => LossTaxonomy::AssemblyComponentsExternal,
             Self::HistoryModelingScopeUnresolved
             | Self::HistoryObjectRecordsUnresolved
             | Self::HistoryObjectHeadFormAssumed
@@ -1293,6 +1311,7 @@ mod tests {
             codes,
             [
                 "source.dialect-unverified",
+                "metadata.header-controls-omitted",
                 "source.non-part-document-kind",
                 "source.route-fell-through",
                 "source.annotation-identity-collision",
@@ -1317,6 +1336,7 @@ mod tests {
                 "geometry.surface-weights-inferred",
                 "geometry.surface-weight-grid-inferred",
                 "geometry.nurbs-degree4-interior-inferred",
+                "geometry.nurbs-interior-multiplicity-inferred",
                 "geometry.plane-pcurve-projected",
                 "geometry.conic-branch-bounds-inferred",
                 "geometry.conic-branch-unresolved",
@@ -1489,6 +1509,7 @@ mod tests {
                 "assembly.instances-not-transferred",
                 "assembly.component-link-unread",
                 "assembly.instance-part-number-assumed",
+                "assembly.component-path-assumed",
                 "assembly.constraints-not-transferred",
                 "assembly.constraint-attribute-unread",
                 "assembly.feature-inputs-not-transferred",

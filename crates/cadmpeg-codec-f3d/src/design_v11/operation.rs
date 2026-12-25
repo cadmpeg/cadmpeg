@@ -110,6 +110,8 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::Hem
         | Kind::Bend
         | Kind::ConvertToSheetMetal
+        | Kind::Rip
+        | Kind::CornerClosure
         | Kind::Unfold
         | Kind::Refold => OperationFamily::SheetMetal,
         Kind::GenerateFaceGroups | Kind::CombineFaceGroups => OperationFamily::Mesh,

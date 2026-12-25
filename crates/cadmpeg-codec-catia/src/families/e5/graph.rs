@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native topology records in the E5 `0D 03` stream family.
 
-use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::ControlFlow;
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -16,6 +17,7 @@ use super::records::E5Surface;
 use super::support::E5EdgeSupport;
 use super::{expand_knots, read_lane};
 use crate::families::chart_curve::{ChartCurve, ChartShape};
+use crate::families::reference_chain::chain_end;
 use crate::solve::closed_walk::link_directions;
 use crate::wire;
 
@@ -1331,38 +1333,21 @@ fn carrier_of(
     aliases.get(&id).copied()
 }
 
-/// The direct carrier at the end of the references from `id`. `resolved` has
-/// the outcome of each record that a chain passed, so that every record is
-/// followed once.
+/// The direct carrier at the end of the references from `id`.
 fn resolves_to_carrier(
     by_id: &HashMap<u32, Record<'_>>,
     resolved: &mut HashMap<u32, Option<u32>>,
     id: u32,
 ) -> Option<u32> {
-    let mut passed = Vec::new();
-    let mut current = id;
-    let carrier = loop {
-        // A record without an outcome that the chain meets again closes a cycle.
-        match resolved.entry(current) {
-            Entry::Occupied(known) => break *known.get(),
-            Entry::Vacant(place) => place.insert(None),
-        };
-        passed.push(current);
-        let Some(record) = by_id.get(&current) else {
-            break None;
+    chain_end(id, resolved, |id| {
+        let Some(record) = by_id.get(&id) else {
+            return ControlFlow::Break(None);
         };
         if is_direct_surface_carrier(record.class) {
-            break Some(current);
+            return ControlFlow::Break(Some(id));
         }
-        let Some(next) = referenced_carrier(record, by_id) else {
-            break None;
-        };
-        current = next;
-    };
-    for record in passed {
-        resolved.insert(record, carrier);
-    }
-    carrier
+        referenced_carrier(record, by_id).map_or(ControlFlow::Break(None), ControlFlow::Continue)
+    })
 }
 
 fn referenced_carrier(record: &Record<'_>, by_id: &HashMap<u32, Record<'_>>) -> Option<u32> {
@@ -1614,6 +1599,7 @@ pub(in crate::families) fn chart_curve(circle: bool, payload: &[u8]) -> Option<C
             shape: ChartShape::Circle {
                 center: raw(center),
                 radius: radius.get(),
+                clockwise: false,
             },
             range: raw(range),
         }),

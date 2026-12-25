@@ -25,6 +25,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicsTarget};
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -138,10 +139,12 @@ fn quaternion(transform: &Transform) -> Option<[f64; 4]> {
     Some(rotation.quaternion())
 }
 
-/// The mass attributes of `mass`. The moments of inertia about axes that no
+/// The mass attributes of `mass`, whose own density or that of its material is
+/// `density`. The moments of inertia about axes that no
 /// rotation gives are left out, and the id of `mass` goes to `unwritten`.
 fn mass_lines(
     mass: &MassProperties,
+    density: Option<PositiveReal>,
     length: f64,
     unwritten: &mut Vec<MassPropertiesId>,
 ) -> Vec<String> {
@@ -149,7 +152,7 @@ fn mass_lines(
     if let Some(value) = mass.mass {
         lines.push(format!("float physics:mass = {}", float(value.get())));
     }
-    if let Some(value) = mass.density {
+    if let Some(value) = density {
         lines.push(format!(
             "float physics:density = {}",
             float(value.get() * density_scale(length))
@@ -350,11 +353,18 @@ impl Plan {
             );
         }
         let mut unwritten_inertias = Vec::new();
+        let densities: BTreeMap<_, _> = model
+            .physical_materials
+            .iter()
+            .filter_map(|material| Some((&material.id, material.density?)))
+            .collect();
         for mass in &model.mass_properties {
+            let material = mass.material.as_ref();
+            let density = mass.density.or_else(|| densities.get(material?).copied());
             add(
                 &mass.target.entity,
                 "PhysicsMassAPI",
-                mass_lines(mass, length, &mut unwritten_inertias),
+                mass_lines(mass, density, length, &mut unwritten_inertias),
             );
         }
         let scope_path = String::new();

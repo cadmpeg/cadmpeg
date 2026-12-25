@@ -128,6 +128,32 @@ const UNIT_ENDPOINTS: [[Option<f64>; 3]; 2] = [
     [Some(0.0), Some(1.0), Some(0.0)],
 ];
 
+#[test]
+fn a_saved_arc_entity_takes_a_missing_radius_or_center_coordinate_from_its_ends() {
+    use crate::feature::definitions::{FeatureSavedArc, FeatureSavedEntity};
+    let geometry = |center, radius| {
+        super::saved_section_entity_geometry(&FeatureSavedEntity::Arc(FeatureSavedArc {
+            entity_id: 30,
+            center,
+            radius,
+            endpoints: UNIT_ENDPOINTS,
+            parameters: [None; 2],
+            body: Vec::new(),
+            offset: 0,
+        }))
+    };
+    let complete = geometry([Some(0.0); 3], Some(1.0));
+    assert!(complete.is_some());
+    for (center, radius) in [
+        ([Some(0.0); 3], None),
+        ([None, Some(0.0), None], None),
+        ([Some(0.0), None, None], Some(1.0)),
+    ] {
+        assert_eq!(geometry(center, radius), complete);
+    }
+    assert_eq!(geometry([None; 3], Some(1.0)), None);
+}
+
 fn saved_arc_carrier_definition(
     center: [Option<f64>; 3],
     radius: Option<f64>,

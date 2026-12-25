@@ -4,11 +4,9 @@
 #![allow(clippy::default_trait_access)]
 
 use std::fmt::Write as _;
-use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -22,7 +20,6 @@ use crate::test_support::has_loss;
 use crate::test_support::retains_record_number;
 use crate::test_support::with_service_context;
 use crate::test_support::{assert_valid, reports_loss, retains_record};
-use crate::StepCodec;
 
 mod normals;
 mod shared_walks;
@@ -800,12 +797,31 @@ fn shared_tessellation_item_is_not_assigned_to_an_arbitrary_body() {
 }
 
 #[test]
-fn malformed_complex_strip_refuses_the_aggregate() {
-    assert_refused_as_malformed(
-        "#1=COORDINATES_LIST('',4,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(1.,1.,0.)));
-#2=COMPLEX_TRIANGULATED_SURFACE_SET('',#1,4,$,$,((1,2),(1,2,3,4)),());",
-        "#2 strip row 1",
-    );
+fn a_row_that_states_no_triangle_is_skipped() {
+    let points = "#1=COORDINATES_LIST('',4,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(1.,1.,0.)));";
+    let (strip, fan) = ([[0, 1, 2], [2, 1, 3]], [[0, 1, 2], [0, 2, 3]]);
+    for (rows, triangles, counts) in [
+        ("((1,2),(1,2,3,4)),()", strip, "1 of 2 strip rows"),
+        ("(),((1,2),(1,2,3,4))", fan, "1 of 2 fan rows"),
+        (
+            "((1,2,$),(1,2,3,4),(1,2,-3)),()",
+            strip,
+            "2 of 3 strip rows",
+        ),
+    ] {
+        let result = decode_inline(&format!(
+            "{points}\n#2=COMPLEX_TRIANGULATED_SURFACE_SET('',#1,4,$,$,{rows});"
+        ));
+        let [mesh] = result.ir().model.tessellations.as_slice() else {
+            panic!("one mesh for {rows}");
+        };
+        assert_eq!(mesh.triangles(), triangles);
+        assert!(has_loss(
+            &result.report().losses,
+            StepLossCode::TessellationRowInvalid.kind(),
+            &["COMPLEX_TRIANGULATED_SURFACE_SET #2", counts]
+        ));
+    }
 }
 
 #[test]
@@ -815,15 +831,6 @@ fn tri_ext1_2_nonreference_tessellation_item_refuses_the_aggregate() {
 #2=TRIANGULATED_SURFACE_SET('',#1,3,$,$,((1,2,3)));
 #3=TESSELLATED_SOLID('',(#2,$),$);",
         "TESSELLATED_SOLID #3 item 2",
-    );
-}
-
-#[test]
-fn malformed_complex_fan_refuses_the_aggregate() {
-    assert_refused_as_malformed(
-        "#1=COORDINATES_LIST('',4,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(1.,1.,0.)));
-#2=COMPLEX_TRIANGULATED_SURFACE_SET('',#1,4,$,$,(),((1,2),(1,2,3,4)));",
-        "#2 fan row 1",
     );
 }
 
@@ -907,11 +914,11 @@ fn complex_strip_and_malformed_strip_witnesses_preserve_winding() {
         [[0, 1, 2], [2, 1, 3], [0, 3, 4]]
     );
     let malformed = include_bytes!("tests/data/ap07_malformed_short_strip.p21").as_slice();
-    let error = StepCodec::default()
-        .decode(&mut Cursor::new(malformed), &DecodeOptions::default())
-        .expect_err("short strip must refuse the aggregate");
-    assert!(
-        matches!(error, cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(message)) if message.contains("#2 strip row 1"))
+    let result = decode_source(malformed);
+    assert_eq!(result.ir().model.tessellations.len(), 1);
+    assert_eq!(
+        result.ir().model.tessellations[0].triangles(),
+        [[0, 1, 2], [2, 1, 3]]
     );
 }
 

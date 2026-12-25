@@ -9,8 +9,7 @@ use super::{
 };
 use crate::families::b5::graph::edge_support_pcurve_references_from_frames;
 use crate::families::b5::graph::face_surface_references_from_frames;
-use crate::families::b5::graph::typed_parameter_incidences_from_records;
-use crate::families::b5::graph::typed_vertex_incidence_rosters_from_records;
+use crate::families::b5::graph::{counted_references, typed_records};
 use crate::families::object_frames::object_stream_frames;
 
 #[test]
@@ -510,13 +509,15 @@ fn parameter_record_has_two_lanes_and_roster_lists_two_vertices() {
         payload,
     };
     assert_eq!(
-        typed_parameter_incidences_from_records(std::slice::from_ref(&parameter))[&17]
+        typed_records(std::slice::from_ref(&parameter), parameter_incidence)[&17]
             .lanes
             .len(),
         2
     );
     assert_eq!(
-        typed_vertex_incidence_rosters_from_records(std::slice::from_ref(&roster))[&18],
+        typed_records(std::slice::from_ref(&roster), |record| counted_references(
+            record, 0x05
+        ))[&18],
         [9, 10]
     );
 }

@@ -465,6 +465,22 @@ fn a5_edge_binding_resolves_sphere_by_endpoint_lifts() {
 }
 
 #[test]
+fn a5_edge_binding_reads_offset_sphere_jets_with_the_construction_radius() {
+    use crate::families::consolidated::records::ConsolidatedSupportBinding;
+
+    let blocks = resolved_edge_blocks(
+        &crate::test_support::test_a5_bound::a5_offset_sphere_bound_edge_stream(4.0),
+    );
+    assert!(blocks[0]
+        .supports
+        .iter()
+        .all(|support| matches!(support, Some(ConsolidatedSupportBinding::Sphere { .. }))));
+    let endpoints = blocks[0].endpoint_loci.expect("lifted sphere endpoints");
+    assert!(endpoints[0].distance(cadmpeg_ir::math::Point3::new(6.0, 2.0, 3.0)) < 1e-12);
+    assert!(endpoints[1].distance(cadmpeg_ir::math::Point3::new(1.0, 7.0, 3.0)) < 1e-12);
+}
+
+#[test]
 fn a5_edge_binding_reads_sphere_jets_as_radius_scaled_angles() {
     use crate::families::consolidated::records::ConsolidatedSupportBinding;
 

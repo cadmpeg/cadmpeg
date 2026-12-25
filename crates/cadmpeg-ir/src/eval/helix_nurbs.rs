@@ -2,13 +2,13 @@
 //! Polynomial and rational B-spline approximations of native helix paths and
 //! helix surfaces.
 
-use crate::math::portable::Portable;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::ResourceLimit;
 
+use super::helix_surface::{line_profile, path_frame, path_helix};
 use super::{finite_or_refusal, helix_differential, ModelCurveDifferential};
 use crate::geometry::helix::{
-    HelixCurveConstruction, HelixFrame, HelixSurfaceConstruction, HelixSurfaceProfile,
+    HelixCurveConstruction, HelixSurfaceConstruction, HelixSurfaceProfile,
 };
 use crate::geometry::legacy_cache::FitTolerance;
 use crate::geometry::nurbs::arc::{ArcPole, RationalArc};
@@ -153,7 +153,7 @@ pub fn helix_surface_nurbs(
     surface: &HelixSurfaceConstruction,
     tolerance: PositiveLength,
 ) -> Result<NurbsSurface, HelixNurbsError> {
-    let path = path_helix(surface)?;
+    let path = path_helix(surface).ok_or(HelixNurbsError::NotFinite)?;
     let [start, end] = path.angle_range().finite_components();
     let (start, end) = (start.get(), end.get());
     let axis = unit(path.axis().get())?;
@@ -164,13 +164,7 @@ pub fn helix_surface_nurbs(
             let row = |profile: f64| {
                 move |parameter: f64| {
                     let sample = helix_sample(&path, parameter)?;
-                    let (radial, tangential) = path_frame(&path, parameter);
-                    let offset = sum(&[
-                        (direction.x, radial),
-                        (direction.y, tangential),
-                        (direction.z, axis),
-                    ]);
-                    let turn = sum(&[(direction.x, tangential), (-direction.y, radial)]);
+                    let [offset, turn] = line_profile(&path, direction, axis, parameter);
                     Ok(TrackSample {
                         point: sample.point + offset.scale(profile),
                         tangent: sum(&[(1.0, sample.tangent), (profile, turn)]),
@@ -261,36 +255,6 @@ pub fn helix_surface_nurbs(
             .map_err(|_| HelixNurbsError::NotFinite)
         }
     }
-}
-
-/// The surface path as a helix curve over the surface's path angle interval.
-fn path_helix(
-    surface: &HelixSurfaceConstruction,
-) -> Result<HelixCurveConstruction, HelixNurbsError> {
-    let path = surface.path();
-    HelixCurveConstruction::try_new(
-        ordered(surface.dimension_range().get()),
-        HelixFrame {
-            center: *path.center().as_raw(),
-            major: path.major().get(),
-            minor: path.minor().get(),
-            pitch: path.pitch().get(),
-            axis: path.axis().get(),
-        },
-        path.apex_factor().get(),
-        None,
-    )
-    .map_err(|_| HelixNurbsError::NotFinite)
-}
-
-/// The radial vector `ρ(t)` and its derivative `τ(t)` of the path frame.
-fn path_frame(path: &HelixCurveConstruction, parameter: f64) -> (Vector3, Vector3) {
-    let (sine, cosine) = parameter.portable_sin_cos();
-    let (major, minor) = (path.major().get(), path.minor().get());
-    (
-        sum(&[(cosine, major), (sine, minor)]),
-        sum(&[(-sine, major), (cosine, minor)]),
-    )
 }
 
 fn helix_sample(

@@ -159,6 +159,14 @@ pub(crate) enum DecodedProceduralSurface {
 }
 
 impl DecodedProceduralSurface {
+    /// The curves that the construction moves.
+    pub(crate) fn children(&self) -> &[DecodedCurve] {
+        match self {
+            Self::Revolution { children, .. } => &**children,
+            Self::Sum { children, .. } => &**children,
+        }
+    }
+
     /// The arcs along the parameters of the construction. The parameter of a
     /// revolution stays in proportion to its angle.
     pub(crate) fn chart(&self) -> ArcChart {
@@ -520,8 +528,8 @@ fn read_revolution(
     })?;
     let turn = RationalArc::circular(angular_interval, parameter_interval)
         .ok_or_else(|| error(reader.position(), "revolution intervals are invalid"))?;
-    let child = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let profile = exact_nurbs(&child, version_offset)?;
+    let mut child = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
+    let profile = child_nurbs(&mut child, version_offset)?;
     let geometry = revolution_nurbs(
         &profile,
         from.get(),
@@ -541,6 +549,14 @@ fn read_revolution(
             transposed,
         },
     })
+}
+
+/// The exact NURBS form of a construction child. The child keeps the warnings
+/// of the joins.
+fn child_nurbs(child: &mut DecodedCurve, offset: usize) -> Result<NurbsCurve, GeometryError> {
+    let mut exact = exact_nurbs(child, offset)?;
+    child.warnings_mut().append(&mut exact.warnings);
+    Ok(exact.curve)
 }
 
 fn read_sum(
@@ -577,10 +593,10 @@ fn read_sum(
             .get(),
     );
     bbox(reader)?;
-    let first = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let second = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let first_nurbs = exact_nurbs(&first, version_offset)?;
-    let second_nurbs = exact_nurbs(&second, version_offset)?;
+    let mut first = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
+    let mut second = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
+    let first_nurbs = child_nurbs(&mut first, version_offset)?;
+    let second_nurbs = child_nurbs(&mut second, version_offset)?;
     let geometry = sum_nurbs(ctx, &first_nurbs, &second_nurbs, basepoint, version_offset)?;
     reader.skip_remaining()?;
     Ok(DecodedSurface::Procedural {
@@ -821,23 +837,34 @@ fn read_nurbs_curve_inner(
     if stored_cv_count != cv_count {
         return Err(error(reader.position(), "NURBS curve CV count mismatch"));
     }
-    let (control_points, weights) =
-        read_poles(reader, stored_cv_count, rational != 0, dimension, scale)?;
+    let poles = read_poles(reader, stored_cv_count, rational != 0, dimension, scale)?;
     if minor >= 1 {
         reader.bool()?;
     }
-    let periodic = periodic_knots_checked(&knots, order, cv_count);
-    let full_knots = reconstruct_checked_knots(&knots, order, cv_count)?;
     reader.skip_remaining()?;
+    nurbs_curve(order, &knots, poles, reader.position())
+}
+
+/// The curve of `order` over `poles` and over `knots`, which are stored without
+/// their two ends.
+pub(crate) fn nurbs_curve(
+    order: usize,
+    knots: &[FiniteReal],
+    (control_points, weights): Poles,
+    offset: usize,
+) -> Result<NurbsCurve, GeometryError> {
+    let cv_count = control_points.len();
+    let periodic = periodic_knots_checked(knots, order, cv_count);
+    let full_knots = reconstruct_checked_knots(knots, order, cv_count)?;
     let poles = NurbsPoles3::from_checked_lanes(control_points, weights)
-        .map_err(|error| GeometryError::malformed(reader.position(), error.to_string()))?;
+        .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
     NurbsCurve::new(
-        u32::try_from(order - 1).map_err(|_| error(reader.position(), "NURBS order overflow"))?,
+        u32::try_from(order - 1).map_err(|_| error(offset, "NURBS order overflow"))?,
         full_knots,
         poles,
         periodic,
     )
-    .map_err(|error| GeometryError::malformed(reader.position(), error.to_string()))
+    .map_err(|error| GeometryError::malformed(offset, error.to_string()))
 }
 
 pub(crate) fn read_nurbs_surface(
@@ -898,8 +925,6 @@ pub(crate) fn read_nurbs_surface_prefix(
     }
     let v_knots = read_knots(reader, v_knot_count)?;
     validate_stored_domain(&v_knots, v_order, v_count, reader.position())?;
-    let u_periodic = periodic_knots_checked(&u_knots, u_order, u_count);
-    let v_periodic = periodic_knots_checked(&v_knots, v_order, v_count);
     let stored_cv_count = crate::wire::element_count(
         reader,
         usize::try_from(dimension + rational)
@@ -912,10 +937,29 @@ pub(crate) fn read_nurbs_surface_prefix(
     if stored_cv_count != expected_cv_count {
         return Err(error(reader.position(), "NURBS surface CV count mismatch"));
     }
-    let (control_points, weights) =
-        read_poles(reader, stored_cv_count, rational != 0, dimension, scale)?;
-    let u_knots = reconstruct_checked_knots(&u_knots, u_order, u_count)?;
-    let v_knots = reconstruct_checked_knots(&v_knots, v_order, v_count)?;
+    let poles = read_poles(reader, stored_cv_count, rational != 0, dimension, scale)?;
+    nurbs_surface(
+        [u_order, v_order],
+        [u_count, v_count],
+        [&u_knots, &v_knots],
+        poles,
+        reader.position(),
+    )
+}
+
+/// The surface of `orders` over a lattice of `poles`, V fastest, and over
+/// `knots`, which are stored without their two ends.
+pub(crate) fn nurbs_surface(
+    [u_order, v_order]: [usize; 2],
+    [u_count, v_count]: [usize; 2],
+    [u_knots, v_knots]: [&[FiniteReal]; 2],
+    (control_points, weights): Poles,
+    offset: usize,
+) -> Result<NurbsSurface, GeometryError> {
+    let u_periodic = periodic_knots_checked(u_knots, u_order, u_count);
+    let v_periodic = periodic_knots_checked(v_knots, v_order, v_count);
+    let u_knots = reconstruct_checked_knots(u_knots, u_order, u_count)?;
+    let v_knots = reconstruct_checked_knots(v_knots, v_order, v_count)?;
     let row_len = v_count;
     let point_rows = copy_rows(&control_points, row_len)?;
     let weight_rows = weights
@@ -923,24 +967,22 @@ pub(crate) fn read_nurbs_surface_prefix(
         .map(|values| copy_rows(values, row_len))
         .transpose()?;
     let poles = NurbsPoleGrid::from_checked_lanes(point_rows, weight_rows)
-        .map_err(|error| GeometryError::malformed(reader.position(), error.to_string()))?;
+        .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
     NurbsSurface::new(
         NurbsSurfaceAxis::new(
-            u32::try_from(u_order - 1)
-                .map_err(|_| error(reader.position(), "surface U order overflow"))?,
+            u32::try_from(u_order - 1).map_err(|_| error(offset, "surface U order overflow"))?,
             u_knots,
             u_periodic,
         ),
         NurbsSurfaceAxis::new(
-            u32::try_from(v_order - 1)
-                .map_err(|_| error(reader.position(), "surface V order overflow"))?,
+            u32::try_from(v_order - 1).map_err(|_| error(offset, "surface V order overflow"))?,
             v_knots,
             v_periodic,
         ),
         poles,
         false,
     )
-    .map_err(|error| GeometryError::malformed(reader.position(), error.to_string()))
+    .map_err(|error| GeometryError::malformed(offset, error.to_string()))
 }
 
 fn read_plane_surface_with_parameterization(
@@ -1039,13 +1081,73 @@ fn read_knots(
     Ok(knots)
 }
 
+/// The poles of a NURBS carrier in millimetres, with their weights.
+type Poles = (Vec<FinitePoint3>, Option<Vec<NonZeroReal>>);
+
+/// The poles that `values` state as `dimension` coordinates, weighted and
+/// followed by their weight where the carrier is `rational`.
+pub(crate) fn stored_poles(
+    values: &[Vec<FiniteReal>],
+    dimension: i32,
+    rational: bool,
+    scale: MillimeterScale,
+    offset: usize,
+) -> Result<Poles, GeometryError> {
+    let mut points = Vec::new();
+    let mut weights = rational.then(Vec::new);
+    for value in values {
+        let ([x, y, z], weight) = match (dimension, rational, value.as_slice()) {
+            (2, false, &[x, y]) => ([x, y, FiniteReal::ZERO], None),
+            (2, true, &[x, y, weight]) => ([x, y, FiniteReal::ZERO], Some(weight)),
+            (3, false, &[x, y, z]) => ([x, y, z], None),
+            (3, true, &[x, y, z, weight]) => ([x, y, z], Some(weight)),
+            _ => {
+                return Err(error(
+                    offset,
+                    format!("NURBS poles have {dimension} coordinates"),
+                ))
+            }
+        };
+        let weight = weight
+            .map(|weight| {
+                NonZeroReal::new(weight.get())
+                    .ok_or_else(|| error(offset, "NURBS weight is invalid"))
+            })
+            .transpose()?;
+        points.push(
+            unweighted_pole([x, y, z], weight, scale)
+                .ok_or_else(|| error(offset, "scaled NURBS pole is invalid"))?,
+        );
+        if let (Some(weights), Some(weight)) = (&mut weights, weight) {
+            weights.push(weight);
+        }
+    }
+    Ok((points, weights))
+}
+
+/// The point in millimetres of a pole whose stored coordinates are multiplied
+/// by its `weight`.
+fn unweighted_pole(
+    pole: [FiniteReal; 3],
+    weight: Option<NonZeroReal>,
+    scale: MillimeterScale,
+) -> Option<FinitePoint3> {
+    let weight = weight.map_or(FiniteReal::ONE, FiniteReal::from);
+    let coordinate = |value| cadmpeg_ir::math::multiply_divide(value, scale.real(), weight);
+    Some(FinitePoint3::from_coordinates(
+        coordinate(pole[0])?,
+        coordinate(pole[1])?,
+        coordinate(pole[2])?,
+    ))
+}
+
 fn read_poles(
     reader: &mut BoundedReader<'_>,
     count: usize,
     rational: bool,
     dimension: i32,
     scale: MillimeterScale,
-) -> Result<(Vec<FinitePoint3>, Option<Vec<NonZeroReal>>), GeometryError> {
+) -> Result<Poles, GeometryError> {
     let mut points = Vec::new();
     let mut weights = if rational { Some(Vec::new()) } else { None };
     for _ in 0..count {
@@ -1065,19 +1167,14 @@ fn read_poles(
                 return Err(error(reader.position(), "NURBS weight is invalid"));
             };
             target.push(weight);
-            FiniteReal::from(weight)
+            Some(weight)
         } else {
-            FiniteReal::ONE
+            None
         };
-        let coordinate = |value| {
-            cadmpeg_ir::math::multiply_divide(value, scale.real(), weight)
-                .ok_or_else(|| error(pole_offset, "scaled NURBS pole is invalid"))
-        };
-        points.push(FinitePoint3::from_coordinates(
-            coordinate(x)?,
-            coordinate(y)?,
-            coordinate(z)?,
-        ));
+        points.push(
+            unweighted_pole([x, y, z], weight, scale)
+                .ok_or_else(|| error(pole_offset, "scaled NURBS pole is invalid"))?,
+        );
     }
     Ok((points, weights))
 }
@@ -1200,7 +1297,7 @@ fn periodic_knots_by<T>(
     true
 }
 
-fn validate_stored_domain(
+pub(crate) fn validate_stored_domain(
     knots: &[FiniteReal],
     order: usize,
     cv_count: usize,

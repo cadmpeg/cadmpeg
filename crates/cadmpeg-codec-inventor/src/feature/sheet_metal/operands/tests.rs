@@ -59,7 +59,7 @@ fn native_control_values_outside_the_admitted_branch_block_projection() {
     let mut fixture = Fixture::new();
     fixture.edit(5, |kind| {
         if let PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::Attachment { states, .. },
+            definition: SheetMetalProperty::Attachment(Attachment { states, .. }),
         } = kind
         {
             *states = cadmpeg_ir::native::bytes::NativeBytes::new([1, 0, 1]);
@@ -134,7 +134,7 @@ fn the_attachment_width_operand_names_the_relief_width_or_its_seam_gap() {
         let mut fixture = Fixture::new();
         fixture.edit(5, |kind| {
             if let PmDcFeaturePropertyKind::SheetMetal {
-                definition: SheetMetalProperty::Attachment { relief_width, .. },
+                definition: SheetMetalProperty::Attachment(Attachment { relief_width, .. }),
             } = kind
             {
                 *relief_width = crate::test_support::sheet_metal::reference(operand);
@@ -175,7 +175,7 @@ fn attachment_extension_requires_the_repeated_operands_and_pinned_state() {
     let mut fixture = Fixture::new();
     fixture.edit(5, |kind| {
         if let PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::Attachment { extension, .. },
+            definition: SheetMetalProperty::Attachment(Attachment { extension, .. }),
         } = kind
         {
             *extension = Some(reference(47));
@@ -826,51 +826,55 @@ fn the_first_refused_check_follows_the_evaluation_order() {
 }
 
 #[test]
-fn every_refusal_has_a_distinct_kebab_detail() {
-    let all = [
-        PlateRefusal::Style,
-        PlateRefusal::PropertyCount,
-        PlateRefusal::StyleVersion,
-        PlateRefusal::ReservedSlot,
-        PlateRefusal::PartOperation,
-        PlateRefusal::ResultBody,
-        PlateRefusal::ProfileSelection,
-        PlateRefusal::EdgeCollection,
-        PlateRefusal::CornerControl,
-        PlateRefusal::FeatureDimensions,
-        PlateRefusal::PlateControl,
-        PlateRefusal::AttachmentControl,
-        PlateRefusal::Direction,
-        PlateRefusal::PlateDirection,
-        PlateRefusal::FirstDirection,
-        PlateRefusal::SecondDirection,
-        PlateRefusal::ThicknessReference,
-        PlateRefusal::AttachmentBoolean,
-        PlateRefusal::AttachmentMode,
-        PlateRefusal::AttachmentStates,
-        PlateRefusal::AttachmentExtension,
-        PlateRefusal::Relief,
-        PlateRefusal::Transition,
-        PlateRefusal::Length,
-        PlateRefusal::Side,
-        PlateRefusal::SelectionList,
-        PlateRefusal::EdgeName,
-        PlateRefusal::InputGeometry,
-        PlateRefusal::ProfileSketch,
-        PlateRefusal::Profile,
-        PlateRefusal::Result,
-        PlateRefusal::InputProducer,
-        PlateRefusal::BendPair,
-    ];
-    let details: std::collections::BTreeSet<_> =
-        all.iter().map(|refusal| refusal.detail()).collect();
-    assert_eq!(details.len(), all.len());
-    assert!(details.iter().all(|detail| {
-        !detail.is_empty()
-            && detail.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
-            && !detail.starts_with('-')
-            && !detail.ends_with('-')
-    }));
+fn every_refusal_pins_its_detail() {
+    for (refusal, detail) in [
+        (PlateRefusal::Style, "style"),
+        (PlateRefusal::PropertyCount, "property-count"),
+        (PlateRefusal::StyleVersion, "style-version"),
+        (PlateRefusal::ReservedSlot, "reserved-slot"),
+        (PlateRefusal::PartOperation, "part-operation"),
+        (PlateRefusal::ResultBody, "result-body"),
+        (PlateRefusal::ProfileSelection, "profile-selection"),
+        (PlateRefusal::EdgeCollection, "edge-collection"),
+        (PlateRefusal::CornerControl, "corner-control"),
+        (PlateRefusal::FeatureDimensions, "feature-dimensions"),
+        (PlateRefusal::PlateControl, "plate-control"),
+        (PlateRefusal::AttachmentControl, "attachment-control"),
+        (PlateRefusal::Direction, "direction"),
+        (PlateRefusal::PlateDirection, "plate-direction"),
+        (PlateRefusal::FirstDirection, "first-direction"),
+        (PlateRefusal::SecondDirection, "second-direction"),
+        (PlateRefusal::ThicknessReference, "thickness-reference"),
+        (PlateRefusal::AttachmentBoolean, "attachment-boolean"),
+        (PlateRefusal::AttachmentMode, "attachment-mode"),
+        (PlateRefusal::AttachmentStates, "attachment-states"),
+        (PlateRefusal::AttachmentExtension, "attachment-extension"),
+        (PlateRefusal::Relief, "relief"),
+        (PlateRefusal::Transition, "transition"),
+        (PlateRefusal::Length, "length"),
+        (PlateRefusal::Side, "side"),
+        (PlateRefusal::SelectionList, "selection-list"),
+        (PlateRefusal::AttachmentNotStored, "attachment-not-stored"),
+        (PlateRefusal::EdgeName, "edge-name"),
+        (PlateRefusal::InputGeometry, "input-geometry"),
+        (PlateRefusal::ProfileSketch, "profile-sketch"),
+        (PlateRefusal::Profile, "profile"),
+        (PlateRefusal::Result, "result"),
+        (PlateRefusal::InputProducer, "input-producer"),
+        (PlateRefusal::BendPair, "bend-pair"),
+        (PlateRefusal::Members, "members"),
+        (PlateRefusal::EdgeAttached(2), "edge-attached"),
+        (PlateRefusal::DirectionNormal, "direction-normal"),
+        (PlateRefusal::TravelDirection, "travel-direction"),
+        (PlateRefusal::AttachmentDirection, "attachment-direction"),
+        (PlateRefusal::Distance, "distance"),
+        (PlateRefusal::Thickness, "thickness"),
+        (PlateRefusal::Radius, "radius"),
+        (PlateRefusal::Bend, "bend"),
+        (PlateRefusal::Corner, "corner"),
+    ] {
+        assert_eq!(refusal.detail(), detail);
+    }
 }
 
 fn shared_attachment(fixture: &Fixture) -> Option<String> {

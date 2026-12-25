@@ -5,6 +5,7 @@
 
 use crate::loss::Diagnostics;
 use cadmpeg_ir::disjoint_set;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -18,11 +19,13 @@ use crate::chunks::{
     chunk_at, finish_anonymous_chunk, verify_checksum_ranges, ArchiveVersion, BoundedReader,
     ChecksumStatus, Chunk, FramingError,
 };
-use crate::curves::{error, GeometryError};
+use crate::curves::{error, DecodedGeometry, GeometryError};
 use crate::objects::{
     parse_class_wrapper, parse_class_wrapper_with_userdata, ClassUserdata, UserdataDescriptor,
 };
-use crate::settings::{bbox, interval, BoundingBox, CoordinateLane, Interval, Point3};
+use crate::settings::{
+    bbox, interval, BoundingBox, CoordinateLane, Interval, MillimeterScale, Point3,
+};
 use crate::wire::{uuid, Uuid};
 
 /// `ON_Brep` class UUID.
@@ -119,28 +122,72 @@ pub(crate) struct RawBrepChild {
     pub(crate) source_range: Range<usize>,
 }
 
-impl RawBrepChild {
-    /// Returns the base-class family defined by the class UUID.
-    fn base_type(&self) -> RawBrepBaseType {
-        if crate::curves::curve_class(self.class_uuid) {
-            RawBrepBaseType::Curve
-        } else if crate::curves::surface_class(self.class_uuid) {
-            RawBrepBaseType::Surface
-        } else {
-            RawBrepBaseType::Other
-        }
-    }
+/// The carrier of one slot of a Brep.
+#[derive(Debug, Clone)]
+pub(crate) enum RawBrepCarrier {
+    /// An archive object, which the transfer decodes.
+    Object(RawBrepChild),
+    /// The carrier that a reader decoded with the topology, in millimetres or
+    /// in the parameters of a surface.
+    Decoded(DecodedGeometry),
 }
 
-/// A positional polymorphic Brep array.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RawBrepChildren {
-    /// Child slots, including null slots.
-    pub(crate) slots: Vec<Option<RawBrepChild>>,
-    /// Anonymous wrapper byte range.
-    pub(crate) source_range: Range<usize>,
-    /// Base-class family required by this array.
-    pub(crate) expected_type: RawBrepBaseType,
+impl RawBrepCarrier {
+    /// Returns the base-class family of the carrier.
+    fn base_type(&self) -> RawBrepBaseType {
+        match self {
+            Self::Object(child) if crate::curves::curve_class(child.class_uuid) => {
+                RawBrepBaseType::Curve
+            }
+            Self::Object(child) if crate::curves::surface_class(child.class_uuid) => {
+                RawBrepBaseType::Surface
+            }
+            Self::Decoded(DecodedGeometry::Curve { .. }) => RawBrepBaseType::Curve,
+            Self::Decoded(DecodedGeometry::Surface { .. }) => RawBrepBaseType::Surface,
+            Self::Object(_) | Self::Decoded(_) => RawBrepBaseType::Other,
+        }
+    }
+
+    /// The model-space carrier in millimetres.
+    pub(crate) fn decode(
+        &self,
+        ctx: &DecodeContext<'_>,
+        data: &[u8],
+        scale: MillimeterScale,
+        archive: ArchiveVersion,
+    ) -> Result<DecodedGeometry, GeometryError> {
+        match self {
+            Self::Object(child) => crate::curves::decode(
+                ctx,
+                data,
+                child.class_uuid,
+                child.class_data_range.clone(),
+                scale,
+                archive,
+            ),
+            Self::Decoded(geometry) => Ok(geometry.clone()),
+        }
+    }
+
+    /// The carrier in the parameters of a surface.
+    pub(crate) fn decode_2d(
+        &self,
+        ctx: &DecodeContext<'_>,
+        data: &[u8],
+        archive: ArchiveVersion,
+    ) -> Result<Cow<'_, DecodedGeometry>, GeometryError> {
+        match self {
+            Self::Object(child) => crate::curves::decode_2d(
+                ctx,
+                data,
+                child.class_uuid,
+                child.class_data_range.clone(),
+                archive,
+            )
+            .map(Cow::Owned),
+            Self::Decoded(geometry) => Ok(Cow::Borrowed(geometry)),
+        }
+    }
 }
 
 /// A raw Brep vertex.
@@ -263,6 +310,16 @@ impl RawLoopKind {
             _ => return None,
         })
     }
+
+    /// The loop type of a boundary record of archive 1 or of a major-2 Brep.
+    pub(crate) fn from_boundary_type(value: i32) -> Option<Self> {
+        Some(match value {
+            -1 => Self::Slit,
+            0 => Self::Outer,
+            1 => Self::Inner,
+            _ => return None,
+        })
+    }
 }
 
 /// A raw Brep trim.
@@ -286,7 +343,7 @@ pub(crate) struct RawBrepTrim {
     pub(crate) iso: RawTrimIso,
     /// Loop index.
     pub(crate) loop_index: i32,
-    /// Two-dimensional and three-dimensional tolerances.
+    /// Tolerances in the two surface parameters.
     pub(crate) tolerances: [f64; 2],
     /// Native trim domain.
     pub(crate) domain: Interval,
@@ -382,9 +439,10 @@ pub(crate) enum SolidState {
 }
 
 /// The `ON_Brep` solid flag as the archive carries it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum RawSolidFlag {
     /// The archive minor version predates the flag, so no flag was written.
+    #[default]
     Unstamped,
     Known(SolidState),
     /// A written flag outside the documented set, retained for native fidelity.
@@ -413,18 +471,18 @@ impl RawSolidFlag {
 }
 
 /// Parsed Brep data before semantic validation.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct RawBrep {
     /// Typed losses raised while selecting writer-version-dependent layouts.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Packed payload minor.
     pub(crate) minor: u8,
     /// C2 curve slots.
-    pub(crate) c2: RawBrepChildren,
+    pub(crate) c2: Vec<Option<RawBrepCarrier>>,
     /// C3 curve slots.
-    pub(crate) c3: RawBrepChildren,
+    pub(crate) c3: Vec<Option<RawBrepCarrier>>,
     /// Surface slots.
-    pub(crate) surfaces: RawBrepChildren,
+    pub(crate) surfaces: Vec<Option<RawBrepCarrier>>,
     /// Vertex records.
     pub(crate) vertices: Vec<RawBrepVertex>,
     /// Edge records.
@@ -435,8 +493,6 @@ pub(crate) struct RawBrep {
     pub(crate) loops: Vec<RawBrepLoop>,
     /// Face records.
     pub(crate) faces: Vec<RawBrepFace>,
-    /// Brep bounds.
-    pub(crate) bounds: BoundingBox,
     /// Render mesh cache slots.
     pub(crate) render_meshes: Vec<Option<RawBrepMesh>>,
     /// Analysis mesh cache slots.
@@ -447,8 +503,6 @@ pub(crate) struct RawBrep {
     pub(crate) face_sides: Vec<RawBrepFaceSide>,
     /// Regions.
     pub(crate) regions: Vec<RawBrepRegion>,
-    /// Complete payload range.
-    pub(crate) source_range: Range<usize>,
 }
 
 /// One vertex's references, resolved to array positions by validation.
@@ -484,8 +538,10 @@ pub(crate) struct ResolvedTrim {
     pub(crate) vertices: [usize; 2],
     /// Owning loop position.
     pub(crate) loop_index: usize,
-    /// Admitted two-dimensional and three-dimensional source tolerances.
-    pub(crate) tolerances: [BrepTolerance; 2],
+    /// Admitted tolerance in the first surface parameter.
+    pub(crate) parameter_tolerance: BrepTolerance,
+    /// Admitted legacy model-space tolerance.
+    pub(crate) model_tolerance: BrepTolerance,
 }
 
 /// One loop's references, resolved to array positions by validation.
@@ -533,7 +589,7 @@ pub(crate) struct ResolvedBrep {
 }
 
 /// A semantically validated raw Brep.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct ValidatedRawBrep {
     /// Validated Brep payload.
     raw: RawBrep,
@@ -553,8 +609,7 @@ pub(crate) enum BrepBodyKind {
 }
 
 impl ValidatedRawBrep {
-    /// Validates a structurally decoded Brep for owned test fixtures.
-    #[cfg(test)]
+    /// Validates a Brep that a reader assembled.
     pub(crate) fn try_new(mut raw: RawBrep) -> Result<Self, GeometryError> {
         let (resolved, warnings) = Self::validate(&mut raw)?;
         Ok(Self {
@@ -598,6 +653,12 @@ impl ValidatedRawBrep {
             face_sides: Vec::new(),
         };
         for vertex in &raw.vertices {
+            if !vertex.point.iter().all(|coordinate| coordinate.is_finite()) {
+                return Err(error(
+                    vertex.source_range.start,
+                    "Brep vertex has no finite position",
+                ));
+            }
             let edges = slots(&vertex.edges, raw.edges.len(), "vertex edge")?;
             let tolerance = finite_tolerance(vertex.tolerance, "vertex tolerance")?;
             resolved.vertices.push(ResolvedVertex { edges, tolerance });
@@ -677,13 +738,8 @@ impl ValidatedRawBrep {
             }
             ordered_interval(trim.proxy_domain, "trim proxy domain")?;
             ordered_interval(trim.domain, "trim domain")?;
-            let tolerances = [
-                finite_tolerance(trim.tolerances[0], "trim tolerance")?,
-                finite_tolerance(trim.tolerances[1], "trim tolerance")?,
-            ];
-            for tolerance in trim.legacy_tolerances {
-                finite_tolerance(tolerance, "trim tolerance")?;
-            }
+            let [parameter_tolerance, _] = finite_tolerances(trim.tolerances, "trim tolerance")?;
+            let [_, model_tolerance] = finite_tolerances(trim.legacy_tolerances, "trim tolerance")?;
             let edge = if matches!(
                 trim.trim_type,
                 RawTrimKind::Singular | RawTrimKind::PointOnSurface
@@ -709,7 +765,8 @@ impl ValidatedRawBrep {
                 edge,
                 vertices,
                 loop_index,
-                tolerances,
+                parameter_tolerance,
+                model_tolerance,
             });
         }
         validate_edge_incidences(raw, &resolved)?;
@@ -752,10 +809,17 @@ impl ValidatedRawBrep {
                 ));
             };
             let loops = slots(&face.loops, raw.loops.len(), "face loop")?;
+            unique(&face.loops, "face loop")?;
             let Some(outer) = loops.first() else {
                 return Err(error(face.source_range.start, "face has no loops"));
             };
-            if raw.loops[*outer].loop_type != RawLoopKind::Outer {
+            // A face without a loop of a known role states -1 for each loop.
+            let unspecified = || {
+                loops
+                    .iter()
+                    .all(|index| raw.loops[*index].loop_type == RawLoopKind::Slit)
+            };
+            if raw.loops[*outer].loop_type != RawLoopKind::Outer && !unspecified() {
                 return Err(error(
                     face.source_range.start,
                     "face first loop is not outer",
@@ -909,6 +973,28 @@ pub(crate) enum BrepParse {
     },
 }
 
+impl BrepParse {
+    /// Validates `raw`, which its reader decoded with `warnings`.
+    fn validated(mut raw: RawBrep, warnings: Diagnostics) -> Result<Self, GeometryError> {
+        match ValidatedRawBrep::validate(&mut raw) {
+            Ok((resolved, mut validation_warnings)) => {
+                validation_warnings.prepend(warnings);
+                Ok(Self::Valid(ValidatedRawBrep {
+                    raw,
+                    resolved,
+                    warnings: validation_warnings,
+                }))
+            }
+            Err(error @ GeometryError::Codec(_)) => Err(error),
+            Err(error) => Ok(Self::SemanticInvalid {
+                raw,
+                error,
+                warnings,
+            }),
+        }
+    }
+}
+
 /// Parses and validates one `ON_Brep` class-data payload.
 pub(crate) fn parse(
     ctx: &DecodeContext<'_>,
@@ -922,7 +1008,7 @@ pub(crate) fn parse(
     let version_offset = reader.position();
     let version = reader.u8()?;
     if version >> 4 == 2 {
-        return parse_legacy_major2(ctx, bytes, range, archive, version, reader);
+        return parse_legacy_major2(ctx, bytes, archive, version, reader);
     }
     if version >> 4 != 3 {
         return Err(GeometryError::unsupported(
@@ -933,27 +1019,9 @@ pub(crate) fn parse(
     let minor = version & 0x0f;
     let mut warnings = Diagnostics::new();
     let mut losses = Vec::new();
-    let c2 = read_children(
-        bytes,
-        &mut reader,
-        archive,
-        RawBrepBaseType::Curve,
-        &mut warnings,
-    )?;
-    let c3 = read_children(
-        bytes,
-        &mut reader,
-        archive,
-        RawBrepBaseType::Curve,
-        &mut warnings,
-    )?;
-    let surfaces = read_children(
-        bytes,
-        &mut reader,
-        archive,
-        RawBrepBaseType::Surface,
-        &mut warnings,
-    )?;
+    let c2 = read_children(bytes, &mut reader, archive, &mut warnings)?;
+    let c3 = read_children(bytes, &mut reader, archive, &mut warnings)?;
+    let surfaces = read_children(bytes, &mut reader, archive, &mut warnings)?;
     let (vertices, _) = read_vertices(bytes, &mut reader, archive, &mut warnings)?;
     let (edges, _) = read_edges(
         bytes,
@@ -973,7 +1041,7 @@ pub(crate) fn parse(
     )?;
     let (loops, _) = read_loops(bytes, &mut reader, archive, &mut warnings)?;
     let (faces, _) = read_faces(bytes, &mut reader, archive, &mut warnings)?;
-    let bounds = bbox(&mut reader)?;
+    let _bounds = bbox(&mut reader)?;
     let (render_meshes, analysis_meshes) = if minor >= 1 {
         let (render, _) =
             read_mesh_sides(ctx, bytes, &mut reader, archive, faces.len(), &mut warnings)?;
@@ -1028,59 +1096,35 @@ pub(crate) fn parse(
     if skipped != 0 {
         warnings.push(format_args!("ON_Brep skipped {skipped} trailing bytes"));
     }
-    let mut raw = RawBrep {
-        losses,
-        minor,
-        c2,
-        c3,
-        surfaces,
-        vertices,
-        edges,
-        trims,
-        loops,
-        faces,
-        bounds,
-        render_meshes,
-        analysis_meshes,
-        is_solid,
-        face_sides,
-        regions,
-        source_range: range,
-    };
-    match ValidatedRawBrep::validate(&mut raw) {
-        Ok((resolved, mut validation_warnings)) => {
-            validation_warnings.prepend(warnings);
-            let validated = ValidatedRawBrep {
-                raw,
-                resolved,
-                warnings: validation_warnings,
-            };
-            Ok(BrepParse::Valid(validated))
-        }
-        Err(error @ GeometryError::Codec(_)) => Err(error),
-        Err(error) => Ok(BrepParse::SemanticInvalid {
-            raw,
-            error,
-            warnings,
-        }),
-    }
+    BrepParse::validated(
+        RawBrep {
+            losses,
+            minor,
+            c2,
+            c3,
+            surfaces,
+            vertices,
+            edges,
+            trims,
+            loops,
+            faces,
+            render_meshes,
+            analysis_meshes,
+            is_solid,
+            face_sides,
+            regions,
+        },
+        warnings,
+    )
 }
 
-#[derive(Debug, Clone)]
-struct LegacyCurveMeta {
-    range: Range<usize>,
-    domain: Interval,
-    endpoints: [[f64; 3]; 2],
-}
-
-impl LegacyCurveMeta {
-    fn into_child(self) -> RawBrepChild {
-        RawBrepChild {
-            class_uuid: crate::curves::POLYCURVE,
-            class_data_range: self.range.clone(),
-            source_range: self.range,
-        }
-    }
+/// The model-space curve of one edge of a Brep that stores no edge records.
+pub(crate) struct LegacyEdgeCurve {
+    /// Archive offset of the curve.
+    pub(crate) offset: usize,
+    pub(crate) domain: Interval,
+    /// The points at the two ends of the domain.
+    pub(crate) endpoints: [[f64; 3]; 2],
 }
 
 struct LegacyVertex {
@@ -1092,16 +1136,18 @@ struct LegacyVertex {
 
 impl LegacyVertex {
     /// Answer the vertex carrying the mean of the endpoints merged into it, or
-    /// refuse a scaled sum that left the range its own construction states.
+    /// refuse a scaled sum that left the range its own construction states. A
+    /// vertex that no edge end meets has no finite position, which the Brep
+    /// validator refuses.
     fn into_vertex(mut self) -> Option<RawBrepVertex> {
+        let mut point = [f64::NAN; 3];
         if self.point_count != 0 {
-            let mut point = [0.0; 3];
             for (axis, coordinate) in point.iter_mut().enumerate() {
                 *coordinate =
                     scaled_mean(self.point_sum[axis], self.point_count)? * self.point_scale[axis];
             }
-            self.vertex.point = CoordinateLane::Derived(point);
         }
+        self.vertex.point = CoordinateLane::Derived(point);
         Some(self.vertex)
     }
 
@@ -1148,7 +1194,6 @@ fn scaled_mean(sum: f64, count: usize) -> Option<f64> {
 fn parse_legacy_major2(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
-    range: Range<usize>,
     archive: ArchiveVersion,
     version: u8,
     mut reader: BoundedReader<'_>,
@@ -1165,10 +1210,10 @@ fn parse_legacy_major2(
         ));
     }
     let _outer_flag = reader.i32()?;
-    let bounds = bbox(&mut reader)?;
+    let _bounds = bbox(&mut reader)?;
 
-    let c2_start = reader.position();
-    let mut c2_meta = Vec::new();
+    let mut c2 = Vec::new();
+    let mut c2_domains = Vec::new();
     for _ in 0..trim_count {
         let curve_range =
             crate::curves::consume_legacy_polycurve_2d(ctx, bytes, &mut reader, archive)?;
@@ -1179,17 +1224,13 @@ fn parse_legacy_major2(
             curve_range.clone(),
             archive,
         )?;
-        let (domain, endpoints) = legacy_curve_shape(&decoded, curve_range.start)?;
-        c2_meta.push(LegacyCurveMeta {
-            range: curve_range,
-            domain,
-            endpoints,
-        });
+        let (domain, _) = legacy_curve_shape(&decoded, curve_range.start)?;
+        c2_domains.push(domain);
+        c2.push(Some(polycurve_carrier(curve_range)));
     }
-    let c2_range = c2_start..reader.position();
 
-    let c3_start = reader.position();
-    let mut c3_meta = Vec::new();
+    let mut c3 = Vec::new();
+    let mut edge_curves = Vec::new();
     for _ in 0..edge_count {
         let curve_range = crate::curves::consume_legacy_polycurve(
             ctx,
@@ -1207,16 +1248,15 @@ fn parse_legacy_major2(
             archive,
         )?;
         let (domain, endpoints) = legacy_curve_shape(&decoded, curve_range.start)?;
-        c3_meta.push(LegacyCurveMeta {
-            range: curve_range,
+        edge_curves.push(LegacyEdgeCurve {
+            offset: curve_range.start,
             domain,
             endpoints,
         });
+        c3.push(Some(polycurve_carrier(curve_range)));
     }
-    let c3_range = c3_start..reader.position();
 
-    let surfaces_start = reader.position();
-    let mut surface_slots = Vec::new();
+    let mut surfaces = Vec::new();
     for _ in 0..face_count {
         let start = reader.position();
         let _surface = crate::surfaces::read_nurbs_surface_prefix(
@@ -1224,13 +1264,12 @@ fn parse_legacy_major2(
             crate::settings::MillimeterScale::IDENTITY,
         )?;
         let surface_range = start..reader.position();
-        surface_slots.push(Some(RawBrepChild {
+        surfaces.push(Some(RawBrepCarrier::Object(RawBrepChild {
             class_uuid: crate::surfaces::NURBS_SURFACE,
             class_data_range: surface_range.clone(),
             source_range: surface_range,
-        }));
+        })));
     }
-    let surfaces_range = surfaces_start..reader.position();
 
     let mut loops = Vec::new();
     let mut trims = Vec::new();
@@ -1261,12 +1300,8 @@ fn parse_legacy_major2(
             }
             let actual_loop_index = i32::try_from(loops.len())
                 .map_err(|_| error(loop_source_start, "legacy Brep loop index overflow"))?;
-            let loop_type = match boundary_type {
-                -1 => RawLoopKind::Slit,
-                0 => RawLoopKind::Outer,
-                1 => RawLoopKind::Inner,
-                _ => RawLoopKind::Unknown,
-            };
+            let loop_type =
+                RawLoopKind::from_boundary_type(boundary_type).unwrap_or(RawLoopKind::Unknown);
             let mut loop_trim_indexes = Vec::new();
             for _ in 0..trim_in_loop {
                 let trim_source_start = reader.position();
@@ -1300,12 +1335,9 @@ fn parse_legacy_major2(
                     }
                 };
                 let curve = trim_index;
-                let domain = c2_meta
-                    .get(trim_position)
-                    .ok_or_else(|| {
-                        error(trim_source_start, "legacy Brep C2 index is out of range")
-                    })?
-                    .domain;
+                let domain = *c2_domains.get(trim_position).ok_or_else(|| {
+                    error(trim_source_start, "legacy Brep C2 index is out of range")
+                })?;
                 trims.push(RawBrepTrim {
                     index: trim_index,
                     curve: Some(curve),
@@ -1313,11 +1345,7 @@ fn parse_legacy_major2(
                     edge,
                     vertices: [-1, -1],
                     reversed_3d: reversed_3d != 0,
-                    trim_type: if edge.is_none() {
-                        RawTrimKind::Singular
-                    } else {
-                        RawTrimKind::Unknown
-                    },
+                    trim_type: RawTrimKind::Unknown,
                     iso: RawTrimIso::None,
                     loop_index: actual_loop_index,
                     tolerances: [tolerance_2d, tolerance_2d],
@@ -1358,6 +1386,65 @@ fn parse_legacy_major2(
         ));
     }
 
+    let (vertices, edges) =
+        legacy_topology(ctx, reader.position(), &edge_curves, &loops, &mut trims)?;
+    let (render_meshes, _) =
+        read_legacy_mesh_sides(ctx, bytes, &mut reader, archive, face_count, &mut warnings)?;
+    let analysis_meshes = if minor >= 1 {
+        read_legacy_mesh_sides(ctx, bytes, &mut reader, archive, face_count, &mut warnings)?.0
+    } else {
+        Vec::new()
+    };
+    let skipped = reader.skip_remaining()?;
+    if skipped != 0 {
+        warnings.push(format_args!(
+            "legacy ON_Brep skipped {skipped} trailing bytes"
+        ));
+    }
+    BrepParse::validated(
+        RawBrep {
+            minor,
+            c2,
+            c3,
+            surfaces,
+            vertices,
+            edges,
+            trims,
+            loops,
+            faces,
+            render_meshes,
+            analysis_meshes,
+            ..RawBrep::default()
+        },
+        warnings,
+    )
+}
+
+/// The slot of the direct `ON_PolyCurve` payload in `range`.
+fn polycurve_carrier(range: Range<usize>) -> RawBrepCarrier {
+    RawBrepCarrier::Object(RawBrepChild {
+        class_uuid: crate::curves::POLYCURVE,
+        class_data_range: range.clone(),
+        source_range: range,
+    })
+}
+
+/// Builds the vertices and the edges of a Brep that stores only trims, loops
+/// and one curve for each edge, and states the vertices and the types of its
+/// trims.
+///
+/// A loop joins the end of each trim to the start of the next one, and an edge
+/// joins the matching ends of its trims. A position never joins the vertices of
+/// two trims: each vertex is at the mean of the edge ends that meet in it.
+/// `offset` is the place in the archive that an error names.
+pub(crate) fn legacy_topology(
+    ctx: &DecodeContext<'_>,
+    offset: usize,
+    edge_curves: &[LegacyEdgeCurve],
+    loops: &[RawBrepLoop],
+    trims: &mut [RawBrepTrim],
+) -> Result<(Vec<RawBrepVertex>, Vec<RawBrepEdge>), GeometryError> {
+    let edge_count = edge_curves.len();
     let mut edge_trim_indexes = ctx.alloc_filled(
         edge_count,
         Vec::<usize>::new(),
@@ -1370,18 +1457,16 @@ fn parse_legacy_major2(
             group.push(trim_index);
         }
     }
-    let endpoint_count = trim_count.checked_mul(2).ok_or_else(|| {
-        error(
-            reader.position(),
-            "legacy Brep trim endpoint count overflow",
-        )
-    })?;
+    let endpoint_count = trims
+        .len()
+        .checked_mul(2)
+        .ok_or_else(|| error(offset, "legacy Brep trim endpoint count overflow"))?;
     let mut endpoint_parent =
         ctx.alloc_filled(endpoint_count, 0usize, "Rhino legacy Brep endpoint parents")?;
     for (index, parent) in endpoint_parent.iter_mut().enumerate() {
         *parent = index;
     }
-    for loop_record in &loops {
+    for loop_record in loops {
         for (last, first) in loop_record
             .trims
             .iter()
@@ -1396,8 +1481,9 @@ fn parse_legacy_major2(
             );
         }
     }
-    for (trim_index, trim) in trims.iter().enumerate() {
+    for (trim_index, trim) in trims.iter_mut().enumerate() {
         if trim.edge.is_none() {
+            trim.trim_type = RawTrimKind::Singular;
             disjoint_set::union(
                 &mut endpoint_parent,
                 legacy_trim_endpoint(trim_index, 0),
@@ -1430,7 +1516,7 @@ fn parse_legacy_major2(
             None => {
                 let position_in_array = vertices.len();
                 let index = i32::try_from(position_in_array)
-                    .map_err(|_| error(reader.position(), "legacy Brep vertex index overflow"))?;
+                    .map_err(|_| error(offset, "legacy Brep vertex index overflow"))?;
 
                 root_vertices[root] = Some(position_in_array);
                 vertices.push(LegacyVertex {
@@ -1454,7 +1540,7 @@ fn parse_legacy_major2(
     // Only the ends of edges without a trim share a vertex by position. The
     // vertices of the trims have none until each edge adds its endpoints.
     let mut loose_vertices = std::collections::HashMap::new();
-    for (edge_index, curve) in c3_meta.iter().enumerate() {
+    for (edge_index, curve) in edge_curves.iter().enumerate() {
         let endpoints = if let Some(trim_index) = edge_trim_indexes[edge_index].first() {
             let trim = &trims[*trim_index];
             [
@@ -1466,13 +1552,13 @@ fn parse_legacy_major2(
                 &mut vertices,
                 &mut loose_vertices,
                 curve.endpoints[0],
-                curve.range.start,
+                curve.offset,
             )?;
             let end = legacy_vertex(
                 &mut vertices,
                 &mut loose_vertices,
                 curve.endpoints[1],
-                curve.range.start,
+                curve.offset,
             )?;
             [start, end]
         };
@@ -1484,7 +1570,7 @@ fn parse_legacy_major2(
             vertex.add_point(point);
         }
         let edge_index_i32 = i32::try_from(edge_index)
-            .map_err(|_| error(curve.range.start, "legacy Brep edge index overflow"))?;
+            .map_err(|_| error(curve.offset, "legacy Brep edge index overflow"))?;
         let trim_indexes = &edge_trim_indexes[edge_index];
         let tolerance = trim_indexes
             .iter()
@@ -1495,14 +1581,14 @@ fn parse_legacy_major2(
         for trim in trim_indexes {
             stored_trim_indexes.push(
                 i32::try_from(*trim)
-                    .map_err(|_| error(curve.range.start, "legacy Brep trim index overflow"))?,
+                    .map_err(|_| error(curve.offset, "legacy Brep trim index overflow"))?,
             );
         }
         let endpoints = [
             i32::try_from(endpoints[0])
-                .map_err(|_| error(curve.range.start, "legacy Brep vertex index overflow"))?,
+                .map_err(|_| error(curve.offset, "legacy Brep vertex index overflow"))?,
             i32::try_from(endpoints[1])
-                .map_err(|_| error(curve.range.start, "legacy Brep vertex index overflow"))?,
+                .map_err(|_| error(curve.offset, "legacy Brep vertex index overflow"))?,
         ];
         edges.push(RawBrepEdge {
             index: edge_index_i32,
@@ -1520,7 +1606,7 @@ fn parse_legacy_major2(
     for vertex in vertices {
         normalized_vertices.push(vertex.into_vertex().ok_or_else(|| {
             error(
-                reader.position(),
+                offset,
                 "legacy Brep vertex mean left the scaled endpoint range",
             )
         })?);
@@ -1529,9 +1615,9 @@ fn parse_legacy_major2(
     for (trim_index, trim) in trims.iter_mut().enumerate() {
         trim.vertices = [
             i32::try_from(endpoint_vertices[legacy_trim_endpoint(trim_index, 0)])
-                .map_err(|_| error(reader.position(), "legacy Brep vertex index overflow"))?,
+                .map_err(|_| error(offset, "legacy Brep vertex index overflow"))?,
             i32::try_from(endpoint_vertices[legacy_trim_endpoint(trim_index, 1)])
-                .map_err(|_| error(reader.position(), "legacy Brep vertex index overflow"))?,
+                .map_err(|_| error(offset, "legacy Brep vertex index overflow"))?,
         ];
     }
     for edge in &edges {
@@ -1575,8 +1661,8 @@ fn parse_legacy_major2(
             } else {
                 continue;
             };
-            let curve = slot(edge.curve, c3_meta.len(), "legacy Brep edge curve")?;
-            let expected = c3_meta[curve].endpoints[endpoint];
+            let curve = slot(edge.curve, edge_count, "legacy Brep edge curve")?;
+            let expected = edge_curves[curve].endpoints[endpoint];
             let delta = [
                 vertex.point[0] - expected[0],
                 vertex.point[1] - expected[1],
@@ -1586,76 +1672,7 @@ fn parse_legacy_major2(
         }
         vertex.tolerance = tolerance;
     }
-
-    let (render_meshes, _) =
-        read_legacy_mesh_sides(ctx, bytes, &mut reader, archive, face_count, &mut warnings)?;
-    let analysis_meshes = if minor >= 1 {
-        read_legacy_mesh_sides(ctx, bytes, &mut reader, archive, face_count, &mut warnings)?.0
-    } else {
-        Vec::new()
-    };
-    let skipped = reader.skip_remaining()?;
-    if skipped != 0 {
-        warnings.push(format_args!(
-            "legacy ON_Brep skipped {skipped} trailing bytes"
-        ));
-    }
-    let mut c2_slots = Vec::new();
-    for curve in c2_meta {
-        c2_slots.push(Some(curve.into_child()));
-    }
-    let mut c3_slots = Vec::new();
-    for curve in c3_meta {
-        c3_slots.push(Some(curve.into_child()));
-    }
-    let mut raw = RawBrep {
-        losses: Vec::new(),
-        minor,
-        c2: RawBrepChildren {
-            slots: c2_slots,
-            source_range: c2_range,
-            expected_type: RawBrepBaseType::Curve,
-        },
-        c3: RawBrepChildren {
-            slots: c3_slots,
-            source_range: c3_range,
-            expected_type: RawBrepBaseType::Curve,
-        },
-        surfaces: RawBrepChildren {
-            slots: surface_slots,
-            source_range: surfaces_range,
-            expected_type: RawBrepBaseType::Surface,
-        },
-        vertices,
-        edges,
-        trims,
-        loops,
-        faces,
-        bounds,
-        render_meshes,
-        analysis_meshes,
-        is_solid: RawSolidFlag::Unstamped,
-        face_sides: Vec::new(),
-        regions: Vec::new(),
-        source_range: range,
-    };
-    match ValidatedRawBrep::validate(&mut raw) {
-        Ok((resolved, mut validation_warnings)) => {
-            validation_warnings.prepend(warnings);
-            let validated = ValidatedRawBrep {
-                raw,
-                resolved,
-                warnings: validation_warnings,
-            };
-            Ok(BrepParse::Valid(validated))
-        }
-        Err(error @ GeometryError::Codec(_)) => Err(error),
-        Err(error) => Ok(BrepParse::SemanticInvalid {
-            raw,
-            error,
-            warnings,
-        }),
-    }
+    Ok((vertices, edges))
 }
 
 fn legacy_curve_shape(
@@ -1902,10 +1919,8 @@ fn read_children(
     bytes: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-    expected_type: RawBrepBaseType,
     warnings: &mut Diagnostics,
-) -> Result<RawBrepChildren, GeometryError> {
-    let start = reader.position();
+) -> Result<Vec<Option<RawBrepCarrier>>, GeometryError> {
     let chunk = anonymous_chunk(bytes, reader, archive)?;
     let mut child_reader = body_reader(bytes, &chunk)?;
     let version_offset = child_reader.position();
@@ -1932,11 +1947,11 @@ fn read_children(
                 let child_end = child_chunk.next_offset();
                 let class = parse_class_wrapper(bytes, child_chunk.range(), archive, warnings)?;
                 child_reader.skip(child_end - child_start)?;
-                slots.push(Some(RawBrepChild {
+                slots.push(Some(RawBrepCarrier::Object(RawBrepChild {
                     class_uuid: class.class_uuid,
                     class_data_range: class.class_data_range,
                     source_range: child_start..child_end,
-                }));
+                })));
             }
             _ => {
                 return Err(error(
@@ -1954,11 +1969,7 @@ fn read_children(
         "Brep",
         warnings,
     )?;
-    Ok(RawBrepChildren {
-        slots,
-        source_range: start..chunk.next_offset(),
-        expected_type,
-    })
+    Ok(slots)
 }
 
 fn read_vertices(
@@ -2617,11 +2628,12 @@ fn validate_rings(raw: &RawBrep, resolved: &ResolvedBrep) -> Result<(), Geometry
 }
 
 fn validate_regions(raw: &RawBrep) -> Result<Vec<ResolvedFaceSide>, GeometryError> {
+    let offset = raw
+        .regions
+        .first()
+        .map_or(0, |region| region.source_range.start);
     if raw.faces.len().checked_mul(2) != Some(raw.face_sides.len()) {
-        return Err(error(
-            raw.source_range.start,
-            "region side count is invalid",
-        ));
+        return Err(error(offset, "region side count is invalid"));
     }
     let mut infinite = 0;
     let mut sides = Vec::new();
@@ -2684,16 +2696,10 @@ fn validate_regions(raw: &RawBrep) -> Result<Vec<ResolvedFaceSide>, GeometryErro
         .enumerate()
         .any(|(index, side)| side.region.is_some() && !listed_sides.contains(&index))
     {
-        return Err(error(
-            raw.source_range.start,
-            "region membership is not reciprocal",
-        ));
+        return Err(error(offset, "region membership is not reciprocal"));
     }
     if infinite != 1 {
-        return Err(error(
-            raw.source_range.start,
-            "region topology needs one infinite region",
-        ));
+        return Err(error(offset, "region topology needs one infinite region"));
     }
     Ok(sides)
 }
@@ -2792,10 +2798,13 @@ fn slot_pair(values: [i32; 2], len: usize, label: &str) -> Result<[usize; 2], Ge
 }
 
 /// Resolves one child slot reference, requiring the expected base type.
-fn child_slot(array: &RawBrepChildren, index: i32, expected: RawBrepBaseType) -> Option<usize> {
+fn child_slot(
+    carriers: &[Option<RawBrepCarrier>],
+    index: i32,
+    expected: RawBrepBaseType,
+) -> Option<usize> {
     let slot = position(Some(index))?;
-    array
-        .slots
+    carriers
         .get(slot)
         .and_then(Option::as_ref)
         .filter(|child| child.base_type() == expected)
@@ -2886,6 +2895,13 @@ fn ordered_interval(value: Interval, label: &str) -> Result<(), GeometryError> {
 fn finite_tolerance(value: f64, label: &str) -> Result<BrepTolerance, GeometryError> {
     BrepTolerance::new(value)
         .ok_or_else(|| GeometryError::unpositioned(format!("{label} is invalid")))
+}
+
+fn finite_tolerances(values: [f64; 2], label: &str) -> Result<[BrepTolerance; 2], GeometryError> {
+    Ok([
+        finite_tolerance(values[0], label)?,
+        finite_tolerance(values[1], label)?,
+    ])
 }
 
 fn point(reader: &mut BoundedReader<'_>) -> Result<Point3, GeometryError> {
@@ -2995,7 +3011,7 @@ mod tests {
         read_legacy_mesh_sides, read_mesh_sides, read_region_records,
         read_region_topology_userdata, read_regions, read_trims, read_vertices,
         serialized_body_kind, supported_class, validate_rings, BrepBodyKind, RawBrep,
-        RawBrepBaseType, RawBrepChild, RawBrepChildren, RawBrepEdge, RawBrepFace, RawBrepFaceSide,
+        RawBrepBaseType, RawBrepCarrier, RawBrepChild, RawBrepEdge, RawBrepFace, RawBrepFaceSide,
         RawBrepLoop, RawBrepMesh, RawBrepRegion, RawBrepTrim, RawBrepVertex, RawLoopKind,
         RawSolidFlag, RawTrimIso, RawTrimKind, ResolvedBrep, ResolvedFace, ResolvedLoop,
         ResolvedTrim, ResolvedVertex, SolidState, ValidatedRawBrep, LEGACY_BREP,
@@ -3304,8 +3320,8 @@ mod tests {
         record
     }
 
-    fn raw_child(base_type: RawBrepBaseType) -> RawBrepChild {
-        RawBrepChild {
+    fn raw_child(base_type: RawBrepBaseType) -> RawBrepCarrier {
+        RawBrepCarrier::Object(RawBrepChild {
             class_uuid: match base_type {
                 RawBrepBaseType::Curve => crate::curves::POLYCURVE,
                 RawBrepBaseType::Surface => crate::surfaces::NURBS_SURFACE,
@@ -3313,7 +3329,7 @@ mod tests {
             },
             class_data_range: 0..0,
             source_range: 0..0,
-        }
+        })
     }
 
     fn one_face_raw() -> RawBrep {
@@ -3374,23 +3390,9 @@ mod tests {
             })
             .collect();
         RawBrep {
-            losses: Vec::new(),
-            minor: 0,
-            c2: RawBrepChildren {
-                slots: vec![Some(raw_child(RawBrepBaseType::Curve))],
-                source_range: 0..0,
-                expected_type: RawBrepBaseType::Curve,
-            },
-            c3: RawBrepChildren {
-                slots: vec![Some(raw_child(RawBrepBaseType::Curve))],
-                source_range: 0..0,
-                expected_type: RawBrepBaseType::Curve,
-            },
-            surfaces: RawBrepChildren {
-                slots: vec![Some(raw_child(RawBrepBaseType::Surface))],
-                source_range: 0..0,
-                expected_type: RawBrepBaseType::Surface,
-            },
+            c2: vec![Some(raw_child(RawBrepBaseType::Curve))],
+            c3: vec![Some(raw_child(RawBrepBaseType::Curve))],
+            surfaces: vec![Some(raw_child(RawBrepBaseType::Surface))],
             vertices,
             edges,
             trims,
@@ -3411,16 +3413,7 @@ mod tests {
                 color: None,
                 source_range: 0..0,
             }],
-            bounds: BoundingBox {
-                minimum: crate::test_support::point3([0.0, 0.0, 0.0]),
-                maximum: crate::test_support::point3([1.0, 1.0, 0.0]),
-            },
-            render_meshes: Vec::new(),
-            analysis_meshes: Vec::new(),
-            is_solid: RawSolidFlag::Unstamped,
-            face_sides: Vec::new(),
-            regions: Vec::new(),
-            source_range: 0..0,
+            ..RawBrep::default()
         }
     }
 
@@ -3542,23 +3535,9 @@ mod tests {
     fn degenerate_trim_raw(trim_type: RawTrimKind, curve: Option<i32>) -> RawBrep {
         let interval = finite_interval([0.0, 1.0]);
         RawBrep {
-            losses: Vec::new(),
-            minor: 0,
-            c2: RawBrepChildren {
-                slots: vec![Some(raw_child(RawBrepBaseType::Curve))],
-                source_range: 0..0,
-                expected_type: RawBrepBaseType::Curve,
-            },
-            c3: RawBrepChildren {
-                slots: Vec::new(),
-                source_range: 0..0,
-                expected_type: RawBrepBaseType::Curve,
-            },
-            surfaces: RawBrepChildren {
-                slots: vec![Some(raw_child(RawBrepBaseType::Surface))],
-                source_range: 0..0,
-                expected_type: RawBrepBaseType::Surface,
-            },
+            c2: vec![Some(raw_child(RawBrepBaseType::Curve))],
+            c3: Vec::new(),
+            surfaces: vec![Some(raw_child(RawBrepBaseType::Surface))],
             vertices: vec![RawBrepVertex {
                 index: 0,
                 point: super::CoordinateLane::Admitted(crate::test_support::point3([0.0; 3]).0),
@@ -3601,16 +3580,7 @@ mod tests {
                 color: None,
                 source_range: 0..0,
             }],
-            bounds: BoundingBox {
-                minimum: crate::test_support::point3([0.0, 0.0, 0.0]),
-                maximum: crate::test_support::point3([0.0, 0.0, 0.0]),
-            },
-            render_meshes: Vec::new(),
-            analysis_meshes: Vec::new(),
-            is_solid: RawSolidFlag::Unstamped,
-            face_sides: Vec::new(),
-            regions: Vec::new(),
-            source_range: 0..0,
+            ..RawBrep::default()
         }
     }
 
@@ -3817,7 +3787,8 @@ mod tests {
                 edge: None,
                 vertices: [0, 0],
                 loop_index: 0,
-                tolerances: [super::BrepTolerance::new(0.0).expect("valid source tolerance"); 2],
+                parameter_tolerance: super::BrepTolerance::Unset,
+                model_tolerance: super::BrepTolerance::Unset,
             }],
             loops: vec![ResolvedLoop {
                 trims: vec![0],
@@ -3947,13 +3918,12 @@ mod tests {
             &bytes,
             &mut reader,
             ArchiveVersion::V5,
-            RawBrepBaseType::Curve,
             &mut Diagnostics::new(),
         )
         .expect("children");
-        assert!(array.slots[0].is_none());
+        assert!(array[0].is_none());
         assert_eq!(
-            array.slots[1].as_ref().expect("wrong class").base_type(),
+            array[1].as_ref().expect("wrong class").base_type(),
             RawBrepBaseType::Other
         );
         assert_eq!(reader.remaining(), 0);
@@ -4088,17 +4058,21 @@ mod tests {
                 source_range: 0..0,
             },
         ];
+        let bounds = BoundingBox {
+            minimum: crate::test_support::point3([0.0, 0.0, 0.0]),
+            maximum: crate::test_support::point3([1.0, 1.0, 0.0]),
+        };
         raw.regions = vec![
             RawBrepRegion {
                 region_type: 0,
                 sides: vec![first_side],
-                bounds: raw.bounds,
+                bounds,
                 source_range: 0..0,
             },
             RawBrepRegion {
                 region_type: 1,
                 sides: vec![second_side],
-                bounds: raw.bounds,
+                bounds,
                 source_range: 0..0,
             },
         ];

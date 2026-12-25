@@ -1940,6 +1940,25 @@ pub(super) struct FeatureSketchConstructionInputs {
     terminal_data_block: String,
 }
 
+impl FeatureSketchConstructionInputs {
+    /// The blocks of the construction payload, in payload order.
+    fn block_ids(&self) -> impl Iterator<Item = &String> {
+        self.members
+            .iter()
+            .map(|member| &member.data_block)
+            .chain(std::iter::once(&self.terminal_data_block))
+    }
+
+    /// The id of the construction payload that joins the blocks.
+    fn payload_id(&self) -> String {
+        self.id.replacen(
+            "sketch-construction-inputs",
+            "sketch-construction-payload",
+            1,
+        )
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct FeatureSketchConstructionInputsWire {
     id: String,
@@ -3808,6 +3827,11 @@ fn assign_operation_header_identities(
     }
 }
 
+/// The key of a native record id, which the ids of its children repeat.
+fn history_key(id: &str) -> &str {
+    id.rsplit_once('#').map_or("unknown", |(_, key)| key)
+}
+
 fn format_feature_history_id(
     kind: &'static str,
     section_key: &str,
@@ -5319,7 +5343,7 @@ pub(super) fn feature_input_column_row_uses(
             output.push(FeatureInputColumnRowUse {
                 id: format_column_relation_id(
                     "nx:feature-history:input-column-row-use#",
-                    input.id.rsplit_once('#').map_or("unknown", |(_, key)| key),
+                    history_key(&input.id),
                     None,
                     slot.row_kind,
                     ordinal,
@@ -5364,10 +5388,7 @@ pub(super) fn feature_datum_csys_column_row_uses(
                 output.push(FeatureDatumCsysColumnRowUse {
                     id: format_column_relation_id(
                         "nx:feature-history:datum-csys-column-row-use#",
-                        construction
-                            .id
-                            .rsplit_once('#')
-                            .map_or("unknown", |(_, key)| key),
+                        history_key(&construction.id),
                         Some(construction_slot),
                         slot.row_kind,
                         ordinal,
@@ -5466,7 +5487,7 @@ pub(super) fn feature_input_column_targets(
             }
             ColumnIndexRowKind::Index => continue,
         };
-        let key = input.id.rsplit_once('#').map_or("unknown", |(_, key)| key);
+        let key = history_key(&input.id);
         let id = format!("nx:feature-history:input-column-target#{key}");
 
         output.push(FeatureInputColumnTarget {
@@ -5564,7 +5585,7 @@ pub(super) fn feature_datum_plane_payloads(
         };
         let lanes = crate::om::datum_index::scan(joined.bytes());
         let lane = <[_; 1]>::try_from(lanes).ok().map(|[lane]| lane);
-        let key = header.id.rsplit_once('#').map_or("unknown", |(_, key)| key);
+        let key = history_key(&header.id);
         let id = format!("nx:feature-history:datum-plane-payload#{key}");
         let operation_label = header.operation_label.clone();
         let datum_plane_header = header.id.clone();
@@ -5612,24 +5633,24 @@ pub(super) fn feature_datum_csys_payloads(
     Ok(output)
 }
 
-/// Shared body for construction-payload frame extractors. Reconstruct each
-/// payload's concatenated bytes, build the payload-relative-to-source-offset
-/// mapper once, scan the bytes, and let each family build its record, dropping
-/// frames whose offsets fall outside a source block. Extractors differ only in
-/// their payload block lane, scanner, and output record.
-fn construction_payload_frames<P, S, R>(
+/// Shared body for construction-payload frame extractors. Joins the blocks
+/// that `block_ids` names for each payload, scans the bytes once, and lets each
+/// family build its record of each hit, numbered in scan order. A record that
+/// `build` leaves out keeps its number unused.
+fn construction_payload_frames<'a, P, I, S, R>(
     container: &Container,
-    payloads: &[P],
-    data_blocks: impl Fn(&P) -> &[FeaturePayloadBlock],
+    payloads: &'a [P],
+    block_ids: impl Fn(&'a P) -> I,
     scan: impl Fn(&[u8]) -> Vec<S>,
     mut build: impl FnMut(&P, usize, S, &JoinedPayload) -> Result<Option<R>, CodecError>,
-) -> Result<Vec<R>, cadmpeg_core::CodecError> {
+) -> Result<Vec<R>, cadmpeg_core::CodecError>
+where
+    I: IntoIterator<Item = &'a String>,
+{
     let blocks = offset_data_block_bytes(container)?;
     let mut output = Vec::new();
     for payload in payloads {
-        let Some(joined) =
-            JoinedPayload::from_source(data_blocks(payload).iter().map(|block| &block.id), &blocks)
-        else {
+        let Some(joined) = JoinedPayload::from_source(block_ids(payload), &blocks) else {
             continue;
         };
         for (ordinal, row) in scan(joined.bytes()).into_iter().enumerate() {
@@ -5643,6 +5664,109 @@ fn construction_payload_frames<P, S, R>(
     Ok(output)
 }
 
+/// One string that a reconstructed payload holds.
+struct PayloadString {
+    id: String,
+    ordinal: u32,
+    text: String,
+    payload_offset: u64,
+    source_offset: u64,
+}
+
+/// [`construction_payload_frames`] for the strings of payloads, which `scan`
+/// returns with their payload offsets. `payload_id` names the payload that
+/// owns their ids.
+fn construction_payload_strings<'a, P, I, R>(
+    container: &Container,
+    payloads: &'a [P],
+    block_ids: impl Fn(&'a P) -> I,
+    scan: impl Fn(&[u8]) -> Vec<(usize, String)>,
+    payload_id: impl Fn(&P) -> &str,
+    mut build: impl FnMut(&P, PayloadString) -> Result<R, CodecError>,
+) -> Result<Vec<R>, CodecError>
+where
+    I: IntoIterator<Item = &'a String>,
+{
+    construction_payload_frames(
+        container,
+        payloads,
+        block_ids,
+        scan,
+        |payload, ordinal, (offset, text), joined| {
+            let payload_offset = cadmpeg_core::decode::u64_from_index(offset);
+            let Some(source_offset) = joined.source_offset(payload_offset) else {
+                return Ok(None);
+            };
+            let string = PayloadString {
+                id: format_feature_child_id(payload_id(payload), "-string-", ordinal),
+                ordinal: u32::try_from(ordinal)
+                    .map_err(|_| CodecError::malformed("NX payload string ordinal exceeds u32"))?,
+                text,
+                payload_offset,
+                source_offset,
+            };
+            build(payload, string).map(Some)
+        },
+    )
+}
+
+/// The printable strings of a joined payload.
+fn printable_strings(bytes: &[u8]) -> Vec<(usize, String)> {
+    crate::om::string_values(bytes, 0)
+        .into_iter()
+        .map(|string| (string.offset, string.value.as_str().to_owned()))
+        .collect()
+}
+
+/// What owns one name of a reconstructed payload, and the id of the name.
+struct PayloadNameOwner {
+    id: String,
+    operation_label: String,
+    construction_payload: String,
+}
+
+/// [`construction_payload_frames`] for the compact-code name fields of
+/// payloads. `owner` states the owner of the name with a number.
+fn construction_payload_names<'a, P, I>(
+    container: &Container,
+    payloads: &'a [P],
+    block_ids: impl Fn(&'a P) -> I,
+    owner: impl Fn(&P, usize) -> PayloadNameOwner,
+) -> Result<Vec<FeaturePayloadName>, CodecError>
+where
+    I: IntoIterator<Item = &'a String>,
+{
+    construction_payload_frames(
+        container,
+        payloads,
+        block_ids,
+        |bytes| {
+            crate::om::name_field::scan(bytes)
+                .into_iter()
+                .map(crate::om::name_field::NameField::into_owned)
+                .collect()
+        },
+        |payload, ordinal, field, joined| {
+            let Some(source_offset) = joined.source_offset_at(field.offset()) else {
+                return Ok(None);
+            };
+            let Some(frame) = field.into_native(|offset| joined.source_offset(offset)) else {
+                return Ok(None);
+            };
+            let owner = owner(payload, ordinal);
+            Ok(Some(FeaturePayloadName {
+                id: owner.id,
+                operation_label: owner.operation_label,
+                construction_payload: owner.construction_payload,
+                ordinal: u32::try_from(ordinal)
+                    .map_err(|_| CodecError::malformed("NX payload name ordinal exceeds u32"))?,
+                frame,
+                source_offset,
+            }))
+        },
+    )
+}
+
 /// Decode exact scalar-pair frames from reconstructed datum-CSYS payloads.
 pub(super) fn feature_datum_csys_payload_scalar_pairs(
     container: &Container,
@@ -5651,7 +5775,7 @@ pub(super) fn feature_datum_csys_payload_scalar_pairs(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::binary64_pair::object_pairs,
         |payload, ordinal, pair, joined| {
             let (Some(frame), Some((source, value_source_offsets))) = (
@@ -5687,7 +5811,7 @@ pub(super) fn feature_datum_csys_payload_fixed_pairs(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::datum_csys_payload_fixed_pairs,
         |payload, ordinal, pair, joined| {
             let (Some(position), Some((source, value_source_offsets))) = (
@@ -5722,7 +5846,7 @@ pub(super) fn feature_datum_csys_payload_scalars(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::construction_payload_scalar_fields,
         |payload, ordinal, scalar, joined| {
             let Some(source) = joined.source_offset_at(scalar.offset) else {
@@ -5801,8 +5925,8 @@ pub(super) fn feature_datum_plane_csys_identity_uses(
             if csys.descriptor.descriptor().identity().as_str() != plane.descriptor.identity() {
                 continue;
             }
-            let plane_key = plane.id.rsplit_once('#').map_or("unknown", |(_, key)| key);
-            let csys_key = csys.id.rsplit_once('#').map_or("unknown", |(_, key)| key);
+            let plane_key = history_key(&plane.id);
+            let csys_key = history_key(&csys.id);
             let id =
                 format!("nx:feature-history:datum-plane-csys-identity-use#{plane_key}-{csys_key}");
             let identity_text = csys.descriptor.descriptor().identity().as_str().to_owned();
@@ -5835,7 +5959,7 @@ pub(super) fn feature_datum_plane_payload_scalar_pairs(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::binary64_pair::datum_plane_pairs,
         |payload, ordinal, pair, joined| {
             let (Some(frame), Some((source, value_source_offsets))) = (
@@ -6183,7 +6307,7 @@ pub(super) fn feature_sketch_payload_coordinate_pairs(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::binary64_pair::sketch_pairs,
         |payload, ordinal, pair, joined| {
             let (Some(frame), Some((source, value_source_offsets))) = (
@@ -6219,7 +6343,7 @@ pub(super) fn feature_sketch_payload_fixed_pairs(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::sketch_payload_fixed_pairs,
         |payload, ordinal, pair, joined| {
             let (Some(position), Some((source, value_source_offsets))) = (
@@ -6253,7 +6377,7 @@ pub(super) fn feature_sketch_payload_mixed_pairs(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::sketch_payload_mixed_pairs,
         |payload, ordinal, pair, joined| {
             let (Some(position), Some((source, value_source_offsets))) = (
@@ -6335,54 +6459,38 @@ pub(super) fn feature_sketch_payload_scalars(
     container: &Container,
     constructions: &[FeatureSketchConstructionInputs],
 ) -> Result<Vec<FeaturePayloadScalar>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut output = Vec::new();
-    for construction in constructions {
-        let ids = construction
-            .members
-            .iter()
-            .map(|member| &member.data_block)
-            .chain(std::iter::once(&construction.terminal_data_block));
-        let Some(joined) = JoinedPayload::from_source(ids, &blocks) else {
-            continue;
-        };
-        for (ordinal, field) in crate::om::construction_payload_scalar_fields(joined.bytes())
-            .into_iter()
-            .enumerate()
-        {
+    construction_payload_frames(
+        container,
+        constructions,
+        FeatureSketchConstructionInputs::block_ids,
+        crate::om::construction_payload_scalar_fields,
+        |construction, ordinal, field, joined| {
             let payload_offset = cadmpeg_core::decode::u64_from_index(field.offset);
             let Some(source_offset) = joined.source_offset(payload_offset) else {
-                continue;
+                return Ok(None);
             };
-            let ordinal = u32::try_from(ordinal).map_err(|_| {
-                CodecError::malformed("NX sketch payload scalar ordinal exceeds u32")
-            })?;
-            let construction_payload = construction.id.replacen(
-                "sketch-construction-inputs",
-                "sketch-construction-payload",
-                1,
-            );
-            let key = construction_payload
-                .rsplit_once('#')
-                .map_or("unknown", |(_, key)| key);
-            let id = format!("nx:feature-history:sketch-payload-scalar#{key}-{ordinal:010}");
-            let operation_label = construction.operation_label.clone();
-
-            output.push(FeaturePayloadScalar {
-                id,
-                operation_label,
+            let construction_payload = construction.payload_id();
+            Ok(Some(FeaturePayloadScalar {
+                id: format_feature_history_id(
+                    "sketch-payload-scalar",
+                    history_key(&construction_payload),
+                    ordinal,
+                    None,
+                ),
+                operation_label: construction.operation_label.clone(),
                 payload: FeatureScalarPayload::Construction {
                     construction_payload,
                 },
-                ordinal,
+                ordinal: u32::try_from(ordinal).map_err(|_| {
+                    CodecError::malformed("NX sketch payload scalar ordinal exceeds u32")
+                })?,
                 field_code: field.field_code,
                 scalar: field.scalar,
                 payload_offset,
                 source_offset,
-            });
-        }
-    }
-    Ok(output)
+            }))
+        },
+    )
 }
 
 /// Decode exact scalar-vector frames across reconstructed sketch payloads.
@@ -6393,7 +6501,7 @@ pub(super) fn feature_sketch_payload_scalar_lanes(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::sketch_payload_scalar_lanes,
         |payload, ordinal, lane, joined| {
             let Some(header_source) = joined.source_offset(lane.offset()) else {
@@ -6426,51 +6534,24 @@ pub(super) fn feature_sketch_payload_names(
     container: &Container,
     constructions: &[FeatureSketchConstructionInputs],
 ) -> Result<Vec<FeaturePayloadName>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut names = Vec::new();
-    for construction in constructions {
-        let ids = construction
-            .members
-            .iter()
-            .map(|member| &member.data_block)
-            .chain(std::iter::once(&construction.terminal_data_block));
-        let Some(joined) = JoinedPayload::from_source(ids, &blocks) else {
-            continue;
-        };
-        let construction_payload = construction.id.replacen(
-            "sketch-construction-inputs",
-            "sketch-construction-payload",
-            1,
-        );
-        let key = construction_payload
-            .rsplit_once('#')
-            .map_or("unknown", |(_, key)| key);
-        for (ordinal, field) in crate::om::name_field::scan(joined.bytes())
-            .into_iter()
-            .enumerate()
-        {
-            let relative = cadmpeg_core::decode::u64_from_index(field.offset());
-            let Some(source_offset) = joined.source_offset(relative) else {
-                continue;
-            };
-            let Some(frame) = field.into_native(|offset| joined.source_offset(offset)) else {
-                continue;
-            };
-            let ordinal_u32 = u32::try_from(ordinal)
-                .map_err(|_| CodecError::malformed("NX sketch payload name ordinal exceeds u32"))?;
-            let id = format_feature_history_id("sketch-payload-name", key, ordinal, None);
-
-            names.push(FeaturePayloadName {
-                id,
+    construction_payload_names(
+        container,
+        constructions,
+        FeatureSketchConstructionInputs::block_ids,
+        |construction, ordinal| {
+            let construction_payload = construction.payload_id();
+            PayloadNameOwner {
+                id: format_feature_history_id(
+                    "sketch-payload-name",
+                    history_key(&construction_payload),
+                    ordinal,
+                    None,
+                ),
                 operation_label: construction.operation_label.clone(),
-                construction_payload: construction_payload.clone(),
-                ordinal: ordinal_u32,
-                frame,
-                source_offset,
-            });
-        }
-    }
-    Ok(names)
+                construction_payload,
+            }
+        },
+    )
 }
 
 pub(super) fn feature_sketch_payload_named_records(
@@ -6483,10 +6564,7 @@ pub(super) fn feature_sketch_payload_named_records(
     let mut records = Vec::new();
     for payload in payloads {
         for (ordinal, interval) in name_intervals(payload, names).enumerate() {
-            let key = payload
-                .id
-                .rsplit_once('#')
-                .map_or("unknown", |(_, key)| key);
+            let key = history_key(&payload.id);
             let id = format_feature_history_id("sketch-payload-record", key, ordinal, None);
             let scalar_fields = interval
                 .members(
@@ -6556,7 +6634,7 @@ pub(super) fn feature_sketch_points(
         ) else {
             continue;
         };
-        let key = record.id.rsplit_once('#').map_or("unknown", |(_, key)| key);
+        let key = history_key(&record.id);
         let id = format!("nx:feature-history:sketch-point#{key}");
         let operation_label = record.operation_label.clone();
         let named_record = record.id.clone();
@@ -6663,7 +6741,7 @@ pub(super) fn feature_sketch_point_groups(
     )
     .into_iter()
     .map(|(point, witnesses)| {
-        let key = point.id.rsplit_once('#').map_or("unknown", |(_, key)| key);
+        let key = history_key(&point.id);
         FeatureSketchPointGroup {
             id: format!("nx:feature-history:sketch-point-group#{key}"),
             operation_label: point.operation_label.clone(),

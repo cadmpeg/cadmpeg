@@ -22,7 +22,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
+mod chamfer_groups;
 mod chamfer_sides;
+mod fillet_set_order;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 
@@ -1657,4 +1659,33 @@ fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chai
             candidates: None,
         }))
     );
+}
+
+#[test]
+fn a_fixed_radius_binds_its_parameter_where_both_have_one_value() {
+    // The lane stores centimetres, and the parameter states millimetres.
+    for (value, bound) in [(5.0, true), (7.0, false)] {
+        let document = Document::new([fixed_fillet(cadmpeg_core::json!({"groups": [{
+            "radii": [0.5], "radius_record_indexes": [10], "radius_offsets": [0]
+        }]}))])
+        .groups([group(0, 100, &[101], EDGES)])
+        .parameter(
+            "Radius",
+            ValueKind::Quantity(Quantity::LENGTH),
+            ParameterValue::Number(FiniteReal::new(value).unwrap()),
+        );
+        let stated = place_last_parameter(document, 10, 0.5).stated();
+        let [set] = fillet(&stated).sets.as_slice() else {
+            panic!("expected one set")
+        };
+        let size = section(set).1.size.clone();
+        assert_eq!(
+            matches!(size, Some(FilletSize::Radius(Dimension::Parameter(_)))),
+            bound,
+            "{size:?}"
+        );
+        if !bound {
+            assert_eq!(size, Some(radius(5.0)));
+        }
+    }
 }

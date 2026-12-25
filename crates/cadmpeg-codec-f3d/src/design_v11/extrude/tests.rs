@@ -769,6 +769,10 @@ fn the_offset_of_a_start_face_runs_along_the_direction() {
         assert_eq!(names(faces), [121]);
         assert_eq!(*offset, Some(expected));
     }
+    let form = Form {
+        operation: DesignExtrudeOperation::Cut,
+        ..form
+    };
     let stated = length(document(form), "AlongDistance", 8.0).stated();
     assert!(!stated.marked && stated.lost("the start faces"));
 }
@@ -1499,8 +1503,22 @@ fn a_start_that_the_records_do_not_settle_is_charged() {
         let stated = length(document, "AlongDistance", 8.0).stated();
         assert_eq!(charged(&stated, direction), assumed);
     }
-    let document = length(document(form), "ProfileOffset", 2.0);
-    assert!(charged(&document.stated(), direction));
+    let cut = Form {
+        operation: DesignExtrudeOperation::Cut,
+        ..form
+    };
+    // A new body whose one group is its profile has no start group.
+    for (form, offset) in [(form, true), (cut, false)] {
+        let document = length(document(form), "ProfileOffset", 2.0);
+        let stated = length(document, "AlongDistance", 8.0).stated();
+        assert_eq!(
+            extrude(&stated).origin == Some(ExtrudeOrigin::Offset(parameter(0))),
+            offset
+        );
+        assert_eq!(charged(&stated, absent), offset);
+        assert_eq!(stated.lost("the start faces"), !offset);
+        assert_eq!(charged(&stated, direction), !offset);
+    }
 }
 
 #[test]
@@ -1843,8 +1861,11 @@ mod absent_limits;
 mod cut_taper;
 mod direction_to_target;
 mod opaque_walls;
+mod opposed_normal;
+mod other_component;
 mod place_in_target;
 mod plane_targets;
+mod profile_place;
 mod side_controls;
 mod sketch_operands;
 mod spatial_profile;

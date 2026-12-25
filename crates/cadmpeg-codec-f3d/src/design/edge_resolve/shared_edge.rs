@@ -11,12 +11,20 @@ pub(crate) fn common_edges<E: AsRef<[i64]>>(
 ) -> Option<Vec<i64>> {
     let mut edge_sets = edge_sets.into_iter();
     let mut common = edge_sets.next()??.as_ref().to_vec();
-    for edges in edge_sets {
-        let edges = edges?;
-        common.retain(|edge| edges.as_ref().contains(edge));
-    }
     common.sort_unstable();
     common.dedup();
+    let mut held = vec![false; common.len()];
+    for edges in edge_sets {
+        held.fill(false);
+        for edge in edges?.as_ref() {
+            if let Ok(at) = common.binary_search(edge) {
+                held[at] = true;
+            }
+        }
+        let mut kept = held.iter();
+        common.retain(|_| kept.next().is_some_and(|kept| *kept));
+        held.truncate(common.len());
+    }
     Some(common)
 }
 

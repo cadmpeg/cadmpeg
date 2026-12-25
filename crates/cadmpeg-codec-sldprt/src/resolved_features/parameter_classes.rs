@@ -888,45 +888,15 @@ fn declared_token_classes(
     if redeclared {
         return HashMap::new();
     }
-    let mut found = Vec::new();
-    assignments(&tokens, &declared, 0, &mut Vec::new(), &mut found);
-    let Some((first, others)) = found.split_first() else {
-        return HashMap::new();
-    };
     tokens
         .iter()
-        .enumerate()
-        .filter(|&(position, _)| {
-            others
-                .iter()
-                .all(|other| other[position] == first[position])
-        })
-        .map(|(position, &(index, _))| (index, declared[first[position]].1))
+        .zip(only_assignments(
+            tokens.len(),
+            declared.len(),
+            |token, declaration| declared[declaration].0 < tokens[token].1,
+        ))
+        .filter_map(|(&(index, _), declaration)| Some((index, declared[declaration?].1)))
         .collect()
-}
-
-/// Add to `found` the order-preserving assignments of tokens to declarations
-/// that extend `chosen`, the declarations of the first `chosen.len()` tokens,
-/// with declarations from `from` on. The declarations name distinct
-/// parameter classes, so there are at most four, and at most six assignments.
-fn assignments(
-    tokens: &[(u16, u64)],
-    declared: &[(u64, ArchiveParameterClass)],
-    from: usize,
-    chosen: &mut Vec<usize>,
-    found: &mut Vec<Vec<usize>>,
-) {
-    let Some(&(_, first_use)) = tokens.get(chosen.len()) else {
-        found.push(chosen.clone());
-        return;
-    };
-    for (index, &(offset, _)) in declared.iter().enumerate().skip(from) {
-        if offset < first_use {
-            chosen.push(index);
-            assignments(tokens, declared, index + 1, chosen, found);
-            chosen.pop();
-        }
-    }
 }
 
 #[cfg(test)]

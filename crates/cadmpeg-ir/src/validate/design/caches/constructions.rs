@@ -349,7 +349,9 @@ impl Reader<'_, '_> {
                         PickTarget::Principal {
                             entity,
                             container: None,
-                        } => placed(relative(self.frame?, None)?, principal_locus(*entity)),
+                        } if pick.context.is_none() => {
+                            placed(relative(self.frame?, None)?, principal_locus(*entity))
+                        }
                         _ if self.configuration.is_none()
                             && matches!(selection.at, Anchor::Current) =>
                         {
@@ -472,13 +474,15 @@ impl Reader<'_, '_> {
                 let [reference] = self.references(input)?[..] else {
                     return None;
                 };
-                angle(
-                    direction(subject)?
-                        .dot(direction(reference)?)
-                        .abs()
-                        .min(1.0)
-                        .portable_asin(),
-                )
+                let (first, second) = (direction(subject)?, direction(reference)?);
+                let planar = |locus: Locus| matches!(locus, Locus::Plane(..) | Locus::Frame(..));
+                let linear = |locus: Locus| matches!(locus, Locus::Line(..) | Locus::Direction(_));
+                // A plane perpendicular to a line has its normal along it.
+                if (planar(subject) && linear(reference)) || (linear(subject) && planar(reference))
+                {
+                    return angle(skew(first, second));
+                }
+                angle(first.dot(second).abs().min(1.0).portable_asin())
             }
             Relation::Offset => {
                 let [reference] = self.references(input)?[..] else {

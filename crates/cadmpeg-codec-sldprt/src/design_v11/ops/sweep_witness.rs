@@ -20,6 +20,10 @@ use crate::records;
 /// How far the ratio of the distances, the angle in radians and the distance
 /// along the axis in millimetres of two lines can change along the path.
 const EPS_LINE_PAIR: f64 = 1.0e-4;
+/// The least change of one of these three that shows another law than that of
+/// a section that follows the path. The axis is fitted, so a smaller change
+/// tells nothing.
+const MIN_LINE_CHANGE: f64 = 1.0e-2;
 /// How far the ratio of the distances of two lines from the axis has to lie
 /// from one, so that the pair tells the laws apart.
 const MIN_LINE_RATIO: f64 = 1.0e-2;
@@ -30,18 +34,15 @@ const EPS_LEAD_SHARE: f64 = 1.0e-2;
 /// path.
 const MIN_LINE_TURN: f64 = 0.1;
 
-/// Whether the solid shows that the section of the sweep follows the helix of
-/// `path`: every NURBS face that the sweep made keeps its two border lines
-/// together about the axis, and one of them tells the laws apart.
-pub(super) fn follows_helix(reader: &Reader<'_>, path: &records::Feature) -> bool {
+/// Whether the section of the sweep follows the helix of `path`, where the
+/// solid shows it. It follows where every NURBS face that the sweep made keeps
+/// its pole lines together about the axis, and one of them tells the laws
+/// apart. It does not where two lines of a face move apart.
+pub(super) fn follows_helix(reader: &Reader<'_>, path: &records::Feature) -> Option<bool> {
     let context = reader.context;
-    let Some(fit) = context.read.objects.helix_fits.get(&path.id) else {
-        return false;
-    };
-    let Some(source) = reader.record.source_value() else {
-        return false;
-    };
-    let mut told = false;
+    let fit = context.read.objects.helix_fits.get(&path.id)?;
+    let source = reader.record.source_value()?;
+    let (mut told, mut unread) = (false, false);
     for identity in context.names.identities() {
         if identity.values.get(1) != Some(&source) {
             continue;
@@ -57,23 +58,24 @@ pub(super) fn follows_helix(reader: &Reader<'_>, path: &records::Feature) -> boo
             continue;
         };
         let axis = (fit.origin, fit.axis);
-        let lines = borders(nurbs, axis, fit.pitch.get());
-        match lines.and_then(|lines| pair(&lines, axis)) {
+        let lines = lines_along(nurbs, axis, fit.pitch.get());
+        match lines.and_then(|lines| together(&lines, axis)) {
             Some(Pair::Together { telling }) => told |= telling,
-            Some(Pair::Apart) | None => return false,
+            Some(Pair::Apart) => return Some(false),
+            None => unread = true,
         }
     }
-    told
+    (told && !unread).then_some(true)
 }
 
-/// The first and the last pole line of `surface` in the direction that runs
-/// along the helix of `pitch` about `axis`: the one direction whose two lines
-/// rise with their turn as the helix does.
-fn borders(
+/// The pole lines of `surface` in the direction that runs along the helix of
+/// `pitch` about `axis`: the one direction whose lines rise with their turn as
+/// the helix does.
+fn lines_along(
     surface: &NurbsSurface,
     axis: (Point3, Vector3),
     pitch: f64,
-) -> Option<[Vec<Point3>; 2]> {
+) -> Option<Vec<Vec<Point3>>> {
     let [u, v] = [true, false].map(|along_v| {
         let (u, v) = (surface.u_count(), surface.v_count());
         let (across, along) = if along_v { (u, v) } else { (v, u) };
@@ -89,7 +91,7 @@ fn borders(
                 })
                 .collect::<Option<Vec<_>>>()
         };
-        let lines = [line(0)?, line(across.checked_sub(1)?)?];
+        let lines = (0..across).map(line).collect::<Option<Vec<_>>>()?;
         lines
             .iter()
             .all(|line| runs_along(line, axis, pitch))
@@ -150,10 +152,24 @@ enum Pair {
     Apart,
 }
 
-/// How the two `lines` lie to each other about `axis`. `None` where they have
-/// unequal numbers of poles or meet the axis.
-fn pair(lines: &[Vec<Point3>; 2], axis: (Point3, Vector3)) -> Option<Pair> {
-    let [first, second] = lines;
+/// How the `lines` lie to the first of them about `axis`. `None` where they
+/// change by an amount that tells nothing, have unequal numbers of poles, or
+/// meet the axis.
+fn together(lines: &[Vec<Point3>], axis: (Point3, Vector3)) -> Option<Pair> {
+    let (first, others) = lines.split_first()?;
+    let (mut told, mut unread) = (false, others.is_empty());
+    for other in others {
+        match pair([first, other], axis) {
+            Some(Pair::Together { telling }) => told |= telling,
+            Some(Pair::Apart) => return Some(Pair::Apart),
+            None => unread = true,
+        }
+    }
+    (!unread).then_some(Pair::Together { telling: told })
+}
+
+/// How two lines lie to each other about `axis`, as [`together`] states it.
+fn pair([first, second]: [&[Point3]; 2], axis: (Point3, Vector3)) -> Option<Pair> {
     if first.len() != second.len() {
         return None;
     }
@@ -167,17 +183,19 @@ fn pair(lines: &[Vec<Point3>; 2], axis: (Point3, Vector3)) -> Option<Pair> {
     };
     let mut relations = first.iter().zip(second).map(relation);
     let start = relations.next()??;
+    let mut change = 0.0_f64;
     for next in relations {
-        let next = next?;
-        let changed = start
-            .iter()
-            .zip(next)
-            .any(|(start, next)| (start - next).abs() > EPS_LINE_PAIR);
-        if changed {
-            return Some(Pair::Apart);
-        }
+        let [ratio, angle, height] = next?;
+        let turned = (angle - start[1]).abs();
+        change = change
+            .max((ratio - start[0]).abs())
+            .max(turned.min(std::f64::consts::TAU - turned))
+            .max((height - start[2]).abs());
     }
-    Some(Pair::Together {
+    if change >= MIN_LINE_CHANGE {
+        return Some(Pair::Apart);
+    }
+    (change <= EPS_LINE_PAIR).then_some(Pair::Together {
         telling: (start[0] - 1.0).abs() >= MIN_LINE_RATIO,
     })
 }
@@ -188,7 +206,7 @@ mod tests {
 
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 
-    use super::{borders, pair, Pair};
+    use super::{lines_along, together, Pair};
 
     /// The line on which a point at `radius` and `lift` from a helix of radius 4 moves, where the
     /// section turns `turn` times as fast as the path.
@@ -209,7 +227,7 @@ mod tests {
 
     fn lines(second: Vec<Point3>) -> Option<Pair> {
         let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 2.0));
-        pair(&[line(4.0, 0.0, 1.0), second], axis)
+        together(&[line(4.0, 0.0, 1.0), second], axis)
     }
 
     #[test]
@@ -224,6 +242,20 @@ mod tests {
     fn a_section_of_fixed_orientation_or_with_a_twist_does_not() {
         assert_eq!(lines(line(5.0, 0.3, 0.0)), Some(Pair::Apart));
         assert_eq!(lines(line(5.0, 0.3, 1.1)), Some(Pair::Apart));
+        // A change that an inexact axis can make tells nothing.
+        assert_eq!(lines(line(5.0, 0.3, 1.000_2)), None);
+    }
+
+    /// The pole lines of a closed section start and end at one line, and a line between them tells
+    /// the laws apart, also one on the far side of the axis.
+    #[test]
+    fn a_line_between_the_borders_tells_the_laws_apart() {
+        let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 2.0));
+        let closed = |inner| together(&[line(4.0, 0.0, 1.0), inner, line(4.0, 0.0, 1.0)], axis);
+        let shown = Some(Pair::Together { telling: true });
+        assert_eq!(closed(line(5.0, 0.3, 1.0)), shown);
+        assert_eq!(closed(line(-5.0, 0.3, 1.0)), shown);
+        assert_eq!(closed(line(5.0, 0.3, 0.0)), Some(Pair::Apart));
     }
 
     /// The degree-1 surface that `across` lines of `poles` poles along the path span, with the
@@ -266,12 +298,16 @@ mod tests {
         let pitch = 0.2 * std::f64::consts::TAU;
         for along_u in [true, false] {
             for (poles, across) in [(30, 3), (6, 12)] {
-                let lines = borders(&swept(poles, across, along_u), axis, pitch).expect("lines");
+                let lines =
+                    lines_along(&swept(poles, across, along_u), axis, pitch).expect("lines");
                 assert_eq!(lines[0], line(4.0, 0.0, 1.0)[..poles]);
-                assert_eq!(pair(&lines, axis), Some(Pair::Together { telling: true }));
+                assert_eq!(
+                    together(&lines, axis),
+                    Some(Pair::Together { telling: true })
+                );
                 // A helix of another pitch does not run along either direction.
                 assert_eq!(
-                    borders(&swept(poles, across, along_u), axis, 3.0 * pitch),
+                    lines_along(&swept(poles, across, along_u), axis, 3.0 * pitch),
                     None
                 );
             }

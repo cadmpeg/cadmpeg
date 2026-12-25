@@ -6,12 +6,58 @@ use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{Boolean, NativeOption, NativeOptions};
 use cadmpeg_ir::CadIr;
 
 use super::feature_options::parameter_option;
+use super::operations::boolean;
 use crate::design::{PmDcParameter, ReadParameter};
-use crate::feature::{FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind};
+use crate::feature::operation::BodyBoolean;
+use crate::feature::{
+    FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureReferenceFamily,
+};
+use crate::pmdc::PmDcReference;
+
+/// The property records that the references of one feature record name.
+pub(super) struct Operands<'a, P> {
+    pub(super) source: &'a PmDcFeature,
+    /// The property record at a record ordinal.
+    pub(super) property: P,
+}
+
+impl<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<'a, P> {
+    /// The record that a qualified reference names. It has the segment and the
+    /// segment version of the feature.
+    pub(super) fn record(&self, reference: PmDcReference) -> Option<&'a PmDcFeatureProperty> {
+        let ordinal = reference
+            .record_ordinal()
+            .filter(|_| reference.qualified())?;
+        (self.property)(ordinal).filter(|record| {
+            record.identity.segment_token == self.source.identity.segment_token
+                && record.save_version_major == self.source.save_version_major()
+        })
+    }
+
+    /// The part operation of a feature whose result slot names a type-2
+    /// collection of one body.
+    pub(super) fn boolean(
+        &self,
+        operation: PmDcReference,
+        result: PmDcReference,
+    ) -> Option<Boolean> {
+        let result = self.record(result)?;
+        result.sole_result()?;
+        let collection = result.listed(PmDcFeatureReferenceFamily::ObjectCollection)?;
+        if collection.marker() != 2 {
+            return None;
+        }
+        self.record(operation)?
+            .part_operation()
+            .and_then(BodyBoolean::from_code)
+            .map(boolean)
+    }
+}
 
 /// The names one feature kind states.
 pub(super) struct Kind {

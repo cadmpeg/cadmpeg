@@ -19,6 +19,7 @@ mod surface;
 mod sweep_witness;
 mod swept;
 mod thread;
+mod wall_witness;
 
 use std::collections::BTreeMap;
 
@@ -62,9 +63,14 @@ pub(super) struct Out {
     sweep_options: Vec<FeatureId>,
     /// The body splits taken to keep every piece.
     split_pieces: Vec<FeatureId>,
+    /// The thin extrusions whose corner radius is a native option.
+    thin_corners: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
     /// The sweeps whose path runs against some of its curves.
     sweep_paths: Vec<FeatureId>,
+    sweep_laws: Vec<FeatureId>,
+    /// The sweeps whose options, which state a thin wall, were not read.
+    sweep_walls: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
@@ -102,6 +108,10 @@ pub(super) struct Out {
     /// The holes whose start face the one face of the stored body that holds
     /// every point of a 3D position sketch supplies.
     point_starts: Vec<FeatureId>,
+    /// The holes that store body identifiers beside the bodies that they name.
+    hole_body_ids: Vec<FeatureId>,
+    /// The holes whose bodies the chains of their identifiers give.
+    hole_chains: Vec<FeatureId>,
     /// The holes whose own faces in the stored solid pass through some but
     /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
@@ -133,6 +143,8 @@ pub(super) struct Out {
     /// The planar surfaces whose boundary the two defining component paths of
     /// their interval supply.
     planar_boundaries: Vec<FeatureId>,
+    /// The surface extensions whose method rests on whether they make faces.
+    extension_methods: Vec<FeatureId>,
 }
 
 impl Out {
@@ -187,6 +199,22 @@ impl Out {
                  one planar face of the stored body that holds every point of that sketch supplies \
                  the start"
             )));
+        }
+        for feature in &self.hole_chains {
+            notes.push(SldprtLossCode::DesignHoleBodyChainAssumed.note(format!(
+                "{feature}: the scope of the hole names its bodies by identifiers alone, which are \
+                 kept as native text. Assumed: they run from the last feature that changed each \
+                 body back to the one that made it, and that one names the body"
+            )));
+        }
+        for feature in &self.hole_body_ids {
+            notes.push(
+                SldprtLossCode::DesignHoleBodyIdentifiersNative.note(format!(
+                "{feature}: the object names the bodies that the hole cuts, and these are stated; \
+                 the feature-local body identifiers after them are kept as the native text of the \
+                 selection, and the bodies that they name are unread"
+            )),
+            );
         }
         for feature in &self.hole_positions {
             notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
@@ -264,6 +292,15 @@ impl Out {
                  stored point and direction stay native options"
             )));
         }
+        if !self.extension_methods.is_empty() {
+            notes.push(SldprtLossCode::DesignExtensionMethodAssumed.note(format!(
+                "{} surface extensions store no method that the decoder reads: {}. Assumed: one \
+                 that makes no face of its own continues the surface of each edge, and one that \
+                 does runs on tangent to it.",
+                self.extension_methods.len(),
+                listed(self.extension_methods.iter().map(|id| id.as_str().to_owned())),
+            )));
+        }
         for feature in &self.planar_boundaries {
             notes.push(
                 SldprtLossCode::DesignPlanarBoundaryDefiningPaths.note(format!(
@@ -300,6 +337,18 @@ impl Out {
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
+        if !self.thin_corners.is_empty() {
+            let features = self.thin_corners.iter();
+            notes.push(
+                SldprtLossCode::FeatureThinCornerRadiusRetained.note(format!(
+                "no byte is known that turns on the rounding of the corners of a thin wall, or that \
+                 `D7` is its radius; {} thin extrusions keep that length as the native option \
+                 `sldprt:thin_fillet_radius` (CADIR open item 49): {}",
+                self.thin_corners.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )),
+            );
+        }
         if !self.sweep_paths.is_empty() {
             let features = self.sweep_paths.iter();
             notes.push(
@@ -313,7 +362,7 @@ impl Out {
         }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
-                "Sweep guide curves, orientation, twist, thin-wall and cap settings remain in native records: {}",
+                "Sweep guide curves, path alignment and cap settings remain in native records: {}",
                 listed(self.sweep_options.iter().map(|feature| feature.as_str().to_owned()))
             )));
         }
@@ -324,6 +373,22 @@ impl Out {
                  whether they delete or keep their selected bodies is known; they are taken to \
                  delete them: {}",
                 self.body_deletions.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.sweep_walls.is_empty() {
+            notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
+                "Sweep options that state a thin wall were not read and remain in native records: {}",
+                listed(self.sweep_walls.iter().map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.sweep_laws.is_empty() {
+            let features = self.sweep_laws.iter();
+            notes.push(SldprtLossCode::DesignSweepLawAssumed.note(format!(
+                "the options of {} sweeps refer to no curve but the path, and no field that states \
+                 the law of the section is known; the section is taken to follow the path without a twist, as in each \
+                 sweep whose solid shows its law: {}",
+                self.sweep_laws.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
@@ -604,14 +669,21 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         if let Some(operation) = operation {
             feature.definition.operation = operation;
             let offset = context.read.datums.offsets.contains_key(&record.id);
+            // A feature without dimensions of its own shows those of its sketch.
+            let shown = !record.parameters.is_empty()
+                && context.read.children(record).iter().any(|sketch| {
+                    let mut own = record.parameters.iter();
+                    own.all(|(name, text)| sketch.parameters.get(name) == Some(text))
+                });
             let mut names = record.parameters.keys().map(NonBlankString::as_str);
-            let free = names.any(|name| {
-                let parameter = context.entries.owned(&feature.id, name);
-                parameter.is_some_and(|parameter| {
-                    let mut held = out.bound[bound..].iter().map(|(held, _)| held);
-                    !((offset && name == "D1") || held.any(|held| held == parameter))
-                })
-            });
+            let free = !shown
+                && names.any(|name| {
+                    let parameter = context.entries.owned(&feature.id, name);
+                    parameter.is_some_and(|parameter| {
+                        let mut held = out.bound[bound..].iter().map(|(held, _)| held);
+                        !((offset && name == "D1") || held.any(|held| held == parameter))
+                    })
+                });
             if free {
                 let operand = "a dimension that no operand holds";
                 out.unread.push((feature.id.clone(), operand));

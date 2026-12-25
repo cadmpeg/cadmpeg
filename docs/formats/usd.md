@@ -190,9 +190,11 @@ A list-valued field holds a list operation. The forms are:
 | `append key = [ … ]` | put these items after the weaker items |
 | `delete key = [ … ]` | remove these items from the weaker items |
 | `add key = [ … ]` | add these items if absent (deprecated form of `append`) |
-| `reorder key = [ … ]` | order the weaker items by this list |
+| `reorder key = [ … ]` | order the weaker items by this list; each named item moves with the unnamed items behind it, and unnamed items before the first named one stay first |
 
-One field can have one statement of each list-op form. In a single layer with no weaker layer, the effective list of a field is its explicit items, or its prepended items then its appended and added items.
+One field can have one statement of each list-op form in one specification. An explicit list replaces the weaker items and the other statements of its specification. Without one, the statements of a specification apply to the weaker items in the order delete, add, prepend, append, reorder. A prepended or appended item that the weaker items hold moves to its new place. With no weaker item, the effective list is the prepended items, then the added items, then the appended items.
+
+The specifications of a field apply from the weakest to the strongest. Relationship targets and connection sources compose over all opinions of a prim (§8.1), as paths of the stage. References, payloads, inherits, and specializes compose over the specifications of one prim path in one layer stack (§8.4). Two references are equal when they name one layer, prim path, and time offset.
 
 ### 4.3 Layer metadata
 
@@ -304,7 +306,7 @@ order-stmt = "reorder" sep ( "nameChildren" | "properties" ) "=" name-list
 
 A child prim and a variant set statement end at a line end. A property and an order statement end at a line end or at `;`. A non-empty prim body therefore starts on a new line after `{`; an empty body `{ }` is valid on one line.
 
-`reorder nameChildren` and `reorder properties` state an order for child prims and properties. A name that the prim does not have is ignored. Unnamed children and properties follow the named ones in their authored order.
+`reorder nameChildren` and `reorder properties` state an order for child prims and properties. A name that the prim does not have is ignored. Each named child or property moves with the unnamed ones behind it, and unnamed ones before the first named one stay first.
 
 ### 5.3 Name order
 
@@ -523,7 +525,7 @@ A relative asset path resolves against the directory of the layer that states it
 
 The layer stack of a layer is the layer, then the layer stacks of its sublayers in `subLayers` order. A layer occurs once in a stack; a sublayer that the stack already holds adds no opinions. The root layer stack is the layer stack of the decoded layer.
 
-A prim path names a prim in the namespace of a layer stack. The opinions of a prim at path `P` in a stack are the specifications at `P` in each layer of the stack, strong to weak. The root prims of the stage are the root prims of every layer in the root layer stack, in the order of the strongest `reorder rootPrims` statement.
+A prim path names a prim in the namespace of a layer stack. The opinions of a prim at path `P` in a stack are the specifications at `P` in each layer of the stack, strong to weak. All of them are stronger than the opinions that the arcs of the prim add. The root prims of the stage are the root prims of every layer in the root layer stack, in the order of the strongest `reorder rootPrims` statement.
 
 An inherit, a specialize, and a reference or payload with no asset path target a prim in the layer stack of their own arc's layer stack. A reference or payload with an asset path targets a prim in the layer stack of the layer that the asset path names: the prim that its prim path names, or the prim that the layer's `defaultPrim` names. The target prim path maps to the referencing prim, with the descendants of each.
 
@@ -884,6 +886,8 @@ A `Mesh` prim is a polygonal surface.
 
 The length of `faceVertexIndices` is the sum of `faceVertexCounts`. Each index is less than the length of `points`. A face has at least three vertices. A face whose count is below three is degenerate and is not part of the surface. A face listed in `holeIndices` is not part of the surface.
 
+A face is the region that its polygon encloses, and the polygon can be concave.
+
 For `rightHanded`, the front side of a face is the side from which its vertices go counterclockwise. For `leftHanded`, the front side is the opposite side.
 
 `subdivisionScheme = none` states that the faces are the surface. Another scheme states that the faces are a control cage and the surface is the limit surface of that scheme.
@@ -1114,9 +1118,9 @@ An image texture drives a surface shader input through a connection to a texture
 
 `UsdUVTexture` reads the image in `asset inputs:file` at the coordinates of `float2 inputs:st`. `token inputs:wrapS` and `token inputs:wrapT` give the wrap mode along `u` and `v`: `repeat`, `mirror`, `clamp`, `black`, or `useMetadata` (the mode the image file states, and `repeat` when it states none). The output `float3 outputs:rgb` is the color, and the outputs `float outputs:r`, `outputs:g`, `outputs:b`, and `outputs:a` are one channel each. Each output is `scale · texel + bias`, component by component, with `float4 inputs:scale` (unauthored value `(1, 1, 1, 1)`) and `float4 inputs:bias` (unauthored value `(0, 0, 0, 0)`). A tangent-space normal map has `inputs:scale = (2, 2, 2, 1)` and `inputs:bias = (-1, -1, -1, 0)`. `token inputs:sourceColorSpace` is `raw`, `sRGB`, or `auto`; a texture of a non-color input is `raw`.
 
-`UsdPrimvarReader_float2` outputs `float2 outputs:result`, the value of the primvar that `string inputs:varname` names. `UsdTransform2d` maps `float2 inputs:in` to `float2 outputs:result = translation + R(rotation) · (scale ⊙ in)`, with `float2 inputs:scale` (unauthored value `(1, 1)`), `float inputs:rotation` in degrees counterclockwise (unauthored value `0`), and `float2 inputs:translation` (unauthored value `(0, 0)`).
+`UsdPrimvarReader_float2` outputs `float2 outputs:result`, the value of the primvar that `string inputs:varname` names. `UsdTransform2d` maps `float2 inputs:in` to `float2 outputs:result = translation + R(rotation) · (scale ⊙ in)`, with `float2 inputs:scale` (unauthored value `(1, 1)`), `float inputs:rotation` in degrees counterclockwise (unauthored value `0`), and `float2 inputs:translation` (unauthored value `(0, 0)`). Its input can be the output of another transform node. The image is then read at the coordinates that the nodes give one after the other, starting at the primvar reader.
 
-A `MaterialX` image node `ND_image_<type>` reads `asset inputs:file` at `float2 inputs:texcoord`, with the address modes `string inputs:uaddressmode` and `inputs:vaddressmode` (`constant`, `clamp`, `periodic`, or `mirror`). `ND_tiledimage_<type>` reads at `texcoord · uvtiling + uvoffset`, with `float2 inputs:uvtiling` (unauthored value `(1, 1)`) and `float2 inputs:uvoffset` (unauthored value `(0, 0)`), and repeats the image. `ND_geompropvalue_vector2` outputs the primvar that `string inputs:geomprop` names, and `ND_texcoord_vector2` the texture-coordinate set `int inputs:index` (`0` is `st`). `ND_extract_<type>` outputs channel `int inputs:index` of `inputs:in`, `0` to `3` for red to alpha. `ND_normalmap_vector2` and `ND_normalmap_float` map a tangent-space normal map image `inputs:in` to a normal.
+A `MaterialX` image node `ND_image_<type>` reads `asset inputs:file` at `float2 inputs:texcoord`, with the address modes `string inputs:uaddressmode` and `inputs:vaddressmode` (`constant`, `clamp`, `periodic`, or `mirror`). `ND_tiledimage_<type>` reads at `texcoord ⊙ uvtiling − uvoffset`, with `float2 inputs:uvtiling` (unauthored value `(1, 1)`) and `float2 inputs:uvoffset` (unauthored value `(0, 0)`), and repeats the image. `ND_geompropvalue_vector2` outputs the primvar that `string inputs:geomprop` names, and `ND_texcoord_vector2` the texture-coordinate set `int inputs:index` (`0` is `st`). `ND_extract_<type>` outputs channel `int inputs:index` of `inputs:in`, `0` to `3` for red to alpha. `ND_multiply_vector2` and `ND_add_vector2` output the component-wise product and the sum of `float2 inputs:in1` and `float2 inputs:in2`, and `ND_rotate2d_vector2` outputs `R(−amount) · in`, with `float inputs:amount` in degrees (unauthored value `0`): the node of the `MaterialX` library turns `inputs:in` clockwise by a positive amount. `ND_normalmap_vector2` and `ND_normalmap_float` map a tangent-space normal map image `inputs:in` to a normal.
 
 | Surface input | `UsdPreviewSurface` | `OpenPBR` | Standard Surface | `OmniPBR` |
 | --- | --- | --- | --- | --- |

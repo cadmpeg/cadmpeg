@@ -284,7 +284,7 @@ pub(in crate::design::decode) fn skip_properties(record: &[u8], view: &mut View<
 /// A reference that the cursor moved past.
 pub(in crate::design::decode) struct SkippedReference<'a> {
     /// Its target, when that is a record of the same segment.
-    local: Option<u64>,
+    pub(in crate::design::decode) local: Option<u64>,
     /// The type of its target, when that is a record of another document.
     external_type: Option<&'a str>,
 }

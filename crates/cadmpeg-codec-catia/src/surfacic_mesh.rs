@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -19,9 +19,11 @@ use cadmpeg_ir::topology::Face;
 use crate::display_mesh::TopologyIndex;
 use crate::face_carrier::FaceCarrier;
 use crate::families::standard::point_run::parse_count;
+use crate::grouped_mesh::{grouped_mesh, oriented, MeshPacket};
 use crate::loss::CatiaLossCode;
+use crate::mesh_owner::{group_vertices, points_on_carrier};
 use crate::surface_distance::{box_holds, point_box, vertex_rounding};
-use crate::visualization_table::{TrimChain, VisualizationTable, VisualizationTables};
+use crate::visualization_table::{coordinate, TrimChain, VisualizationTable, VisualizationTables};
 
 // resource-cap: MAX_VERTICES = 2
 const MAX_VERTICES: usize = 2_000_000;
@@ -596,57 +598,24 @@ fn e5_mesh_agrees(
     if groups.len() != faces.len() {
         return Ok(false);
     }
-    let triangles = tessellation.triangles();
+    let triangles = tessellation
+        .triangles()
+        .into_iter()
+        .map(|triangle| triangle.map(index_from_u32))
+        .collect::<Vec<_>>();
     for ((group, face), sag) in groups.iter().zip(faces.iter()).zip(sags.iter()) {
-        let sag = f64::from(*sag);
         let Some(surface) = topology.surface(face) else {
             return Ok(false);
         };
         let carrier = FaceCarrier::new(ctx, topology, surface)?;
-        let mut parameters = None;
-        let mut tested = BTreeSet::new();
-        for ordinal in &group.triangles {
-            let Some(triangle) = usize::try_from(*ordinal)
-                .ok()
-                .and_then(|ordinal| triangles.get(ordinal))
-            else {
-                return Ok(false);
-            };
-            for index in triangle {
-                if !tested.insert(*index) {
-                    continue;
-                }
-                let Some(vertex) = usize::try_from(*index)
-                    .ok()
-                    .and_then(|index| vertices.get(index))
-                else {
-                    return Ok(false);
-                };
-                let allowance = sag + vertex_rounding(*vertex);
-                if !carrier.holds(ctx, *vertex, allowance, &mut parameters)? {
-                    return Ok(false);
-                }
-            }
+        let group = group.triangles.iter();
+        let used = group_vertices(group.map(|&ordinal| triangles[index_from_u32(ordinal)]));
+        let points = used.into_iter().map(|vertex| vertices[vertex]);
+        if !points_on_carrier(ctx, &carrier, points, f64::from(*sag))? {
+            return Ok(false);
         }
     }
     Ok(true)
-}
-
-fn oriented(triangles: &[[u32; 3]]) -> bool {
-    let mut directed = BTreeMap::<(u32, u32), u32>::new();
-    for [a, b, c] in triangles {
-        for edge in [(*a, *b), (*b, *c), (*c, *a)] {
-            let count = directed.entry(edge).or_insert(0);
-            *count = match count.checked_add(1) {
-                Some(next) => next,
-                None => return false,
-            };
-            if *count > 1 {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 fn tessellation_from_chain(
@@ -654,60 +623,20 @@ fn tessellation_from_chain(
     index: usize,
     chain: &TrimChain,
 ) -> Option<Tessellation> {
-    let groups = &chain.packets;
-    let mut used = BTreeSet::new();
-    for group in groups {
-        for triangle in group {
-            used.extend(triangle.iter().copied());
-        }
-    }
-    let mut index_of = BTreeMap::new();
-    let mut positions = Vec::new();
-    for rank in used {
-        let point = *table.rows.get(usize::try_from(rank).ok()?)?;
-        let next = u32::try_from(positions.len()).ok()?;
-        index_of.insert(rank, next);
-        positions.push(Point3::new(
-            f64::from(point[0]),
-            f64::from(point[1]),
-            f64::from(point[2]),
-        ));
-    }
-    if positions.is_empty() {
-        return None;
-    }
-    let mut triangles = Vec::new();
-    let mut triangle_groups = Vec::new();
-    for (ordinal, group) in groups.iter().enumerate() {
-        let start = triangles.len();
-        for [a, b, c] in group {
-            triangles.push([*index_of.get(a)?, *index_of.get(b)?, *index_of.get(c)?]);
-        }
-        if triangles.len() == start {
-            continue;
-        }
-        let mut ordinals = Vec::new();
-        for item in start..triangles.len() {
-            ordinals.push(u32::try_from(item).ok()?);
-        }
-        triangle_groups.push(TessellationTriangleGroup::new(
-            Some(ordinal.to_string()),
-            ordinals,
-        ));
-    }
-    if triangles.is_empty() {
-        return None;
-    }
-    let mesh = TessellationMesh::from_list_lanes(positions, triangles, None).ok()?;
-    let id = TessellationId::mint(format!("catia:surfacic:tessellation#{index}")).ok()?;
-    let tessellation = Tessellation::new(id, mesh, Vec::new()).ok()?;
-    let tessellation = tessellation
-        .with_of(Meshed::Unresolved)
-        .with_triangle_groups(triangle_groups)
-        .ok()?;
-    tessellation
-        .with_chordal_deflection(chain.sag.map(f64::from))
-        .ok()
+    let packets: Vec<_> = chain
+        .packets
+        .iter()
+        .enumerate()
+        .map(|(ordinal, triangles)| MeshPacket {
+            ordinal,
+            face: None,
+            triangles,
+        })
+        .collect();
+    let id = format!("catia:surfacic:tessellation#{index}");
+    let point = |handle| coordinate(&table.rows, handle);
+    let mesh = grouped_mesh(id, &packets, |_| Vec::new(), point, chain.sag)?;
+    Some(mesh.tessellation)
 }
 
 fn mesh_holds(tessellation: &Tessellation) -> bool {
@@ -1073,6 +1002,7 @@ fn cell_coord(value: f64) -> i64 {
 mod tests {
     use super::{attach, points_on_surface, read_e5, Point3, SolvedSurfaceGeometry, INCIDENCE_MM};
     use crate::families::standard::trim_packet::handle_width;
+    use crate::test_support::test_geometry::{self};
     use crate::visualization_table::VisualizationTables;
     use cadmpeg_ir::codec::DecodeBody;
     use cadmpeg_ir::document::CadIr;
@@ -1125,15 +1055,10 @@ mod tests {
     fn plane_z() -> cadmpeg_ir::geometry::Surface {
         cadmpeg_ir::geometry::Surface {
             id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane"),
-                ),
+            geometry: test_geometry::plane(
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             ),
             source_object: None,
         }
@@ -1541,15 +1466,10 @@ mod tests {
             .push(cadmpeg_ir::topology::Shell::new(shell.clone(), region));
         ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
             id: surface.clone(),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
-                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane"),
-                ),
+            geometry: test_geometry::plane(
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             ),
             source_object: None,
         });
@@ -1735,15 +1655,10 @@ mod tests {
     fn e5_plane(id: &str, z: f64) -> cadmpeg_ir::geometry::Surface {
         cadmpeg_ir::geometry::Surface {
             id: cadmpeg_ir::ids::SurfaceId::mint(id).expect("surface"),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
-                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane"),
-                ),
+            geometry: test_geometry::plane(
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             ),
             source_object: None,
         }

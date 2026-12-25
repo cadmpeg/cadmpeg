@@ -15,9 +15,9 @@ use crate::layout::{
     pm_dc_hole_note_flags as hole_flags, pm_dc_naming_table_header as table_header,
 };
 use crate::pmdc::{
-    content_header, state_content_header, u32_list_with_context, Cursor, PmDcContentHeader,
-    PmDcReference,
+    content_header, state_content_header, u32_list, PmDcContentHeader, PmDcReference,
 };
+use crate::reader::Cursor;
 
 pub(super) const DIAMETER_OWNER: [u8; 16] = [
     0x75, 0x1a, 0xde, 0x16, 0x74, 0x4f, 0xe9, 0x4f, 0xc4, 0x98, 0xa8, 0xa8, 0xe8, 0x9f, 0x29, 0xdd,
@@ -436,7 +436,7 @@ pub(super) fn value(
     cursor.u32_array::<2>("value tolerance controls")?;
     let hole_fit = cursor.utf16(ctx, "value hole fit")?;
     let shaft_fit = cursor.utf16(ctx, "value shaft fit")?;
-    cursor.take_array::<{ value_block::LEN }>("value block")?;
+    cursor.array::<{ value_block::LEN }>("value block")?;
     let nominal = cursor.reference("value nominal parameter")?;
     let nominal_parameter = expect_type(segment, nominal, &[PARAMETER], "nominal parameter")?;
     let reference = cursor.reference("value reference parameter")?;
@@ -448,7 +448,7 @@ pub(super) fn value(
                     "Inventor hole-note value stores a dimension tolerance form",
                 ));
             }
-            let tail = cursor.view().unread();
+            let tail = cursor.view.unread();
             match hole_tolerance(ctx, segment, tail) {
                 Ok((form, upper, lower, assumed)) => (form, upper, lower, assumed, None),
                 Err(error) => match thread_diameter(ctx, segment, tail) {
@@ -504,7 +504,7 @@ pub(super) fn thread_diameter(
         return None;
     }
     let mut thread = Cursor::new(View::over_retained(tail.get(start + 16..)?));
-    thread.take_array::<3>("thread-note bytes").ok()?;
+    thread.array::<3>("thread-note bytes").ok()?;
     thread.utf16(ctx, "thread-note tap drill").ok()?;
     thread.utf16(ctx, "thread-note class").ok()?;
     thread.u8("thread-note byte").ok()?;
@@ -934,7 +934,6 @@ pub(super) fn face_selector(
 }
 
 pub(super) fn edge_selector(
-    ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
     payload: View<'_>,
 ) -> Result<Selector, CodecError> {
@@ -960,8 +959,8 @@ pub(super) fn edge_selector(
             "Inventor edge selector naming words differ",
         ));
     }
-    u32_list_with_context(ctx, &mut cursor, 8, "selector generators")?;
-    u32_list_with_context(ctx, &mut cursor, 8, "selector secondary names")?;
+    u32_list(&mut cursor, 8, "selector generators")?;
+    u32_list(&mut cursor, 8, "selector secondary names")?;
     if cursor.u8("selector separator")? != 0 {
         return Err(CodecError::malformed(
             "Inventor selector separator is not 0",

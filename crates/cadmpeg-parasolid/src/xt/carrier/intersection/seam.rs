@@ -16,7 +16,7 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use super::{IntersectionCurve, SupportUv, SupportUvLane};
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::node_kind::NodeKind;
-use crate::xt::project::{curve_sense, decoded_tolerance};
+use crate::xt::project::{curve_sense, decoded_tolerance, ends_along_curve};
 use crate::xt::topology::Graph;
 
 /// One end of an edge: its vertex position and the vertex's allowance, both in
@@ -54,9 +54,7 @@ pub(crate) fn curve_arcs(
             continue;
         };
         let Some(other) = fin_fields
-            .other
-            .filter(|target| u32::from(*target) > 1)
-            .or(fin_fields.backward)
+            .opening_fin()
             .and_then(|target| graph.fin_fields_of(u32::from(target)))
         else {
             continue;
@@ -79,14 +77,8 @@ pub(crate) fn curve_arcs(
         let (Some(at_fin), Some(at_other)) = (end(fin_fields.vertex), end(other.vertex)) else {
             continue;
         };
-        // FIN.vertex closes its FIN (§5.3).
-        let curve_forward = curve_sense(graph, reversed_curves, curve)
-            != Some(cadmpeg_ir::topology::Sense::Reversed);
-        let arc = if (fin_fields.sense == cadmpeg_ir::topology::Sense::Forward) == curve_forward {
-            [at_other, at_fin]
-        } else {
-            [at_fin, at_other]
-        };
+        let sense = curve_sense(graph, reversed_curves, curve);
+        let arc = ends_along_curve(fin_fields.sense, sense, at_fin, at_other);
         arcs.entry(curve).or_default().push(arc);
     }
     arcs

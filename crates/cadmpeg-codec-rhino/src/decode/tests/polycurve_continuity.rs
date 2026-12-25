@@ -57,6 +57,57 @@ fn polycurve_tests_continuity_on_file_unit_coordinates() {
     );
 }
 
+/// The exact forms of a sum surface and of an extrusion join the segments of
+/// their profiles, and the joins move the segment ends.
+#[test]
+fn construction_profiles_that_do_not_meet_report_the_moved_join() {
+    use crate::test_support::test_archive as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let gapped = |dimension: i32| {
+        let segment = |start, end| {
+            let (class, mut payload) = line(start, end);
+            payload.truncate(payload.len() - 4);
+            payload.extend(dimension.to_le_bytes());
+            (class, payload)
+        };
+        let payload = support::polycurve_payload(
+            &[0.0, 1.0, 2.0],
+            &[
+                segment([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+                segment([1.0, 0.01, 0.0], [2.0, 0.0, 0.0]),
+            ],
+        );
+        support::class_wrapper(support::POLYCURVE_CLASS, &payload)
+    };
+    let (class, straight) = line([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let mut sum = vec![0x10];
+    sum.extend([0_u8; 72]);
+    sum.extend(gapped(3));
+    sum.extend(support::class_wrapper(class, &straight));
+    let extrusion =
+        crate::extrusion::tests::payload_with_profile(2, [false, false], None, gapped(2));
+    for record in [
+        support::object_record(8, crate::surfaces::SUM_SURFACE.to_wire(), &sum),
+        support::object_record(0x10, support::EXTRUSION_CLASS, &extrusion),
+    ] {
+        let decoded = crate::RhinoCodec
+            .decode(
+                &mut std::io::Cursor::new(support::archive(&[record])),
+                &DecodeOptions::default(),
+            )
+            .expect("the construction decodes");
+        assert_eq!(decoded.ir().geometry.surfaces.len(), 1);
+        let joins = decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::RhinoLossCode::PolycurveJoinGap.kind())
+            .count();
+        assert_eq!(joins, 1, "{:?}", decoded.report().losses);
+    }
+}
+
 /// The limit is met below the polycurve, where its pieces are evaluated.
 #[test]
 fn a_resource_limit_below_a_polycurve_stays_a_resource_limit() {

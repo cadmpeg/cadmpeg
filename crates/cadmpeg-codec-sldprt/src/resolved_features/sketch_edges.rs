@@ -7,11 +7,16 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
 use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::period::nearest_turn;
+use cadmpeg_ir::math::planar::ellipse;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{BTreeMap, HashMap};
+use std::f64::consts::TAU;
 
 const EPS_SKETCH_EDGES_PROJECT_EDGE_E9: f64 = 1.0e-9;
 /// Largest distance at which a projected NURBS endpoint snaps to its edge vertex.
@@ -203,14 +208,11 @@ pub(super) fn nurbs_edge_trim_range(
         .max(vertex_tolerance(&ends.start))
         .max(vertex_tolerance(&ends.end))
         .max(EPS_SKETCH_EDGES_NURBS_VERTEX_INVERSION_MM);
-    if nurbs.degree() == 1 {
-        let (Some(start), Some(end)) = (
-            degree_one_nurbs_parameter(nurbs, *start_point, tolerance),
-            degree_one_nurbs_parameter(nurbs, *end_point, tolerance),
-        ) else {
-            return Ok(None);
-        };
-        return Ok((start != end).then_some([start, end]));
+    if let Some(polyline) = DegreeOneSpline::of(nurbs) {
+        let place = |point| Some(polyline.only_foot(point, |_| tolerance)?.parameter);
+        if let (Some(start), Some(end)) = (place(*start_point), place(*end_point)) {
+            return Ok((start != end).then_some([start, end]));
+        }
     }
     let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
         return Ok(None);
@@ -242,90 +244,6 @@ fn invert_nurbs_vertex(
     )
 }
 
-/// The parameter of `point` on a degree-one NURBS curve within `tolerance`.
-fn degree_one_nurbs_parameter(
-    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
-    point: Point3,
-    tolerance: f64,
-) -> Option<f64> {
-    if curve.degree() != 1 || curve.periodic() {
-        return None;
-    }
-    let knots = curve.knots();
-    let (poles, weights): (Vec<Point3>, Option<Vec<f64>>) = match curve.pole_rows() {
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
-            (points.iter().map(|point| point.get()).collect(), None)
-        }
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => (
-            points.iter().map(|point| point.point.get()).collect(),
-            Some(points.iter().map(|point| point.weight.get()).collect()),
-        ),
-    };
-    if poles.len() < 2 || knots.len() != poles.len().checked_add(2)? {
-        return None;
-    }
-    let mut best: Option<(f64, f64)> = None;
-    for index in 0..poles.len() - 1 {
-        let [start, end] = [knots.get(index + 1)?, knots.get(index + 2)?];
-        if !start.is_finite() || !end.is_finite() || start >= end {
-            continue;
-        }
-        let origin = poles[index];
-        let direction = cadmpeg_ir::math::Vector3::new(
-            poles[index + 1].x - origin.x,
-            poles[index + 1].y - origin.y,
-            poles[index + 1].z - origin.z,
-        );
-        let length_squared =
-            direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
-        if !length_squared.is_finite() || length_squared <= tolerance * tolerance {
-            continue;
-        }
-        let offset = cadmpeg_ir::math::Vector3::new(
-            point.x - origin.x,
-            point.y - origin.y,
-            point.z - origin.z,
-        );
-        let fraction = (offset.x * direction.x + offset.y * direction.y + offset.z * direction.z)
-            / length_squared;
-        if !fraction.is_finite() {
-            continue;
-        }
-        let fraction = fraction.clamp(0.0, 1.0);
-        let foot = cadmpeg_ir::math::Point3::new(
-            origin.x + fraction * direction.x,
-            origin.y + fraction * direction.y,
-            origin.z + fraction * direction.z,
-        );
-        let distance = (point.x - foot.x)
-            .hypot(point.y - foot.y)
-            .hypot(point.z - foot.z);
-        if distance > tolerance {
-            continue;
-        }
-        let local = match &weights {
-            None => fraction,
-            Some(weights) => {
-                let first = weights[index];
-                let second = weights[index + 1];
-                let denominator = second * (1.0 - fraction) + fraction * first;
-                if !denominator.is_finite() || denominator == 0.0 {
-                    continue;
-                }
-                fraction * first / denominator
-            }
-        };
-        let parameter = start + local * (end - start);
-        if !parameter.is_finite() {
-            continue;
-        }
-        if best.is_none_or(|(best_distance, _)| distance < best_distance) {
-            best = Some((distance, parameter));
-        }
-    }
-    best.map(|(_, parameter)| parameter)
-}
-
 /// Positive when the carrier parameter turns counter-clockwise in the sketch plane.
 fn projected_handedness(
     axis: Vector3,
@@ -338,6 +256,45 @@ fn projected_handedness(
     let projected_perpendicular = (perpendicular.dot(u_axis), perpendicular.dot(v_axis));
     projected_reference.0 * projected_perpendicular.1
         - projected_reference.1 * projected_perpendicular.0
+}
+
+/// The counterclockwise range of the part of a conic that `edge` runs from the
+/// parameter `start` to the parameter `end` of the sketch plane, and whether
+/// the edge runs it from its low end. A negative `handedness` states that the
+/// parameters of the edge run clockwise in the plane.
+fn ccw_edge_range(
+    [start, end]: [f64; 2],
+    edge: &cadmpeg_ir::topology::Edge,
+    handedness: f64,
+) -> Option<(bool, [f64; 2])> {
+    let sweep = edge
+        .param_range()
+        .map(cadmpeg_ir::units::FiniteVector::get)
+        .filter(|[start, end]| start != end)
+        .map(|[start, end]| end - start);
+    let hand = if handedness < 0.0 { -1.0 } else { 1.0 };
+    let start_aligned = sweep.unwrap_or(1.0) * hand >= 0.0;
+    let (low, high) = if start_aligned {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let turn = |high: f64| (high - low).rem_euclid(TAU);
+    let high = match sweep {
+        Some(sweep) => {
+            let nearest = nearest_turn(high, low + sweep.abs(), TAU);
+            if nearest > low {
+                nearest
+            } else if turn(nearest) > 0.0 {
+                low + turn(nearest)
+            } else {
+                low + TAU
+            }
+        }
+        None if turn(high) > 0.0 => low + turn(high),
+        None => return None,
+    };
+    Some((start_aligned, [low, high]))
 }
 
 pub(super) fn project_edge(
@@ -374,38 +331,18 @@ pub(super) fn project_edge(
         let Some(nurbs) = clamped.as_ref().or_else(|| whole.then_some(nurbs)) else {
             return line().map(|geometry| (geometry, true));
         };
-        let knots = nurbs.knots().clone();
-        let mut projected = Vec::new();
-        match nurbs.pole_rows() {
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
-                projected.extend(
-                    points
-                        .iter()
-                        .map(|point| project_point(point.get(), origin, u_axis, v_axis)),
-                );
-            }
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
-                projected.extend(
-                    points
-                        .iter()
-                        .map(|point| project_point(point.point.get(), origin, u_axis, v_axis)),
-                );
-            }
-        }
-        let weights = match nurbs.pole_rows() {
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { .. } => None,
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
-                Some(points.iter().map(|point| point.weight).collect())
-            }
-        };
+        let project = |pole: Point3| project_point(pole, origin, u_axis, v_axis);
+        let last_index = nurbs.pole_count().checked_sub(1)?;
+        let [first, last] = [
+            nurbs.pole_rows().point_at(0)?,
+            nurbs.pole_rows().point_at(last_index)?,
+        ]
+        .map(|pole| project(pole.get()));
         let distance = |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v);
         let start_aligned = nurbs_trim.map_or_else(
-            || match (projected.first(), projected.last()) {
-                (Some(first), Some(last)) => {
-                    !(distance(*first, end) < distance(*first, start)
-                        && distance(*last, start) < distance(*last, end))
-                }
-                _ => true,
+            || {
+                !(distance(first, end) < distance(first, start)
+                    && distance(last, start) < distance(last, end))
             },
             |[start, end]| start <= end,
         );
@@ -414,28 +351,27 @@ pub(super) fn project_edge(
         } else {
             (end, start)
         };
-        let snaps = |pole: Point2, target: Point2| {
-            nurbs_trim.is_some()
+        let snapped = |pole: Point2, target: Point2| {
+            let snaps = nurbs_trim.is_some()
                 || (!nurbs.periodic()
-                    && distance(pole, target) <= EPS_SKETCH_EDGES_NURBS_ENDPOINT_SNAP_MM)
+                    && distance(pole, target) <= EPS_SKETCH_EDGES_NURBS_ENDPOINT_SNAP_MM);
+            if snaps {
+                target
+            } else {
+                pole
+            }
         };
-        if let Some(first) = projected.first_mut() {
-            if snaps(*first, first_target) {
-                *first = first_target;
-            }
-        }
-        if let Some(last) = projected.last_mut() {
-            if snaps(*last, last_target) {
-                *last = last_target;
-            }
-        }
-        return match cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_checked_lanes(
-            nurbs.degree(),
-            knots,
-            projected,
-            weights,
-            nurbs.periodic(),
-        ) {
+        let mut index = 0;
+        let projected = PcurveNurbs::project(nurbs, |pole| {
+            let pole = match index {
+                0 => snapped(first, first_target),
+                index if index == last_index => snapped(last, last_target),
+                _ => project(pole),
+            };
+            index += 1;
+            pole
+        });
+        return match projected {
             Ok(nurbs) => Some((SketchGeometry::nurbs(nurbs), start_aligned)),
             Err(error) => {
                 refusal.note(
@@ -484,59 +420,11 @@ pub(super) fn project_edge(
                     u_axis,
                     v_axis,
                 );
-                let (arc_start_aligned, start_angle, end_angle) = match edge
-                    .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
-                    .filter(|[start, end]| start != end)
-                {
-                    Some([start_parameter, end_parameter]) => {
-                        let signed_sweep = if handedness < 0.0 {
-                            -(end_parameter - start_parameter)
-                        } else {
-                            end_parameter - start_parameter
-                        };
-                        let arc_start_aligned = signed_sweep >= 0.0;
-                        let (ccw_start, ccw_end) = if arc_start_aligned {
-                            (start, end)
-                        } else {
-                            (end, start)
-                        };
-                        let start_angle = (ccw_start.v - center.v).atan2(ccw_start.u - center.u);
-                        let end_raw = (ccw_end.v - center.v).atan2(ccw_end.u - center.u);
-                        let end_nearest = nearest_turn(
-                            end_raw,
-                            start_angle + signed_sweep.abs(),
-                            std::f64::consts::TAU,
-                        );
-                        let end_angle = if end_nearest > start_angle {
-                            end_nearest
-                        } else {
-                            let wrap =
-                                (end_nearest - start_angle).rem_euclid(std::f64::consts::TAU);
-                            start_angle
-                                + if wrap > 0.0 {
-                                    wrap
-                                } else {
-                                    std::f64::consts::TAU
-                                }
-                        };
-                        (arc_start_aligned, start_angle, end_angle)
-                    }
-                    None => {
-                        let arc_start_aligned = handedness >= 0.0;
-                        let (ccw_start, ccw_end) = if arc_start_aligned {
-                            (start, end)
-                        } else {
-                            (end, start)
-                        };
-                        let start_angle = (ccw_start.v - center.v).atan2(ccw_start.u - center.u);
-                        let end_raw = (ccw_end.v - center.v).atan2(ccw_end.u - center.u);
-                        let sweep = (end_raw - start_angle).rem_euclid(std::f64::consts::TAU);
-                        if sweep <= 0.0 {
-                            return line();
-                        }
-                        (arc_start_aligned, start_angle, start_angle + sweep)
-                    }
+                let angle = |point: Point2| (point.v - center.v).atan2(point.u - center.u);
+                let Some((arc_start_aligned, [start_angle, end_angle])) =
+                    ccw_edge_range([angle(start), angle(end)], edge, handedness)
+                else {
+                    return line();
                 };
                 start_aligned = arc_start_aligned;
                 Some(
@@ -559,21 +447,20 @@ pub(super) fn project_edge(
             let major_u = major_direction.dot(u_axis);
             let major_v = major_direction.dot(v_axis);
             let major_angle = major_v.atan2(major_u);
-            if !ellipse_contains_point(
-                center,
-                major_angle,
-                ellipse_curve.major_radius(),
-                ellipse_curve.minor_radius(),
-                start,
-                tolerance,
-            ) || !ellipse_contains_point(
-                center,
-                major_angle,
-                ellipse_curve.major_radius(),
-                ellipse_curve.minor_radius(),
-                end,
-                tolerance,
-            ) {
+            let near = tolerance
+                .max(major_radius.max(minor_radius) * EPS_SKETCH_EDGES_ELLIPSE_CONTAINS_POINT_E9);
+            let (sin, cos) = major_angle.portable_sin_cos();
+            let misses = |point: Point2| {
+                ellipse::parameter(
+                    point,
+                    center,
+                    [cos, sin],
+                    [major_radius, minor_radius],
+                    near,
+                )
+                .is_none()
+            };
+            if major_radius.min(minor_radius) <= tolerance || misses(start) || misses(end) {
                 return line();
             }
             let full = (start.u - end.u).hypot(start.v - end.v) <= EPS_SKETCH_EDGES_PROJECT_EDGE_E9;
@@ -584,17 +471,26 @@ pub(super) fn project_edge(
                 let minor_component = -du * major_angle.sin() + dv * major_angle.cos();
                 (minor_component / minor_radius).atan2(major_component / major_radius)
             };
-            let parameters = edge
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get)
-                .filter(|[start, end]| start != end);
             let handedness = projected_handedness(
                 *ellipse_curve.frame().axis().as_raw(),
                 *major_direction,
                 u_axis,
                 v_axis,
             );
-            let hand = if handedness < 0.0 { -1.0 } else { 1.0 };
+            let bounds = if full {
+                None
+            } else {
+                let Some((arc_start_aligned, [start_parameter, end_parameter])) =
+                    ccw_edge_range([parameter(start), parameter(end)], edge, handedness)
+                else {
+                    return line();
+                };
+                start_aligned = arc_start_aligned;
+                Some([
+                    cadmpeg_ir::scalar::Angle::new(start_parameter)?,
+                    cadmpeg_ir::scalar::Angle::new(end_parameter)?,
+                ])
+            };
             Some(
                 SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
                     center,
@@ -607,25 +503,7 @@ pub(super) fn project_edge(
                             ellipse_curve.minor_radius(),
                         ),
                     },
-                    bounds: if full {
-                        None
-                    } else {
-                        let start_parameter = parameter(start);
-                        let end_parameter = parameters.map_or_else(
-                            || parameter(end),
-                            |range| {
-                                nearest_turn(
-                                    parameter(end),
-                                    start_parameter + hand * (range[1] - range[0]),
-                                    std::f64::consts::TAU,
-                                )
-                            },
-                        );
-                        Some([
-                            cadmpeg_ir::scalar::Angle::new(start_parameter)?,
-                            cadmpeg_ir::scalar::Angle::new(end_parameter)?,
-                        ])
-                    },
+                    bounds,
                 })
                 .ok()?,
             )
@@ -651,40 +529,6 @@ fn circle_contains_point(
     distance.is_finite()
         && (distance - radius.abs()).abs()
             <= tolerance.max(radius.abs() * EPS_SKETCH_EDGES_CIRCLE_CONTAINS_POINT_E9)
-}
-
-fn ellipse_contains_point(
-    center: Point2,
-    major_angle: f64,
-    major_radius: cadmpeg_ir::scalar::PositiveLength,
-    minor_radius: cadmpeg_ir::scalar::PositiveLength,
-    point: Point2,
-    tolerance: f64,
-) -> bool {
-    let major_radius = major_radius.get();
-    let minor_radius = minor_radius.get();
-    if major_radius.abs() <= tolerance || minor_radius.abs() <= tolerance {
-        return false;
-    }
-    let du = point.u - center.u;
-    let dv = point.v - center.v;
-    let major = du * major_angle.cos() + dv * major_angle.sin();
-    let minor = -du * major_angle.sin() + dv * major_angle.cos();
-    let parameter = (minor / minor_radius).atan2(major / major_radius);
-    let reconstructed = Point2::new(
-        center.u + major_radius * parameter.cos() * major_angle.cos()
-            - minor_radius * parameter.sin() * major_angle.sin(),
-        center.v
-            + major_radius * parameter.cos() * major_angle.sin()
-            + minor_radius * parameter.sin() * major_angle.cos(),
-    );
-    let distance = (point.u - reconstructed.u).hypot(point.v - reconstructed.v);
-    distance.is_finite()
-        && distance
-            <= tolerance.max(
-                major_radius.abs().max(minor_radius.abs())
-                    * EPS_SKETCH_EDGES_ELLIPSE_CONTAINS_POINT_E9,
-            )
 }
 
 pub(super) fn project_point(

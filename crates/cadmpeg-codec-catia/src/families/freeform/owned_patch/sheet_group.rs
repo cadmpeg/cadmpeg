@@ -18,6 +18,7 @@ use crate::wire::records::{
     ConsolidatedFrameFlag as Flag, ConsolidatedRecord, SourceExtent,
 };
 
+use super::super::standard_carriers::u32_nurbs_surface;
 use super::roster::{
     allocation_width, legacy_body, logical_bytes, payload, roster_tail, sheet_references,
     sheet_references_with_flags, wide_roster, BodyRoots, Member, SheetMembers,
@@ -1158,37 +1159,14 @@ fn selected_groups_by_identity_tokens(
     let journal_start = allocation_starts.first().copied().unwrap_or(0);
     let alloc =
         Allocations::read_journal(bytes, journal_start, Some(bytes.len()), Journal::Identity);
-    let mut legacy_bodies = BTreeSet::new();
-    let mut legacy_roots = BodyRoots::new();
-    for start in indices {
-        let Some(index) = alloc
+    let indices = indices.into_iter().filter_map(|start| {
+        alloc
             .records
             .iter()
             .position(|record| record.source_range().start == start)
-        else {
-            continue;
-        };
-        let next = index + 1;
-        if payload(bytes, &alloc.records[index])
-            .and_then(shell_slots)
-            .as_deref()
-            == Some(&[0])
-            && alloc
-                .records
-                .get(next..next + 3)
-                .is_some_and(|r| legacy_body(r, bytes))
-        {
-            if let Some(body) = physical_offset(extents, alloc.records[next].byte_offset()) {
-                legacy_bodies.insert((selection.source, body));
-                if let Some(root) = physical_offset(extents, alloc.records[index].byte_offset()) {
-                    legacy_roots
-                        .entry((selection.source, body))
-                        .or_default()
-                        .insert(root);
-                }
-            }
-        }
-    }
+    });
+    let (legacy_bodies, legacy_roots) =
+        legacy_bodies(bytes, extents, selection.source, &alloc.records, indices);
     Some(SelectedGroups {
         source: selection.source,
         groups,
@@ -1197,6 +1175,37 @@ fn selected_groups_by_identity_tokens(
         legacy_roots,
         all_hidden: false,
     })
+}
+
+/// The older bodies that stand behind the groups at `groups` in `records`, with
+/// the groups of each. Such a group has the shell list `[0]`, and the three
+/// records after it form the body.
+fn legacy_bodies(
+    bytes: &[u8],
+    extents: &[SourceExtent],
+    source: usize,
+    records: &[ConsolidatedRecord],
+    groups: impl IntoIterator<Item = usize>,
+) -> (BTreeSet<(usize, usize)>, BodyRoots) {
+    let mut bodies = BTreeSet::new();
+    let mut roots = BodyRoots::new();
+    for group in groups {
+        let shells = payload(bytes, &records[group]).and_then(shell_slots);
+        let Some(run) = records.get(group + 1..group + 4) else {
+            continue;
+        };
+        if shells.as_deref() != Some(&[0]) || !legacy_body(run, bytes) {
+            continue;
+        }
+        let Some(body) = physical_offset(extents, run[0].byte_offset()) else {
+            continue;
+        };
+        bodies.insert((source, body));
+        if let Some(root) = physical_offset(extents, records[group].byte_offset()) {
+            roots.entry((source, body)).or_default().insert(root);
+        }
+    }
+    (bodies, roots)
 }
 
 fn allocation_record_starts(bytes: &[u8]) -> Vec<usize> {
@@ -1270,28 +1279,8 @@ fn selected_groups_in_journal(
                 .map(|&index| alloc.records[index].source_range().start)
                 .collect::<BTreeSet<_>>()
         };
-        let mut legacy_bodies = BTreeSet::new();
-        let mut legacy_roots = BodyRoots::new();
-        for index in indices {
-            let next = index + 1;
-            if payload(bytes, &alloc.records[index])
-                .and_then(shell_slots)
-                .as_deref()
-                == Some(&[0])
-                && alloc
-                    .records
-                    .get(next..next + 3)
-                    .is_some_and(|r| legacy_body(r, bytes))
-            {
-                if let Some(body) = physical_offset(extents, alloc.records[next].byte_offset()) {
-                    legacy_bodies.insert((source, body));
-                    if let Some(root) = physical_offset(extents, alloc.records[index].byte_offset())
-                    {
-                        legacy_roots.entry((source, body)).or_default().insert(root);
-                    }
-                }
-            }
-        }
+        let (legacy_bodies, legacy_roots) =
+            legacy_bodies(bytes, extents, source, &alloc.records, indices);
         if let Some(prior) = &mut selected {
             let prior: &mut SelectedGroups = prior;
             if prior.all_hidden {
@@ -1623,70 +1612,54 @@ pub(super) fn patches(
             (frame.family() == family && frame.class() == class).then_some(target)
         };
         let physical = |position| physical_offset(extents, position);
-        let decode_uncached =
-            |uncached: &[ConsolidatedRecord],
-             tensor_refusals: &mut BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>|
-             -> Result<BTreeMap<usize, _>, cadmpeg_core::CodecError> {
-                let mut decoded = BTreeMap::new();
-                for frame in uncached {
-                    let mut local = crate::nurbs::LaneRefusals::new();
-                    for surface in crate::families::a5a8::records::a5_owned_surfaces_from_records(
-                        bytes,
-                        std::slice::from_ref(frame),
-                        &mut local,
-                    )? {
-                        decoded.insert(surface.pos, surface.geometry);
-                    }
-                    let notes = local.take_notes();
-                    if !notes.is_empty() {
-                        if let Some(pos) = physical(frame.byte_offset()) {
-                            tensor_refusals.entry(pos).or_default().extend(notes);
+        let decode_uncached = |tensor_refusals: &mut BTreeMap<
+            usize,
+            Vec<cadmpeg_ir::report::loss::LossNote>,
+        >|
+         -> Result<Rc<BTreeMap<usize, _>>, cadmpeg_core::CodecError> {
+            let mut decoded = BTreeMap::new();
+            for frame in &alloc.records {
+                if frame.family() != Family::A
+                    || frame.class() != 0x34
+                    || physical(frame.byte_offset()).is_none_or(|pos| carriers.contains_key(&pos))
+                {
+                    continue;
+                }
+                let mut local = crate::nurbs::LaneRefusals::new();
+                for surface in crate::families::a5a8::records::a5_owned_surfaces_from_records(
+                    bytes,
+                    std::slice::from_ref(frame),
+                    &mut local,
+                )? {
+                    decoded.insert(surface.pos, surface.geometry);
+                }
+                if let Entry::Vacant(slot) = decoded.entry(frame.byte_offset()) {
+                    if let Some(payload) = payload(bytes, frame) {
+                        let surface =
+                            u32_nurbs_surface(ctx, payload, frame.byte_offset(), &mut local)?;
+                        if let Some(surface) = surface {
+                            slot.insert(surface);
                         }
                     }
                 }
-                Ok(decoded)
-            };
+                let notes = local.take_notes();
+                if !notes.is_empty() {
+                    if let Some(pos) = physical(frame.byte_offset()) {
+                        tensor_refusals.entry(pos).or_default().extend(notes);
+                    }
+                }
+            }
+            Ok(Rc::new(decoded))
+        };
         let tensors = if let Some(key) = run_key {
             match run_tensors.entry(key) {
                 Entry::Occupied(entry) => Rc::clone(entry.get()),
                 Entry::Vacant(entry) => {
-                    let uncached = alloc
-                        .records
-                        .iter()
-                        .filter(|frame| {
-                            frame.family() == Family::A
-                                && frame.class() == 0x34
-                                && physical(frame.byte_offset())
-                                    .is_some_and(|pos| !carriers.contains_key(&pos))
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    let mut decoded = decode_uncached(&uncached, &mut tensor_refusals)?;
-                    for frame in &uncached {
-                        if let Entry::Vacant(slot) = decoded.entry(frame.byte_offset()) {
-                            if let Some(surface) = payload(bytes, frame)
-                                .and_then(super::sheet_carrier::uncompressed_nurbs_surface)
-                            {
-                                slot.insert(surface);
-                            }
-                        }
-                    }
-                    Rc::clone(entry.insert(Rc::new(decoded)))
+                    Rc::clone(entry.insert(decode_uncached(&mut tensor_refusals)?))
                 }
             }
         } else {
-            let uncached = alloc
-                .records
-                .iter()
-                .filter(|frame| {
-                    frame.family() == Family::A
-                        && frame.class() == 0x34
-                        && physical(frame.byte_offset())
-                            .is_some_and(|pos| !carriers.contains_key(&pos))
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            Rc::new(decode_uncached(&uncached, &mut tensor_refusals)?)
+            decode_uncached(&mut tensor_refusals)?
         };
         let trim_source = Source {
             bytes,

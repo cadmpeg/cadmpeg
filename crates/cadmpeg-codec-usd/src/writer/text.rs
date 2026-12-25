@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! USDA text emission: indentation, names, strings, and numbers.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
 use cadmpeg_core::text::{maybe_halfway_tie_f32, maybe_halfway_tie_f64};
+use cadmpeg_ir::codec::taken_names::TakenNames;
 
 use crate::text::grammar::STORED;
 use crate::text::syntax::{Numbers, Packed, Value};
@@ -1246,33 +1247,19 @@ pub(super) fn identifier(name: &str) -> String {
 /// Unique sibling names.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Names {
-    taken: BTreeSet<String>,
-    /// Per base, the least suffix that [`Self::unique`] has not found taken.
-    next_suffix: HashMap<String, usize>,
+    taken: TakenNames,
     /// Names given by [`Self::unique`], in order.
     given: Vec<String>,
 }
 
 impl Names {
     pub(crate) fn reserve(&mut self, name: &str) {
-        self.taken.insert(name.to_owned());
+        self.taken.take(name);
     }
 
     /// `base` made an identifier and made unique among the names taken.
     pub(crate) fn unique(&mut self, base: &str) -> String {
-        let base = identifier(base);
-        let name = if self.taken.insert(base.clone()) {
-            base
-        } else {
-            let suffix = self.next_suffix.entry(base.clone()).or_insert(1);
-            loop {
-                let candidate = format!("{base}_{suffix}");
-                *suffix += 1;
-                if self.taken.insert(candidate.clone()) {
-                    break candidate;
-                }
-            }
-        };
+        let name = self.taken.unique(&identifier(base), "_", 1);
         self.given.push(name.clone());
         name
     }

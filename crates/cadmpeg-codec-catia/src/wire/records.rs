@@ -795,25 +795,12 @@ impl ConsolidatedRecord {
                     .checked_add(max_len)
                     .map_or(full_end, |end| full_end.min(end));
                 let extents = sources.get(self.source_index)?;
-                let mut out = Vec::with_capacity(payload_end - payload_start);
-                let mut logical = 0usize;
-                for extent in extents {
-                    let range = extent.range();
-                    let ext_len = range.end.checked_sub(range.start)?;
-                    let ext_end = logical.checked_add(ext_len)?;
-                    if ext_end > payload_start && logical < payload_end {
-                        let copy_start = payload_start.max(logical) - logical;
-                        let copy_end = payload_end.min(ext_end) - logical;
-                        out.extend_from_slice(
-                            data.get(range.start + copy_start..range.start + copy_end)?,
-                        );
-                    }
-                    logical = ext_end;
-                    if logical >= payload_end {
-                        break;
-                    }
-                }
-                (out.len() == payload_end - payload_start).then_some(std::borrow::Cow::Owned(out))
+                stream_bytes(
+                    data,
+                    extents.iter().map(SourceExtent::range),
+                    payload_start..payload_end,
+                )
+                .map(std::borrow::Cow::Owned)
             }
         }
     }
@@ -927,15 +914,52 @@ impl SourceExtent {
 
 /// The image offset of `logical` in the stream that concatenates `source`.
 pub(crate) fn physical_offset(source: &[SourceExtent], logical: usize) -> Option<usize> {
-    let mut offset = logical;
-    for extent in source {
-        let range = extent.range();
-        if offset < range.len() {
-            return range.start.checked_add(offset);
-        }
-        offset -= range.len();
+    let extents = source.iter().map(SourceExtent::range);
+    image_ranges(extents, logical..logical.checked_add(1)?)
+        .next()
+        .map(|range| range.start)
+}
+
+/// The image ranges that hold the bytes of `range`, in stream order. The
+/// stream concatenates `extents`.
+pub(crate) fn image_ranges(
+    extents: impl IntoIterator<Item = Range<usize>>,
+    range: Range<usize>,
+) -> impl Iterator<Item = Range<usize>> {
+    let mut next = 0_usize;
+    extents
+        .into_iter()
+        .map_while(move |extent| {
+            let before = next;
+            next = before.checked_add(extent.len())?;
+            (before < range.end).then(|| {
+                let held = range.start.max(before)..range.end.min(next);
+                if held.is_empty() {
+                    held
+                } else {
+                    extent.start + (held.start - before)..extent.start + (held.end - before)
+                }
+            })
+        })
+        .filter(|piece| !piece.is_empty())
+}
+
+/// The bytes of `range` in the stream that concatenates `extents`. Extents of
+/// one stream are disjoint, so a range longer than `data` holds none.
+pub(crate) fn stream_bytes(
+    data: &[u8],
+    extents: impl IntoIterator<Item = Range<usize>>,
+    range: Range<usize>,
+) -> Option<Vec<u8>> {
+    let length = range.end.checked_sub(range.start)?;
+    if length > data.len() {
+        return None;
     }
-    None
+    let mut bytes = Vec::with_capacity(length);
+    for piece in image_ranges(extents, range) {
+        bytes.extend_from_slice(data.get(piece)?);
+    }
+    (bytes.len() == length).then_some(bytes)
 }
 
 /// Inventory length-closed consolidated A/B records in disjoint physical

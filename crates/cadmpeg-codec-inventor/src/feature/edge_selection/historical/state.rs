@@ -10,13 +10,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{u64_from_index, unique_index, work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
 use super::{SelectedEdge, StoredSelector};
-use crate::feature::history_states::{Closed, Cut, Walked};
+use crate::feature::history_states::{Closed, Cut, Stream, Walked};
 
 /// Cap of history states in which a part resolves treatment edges.
 // resource-cap: MAX_INPUT_STATES = 4
@@ -195,7 +194,7 @@ fn window<'a>(
 /// with no resolvable geometry, has no input-state edge.
 fn resolve(
     ctx: &DecodeContext<'_>,
-    archive: &HashMap<i64, Record>,
+    stream: Stream<'_>,
     attributes: &[Attribute],
     selectors: &HashMap<u32, &StoredSelector>,
     sources: &[u32],
@@ -210,7 +209,7 @@ fn resolve(
         let pieces = pieces(
             attributes,
             (selector.source, selector.key),
-            archive,
+            stream.archive,
             before,
             after,
         );
@@ -218,23 +217,12 @@ fn resolve(
             continue;
         }
         let records = window(
-            archive,
+            stream.archive,
             before,
             &pieces.iter().map(|(slot, _)| *slot).collect::<Vec<_>>(),
         );
         windows.push((source, pieces, records));
     }
-    if windows.is_empty() {
-        return Ok(HashMap::new());
-    }
-    // A subtype reference numbers the definitions of the state's live record
-    // table in entity-slot order, so the table spans every live record, not
-    // only the windows of the resolved pieces.
-    let live = before
-        .values()
-        .filter_map(|revision| archive.get(revision))
-        .collect::<Vec<_>>();
-    let subtypes = SubtypeTable::from_record_refs(&live);
     let mut edges = HashMap::new();
     for (source, pieces, records) in windows {
         let Some((owner, _)) = pieces.first().copied() else {
@@ -244,7 +232,7 @@ fn resolve(
             continue;
         };
         let Some((geometry, fitted)) =
-            super::super::geometry::revision(ctx, edge, &records, &subtypes)?
+            super::super::geometry::revision(ctx, edge, &records, stream.subtypes)?
         else {
             continue;
         };
@@ -316,10 +304,10 @@ pub(super) fn selected(
     let Some((&oldest, _)) = before.first_key_value() else {
         return Ok(HashMap::new());
     };
-    let Some(archive) = closed.archive() else {
+    let Some(stream) = closed.stream() else {
         return Ok(HashMap::new());
     };
-    let attributes = attributes(archive, schema);
+    let attributes = attributes(stream.archive, schema);
     let named = named_slots(&attributes);
     let work = WorkBudget::new(MAX_INPUT_STATE_WORK);
     let mut newer = HashMap::<u32, BTreeMap<i64, Option<i64>>>::new();
@@ -351,7 +339,7 @@ pub(super) fn selected(
             .unwrap_or_default();
         edges.extend(resolve(
             ctx,
-            archive,
+            stream,
             &attributes,
             &selectors,
             sources,

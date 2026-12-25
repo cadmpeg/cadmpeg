@@ -13,6 +13,7 @@ use cadmpeg_ir::eval::{
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
@@ -375,20 +376,9 @@ fn section_plane(
     if track.iter().any(|at| at.contact) {
         return None;
     }
-    let first = *points.first()?;
-    let far = points
-        .iter()
-        .map(|point| point.vector_from(first))
-        .max_by(|a, b| a.norm().total_cmp(&b.norm()))?;
-    let normal = points
-        .iter()
-        .map(|point| far.cross(point.vector_from(first)))
-        .max_by(|a, b| a.norm().total_cmp(&b.norm()))?
-        .unit()?;
-    points
-        .iter()
-        .all(|point| point.vector_from(first).dot(normal).abs() <= PLANAR_MM)
-        .then_some((first, normal))
+    PointPlane::through(points)
+        .filter(|plane| plane.gap <= PLANAR_MM)
+        .map(|plane| (plane.origin, plane.normal))
 }
 
 fn cylinder_ellipse(

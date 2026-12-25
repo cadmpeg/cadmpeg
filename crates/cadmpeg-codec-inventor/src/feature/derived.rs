@@ -14,7 +14,8 @@ use crate::layout::{
     pm_dc_derived_component_fields as fields, pm_dc_derived_component_suffix as suffix,
     pm_dc_derived_source_field as source_field, pm_dc_derived_source_stamp as stamp,
 };
-use crate::pmdc::{state_content_header, Cursor, PmDcReference};
+use crate::pmdc::{state_content_header, PmDcReference};
+use crate::reader::Cursor;
 use crate::sketch::PmDcTransform;
 
 pub(crate) const CLASS_ID: super::ClassId =

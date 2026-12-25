@@ -340,21 +340,6 @@
           ]
         },
         {
-          "id": "sldprt:metadata:source_linear_unit_name#386:445",
-          "name": "source_linear_unit_name",
-          "target": {
-            "entity": {
-              "kind": "document"
-            }
-          },
-          "values": [
-            {
-              "kind": "string",
-              "value": "IN"
-            }
-          ]
-        },
-        {
           "id": "sldprt:metadata:transformed_reference_enclosure#386:153",
           "name": "transformed_reference_enclosure",
           "target": {
@@ -813,11 +798,6 @@
           "offset": 10,
           "stream": "Units",
           "tag": "SW_UnitsLinear"
-        },
-        "sldprt:metadata:source_linear_unit_name#386:445": {
-          "offset": 445,
-          "stream": "SWObjects",
-          "tag": "moLengthUserUnits_c"
         },
         "sldprt:metadata:transformed_reference_enclosure#386:153": {
           "offset": 153,

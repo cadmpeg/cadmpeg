@@ -13,6 +13,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::NameTable;
@@ -62,7 +63,7 @@ fn owned_parameters<'a>(
         .clone()
         .map(|scalar| scalar.role.clone())
         .collect::<Vec<_>>();
-    let names = unique_names(&roles)?;
+    let names = unique_names(&roles);
     scalars
         .zip(names)
         .enumerate()
@@ -567,30 +568,15 @@ pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
 }
 
 /// Keep the first spelling of a role and suffix each later copy.
-fn unique_names(source: &[String]) -> Result<Vec<String>, CodecError> {
-    let reserved = source.iter().map(String::as_str).collect::<BTreeSet<_>>();
-    let mut used = BTreeSet::new();
-    // The first suffix that no earlier copy of a spelling took or passed over.
-    let mut free = BTreeMap::<&str, u32>::new();
-    let mut names = Vec::with_capacity(source.len());
-    for source_name in source {
-        if used.insert(source_name.clone()) {
-            names.push(source_name.clone());
-            continue;
-        }
-        let suffix = free.entry(source_name).or_insert(1);
-        let neutral = loop {
-            let candidate = format!("{source_name}#{suffix}");
-            *suffix = suffix.checked_add(1).ok_or(CodecError::malformed(
-                "a feature parameter name has no free suffix",
-            ))?;
-            if !reserved.contains(candidate.as_str()) && used.insert(candidate.clone()) {
-                break candidate;
-            }
-        };
-        names.push(neutral);
+fn unique_names(source: &[String]) -> Vec<String> {
+    let mut taken = TakenNames::default();
+    for name in source {
+        taken.keep(name);
     }
-    Ok(names)
+    source
+        .iter()
+        .map(|name| taken.unique(name, "#", 1))
+        .collect()
 }
 
 pub(super) fn feature_id(graph_offset: u64, entity_id: u32) -> Result<FeatureId, CodecError> {
@@ -620,26 +606,8 @@ mod tests {
     fn a_later_copy_takes_the_next_suffix_that_no_source_name_has() {
         let source = ["A", "A", "A#2", "A", "B", "A", "B", "A#2"].map(str::to_owned);
         assert_eq!(
-            unique_names(&source).expect("names"),
+            unique_names(&source),
             ["A", "A#1", "A#2", "A#3", "B", "A#4", "B#1", "A#2#1"]
-        );
-    }
-
-    #[test]
-    fn a_repeated_role_keeps_the_first_spelling() {
-        let names = unique_names(&[
-            "Length".to_owned(),
-            "Length".to_owned(),
-            "Radius".to_owned(),
-        ])
-        .expect("names");
-        assert_eq!(
-            names,
-            vec![
-                "Length".to_owned(),
-                "Length#1".to_owned(),
-                "Radius".to_owned()
-            ]
         );
     }
 }

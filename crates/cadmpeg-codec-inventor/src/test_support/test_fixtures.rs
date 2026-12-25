@@ -159,6 +159,8 @@ pub(crate) struct EnvelopeDeclarations {
     /// The selector that every B-rep segment record stores, in place of its
     /// paged index.
     pub(crate) brep_selector: Option<u32>,
+    /// Whether each block table starts with a block that is not stored.
+    pub(crate) unstored_first_block: bool,
 }
 
 impl Default for EnvelopeDeclarations {
@@ -170,6 +172,7 @@ impl Default for EnvelopeDeclarations {
             design_version: 18,
             brep_version: 18,
             brep_selector: None,
+            unstored_first_block: false,
         }
     }
 }
@@ -342,6 +345,35 @@ const AM_BREP_SEGMENT: SegmentIdentity = SegmentIdentity {
     segment_id: [0x5a; 16],
     type_name: "AmBREPSegmentType",
 };
+
+/// The part envelope, or the assembly envelope when `assembly` is set, whose
+/// segments have major version `version`, hold the records `design` in the
+/// design segment, and each start with a block that is not stored.
+pub(crate) fn primary_envelope_fixture_after_unstored_blocks(
+    design: &[([u8; 16], Vec<u8>)],
+    version: u8,
+    assembly: bool,
+) -> Vec<u8> {
+    let segment = if assembly {
+        &AMDC_SEGMENT
+    } else {
+        &DESIGN_SEGMENT
+    };
+    primary_envelope_fixture_with_carrier_and_failures(
+        EnvelopeDeclarations {
+            design_version: version,
+            brep_version: version,
+            unstored_first_block: true,
+            ..EnvelopeDeclarations::default()
+        },
+        &kernel_carrier_fixture(&acis_sphere_kernel_stream(21_800)),
+        (segment, design),
+        false,
+        false,
+        [1, 1],
+        None,
+    )
+}
 
 /// The assembly envelope carrying `kernel` in an `AmBRep` segment beside an
 /// `AmDc` segment whose records are `design`, framed in order at ordinals 0, 1, ... and each under
@@ -935,7 +967,7 @@ fn meta_stream_fixture(
     method: u8,
     base: Option<&BaseEnvelopeRecords>,
 ) -> Vec<u8> {
-    let body = meta_table_body(records, base);
+    let body = meta_table_body(records, declarations.unstored_first_block, base);
     let mut bytes = Vec::new();
     push_lp(&mut bytes, declarations.meta_marker.as_bytes());
     bytes.extend_from_slice(&declarations.meta_version.to_le_bytes());
@@ -955,14 +987,23 @@ fn meta_stream_fixture(
     bytes
 }
 
-fn meta_table_body(records: &[([u8; 16], usize)], base: Option<&BaseEnvelopeRecords>) -> Vec<u8> {
+fn meta_table_body(
+    records: &[([u8; 16], usize)],
+    unstored_first_block: bool,
+    base: Option<&BaseEnvelopeRecords>,
+) -> Vec<u8> {
     let mut body = Vec::new();
     for value in [3_u16, 0, 2, 1, 0, 4, 0] {
         body.extend_from_slice(&value.to_le_bytes());
     }
-    let blocks = records
-        .iter()
-        .map(|(_, len)| 0x8000_0000 | u32::try_from(*len).expect("fixture value fits u32"))
+    let blocks = unstored_first_block
+        .then_some(8)
+        .into_iter()
+        .chain(
+            records
+                .iter()
+                .map(|(_, len)| 0x8000_0000 | u32::try_from(*len).expect("fixture value fits u32")),
+        )
         .collect::<Vec<_>>();
     push_counted_section(&mut body, &blocks, 4);
     push_counted_section(&mut body, &[], 10);

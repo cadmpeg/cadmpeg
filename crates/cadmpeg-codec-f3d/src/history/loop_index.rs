@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Index historical loop incidence and point carriers without changing ambiguity gates.
-use super::topology_rows::unique_rows;
 use crate::history_records::fast_map::FastMap;
+use crate::history_records::keyed_rows::unique_rows;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
 pub(super) struct LoopIndex<'a> {

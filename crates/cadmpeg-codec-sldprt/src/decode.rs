@@ -1391,17 +1391,7 @@ fn local_bodies_entry_flags(payload: &[u8]) -> Option<BTreeMap<usize, u32>> {
     let mut flags = BTreeMap::new();
     let mut pos = 4usize;
     for _ in 0..entry_count {
-        if payload.get(pos..pos.checked_add(3)?) != Some(&[0xff, 0xfe, 0xff]) {
-            return None;
-        }
-        pos = pos.checked_add(3)?;
-        let mut units = usize::from(*payload.get(pos)?);
-        pos = pos.checked_add(1)?;
-        if units == 0xff {
-            units = usize::from(View::u16_le_at(payload, pos)?);
-            pos = pos.checked_add(2)?;
-        }
-        pos = pos.checked_add(units.checked_mul(2)?)?;
+        pos = crate::framed_string::text_range(payload, pos)?.end;
         let flag = View::u32_le_at(payload, pos)?;
         let pad = *payload.get(pos.checked_add(4)?)?;
         let section_span = View::u32_le_at(payload, pos.checked_add(5)?)?;
@@ -2349,17 +2339,8 @@ fn ensure_display_appearance(
     )?;
     index.record(&definition.name, definition.color, &id);
     ir.model.appearances.push(Appearance {
-        id: id.clone(),
         name: Some(definition.name.clone()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: Some(schema.into()),
-        category: None,
-        base_color: Some(definition.color),
-        properties: BTreeMap::new(),
-        textures: Vec::new(),
+        ..Appearance::of_color(id.clone(), schema, definition.color)
     });
     Ok(id)
 }
@@ -2436,17 +2417,12 @@ fn retain_unresolved_appearance(
         ir.model
             .appearances
             .push(cadmpeg_ir::appearance::Appearance {
-                id: appearance_id.clone(),
                 name: Some("Unresolved appearance".to_owned()),
-                asset_guid: None,
-                library_id: None,
-                visual_guid: None,
-                physical_token: None,
-                schema: Some("unresolved".to_owned()),
-                category: None,
-                base_color: Some(color),
-                properties: BTreeMap::new(),
-                textures: Vec::new(),
+                ..cadmpeg_ir::appearance::Appearance::of_color(
+                    appearance_id.clone(),
+                    "unresolved",
+                    color,
+                )
             });
     }
     let binding_id = cadmpeg_ir::ids::AppearanceBindingId::compose(
@@ -2458,14 +2434,9 @@ fn retain_unresolved_appearance(
         return;
     }
     ir.model.appearance_bindings.push(AppearanceBinding {
-        id: binding_id,
-        target: AppearanceTarget::Unresolved.into(),
-        appearance: appearance_id,
-        precedence: None,
         source_entity_id: Some(unresolved_source_entity(unresolved)),
-        visible: None,
         channels: unresolved_binding_channels(unresolved),
-        native_ref: None,
+        ..AppearanceBinding::new(binding_id, AppearanceTarget::Unresolved, appearance_id)
     });
 }
 
@@ -2695,19 +2666,18 @@ fn push_display_meshes_with_schedule(
                     &mut display_appearances,
                 )?;
                 ir.model.appearance_bindings.push(AppearanceBinding {
-                    id: cadmpeg_ir::ids::AppearanceBindingId::compose(
-                        &cadmpeg_ir::identity_namespace!("sldprt", "appearance", "binding"),
-                        cadmpeg_ir::identity_key!("display:")
-                            .then(display.ordinal())
-                            .colon(table_index),
-                    ),
-                    target: AppearanceTarget::Tessellation(tessellation_id).into(),
-                    appearance,
-                    precedence: None,
                     source_entity_id: Some(source_entity_id),
-                    visible: None,
                     channels: display_binding_channels(definition),
-                    native_ref: None,
+                    ..AppearanceBinding::new(
+                        cadmpeg_ir::ids::AppearanceBindingId::compose(
+                            &cadmpeg_ir::identity_namespace!("sldprt", "appearance", "binding"),
+                            cadmpeg_ir::identity_key!("display:")
+                                .then(display.ordinal())
+                                .colon(table_index),
+                        ),
+                        AppearanceTarget::Tessellation(tessellation_id),
+                        appearance,
+                    )
                 });
             }
             mesh_count += 1;
@@ -3161,11 +3131,6 @@ fn build_ir(
             &lanes,
             crate::container::declared_sw_version(scan),
         ));
-        crate::resolved_features::walked_patterns::enrich_circular_patterns(
-            &mut histories,
-            &lanes,
-            &walked_patterns,
-        )?;
         crate::resolved_features::imported::recover(
             ctx,
             &histories,
@@ -3683,19 +3648,11 @@ fn build_ir(
             Exactness::ByteExact,
         )?;
         if appearance_ids.insert(id.clone()) {
-            ir.model.appearances.push(Appearance {
-                id: id.clone(),
-                name: None,
-                asset_guid: None,
-                library_id: None,
-                visual_guid: None,
-                physical_token: None,
-                schema: Some("entity-53".into()),
-                category: None,
-                base_color: Some(face_color.color),
-                textures: Vec::new(),
-                properties: BTreeMap::new(),
-            });
+            ir.model.appearances.push(Appearance::of_color(
+                id.clone(),
+                "entity-53",
+                face_color.color,
+            ));
         }
         if let Some(target) = face_color.target {
             let binding_id = cadmpeg_ir::ids::AppearanceBindingId::compose(
@@ -3712,14 +3669,8 @@ fn build_ir(
             })?;
             if binding_ids.insert(binding_id.clone()) {
                 ir.model.appearance_bindings.push(AppearanceBinding {
-                    id: binding_id,
-                    target: AppearanceTarget::Face(target).into(),
-                    appearance: id,
-                    precedence: None,
                     source_entity_id: Some(face_color.face_attr.to_string()),
-                    visible: None,
-                    channels: BTreeMap::new(),
-                    native_ref: None,
+                    ..AppearanceBinding::new(binding_id, AppearanceTarget::Face(target), id)
                 });
             }
         }
@@ -3744,17 +3695,8 @@ fn build_ir(
         )?;
         appearance_ids.insert(id.clone());
         ir.model.appearances.push(Appearance {
-            id,
             name: Some(definition.name),
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: Some("moVisualProperties_c".to_string()),
-            category: None,
-            base_color: Some(definition.color),
-            textures: Vec::new(),
-            properties: BTreeMap::new(),
+            ..Appearance::of_color(id, "moVisualProperties_c", definition.color)
         });
     }
     let mut push = push_display_meshes(
@@ -3909,25 +3851,29 @@ fn build_ir(
         ir.geometry.faces[idx].color = Some(definition.color);
         scoped_color_faces.push(face_id.clone());
         ir.model.appearance_bindings.push(AppearanceBinding {
-            id: cadmpeg_ir::ids::AppearanceBindingId::compose(
-                &cadmpeg_ir::identity_namespace!("sldprt", "appearance", "native-binding"),
-                cadmpeg_ir::ids::IdentityKey::from(choice.ordinal)
-                    .colon(definition.record_offset)
-                    .colon(face_index),
-            ),
-            target: AppearanceTarget::Face(face_id.clone()).into(),
-            appearance,
-            precedence: None,
             source_entity_id: Some(format!(
                 "{}:{}",
                 definition.source_name.as_str(),
                 definition.record_offset
             )),
-            visible: None,
             channels: display_binding_channels(definition),
-            native_ref: None,
+            ..AppearanceBinding::new(
+                cadmpeg_ir::ids::AppearanceBindingId::compose(
+                    &cadmpeg_ir::identity_namespace!("sldprt", "appearance", "native-binding"),
+                    cadmpeg_ir::ids::IdentityKey::from(choice.ordinal)
+                        .colon(definition.record_offset)
+                        .colon(face_index),
+                ),
+                AppearanceTarget::Face(face_id.clone()),
+                appearance,
+            )
         });
     }
+    ctx.admit_entities(
+        u64_from_index(ir.entity_count()),
+        admitted_entities,
+        "admit SLDPRT appearances",
+    )?;
     let mut annotation_builder = AnnotationBuilder::resume(annotations);
     for id in scoped_color_faces {
         annotation_builder.field_exactness(&id, "color", Exactness::Derived)?;
@@ -5517,7 +5463,6 @@ mod digest_tests {
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId};
     use cadmpeg_ir::topology::{Body, BodyKind};
-    use std::collections::BTreeMap;
 
     fn named_body_document() -> CadIr {
         let mut ir = CadIr::empty();
@@ -5534,32 +5479,15 @@ mod digest_tests {
     }
 
     fn appearance(id: &str) -> Appearance {
-        Appearance {
-            id: AppearanceId::mint(id).unwrap(),
-            name: None,
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: None,
-            category: None,
-            base_color: None,
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
-        }
+        Appearance::new(AppearanceId::mint(id).unwrap())
     }
 
     fn binding(id: &str, target: AppearanceTarget, appearance: &str) -> AppearanceBinding {
-        AppearanceBinding {
-            id: AppearanceBindingId::mint(id).unwrap(),
-            target: target.into(),
-            appearance: AppearanceId::mint(appearance).unwrap(),
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
-        }
+        AppearanceBinding::new(
+            AppearanceBindingId::mint(id).unwrap(),
+            target,
+            AppearanceId::mint(appearance).unwrap(),
+        )
     }
 
     #[test]

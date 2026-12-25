@@ -196,7 +196,7 @@ fn assert_named_once(result: &DecodeResult, key: &str) {
 }
 
 #[test]
-fn a_suppressed_hole_names_a_control_that_it_does_not_store() {
+fn a_suppressed_hole_names_the_depth_reference_that_it_does_not_store() {
     let result = suppressed_hole(
         "BLIND",
         &[
@@ -206,7 +206,11 @@ fn a_suppressed_hole_names_a_control_that_it_does_not_store() {
     );
     let operation = review::design_operation(result.ir(), "Bore");
     assert_eq!(operation["kind"], "hole", "{operation}");
-    assert_named_once(&result, "depthToTip");
+    let assumed = losses(&result, "onshape/history.hole-default-assumed");
+    assert!(
+        matches!(assumed.as_slice(), [loss] if loss.contains("depthToTip")),
+        "{assumed:?}"
+    );
     review::validate(result);
 }
 

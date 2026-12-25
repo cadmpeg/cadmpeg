@@ -4,6 +4,7 @@ use cadmpeg_test_support::design::push_defining_point;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride, Overrides};
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -17,9 +18,11 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, LoopNesting, Targets};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     BoundaryUse, Members, PickTarget, Picked, Picks, SketchRegion,
 };
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
@@ -191,6 +194,39 @@ fn an_extrusion_whose_result_the_design_does_not_state_is_written_stale() {
     );
 }
 
+/// The state of a root with an unstated rollback is the state after the
+/// extrusion in its child container.
+#[test]
+fn an_extrusion_in_a_nested_container_with_an_unstated_rollback_is_written_stale() {
+    let mut ir = cube_with_extrusion();
+    let inner = ContainerId::mint("synthetic:test:container#inner").expect("an id");
+    let mut child = ir.design.containers[0].clone();
+    let Container::Ordered { id, .. } = &mut child else {
+        panic!("the timeline is ordered");
+    };
+    *id = inner.clone();
+    let Container::Ordered {
+        id,
+        members,
+        rollback,
+        ..
+    } = &mut ir.design.containers[0]
+    else {
+        panic!("the timeline is ordered");
+    };
+    *members = vec![Member::Container(inner)];
+    *rollback = None;
+    ir.design.scopes[0].current[0].at = Position::After(Member::Container(id.clone()));
+    ir.design.containers.push(child);
+    let plan = Plan::of(&ir);
+    assert_eq!(extrusions(&plan).len(), 1);
+    assert!(plan.stale);
+    assert_eq!(
+        codes_naming(&ir, "synthetic:test:feature#Boss"),
+        ["evaluation.missing"]
+    );
+}
+
 #[test]
 fn an_extrusion_before_the_stated_state_of_the_body_is_left_out() {
     let mut ir = cube_with_extrusion();
@@ -231,6 +267,15 @@ fn an_extrusion_of_an_unread_profile_is_left_out() {
 #[test]
 fn the_direction_follows_the_span_the_reversal_and_the_depth_sign() {
     let along = |reversed| Some(ExtrudeDirection::ProfileNormal { reversed });
+    let fixed = |z| {
+        Some(ExtrudeDirection::Along {
+            direction: Box::new(Construction::new(
+                Vec::new(),
+                UnitVector3::new(Vector3::new(0.0, 0.0, z)),
+            )),
+            lengths_along_normal: None,
+        })
+    };
     let amount = |value| {
         Box::new(Limit::Amount(Dimension::Literal(
             Length::new(value).expect("a length"),
@@ -251,6 +296,8 @@ fn the_direction_follows_the_span_the_reversal_and_the_depth_sign() {
         (along(None), backward(10.0), true),
         (along(None), forward(-10.0), true),
         (along(Some(Dimension::Literal(true))), backward(10.0), false),
+        (fixed(1.0), forward(10.0), false),
+        (fixed(-1.0), forward(10.0), true),
     ] {
         let mut ir = cube_with_extrusion();
         let extrude = design::extrude(&mut ir, "Boss");

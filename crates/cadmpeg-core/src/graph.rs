@@ -2,7 +2,7 @@
 //! Walks of directed graphs of records, without recursion.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap, HashMap};
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::hash::{BuildHasher, Hash};
 use std::ops::ControlFlow;
 
@@ -306,6 +306,22 @@ pub fn follow<K: Copy + Eq + Hash, A: Clone, S: BuildHasher>(
         }
     }
     answer
+}
+
+/// The nodes that a path from one of `roots` reaches, the roots included.
+/// `edges` gives the targets of the edges of a node.
+pub fn reached<K: Copy + Eq + Hash, T: IntoIterator<Item = K>>(
+    roots: impl IntoIterator<Item = K>,
+    edges: impl Fn(K) -> T,
+) -> HashSet<K> {
+    let mut reached = HashSet::new();
+    let mut pending: Vec<K> = roots.into_iter().collect();
+    while let Some(node) = pending.pop() {
+        if reached.insert(node) {
+            pending.extend(edges(node));
+        }
+    }
+    reached
 }
 
 /// Why a walk does not go down an edge.

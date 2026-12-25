@@ -15,9 +15,8 @@ use cadmpeg_ir::design::ids::FeatureId;
 use serde::{Deserialize, Serialize};
 
 use crate::feature::node::{Node, NodeKind};
-use crate::pmdc::{
-    flags_extension, inventor_id, reference_list, Cursor, PmDcReference, PmDcReferenceList,
-};
+use crate::pmdc::{flags_extension, inventor_id, reference_list, PmDcReference, PmDcReferenceList};
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordIdentity, RecordPayload};
 
 /// Type identifier of a `PmDc` model root.
@@ -231,7 +230,7 @@ pub(crate) fn parse_model_root(
     let next = cursor.reference("model root next reference")?;
     let flags = cursor.u32("model root flags")?;
     let flags_extension = flags_extension(&mut cursor, version)?;
-    let identifier = cursor.take_array::<16>("model root identifier")?;
+    let identifier = cursor.array::<16>("model root identifier")?;
     let name = cursor.utf16(ctx, "model root name")?;
     let members = reference_list(&mut cursor, 2, "model root member list")?;
     let (values, identifiers, table_value) = if version == MODEL_ROOT_IDENTIFIER_MAJOR {
@@ -240,7 +239,7 @@ pub(crate) fn parse_model_root(
             .to_vec();
         let mut identifiers = Vec::with_capacity(MODEL_ROOT_V10_IDENTIFIERS);
         for _ in 0..MODEL_ROOT_V10_IDENTIFIERS {
-            let identifier = cursor.take_array::<16>("model root value identifier")?;
+            let identifier = cursor.array::<16>("model root value identifier")?;
             identifiers.push(crate::pmdc::type_id_string(identifier));
         }
         values.extend(cursor.u32_array::<MODEL_ROOT_V10_TRAILING_VALUES>("model root values")?);
@@ -251,7 +250,7 @@ pub(crate) fn parse_model_root(
             .to_vec();
         let mut identifiers = Vec::with_capacity(MODEL_ROOT_V10_IDENTIFIERS);
         for _ in 0..MODEL_ROOT_V10_IDENTIFIERS {
-            let identifier = cursor.take_array::<16>("model root value identifier")?;
+            let identifier = cursor.array::<16>("model root value identifier")?;
             identifiers.push(crate::pmdc::type_id_string(identifier));
         }
         values.extend(cursor.u32_array::<MODEL_ROOT_V12_TRAILING_VALUES>("model root values")?);
@@ -310,28 +309,9 @@ pub(crate) fn parse_parameter_table(
     let flags_extension = flags_extension(&mut cursor, version)?;
     let context = cursor.reference("parameter table context reference")?;
     let members = reference_list(&mut cursor, 2, "parameter table member list")?;
-    let marker = [
-        cursor.u16("parameter table name-map marker 0")?,
-        cursor.u16("parameter table name-map marker 1")?,
-    ];
-    if marker != [6, 0x3000] {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor PmDc parameter table name-map marker is {marker:?}"
-        )));
-    }
-    let count = usize::try_from(cursor.u32("parameter table name count")?)
-        .map_err(|_| CodecError::Malformed("Inventor numeric value exceeds target range".into()))?;
     // Each entry holds at least a u32 code-unit count and a u32 reference.
-    if count > cursor.remaining() / 8 {
-        return Err(CodecError::malformed(
-            "Inventor PmDc parameter table name count exceeds remaining payload",
-        ));
-    }
-    let names_metadata = if count == 0 {
-        None
-    } else {
-        Some(cursor.u32_array::<2>("parameter table name-map metadata")?)
-    };
+    let (count, names_metadata) =
+        cursor.list_head(6, 8, "parameter table name-map", Cursor::u32_array)?;
     let mut names = Vec::new();
     for _ in 0..count {
         let name = cursor.utf16(ctx, "parameter table name")?;

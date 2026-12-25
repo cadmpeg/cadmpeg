@@ -2,10 +2,11 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation as Operation, TimelineMarker};
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, ImplicitSection};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::selection::{Picks, SelectionRule};
 
 use super::super::dressup::{dressed, unread};
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
@@ -416,6 +417,46 @@ fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
     }
 }
 
+/// The end condition `6` of a revolution's object turns the profile to both
+/// sides.
+#[test]
+fn a_revolve_takes_the_mid_plane_end_of_its_object() {
+    use cadmpeg_ir::design::ops::shared::Span;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Turn1" id="9"><Dimension Name="D1">40deg</Dimension></Feature></Keywords>"#,
+        &[("moRevolvRefSurf_c", "Turn1", 9)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Turn1");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    for (ends, symmetric) in [
+        (vec![(at, 6)], true),
+        (vec![(at, 0)], false),
+        (vec![(at, 6), (at + 1, 0)], false),
+        (vec![], false),
+    ] {
+        let mut exact = ExactProfiles::default();
+        exact.insert_turn_ends(&lane.id, ends);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Turn1");
+        let Operation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("expected revolve")
+        };
+        let turn = matches!(
+            revolve.span,
+            Some(Span::Symmetric {
+                amount: Some(_),
+                ..
+            })
+        );
+        assert_eq!(turn, symmetric);
+    }
+}
+
 /// The object of a body split lists its tools and the bodies that they cut. A
 /// list that the walk read in part states neither, nor the pieces.
 #[test]
@@ -613,6 +654,7 @@ fn a_surface_extrude_takes_the_end_and_the_reversal_of_its_end_spec() {
     .unwrap();
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     let spec = EndSpec {
+        direction: None,
         outside: false,
         start: Some(StartCondition::ProfilePlane),
         termination: Some(Termination::ThroughAll),
@@ -638,4 +680,513 @@ fn a_surface_extrude_takes_the_end_and_the_reversal_of_its_end_spec() {
         })
     ));
     assert!(!unread(feature, &typed).contains("the side of a reversed cut"));
+}
+
+/// A hole cuts the bodies that its scope names. The identifiers beside them
+/// stay as native text, and give the bodies only where the scope names none.
+#[test]
+fn a_hole_cuts_the_bodies_that_its_scope_names() {
+    use cadmpeg_ir::design::options::Targets;
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Hole Name="Hole1" id="44"/></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("moHoleWzd_c", "Hole1", 44)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut records = native.feature_histories[0].features.iter();
+    let record = &records.find(|record| record.name == "Hole1").unwrap().id;
+    for named in [true, false] {
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.hole_bodies.insert(record.clone(), vec![102, 101]);
+        if named {
+            let bodies = vec![vec![74, 42, 7, 0, 1]];
+            objects.hole_targets.insert(record.clone(), bodies);
+        }
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let kept = crate::loss::SldprtLossCode::DesignHoleBodyIdentifiersNative.kind();
+        let kept = typed.operations.iter().filter(|note| note.code == kept);
+        assert_eq!(kept.count(), usize::from(named));
+        let feature = timeline_feature(&timeline, "Hole1");
+        let Operation::Hole(hole) = &feature.definition.operation else {
+            panic!("expected hole")
+        };
+        let Some(Targets::Selected(bodies)) = &hole.targets else {
+            panic!("the hole selects bodies")
+        };
+        let Picks::Named(picks) = &bodies.picks else {
+            panic!("the bodies are named")
+        };
+        assert_eq!(picks.as_slice().len(), if named { 1 } else { 2 });
+        let entity = matches!(picks.as_slice()[0].target, PickTarget::Entity(_));
+        assert_eq!(entity, named);
+        let ids = bodies.native.as_ref().map(|native| native.to_vec());
+        let text = "sldprt:feature-input:local-body-ids:102,101".to_owned();
+        assert_eq!(ids, named.then(|| vec![text]));
+    }
+}
+
+/// A sweep of a circle takes its diameter from the dimension that holds it, and
+/// a thin one its wall from its options. A sweep that names no guide curve
+/// follows its path, by assumption where its section is a profile.
+#[test]
+fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
+    use crate::carchive::reader::{WalkedSweep, WalkedSweepCurve as Curve, WalkedSweepOptions};
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::ops::swept::{SectionShape, SweepOrientation, SweepSection};
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Helix1" id="7"/><Feature Name="Sweep1" id="9"><Dimension Name="D1">1mm</Dimension><Dimension Name="D3">7mm</Dimension></Feature></Keywords>"#,
+        &[("moHelix_c", "Helix1", 7), ("moSweep_c", "Sweep1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let law = "the orientation and the twist of a sweep";
+    let free = "a dimension that no operand holds";
+    let helix = || Curve::Class("moHelix_c".to_owned());
+    for (options, curve, path, follows, assumed) in [
+        (Some((Some(0.007), Some(1))), Curve::None, None, true, false),
+        (Some((Some(0.006), None)), Curve::None, None, true, false),
+        (Some((None, None)), Curve::None, None, true, true),
+        (Some((None, None)), helix(), Some(7), true, true),
+        (Some((None, None)), helix(), None, false, false),
+        (Some((None, None)), Curve::Unread, None, false, false),
+        (None, Curve::Unread, None, false, false),
+    ] {
+        let (diameter_m, thin) = options.unwrap_or_default();
+        let mut exact = ExactProfiles::default();
+        let sweep = WalkedSweep {
+            chain: None,
+            name: "Sweep1".to_owned(),
+            section: None,
+            path,
+            options: options.map(|(diameter_m, thin)| WalkedSweepOptions { thin, diameter_m }),
+            curve,
+        };
+        exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Sweep1");
+        let Operation::Sweep(sweep) = &feature.definition.operation else {
+            panic!("expected sweep")
+        };
+        let along = matches!(
+            sweep.controls.orientation,
+            Some(SweepOrientation::FollowPath)
+        );
+        assert_eq!((along, sweep.controls.twist.is_some()), (follows, follows));
+        let noted =
+            |code: SldprtLossCode| typed.operations.iter().any(|note| note.code == code.kind());
+        assert_eq!(noted(SldprtLossCode::DesignSweepLawAssumed), assumed);
+        let unread = |clause: &str| {
+            typed
+                .operations
+                .iter()
+                .any(|note| note.message.contains(clause))
+        };
+        assert_eq!(unread(law), !follows);
+        assert_eq!(unread("a thin wall were not read"), options.is_none());
+        assert_eq!(unread(free), diameter_m != Some(0.007));
+        let bound = matches!(
+            &sweep.section,
+            SweepSection::Generated {
+                shape: SectionShape::Circle {
+                    diameter: Some(Dimension::Parameter(_)),
+                    ..
+                },
+                ..
+            }
+        );
+        assert_eq!(bound, diameter_m == Some(0.007));
+        let wall = matches!(&sweep.output.body, Some(BodyForm::Thin(wall)) if matches!(
+            &wall.thickness,
+            Thickness::OneSide { value: Some(Dimension::Parameter(_)), side: Some(WallSide::Inside) }
+        ));
+        assert_eq!(wall, thin.is_some());
+    }
+}
+
+/// The object lists of a fillet tell its kind: three lists hold the sides of a
+/// face fillet or a full round, and more lists hold edges and the faces whose
+/// edges the fillet rounds.
+#[test]
+fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Fillet1" id="44"><Dimension Name="D1">2mm</Dimension></Feature></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("Fillet_c", "Fillet1", 44)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Fillet1");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    let list = |side| vec![74, 42, 7, 0, side];
+    let face = |side| Some(WalkedEntity::Face(list(side)));
+    let edge = |side| Some(WalkedEntity::Edge(vec![list(side), list(side + 1)]));
+    let read = |lists: Vec<Vec<Option<WalkedEntity>>>| {
+        let mut exact = ExactProfiles::default();
+        let lists = lists
+            .into_iter()
+            .map(|members| WalkedList { at, members })
+            .collect();
+        exact.insert_fillet_lists(&lane.id, lists);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Fillet1");
+        let Operation::Fillet(fillet) = &feature.definition.operation else {
+            panic!("expected fillet")
+        };
+        fillet.sets[0].clone()
+    };
+    let named = |faces: &cadmpeg_ir::design::selection::SetSelection| match &faces.picks {
+        Picks::Named(picks) => picks.as_slice().len(),
+        _ => 0,
+    };
+    let FilletSet::Faces { first, second, .. } =
+        read(vec![vec![face(1), face(2)], vec![face(3)], vec![]])
+    else {
+        panic!("a face fillet")
+    };
+    assert_eq!((named(&first.faces), named(&second.faces)), (2, 1));
+    let FilletSet::Faces { first, .. } = read(vec![vec![face(1), None], vec![face(3)], vec![]])
+    else {
+        panic!("a face fillet")
+    };
+    assert_eq!(named(&first.faces), 0);
+    let FilletSet::FullRound {
+        center,
+        first: RoundSide::Faces(first),
+        second: RoundSide::Faces(second),
+    } = read(vec![vec![face(1)], vec![face(2)], vec![face(3), face(4)]])
+    else {
+        panic!("a full round")
+    };
+    assert_eq!([&center, &first, &second].map(named), [1, 1, 2]);
+    // A face stands for its edges, so it is the seed of a rule and no member of the edges.
+    for (edges, faces, others, picked) in [
+        (vec![edge(1)], vec![], vec![], Some((1, 0))),
+        (vec![edge(1)], vec![face(5)], vec![], Some((1, 1))),
+        (vec![], vec![face(5), face(6)], vec![], Some((0, 2))),
+        (vec![edge(1)], vec![], vec![None], None),
+        (vec![edge(1)], vec![None], vec![], None),
+    ] {
+        let lists = vec![edges, faces, others, vec![], vec![None]];
+        let FilletSet::Edges { edges, .. } = read(lists) else {
+            panic!("a fillet of edges")
+        };
+        let count = match &edges.picks {
+            Picks::Named(picks) => Some((picks.as_slice().len(), 0)),
+            Picks::Rule { terms, .. } => {
+                let seeds = |rule| {
+                    let of = terms.iter().filter(|term| term.rule == rule);
+                    of.map(|term| term.seeds.as_slice().len()).sum::<usize>()
+                };
+                let of = SelectionRule::Of {
+                    kind: NameKind::Edge,
+                };
+                Some((seeds(SelectionRule::Explicit), seeds(of)))
+            }
+            Picks::Unread => None,
+        };
+        assert_eq!(count, picked);
+    }
+}
+
+/// The scan of a lane can read an edge of a fillet a second time without the
+/// names of its faces. The list of the object then gives the edges.
+#[test]
+fn the_edge_list_of_a_fillet_goes_before_a_scan_with_an_unnamed_edge() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Fillet1" id="44"><Dimension Name="D1">2mm</Dimension></Feature></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("Fillet_c", "Fillet1", 44)],
+    );
+    let list = |producer, side| vec![74, producer, 7, 0, side];
+    let edge = |producer| vec![list(producer, 1), list(producer, 2)];
+    for (second, listed) in [(99, true), (99, false), (42, true)] {
+        let mut native = crate::test_support::native::sldprt_native(&ir);
+        let record = native.feature_histories[0].features[1].id.clone();
+        let names = native.feature_input_lanes[0].names.clone();
+        let scanned = [(edge(42), None), (edge(second), None)];
+        let mut lane = super::super::dressup::lane("0", &record, &scanned);
+        lane.names = names;
+        let name = lane.names.iter().find(|name| name.value == "Fillet1");
+        let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+        let mut exact = ExactProfiles::default();
+        let edges = vec![Some(WalkedEntity::Edge(edge(42)))];
+        let lists = [edges, vec![], vec![], vec![], vec![None]].into_iter();
+        let lists = lists.map(|members| WalkedList { at, members });
+        exact.insert_fillet_lists(&lane.id, lists.filter(|_| listed).collect());
+        native.feature_input_lanes = vec![lane];
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Fillet1");
+        let Operation::Fillet(fillet) = &feature.definition.operation else {
+            panic!("expected fillet")
+        };
+        let FilletSet::Edges { edges, .. } = &fillet.sets[0] else {
+            panic!("a fillet of edges")
+        };
+        let Picks::Named(picks) = &edges.picks else {
+            panic!("named edges")
+        };
+        let native = picks.as_slice().iter().filter(|pick| {
+            matches!(
+                pick.target,
+                cadmpeg_ir::design::selection::PickTarget::Native { .. }
+            )
+        });
+        assert_eq!(native.count(), usize::from(second == 99 && !listed));
+    }
+}
+
+/// Each identifier of a hole scope is that of a body at one feature, from the
+/// last one that changed it back to the one that made it. The identifiers of
+/// one body name that body. A feature that states no Boolean leaves them as
+/// they are.
+#[test]
+fn a_hole_scope_of_identifiers_names_the_body_that_they_run_back_to() {
+    use cadmpeg_ir::design::names::TopoName;
+    use cadmpeg_ir::design::options::Targets;
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Cut" id="43"/><Hole Name="Hole1" id="44"/></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("moICE_c", "Cut", 43), ("moHoleWzd_c", "Hole1", 44)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let id = |name: &str| {
+        let mut records = native.feature_histories[0].features.iter();
+        records
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    for cuts in [true, false] {
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.hole_bodies.insert(id("Hole1"), vec![102, 101]);
+        let makers = vec![id("Cut"), id("Boss")];
+        objects.hole_makers.insert(id("Hole1"), makers);
+        objects.operations.clear();
+        if cuts {
+            let cut = cadmpeg_ir::design::options::BooleanOp::Cut;
+            objects.operations.insert(id("Cut"), cut);
+        }
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let boss = &timeline_feature(&timeline, "Boss").id;
+        let Operation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
+        else {
+            panic!("expected hole")
+        };
+        let Some(Targets::Selected(bodies)) = &hole.targets else {
+            panic!("the hole selects bodies")
+        };
+        let Picks::Named(picks) = &bodies.picks else {
+            panic!("the bodies are named")
+        };
+        assert_eq!(picks.as_slice().len(), if cuts { 1 } else { 2 });
+        let named = matches!(&picks.as_slice()[0].target, PickTarget::Entity(
+            TopoName::Generated { feature, .. }) if feature == boss);
+        assert_eq!(named, cuts);
+        assert_eq!(bodies.native.is_some(), cuts);
+        let code = crate::loss::SldprtLossCode::DesignHoleBodyChainAssumed.kind();
+        let assumed = typed.operations.iter().any(|note| note.code == code);
+        assert_eq!(assumed, cuts);
+    }
+}
+
+/// The last identifier is that of the feature that made the body, which no cut
+/// did, whether its record or its object states the cut. Each feature stands once.
+#[test]
+fn a_hole_scope_that_runs_back_to_no_maker_keeps_its_identifiers() {
+    use cadmpeg_ir::design::options::Targets;
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let stated = br#"<Keywords Name="Part"><Extrusion Name="Boss" id="42"/><Extrusion Name="Cut" id="43" Operation="Cut"/><Hole Name="Hole1" id="44"/></Keywords>"#;
+    let silent = br#"<Keywords Name="Part"><Extrusion Name="Boss" id="42"/><Extrusion Name="Cut" id="43"/><Hole Name="Hole1" id="44"/></Keywords>"#;
+    for (keywords, object) in [
+        (&stated[..], None),
+        (&silent[..], Some(BooleanOp::Cut)),
+        (&silent[..], Some(BooleanOp::Intersect)),
+    ] {
+        let ir = part_with_history(
+            keywords,
+            &[
+                ("moICE_c", "Boss", 42),
+                ("moICE_c", "Cut", 43),
+                ("moHoleWzd_c", "Hole1", 44),
+            ],
+        );
+        let native = crate::test_support::native::sldprt_native(&ir);
+        let id = |name: &str| {
+            let mut records = native.feature_histories[0].features.iter();
+            let record = records.find(|record| record.name == name);
+            record.unwrap().id.clone()
+        };
+        for (makers, named) in [
+            (["Cut", "Boss"], true),
+            (["Boss", "Cut"], false),
+            (["Boss", "Boss"], false),
+        ] {
+            let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+            objects.operations.clear();
+            objects
+                .operations
+                .extend(object.clone().map(|op| (id("Cut"), op)));
+            objects.hole_bodies.insert(id("Hole1"), vec![102, 101]);
+            objects
+                .hole_makers
+                .insert(id("Hole1"), makers.map(id).into());
+            let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+            let Operation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
+            else {
+                panic!("expected hole")
+            };
+            let Some(Targets::Selected(bodies)) = &hole.targets else {
+                panic!("the hole selects bodies")
+            };
+            let Picks::Named(picks) = &bodies.picks else {
+                panic!("the bodies are named")
+            };
+            let entity = matches!(picks.as_slice()[0].target, PickTarget::Entity(_));
+            assert_eq!(entity, named, "{makers:?} {object:?}");
+        }
+    }
+}
+
+/// A fillet that gives its edges radius objects of different dimensions has one
+/// set for each dimension, and each set has the section of the fillet. An edge
+/// without a radius object leaves one set.
+#[test]
+fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList, WalkedRadius};
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::ops::dressup::{FilletProfile, FilletSet, FilletSize};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Fillet1" id="44"><Dimension Name="D1">2mm</Dimension><Dimension Name="D2">3mm</Dimension><Dimension Name="D3">&lt;MOD-RHO&gt;0.5</Dimension></Feature></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("Fillet_c", "Fillet1", 44)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Fillet1");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    let list = |side| vec![74, 42, 7, 0, side];
+    let edge = |side| Some(WalkedEntity::Edge(vec![list(side), list(side + 1)]));
+    // A list between the faces and the radii that has a member leaves the edges unread.
+    for (names, middle, sizes) in [
+        (vec!["D1", "D2", "D1"], vec![], vec![2, 1]),
+        (vec!["D1", "D2", "D1"], vec![edge(7)], vec![0]),
+        (vec!["D1", "D1", "D1"], vec![], vec![3]),
+        (vec!["D1", "D2"], vec![], vec![3]),
+    ] {
+        let mut exact = ExactProfiles::default();
+        let radii = names.iter().zip(1..).map(|(name, side)| WalkedRadius {
+            at,
+            name: (*name).to_owned(),
+            edge: edge(side),
+        });
+        exact.insert_edge_radii(&lane.id, radii.collect());
+        let edges = (1..=3).map(edge).collect();
+        let lists = [edges, vec![], middle, vec![], vec![None; names.len()]].into_iter();
+        let lists = lists.map(|members| WalkedList { at, members });
+        exact.insert_fillet_lists(&lane.id, lists.collect());
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Fillet1");
+        let Operation::Fillet(fillet) = &feature.definition.operation else {
+            panic!("expected fillet")
+        };
+        let counts = fillet.sets.iter().map(|set| match set {
+            FilletSet::Edges { edges, section, .. } => {
+                assert!(matches!(
+                    section.size,
+                    Some(FilletSize::Radius(Dimension::Parameter(_)))
+                ));
+                // The one conic ratio is that of each set.
+                assert!(matches!(section.profile, Some(FilletProfile::Conic(_))));
+                match &edges.picks {
+                    Picks::Named(picks) => picks.as_slice().len(),
+                    _ => 0,
+                }
+            }
+            _ => panic!("a fillet of edges"),
+        });
+        assert_eq!(counts.collect::<Vec<_>>(), sizes);
+    }
+}
+
+/// A solid loft after a body states in one word whether it merges its result.
+/// Without a known word the operation is unread.
+#[test]
+fn the_merge_word_of_a_loft_states_its_operation() {
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss" id="42"/><Feature Name="Loft1" id="44"/></Keywords>"#,
+        &[("moExtrusion_c", "Boss", 42), ("moBlend_c", "Loft1", 44)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    for (word, joins) in [
+        (Some(0), Some(false)),
+        (Some(1), Some(true)),
+        (Some(2), Some(true)),
+        (Some(3), None),
+        (None, None),
+    ] {
+        let mut exact = ExactProfiles::default();
+        let merges = word.map(|word| ("Loft1".to_owned(), word));
+        exact.insert_loft_merges(&lane.id, merges.into_iter().collect());
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Loft1");
+        let Operation::Loft(loft) = &feature.definition.operation else {
+            panic!("expected a loft")
+        };
+        let stated = loft.output.boolean.as_ref().map(|boolean| match boolean {
+            Boolean::NewBody => false,
+            Boolean::Apply { op, .. } => {
+                assert_eq!(*op, BooleanOp::Join);
+                true
+            }
+        });
+        assert_eq!(stated, joins, "{word:?}");
+        let code = crate::loss::SldprtLossCode::DesignOperandUnread.kind();
+        let notes = typed.operations.iter().filter(|note| note.code == code);
+        let mut clauses = notes.flat_map(|note| note.message.split(';'));
+        let unread = clauses.any(|clause| {
+            clause.contains("how the result combines with the bodies")
+                && clause.contains(feature.id.as_str())
+        });
+        assert_eq!(unread, joins.is_none(), "{word:?}");
+    }
 }

@@ -323,7 +323,11 @@ fn native_loft_and_sweep_slots_are_checked_without_a_neutral_feature() -> TestRe
                 source.identity.record_ordinal,
             );
             let mut findings = Vec::new();
-            super::validate_features(&data, &mut findings);
+            super::validate_features(
+                &data,
+                &super::StoredTypes::new(&data.records),
+                &mut findings,
+            );
             assert_eq!(findings.len(), usize::from(invalid));
             if invalid {
                 assert_eq!(
@@ -399,7 +403,7 @@ fn sketch_records(data: &mut super::NativeData) -> TestResult {
 
 fn sketch_findings(data: &super::NativeData) -> Vec<cadmpeg_ir::report::check::Finding> {
     let mut findings = Vec::new();
-    super::validate_sketches(data, &mut findings);
+    super::validate_sketches(data, &super::StoredTypes::new(&data.records), &mut findings);
     findings
 }
 
@@ -477,21 +481,11 @@ fn native_validation_checks_point_tail_save_version() -> TestResult {
 mod non_geometric;
 
 fn presentation_findings(data: &super::NativeData) -> Vec<String> {
-    let raw_records = data
-        .records
-        .iter()
-        .map(|record| {
-            (
-                (record.token.as_str(), record.ordinal),
-                record.type_id.as_str(),
-            )
-        })
-        .collect::<std::collections::HashMap<_, _>>();
     let mut findings = Vec::new();
     super::validate_presentation(
         &cadmpeg_ir::document::CadIr::empty(),
         data,
-        &raw_records,
+        &super::StoredTypes::new(&data.records),
         &mut findings,
     );
     findings
@@ -720,7 +714,11 @@ fn circular_pattern_link_findings(word: PmDcReference) -> TestResult<usize> {
     }
     data.pm_dc_pattern_features.push(pattern);
     let mut findings = Vec::new();
-    super::validate_features(&data, &mut findings);
+    super::validate_features(
+        &data,
+        &super::StoredTypes::new(&data.records),
+        &mut findings,
+    );
     Ok(findings
         .iter()
         .filter(|finding| {

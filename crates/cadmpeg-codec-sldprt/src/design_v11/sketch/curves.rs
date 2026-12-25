@@ -13,6 +13,5 @@ pub(super) fn frame(placement: SketchPlacement) -> Option<FrameValue> {
 
 /// The ends of the curve of `geometry`, where it has two.
 pub(super) fn ends(geometry: &SketchGeometry) -> Option<[[f64; 2]; 2]> {
-    let ends = geometry.planar_curve()?.ends()?;
-    Some(ends.map(|end| [end.u, end.v]))
+    Some(geometry.ends()?.map(<[f64; 2]>::from))
 }

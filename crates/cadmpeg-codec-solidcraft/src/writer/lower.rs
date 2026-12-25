@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression};
 use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened, parameter_renamed};
 use cadmpeg_ir::design::container::Container;
@@ -274,22 +275,22 @@ fn identifier(name: &str) -> String {
 fn parameter_names(parameters: &[&DesignParameter]) -> (Names, Names) {
     let mut names = Names::new();
     let mut original_names = Names::new();
-    let mut used = BTreeSet::new();
-    for parameter in parameters {
-        let base = match &parameter.name {
+    let mut taken = TakenNames::default();
+    let bases: Vec<_> = parameters
+        .iter()
+        .map(|parameter| match &parameter.name {
             Some(name) => {
                 original_names.insert(parameter.id.clone(), name.as_str().to_owned());
                 identifier(name.as_str())
             }
             None => "parameter".to_owned(),
-        };
-        let mut name = base.clone();
-        let mut suffix = 2_u64;
-        while !used.insert(name.clone()) {
-            name = format!("{base}_{suffix}");
-            suffix += 1;
-        }
-        names.insert(parameter.id.clone(), name);
+        })
+        .collect();
+    for base in &bases {
+        taken.keep(base);
+    }
+    for (parameter, base) in parameters.iter().zip(&bases) {
+        names.insert(parameter.id.clone(), taken.unique(base, "_", 2));
     }
     (names, original_names)
 }
@@ -779,6 +780,26 @@ mod tests {
         assert_eq!(lowered.features.len(), 1);
         assert!(!lowered.features[0].suppressed);
         assert_eq!(lowered.features[0].id, 1);
+    }
+
+    #[test]
+    fn a_renamed_parameter_leaves_a_later_legal_name_alone() {
+        let mut ir = ir();
+        let first = ir.design.parameters[0].clone();
+        ir.design.parameters = ["w 1", "w_1", "w_1_2"]
+            .into_iter()
+            .enumerate()
+            .map(|(at, name)| {
+                let mut parameter = first.clone();
+                parameter.id = format!("test:lower:parameter#{at}").try_into().unwrap();
+                parameter.name = NonBlankString::new(name);
+                parameter
+            })
+            .collect();
+        let parameters: Vec<_> = ir.design.parameters.iter().collect();
+        let (names, _) = super::parameter_names(&parameters);
+        let written = parameters.iter().map(|parameter| &names[&parameter.id]);
+        assert_eq!(written.collect::<Vec<_>>(), ["w_1", "w_1_3", "w_1_2"]);
     }
 
     #[test]

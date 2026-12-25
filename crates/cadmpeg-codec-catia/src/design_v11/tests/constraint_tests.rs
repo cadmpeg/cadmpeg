@@ -30,7 +30,7 @@ const CONSTRAINT_TYPE_PREFIX: [u8; 12] = [
     0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa9,
 ];
 
-const CLASSES: [&str; 20] = [
+const CLASSES: [&str; 22] = [
     "2DPoint",
     "2DLine",
     "2DCircle",
@@ -51,6 +51,8 @@ const CLASSES: [&str; 20] = [
     "CstAttr_Orientation",
     "CstAttr_Side",
     "mode_integer",
+    "StartPoint",
+    "EndPoint",
 ];
 const POINT: u8 = 0x45;
 const LINE: u8 = 0x46;
@@ -72,6 +74,8 @@ const CENTER: u8 = 0x55;
 const CST_ORIENTATION: u8 = 0x56;
 const CST_SIDE: u8 = 0x57;
 const MODE_INTEGER: u8 = 0x58;
+const START_POINT: u8 = 0x59;
+const END_POINT: u8 = 0x5a;
 
 /// Entity identities of the fixture sketch's support, its axes, and its first
 /// curve.
@@ -116,20 +120,25 @@ fn real(bytes: &mut Vec<u8>, value: f64) {
     bytes.extend(value.to_le_bytes());
 }
 
-fn line(origin: [f64; 2], direction: [f64; 2], length: f64) -> Curve {
+fn directed_line(origin: [f64; 2], direction: [f64; 2], bounds: [f64; 2], sense: f64) -> Curve {
     let mut bytes = vec![0xe8, 0xe4, 0x07, 0x37, 0x88, 0x81];
     for value in [
         origin[0],
         origin[1],
         direction[0],
         direction[1],
-        0.0,
-        length,
+        bounds[0],
+        bounds[1],
+        sense,
     ] {
         real(&mut bytes, value);
     }
-    bytes.extend([0xe7, 0xfe]);
+    bytes.push(0xfe);
     (LINE, bytes)
+}
+
+fn line(origin: [f64; 2], direction: [f64; 2], length: f64) -> Curve {
+    directed_line(origin, direction, [0.0, length], 1.0)
 }
 
 fn circle(u: f64, v: f64, radius: f64) -> Curve {
@@ -158,8 +167,10 @@ struct ConstraintSpec<'a> {
     mode_integer: Option<u8>,
 }
 
-fn decode_specs(
-    curves: Vec<(Curve, Option<u8>)>,
+type CurveSpec = (Curve, Option<u8>, Option<(u8, u8)>);
+
+fn decode_specs_with_ends(
+    curves: Vec<CurveSpec>,
     specs: &[ConstraintSpec<'_>],
 ) -> EditableDecodeResult {
     let mut catalog = CATALOG.to_vec();
@@ -188,10 +199,13 @@ fn decode_specs(
     }
     let mut roster = vec![SUPPORT_ID];
     let mut next = A;
-    for ((tag, packet), center) in curves {
+    for ((tag, packet), center, ends) in curves {
         let mut payload = Vec::new();
         if let Some(center) = center {
             payload.extend([CENTER, 0x81 + center]);
+        }
+        if let Some((start, end)) = ends {
+            payload.extend([START_POINT, 0x81 + start, END_POINT, 0x81 + end]);
         }
         payload.push(0xfe);
         records.push(ValuedEntity {
@@ -268,6 +282,19 @@ fn decode_specs(
         ))
         .0,
         &DecodeOptions::default(),
+    )
+}
+
+fn decode_specs(
+    curves: Vec<(Curve, Option<u8>)>,
+    specs: &[ConstraintSpec<'_>],
+) -> EditableDecodeResult {
+    decode_specs_with_ends(
+        curves
+            .into_iter()
+            .map(|(curve, center)| (curve, center, None))
+            .collect(),
+        specs,
     )
 }
 
@@ -538,7 +565,7 @@ fn a_type_34_constraint_puts_a_point_on_an_operand_or_a_line_on_a_line() {
         SketchRelation::Equal { members } if members.len() == 2
     ));
     assert_ne!(first.id, second.id);
-    assert!(second.id.as_str().ends_with(":equal"));
+    assert!(second.id.as_str().ends_with("/equal"));
     assert_eq!(first.native_ref, second.native_ref);
     assert!(!unstated(&two_circles));
     assert_eq!(design_findings(&two_circles), Vec::<String>::new());
@@ -688,7 +715,9 @@ fn a_dimension_transfers_with_its_stored_value() {
         Some(4.0),
     );
     let SketchRelation::Distance {
-        along: None, value, ..
+        along: Some(DistanceAxis::Aligned),
+        value,
+        ..
     } = stated(&distance)
     else {
         panic!("a distance");
@@ -709,11 +738,6 @@ fn a_dimension_transfers_with_its_stored_value() {
         panic!("a distance along the horizontal axis");
     };
     literal(&directed, value, 3.0);
-    let length = decode_constraint(vec![line([0.0, 0.0], [1.0, 0.0], 7.0)], 37, &[A], Some(7.0));
-    let SketchRelation::Length { value, .. } = stated(&length) else {
-        panic!("a length");
-    };
-    literal(&length, value, 7.0);
     let radius = decode_constraint(vec![circle(0.0, 0.0, 2.5)], 44, &[A], Some(2.5));
     let SketchRelation::Radial { value, .. } = stated(&radius) else {
         panic!("a radius");
@@ -745,6 +769,111 @@ fn a_dimension_transfers_with_its_stored_value() {
         &[A],
         None,
     ));
+}
+
+#[test]
+fn a_line_length_is_the_distance_of_the_ends_of_the_line() {
+    let result = decode_constraint(vec![line([1.0, 0.0], [0.0, 1.0], 7.0)], 37, &[A], Some(7.0));
+    let SketchRelation::Distance {
+        a,
+        b,
+        along: Some(DistanceAxis::Aligned),
+        doubled: None,
+        value,
+    } = stated(&result)
+    else {
+        panic!("a distance");
+    };
+    assert_eq!(
+        dimension_scalar(&result, value, cadmpeg_ir::scalar::Length::get),
+        7.0
+    );
+    let ends = [a, b].map(|end| match curve(&result, end) {
+        PlanarCurve::Point(at) => at.get(),
+        other => panic!("a point, not {other:?}"),
+    });
+    let [start, end] = ends;
+    assert_eq!((end.u - start.u).hypot(end.v - start.v), 7.0);
+    assert!(result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .any(|entity| entity.id.as_str().ends_with(":start")));
+    assert!(result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .any(|entity| entity.id.as_str().ends_with(":end")));
+    native(&decode_constraint(
+        vec![line([1.0, 0.0], [0.0, 1.0], 7.0)],
+        37,
+        &[A],
+        None,
+    ));
+
+    let named = decode_specs_with_ends(
+        vec![
+            (point(1.0, 0.0), None, None),
+            (point(1.0, 7.0), None, None),
+            (line([1.0, 0.0], [0.0, 1.0], 7.0), None, Some((A, B))),
+        ],
+        &[ConstraintSpec {
+            kind: 37,
+            operands: &[C],
+            value: Some(7.0),
+            sector: None,
+            mode_integer: None,
+        }],
+    );
+    let SketchRelation::Distance {
+        a: Operand::Entity(start_id),
+        b: Operand::Entity(end_id),
+        along: Some(DistanceAxis::Aligned),
+        doubled: None,
+        value,
+    } = stated(&named)
+    else {
+        panic!("a distance between the named ends");
+    };
+    assert_eq!(
+        dimension_scalar(&named, value, cadmpeg_ir::scalar::Length::get),
+        7.0
+    );
+    let named_entity = |id: &cadmpeg_ir::design::ids::SketchEntityId| {
+        named
+            .ir()
+            .design
+            .sketch_entities
+            .iter()
+            .find(|item| item.id == *id)
+            .expect("named endpoint")
+    };
+    let (start_ent, end_ent) = (named_entity(start_id), named_entity(end_id));
+    assert_eq!(named.ir().design.sketch_entities.len(), 3);
+    assert!(start_ent.native_ref.is_some() && end_ent.native_ref.is_some());
+    assert!(matches!(
+        curve(&named, &Operand::Entity(start_id.clone())),
+        PlanarCurve::Point(at) if [at.get().u, at.get().v] == [1.0, 0.0]
+    ));
+    assert!(matches!(
+        curve(&named, &Operand::Entity(end_id.clone())),
+        PlanarCurve::Point(at) if [at.get().u, at.get().v] == [1.0, 7.0]
+    ));
+    assert!(named.ir().design.sketch_entities.iter().all(|item| !item
+        .id
+        .as_str()
+        .ends_with(":start")
+        && !item.id.as_str().ends_with(":end")));
+    let role_of = |item: &cadmpeg_ir::design::ops::sketch::SketchEntity<Planar>| {
+        item.roles
+            .iter()
+            .map(|role| role.role.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(role_of(start_ent), vec![DefiningRole::Start]);
+    assert_eq!(role_of(end_ent), vec![DefiningRole::End]);
 }
 
 /// Type 32 transfers as `Fixed` with `design.sketch-fixed-assumed`. An operand
@@ -820,6 +949,104 @@ fn angle_constraint_reads_orientation_and_side_sector() {
         };
         assert_eq!(*sector, expected, "ori={ori} side={side}");
     }
+
+    // Stored attributes refer to DataBloc unit directions: (1, 0) at 0° and
+    // (cos 30°, sin 30°) at 30°, so (ori=1, side=1) stores 30° (or 330° for side=2).
+    let d2 = [30.0_f64.to_radians().cos(), 30.0_f64.to_radians().sin()];
+    for (rev1, rev2, ori, side, angle_deg, expected_rev, expected_cw) in [
+        (false, false, 1, 1, 30.0, false, false),
+        (true, false, 1, 1, 30.0, true, false),
+        (false, true, 1, 1, 30.0, true, false),
+        (true, true, 1, 1, 30.0, false, false),
+        (true, false, 1, 2, 330.0, true, true),
+    ] {
+        let mk = |dir: [f64; 2], rev: bool| {
+            let (bounds, sense) = if rev {
+                ([3.0, 0.0], -1.0)
+            } else {
+                ([0.0, 3.0], 1.0)
+            };
+            (directed_line([0.0, 0.0], dir, bounds, sense), None)
+        };
+        let result = decode_specs(
+            vec![mk([1.0, 0.0], rev1), mk(d2, rev2)],
+            &[ConstraintSpec {
+                kind: 38,
+                operands: &[A, B],
+                value: Some(angle_deg),
+                sector: Some((ori, side)),
+                mode_integer: None,
+            }],
+        );
+        let SketchRelation::Angle {
+            between: AngleOperands::Between([op_a, op_b]),
+            sector:
+                Some(AngleSector::Directed {
+                    second_reversed,
+                    clockwise,
+                }),
+            value,
+        } = stated(&result)
+        else {
+            panic!("directed angle for rev1={rev1} rev2={rev2}");
+        };
+        assert_eq!(
+            (*second_reversed, *clockwise),
+            (expected_rev, expected_cw),
+            "rev1={rev1} rev2={rev2} ori={ori} side={side}"
+        );
+        let dir = |op: &Operand<Planar>| {
+            let PlanarCurve::Line { start, end } = curve(&result, op) else {
+                panic!("a line");
+            };
+            let (du, dv) = (end.get().u - start.get().u, end.get().v - start.get().v);
+            let len = du.hypot(dv);
+            (du / len, dv / len)
+        };
+        let (u, mut v) = (dir(op_a), dir(op_b));
+        if *second_reversed {
+            v = (-v.0, -v.1);
+        }
+        let ccw = (u.0 * v.1 - u.1 * v.0)
+            .atan2(u.0 * v.0 + u.1 * v.1)
+            .rem_euclid(std::f64::consts::TAU);
+        let computed = if *clockwise {
+            (-ccw).rem_euclid(std::f64::consts::TAU)
+        } else {
+            ccw
+        };
+        let target = dimension_scalar(&result, value, cadmpeg_ir::scalar::Angle::get);
+        assert!(
+            ((computed - target + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                - std::f64::consts::PI)
+                .abs()
+                < 1e-12,
+            "rev1={rev1} rev2={rev2} computed={computed} target={target}"
+        );
+    }
+
+    // Reversed line against the horizontal axis (sense +1): raw 30° -> 0° is
+    // 330° CCW; from the reversed line direction (210°) to -X (180°) is 330°.
+    let axis_result = decode_specs(
+        vec![(directed_line([0.0, 0.0], d2, [3.0, 0.0], -1.0), None)],
+        &[ConstraintSpec {
+            kind: 38,
+            operands: &[A, H],
+            value: Some(330.0),
+            sector: Some((1, 1)),
+            mode_integer: None,
+        }],
+    );
+    assert!(matches!(
+        stated(&axis_result),
+        SketchRelation::Angle {
+            sector: Some(AngleSector::Directed {
+                second_reversed: true,
+                clockwise: false,
+            }),
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -953,8 +1180,8 @@ fn point_at_center_uses_named_center_or_mints_one() {
         SketchRelation::Coincident { .. }
     ));
 
-    // Unread named Center -> constraint stays unstated.
-    native(&decode_specs(
+    // Unread named Center -> uses minted `:center` at the circle's known center.
+    let unread_center = decode_specs(
         vec![
             (circle(1.0, 2.0, 3.0), Some(SUPPORT_ID)),
             (point(1.0, 2.0), None),
@@ -966,43 +1193,90 @@ fn point_at_center_uses_named_center_or_mints_one() {
             sector: None,
             mode_integer: None,
         }],
+    );
+    assert!(matches!(
+        stated(&unread_center),
+        SketchRelation::Coincident {
+            b: Operand::Entity(id),
+            ..
+        } if id.as_str().ends_with(":center")
+    ));
+
+    // Named Center at the wrong position -> does not stand there; mints `:center`.
+    let mismatched_center = decode_specs(
+        vec![
+            (point(9.0, 9.0), None),
+            (circle(1.0, 2.0, 3.0), Some(A)),
+            (point(1.0, 2.0), None),
+        ],
+        &[ConstraintSpec {
+            kind: 35,
+            operands: &[C, B],
+            value: None,
+            sector: None,
+            mode_integer: None,
+        }],
+    );
+    assert!(matches!(
+        stated(&mismatched_center),
+        SketchRelation::Coincident {
+            b: Operand::Entity(id),
+            ..
+        } if id.as_str().ends_with(":center")
     ));
 }
 
 #[test]
 fn constraint_value_binds_parameter_and_respects_mode_integer() {
-    for (mode, expect_driven) in [(1, false), (2, true)] {
-        let result = decode_specs(
+    for (curves, kind, operands) in [
+        (
             vec![(line([0.0, 0.0], [1.0, 0.0], 7.0), None)],
-            &[ConstraintSpec {
-                kind: 37,
-                operands: &[A],
-                value: Some(7.0),
-                sector: None,
-                mode_integer: Some(mode),
-            }],
-        );
-        let SketchRelation::Length {
-            value: Dimension::Parameter(param_id),
-            ..
-        } = stated(&result)
-        else {
-            panic!("length must bind its owned parameter");
-        };
-        let parameter = result
-            .ir()
-            .design
-            .parameters
-            .iter()
-            .find(|parameter| parameter.id == *param_id)
-            .expect("bound parameter");
-        if expect_driven {
-            assert_eq!(parameter.definition, ParameterDefinition::Driven);
-        } else {
-            assert!(matches!(
-                parameter.definition,
-                ParameterDefinition::Expression(_)
-            ));
+            37,
+            &[A][..],
+        ),
+        (
+            vec![
+                (point(0.0, 0.0), None),
+                (line([0.0, 7.0], [1.0, 0.0], 3.0), None),
+            ],
+            33,
+            &[A, B][..],
+        ),
+    ] {
+        for (mode, expect_driven) in [(1, false), (2, true)] {
+            let result = decode_specs(
+                curves.clone(),
+                &[ConstraintSpec {
+                    kind,
+                    operands,
+                    value: Some(7.0),
+                    sector: None,
+                    mode_integer: Some(mode),
+                }],
+            );
+            let SketchRelation::Distance {
+                along: Some(DistanceAxis::Aligned),
+                value: Dimension::Parameter(param_id),
+                ..
+            } = stated(&result)
+            else {
+                panic!("kind {kind} must bind its owned parameter as an aligned distance");
+            };
+            let parameter = result
+                .ir()
+                .design
+                .parameters
+                .iter()
+                .find(|parameter| parameter.id == *param_id)
+                .expect("bound parameter");
+            if expect_driven {
+                assert_eq!(parameter.definition, ParameterDefinition::Driven);
+            } else {
+                assert!(matches!(
+                    parameter.definition,
+                    ParameterDefinition::Expression(_)
+                ));
+            }
         }
     }
 }

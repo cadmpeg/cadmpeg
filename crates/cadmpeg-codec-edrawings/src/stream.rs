@@ -19,6 +19,7 @@
 
 use cadmpeg_container::compression::inflate_zlib_member;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
+use cadmpeg_core::text::decimal_number;
 use cadmpeg_core::CodecError;
 
 #[cfg(test)]
@@ -163,11 +164,7 @@ fn read_comment(member: &mut View<'_>) -> Result<StreamVersion, CodecError> {
     let text = std::str::from_utf8(&line)
         .map_err(|_| CodecError::Malformed("the HSF comment line is not ASCII".into()))?
         .trim_end_matches(' ');
-    let parse_part = |part: &str| {
-        (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| part.parse::<u16>().ok())
-            .flatten()
-    };
+    let parse_part = decimal_number::<u16>;
     match text.split_once('.') {
         Some((major_text, minor_text)) => match (parse_part(major_text), parse_part(minor_text)) {
             (Some(major), Some(minor)) => Ok(StreamVersion {

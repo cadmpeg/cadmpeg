@@ -15,7 +15,8 @@ use crate::test_support::{
 };
 use crate::XtCodec;
 use cadmpeg_parasolid::test_support::transmit::{
-    finish_transmit_stream, general_acorn_and_wire_stream, ShellVertexCase, TRANSFERABLE_WIRE_TEXT,
+    circle_wire_stream, finish_transmit_stream, general_acorn_and_wire_stream, ShellVertexCase,
+    WireCircle, TRANSFERABLE_WIRE_TEXT,
 };
 
 fn decode(bytes: &[u8]) -> Result<DecodeResult, DecodeFailure> {
@@ -327,6 +328,52 @@ fn an_assembly_places_its_body_once_per_instance() {
             && !(loss.code == XtLossCode::GeometryFamilyNotTransferred.kind()
                 && (loss.message.contains("ASSEMBLY") || loss.message.contains("INSTANCE")))
     }));
+    let report = cadmpeg_ir::validate::validate_neutral(decoded.ir()).unwrap();
+    assert!(!report
+        .findings
+        .iter()
+        .any(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks));
+}
+
+/// The start and end vertex positions of the sole edge of a wire body, which
+/// lies on a curve.
+fn wire_ends(model: &cadmpeg_ir::document::Topology) -> [[f64; 3]; 2] {
+    let [edge] = model.edges.as_slice() else {
+        panic!("{} edges", model.edges.len());
+    };
+    assert!(edge.curve().is_some());
+    let position = |id: Option<&cadmpeg_ir::ids::VertexId>| {
+        let vertex = model.vertices.iter().find(|row| Some(&row.id) == id);
+        let point = &vertex.unwrap().point;
+        let point = model.points.iter().find(|row| row.id == *point);
+        let point = point.unwrap().position().get();
+        [point.x, point.y, point.z]
+    };
+    [position(edge.start()), position(edge.end())]
+}
+
+fn circle_wire(circle: WireCircle) -> DecodeResult {
+    let stream = finish_transmit_stream(circle_wire_stream(circle));
+    decode(&transmit_file("binary", "\n", &stream)).unwrap()
+}
+
+#[test]
+fn a_wire_arc_runs_along_its_curve_under_each_stored_sense() {
+    let [at_opening, at_fin] = [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+    for (curve, fin, expected) in [
+        (b'+', b'+', [at_opening, at_fin]),
+        (b'-', b'+', [at_fin, at_opening]),
+        (b'+', b'-', [at_fin, at_opening]),
+        (b'-', b'-', [at_opening, at_fin]),
+    ] {
+        let decoded = circle_wire(WireCircle {
+            curve,
+            fin,
+            ring: false,
+        });
+        let ends = wire_ends(&decoded.ir().geometry);
+        assert_eq!(ends, expected, "curve {curve}, fin {fin}");
+    }
 }
 
 /// The millimetre tolerance of a position that passes through metres.
@@ -681,3 +728,18 @@ fn null_owner_free_vertex_chain_is_kept() {
 
 mod mesh_body;
 mod writer;
+
+#[test]
+fn a_rejected_intersection_construction_charges_a_loss_that_counts_it() {
+    use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+    use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream;
+
+    let mut stream = two_support_charted_intersection_curve_stream();
+    let construction = cadmpeg_core::bytes::find(&stream, &[0, 38, 0, 12]).unwrap();
+    put_ref(&mut stream, construction + 19, 998);
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == XtLossCode::GeometryCarrierNotTransferred.kind()
+            && loss.message.contains("1 with missing support")
+    }));
+}

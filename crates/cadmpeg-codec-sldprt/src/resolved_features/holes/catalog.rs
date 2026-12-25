@@ -7,6 +7,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::StandardSize;
 
+use crate::framed_string::text_at;
 use crate::layout::{hole_wizard_data_header as header, hole_wizard_second_data_form as second};
 
 /// The end condition that the data header states.
@@ -139,21 +140,8 @@ impl HoleData {
 }
 
 fn text(bytes: &mut &[u8]) -> Option<String> {
-    let tail = bytes.strip_prefix(&[0xff, 0xfe, 0xff])?;
-    let (&length, mut tail) = tail.split_first()?;
-    let length = if length == 0xff {
-        let length = usize::from(View::u16_le_at(tail, 0)?);
-        tail = tail.get(2..)?;
-        length
-    } else {
-        usize::from(length)
-    };
-    let end = length.checked_mul(2)?;
-    let units = tail.get(..end)?;
-    let value = std::char::decode_utf16(super::super::names::utf16_units(units))
-        .collect::<Result<String, _>>()
-        .ok()?;
-    *bytes = tail.get(end..)?;
+    let (value, end) = text_at(bytes, 0)?;
+    *bytes = bytes.get(end..)?;
     Some(value)
 }
 

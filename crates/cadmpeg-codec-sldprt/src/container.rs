@@ -12,9 +12,7 @@ use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, Ve
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
-use cadmpeg_container::compression::{
-    explode_dcl_owned, inflate_deflate_owned, inflate_zlib_member_owned,
-};
+use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
     index_from_u32, u64_from_index, ArenaClass, DecodeContext, ExpandSpec, View,
@@ -34,6 +32,7 @@ use crate::layout::cache_cell_header as cache_hdr;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::tail_directory_entry as dir_ent;
 use crate::layout::zlb_wrapper_header as zlb_hdr;
+use crate::parasolid::ZlibFrame;
 
 /// Marker shared by block, cache-cell, and directory frames.
 pub(crate) const MARKER: [u8; 6] = block_hdr::MARKER_VALUE;
@@ -1083,42 +1082,13 @@ fn decode_wrapped_payload(
     source: View<'_>,
 ) -> Result<Option<Vec<u8>>, CodecError> {
     let payload = source.window();
-    if payload.get(..WRAPPED_PAYLOAD_MAGIC.len()) != Some(&WRAPPED_PAYLOAD_MAGIC) {
+    if !payload.starts_with(&WRAPPED_PAYLOAD_MAGIC) {
         return Ok(None);
     }
-    let Some(uncompressed_size) =
-        View::u32_le_at(payload, zlb_hdr::UNCOMPRESSED_SIZE).map(u64::from)
-    else {
-        return Ok(None);
-    };
-    let Some(compressed_size) = View::u32_le_at(payload, zlb_hdr::ZLIB_MEMBER_SIZE)
-        .and_then(|size| usize::try_from(size).ok())
-    else {
-        return Ok(None);
-    };
-    if uncompressed_size == 0 || compressed_size == 0 {
-        return Ok(None);
+    match ZlibFrame::at(payload, WRAPPED_PAYLOAD_MAGIC.len()) {
+        Some(frame) if !frame.is_empty() => frame.expand(ctx, payload),
+        _ => Ok(None),
     }
-    let Some(member_end) = zlb_hdr::LEN.checked_add(compressed_size) else {
-        return Ok(None);
-    };
-    if payload.get(zlb_hdr::LEN..member_end).is_none() {
-        return Ok(None);
-    }
-    let Some(member) = source.child(source.start() + zlb_hdr::LEN, source.start() + member_end)
-    else {
-        return Ok(None);
-    };
-    let (decoded, consumed) =
-        match inflate_zlib_member_owned(ctx, member, ExpandSpec::Exact(uncompressed_size)) {
-            Ok(result) => result,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => return Ok(None),
-        };
-    if consumed != compressed_size {
-        return Ok(None);
-    }
-    Ok(Some(decoded))
 }
 
 /// A block plus the preamble length needed to advance past it.

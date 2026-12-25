@@ -15,6 +15,7 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::container::{ContainerScan, Section};
 use crate::design_read::configurations::Configuration;
 use crate::design_read::DesignRead;
+use crate::framed_string;
 use crate::layout::{
     identity_hop_body as hop, visual_component_body_prefix as body_prefix,
     visual_states_feature_appearance_prefix as record,
@@ -71,31 +72,6 @@ fn merge(choices: &mut BTreeMap<FaceId, Choice>, face: FaceId, incoming: Choice)
     }
 }
 
-fn framed_string(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    at: usize,
-) -> Result<Option<(String, usize)>, CodecError> {
-    let Some(marker_end) = at.checked_add(3) else {
-        return Ok(None);
-    };
-    if bytes.get(at..marker_end) != Some(&[0xff, 0xfe, 0xff]) {
-        return Ok(None);
-    }
-    let Some(count) = bytes.get(at + 3).map(|n| usize::from(*n)) else {
-        return Ok(None);
-    };
-    let end = at + 4 + count * 2;
-    let Some(raw) = bytes.get(at + 4..end) else {
-        return Ok(None);
-    };
-    match ctx.utf16le_text(raw, count, false, "decode native appearance state key") {
-        Ok(value) => Ok(Some((value, end))),
-        Err(CodecError::Malformed(_)) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
 /// The configuration whose exact name prefixes `key`, where that name is the
 /// only one that does.
 fn named_configuration<'a>(
@@ -134,10 +110,10 @@ fn selected_bodies(
     {
         let part = &bytes[class.content.start()..class.content.end()];
         for (at, marker) in part.windows(3).enumerate() {
-            if marker != [0xff, 0xfe, 0xff] {
+            if marker != framed_string::MARKER {
                 continue;
             }
-            if let Some((key, _)) = framed_string(ctx, part, at)? {
+            if let Some((key, _)) = framed_string::string_at(ctx, part, at)? {
                 if !key.is_empty() {
                     keys.push(key);
                 }

@@ -7,11 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::{
-    AxisValue, Construction, ConstructionInput, ConstructionKind, FrameValue, InputReference,
-    PlaneValue,
-};
-use cadmpeg_ir::design::container::{Container, UnorderedKind};
+use cadmpeg_ir::design::construction::{AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
@@ -21,8 +17,6 @@ use cadmpeg_ir::design::ops::shared::{
     Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
     Picks, Selection, StepRef, Witness,
@@ -88,8 +82,11 @@ pub(super) fn emit(
     if features.is_empty() && grounded.is_empty() {
         return Ok(());
     }
-    let scope = scope(ctx, ir, root)?;
-    let occurrences = &mut ir.design.scopes[scope].occurrences;
+    let mut scopes = ir.design.scopes.iter();
+    if scopes.all(|scope| scope.definition != *root) {
+        ctx.charge_entities(1, "catia product design scope")?;
+    }
+    let occurrences = &mut ir.scope_entry(root).occurrences;
     for occurrence in grounded {
         ctx.charge_entities(1, "catia grounded occurrence")?;
         occurrences.entry(occurrence).or_default().grounded = Some(true);
@@ -106,40 +103,8 @@ pub(super) fn emit(
         &cadmpeg_ir::identity_namespace!("catia", "product", "container"),
         cadmpeg_ir::identity_key!("constraints"),
     ));
-    ir.design.containers.push(Container::Unordered {
-        name: None,
-        id: group.clone(),
-        kind: UnorderedKind::Group,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-    });
-    ir.design.features.extend(features);
-    ir.design.scopes[scope].roots.push(group);
+    ir.add_scope_group(root, group, features);
     Ok(())
-}
-
-/// The index of the design scope of `definition`, stated here where the
-/// decode states none.
-fn scope(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    definition: &ProductDefinitionId,
-) -> Result<usize, CodecError> {
-    let stored = ir
-        .design
-        .scopes
-        .iter()
-        .position(|scope| scope.definition == *definition);
-    if let Some(index) = stored {
-        return Ok(index);
-    }
-    ctx.charge_entities(1, "catia product design scope")?;
-    let mut scope = DesignScope::new(definition.clone());
-    scope.unproduced = ir.unproduced_bodies(&scope);
-    ir.design.scopes.push(scope);
-    Ok(ir.design.scopes.len() - 1)
 }
 
 fn feature(
@@ -323,38 +288,24 @@ fn connector(element: &Element) -> JointConnector {
     match carrier {
         NamedCarrier::Plane(plane) => {
             let normal = *plane.frame().axis();
-            JointConnector::Plane(construction(
+            JointConnector::Plane(Construction::on_pick(
+                None,
                 pick,
-                PlaneValue {
+                Some(PlaneValue {
                     origin: plane.origin(),
                     normal: if reversed { normal.negated() } else { normal },
                     x_axis: *plane.frame().reference(),
-                },
+                }),
             ))
         }
-        NamedCarrier::Line { origin, direction } => {
-            JointConnector::Axis(construction(pick, AxisValue { origin, direction }))
+        NamedCarrier::Line { origin, direction } => JointConnector::Axis(Construction::on_pick(
+            None,
+            pick,
+            Some(AxisValue { origin, direction }),
+        )),
+        NamedCarrier::Point(point) => {
+            JointConnector::Point(Construction::on_pick(None, pick, Some(point)))
         }
-        NamedCarrier::Point(point) => JointConnector::Point(construction(pick, point)),
-    }
-}
-
-fn construction<K: ConstructionKind>(
-    pick: OrderedSelection,
-    resolved: K::Value,
-) -> Construction<K> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(pick)),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: Some(resolved),
-        resolved_in: BTreeMap::new(),
     }
 }
 

@@ -87,7 +87,8 @@ pub(super) fn read_states_compact(
         });
         let beside = active_range.map(|(start, limit)| {
             move |local: &DecodeContext<'_>| {
-                cadmpeg_asm::sab::frame(local, bytes, start, limit, width, None).ok()
+                cadmpeg_asm::sab::frame_parallel(local, bytes, start, limit, width, None, workers)
+                    .ok()
             }
         });
         let (forks, active_fork) = ctx.fork_each_beside(

@@ -24,6 +24,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::compact_matrix::CompactMatrix;
+use crate::reader::Cursor;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
 use crate::rse::{DatabaseState, RecordReferenceTargets, RseInventory, SegmentKind};
@@ -152,9 +153,6 @@ pub(crate) const MM_PER_CM: f64 = 10.0;
 /// The most units a counted text of these records stores.
 // resource-cap: MAX_TEXT_UNITS = 2
 const MAX_TEXT_UNITS: usize = 256;
-/// The most references a counted list of these records stores.
-// resource-cap: MAX_LIST_REFERENCES = 2
-const MAX_LIST_REFERENCES: usize = 64;
 
 /// The field offsets of the constraint records of one save major version.
 ///
@@ -576,121 +574,14 @@ fn is_side_type(type_id: [u8; 16]) -> bool {
         || type_id == CONSTRAINT_SIDE_IMATE_TYPE
 }
 
-/// A cursor over a record payload.
-struct Cursor<'a> {
-    source: View<'a>,
-}
-
-impl<'a> Cursor<'a> {
-    const fn new(source: View<'a>) -> Self {
-        Self { source }
-    }
-
-    fn u8(&mut self, field: &'static str) -> Result<u8, CodecError> {
-        crate::reader::u8(&mut self.source, field)
-    }
-
-    fn u16(&mut self, field: &'static str) -> Result<u16, CodecError> {
-        crate::reader::u16(&mut self.source, field)
-    }
-
-    fn u32(&mut self, field: &'static str) -> Result<u32, CodecError> {
-        crate::reader::u32(&mut self.source, field)
-    }
-
-    fn f64(&mut self, field: &'static str) -> Result<f64, CodecError> {
-        let value = self
-            .source
-            .req_f64_le()
-            .map_err(|error| error.during(field))?;
-        finite(value, field)
-    }
-
-    fn skip(&mut self, len: usize, field: &'static str) -> Result<(), CodecError> {
-        self.source
-            .skip(len)
-            .ok_or_else(|| CodecError::malformed(format_args!("truncated Inventor {field}")))
-    }
-
-    /// The offset of the next unread byte from the start of the record payload.
-    fn payload_offset(&self) -> usize {
-        self.source.position() - self.source.start()
-    }
-
-    /// The bytes from the cursor to the end of the payload.
-    fn remaining(&mut self, field: &'static str) -> Result<View<'a>, CodecError> {
-        crate::reader::take_rest(&mut self.source, field)
-    }
-}
-
-/// A finite f64 or a malformed error that names the field.
-fn finite(value: f64, field: &'static str) -> Result<f64, CodecError> {
-    if value.is_finite() {
-        Ok(value)
-    } else {
-        Err(CodecError::malformed(format_args!(
-            "Inventor {field} is not finite"
-        )))
-    }
-}
-
-/// Reads a little-endian u16 at `offset` of the payload `view`.
-fn u16_at(view: View<'_>, offset: usize, field: &'static str) -> Result<u16, CodecError> {
-    let mut child = child_at(view, offset, 2, field)?;
-    crate::reader::u16(&mut child, field)
-}
-
-/// Reads a little-endian u32 at `offset` of the payload `view`.
-fn u32_at(view: View<'_>, offset: usize, field: &'static str) -> Result<u32, CodecError> {
-    let mut child = child_at(view, offset, 4, field)?;
-    crate::reader::u32(&mut child, field)
-}
-
-/// Reads a little-endian f64 at `offset` of the payload `view`.
-fn f64_at(view: View<'_>, offset: usize, field: &'static str) -> Result<f64, CodecError> {
-    let mut child = child_at(view, offset, 8, field)?;
-    let value = child.req_f64_le().map_err(|error| error.during(field))?;
-    finite(value, field)
-}
-
-/// The `len`-byte window at `offset` of the payload `view`.
-fn child_at<'a>(
-    view: View<'a>,
+/// A cursor at `offset` of the record `payload`.
+fn cursor_at<'a>(
+    payload: View<'a>,
     offset: usize,
-    len: usize,
     field: &'static str,
-) -> Result<View<'a>, CodecError> {
-    let start = view.start() + offset;
-    view.child(start, start + len)
-        .ok_or_else(|| CodecError::truncated(view.location_at(start), field))
-}
-
-/// Reads a counted list of record references: marker u16 2, signature u16
-/// 0x3000, count u32, two metadata u32 when the count is nonzero, then the
-/// references.
-fn read_list(cursor: &mut Cursor<'_>, field: &'static str) -> Result<Vec<u32>, CodecError> {
-    let marker = cursor.u16(field)?;
-    let signature = cursor.u16(field)?;
-    if marker != 2 || signature != 0x3000 {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor {field} marker is {marker:#06x}/{signature:#06x}, expected 0x0002/0x3000"
-        )));
-    }
-    let count = usize::try_from(cursor.u32(field)?)
-        .map_err(|_| CodecError::malformed(format_args!("Inventor {field} count is too large")))?;
-    if count > MAX_LIST_REFERENCES {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor {field} count {count} exceeds {MAX_LIST_REFERENCES}"
-        )));
-    }
-    if count != 0 {
-        cursor.skip(8, field)?;
-    }
-    let mut references = Vec::with_capacity(count);
-    for _ in 0..count {
-        references.push(cursor.u32(field)?);
-    }
-    Ok(references)
+) -> Result<Cursor<'a>, CodecError> {
+    let view = crate::reader::at(payload, payload.start() + offset, field)?;
+    Ok(Cursor::scoped("Inventor", view))
 }
 
 /// Resolves a record reference in the segment and requires the selected
@@ -729,7 +620,7 @@ fn parse_node_header<'a>(
     record: RecordRef<'a>,
     epoch: Epoch,
 ) -> Result<PartialNode<'a>, CodecError> {
-    let mut cursor = Cursor::new(record.payload);
+    let mut cursor = Cursor::scoped("Inventor", record.payload);
     let header_value = cursor.u32("constraint header value")?;
     let header_id = cursor.u16("constraint header id")?;
     let label_reference = cursor.u32("constraint label reference")?;
@@ -763,20 +654,20 @@ fn parse_node_header<'a>(
             "Inventor constraint group reference is null",
         ));
     }
-    if cursor.payload_offset() != epoch.node_kind_offset {
+    if cursor.position() != epoch.node_kind_offset {
         return Err(CodecError::malformed(format_args!(
             "Inventor constraint header ends at byte {}, expected {}",
-            cursor.payload_offset(),
+            cursor.position(),
             epoch.node_kind_offset
         )));
     }
     let kind = cursor.u8("constraint kind")?;
-    let side_refs = read_list(&mut cursor, "constraint sides")?;
-    let holder_refs = read_list(&mut cursor, "constraint parameter holders")?;
+    let side_refs = cursor.words("constraint sides")?;
+    let holder_refs = cursor.words("constraint parameter holders")?;
     let status = cursor.u8("constraint status")?;
     let number = cursor.u32("constraint number")?;
     let bits = cursor.u32("constraint bits")?;
-    let suffix = cursor.remaining("constraint suffix")?;
+    let suffix = cursor.rest("constraint suffix")?;
     let mut side_ordinals = Vec::with_capacity(side_refs.len());
     for reference in side_refs {
         let ordinal = segment.resolve(reference).ok_or_else(|| {
@@ -919,13 +810,13 @@ fn parse_side<'a>(
             payload.window().len()
         )));
     }
-    let mut cursor = Cursor::new(payload);
+    let mut cursor = Cursor::scoped("Inventor", payload);
     let header_value = cursor.u32("constraint side header value")?;
     let header_id = cursor.u16("constraint side header id")?;
     let occurrence_reference = cursor.u32("constraint side occurrence reference")?;
     let copy_reference = cursor.u32("constraint side copy reference")?;
     cursor.u32("constraint side state word")?;
-    let suffix = cursor.remaining("constraint side suffix")?;
+    let suffix = cursor.rest("constraint side suffix")?;
     // The occurrence state record the reference selects; zero reference means
     // the side names no occurrence.
     let occurrence_ordinal = resolve_typed(
@@ -952,11 +843,12 @@ fn parse_side<'a>(
             copy_payload.window().len()
         )));
     }
-    let context_reference = u32_at(
+    let context_reference = cursor_at(
         copy_payload,
         epoch.copy_context_offset,
         "geometry copy context",
-    )?;
+    )?
+    .u32("geometry copy context")?;
     let (path, levels) = match resolve_typed(
         segment,
         context_reference,
@@ -1021,28 +913,15 @@ fn read_context(
     }
     let at =
         at.ok_or_else(|| CodecError::malformed("Inventor context record stores no \"DCx\" label"))?;
-    let label_count = u32_at(payload, at - 4, "context label count")?;
+    let mut cursor = cursor_at(payload, at - 4, "context label count")?;
+    let label_count = cursor.u32("context label count")?;
     if label_count != 3 {
         return Err(CodecError::malformed(format_args!(
             "Inventor context label count is {label_count}, expected 3"
         )));
     }
-    let count = usize::try_from(u32_at(payload, at + needle.len(), "context path count")?)
-        .map_err(|_| CodecError::malformed("Inventor context path count is too large"))?;
-    if count > MAX_TEXT_UNITS {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor context path count {count} exceeds {MAX_TEXT_UNITS}"
-        )));
-    }
-    let text_at = at + needle.len() + 4;
-    let mut text_view = child_at(payload, text_at, 2 * count, "context path")?;
-    let text = crate::reader::utf16_text(
-        ctx,
-        &mut text_view,
-        count,
-        "context path",
-        "retain Inventor assembly constraint path",
-    )?;
+    cursor.skip(needle.len(), "context label")?;
+    let text = cursor.utf16_max(ctx, "context path", MAX_TEXT_UNITS)?;
     let mut path = Vec::new();
     if !text.is_empty() {
         for part in text.split(':') {
@@ -1054,63 +933,29 @@ fn read_context(
             path.push(id);
         }
     }
-    let levels = context_levels(payload, text_at + 2 * count, path.len());
+    let levels = context_levels(cursor, path.len());
     Ok((path, levels))
 }
 
 /// The level matrices of a context tail, or `None` when the tail is absent
 /// or does not match. A one-step path that stores a single identity matrix
 /// yields an empty list: that matrix is not a placement.
-fn context_levels(payload: View<'_>, tail_at: usize, steps: usize) -> Option<Vec<CompactMatrix>> {
-    let tail_len = payload.window().len().checked_sub(tail_at)?;
-    if tail_len < 22 {
+fn context_levels(mut tail: Cursor<'_>, steps: usize) -> Option<Vec<CompactMatrix>> {
+    if tail.u16("context tail version").ok()? != 1 {
         return None;
     }
-    if u16_at(payload, tail_at, "context tail version").ok()? != 1 {
+    tail.skip(8, "context tail state").ok()?;
+    if tail.u32("context tail word").ok()? != 0 {
         return None;
     }
-    if u32_at(payload, tail_at.checked_add(10)?, "context tail word").ok()? != 0 {
-        return None;
-    }
-    let list_at = tail_at.checked_add(14)?;
-    if u16_at(payload, list_at, "context tail list marker").ok()? != 2
-        || u16_at(
-            payload,
-            list_at.checked_add(2)?,
-            "context tail list signature",
-        )
-        .ok()?
-            != 0x3000
-    {
-        return None;
-    }
-    let list_count =
-        usize::try_from(u32_at(payload, list_at.checked_add(4)?, "context tail list count").ok()?)
-            .ok()?;
-    if list_count > MAX_LIST_REFERENCES {
-        return None;
-    }
-    let mut cursor: usize = 22;
-    if list_count != 0 {
-        cursor = cursor.checked_add(8)?;
-    }
-    let mut matrices = Vec::with_capacity(list_count);
-    for _ in 0..list_count {
-        let (matrix, next) = read_compact_matrix(payload, tail_at.checked_add(cursor)?)?;
-        matrices.push(matrix);
-        cursor = next.checked_sub(tail_at)?;
-    }
-    let trailer_at = tail_at.checked_add(cursor)?;
-    if trailer_at.checked_add(1)? != payload.window().len() {
-        return None;
-    }
-    let mut trailer = child_at(payload, trailer_at, 1, "context tail trailer").ok()?;
-    if !matches!(
-        crate::reader::u8(&mut trailer, "context tail trailer").ok(),
-        Some(0 | 1)
-    ) {
-        return None;
-    }
+    let (list_count, _) = tail
+        .list_head(2, 4, "context tail list", Cursor::u32_array::<2>)
+        .ok()?;
+    let matrices = (0..list_count)
+        .map(|_| level_matrix(&mut tail))
+        .collect::<Option<Vec<_>>>()?;
+    tail.boolean("context tail trailer").ok()?;
+    tail.finish("context").ok()?;
     // An empty path has no later step. That is not a matrix count.
     let expected = steps.checked_sub(1)?;
     if list_count == expected {
@@ -1122,34 +967,10 @@ fn context_levels(payload: View<'_>, tail_at: usize, steps: usize) -> Option<Vec
     None
 }
 
-/// A compact matrix at `offset`, and the offset of the byte after it.
-fn read_compact_matrix(payload: View<'_>, offset: usize) -> Option<(CompactMatrix, usize)> {
-    let value_mask = u16_at(payload, offset, "compact matrix value mask").ok()?;
-    let zero_mask = u16_at(payload, offset.checked_add(2)?, "compact matrix zero mask").ok()?;
-    let explicit = (0..16)
-        .filter(|index| {
-            let bit = 1u16 << index;
-            value_mask & bit == 0 && zero_mask & bit == 0
-        })
-        .count();
-    let cursor = offset.checked_add(4)?;
-    let end = cursor.checked_add(explicit.checked_mul(8)?)?;
-    if end > payload.window().len() {
-        return None;
-    }
-    let mut next = 0;
-    let matrix = CompactMatrix::try_new(value_mask, zero_mask, |_index| {
-        let start = cursor + next;
-        next += 8;
-        let value = f64_at(payload, start, "compact matrix cell")?;
-        FiniteReal::new(value)
-            .ok_or_else(|| CodecError::malformed("Inventor compact matrix cell is not finite"))
-    })
-    .ok()?;
-    if matrix.rows()[3] != [0.0, 0.0, 0.0, 1.0] {
-        return None;
-    }
-    Some((matrix, end))
+/// A compact matrix whose bottom row is that of a placement.
+fn level_matrix(cursor: &mut Cursor<'_>) -> Option<CompactMatrix> {
+    let matrix = cursor.compact_matrix().ok()?;
+    (matrix.rows()[3] == [0.0, 0.0, 0.0, 1.0]).then_some(matrix)
 }
 
 fn is_identity(matrix: &CompactMatrix) -> bool {
@@ -1176,7 +997,7 @@ fn parse_holder<'a>(
             payload.window().len()
         )));
     }
-    let mut cursor = Cursor::new(payload);
+    let mut cursor = Cursor::scoped("Inventor", payload);
     cursor.u32("parameter holder header value")?;
     cursor.u16("parameter holder header id")?;
     let role = cursor.u16("parameter holder role")?;
@@ -1206,34 +1027,17 @@ fn parse_parameter(
     record: RecordRef<'_>,
     epoch: Epoch,
 ) -> Result<AssemblyParameter, CodecError> {
-    let payload = record.payload;
-    let name_offset = epoch.parameter_name_offset;
-    if payload.window().len() < name_offset + 4 {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor parameter record is {} bytes, too short for its name",
-            payload.window().len()
-        )));
-    }
-    let count = usize::try_from(u32_at(payload, name_offset, "parameter name count")?)
-        .map_err(|_| CodecError::malformed("Inventor parameter name count is too large"))?;
-    if count > MAX_TEXT_UNITS || name_offset + 4 + 2 * count + 28 > payload.window().len() {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor parameter name count {count} does not fit the record"
-        )));
-    }
-    let mut name_view = child_at(payload, name_offset + 4, 2 * count, "parameter name")?;
-    let name = crate::reader::utf16_text(
-        ctx,
-        &mut name_view,
-        count,
+    let mut cursor = cursor_at(
+        record.payload,
+        epoch.parameter_name_offset,
         "parameter name",
-        "retain Inventor assembly constraint parameter name",
     )?;
-    let fields = name_offset + 4 + 2 * count;
-    let unit_reference = u32_at(payload, fields + 4, "parameter unit reference")?;
-    let formula_reference = u32_at(payload, fields + 8, "parameter formula reference")?;
-    let nominal = f64_at(payload, fields + 12, "parameter nominal value")?;
-    let value = f64_at(payload, fields + 20, "parameter value")?;
+    let name = cursor.utf16_max(ctx, "parameter name", MAX_TEXT_UNITS)?;
+    cursor.u32("parameter value header")?;
+    let unit_reference = cursor.u32("parameter unit reference")?;
+    let formula_reference = cursor.u32("parameter formula reference")?;
+    let nominal = cursor.f64("parameter nominal value")?.get();
+    let value = cursor.f64("parameter value")?.get();
     // The unit reference selects the unit record of the parameter.
     let unit = resolve_typed(
         segment,
@@ -1268,11 +1072,9 @@ fn parse_copy(
     let len = payload.window().len();
     let data_offset = epoch.copy_data_offset();
     let triple = |offset: usize, field: &'static str| -> Result<[f64; 3], CodecError> {
-        Ok([
-            f64_at(payload, offset, field)?,
-            f64_at(payload, offset + 8, field)?,
-            f64_at(payload, offset + 16, field)?,
-        ])
+        Ok(cursor_at(payload, offset, field)?
+            .f64_array(field)?
+            .map(FiniteReal::get))
     };
     if type_id == COPY_PLANE_TYPE {
         if len < data_offset + 72 {
@@ -1286,24 +1088,16 @@ fn parse_copy(
             v: triple(len - 24, "plane v axis")?,
         })
     } else if type_id == COPY_LINE_TYPE {
-        let mut cursor = Cursor::new(payload);
+        let mut cursor = Cursor::scoped("Inventor", payload);
         cursor.skip(epoch.copy_data_offset(), "line copy header")?;
-        read_list(&mut cursor, "line copy list")?;
-        let point = [
-            cursor.f64("line point")?,
-            cursor.f64("line point")?,
-            cursor.f64("line point")?,
-        ];
-        let direction = [
-            cursor.f64("line direction")?,
-            cursor.f64("line direction")?,
-            cursor.f64("line direction")?,
-        ];
+        cursor.words("line copy list")?;
+        let point = cursor.f64_array("line point")?.map(FiniteReal::get);
+        let direction = cursor.f64_array("line direction")?.map(FiniteReal::get);
         cursor.skip(1, "line copy trailer")?;
-        if cursor.payload_offset() != len {
+        if cursor.position() != len {
             return Err(CodecError::malformed(format_args!(
                 "Inventor line copy stores {} trailing bytes",
-                len - cursor.payload_offset()
+                len - cursor.position()
             )));
         }
         Ok(GeometryCopy::Line { point, direction })
@@ -1317,19 +1111,15 @@ fn parse_copy(
             direction: triple(len - 24, "direction")?,
         })
     } else if type_id == COPY_POINT_TYPE {
-        let mut cursor = Cursor::new(payload);
+        let mut cursor = Cursor::scoped("Inventor", payload);
         cursor.skip(epoch.copy_data_offset(), "point copy header")?;
-        let point = [
-            cursor.f64("point")?,
-            cursor.f64("point")?,
-            cursor.f64("point")?,
-        ];
-        read_list(&mut cursor, "point copy first list")?;
-        read_list(&mut cursor, "point copy second list")?;
-        if cursor.payload_offset() != len {
+        let point = cursor.f64_array("point")?.map(FiniteReal::get);
+        cursor.words("point copy first list")?;
+        cursor.words("point copy second list")?;
+        if cursor.position() != len {
             return Err(CodecError::malformed(format_args!(
                 "Inventor point copy stores {} trailing bytes",
-                len - cursor.payload_offset()
+                len - cursor.position()
             )));
         }
         Ok(GeometryCopy::Point { point })
@@ -1343,7 +1133,9 @@ fn parse_copy(
             centre: triple(len - 100, "circle centre")?,
             normal: triple(len - 76, "circle normal")?,
             major: triple(len - 52, "circle major direction")?,
-            radius: f64_at(payload, len - 28, "circle radius")?,
+            radius: cursor_at(payload, len - 28, "circle radius")?
+                .f64("circle radius")?
+                .get(),
         })
     } else if type_id == COPY_CYLINDER_TYPE {
         if len < data_offset + 128 {
@@ -1352,15 +1144,18 @@ fn parse_copy(
             )));
         }
         Ok(GeometryCopy::Cylinder {
-            radius: f64_at(payload, len - 128, "cylinder radius")?,
+            radius: cursor_at(payload, len - 128, "cylinder radius")?
+                .f64("cylinder radius")?
+                .get(),
             point: triple(len - 120, "cylinder point")?,
             axis: triple(len - 96, "cylinder axis")?,
         })
     } else if type_id == COPY_FRAME_TYPE {
         // A frame that does not fill the record, or whose matrix is not a
         // placement, stays unread. The node itself still parses.
-        match read_compact_matrix(payload, data_offset) {
-            Some((matrix, end)) if end == len => {
+        let mut cursor = cursor_at(payload, data_offset, "frame copy")?;
+        match level_matrix(&mut cursor) {
+            Some(matrix) if cursor.remaining() == 0 => {
                 let rows = matrix.rows();
                 Ok(GeometryCopy::Frame {
                     origin: [rows[0][3], rows[1][3], rows[2][3]],
@@ -1715,7 +1510,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_list_marker_and_a_missing_context_label_are_refused() {
+    fn a_missing_context_label_and_an_owner_that_is_no_folder_are_refused() {
         let epoch = Epoch::of(Some(22)).expect("epoch");
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -1723,13 +1518,6 @@ mod tests {
         // A context record without the "DCx" label.
         let payload = View::over_retained(&[0u8; 16]);
         assert!(read_context_path(&ctx, payload).is_err());
-        // A list whose marker is not 2/0x3000.
-        let mut bytes = Vec::new();
-        push_u16(&mut bytes, 1);
-        push_u16(&mut bytes, 0x3000);
-        push_u32(&mut bytes, 0);
-        let mut cursor = Cursor::new(View::over_retained(&bytes));
-        assert!(read_list(&mut cursor, "test list").is_err());
         // A node header whose owner reference selects no folder record.
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 0);

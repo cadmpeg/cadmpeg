@@ -9,6 +9,7 @@ use cadmpeg_ir::StreamName;
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::container::{ContainerScan, Section};
+use crate::framed_string::text_range;
 use crate::layout::display_lists_inline_visual_properties_prefix as inline_visual;
 use crate::layout::visual_states_feature_appearance_prefix as feature_visual;
 use crate::tessellation::DisplayFace;
@@ -120,20 +121,10 @@ fn definition_at(
         return Ok(None);
     };
     let name_header = packed_offset + 16;
-    if bytes.get(name_header..name_header + 3) != Some(&[0xff, 0xfe, 0xff]) {
-        return Ok(None);
-    }
-    let Some(count) = bytes.get(name_header + 3).map(|count| usize::from(*count)) else {
+    let Some(raw_name) = text_range(bytes, name_header).and_then(|text| bytes.get(text)) else {
         return Ok(None);
     };
-    let start = name_header + 4;
-    let Some(raw_name) = count
-        .checked_mul(2)
-        .and_then(|length| start.checked_add(length))
-        .and_then(|end| bytes.get(start..end))
-    else {
-        return Ok(None);
-    };
+    let count = raw_name.len() / 2;
     let decoded = match ctx.utf16le_text(raw_name, count, false, "decode SLDPRT appearance name") {
         Ok(text) => text,
         Err(cadmpeg_core::CodecError::Malformed(_)) => return Ok(None),

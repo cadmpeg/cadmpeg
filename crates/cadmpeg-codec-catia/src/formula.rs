@@ -17,6 +17,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::Tolerances;
 
 use crate::design_v11::history::member_feature_id;
 use crate::legacy_entity::design_records;
@@ -44,14 +45,6 @@ mod program;
 pub(crate) mod record;
 mod table;
 mod value;
-
-/// The relative difference within which an evaluated result is the stored
-/// one.
-const RESULT_RELATIVE_TOLERANCE: f64 = 1e-9;
-
-/// The difference, in canonical units, within which a result that cancels to
-/// zero is the stored one.
-const RESULT_ZERO_TOLERANCE: f64 = 1e-12;
 
 /// The property that has the name of a value which its record stores.
 const OWN_NAME: &str = "name";
@@ -286,7 +279,7 @@ pub(crate) fn transfer_parameters<'a>(
         transfer.external_parameter_count += usize::from(candidate.external);
         transfer.parameters.push(candidate.parameter);
     }
-    parameter_names::normalize(&mut transfer.parameters)?;
+    parameter_names::normalize(&mut transfer.parameters);
     Ok(transfer)
 }
 
@@ -789,24 +782,10 @@ fn native_flag(name: &str) -> Option<(CodecName, NativeOption)> {
     native_option(name, NativeOption::Bool(Dimension::Literal(true)))
 }
 
-/// Whether two numbers are one stored value.
-fn agree_numbers(stored: f64, value: f64) -> bool {
-    let difference = (stored - value).abs();
-    difference <= RESULT_RELATIVE_TOLERANCE * stored.abs().max(value.abs())
-        || difference <= RESULT_ZERO_TOLERANCE
-}
-
+/// Whether `result` is the value that the file stores. The file states no
+/// tolerance of its values.
 fn agree(stored: &Value, result: &Value) -> bool {
-    match (stored, result) {
-        (
-            Value::Number {
-                value: stored,
-                quantity: declared,
-            },
-            Value::Number { value, quantity },
-        ) => declared == quantity && agree_numbers(stored.get(), value.get()),
-        (stored, result) => stored == result,
-    }
+    stored.agrees(result, &Tolerances::default(), false)
 }
 
 #[derive(Default)]

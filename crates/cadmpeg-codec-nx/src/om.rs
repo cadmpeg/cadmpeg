@@ -2087,122 +2087,54 @@ pub(crate) fn point_feature_scalar_lane(
 /// payload.
 pub(crate) fn swp104_payload_leading_branch(
     record: OperationPayload<'_>,
-) -> Result<Option<Swp104PayloadLeadingBranch>, CodecError> {
+) -> Option<Swp104PayloadLeadingBranch> {
     const HEADER: [u8; 4] = [0x00, 0x00, 0x01, 0x00];
     if record.name() != "SWP104" {
-        return Ok(None);
+        return None;
     }
-    let Some((
-        parameter_class_index,
-        scalars,
-        leading_zero,
-        profile_class_index,
-        declared_count,
-        mut at,
-    )) = (|| {
-        let parameter_class_index = NonZeroU8::new(*record.payload().first()?)?;
-        (record.payload().get(1..5) == Some(&HEADER)).then_some(())?;
-        let [a, b, c, d] = std::array::from_fn::<_, 4, _>(|i| {
-            ShiftedBinary64::read(record.payload().get(5 + i * 8..13 + i * 8)?)
-        });
-        let scalars = [a?, b?, c?, d?];
-        let mut at = 37;
-        let leading_zero = record.payload().get(at) == Some(&0x00);
-        at += usize::from(leading_zero);
-        let profile_class_index = NonZeroU8::new(*record.payload().get(at)?)?;
-        (*record.payload().get(at + 1)? == 0x01).then_some(())?;
-        let declared_count @ 2.. = *record.payload().get(at + 2)? else {
+    let payload = record.payload();
+    let parameter_class_index = NonZeroU8::new(*payload.first()?)?;
+    (payload.get(1..5) == Some(&HEADER)).then_some(())?;
+    let [a, b, c, d] = std::array::from_fn::<_, 4, _>(|i| {
+        ShiftedBinary64::read(payload.get(5 + i * 8..13 + i * 8)?)
+    });
+    let scalars = [a?, b?, c?, d?];
+    let leading_zero = payload.get(37) == Some(&0x00);
+    let at = 37 + usize::from(leading_zero);
+    let profile_class_index = NonZeroU8::new(*payload.get(at)?)?;
+    let (members, mut at) = BranchItems::read(payload, at + 1)?;
+
+    let witnessed_count = if payload.get(at) == Some(&0x01) {
+        let count @ 2.. = *payload.get(at + 1)? else {
             return None;
         };
-        at += 3;
-        Some((
-            parameter_class_index,
-            scalars,
-            leading_zero,
-            profile_class_index,
-            declared_count,
-            at,
-        ))
-    })()
-    else {
-        return Ok(None);
-    };
-    let mut members = Vec::new();
-    for _ in 1..declared_count {
-        let Some(object_index) = record
-            .payload()
-            .get(at..)
-            .and_then(reference_index::PayloadIndexToken::read)
-        else {
-            return Ok(None);
-        };
-        let width = object_index.raw().len();
-        at += width;
-        members.push(object_index);
-    }
-
-    let witnessed_count = if record.payload().get(at) == Some(&0x01) {
-        let Some(count @ 2..) = record.payload().get(at + 1).copied() else {
-            return Ok(None);
-        };
+        at += 2;
         Some(count)
     } else {
         None
     };
-    let state_len = if let Some(count) = witnessed_count {
-        at += 2;
-        usize::from(count) + 3
-    } else {
-        5
-    };
-    let state_lane = Swp104StateLane::from_parts(
-        witnessed_count,
-        match record.payload().get(at..at + state_len) {
-            Some(bytes) => bytes.to_vec(),
-            None => return Ok(None),
-        },
+    let state_len = witnessed_count.map_or(5, |count| usize::from(count) + 3);
+    let state_end = at + state_len;
+    let state_lane =
+        Swp104StateLane::from_parts(witnessed_count, payload.get(at..state_end)?.to_vec()).ok()?;
+    let (successor, _) = branch_items::read_terminal(payload, state_end)?;
+
+    Swp104PayloadLeadingBranch::consecutive_column_indices(
+        members
+            .as_slice()
+            .iter()
+            .copied()
+            .chain(std::iter::once(successor)),
     )
-    .ok();
-    let Some(state_lane) = state_lane else {
-        return Ok(None);
-    };
-    at += state_len;
-    if record.payload().get(at..at + 3) != Some(&[0xff, 0x01, 0x02]) {
-        return Ok(None);
-    }
-    at += 3;
-    let Some(object_index) = record
-        .payload()
-        .get(at..)
-        .and_then(reference_index::PayloadIndexToken::read)
-    else {
-        return Ok(None);
-    };
-    let width = object_index.raw().len();
-    at += width;
-    let successor = object_index;
-    if record.payload().get(at) != Some(&0x00) {
-        return Ok(None);
-    }
-
-    if !Swp104PayloadLeadingBranch::consecutive_column_indices(
-        members.iter().copied().chain(std::iter::once(successor)),
-    ) {
-        return Ok(None);
-    }
-
-    Ok(Some(Swp104PayloadLeadingBranch {
+    .then_some(Swp104PayloadLeadingBranch {
         parameter_class_index,
         scalars,
         leading_zero,
         profile_class_index,
         state_lane,
-        members: match BranchItems::new(members) {
-            Ok(members) => members,
-            Err(_) => return Ok(None),
-        },
+        members,
         successor,
-    }))
+    })
 }
 
 /// Decode the fixed two-scalar header in a bounded `EXTRUDE` payload.

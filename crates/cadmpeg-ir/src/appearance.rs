@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AppearanceId, BodyId, EdgeId, FaceId, Identity, VertexId};
+use crate::ids::{AppearanceBindingId, AppearanceId, BodyId, EdgeId, FaceId, Identity, VertexId};
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, FiniteReal, Length};
 use crate::topology::Color;
@@ -83,6 +83,37 @@ pub struct Appearance {
     pub properties: BTreeMap<NonBlankString, FiniteReal>,
     /// Texture assets connected to shader input slots.
     pub textures: Vec<TextureRef>,
+}
+
+impl Appearance {
+    /// The appearance `id` that states nothing yet.
+    #[must_use]
+    pub fn new(id: AppearanceId) -> Self {
+        Self {
+            id,
+            name: None,
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: None,
+            properties: BTreeMap::new(),
+            textures: Vec::new(),
+        }
+    }
+
+    /// The appearance `id` of a source that states a color alone, under the
+    /// name `schema` of the source's form of it.
+    #[must_use]
+    pub fn of_color(id: AppearanceId, schema: impl Into<String>, color: Color) -> Self {
+        Self {
+            schema: Some(schema.into()),
+            base_color: Some(color),
+            ..Self::new(id)
+        }
+    }
 }
 
 /// The source identity of one texture asset.
@@ -394,7 +425,7 @@ pub enum AppearancePrecedence {
 #[serde(deny_unknown_fields)]
 pub struct AppearanceBinding {
     /// Globally unique deterministic assignment identity.
-    pub id: crate::ids::AppearanceBindingId,
+    pub id: AppearanceBindingId,
     /// The assigned entity, in the placed instance and the state that hold
     /// it.
     pub target: InstanceTarget<AppearanceTarget>,
@@ -434,6 +465,28 @@ pub struct AppearanceBinding {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<Identity>,
+}
+
+impl AppearanceBinding {
+    /// The assignment `id` of `appearance` to `target` that states nothing
+    /// else.
+    #[must_use]
+    pub fn new(
+        id: AppearanceBindingId,
+        target: impl Into<InstanceTarget<AppearanceTarget>>,
+        appearance: AppearanceId,
+    ) -> Self {
+        Self {
+            id,
+            target: target.into(),
+            appearance,
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: BTreeMap::new(),
+            native_ref: None,
+        }
+    }
 }
 
 #[cfg(test)]

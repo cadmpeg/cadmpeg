@@ -275,3 +275,26 @@ fn ring_torus_stays_plain_without_sheet_losses() {
         crate::loss::SldprtLossCode::SurfaceTorusSheetAssumed
     ));
 }
+
+/// The container section holds a body stream, so the decode of the stream keeps no second copy.
+#[test]
+fn the_decode_of_a_body_stream_retains_no_copy_of_it() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let stream = keyed_triangle_stream();
+    let header = crate::parasolid::stream_header(&stream)
+        .expect("header reads")
+        .expect("transmit header");
+    let before = ctx.usage().retained;
+    super::decode_bodies(
+        &ctx,
+        &[super::BodyStream::new(
+            &stream,
+            &header,
+            cadmpeg_ir::stream_name!("parasolid@0"),
+        )],
+        &cadmpeg_ir::stream_name!("parasolid"),
+    )
+    .expect("the stream decodes");
+    let retained = usize::try_from(ctx.usage().retained - before).expect("a size");
+    assert!(retained < stream.len(), "{retained} of {}", stream.len());
+}

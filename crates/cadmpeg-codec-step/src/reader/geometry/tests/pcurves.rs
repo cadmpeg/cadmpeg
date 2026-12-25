@@ -946,7 +946,7 @@ fn distinct_tied_seam_pcurve_candidates_are_reported_not_guessed() {
     assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Warning);
     assert_eq!(
         losses[0].message,
-        "curve #57 associates 2 pcurves with surface #28; Part 42 provides no non-seam selector, so the coedge has no pcurve"
+        "curve #57 associates 2 pcurves with surface #28 and the loop does not select one; the coedge has no pcurve"
     );
 }
 
@@ -1223,4 +1223,116 @@ fn a_parabola_pcurve_keeps_the_parameter_of_the_file() {
         );
     }
     assert_valid(decoded.ir());
+}
+
+/// The sheet in degrees with its first edge on the lower half of the circle of
+/// radius 5 about (5, 0), and `carrier` as the parameter curve #54 of the edge.
+/// The placement #72 of the plane has its origin at (5, 0).
+fn half_circle_sheet_in_degrees(carrier: &str) -> DecodeResult {
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "GLOBAL_UNIT_ASSIGNED_CONTEXT((#1))",
+            "GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#83))",
+        )
+        .replace("#16=LINE('',#3,#13);", "#16=CIRCLE('',#70,5.);")
+        .replace("#54=LINE('',#51,#53);", carrier)
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#70=AXIS2_PLACEMENT_3D('',#71,#9,#10);
+#71=CARTESIAN_POINT('',(5.,0.,0.));
+#72=AXIS2_PLACEMENT_2D('',#73,#52);
+#73=CARTESIAN_POINT('',(5.,0.));
+#80=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));
+#81=DIMENSIONAL_EXPONENTS(0.,0.,0.,0.,0.,0.,0.);
+#82=PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.0174532925199433),#80);
+#83=(CONVERSION_BASED_UNIT('DEGREE',#82) NAMED_UNIT(#81) PLANE_ANGLE_UNIT());
+ENDSEC;\nEND-ISO-10303-21;",
+        );
+    decode_source(source)
+}
+
+/// Fail unless #54 is a trim that keeps `range` of its basis in `same_sense`.
+#[track_caller]
+fn assert_kept_trim(decoded: &DecodeResult, range: [f64; 2], same_sense: bool) {
+    let pcurve = decoded
+        .ir()
+        .geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id.as_str() == "step:data:pcurve#56")
+        .expect("the parameter curve of the edge");
+    let PcurveGeometry::Trimmed(trimmed) = &pcurve.geometry else {
+        panic!("the parameter curve is a trim");
+    };
+    for (kept, expected) in trimmed.parameter_range().endpoints().iter().zip(range) {
+        assert!(
+            (kept - expected).abs() < EPS_PCURVE_PARAMETERS,
+            "{trimmed:?} keeps {kept}, not {expected}"
+        );
+    }
+    assert_eq!(trimmed.same_sense(), same_sense, "{trimmed:?}");
+}
+
+/// A replica, a trim and an offset have the parameter of their basis, so a trim
+/// of one on a circle states angles in the unit of the file.
+#[test]
+fn a_trim_of_a_curve_on_a_circle_reads_its_selects_as_angles() {
+    use std::f64::consts::{PI, TAU};
+
+    for basis in [
+        "#75=CIRCLE('',#72,5.);",
+        "#75=CURVE_REPLICA('',#76,#77);
+#76=CIRCLE('',#78,5.);
+#77=CARTESIAN_TRANSFORMATION_OPERATOR_2D('',#52,$,#73,1.);
+#78=AXIS2_PLACEMENT_2D('',#51,#52);",
+        "#75=TRIMMED_CURVE('',#76,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(360.)),.T.,.PARAMETER.);
+#76=CIRCLE('',#72,5.);",
+        "#75=OFFSET_CURVE_2D('',#76,1.,.F.);
+#76=CIRCLE('',#72,6.);",
+    ] {
+        let decoded = half_circle_sheet_in_degrees(&format!(
+            "#54=TRIMMED_CURVE('',#75,(PARAMETER_VALUE(180.)),(PARAMETER_VALUE(360.)),.T.,.PARAMETER.);
+{basis}"
+        ));
+        assert_kept_trim(&decoded, [PI, TAU], true);
+        assert_valid(decoded.ir());
+    }
+}
+
+/// ISO 10303-42 measures the parameter of a trim from its first select, so the
+/// outer trim of these names the lower half of the circle in each case.
+#[test]
+fn a_trim_of_a_trim_reads_its_selects_from_the_first_select_of_its_basis() {
+    use std::f64::consts::{PI, TAU};
+
+    for (inner, outer, same_sense) in [
+        (
+            "(90.)),(PARAMETER_VALUE(360.)),.T.",
+            "(90.)),(PARAMETER_VALUE(270.)),.T.",
+            true,
+        ),
+        (
+            "(90.)),(PARAMETER_VALUE(360.)),.T.",
+            "(270.)),(PARAMETER_VALUE(90.)),.F.",
+            false,
+        ),
+        (
+            "(400.)),(PARAMETER_VALUE(90.)),.F.",
+            "(40.)),(PARAMETER_VALUE(220.)),.T.",
+            false,
+        ),
+        (
+            "(400.)),(PARAMETER_VALUE(90.)),.F.",
+            "(220.)),(PARAMETER_VALUE(40.)),.F.",
+            true,
+        ),
+    ] {
+        let decoded = half_circle_sheet_in_degrees(&format!(
+            "#54=TRIMMED_CURVE('',#75,(PARAMETER_VALUE{outer},.PARAMETER.);
+#75=TRIMMED_CURVE('',#76,(PARAMETER_VALUE{inner},.PARAMETER.);
+#76=CIRCLE('',#72,5.);"
+        ));
+        assert_kept_trim(&decoded, [PI, TAU], same_sense);
+        assert_valid(decoded.ir());
+    }
 }

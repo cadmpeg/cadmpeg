@@ -354,17 +354,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
 ) {
     let native = ctx.native;
     let scopes_by_index = &ctx.scopes_by_index;
-    let edges = native
-        .design_edge_operands
-        .iter()
-        .map(|op| {
-            (
-                design_stream(&op.id),
-                op.scope_record_index,
-                op.record_index(),
-            )
-        })
-        .collect::<HashSet<_>>();
+    let edges = design::decode::operands::fillets::edge_operand_keys(&native.design_edge_operands);
     let owners = native
         .design_parameter_owners
         .iter()
@@ -378,10 +368,13 @@ pub(super) fn validate_fillet_operand_groups<'a>(
         let count = counts.entry(key).or_insert((0usize, 0usize));
         count.0 += 1;
         if !candidate.members().is_empty()
-            && candidate
-                .members()
-                .iter()
-                .all(|member| edges.contains(&(stream, key.1, member.value)))
+            && candidate.members().iter().all(|member| {
+                edges.contains(&(
+                    crate::ids::native_stream(&candidate.id),
+                    key.1,
+                    member.value,
+                ))
+            })
         {
             count.1 += 1;
             fixed.insert((key, candidate.record_index));
@@ -551,6 +544,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                 design::decode::operands::fillets::fixed_fillet_assignment_is_unresolved(
                     scope,
                     &native.design_construction_operand_groups,
+                    &edges,
                 )
             });
         let retained_set_list = scope.is_some_and(|scope| {

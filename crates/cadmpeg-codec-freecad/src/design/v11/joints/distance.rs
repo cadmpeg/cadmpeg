@@ -61,6 +61,16 @@ pub(super) enum Element {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Unresolved;
 
+/// A face that a linear extrusion made, by its mapped name.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Extruded {
+    /// An end face: a plane.
+    End,
+    /// The face an edge sweeps: a plane, a cylinder, or another extruded
+    /// surface.
+    Side,
+}
+
 /// One element of a `Distance` joint.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Side {
@@ -70,9 +80,9 @@ pub(super) struct Side {
     /// The face or edge. `None` where the reference names no shape feature,
     /// so that `FreeCAD` reads no surface or curve type.
     pub(super) element: Result<Option<Element>, Unresolved>,
-    /// The joint stores a mapped name of the element that an end face of an
-    /// extrusion has, so the element is a planar face.
-    pub(super) extrusion_end: bool,
+    /// The face of an extrusion that a mapped name the joint stores of the
+    /// element names.
+    pub(super) extruded: Option<Extruded>,
 }
 
 /// The joint `FreeCAD` solves, by `getDistanceType` case. `extra` is the sum
@@ -528,10 +538,9 @@ impl<'a> Shapes<'a> {
             .chars()
             .filter(char::is_ascii_alphabetic)
             .collect::<String>();
-        let extrusion_end = kind == "Face"
-            && property.is_some_and(|property| {
-                mapped_names(property).any(|name| is_extrusion_end(name, element))
-            });
+        let extruded = property
+            .filter(|_| kind == "Face")
+            .and_then(|property| mapped_names(property).find_map(|name| extruded(name, element)));
         let element = match kind.as_str() {
             "Face" | "Edge" => self
                 .shape(reference, sub)
@@ -541,7 +550,7 @@ impl<'a> Shapes<'a> {
         Side {
             kind,
             element,
-            extrusion_end,
+            extruded,
         }
     }
 
@@ -746,29 +755,27 @@ fn mapped_names(property: &PropertyRecord) -> impl Iterator<Item = &str> {
         .map(String::as_str)
 }
 
-/// Whether sub-name `name` gives face `element` a mapped name that ends in
-/// the operation of an extrusion's end face: the face maker (`FAC`), or the
-/// extrusion of its face (`:G0;XTR`). Only the tags of objects that hold the
-/// same face may follow. Those faces are planes.
-fn is_extrusion_end(name: &str, element: &str) -> bool {
-    let Some(mapped) = name
-        .strip_suffix(element)
-        .and_then(|path| path.strip_suffix('.'))
-        .and_then(|path| path.rsplit('.').next())
-        .and_then(|segment| segment.strip_prefix(';'))
-    else {
-        return false;
-    };
+/// The face of an extrusion that sub-name `name` of face `element` names, by
+/// the last operation of its mapped name: the face maker (`FAC`) or the
+/// extrusion of its face (`:G0;XTR`) for an end face, and the extrusion of an
+/// edge (`:G;XTR`) for a side face. Only the tags of objects that hold the
+/// same face may follow.
+fn extruded(name: &str, element: &str) -> Option<Extruded> {
+    let mapped = name
+        .strip_suffix(element)?
+        .strip_suffix('.')?
+        .rsplit('.')
+        .next()?
+        .strip_prefix(';')?;
     let mut fields = mapped.split(';');
-    if fields.next().is_none_or(str::is_empty) {
-        return false;
-    }
-    let made = match fields.next() {
-        Some("FAC") => true,
-        Some(":G0") => fields.next() == Some("XTR"),
-        _ => false,
+    fields.next().filter(|base| !base.is_empty())?;
+    let made = match fields.next()? {
+        "FAC" => Extruded::End,
+        ":G0" if fields.next() == Some("XTR") => Extruded::End,
+        ":G" if fields.next() == Some("XTR") => Extruded::Side,
+        _ => return None,
     };
-    made && fields.next().is_some_and(is_face_tag) && fields.all(is_face_tag)
+    (fields.next().is_some_and(is_face_tag) && fields.all(is_face_tag)).then_some(made)
 }
 
 /// Whether mapped-name field `field` is the tag of an object that holds a

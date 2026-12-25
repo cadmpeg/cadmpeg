@@ -108,6 +108,8 @@ fn only_inputs_that_start_with_the_first_ruled_edge_hold_without_a_warning() {
                 carrier_record_index: 16,
                 selector_record_index: 14,
                 vector: [0.0, 1.0, 0.0].map(crate::test_support::real),
+                frame: crate::records::feature::direction_frame::DesignDirectionFrame::Owner,
+                selection: None,
             }),
             ..operation(true, 25)
         };

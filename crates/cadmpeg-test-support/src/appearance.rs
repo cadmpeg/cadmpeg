@@ -17,17 +17,9 @@ pub fn bare_appearance(
     base_color: Option<Color>,
 ) -> Appearance {
     Appearance {
-        id,
         name: name.map(str::to_owned),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
         base_color,
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
+        ..Appearance::new(id)
     }
 }
 
@@ -39,16 +31,7 @@ pub fn bare_binding(
     target: impl Into<InstanceTarget<AppearanceTarget>>,
     appearance: AppearanceId,
 ) -> AppearanceBinding {
-    AppearanceBinding {
-        id: id.try_into().expect("valid identity"),
-        target: target.into(),
-        appearance,
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: std::collections::BTreeMap::new(),
-        native_ref: None,
-    }
+    AppearanceBinding::new(id.try_into().expect("valid identity"), target, appearance)
 }
 
 /// `entity` in one placed instance of its definition.

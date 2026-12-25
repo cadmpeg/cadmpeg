@@ -395,6 +395,36 @@ fn decoded_move(
 }
 
 #[test]
+fn a_marked_move_takes_the_registered_frame_of_two_readable_frames() {
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let class_types = super::move_transform_types(&row, &[452]);
+    let decoded = |first: &str, second: &str| {
+        let mut bytes = fixture(first, 253).0;
+        let second_at = bytes.len();
+        bytes.extend_from_slice(&fixture(second, 253).0);
+        let (tail, mut scope) = marked_move_fixture("452", 253);
+        let start = bytes.len();
+        bytes.extend_from_slice(&tail[second_at..]);
+        lay_out_move_face(&mut scope, start, 126, vec![50, 60, 71]);
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        exact_move_operation(&bytes, &records, &scope, &class_types).map(|operation| {
+            let loss =
+                marked_move_transform_loss(&bytes, &records, &scope, &operation, &class_types);
+            assert!(loss
+                .unwrap()
+                .message
+                .contains("another readable frame of the same index"));
+            (operation.form_offset, u64::try_from(second_at).unwrap())
+        })
+    };
+    assert_eq!(decoded("452", "999").unwrap().0, 43);
+    let (form_offset, second_at) = decoded("999", "452").unwrap();
+    assert_eq!(form_offset, second_at + 43);
+    assert!(decoded("452", "452").is_none());
+    assert!(decoded("999", "999").is_none());
+}
+
+#[test]
 fn move_transform_is_selected_by_the_marked_prologue_reference() {
     for (class, length) in [("332", 256), ("999", 300), ("452", 253)] {
         let (bytes, scope) = marked_move_fixture(class, length);
@@ -610,6 +640,7 @@ fn decoded_modify(
         bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(bytes),
         scope,
+        &std::collections::HashMap::new(),
     )
 }
 

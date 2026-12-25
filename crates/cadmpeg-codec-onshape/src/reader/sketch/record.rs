@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
-use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
@@ -21,6 +21,8 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
+
+use crate::reader::topology::EdgeSample;
 
 use super::super::{id, topology, Mapping};
 
@@ -295,21 +297,16 @@ impl SolvedGeometry {
         }
     }
 
-    pub(in crate::reader) fn arc_end(&self, start: bool) -> Mapping<Point2> {
-        let Self::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } = self
-        else {
-            return Err("the sketch point's position is missing".into());
+    /// The ends of a curve that has them. A circle and a whole ellipse start
+    /// and end at the parameter zero.
+    pub(in crate::reader) fn ends(&self) -> Mapping<Option<[Point2; 2]>> {
+        let EntityDefinition::Free(curve) = self.design()? else {
+            return Ok(None);
         };
-        let angle = if start { *start_angle } else { *end_angle };
-        Ok(Point2 {
-            u: center.u + radius * angle.cos(),
-            v: center.v + radius * angle.sin(),
-        })
+        let ends = curve
+            .ends()
+            .or_else(|| Some([curve.conic_point(0.0).filter(|_| curve.closes())?; 2]));
+        Ok(ends.map(|ends| ends.map(FinitePoint2::get)))
     }
 }
 
@@ -374,6 +371,13 @@ pub(in crate::reader) enum Aligned {
     Origin,
 }
 
+/// A vertex of the state before the sketch, in millimetres.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::reader) struct ModelVertex {
+    pub(in crate::reader) id: String,
+    pub(in crate::reader) at: [f64; 3],
+}
+
 /// What one relation of a solved sketch states.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) enum Relation {
@@ -424,6 +428,30 @@ pub(in crate::reader) enum Relation {
     Midpoint {
         point: Locus,
         carrier: SketchEntityId,
+    },
+    /// The point lies on a vertex of the model the sketch is drawn on.
+    OnModelVertex {
+        point: Locus,
+        vertex: ModelVertex,
+        /// The feature that made the vertex's body.
+        maker: Option<FeatureId>,
+    },
+    /// The point lies on the middle of a straight edge of the model the sketch is drawn on.
+    AtModelMidpoint {
+        point: Locus,
+        edge: EdgeSample,
+        /// The feature that made the edge's body.
+        maker: Option<FeatureId>,
+    },
+    /// The middle of the line lies on the model origin, at the sketch origin.
+    CenteredOnOrigin {
+        line: SketchEntityId,
+    },
+    /// `first` and `second` mirror each other about the line `axis`.
+    Symmetric {
+        first: Locus,
+        second: Locus,
+        axis: SketchEntityId,
     },
     Length {
         of: SketchEntityId,
@@ -509,11 +537,7 @@ impl SolvedSketch {
 }
 
 /// The spline of `degree` over `knots` with the poles `points`.
-pub(in crate::reader) fn spline(
-    degree: &Value,
-    knots: &[Value],
-    points: &[Point2],
-) -> Mapping<PcurveNurbs> {
+fn spline(degree: &Value, knots: &[Value], points: &[Point2]) -> Mapping<PcurveNurbs> {
     let degree = degree
         .as_u64()
         .and_then(|degree| u32::try_from(degree).ok())

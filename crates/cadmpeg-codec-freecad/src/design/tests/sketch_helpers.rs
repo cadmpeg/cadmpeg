@@ -3,9 +3,11 @@
 
 use std::fmt::Write as _;
 
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchRelation,
 };
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::CadIr;
 
@@ -194,6 +196,22 @@ fn a_pole_alignment_past_the_stored_poles_stays_native() {
         let past = aligned_spline(periodic, &poles, knots, Aligned::Pole, &[4]);
         assert!(pole_indices(&past).is_empty(), "{knots:?}");
         assert_eq!(native_alignments(&past), 1, "{knots:?}");
+        let options = &past
+            .design
+            .sketch_constraints
+            .iter()
+            .find(|constraint| matches!(constraint.relation, SketchRelation::Native { .. }))
+            .unwrap()
+            .native_options;
+        for (key, value) in [
+            (cadmpeg_ir::codec_name!("fcstd:alignment_type"), 9),
+            (cadmpeg_ir::codec_name!("fcstd:alignment_index"), 4),
+        ] {
+            assert_eq!(
+                options.get(&key),
+                Some(&NativeOption::Integer(Dimension::Literal(value)))
+            );
+        }
     }
 }
 

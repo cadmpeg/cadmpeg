@@ -71,18 +71,11 @@ pub(super) fn parameters(
         };
         let owner = feature_id(object)?;
         let mut stated = BTreeSet::new();
-        let bindings = engine
-            .values()
-            .iter()
-            .filter(|value| value.tag == "Expression");
-        for (position, binding) in (0_u32..).zip(bindings) {
-            let (Some(path), Some(expression)) = (
-                binding.attributes.get("path"),
-                binding.attributes.get("expression"),
-            ) else {
+        for (position, binding) in (0_u32..).zip(engine.bindings()) {
+            let Some(expression) = binding.expression else {
                 continue;
             };
-            let path = path.strip_prefix('.').unwrap_or(path);
+            let path = binding.path;
             let (name, component) = path
                 .split_once('.')
                 .map_or((path, None), |(name, component)| (name, Some(component)));
@@ -112,7 +105,7 @@ pub(super) fn parameters(
                 owner: Some(owner.clone()),
                 position,
                 name: path.to_owned(),
-                expression: expression.clone(),
+                expression: expression.to_owned(),
                 value: Some(value),
                 properties: BTreeMap::from([(
                     cadmpeg_core::nonblank_literal!("expression_native_ref"),
