@@ -93,6 +93,7 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         displayed: Vec::new(),
         feature_children: Vec::new(),
         extensions: Vec::new(),
+        curve_contacts: Vec::new(),
         mirrors: Vec::new(),
         starts: Vec::new(),
         start_types: Vec::new(),

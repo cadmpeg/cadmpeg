@@ -776,6 +776,18 @@ pub(crate) struct WalkedEndSpec {
     pub(crate) direction: Option<[f64; 3]>,
 }
 
+/// One curve of a contact of a fill surface (`moCurveContactData_c`) that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedCurveContact {
+    /// Where the object ends.
+    pub(crate) end: usize,
+    /// What the component of its curve reference names.
+    pub(crate) curve: Option<WalkedEntity>,
+    /// The word that ends it: how the surface meets the curve. `None` where the walk did not
+    /// find that word.
+    pub(crate) condition: Option<u32>,
+}
+
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
 /// `FACE_ID_2001` list.
 #[derive(Debug, Clone, PartialEq)]
@@ -849,6 +861,13 @@ const EPS_HELD_DIRECTION: f64 = 1.0e-9;
 
 /// The classes of the references whose hops name the entity of a component.
 const REFERENCE_CLASSES: &[&str] = &["moFaceRef_c", "moEdgeRef_c", "moVertexRef_c"];
+/// The classes of the component of a curve that a fill surface meets.
+const CONTACT_CLASSES: &[&str] = &[
+    "moCompEdge_c",
+    PROFILE_CLASS,
+    "moCompRefCurve_c",
+    "moCompReferenceCurve_c",
+];
 /// The classes of a component that names a body.
 const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
 /// The class of a component that names a sketch or another curve feature.
@@ -1068,6 +1087,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) feature_numbers: LayeredMap<usize, u32>,
     /// The surface extensions read, in stream order.
     pub(crate) extensions: Vec<WalkedExtension>,
+    /// The curves of the contacts of fill surfaces, in stream order.
+    pub(crate) curve_contacts: Vec<WalkedCurveContact>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<WalkedMirror>,
     /// Where the closing word of each `moCombineBodies_c` object read stands, and that word, in
@@ -1303,6 +1324,7 @@ pub(crate) struct Snapshot {
     feature_children: usize,
     feature_numbers: LayeredMap<usize, u32>,
     extensions: usize,
+    curve_contacts: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1399,6 +1421,7 @@ impl<'b> Reader<'b> {
             feature_children: Vec::new(),
             feature_numbers: LayeredMap::default(),
             extensions: Vec::new(),
+            curve_contacts: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1542,6 +1565,7 @@ impl<'b> Reader<'b> {
             feature_children: self.feature_children.len(),
             feature_numbers: self.feature_numbers.clone(),
             extensions: self.extensions.len(),
+            curve_contacts: self.curve_contacts.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1625,6 +1649,7 @@ impl<'b> Reader<'b> {
         self.feature_children.truncate(snapshot.feature_children);
         self.feature_numbers = snapshot.feature_numbers;
         self.extensions.truncate(snapshot.extensions);
+        self.curve_contacts.truncate(snapshot.curve_contacts);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
@@ -2593,6 +2618,25 @@ impl<'b> Reader<'b> {
         if let Some(feature) = feature.filter(|_| !children.is_empty()) {
             self.feature_children.push((feature, children));
         }
+    }
+
+    /// Keep the curve of a contact whose object began at `start` and ends with `condition`.
+    pub(crate) fn note_curve_contact(&mut self, start: usize, condition: Option<u32>) {
+        let read = self.trace.iter().rev();
+        let read = read.take_while(|object| object.at >= start);
+        let component = read
+            .filter(|object| CONTACT_CLASSES.contains(&&*object.class))
+            .last();
+        let curve = match component.map(|object| object.at) {
+            Some(at) => self.component(at),
+            // The reference points back to a component.
+            None => self.entities_from(start).into_iter().next().flatten(),
+        };
+        self.curve_contacts.push(WalkedCurveContact {
+            end: self.p,
+            curve,
+            condition,
+        });
     }
 
     /// What the component whose tag stands at `at` names.
