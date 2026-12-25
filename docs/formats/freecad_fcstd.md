@@ -1823,9 +1823,9 @@ evaluation of its own; a document that names the tool shape by the feature's eff
 copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in the side
 entry of its shape property. An appearance binding that the GUI document states on a body, face,
 edge, or vertex of a shape held as a state names that record in the state: the target carries the
-state's `StateRef` and the record's id in that state. A binding on any other intermediate record
-stays in the GUI document, and the decoder charges `appearance.state-not-transferred` with the
-count. A decode below `DecodeDepth::Design` keeps the current geometry
+state's `StateRef` and the record's id in that state, and so does a triangulation of the shape. A
+binding on any other intermediate record stays in the GUI document and a triangulation of it in the
+side entry, and the decoder charges `appearance.state-not-transferred` with the count. A decode below `DecodeDepth::Design` keeps the current geometry
 only: it neither parses the payload of an intermediate shape that no product definition lists
 nor builds topology or an appearance asset for it, and reports the appearance state of those
 shapes as not transferred. A

@@ -20,6 +20,7 @@ use crate::design::ops::shared::{
     CircularLayout, CompositeStage, DimensionTable, LinearLayout, PatternLayout, PatternRun,
     RunSides, ScaleLayout, Spacing, UpToFill,
 };
+use crate::design::ops::sketch::{SketchPatternLayout, SketchSpace};
 use crate::design::options::SymmetricMeasure;
 use crate::design::refs::{EntityRef, Evaluated};
 use crate::design::selection::{OrderedSelection, PickTarget, Picks};
@@ -506,14 +507,25 @@ fn run_coordinate<'a, Q>(run: &PatternRun<Q>, on_path: bool) -> Coordinate<'a> {
     sided_coordinate(&run.spacing, run.sides.as_ref(), seed, on_path)
 }
 
-/// Whether `value` lies in the coordinate range of a run with its seed first,
-/// as a sketch pattern's runs are (§6.5, Coordinate range).
-pub(super) fn seed_first_run_admits<Q>(
-    spacing: &Spacing<Q>,
-    sides: Option<&RunSides<Q>>,
-    value: i64,
-) -> bool {
-    sided_coordinate(spacing, sides, Some(0), false).admits(value)
+/// The coordinates of an instance index of a sketch pattern's `layout`, whose
+/// runs have their seed first. `None` where the layout does not state its runs.
+pub(super) fn sketch_layout_coordinates<S: SketchSpace>(
+    layout: &SketchPatternLayout<S>,
+) -> Option<LayoutCoordinates<'static>> {
+    let coordinates = match layout {
+        SketchPatternLayout::Linear { directions } => directions
+            .iter()
+            .map(|axis| sided_coordinate(&axis.spacing, axis.sides.as_ref(), Some(0), false))
+            .collect(),
+        SketchPatternLayout::Circular { spacing, sides, .. } => {
+            vec![sided_coordinate(spacing, sides.as_ref(), Some(0), false)]
+        }
+        SketchPatternLayout::Native(_) => return None,
+    };
+    Some(LayoutCoordinates {
+        coordinates,
+        seed_only: Vec::new(),
+    })
 }
 
 fn sided_coordinate<'a, Q>(
