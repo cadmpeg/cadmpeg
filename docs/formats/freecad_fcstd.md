@@ -734,24 +734,42 @@ the feature keeps the stored value and emits `feature.operand-not-transferred` w
 its expression, and the parameter.
 
 A formula can name, or an expression can bind, a stored value that has no parameter of its own.
-CADIR decision: an `App::PropertyBool` of an object that the design reads as a feature, a clone
-included, a dynamic scalar property (`App::PropertyLength`, `App::PropertyDistance`,
-`App::PropertyAngle`, `App::PropertyFloat`, `App::PropertyFloatConstraint`,
-`App::PropertyPrecision`, `App::PropertyInteger`, `App::PropertyIntegerConstraint`,
-`App::PropertyPercent`, or `App::PropertyString`) of such an object, a `Base` component of its
-`Placement` or `AttachmentOffset`, and a `Rotation` component of its `AttachmentOffset` then
-becomes a parameter. Its expression is the binding, or the stored value where nothing binds it. A
-dynamic Boolean property is a user parameter rather than an unread operation flag.
+CADIR decision: an `App::PropertyBool` of an object that the design reads as a feature (a Body
+member or a clone included), a dynamic scalar property (`App::PropertyLength`,
+`App::PropertyDistance`, `App::PropertyAngle`, `App::PropertyArea`, `App::PropertyVolume`,
+`App::PropertyFloat`, `App::PropertyFloatConstraint`, `App::PropertyPrecision`,
+`App::PropertyInteger`, `App::PropertyIntegerConstraint`, `App::PropertyPercent`, or
+`App::PropertyString`) of such an object, a bound `App::PropertyString` of such an object, an
+`x`, `y`, or `z` component of its `App::PropertyVectorDistance`, `App::PropertyPosition`, or
+`App::PropertyVector`, a `Base` component of its `Placement` or `AttachmentOffset`, and a
+`Rotation` component of its `AttachmentOffset` then becomes a parameter. A `Label` or `Label2`
+(`App::PropertyString`) of an object reached through a local single-object link property
+(`App::PropertyLink`, `App::PropertyLinkChild`, `App::PropertyLinkGlobal`,
+`App::PropertyLinkHidden`, or `App::PropertyXLink` without subelements) referenced by a formula
+projects as a scope-level `Text` parameter (`owner` unset, named `<Object>.Label` or
+`<Object>.Label2`) when the target is not a design feature. A legacy `Draft` `_Array`
+(`Part::FeaturePython`, `Proxy` `module="Draft"`, `class="_Array"`) that stores a `Shape` side
+entry and a single local `Base` link to a design feature projects as a design `Pattern` feature
+with `WholeShape` seed (`join` from `Fuse`): `ArrayType` 0 (`ortho`) projects one or two active
+(`Number* > 1`) runs along normalized `IntervalX`, `IntervalY`, or `IntervalZ` with `Pitch`
+spacing and `NumberX`/`NumberY`/`NumberZ` count parameters; `ArrayType` 1 (`polar`) projects a
+`Circular` layout about `Center` and normalized `Axis` with `Fit` spacing for a full `360°` turn
+or `Span` spacing for a positive partial angle, and `NumberPolar` count parameter. Bound dynamic
+scalar properties of a legacy `Draft` `_Array` without a stored `Shape` project as scope-level
+parameters (`owner` unset, named `<Object>.<Property>`).
+Its expression is the binding, or the stored value where nothing binds it. A dynamic Boolean
+property is a user parameter rather than an unread operation flag. An enumeration property's
+`.String` attribute has kind `Text` in formula kind inference.
 
 An `App::VarSet` object holds user parameters as dynamic properties (`group` attribute present).
 Each dynamic scalar property of an `App::VarSet` (`App::PropertyLength`, `App::PropertyDistance`,
-`App::PropertyAngle`, `App::PropertyFloat`, `App::PropertyFloatConstraint`,
-`App::PropertyPrecision`, `App::PropertyInteger`, `App::PropertyIntegerConstraint`,
-`App::PropertyPercent`, `App::PropertyBool`, or `App::PropertyString`) projects as a scope-level
-design parameter (`owner` unset, named `<Object>.<Property>`) in its stored unit, holding its
-`ExpressionEngine` binding when bound or its stored value otherwise. Formulas in feature properties,
-spreadsheet cells, and `App::VarSet` expressions resolve `VarSet.<Property>` and
-`<<Label>>.<Property>` to that parameter.
+`App::PropertyAngle`, `App::PropertyArea`, `App::PropertyVolume`, `App::PropertyFloat`,
+`App::PropertyFloatConstraint`, `App::PropertyPrecision`, `App::PropertyInteger`,
+`App::PropertyIntegerConstraint`, `App::PropertyPercent`, `App::PropertyBool`, or
+`App::PropertyString`) projects as a scope-level design parameter (`owner` unset, named
+`<Object>.<Property>`) in its stored unit, holding its `ExpressionEngine` binding when bound or
+its stored value otherwise. Formulas in feature properties, spreadsheet cells, and `App::VarSet`
+expressions resolve `VarSet.<Property>` and `<<Label>>.<Property>` to that parameter.
 
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
@@ -937,6 +955,17 @@ Where the frame does not agree, or a reference is of another kind, the support i
 role. The loss `feature.operand-not-transferred`, or `design.sketch-support-unread` for a sketch,
 gives the reason. A decode without stored states reads no shape of an earlier feature and has the same
 result. Open item EX-4065B lists what no stored file shows.
+
+For `ObjectXY`, `ObjectXZ`, and `ObjectYZ`, an identity-placed origin entity (such as an origin
+axis) or an identity-placed Body member shares its container's origin frame. On a coordinate-system
+datum (`PartDesign::CoordinateSystem`), `ObjectXY` against such a reference states a `Whole`
+`Coincident` input on that container's principal `Frame` (guarded against duplicate zero-offset
+principal restatements in one container); `ObjectXZ` and `ObjectYZ` on a sketch or with attachment
+post-steps state the container's principal `XzPlane` and `YzPlane`. A non-sketch, non-datum
+feature in the same scope whose single local `Profile` link names a sketch with an equal stored
+`Placement` matrix (within `1e-9` componentwise) shares that sketch's frame; `ObjectXY`,
+`ObjectXZ`, and `ObjectYZ` against that feature state a `Whole` `Coincident` input on that
+sketch's `Frame`, `XyPlane`, `XzPlane`, or `YzPlane`.
 
 ### Sheet-metal walls
 
@@ -1801,7 +1830,8 @@ stored shape makes no such sketch, for example of a closed Draft B-spline, which
 object keeps its native kind and `design.draft-outline-unstated` names the condition.
 
 A `Part::FeaturePython` or a `Part::Part2DObjectPython` that stores a `Shape`, and whose Proxy
-module is in the package `draftobjects`, is a feature outside a Body also where the decoder does not
+module is in the package `draftobjects`, or a `Part::FeaturePython` with a stored `Shape` whose
+Proxy module starts with `Arch`, is a feature outside a Body also where the decoder does not
 read its class. It has a native operation with the options
 `fcstd:Proxy.class` and `fcstd:Proxy.module` and its scalar properties, its shape is its result, and
 the decoder charges `feature.native-kind-retained`. An operation that links the object picks that
@@ -1888,7 +1918,7 @@ A link can also select a line by number. The files `sketch_axis_*.FCStd`, `edge_
 - `EdgeN` is edge `N` of the stored `Shape` of the linked object, counted from one. On a straight edge, the axis points along the direction of the stored curve, whatever the orientation of the edge. An edge of a sketch is the drawn sketch line that it lies on.
 - On a circle edge, the axis of a polar pattern goes through the centre of the circle along its stored normal. The layout states it as the `AxisOf` the edge; the axis on a straight edge or a sketch line is `Coincident` with it.
 
-The decoder reads an edge only from an object that comes before the feature in the design order and has the same container; a link to the Body itself names a later state. A circle edge of a sketch, a circle edge in another property than the `Axis` of a polar pattern, and a `MirrorPlane` that selects an edge are not read. A revolution, a groove, or a helix that stores `Base` and `Axis` keeps them as its axis, and names the selected line only where the stored axis lies on it. The pull direction of a draft is read from a selected line in the same way, which is not established (AX-01 in the [open items](freecad_fcstd-open-items.md)); it charges `feature.axis-line-assumed`.
+The decoder reads an edge only from an object that comes before the feature in the design order and has the same container; a link to the Body itself names a later state. A circle edge of a sketch, a circle edge in another property than the `Axis` of a polar pattern, and a `MirrorPlane` that selects an edge are not read. A revolution, a groove, or a helix that stores `Base` and `Axis` keeps them as its axis, and names the selected line only where the stored axis lies on it. The `PullDirection` of a `PartDesign::Draft` reads a selected straight `EdgeN` or sketch `AxisN` by the same line rule.
 
 A selector that names no line is not read, and the selection keeps its stored name. A linear pattern then charges `feature.operand-not-transferred` for the pattern direction; a mirrored feature and a revolution charge the same code for the axis line selection. A polar pattern stays native.
 
@@ -2977,7 +3007,8 @@ The neutral primitive placement maps the primitive feature frame into the docume
 `Placement` carries the resolved object frame. In attached modes this value includes the support
 frame and attachment-local `AttachmentOffset`. The offset is not multiplied into this frame again.
 The design operation is typed in each mode. The feature arena admits the persisted resolved frame at
-`MapMode` indices 0, 1, and 5; other indices retain its operation natively and emit
+`MapMode` indices 0, 1, 2, 3, 4, and 5 (`Deactivated`, `Translate`, `ObjectXY`, `ObjectXZ`,
+`ObjectYZ`, and `FlatFace`); other indices retain its operation natively and emit
 `feature.primitive-placement-unresolved`. The native attachment record retains the support links,
 mode, placement and offset as distinct fields. The frame of each coordinate-system group that holds
 the object in turn premultiplies the member frame. A placement path requires finite rigid
