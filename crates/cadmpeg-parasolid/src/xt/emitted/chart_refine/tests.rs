@@ -691,3 +691,102 @@ fn a_ruling_far_along_a_wound_support_is_already_on_both() {
     .unwrap();
     assert!(on_supports);
 }
+
+#[test]
+fn zz_throwaway_scan() {
+    use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    for size in [1.0e3, 1.0e4, 1.0e5, 1.0e6, 1.0e7] {
+        let c = Point3::new(1.0 * size, -2.0 * size, 3.0 * size);
+        let axis = Vector3::new(2.0 / 7.0, 3.0 / 7.0, 6.0 / 7.0);
+        let r = Vector3::new(6.0 / 7.0, 2.0 / 7.0, -3.0 / 7.0);
+        let n = axis.cross(r);
+        let s = |g| SurfaceGeometry::Solved(g);
+        let list = [
+            (
+                "cyl",
+                s(SolvedSurfaceGeometry::Cylinder(
+                    CylinderSurface::try_new(c, axis, r, 10.0).unwrap(),
+                )),
+            ),
+            (
+                "cyl2",
+                s(SolvedSurfaceGeometry::Cylinder(
+                    CylinderSurface::try_new(c, r, n, 11.0).unwrap(),
+                )),
+            ),
+            (
+                "plane",
+                s(SolvedSurfaceGeometry::Plane(
+                    PlaneSurface::try_new(c, r.scale(0.6) + axis.scale(0.8), n).unwrap(),
+                )),
+            ),
+            (
+                "sphere",
+                s(SolvedSurfaceGeometry::Sphere(
+                    SphereSurface::try_new(c.translated(n, 5.0), axis, r, 12.0).unwrap(),
+                )),
+            ),
+            (
+                "torus",
+                s(SolvedSurfaceGeometry::Torus(
+                    TorusSurface::try_new(c, r, n, 12.0, 4.0).unwrap(),
+                )),
+            ),
+        ];
+        for i in 0..list.len() {
+            for j in i + 1..list.len() {
+                let supports = [Support::Analytic(&list[i].1), Support::Analytic(&list[j].1)];
+                let refiner = super::Refiner {
+                    ctx: &ctx,
+                    supports,
+                    hoisted_feet: super::hoist_feet(supports),
+                    seeds: std::cell::RefCell::new([None, None]),
+                    span_hints: std::cell::RefCell::new([None, None]),
+                    refusal: std::cell::RefCell::new(None),
+                };
+                let (mut good, mut bad, mut first) = (0, 0, None);
+                for k in 0..720_u16 {
+                    let a = f64::from(k).to_radians() * 0.5;
+                    let p = c
+                        .translated(r.scale(a.cos()) + n.scale(a.sin()), 10.0)
+                        .translated(axis, 9.0 * (3.0 * a).sin());
+                    // The last iterate of a long run lies on both supports.
+                    let mut at = p;
+                    let mut near = false;
+                    for _ in 0..200 {
+                        let (Some((f, nf)), Some((g, ng))) = (
+                            super::support_foot(&refiner, 0, supports[0], at),
+                            super::support_foot(&refiner, 1, supports[1], at),
+                        ) else {
+                            break;
+                        };
+                        let pair = cadmpeg_ir::eval::normal_pair::NormalPair::new([nf, ng]);
+                        let gaps = [nf.dot(f.vector_from(at)), ng.dot(g.vector_from(at))];
+                        let Some(step) = pair.least_step(gaps, 1.0e-8) else {
+                            near = false;
+                            break;
+                        };
+                        near = step.norm() < 1.0e-14 * size * 10.0;
+                        at = at.translated(step, 1.0);
+                    }
+                    if !near || at.distance(p) > 5.0 {
+                        continue;
+                    }
+                    if super::project(&refiner, at.translated(axis, 1.0e-3)).is_some() {
+                        good += 1;
+                    } else {
+                        bad += 1;
+                        first.get_or_insert(k);
+                    }
+                }
+                println!(
+                    "SCAN {size:e} {} {} good {good} bad {bad} {first:?}",
+                    list[i].0, list[j].0
+                );
+            }
+        }
+    }
+}
