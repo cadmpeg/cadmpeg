@@ -29,7 +29,18 @@ use super::super::{carriers, Between, BlendUnavailable, End, Held, Reader, Resol
 use super::{has_source_geometry, Resolution};
 
 fn resolve_operation(operation: &FeatureOperation, state: &HeldState) -> Resolution {
-    super::resolve_operation(operation, state, &identities(state)).unwrap()
+    resolve_stored(operation, state, &identities(state))
+}
+
+/// [`super::resolve_operation`] under the limits of a service.
+fn resolve_stored(
+    operation: &FeatureOperation,
+    state: &HeldState,
+    identities: &[NativeIdentity<FaceId>],
+) -> Resolution {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    super::resolve_operation(&ctx, operation, state, identities).unwrap()
 }
 
 /// `operation` with the records of `state` that its picks resolve to, and the
@@ -158,9 +169,7 @@ fn stored_one(
     state: &HeldState,
     identities: &[NativeIdentity<FaceId>],
 ) -> Option<(String, Vec<String>)> {
-    let (operation, derived) = super::resolve_operation(operation, state, identities)
-        .unwrap()
-        .resolved?;
+    let (operation, derived) = resolve_stored(operation, state, identities).resolved?;
     let value = json::to_value(operation).unwrap();
     let value = &value["value"];
     let selection = value.get("faces").unwrap_or(&value["sets"][0]["edges"]);
@@ -637,7 +646,11 @@ fn every_operand_resolves_and_its_path_names_it() {
             json!({"profile": unread, "effect": {"kind": "native", "value": "x"}, "face": one()}),
             1,
         ),
-        ("thread", json!({"face": one(), "spec": {}}), 1),
+        (
+            "thread",
+            json!({"face": one(), "start": one(), "spec": {}}),
+            2,
+        ),
         ("thicken", json!({"faces": one()}), 1),
         (
             "offset",
@@ -687,6 +700,21 @@ fn every_operand_resolves_and_its_path_names_it() {
             );
         }
     }
+}
+
+/// A list that a pick of a body stores can be the list of a face.
+#[test]
+fn a_pick_resolves_to_no_entity_of_another_kind_than_its_name() {
+    let named = |kind: &str| {
+        let mut faces = picks(&[2]);
+        faces["picks"]["value"][0]["target"] = json!({"kind": "entity", "value": {
+            "kind": "generated",
+            "value": {"kind": kind, "feature": "sldprt:model:feature#a"}
+        }});
+        operation("dome", json!({"faces": faces}))
+    };
+    assert!(resolved(&named("face"), &cube(&FACES)).is_some());
+    assert!(resolved(&named("body"), &cube(&FACES)).is_none());
 }
 
 fn feature(name: &str, operation: FeatureOperation) -> Feature {
