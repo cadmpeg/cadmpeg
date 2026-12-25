@@ -3,7 +3,7 @@
 //! circles, ellipses, and plane sections in the chart of a face.
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, PlaneSurface, PrincipalAxes};
 use cadmpeg_ir::geometry::pcurve::{
     PcurveGeometry, PcurveNurbs, PolarNurbsPole, PolarPcurveNurbs, SphericalGreatCirclePcurve,
 };
@@ -521,14 +521,15 @@ pub(super) fn plane_conic(
     let squares = [p.u.powi(2) + p.v.powi(2), q.u.powi(2) + q.v.powi(2)];
     let scale = squares[0].max(squares[1]);
     let inner = p.u * q.u + p.v * q.v;
-    let orthogonal = inner.abs() <= PRINCIPAL_AXIS_RELATIVE * scale;
     let axis = if p.u * q.v - p.v * q.u > 0.0 {
         *plane.frame().axis().as_raw()
     } else {
         *plane.frame().axis().reversed().as_raw()
     };
     let center = plane.origin().get().translated(lift(center), 1.0);
-    if orthogonal && (squares[0] - squares[1]).abs() <= PRINCIPAL_AXIS_RELATIVE * scale {
+    if inner.abs() <= PRINCIPAL_AXIS_RELATIVE * scale
+        && (squares[0] - squares[1]).abs() <= PRINCIPAL_AXIS_RELATIVE * scale
+    {
         let circle = CircleCurve::try_new(
             center,
             axis,
@@ -541,22 +542,11 @@ pub(super) fn plane_conic(
             0.0,
         ));
     }
-    let phase = if !orthogonal {
-        0.5 * (2.0 * inner).atan2(squares[0] - squares[1])
-    } else if squares[0] >= squares[1] {
-        0.0
-    } else {
-        std::f64::consts::FRAC_PI_2
-    };
-    let (sine, cosine) = phase.sin_cos();
-    let major = lift(Point2::new(
-        p.u * cosine + q.u * sine,
-        p.v * cosine + q.v * sine,
-    ));
-    let minor = lift(Point2::new(
-        q.u * cosine - p.u * sine,
-        q.v * cosine - p.v * sine,
-    ));
+    let PrincipalAxes {
+        major,
+        minor,
+        phase,
+    } = PrincipalAxes::of_conjugate(lift(p), lift(q));
     let [major_radius, minor_radius] = [major, minor].map(|axis| axis.dot(axis).sqrt());
     let ellipse = EllipseCurve::try_new(
         center,

@@ -3712,7 +3712,8 @@ unit conversion.
 The exact surface is `S(u,v)=basepoint+C0(u)+C1(v)`. For child homogeneous
 poles `H0=(wP,w)` and `H1=(vQ,v)`, the surface weight is `wv` and the
 homogeneous point is `v(wP)+w(vQ)+wv*basepoint`. U inherits the first curve;
-V inherits the second.
+V inherits the second. A CADIR `sum` construction evaluates
+`first(u)+second(v)-basepoint`, so it holds the negated record vector.
 Source validity requires both child pointers to name valid three-dimensional
 curves and requires a valid basepoint. A nil child is nevertheless a readable
 archive object because the polymorphic object slot can contain a nil UUID; it
