@@ -802,3 +802,79 @@ fn type186_parallel_bodies_match_serial_and_refuse_deterministically() {
         "{err:?}"
     );
 }
+
+#[test]
+fn type508_reversed_edge_use_admits_pcurve_in_edge_curve_direction_and_refuses_forward_mismatch() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    let build = |orientation_flag: i64, pcurve_params: &str| {
+        owned_test_file(&[
+            // D1: Vertex list (0,0,0), (2,0,0), (0,2,0)
+            OwnedTestEntity::new(502, 1, "VERTS", "00010000", "502,3,0,0,0,2,0,0,0,2,0;"),
+            // D3, D5, D7: Model-space edges
+            OwnedTestEntity::new(110, 0, "E1", "00010000", "110,2,0,0,0,0,0;"),
+            OwnedTestEntity::new(110, 0, "E2", "00010000", "110,2,0,0,0,2,0;"),
+            OwnedTestEntity::new(110, 0, "E3", "00010000", "110,0,2,0,0,0,0;"),
+            // D9: Edge list: E1 runs v2->v1, E2 runs v2->v3, E3 runs v3->v1
+            OwnedTestEntity::new(
+                504,
+                1,
+                "EDGES",
+                "00010000",
+                "504,3,3,1,2,1,1,5,1,2,1,3,7,1,3,1,1;",
+            ),
+            // D11: Planar NURBS surface [0,2]x[0,2] -> (u, v, 0)
+            OwnedTestEntity::new(
+                128,
+                0,
+                "SURF",
+                "00010000",
+                "128,1,1,1,1,0,0,1,0,0,0,0,2,2,0,0,2,2,1,1,1,1,0,0,0,2,0,0,0,2,0,2,2,0,0,2,0,2;",
+            ),
+            // D13: Pcurve for E1 (parameterized in E1 forward direction v2->v1: (2,0)->(0,0))
+            OwnedTestEntity::new(110, 0, "PC1", "00010500", pcurve_params),
+            // D15: Pcurve for E2: (2,0)->(0,2)
+            OwnedTestEntity::new(110, 0, "PC2", "00010500", "110,2,0,0,0,2,0;"),
+            // D17: Pcurve for E3: (0,2)->(0,0)
+            OwnedTestEntity::new(110, 0, "PC3", "00010500", "110,0,2,0,0,0,0;"),
+            // D19: Loop: E1 with orientation_flag (0=reversed v1->v2), E2 forward (v2->v3), E3 forward (v3->v1)
+            OwnedTestEntity::new(
+                508,
+                1,
+                "LOOP",
+                "00010000",
+                format!("508,3,0,9,1,{orientation_flag},1,0,13,0,9,2,1,1,0,15,0,9,3,1,1,0,17;"),
+            ),
+            // D21: Face
+            OwnedTestEntity::new(510, 1, "FACE", "00010000", "510,11,1,1,19;"),
+            // D23: Open shell (Form 2)
+            OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,21,1;"),
+        ])
+    };
+
+    // OF=0 (reversed edge-use v1->v2) with pcurve running in edge-curve direction (v2->v1)
+    let reversed_ok = decode(build(0, "110,2,0,0,0,0,0;"));
+    assert_eq!(
+        reversed_ok.ir().geometry.faces.len(),
+        1,
+        "losses={:#?}",
+        reversed_ok.report().losses
+    );
+    assert!(
+        reversed_ok.report().losses.is_empty(),
+        "losses={:#?}",
+        reversed_ok.report().losses
+    );
+    let validation =
+        cadmpeg_ir::validate_neutral(reversed_ok.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+
+    // OF=1 (forward edge-use) with backward pcurve remains refused
+    let forward_bad = decode(build(1, "110,0,0,0,2,0,0;"));
+    assert!(forward_bad.ir().geometry.faces.is_empty());
+    assert!(forward_bad
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("loop edge-use pcurves disagree")));
+}
