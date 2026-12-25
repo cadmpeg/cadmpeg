@@ -7,11 +7,11 @@ use crate::directory::DirectoryEntry;
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
 use crate::graph::ParameterResolver;
 use crate::parameter::ParameterRecord;
+use crate::profile::general_note_form_admitted;
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-const FEM_NOTE_FORMS: &[i64] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 100, 101, 102, 105];
 const FEM_RESULT_FORM_MAX: i64 = 34;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -199,7 +199,7 @@ fn resolve_note(
         index,
         raw_pointer,
         ReferenceExpectation::Named(ExpectationLabel::Type212GeneralNote),
-        |target| target.entity_type == 212 && FEM_NOTE_FORMS.contains(&target.form),
+        |target| target.entity_type == 212 && general_note_form_admitted(target.form),
     ))
 }
 
@@ -566,7 +566,8 @@ fn nodal_load_constraint(
                     ),
                     |target| {
                         (target.entity_type == 406 && target.form == 11)
-                            || (target.entity_type == 212 && FEM_NOTE_FORMS.contains(&target.form))
+                            || (target.entity_type == 212
+                                && general_note_form_admitted(target.form))
                     },
                 )))
             })

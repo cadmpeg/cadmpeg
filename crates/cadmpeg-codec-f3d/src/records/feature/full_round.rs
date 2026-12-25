@@ -107,11 +107,6 @@ pub(crate) struct DesignFullRoundFace {
     pub(crate) point: [FiniteReal; 3],
 }
 
-rewrite_native_record!(DesignFullRoundList, []; {rounds});
-rewrite_native_record!(DesignFullRound, []; {record_index, byte_offset, group_record_index, selection});
-rewrite_native_record!(DesignFullRoundSelection, []; {record_index, byte_offset, asset_id, context_id, identity_record_indices, tail_record_index, tail_word, tail_scalar, center, sides});
-rewrite_native_record!(DesignFullRoundFace, []; {record_index, byte_offset, recipe_record_index, parameters, point});
-
 #[cfg(test)]
 mod tests {
     use super::DesignFullRoundList;

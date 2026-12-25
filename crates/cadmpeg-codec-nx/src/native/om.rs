@@ -3182,72 +3182,68 @@ pub(super) fn external_reference_record_children(
     output
 }
 
-/// Decode the explicit NX arrangement table.
+/// Directory entry of the arrangement table.
+pub(super) const ARRANGEMENTS_ENTRY: &str = "/Root/part/arrangements";
+
+/// The arrangement table of a part in its stored order, or the rule that a
+/// table without a reading breaks.
 pub(super) fn configurations(
     ctx: &DecodeContext<'_>,
     container: &Container,
-) -> Result<Vec<Configuration>, CodecError> {
+) -> Result<Result<Vec<Configuration>, &'static str>, CodecError> {
     let mut matches = container
         .entries
         .iter()
         .enumerate()
-        .filter(|(_, entry)| entry.name == "/Root/part/arrangements");
+        .filter(|(_, entry)| entry.name == ARRANGEMENTS_ENTRY);
     let Some((entry_index, entry)) = matches.next() else {
-        return Ok(Vec::new());
+        return Ok(Ok(Vec::new()));
     };
     if matches.next().is_some() {
-        return Ok(Vec::new());
+        return Ok(Err("the path of the table occurs more than once"));
     }
     let Some((offset, payload)) = entry.payload_in(&container.data) else {
-        return Ok(Vec::new());
+        return Ok(Err("the file does not hold the bytes of the table"));
     };
     let Some(xml) = xml_stream_text(payload) else {
-        return Ok(Vec::new());
+        return Ok(Err(
+            "the table is not one UTF-8 document with at most one final null byte",
+        ));
     };
     let document = match ctx.parse_xml(xml, "decode XML tree") {
         Ok(tree) => tree,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(Vec::new());
-        }
+        Err(_) => return Ok(Err("the table is not a well-formed XML document")),
     };
     let root = document.root_element();
     if root.tag_name().name() != "Arrangements" {
-        return Ok(Vec::new());
+        return Ok(Err("the root element is not Arrangements"));
     }
-    let node_count = root.children().filter(roxmltree::Node::is_element).count();
     let mut names = BTreeSet::new();
-    let mut active_count = 0usize;
-    for node in root.children().filter(roxmltree::Node::is_element) {
-        if node.tag_name().name() != "Arrangement" {
-            return Ok(Vec::new());
-        }
-        let Some(name) = node.attribute("Name") else {
-            return Ok(Vec::new());
-        };
-        if name.is_empty() || !names.insert(name) {
-            return Ok(Vec::new());
-        }
-        let is_default = match node.attribute("Default") {
-            Some("YES") => true,
-            Some("NO") => false,
-            _ => return Ok(Vec::new()),
-        };
-        active_count += usize::from(is_default);
-    }
-    if node_count == 0 || active_count > 1 {
-        return Ok(Vec::new());
-    }
+    let mut has_default = false;
     let mut output = Vec::new();
     for (ordinal, node) in root
         .children()
         .filter(roxmltree::Node::is_element)
         .enumerate()
     {
-        let Some(name) = node.attribute("Name") else {
-            return Ok(Vec::new());
+        if node.tag_name().name() != "Arrangement" {
+            return Ok(Err("a child element is not an Arrangement"));
+        }
+        let Some(name) = node.attribute("Name").filter(|name| !name.is_empty()) else {
+            return Ok(Err("an arrangement has no name"));
         };
-        let is_default = node.attribute("Default") == Some("YES");
+        if !names.insert(name) {
+            return Ok(Err("two arrangements have one name"));
+        }
+        let is_default = match node.attribute("Default") {
+            Some("YES") => true,
+            Some("NO") => false,
+            _ => return Ok(Err("the Default value of an arrangement is not YES or NO")),
+        };
+        if is_default && std::mem::replace(&mut has_default, true) {
+            return Ok(Err("two arrangements are the default"));
+        }
         let source_offset = offset
             .checked_add(cadmpeg_core::decode::u64_from_index(
                 document.source_range(node.range()).start,
@@ -3261,7 +3257,7 @@ pub(super) fn configurations(
             source_offset,
         });
     }
-    Ok(output)
+    Ok(Ok(output))
 }
 
 /// Join the two independently framed active-arrangement declarations.

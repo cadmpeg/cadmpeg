@@ -1047,12 +1047,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.sketch_surfaces = sketch_surfaces;
     design.sketch_geometry_groups = sketch_geometry_groups;
     losses.extend(sketch_losses);
-    crate::design::decode::placement_construction::coils::bind(
+    losses.extend(crate::design::decode::placement_construction::coils::bind(
         scan,
         &mut design.design_parameter_scopes,
         &design.design_record_headers,
         &design.design_placement_constructions,
-    )?;
+    )?);
     crate::design::decode::placement_construction::joint_origins::bind(
         &mut design.design_parameter_scopes,
         &design.design_placement_constructions,
@@ -2007,6 +2007,19 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             angular_tolerance: geometry.tolerances.angular.get(),
         },
     )?;
+    let opposed_normals = crate::history::extrude_target::opposed_normal::read(
+        scan,
+        &extrusions,
+        &crate::history::extrude_target::opposed_normal::Inputs {
+            groups: &design.design_construction_operand_groups,
+            placements: &design.design_sketch_placements,
+            sketches: &sketches.planar,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            linear_tolerance: geometry.tolerances.linear.get(),
+            angular_tolerance: geometry.tolerances.angular.get(),
+        },
+    )?;
     let trimmed =
         crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
     let mut selected = crate::history::swept_selections::read(
@@ -2077,6 +2090,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     crate::history::extrude_target::other_component::state(
         &mut design.design_parameter_scopes,
         limit_faces,
+    );
+    crate::history::extrude_target::opposed_normal::state(
+        &mut design.design_parameter_scopes,
+        opposed_normals,
     );
     crate::design::decode::operands::limit_places::state_profiles(
         &mut design.design_parameter_scopes,

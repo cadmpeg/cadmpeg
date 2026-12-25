@@ -52,7 +52,10 @@ use super::topology::pcurve_has_angular_parameterization;
 use super::{opaque_record_id, StageOutcome};
 
 mod units;
-pub(super) use self::units::{context_angle_unit_symbol, context_length_unit_symbol};
+use self::units::assigned_units;
+pub(super) use self::units::{
+    assigned_units_of, context_angle_unit_symbol, context_length_unit_symbol,
+};
 
 const EPS_GEOMETRY_READ_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_GEOMETRY_READ_GEOMETRY: f64 = 1.0e-9;
@@ -3902,16 +3905,9 @@ pub(super) fn context_unit_scales(
     let Some(context) = exchange.records().get(id) else {
         return Ok((None, None));
     };
-    let Some(units) = context
-        .partial("GLOBAL_UNIT_ASSIGNED_CONTEXT")
-        .and_then(|partial| partial.parameters.first())
-        .and_then(Value::list)
-    else {
-        return Ok((None, None));
-    };
     let mut length_values = Vec::new();
     let mut angle_values = Vec::new();
-    for unit in units.iter().filter_map(Value::reference) {
+    for unit in assigned_units(context) {
         if let Some(scale) = unit_scale_mm(unit, exchange, &mut BTreeSet::new(), ctx)? {
             length_values.push(scale);
         }
@@ -4025,23 +4021,7 @@ fn plane_angle_scale(
     let mut has_context_unit = false;
 
     for record in exchange.records().values() {
-        let Some(units) = record
-            .partial("GLOBAL_UNIT_ASSIGNED_CONTEXT")
-            .and_then(|partial| partial.parameters.first())
-            .and_then(Value::list)
-        else {
-            continue;
-        };
-        let mut unit_ids = Vec::new();
-        for id in units.iter().filter_map(Value::reference) {
-            if exchange
-                .records()
-                .get(id)
-                .is_some_and(|unit| unit.partial("PLANE_ANGLE_UNIT").is_some())
-            {
-                unit_ids.push(id);
-            }
-        }
+        let unit_ids = assigned_units_of(record, "PLANE_ANGLE_UNIT", exchange).collect::<Vec<_>>();
         if unit_ids.is_empty() {
             continue;
         }

@@ -77,5 +77,3 @@ cadmpeg_core::named_optional_field!(deserialize_group_hint, Located<String>, "gr
 cadmpeg_core::named_optional_field!(deserialize_related_mesh, Located<u32>, "related_mesh");
 cadmpeg_core::named_optional_field!(deserialize_source_mesh, Located<u32>, "source_mesh");
 cadmpeg_core::named_optional_field!(deserialize_group_count, Located<u32>, "group_count");
-
-rewrite_native_scalar!(DesignMeshFaceGroups);
