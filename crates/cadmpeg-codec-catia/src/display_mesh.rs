@@ -1391,7 +1391,7 @@ mod tests {
         let mut bytes = spine(&[triangle([0, 1, 2])], None, &points);
         bytes.extend_from_slice(&mode1(&[[4.0, 5.0, 6.0], [7.0, 8.0, 9.0], [1.0, 1.0, 1.0]]));
         bytes.extend_from_slice(&mode1(&[[2.0, 2.0, 2.0], [3.0, 3.0, 3.0], [4.0, 4.0, 4.0]]));
-        let (ir, report, unread) = attached(&bytes);
+        let (ir, _, unread) = attached(&bytes);
         assert!(ir.model.tessellations.is_empty());
         assert!(unread);
     }
@@ -1553,7 +1553,7 @@ mod tests {
         ];
         let mut bytes = spine(&[triangle([0, 1, 2])], Some(&[0, 3, 1]), &points);
         bytes.extend_from_slice(&mode1(&points));
-        let (ir, report, _) = attached(&bytes);
+        let (ir, _, _) = attached(&bytes);
         let mesh = &ir.model.tessellations[0];
         assert_eq!(mesh.vertices().len(), 4);
         assert_eq!(mesh.feature_edges(), &[[0, 3], [1, 3]]);
