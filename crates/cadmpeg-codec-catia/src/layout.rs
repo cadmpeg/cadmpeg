@@ -32,6 +32,32 @@ pub(crate) mod outer_header {
     pub(crate) const FILL_FF: usize = 16;
 }
 
+/// Byte offsets for the `preview_stream_prefix` record.
+///
+/// Spec §3.3. Record length 4 B.
+///
+/// ```text
+/// Four-byte prefix preceding a JPEG preview in the outer `CATPreview` stream.
+/// ```
+pub(crate) mod preview_stream_prefix {
+    /// Stated value of `reserved` (`bytes[4]`). Spec §3.3.
+    pub(crate) const RESERVED_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+}
+
+/// Byte offsets for the `property_sets_header` record.
+///
+/// Spec §3.3. Record length 7 B.
+///
+/// ```text
+/// Header of an outer `CATPropertySets` stream. `byte_order` selects little-endian (`01 01 00`) or big-endian (`00 00 01`) encoding for `set_count` and every multi-byte integer in the stream.
+/// ```
+pub(crate) mod property_sets_header {
+    /// Record length in bytes. Spec §3.3.
+    pub(crate) const LEN: usize = 7;
+    /// Offset of `set_count` (`u32`, endianness unstated). Spec §3.3.
+    pub(crate) const SET_COUNT: usize = 3;
+}
+
 /// Byte offsets for the `inner_header` record.
 ///
 /// Spec §3.2. Record length 16 B.

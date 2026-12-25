@@ -164,9 +164,21 @@ E5 selection has no field selector. Let `S` be the start of the outer body. Let 
 
 Each length-closed `7C08` object graph retains the identity of the FINJPL segment that completely contains its framed extent. A graph before the first FINJPL marker has no segment identity. Segment containment is physical scope; references can cross segment boundaries.
 
-A project-flags segment with type word `0x01010003` contains the summary-information fields. Its JPEG preview is the complete marker stream from `ff d8` SOI through `ff d9` EOI. The JPEG start-of-frame segment supplies pixel width, height, and component count. JPEG signatures outside this segment family are not previews.
+The outer directory stores the preview stream as `CATPreview`. The stream starts with a four-byte zero prefix (`00 00 00 00`), followed by a complete JPEG marker stream from `ff d8` SOI through `ff d9` EOI when a preview is present. The JPEG start-of-frame segment supplies pixel width, height, and component count. A four-byte zero stream without a JPEG carries no preview. A preview can span multiple non-contiguous outer-directory extents; its logical byte stream holds the prefix and JPEG in `log_off` order.
 
-The `LastSaveVersion` summary field stores ASCII values delimited by `<Version>`/`/<Version>`, `<Release>`/`/<Release>`, `<ServicePack>`/`/<ServicePack>`, `<BuildDate>`/`/<BuildDate>`, and `<HotFix>`/`/<HotFix>`. Repeated identical tuples are one saved-by version; conflicting tuples do not define a governing version.
+The outer directory stores document property sets in the `CATPropertySets` stream. The stream opens with a seven-byte header: a three-byte byte-order marker (`01 01 00` for little-endian or `00 00 01` for big-endian) and a `u32` set count. Each set starts with a `u16` byte length and a UTF-8 set name. The `CATPreview` marker set has no property count and no properties. Every other set continues with a `u32` property count and that many properties, each storing a `u16` key length, a UTF-8 key, a `u32` type code, and a typed value:
+
+| Type code | Layout |
+| --- | --- |
+| `2` | `u16` |
+| `3` | `u32` |
+| `4` | `u16` |
+| `7` | `u8` |
+| `12` | `u32` item count, followed by items of `<type_code:u32> <value>` |
+| `13` | `u32` byte length, followed by raw bytes |
+| `14` | `u32` byte length, followed by UTF-8 text bytes |
+
+The `CATSummaryInformation` set holds document-level save metadata. `LastSaveVersion` and `FirstStreamed` store ASCII values delimited by `<Version>`/`/<Version>`, `<Release>`/`/<Release>`, `<ServicePack>`/`/<ServicePack>`, and `<BuildDate>`/`/<BuildDate>`, with optional `<HotFix>`/`/<HotFix>`, or an untagged text string. `LastSaveVersion` is authoritative for the release that saved the document; `CNEXTINFOS` can hold an older release. `MinimalVersionToRead`, `CATBuildLevel`, and `Author` store type-`14` text. `OMBDocument_0001` stores a type-`3` Unix save timestamp in seconds. `CATUserProperties` holds type-`14` user-defined text properties. Container-level `CATPropertySets` streams hold container sets such as `CATProjectFlags` and `CATPDMInformation` and do not hold `CATSummaryInformation`. Completed sets remain valid when trailing padding follows the declared set count or when the stream ends cleanly before an omitted trailing set. Repeated identical `CATSummaryInformation` records collapse to one value; conflicting records leave no governing summary.
 
 A project-flags segment in the file image stores a document-name block as the atom sequence `34 12 "CATStorageProperty" 80 01 00 00 00 00 22 0c 00 00 00 34 01 01 00`, `34 10 "CATUnicodeString" a0 02 00 00 00 00`, `34 05 "CATIA" 9f a0 02 00 00 00 00`, then `34 <length:u8> <ASCII name> 9f`. When the bytes after `9f` are `3b 10` and sixteen zero bytes, the block is the document's own save-time name. A nonempty `name` ends in `.CATPart`, `.CATProduct`, `.CATShape`, or `.cgr`, compared case-insensitively. An empty `name` stores no save-time name. A file with exactly one such block contributes that nonempty name as the root definition's source name and as the source attribute `document_name`. A file with any other count of such blocks contributes no save-time name. A segment that starts before the outer body still stores this block. The save-time name is not an instance prototype (§3.7).
 

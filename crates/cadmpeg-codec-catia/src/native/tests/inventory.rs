@@ -11,7 +11,8 @@ use cadmpeg_test_support::wire;
 use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::{
     external_reference_segment, grouped_surface_alias_stream, outer_container_catpart,
-    standard_catpart, summary_preview_segment, surface_alias_stream,
+    outer_package_catpart, preview_stream, sample_jpeg, standard_catpart, summary_preview_segment,
+    summary_property_sets, surface_alias_stream,
 };
 use crate::test_support::test_object_graph::{
     catalog_stream, object_graph_from_records, object_graph_record, object_graph_stream,
@@ -58,25 +59,45 @@ fn native_finjpl_segment_retains_its_bytes() {
 }
 
 #[test]
-fn native_namespace_retains_summary_preview_bytes() {
-    let bytes = summary_preview_segment();
-    let native = crate::native::CatiaNative::decode(&bytes);
+fn decode_stores_preview_bytes_once_in_model_assets_and_metadata_in_native() {
+    let jpeg = sample_jpeg();
+    let preview = preview_stream(&jpeg);
+    let props = summary_property_sets(true);
+    let bytes = outer_package_catpart(&[("CATPreview", &preview), ("CATPropertySets", &props)]);
+    let (decoded, native) = decode_and_load(bytes);
+
     assert_eq!(native.preview_images.len(), 1);
-    let preview = &native.preview_images[0];
+    let meta = &native.preview_images[0];
+    assert_eq!((meta.width, meta.height, meta.components), (640, 288, 1));
+    assert_eq!(u64_from_index(jpeg.len()), meta.byte_len);
+    assert!(meta.byte_offset.is_some());
+
+    let [asset] = decoded.ir().model.assets.as_slice() else {
+        panic!("one preview asset in model.assets");
+    };
     assert_eq!(
-        (preview.width, preview.height, preview.components),
-        (640, 288, 1)
+        asset
+            .media_type
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("image/jpeg")
     );
-    assert_eq!(u64_from_index(preview.data.len()), preview.byte_len);
-    assert_eq!(&preview.data[..2], [0xff, 0xd8]);
-    assert_eq!(&preview.data[preview.data.len() - 2..], [0xff, 0xd9]);
-    assert_eq!(native.finjpl_segments.len(), 1);
-    assert_eq!(
-        native.finjpl_segments[0].name.as_deref(),
-        Some("CATSummaryInformation")
-    );
-    assert_eq!(native.finjpl_segments[0].family, "project-flags");
-    assert_eq!(native.finjpl_segments[0].data, bytes);
+    let cadmpeg_ir::assets::AssetContent::Embedded { data } = &asset.content else {
+        panic!("embedded preview asset");
+    };
+    assert_eq!(data.as_bytes(), jpeg.as_slice());
+
+    let attributes = &decoded.ir().source.as_ref().expect("source").attributes;
+    assert_eq!(attributes["last_save_version"], "V5R27 SP2 HF0");
+    assert_eq!(attributes["first_streamed_version"], "V5R21 SP0 HF0");
+    assert_eq!(attributes["minimal_version_to_read"], "CATIAV5R21");
+    assert_eq!(attributes["build_level"], "03-10-2017.22.00");
+    assert_eq!(attributes["last_saved_unix_seconds"], "1500000000");
+    assert_eq!(attributes["author"], "AuthorName");
+    assert_eq!(attributes["user_property_CustomTag"], "CustomValue");
+    assert_eq!(attributes["preview_0_width"], "640");
+    assert_eq!(attributes["preview_0_height"], "288");
+    assert_eq!(attributes["preview_0_components"], "1");
 }
 
 #[test]

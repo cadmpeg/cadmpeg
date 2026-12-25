@@ -71,6 +71,50 @@ type = "bytes[8]"
 source = "spec"
 anchor = "0x38..0x3F hdr_flags = 8 raw bytes (not constant)"
 
+# --- §3.3 Outer package streams --------------------------------------------
+
+[[record]]
+name = "preview_stream_prefix"
+parsed_by = "crates/cadmpeg-codec-catia/src/container.rs"
+kind = "byte"
+section = "3.3"
+anchor = "The stream starts with a four-byte zero prefix (`00 00 00 00`)"
+size = 4
+note = "Four-byte prefix preceding a JPEG preview in the outer `CATPreview` stream."
+
+[[record.field]]
+name = "reserved"
+offset = 0
+type = "bytes[4]"
+source = "spec"
+anchor = "four-byte zero prefix (`00 00 00 00`)"
+value = [0x00, 0x00, 0x00, 0x00]
+
+[[record]]
+name = "property_sets_header"
+parsed_by = "crates/cadmpeg-codec-catia/src/container/property_sets.rs"
+kind = "byte"
+section = "3.3"
+anchor = "The stream opens with a seven-byte header:"
+size = 7
+note = "Header of an outer `CATPropertySets` stream. `byte_order` selects little-endian (`01 01 00`) or big-endian (`00 00 01`) encoding for `set_count` and every multi-byte integer in the stream."
+
+[[record.field]]
+name = "byte_order"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "a three-byte byte-order marker (`01 01 00` for little-endian or `00 00 01` for big-endian)"
+
+[[record.field]]
+name = "set_count"
+offset = 3
+type = "u32"
+endianness = "unstated"
+source = "spec"
+anchor = "and a `u32` set count"
+note = "Byte order is selected by `byte_order`: `01 01 00` is little-endian and `00 00 01` is big-endian."
+
 # --- §3.1 Container-name declaration header --------------------------------
 
 [[record]]

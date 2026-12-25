@@ -495,3 +495,46 @@ fn every_transferred_vertex_needs_a_stored_row_and_not_the_reverse() {
         assert!(!on_rows(&[miss]));
     }
 }
+
+#[test]
+fn preview_refused_by_budget_is_charged_and_omitted() {
+    use crate::test_support::test_container::{outer_package_catpart, preview_stream, sample_jpeg};
+
+    // Add a JPEG comment segment so the preview is much larger than the native
+    // unknown record text attached after decode_result.
+    let mut jpeg = sample_jpeg();
+    let mut comment = vec![0xff, 0xfe, 0x02, 0x00];
+    comment.resize(4 + 510, 0);
+    jpeg.splice(2..2, comment);
+
+    let bytes = outer_package_catpart(&[("CATPreview", &preview_stream(&jpeg))]);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_retained_bytes =
+        cadmpeg_core::decode::u64_from_index(bytes.len() + jpeg.len() - 1);
+    let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
+        .expect("a context over the synthetic container");
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let decoded = super::decode_over_routes(
+        &ctx,
+        Codec::native_token(&CatiaCodec),
+        root,
+        crate::families::ROUTES,
+        &mut refusal,
+    )
+    .expect("budget refusal omits only the preview");
+
+    assert!(decoded.ir.model.assets.is_empty());
+    let losses: Vec<_> = decoded
+        .body
+        .losses
+        .iter()
+        .filter(|note| note.code == crate::loss::CatiaLossCode::PreviewAssetOmitted.kind())
+        .collect();
+    assert_eq!(losses.len(), 1, "{:?}", decoded.body.losses);
+    assert!(
+        losses[0].message.contains("retained_bytes"),
+        "{}",
+        losses[0].message
+    );
+}

@@ -591,30 +591,21 @@ pub(crate) fn containing_finjpl_segment(
     containing.next().is_none().then_some(segment.id.as_str())
 }
 
-pub(crate) fn preview_views(segments: &[CatiaFinjplSegment]) -> Vec<CatiaPreviewImage> {
-    let mut views = Vec::new();
-    for segment in segments {
-        for preview in container::preview_images(&segment.data) {
-            let Some(byte_offset) = segment
-                .byte_offset
-                .checked_add(u64_from_index(preview.range.start))
-            else {
-                continue;
-            };
-            let id = format!("catia:outer:preview#{}", views.len());
-            let data = segment.data[preview.range.clone()].to_vec();
-            views.push(CatiaPreviewImage {
-                id,
-                byte_offset,
-                byte_len: u64_from_index(preview.range.end - preview.range.start),
-                width: preview.width,
-                height: preview.height,
-                components: preview.components,
-                data: data.into(),
-            });
-        }
-    }
-    views
+pub(crate) fn preview_views(
+    data: &[u8],
+    outer: Option<&container::InnerDir>,
+) -> Vec<CatiaPreviewImage> {
+    container::preview_image_in_outer(data, outer)
+        .map(|preview| CatiaPreviewImage {
+            id: "catia:outer:preview#0".to_owned(),
+            byte_offset: preview.file_offset,
+            byte_len: u64_from_index(preview.data.len()),
+            width: preview.width,
+            height: preview.height,
+            components: preview.components,
+        })
+        .into_iter()
+        .collect()
 }
 
 pub(crate) fn external_reference_views(

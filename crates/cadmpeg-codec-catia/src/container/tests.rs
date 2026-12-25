@@ -16,7 +16,8 @@ use cadmpeg_ir::codec::{Codec, Confidence};
 
 use crate::test_support::test_container::{
     extent_descriptor, external_reference_segment, finjpl_stream, outer_body_catpart,
-    outer_directory_catpart, standard_catpart, summary_preview_segment,
+    outer_directory_catpart, outer_package_catpart, preview_stream, property_sets_stream,
+    sample_jpeg, standard_catpart, summary_preview_segment, summary_property_sets,
 };
 use crate::test_support::test_e5::append_e5_record;
 use crate::test_support::test_product;
@@ -837,8 +838,8 @@ fn container_summary_exposes_extent_words_in_logical_order() {
         brep: None,
         main_data_stream: None,
         e5_records: None,
-        previews: Vec::new(),
-        last_save_version: None,
+        preview: None,
+        summary: None,
         external_references: Vec::new(),
         document_name: None,
         finjpl_segments: Vec::new(),
@@ -979,251 +980,185 @@ fn detect_high_on_outer_magic() {
 }
 
 #[test]
-fn summary_preview_parser_extracts_exact_jpeg_and_dimensions() {
-    let bytes = summary_preview_segment();
-    let segments = super::finjpl_segments(&crate::container::BodyExtent::whole(&bytes));
-    assert_eq!(segments[0].name.as_deref(), Some("CATSummaryInformation"));
-    let previews = super::preview_images(&bytes);
-    assert_eq!(previews.len(), 1);
-    assert_eq!(previews[0].width, 640);
-    assert_eq!(previews[0].height, 288);
-    assert_eq!(previews[0].components, 1);
-    assert_eq!(&bytes[previews[0].range.clone()][..2], [0xff, 0xd8]);
-    assert_eq!(
-        &bytes[previews[0].range.clone()][previews[0].range.len() - 2..],
-        [0xff, 0xd9]
-    );
-    let summary = summarize_service(&crate::test_support::scan_service(outer_body_catpart(
-        &bytes,
-    )));
-    assert!(summary.entries.iter().any(|entry| {
-        entry.role == ContainerRole::FinjplSegment && entry.name == "CATSummaryInformation"
-    }));
+fn outer_catpreview_extracts_exact_jpeg_and_ignores_finjpl_or_invalid_streams() {
+    let jpeg = sample_jpeg();
+    let preview = preview_stream(&jpeg);
+    let file = outer_package_catpart(&[("CATPreview", &preview)]);
+    let scan = crate::test_support::scan_service(file.as_slice());
+    let preview_image = scan.preview.as_ref().expect("preview image");
+    assert_eq!(preview_image.width, 640);
+    assert_eq!(preview_image.height, 288);
+    assert_eq!(preview_image.components, 1);
+    assert_eq!(preview_image.data, jpeg);
+    assert_eq!(preview_image.file_offset, Some(20));
+    let summary = summarize_service(&scan);
+    assert!(summary
+        .entries
+        .iter()
+        .any(|entry| entry.role == ContainerRole::Preview && entry.name == "CATPreview#0"));
 
-    let mut truncated = bytes;
-    let eoi = truncated
-        .windows(2)
-        .position(|value| value == [0xff, 0xd9])
-        .unwrap();
-    truncated.truncate(eoi + 1);
-    assert!(super::preview_images(&truncated).is_empty());
-}
+    // Fragmented two-extent CATPreview with a gap between extents.
+    let split = preview.len() / 2;
+    let first = &preview[..split];
+    let second = &preview[split..];
+    let mut body = first.to_vec();
+    body.extend_from_slice(&[0xfe, 0xfe, 0xfe]);
+    let second_off = 16 + body.len();
+    body.extend_from_slice(second);
+    let mut dir = super::DIR_MAGIC.to_vec();
+    let name = "CATPreview";
+    dir.extend_from_slice(&u16::try_from(name.len() * 2 + 2).unwrap().to_le_bytes());
+    for unit in name.encode_utf16() {
+        dir.extend_from_slice(&unit.to_le_bytes());
+    }
+    dir.extend_from_slice(&[0, 0, 0]);
+    let mut frame = vec![0u8; 0x50];
+    frame[0x0c..0x10].copy_from_slice(&u32::try_from(preview.len()).unwrap().to_be_bytes());
+    frame.extend_from_slice(&2u32.to_be_bytes());
+    for (phys, len, log) in [
+        (16u32, u32::try_from(first.len()).unwrap(), 0u32),
+        (
+            u32::try_from(second_off).unwrap(),
+            u32::try_from(second.len()).unwrap(),
+            u32::try_from(first.len()).unwrap(),
+        ),
+    ] {
+        for word in [phys, len, len, log, 0] {
+            frame.extend_from_slice(&word.to_be_bytes());
+        }
+    }
+    dir.extend(frame);
+    dir.extend_from_slice(b"CB__END");
+    let frag_file = crate::test_support::test_container::outer_catpart(&body, &dir);
+    let frag_scan = crate::test_support::scan_service(frag_file.as_slice());
+    let frag_preview = frag_scan.preview.as_ref().expect("fragmented preview");
+    assert_eq!(frag_preview.file_offset, None);
+    assert_eq!(frag_preview.data, jpeg);
 
-#[test]
-fn summary_version_parser_requires_one_consistent_tuple() {
-    let bytes = summary_preview_segment();
-    let version = super::last_save_version(&bytes).unwrap();
-    assert_eq!(version.version, 5);
-    assert_eq!(version.release, 27);
-    assert_eq!(version.service_pack, 2);
-    assert_eq!(version.hot_fix, 0);
-    assert_eq!(version.build_date, "03-10-2017.22.00");
+    // Trailing bytes after EOI are ignored.
+    let mut with_tail = preview.clone();
+    with_tail.extend_from_slice(&[0xd9, 0xd9]);
+    let tail_scan =
+        crate::test_support::scan_service(outer_package_catpart(&[("CATPreview", &with_tail)]));
+    let tail_preview = tail_scan.preview.as_ref().expect("preview with tail");
+    assert_eq!(tail_preview.data, jpeg);
 
-    let mut conflicting = bytes;
-    let mut other = summary_preview_segment();
-    let release = other
-        .windows(11)
-        .position(|value| value == b"<Release>27")
-        .unwrap();
-    other[release + 9] = b'2';
-    other[release + 10] = b'8';
-    conflicting.extend_from_slice(&other);
-    assert!(super::last_save_version(&conflicting).is_none());
-
-    let mut non_summary = summary_preview_segment();
-    non_summary[8..12].copy_from_slice(&0x0101_0002u32.to_be_bytes());
-    assert!(super::last_save_version(&non_summary).is_none());
-    assert!(super::preview_images(&non_summary).is_empty());
-    let native = crate::native::CatiaNative::decode(&non_summary);
-    assert!(native.preview_images.is_empty());
-}
-
-#[test]
-fn summary_preview_requires_a_coherent_frame_header() {
-    let valid = summary_preview_segment();
-    let frame = valid
+    // Empty 4-byte zero stream, truncated JPEG, zero height, and bad component count
+    // emit no preview and charge no preview loss.
+    let mut truncated = preview.clone();
+    truncated.truncate(preview.len() - 1);
+    let sof = preview
         .windows(2)
         .position(|bytes| bytes == [0xff, 0xc0])
-        .expect("fixture SOF marker");
+        .expect("SOF marker");
+    let mut zero_height = preview.clone();
+    zero_height[sof + 5..sof + 7].copy_from_slice(&0u16.to_be_bytes());
+    let mut bad_components = preview;
+    bad_components[sof + 9] = 2;
+    for invalid in [
+        [0u8; 4].as_slice(),
+        &truncated,
+        &zero_height,
+        &bad_components,
+    ] {
+        let decoded =
+            crate::test_support::decode_catpart(outer_package_catpart(&[("CATPreview", invalid)]));
+        assert!(decoded.ir().model.assets.is_empty());
+        assert!(crate::test_support::load_native(&decoded)
+            .preview_images
+            .is_empty());
+        assert!(!decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code().contains("preview")));
+    }
 
-    let mut zero_height = valid.clone();
-    zero_height[frame + 5..frame + 7].copy_from_slice(&0u16.to_be_bytes());
-    assert!(super::preview_images(&zero_height).is_empty());
-
-    let mut inconsistent_components = valid;
-    inconsistent_components[frame + 9] = 2;
-    assert!(super::preview_images(&inconsistent_components).is_empty());
-    assert!(crate::native::CatiaNative::decode(&inconsistent_components)
-        .preview_images
-        .is_empty());
+    // Legacy FINJPL 0x01010003 segment without outer streams is ignored.
+    let finjpl_only = outer_body_catpart(&summary_preview_segment());
+    let finjpl_scan = crate::test_support::scan_service(finjpl_only);
+    assert!(finjpl_scan.preview.is_none());
+    assert!(finjpl_scan.summary.is_none());
 }
 
 #[test]
-fn summary_preview_requires_one_complete_jpeg_candidate() {
-    let valid = summary_preview_segment();
-    let image_start = valid
-        .windows(3)
-        .position(|bytes| bytes == [0xff, 0xd8, 0xff])
-        .expect("fixture JPEG SOI");
+fn outer_catpropertysets_prefers_summary_over_larger_container_set_and_rejects_conflict() {
+    let summary_bytes = summary_property_sets(true);
+    let large_payload = vec![0xaa; summary_bytes.len() + 64];
+    let mut list = Vec::new();
+    list.extend_from_slice(&1u32.to_le_bytes());
+    list.extend_from_slice(&13u32.to_le_bytes());
+    list.extend_from_slice(&u32::try_from(large_payload.len()).unwrap().to_le_bytes());
+    list.extend_from_slice(&large_payload);
+    let container_bytes = property_sets_stream(
+        false,
+        &[("CATProjectFlags", &[("ProjectFlags", 12, &list)])],
+    );
+    assert!(container_bytes.len() > summary_bytes.len());
 
-    let mut malformed_prefix = valid.clone();
-    malformed_prefix.splice(image_start..image_start, [0xff, 0xd8, 0xff, 0xd9]);
-    let previews = super::preview_images(&malformed_prefix);
-    let [preview] = previews.as_slice() else {
-        panic!("one complete preview after malformed SOI")
+    let mixed = outer_package_catpart(&[
+        ("CATPropertySets", &container_bytes),
+        ("CATPropertySets", &summary_bytes),
+    ]);
+    let scan = crate::test_support::scan_service(mixed);
+    let summary = scan
+        .summary
+        .expect("document summary wins over larger container set");
+    assert_eq!(
+        summary
+            .last_save_version
+            .as_ref()
+            .map(super::property_sets::SaveVersion::summary)
+            .as_deref(),
+        Some("V5R27 SP2 HF0")
+    );
+
+    let duplicate = outer_package_catpart(&[
+        ("CATPropertySets", &summary_bytes),
+        ("CATPropertySets", &summary_bytes),
+    ]);
+    assert!(crate::test_support::scan_service(duplicate)
+        .summary
+        .is_some());
+
+    let other_bytes = summary_property_sets(false);
+    let conflicting = outer_package_catpart(&[
+        ("CATPropertySets", &summary_bytes),
+        ("CATPropertySets", &other_bytes),
+    ]);
+    assert!(crate::test_support::scan_service(conflicting)
+        .summary
+        .is_none());
+}
+
+#[test]
+fn product_package_emits_preview_asset_and_save_attributes() {
+    let data_payload = b"CATProdCont\0ASMPRODUCT\0instance-tree";
+    let jpeg = sample_jpeg();
+    let preview = preview_stream(&jpeg);
+    let props = summary_property_sets(true);
+    let file = outer_package_catpart(&[
+        ("Data", data_payload),
+        ("CATPreview", &preview),
+        ("CATPropertySets", &props),
+    ]);
+    let decoded = crate::test_support::decode_catpart(file);
+    let [asset] = decoded.ir().model.assets.as_slice() else {
+        panic!("product preview asset");
     };
-    assert_eq!(&malformed_prefix[preview.range.clone()][..2], [0xff, 0xd8]);
-
-    let image_end = valid
-        .windows(2)
-        .enumerate()
-        .skip(image_start)
-        .find_map(|(at, bytes)| (bytes == [0xff, 0xd9]).then_some(at + 2))
-        .expect("fixture JPEG EOI");
-    let image = valid[image_start..image_end].to_vec();
-    let mut duplicate = valid;
-    duplicate.extend(image);
-    assert!(super::preview_images(&duplicate).is_empty());
-}
-
-fn reference_jpeg_extent(data: &[u8], start: usize) -> Option<(usize, u16, u16, u8)> {
-    if data.get(start..start + 2) != Some(&[0xff, 0xd8]) {
-        return None;
-    }
-    let mut at = start + 2;
-    let mut frame = None;
-    let mut in_entropy = false;
-    while at + 1 < data.len() {
-        if data[at] != 0xff {
-            if in_entropy {
-                at += 1;
-                continue;
-            }
-            return None;
-        }
-        while data.get(at) == Some(&0xff) {
-            at += 1;
-        }
-        let marker = *data.get(at)?;
-        at += 1;
-        if in_entropy && marker == 0x00 {
-            continue;
-        }
-        if marker == 0xd9 {
-            let (width, height, components) = frame?;
-            return Some((at, width, height, components));
-        }
-        if matches!(marker, 0x01 | 0xd0..=0xd8) {
-            continue;
-        }
-        let length = usize::from(u16::from_be_bytes(data.get(at..at + 2)?.try_into().ok()?));
-        if length < 2 {
-            return None;
-        }
-        let payload = at + 2;
-        let end = at.checked_add(length)?;
-        if end > data.len() {
-            return None;
-        }
-        if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-            if length < 8 {
-                return None;
-            }
-            let width = u16::from_be_bytes(data.get(payload + 3..payload + 5)?.try_into().ok()?);
-            let height = u16::from_be_bytes(data.get(payload + 1..payload + 3)?.try_into().ok()?);
-            let components = data[payload + 5];
-            let expected_length = 8 + 3 * usize::from(components);
-            if width == 0
-                || height == 0
-                || components == 0
-                || length != expected_length
-                || frame.is_some()
-            {
-                return None;
-            }
-            frame = Some((width, height, components));
-        }
-        in_entropy = marker == 0xda;
-        at = end;
-    }
-    None
-}
-
-fn jpeg_candidate_walk_steps(bytes: &[u8]) -> usize {
-    let mut walk = super::JpegCandidateWalk::new(bytes);
-    for start in 0..bytes.len() {
-        if bytes[start..].starts_with(&[0xff, 0xd8, 0xff]) {
-            assert_eq!(walk.extent(start), None);
-        }
-    }
-    walk.steps
-}
-
-#[test]
-fn jpeg_candidate_walk_matches_independent_marker_walks() {
-    let valid = summary_preview_segment();
-    let image_start = valid
-        .windows(3)
-        .position(|bytes| bytes == [0xff, 0xd8, 0xff])
-        .expect("fixture JPEG SOI");
-    let alphabet = [
-        0xff, 0xff, 0xff, 0xd8, 0xd9, 0xda, 0xc0, 0xe0, 0x00, 0x00, 0x01, 0x02, 0x08, 0x0b, 0xd0,
-    ];
-    let mut state = 0x2545_f491_u32;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        usize::try_from(state).expect("a u32 fits usize")
+    let cadmpeg_ir::assets::AssetContent::Embedded { data } = &asset.content else {
+        panic!("embedded asset");
     };
-    for case in 0..400 {
-        let mut bytes = if case % 4 == 0 {
-            valid[image_start..].to_vec()
-        } else {
-            Vec::new()
-        };
-        let length = 16 + next() % 240;
-        for _ in 0..length {
-            let byte = alphabet[next() % alphabet.len()];
-            let at = next() % (bytes.len() + 1);
-            bytes.insert(at, byte);
-        }
-        let mut walk = super::JpegCandidateWalk::new(&bytes);
-        for start in 0..bytes.len() {
-            if bytes[start..].starts_with(&[0xff, 0xd8, 0xff]) {
-                assert_eq!(
-                    walk.extent(start).map(|(end, frame)| (
-                        end,
-                        frame.width,
-                        frame.height,
-                        frame.components
-                    )),
-                    reference_jpeg_extent(&bytes, start),
-                    "case {case} start {start}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn jpeg_candidate_walk_is_linear_on_repeated_start_markers() {
-    let bytes = [0xff, 0xd8].repeat(1 << 15);
-    assert!(jpeg_candidate_walk_steps(&bytes) <= 8 * bytes.len());
-}
-
-#[test]
-fn jpeg_candidate_walk_is_linear_on_segments_ending_inside_one_fill_run() {
-    let candidates = 4096usize;
-    let run_start = 6 * candidates;
-    let mut bytes = Vec::new();
-    for index in 0..candidates {
-        let length = u16::try_from(run_start + index - 6 * index - 4).expect("segment length");
-        bytes.extend_from_slice(&[0xff, 0xd8, 0xff, 0xe0]);
-        bytes.extend_from_slice(&length.to_be_bytes());
-    }
-    bytes.resize(run_start + 4 * candidates, 0xff);
-    assert!(jpeg_candidate_walk_steps(&bytes) <= 8 * bytes.len());
+    assert_eq!(data.as_bytes(), jpeg.as_slice());
+    let attrs = &decoded.ir().source.as_ref().expect("source").attributes;
+    assert_eq!(attrs["last_save_version"], "V5R27 SP2 HF0");
+    assert_eq!(attrs["last_saved_unix_seconds"], "1500000000");
+    assert_eq!(
+        crate::test_support::load_native(&decoded)
+            .preview_images
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -1811,34 +1746,22 @@ fn outer_stream_view_reads_named_and_declared_streams() {
     );
     assert!(crate::V5OuterStreamView::parse(b"plain text").is_none());
 
-    let preview_part = outer_body_catpart(&summary_preview_segment());
+    let props = summary_property_sets(true);
+    let preview_part = outer_package_catpart(&[("CATPropertySets", &props)]);
     let preview_view = crate::V5OuterStreamView::parse(&preview_part).expect("summary view");
     assert_eq!(
         preview_view.last_save_version().as_deref(),
         Some("V5R27 SP2 HF0")
     );
 
-    let mut dir_bytes = super::DIR_MAGIC.to_vec();
-    dir_bytes.extend_from_slice(
-        b"FINJPL  \x01\x01\x00\x03\x00\x00\x00\x15\x00CATSummaryInformation\
-          <Version>5/<Version><Release>28/<Release><ServicePack>0/<ServicePack>\
-          <BuildDate>01-01-2018.00.00/<BuildDate><HotFix>0/<HotFix>",
-    );
-    let summary = summary_preview_segment();
-    let dir_len = u32::try_from(dir_bytes.len()).unwrap();
-    let mut body = vec![0u8; dir_bytes.len().saturating_sub(16)];
-    body.extend_from_slice(&summary);
-    let dir_off = 16u32 + u32::try_from(body.len()).unwrap();
-    let mut bounded_part = OUTER_MAGIC.to_vec();
-    bounded_part.extend_from_slice(&dir_off.to_be_bytes());
-    bounded_part.extend_from_slice(&dir_len.to_be_bytes());
-    bounded_part.extend_from_slice(&body);
-    bounded_part.extend_from_slice(&dir_bytes);
-    let bounded_view = crate::V5OuterStreamView::parse(&bounded_part).expect("bounded summary");
-    assert_eq!(
-        bounded_view.last_save_version().as_deref(),
-        Some("V5R27 SP2 HF0")
-    );
+    let no_hf_props = summary_property_sets(false);
+    let no_hf_part = outer_package_catpart(&[("CATPropertySets", &no_hf_props)]);
+    let no_hf_view = crate::V5OuterStreamView::parse(&no_hf_part).expect("no-hotfix summary view");
+    assert_eq!(no_hf_view.last_save_version().as_deref(), Some("V5R12 SP0"));
+
+    let finjpl_only = outer_body_catpart(&summary_preview_segment());
+    let finjpl_view = crate::V5OuterStreamView::parse(&finjpl_only).expect("finjpl-only view");
+    assert_eq!(finjpl_view.last_save_version(), None);
 
     let (see_part, _) =
         crate::test_support::test_container::outer_container_catpart(b"part-body-payload");

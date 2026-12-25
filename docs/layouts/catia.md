@@ -46,6 +46,33 @@ Parsed by:
 | 24 | 32 | `fill_00` | `bytes[32]` | little | spec | 0x18..0x37 fill_00 = 00 * 32 |
 | 56 | 8 | `hdr_flags` | `bytes[8]` | little | spec | 0x38..0x3F hdr_flags = 8 raw bytes (not constant) |
 
+## `preview_stream_prefix`
+
+Spec §3.3 · layout: byte offsets · size: 4 B
+
+Four-byte prefix preceding a JPEG preview in the outer `CATPreview` stream.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `reserved` | `bytes[4]` | little | spec | four-byte zero prefix (`00 00 00 00`) · value `[0, 0, 0, 0]` |
+
+## `property_sets_header`
+
+Spec §3.3 · layout: byte offsets · size: 7 B
+
+Header of an outer `CATPropertySets` stream. `byte_order` selects little-endian (`01 01 00`) or big-endian (`00 00 01`) encoding for `set_count` and every multi-byte integer in the stream.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container/property_sets.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `byte_order` | `bytes[3]` | little | spec | a three-byte byte-order marker (`01 01 00` for little-endian or `00 00 01` for big-endian) |
+| 3 | 4 | `set_count` | `u32` | unstated | spec | Byte order is selected by `byte_order`: `01 01 00` is little-endian and `00 00 01` is big-endian. |
+
 ## `container_declaration_header`
 
 Spec §3.1 · layout: byte offsets · size: 40 B

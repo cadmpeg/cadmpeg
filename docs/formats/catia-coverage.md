@@ -180,8 +180,17 @@ current levels require those matrices and representative fixtures.
 
 - Outer-body FINJPL inventory and E5 candidate selection use the header-defined
   `[directory_length,directory_offset)` range. The trailing stream directory
-  cannot contribute FINJPL segments, E5 census markers, E5 candidates,
-  previews, version metadata, or external references.
+  cannot contribute FINJPL segments, E5 census markers, E5 candidates, or
+  external references. Preview images (`CATPreview`) and summary metadata
+  (`CATPropertySets` with `CATSummaryInformation`) are read by name from the
+  outer stream directory in both part and product documents, including
+  multi-extent previews and little-endian or big-endian property sets. Valid
+  JPEG previews transfer as embedded `image/jpeg` assets in `model.assets`,
+  while native preview entries retain metadata without duplicating the image
+  bytes. Summary metadata exposes `LastSaveVersion` (with optional `<HotFix>`
+  or untagged text), `FirstStreamed`, `MinimalVersionToRead`, `CATBuildLevel`,
+  `OMBDocument_0001` (save time in Unix seconds), and `Author` when present.
+  `CATUserProperties` text entries also transfer as source attributes.
 - A `CATStorageProperty` block whose tail is `3b 10` and sixteen zero bytes is the
   document's own save-time name. Exactly one nonempty name becomes the root definition's
   `source_name` and the source attribute `document_name`. An external-document
