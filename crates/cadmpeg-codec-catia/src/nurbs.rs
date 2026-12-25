@@ -527,7 +527,7 @@ impl LaneRefusals {
     pub(crate) fn push_circle_branch_bounds_inferred(&mut self, source: usize, gap: f64) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred.note(format!(
-                "For circular edge support at offset {source}, selected the unambiguous circle branch whose extrema exceed incident face bounds beyond the standard roundoff allowance; raw stored-box excess {gap:.9} mm."
+                "For conic edge support at offset {source}, selected the unambiguous branch whose extrema exceed incident face bounds beyond the standard roundoff allowance; raw stored-box excess {gap:.9} mm."
             )),
         );
     }

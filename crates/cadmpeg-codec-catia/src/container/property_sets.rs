@@ -35,7 +35,10 @@ enum Endian {
 
 impl Endian {
     fn from_marker(bytes: &[u8]) -> Option<Self> {
-        let marker: [u8; 3] = bytes.get(..header::SET_COUNT)?.try_into().ok()?;
+        let marker: [u8; 3] = bytes
+            .get(header::BYTE_ORDER..header::SET_COUNT)?
+            .try_into()
+            .ok()?;
         match marker {
             LITTLE_ENDIAN_MARKER => Some(Self::Little),
             BIG_ENDIAN_MARKER => Some(Self::Big),

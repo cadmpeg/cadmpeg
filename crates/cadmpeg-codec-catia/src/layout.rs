@@ -54,6 +54,8 @@ pub(crate) mod preview_stream_prefix {
 pub(crate) mod property_sets_header {
     /// Record length in bytes. Spec §3.3.
     pub(crate) const LEN: usize = 7;
+    /// Offset of `byte_order` (`bytes[3]`). Spec §3.3.
+    pub(crate) const BYTE_ORDER: usize = 0;
     /// Offset of `set_count` (`u32`, endianness unstated). Spec §3.3.
     pub(crate) const SET_COUNT: usize = 3;
 }
@@ -1569,6 +1571,20 @@ pub(crate) mod mds_line_symbol {
     pub(crate) const START: usize = 59;
     /// Offset of `end` (`f32[3]`, little-endian). Spec §3.6.
     pub(crate) const END: usize = 71;
+}
+
+/// Byte offsets for the `compact_definition_prefix_header` record.
+///
+/// Spec §7.3.2. Record length 2 B.
+///
+/// ```text
+/// First two bytes of a compact `7C06` definition prefix before the class and second field tokens.
+/// ```
+pub(crate) mod compact_definition_prefix_header {
+    /// Record length in bytes. Spec §7.3.2.
+    pub(crate) const LEN: usize = 2;
+    /// Offset of `flags` (`u8`). Spec §7.3.2.
+    pub(crate) const FLAGS: usize = 1;
 }
 
 /// Byte offsets for the `b2_unbounded_bitmask_plane_header` record.
