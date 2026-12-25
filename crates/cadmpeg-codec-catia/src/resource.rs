@@ -70,3 +70,30 @@ mod id_format_tests {
         assert_eq!(id.as_str(), "catia:b5:profile#42");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::source_text;
+    use crate::loss::CatiaLossCode;
+
+    #[test]
+    fn source_text_loses_its_control_characters_with_a_charge() {
+        let mut attributes = BTreeMap::new();
+        let mut losses = Vec::new();
+        let name = cadmpeg_core::nonblank_literal!("document_name");
+        source_text(
+            &mut attributes,
+            &mut losses,
+            name.clone(),
+            "Lever\u{1b}.CATPart",
+        );
+        let blank = cadmpeg_core::nonblank_literal!("external_reference_0");
+        source_text(&mut attributes, &mut losses, blank.clone(), "   ");
+        assert_eq!(attributes[&name], "Lever.CATPart");
+        assert!(!attributes.contains_key(&blank));
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code, CatiaLossCode::HeaderControlsOmitted.kind());
+    }
+}
