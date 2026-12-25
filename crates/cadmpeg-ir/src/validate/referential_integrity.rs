@@ -563,10 +563,11 @@ mod tests {
             .records = crate::document::Topology::default();
         findings.clear();
         check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
-        assert!(findings
-            .iter()
-            .any(|finding| finding.entity.as_deref() == Some(owner.as_str())
-                && finding.message.contains(body.as_str())));
+        assert!(findings.iter().any(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.entity.as_deref() == Some(owner.as_str())
+                && finding.message.contains(body.as_str())
+        }));
 
         let target = InstanceTarget {
             entity: PmiTarget::Body { body: body.clone() },
@@ -586,7 +587,8 @@ mod tests {
             findings
                 .iter()
                 .filter(|finding| {
-                    finding.entity.as_deref() == Some(annotation_id.as_str())
+                    finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                        && finding.entity.as_deref() == Some(annotation_id.as_str())
                         && finding.message.contains(body.as_str())
                 })
                 .count(),

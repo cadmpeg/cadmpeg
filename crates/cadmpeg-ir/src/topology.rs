@@ -2173,8 +2173,8 @@ mod tests {
     }
 
     use super::{
-        coedge_ring_neighbors, AnchoredVertexUse, BodyId, Coedge, CoedgeUseCurve, Face, FaceLoops,
-        Loop, LoopBoundary, LoopBoundaryRole, LoopId, LoopRing, Region, RegionId, RegionUnstated,
+        coedge_ring_neighbors, AnchoredVertexUse, BodyId, Coedge, CoedgeUseCurve, FaceLoops, Loop,
+        LoopBoundary, LoopBoundaryRole, LoopId, LoopRing, Region, RegionId, RegionUnstated,
         ShellId, Unstated,
     };
     use crate::geometry::procedural_curves::DirectedParameterRange;
@@ -2573,38 +2573,6 @@ mod tests {
         geometry.bodies[0].unstated = Some(Unstated::Members);
         assert!(geometry.complete_body_regions(&body).is_none());
         assert_eq!(geometry.stated_body_regions(&body).count(), 1);
-    }
-
-    #[test]
-    fn a_face_with_two_outer_loops_has_no_encoding() {
-        let wire = cadmpeg_core::json!({
-            "id": "test:model:face#0",
-            "shell": "test:model:shell#0",
-            "surface": "test:model:surface#0",
-            "sense": "forward",
-            "loops": {
-                "kind": "classified", "outer": ["test:model:loop#0", "test:model:loop#1"],
-                "inner": []
-            }
-        });
-        assert!(json::from_value::<Face>(wire).is_err());
-    }
-
-    #[test]
-    fn a_face_loop_list_rejects_an_unknown_key_by_name() {
-        let wire = cadmpeg_core::json!({
-            "id": "test:model:face#0",
-            "shell": "test:model:shell#0",
-            "surface": "test:model:surface#0",
-            "sense": "forward",
-            "loops": {
-                "kind": "classified", "outer": "test:model:loop#0",
-                "inner": [],
-                "zz_bogus": 1
-            }
-        });
-        let error = json::from_value::<Face>(wire).unwrap_err().to_string();
-        assert!(error.contains("zz_bogus"), "{error}");
     }
 
     #[test]

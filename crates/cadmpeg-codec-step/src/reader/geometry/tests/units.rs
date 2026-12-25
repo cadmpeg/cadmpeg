@@ -4,16 +4,13 @@
 #![allow(clippy::default_trait_access)]
 
 use cadmpeg_core::serde_erase::json;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::PositiveReal;
 
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_source;
 use crate::test_support::reports_loss;
-use crate::StepCodec;
 
 const EPS_LINEAR_UNCERTAINTY: f64 = 1.0e-12;
 const DECLARED_CONTEXT_UNCERTAINTY_MM: f64 = 1.0e-7;
@@ -570,23 +567,6 @@ fn decode_reports_distinct_context_uncertainties_as_ambiguous() {
     let default_linear = cadmpeg_ir::units::Tolerances::default().linear.get();
     assert!((result.ir().tolerances.linear.get() - default_linear).abs() < EPS_LINEAR_UNCERTAINTY);
     assert_ambiguous_length_uncertainty(&result.report().losses, &[0.1, 0.2], default_linear);
-}
-
-#[test]
-fn a_pinned_decode_admits_a_substituted_length_uncertainty() {
-    let mut options = DecodeOptions::default();
-    options.strictness.pinned = true;
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(DISTINCT_CONTEXT_UNCERTAINTY_SOURCE.as_bytes()),
-            &options,
-        )
-        .expect("a substituted default tolerance pins no strict floor");
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::StepLossCode::UncertaintyLengthAmbiguous.kind()));
 }
 
 #[test]

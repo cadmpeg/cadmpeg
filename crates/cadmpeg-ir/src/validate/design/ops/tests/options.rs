@@ -20,14 +20,14 @@ fn the_rules_on_an_operations_options_hold_on_a_stored_feature() {
     let stated = || options(NativeOption::Bool(Dimension::Literal(true)));
     assert_finding(
         &stored(stated(), stated()),
-        "in both native_options and source_settings",
+        "design.key-both-native-options-source-settings",
     );
     let bound = || {
         options(NativeOption::List(vec![NativeOption::Bool(
             Dimension::Parameter(id("parameter", "absent")),
         )]))
     };
-    let unbound = "which is no parameter of the design";
+    let unbound = "design.dimension-binds-no-parameter-design";
     assert_finding(&stored(bound(), BTreeMap::new()), unbound);
     assert_finding(&stored(BTreeMap::new(), bound()), unbound);
     for ir in [
@@ -35,7 +35,8 @@ fn the_rules_on_an_operations_options_hold_on_a_stored_feature() {
         stored(BTreeMap::new(), stated()),
     ] {
         assert!(!design_findings(&ir).iter().any(|finding| {
-            finding.message.contains("native_options") || finding.message.contains(unbound)
+            finding.rule.as_str() == "design.key-both-native-options-source-settings"
+                || finding.rule.as_str() == unbound
         }));
     }
 }

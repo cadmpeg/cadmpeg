@@ -15,18 +15,28 @@ fn root(id: &str) -> ProductDefinition {
 }
 
 fn root_findings(ir: &CadIr) -> Vec<Finding> {
+    const RULES: &[&str] = &[
+        "products.document-states-no-root-definition",
+        "products.document-states-more-one-root-definition",
+    ];
     let mut findings = Vec::new();
     super::super::check_products(ir, &mut findings);
     findings
         .into_iter()
-        .filter(|finding| finding.message.contains("root definition"))
+        .filter(|finding| RULES.contains(&finding.rule.as_str()))
         .collect()
 }
 
 fn summary(ir: &CadIr) -> Vec<(Check, Option<String>, String)> {
     root_findings(ir)
         .into_iter()
-        .map(|finding| (finding.check, finding.entity, finding.message))
+        .map(|finding| {
+            (
+                finding.check,
+                finding.entity,
+                finding.rule.as_str().to_owned(),
+            )
+        })
         .collect()
 }
 
@@ -58,7 +68,7 @@ fn a_document_that_holds_a_model_record_states_exactly_one_root_definition() {
         [(
             Check::Counts,
             None,
-            "document states no root definition".to_owned()
+            "products.document-states-no-root-definition".to_owned()
         )]
     );
     let mut ir = with_model_record(decoded());
@@ -67,7 +77,7 @@ fn a_document_that_holds_a_model_record_states_exactly_one_root_definition() {
         [(
             Check::Counts,
             None,
-            "document states no root definition".to_owned()
+            "products.document-states-no-root-definition".to_owned()
         )]
     );
     ir.model
@@ -81,6 +91,10 @@ fn a_document_that_holds_a_model_record_states_exactly_one_root_definition() {
     let found = root_findings(&ir);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].check, Check::Counts);
+    assert_eq!(
+        found[0].rule.as_str(),
+        "products.document-states-more-one-root-definition"
+    );
     assert_eq!(
         found[0].entity.as_deref(),
         Some("test:model:product-definition#second")
@@ -125,7 +139,7 @@ fn a_component_file_or_an_embedded_top_is_no_root() {
             [(
                 Check::Counts,
                 None,
-                "document states no root definition".to_owned()
+                "products.document-states-no-root-definition".to_owned()
             )]
         );
     }

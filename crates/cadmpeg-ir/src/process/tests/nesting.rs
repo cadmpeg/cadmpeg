@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The recursive process types: step folders and program groups. A cycle's
-//! expansion holds no cycle, so motions do not nest. The document's depth
-//! bound (§2.5) bounds their reading, and every operation at the deepest
-//! depth the reader admits runs on a 256 KiB stack.
+//! The recursive process types: step folders and program groups. The
+//! document's depth bound (§2.5) bounds their reading, and every operation at
+//! the deepest depth the reader admits runs on a 256 KiB stack.
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use super::fixtures::{cycles, operation_id};
+use super::fixtures::operation_id;
 use crate::bounds::MAX_DOCUMENT_DEPTH;
-use crate::process::cycle::Cycle;
 use crate::process::setup::{ProgramStep, Step};
-use crate::process::toolpath::Motion;
 use crate::test_support::on_a_default_thread;
 use crate::test_support::round_trip::read_desktop;
 
@@ -74,12 +71,4 @@ fn step_folders_nest_to_the_document_depth_bound_on_a_default_thread() {
 #[test]
 fn program_groups_nest_to_the_document_depth_bound_on_a_default_thread() {
     nests_to_the_document_depth_bound(groups);
-}
-
-#[test]
-fn a_cycle_expansion_holds_no_cycle() {
-    let inner = json::to_value(Motion::Cycle(Box::new(cycles().remove(1)))).unwrap();
-    let mut outer = json::to_value(cycles().remove(1)).unwrap();
-    outer["expansion"] = cadmpeg_core::json!([inner]);
-    assert!(read_desktop::<Cycle>(&outer.to_string()).is_err());
 }

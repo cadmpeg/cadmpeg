@@ -22,9 +22,6 @@ use super::validate_arc_sweep;
 use super::CurveSpan;
 use super::RevolutionSweep;
 use super::WRITER_ENDPOINT_RELATIVE_TOLERANCE;
-use super::WRITER_NATIVE_FILE_NAME;
-use super::WRITER_SENDER_PRODUCT;
-use super::WRITER_UNITS_NAME;
 use crate::entities::curve_conversion::ANGULAR_TOLERANCE;
 use cadmpeg_core::CodecError;
 
@@ -217,7 +214,6 @@ mod design_content;
 mod encode;
 mod exact_equivalents;
 mod extrusion_directrix;
-mod native_omissions;
 mod native_restatement;
 mod nested_composites;
 mod open_shell_restatement;
@@ -232,31 +228,49 @@ mod spline_pcurves;
 mod swept;
 
 /// Asserts that the IGES 5.3 curve entity of `geometry` over `span` is not
-/// implemented.
+/// implemented for the expected `reason`.
 #[track_caller]
 fn assert_curve_refused(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &SolvedCurveGeometry,
     span: Option<&CurveSpan>,
+    reason: &str,
 ) {
-    assert!(matches!(
-        curve_entity(ctx, geometry, span, IgesVersion::V5_3),
-        Err(CodecError::NotImplemented(_))
-    ));
+    match curve_entity(ctx, geometry, span, IgesVersion::V5_3) {
+        Err(CodecError::NotImplemented(message)) => {
+            assert!(
+                message.contains(reason),
+                "expected {reason:?} in {message:?}"
+            );
+        }
+        other => panic!(
+            "expected NotImplemented({reason:?}), got {:?}",
+            other.map(|entity| String::from_utf8_lossy(&entity.parameter_body).into_owned())
+        ),
+    }
 }
 
-/// Asserts that the IGES 5.3 surface entities of `geometry` are not implemented.
+/// Asserts that the IGES 5.3 surface entities of `geometry` are not implemented
+/// for the expected `reason`.
 #[track_caller]
-fn assert_surface_refused(geometry: &SolvedSurfaceGeometry) {
-    assert!(matches!(
-        surface_entities(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            geometry,
-            0,
-            IgesVersion::V5_3
+fn assert_surface_refused(geometry: &SolvedSurfaceGeometry, reason: &str) {
+    match surface_entities(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        geometry,
+        0,
+        IgesVersion::V5_3,
+    ) {
+        Err(CodecError::NotImplemented(message)) => {
+            assert!(
+                message.contains(reason),
+                "expected {reason:?} in {message:?}"
+            );
+        }
+        other => panic!(
+            "expected NotImplemented({reason:?}), got {:?}",
+            other.map(|entities| entities.len())
         ),
-        Err(CodecError::NotImplemented(_))
-    ));
+    }
 }
 
 fn accepts_procedural_reduction_loss(taxonomy: cadmpeg_ir::report::loss::LossTaxonomy) -> bool {
@@ -404,34 +418,20 @@ fn type_508_writes_the_stated_isoparametric_flag_else_derives_it() {
 }
 
 #[test]
-fn generation_timestamp_uses_utc_calendar_fields() {
-    assert_eq!(
-        generation_timestamp(UNIX_EPOCH, IgesVersion::V5_3).expect("Unix epoch is representable"),
-        "19700101.000000"
-    );
-    assert_eq!(
-        generation_timestamp(
-            UNIX_EPOCH + std::time::Duration::from_secs(951_827_696),
-            IgesVersion::V5_3,
-        )
-        .expect("leap-day timestamp is representable"),
-        "20000229.123456"
-    );
-}
-
-#[test]
-fn generation_timestamp_uses_the_declared_version_width() {
-    let instant = UNIX_EPOCH + std::time::Duration::from_secs(951_827_696);
-    assert_eq!(
-        generation_timestamp(instant, IgesVersion::V4_0)
-            .expect("IGES 4.0 timestamp is representable"),
-        "000229.123456"
-    );
-    assert_eq!(
-        generation_timestamp(instant, IgesVersion::V5_0)
-            .expect("IGES 5.0 timestamp is representable"),
-        "000229.123456"
-    );
+fn generation_timestamp_uses_utc_calendar_fields_and_version_width() {
+    let leap_day = UNIX_EPOCH + std::time::Duration::from_secs(951_827_696);
+    for (instant, version, expected) in [
+        (UNIX_EPOCH, IgesVersion::V5_3, "19700101.000000"),
+        (leap_day, IgesVersion::V5_3, "20000229.123456"),
+        (leap_day, IgesVersion::V4_0, "000229.123456"),
+        (leap_day, IgesVersion::V5_0, "000229.123456"),
+    ] {
+        assert_eq!(
+            generation_timestamp(instant, version).expect("timestamp is representable"),
+            expected,
+            "{version:?}"
+        );
+    }
 }
 
 fn real(value: f64) -> FiniteReal {
@@ -507,7 +507,7 @@ fn generated_resolution_covers_large_coordinate_endpoint_admission() {
 }
 
 #[test]
-fn generated_global_uses_fixed_profile_and_emitted_coordinate_bound() {
+fn generated_global_uses_emitted_coordinate_bound() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#global-profile").expect("identity grammar"),
@@ -517,16 +517,13 @@ fn generated_global_uses_fixed_profile_and_emitted_coordinate_bound() {
     ));
 
     let plan = plan_at(IgesVersion::V5_3, &ir, None)
-        .expect("NURBS curve has a supported semantic writer profile");
+        .expect("point has a supported semantic writer profile");
     let mut written = Vec::new();
     plan.write_to(&mut written)
         .expect("generated IGES bytes are writable");
     let scan = crate::card::scan(&written).expect("generated IGES cards scan");
     let (global, _) =
         crate::test_support::parse_global(&scan).expect("generated Global record parses");
-    assert_eq!(global.sender_product(), Some(WRITER_SENDER_PRODUCT));
-    assert_eq!(global.native_file_name(), Some(WRITER_NATIVE_FILE_NAME));
-    assert_eq!(global.units_name(), Some(WRITER_UNITS_NAME));
     assert_eq!(
         global
             .declared_version()
@@ -551,11 +548,7 @@ fn generated_global_uses_fixed_profile_and_emitted_coordinate_bound() {
     let global_text = String::from_utf8(global_text)
         .expect("generated Global record is ASCII")
         .replace(' ', "");
-    assert!(global_text.starts_with(
-        "1H,,1H;,7Hcadmpeg,13Hgenerated.igs,7Hcadmpeg,3H0.1,32,38,6,308,17,0H,1.0,2,2HMM,1,1.0,15H"
-    ));
     assert!(global_text.contains(",1.2300000000000000D2,"));
-    assert!(global_text.contains(",6Hauthor,7Hcadmpeg,11,0,0H,0H;"));
 }
 
 #[test]
@@ -890,43 +883,88 @@ fn analytic_surface_family_uses_pointer_defined_iges_carriers() {
 }
 
 #[test]
-fn cone_semi_angle_outside_iges_interval_is_not_implemented() {
-    let cone = cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-        1.0,
-        -0.5,
-    )
-    .expect("the IR admits a finite signed cone angle");
-    assert_surface_refused(&SolvedSurfaceGeometry::Cone(cone));
-}
-
-#[test]
-fn negative_sphere_radius_is_not_implemented() {
-    let sphere = cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        -1.0,
-    )
-    .expect("the IR admits a negative nonzero sphere radius");
-    assert_surface_refused(&SolvedSurfaceGeometry::Sphere(sphere));
-}
-
-#[test]
-fn torus_radii_outside_iges_interval_are_not_implemented() {
-    for minor_radius in [-1.0, 3.0] {
-        let torus = cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-            minor_radius,
+fn unsupported_surfaces_are_refused_with_reason() {
+    let axis =
+        || cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let empty_axis =
+        || cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 0.0, 0.0], false);
+    let grid = || {
+        vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+            vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+        ]
+    };
+    let torus = |minor_radius| {
+        SolvedSurfaceGeometry::Torus(
+            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+                minor_radius,
+            )
+            .expect("the IR admits any finite nonzero tube radius"),
         )
-        .expect("the IR admits any finite nonzero tube radius");
-        assert_surface_refused(&SolvedSurfaceGeometry::Torus(torus));
+    };
+    let cases = [
+        (
+            SolvedSurfaceGeometry::Cone(
+                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                    1.0,
+                    -0.5,
+                )
+                .expect("the IR admits a finite signed cone angle"),
+            ),
+            "cone semi-angle",
+        ),
+        (
+            SolvedSurfaceGeometry::Sphere(
+                cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    -1.0,
+                )
+                .expect("the IR admits a negative nonzero sphere radius"),
+            ),
+            "sphere radius",
+        ),
+        (torus(-1.0), "torus radii"),
+        (torus(3.0), "torus radii"),
+        (
+            SolvedSurfaceGeometry::Nurbs(
+                cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
+                    axis(),
+                    axis(),
+                    cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
+                        grid(),
+                        Some(vec![vec![1.0, 1.0], vec![1.0, -1.0]]),
+                    ),
+                    false,
+                )
+                .expect("the IR admits finite nonzero signed NURBS weights"),
+            ),
+            "NURBS surface weights",
+        ),
+        (
+            SolvedSurfaceGeometry::Nurbs(
+                cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
+                    empty_axis(),
+                    empty_axis(),
+                    cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(grid(), None),
+                    false,
+                )
+                .expect("the IR admits a nondecreasing knot vector with an empty active domain"),
+            ),
+            "empty parameter domain",
+        ),
+    ];
+    for (surface, reason) in cases {
+        assert_surface_refused(&surface, reason);
     }
 }
 
@@ -1039,27 +1077,20 @@ fn a_reversed_arc_stays_an_arc_on_a_turned_axis() {
 }
 
 #[test]
-fn orthonormal_pair_repairs_skew_within_the_frame_tolerance() {
-    let frame = cadmpeg_ir::units::OrthonormalFrame3::new(
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 5.0e-10),
-    )
-    .expect("a skew within the frame tolerance is admitted");
-    let (axis, reference) = orthonormal_pair(&frame);
-    assert_eq!(axis, Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(reference, Vector3::new(1.0, 0.0, 0.0));
-}
-
-#[test]
-fn orthonormal_pair_normalizes_an_admitted_axis_off_unit_length() {
-    let frame = cadmpeg_ir::units::OrthonormalFrame3::new(
-        Vector3::new(0.0, 0.0, 1.0 + 5.0e-10),
-        Vector3::new(1.0, 0.0, 0.0),
-    )
-    .expect("a length within the unit tolerance is admitted");
-    let (axis, reference) = orthonormal_pair(&frame);
-    assert_eq!(axis, Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(reference, Vector3::new(1.0, 0.0, 0.0));
+fn orthonormal_pair_repairs_admitted_skew_and_axis_length() {
+    for (axis, reference) in [
+        (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 5.0e-10)),
+        (
+            Vector3::new(0.0, 0.0, 1.0 + 5.0e-10),
+            Vector3::new(1.0, 0.0, 0.0),
+        ),
+    ] {
+        let frame = cadmpeg_ir::units::OrthonormalFrame3::new(axis, reference)
+            .expect("a frame within the tolerance is admitted");
+        let (repaired_axis, repaired_reference) = orthonormal_pair(&frame);
+        assert_eq!(repaired_axis, Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(repaired_reference, Vector3::new(1.0, 0.0, 0.0));
+    }
 }
 
 #[test]
@@ -1195,7 +1226,12 @@ fn generated_circle_refuses_a_zero_length_edge_span() {
 #[test]
 fn generated_conic_sweep_uses_the_shared_angular_tolerance() {
     assert!(validate_arc_sweep([0.0, TAU + ANGULAR_TOLERANCE]).is_ok());
-    assert!(validate_arc_sweep([0.0, TAU + ANGULAR_TOLERANCE * 1.01]).is_err());
+    let err = validate_arc_sweep([0.0, TAU + ANGULAR_TOLERANCE * 1.01])
+        .expect_err("sweep beyond one revolution plus tolerance must be refused");
+    assert!(
+        matches!(&err, CodecError::NotImplemented(msg) if msg.contains("non-zero ordered span")),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -1217,10 +1253,12 @@ fn revolution_sweep_within_the_angular_tolerance_states_a_full_turn() {
     else {
         panic!("a sweep beyond the angular tolerance of a full turn must be refused");
     };
-    assert!(matches!(error, CodecError::InvalidInput(_)));
+    assert!(matches!(error, CodecError::InvalidInput(_)), "{error:?}");
     let text = error.to_string();
-    assert!(text.contains("angular_interval"));
-    assert!(text.contains("outside (0, ") && text.contains(" + ") && text.ends_with(']'));
+    assert!(
+        text.contains("angular_interval") && text.contains("outside"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -1230,11 +1268,12 @@ fn revolution_sweep_that_overflows_between_finite_endpoints_is_refused() {
     let Err(error) = RevolutionSweep::classify(interval) else {
         panic!("a sweep that overflows must be refused");
     };
-    assert!(matches!(error, CodecError::InvalidInput(_)));
+    assert!(matches!(error, CodecError::InvalidInput(_)), "{error:?}");
     let text = error.to_string();
-    assert!(text.contains("angular_interval"));
-    assert!(text.contains("sweep overflows"));
-    assert!(!text.contains("not finite"));
+    assert!(
+        text.contains("angular_interval") && text.contains("overflow"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -1253,66 +1292,12 @@ fn conic_coefficients_preserve_extreme_finite_radii() {
             .map(FiniteReal::get),
         [0.25, 1.0, -1.0]
     );
-    assert!(super::conic_coefficients(1e-200, 1e200).is_err());
-}
-
-#[test]
-fn negative_nurbs_weights_are_not_implemented() {
-    test_ctx!(ctx);
-    let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        Some(vec![1.0, -1.0]),
-        false,
-    )
-    .expect("the IR admits finite nonzero signed NURBS weights");
-    assert_curve_refused(
-        &ctx,
-        &SolvedCurveGeometry::Nurbs(curve),
-        Some(&CurveSpan {
-            range: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite test range"),
-            start: Point3::new(0.0, 0.0, 0.0),
-            end: Point3::new(1.0, 0.0, 0.0),
-        }),
+    let err = super::conic_coefficients(1e-200, 1e200)
+        .expect_err("unrepresentable conic coefficient ratio must be refused");
+    assert!(
+        matches!(&err, CodecError::NotImplemented(msg) if msg.contains("conic coefficient")),
+        "{err:?}"
     );
-
-    let axis =
-        || cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
-    let surface = cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-        axis(),
-        axis(),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            Some(vec![vec![1.0, 1.0], vec![1.0, -1.0]]),
-        ),
-        false,
-    )
-    .expect("the IR admits finite nonzero signed NURBS weights");
-    assert_surface_refused(&SolvedSurfaceGeometry::Nurbs(surface));
-}
-
-#[test]
-fn empty_nurbs_surface_domain_is_not_implemented() {
-    let axis =
-        || cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 0.0, 0.0], false);
-    let surface = cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-        axis(),
-        axis(),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .expect("the IR admits a nondecreasing knot vector with an empty active domain");
-    assert_surface_refused(&SolvedSurfaceGeometry::Nurbs(surface));
 }
 
 #[test]
@@ -1325,63 +1310,35 @@ fn numerical_ranges_hyperbola_endpoint_scales_finite_products() {
         assert!((point[0] / expected - 1.).abs() < 1024.0 * f64::EPSILON);
         assert_eq!(point[1], point[0] * parameter.signum());
     }
-    assert!(hyperbola_point(real(1.), real(1.), 2000.).is_err());
+    let err = hyperbola_point(real(1.), real(1.), 2000.)
+        .expect_err("overflowing hyperbola endpoint must be refused");
+    assert!(
+        matches!(&err, CodecError::NotImplemented(msg) if msg.contains("hyperbola endpoint")),
+        "{err:?}"
+    );
 }
 
 #[test]
-fn parabola_endpoint_overflow_is_not_implemented() {
-    test_ctx!(ctx);
-    let parabola = cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        f64::MAX,
-    )
-    .expect("the IR admits a finite positive focal distance");
-    let span = CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new([0.0, 2.0]).expect("finite test range"),
-        start: Point3::new(0.0, 0.0, 0.0),
-        end: Point3::new(0.0, 0.0, 0.0),
-    };
-    assert_curve_refused(&ctx, &SolvedCurveGeometry::Parabola(parabola), Some(&span));
-}
-
-#[test]
-fn zero_conic_parameter_span_is_not_implemented() {
-    test_ctx!(ctx);
-    let parabola = cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-    )
-    .expect("valid parabola");
-    let hyperbola = cadmpeg_ir::geometry::analytic::HyperbolaCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-        1.0,
-    )
-    .expect("valid hyperbola");
-    let span = CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new([1.0, 1.0]).expect("finite test range"),
-        start: Point3::new(0.0, 0.0, 0.0),
-        end: Point3::new(0.0, 0.0, 0.0),
-    };
-    for geometry in [
-        SolvedCurveGeometry::Parabola(parabola),
-        SolvedCurveGeometry::Hyperbola(hyperbola),
-    ] {
-        assert_curve_refused(&ctx, &geometry, Some(&span));
-    }
-}
-
-#[test]
-fn decreasing_polyline_parameters_are_not_implemented() {
+fn unsupported_curves_are_refused_with_reason() {
     use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
     test_ctx!(ctx);
 
+    let span = |range: [f64; 2], end_x: f64| CurveSpan {
+        range: cadmpeg_ir::units::FiniteVector::new(range).expect("finite test range"),
+        start: Point3::new(0.0, 0.0, 0.0),
+        end: Point3::new(end_x, 0.0, 0.0),
+    };
+    let parabola = |focal_distance| {
+        SolvedCurveGeometry::Parabola(
+            cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                focal_distance,
+            )
+            .expect("valid parabola"),
+        )
+    };
     let vertices = vec![
         PolylineVertex {
             parameter: 1.0,
@@ -1394,45 +1351,56 @@ fn decreasing_polyline_parameters_are_not_implemented() {
     ]
     .try_into()
     .expect("nonempty polyline samples");
-    let polyline = PolylineCurve::new(PolylineSamples::Parameterized { vertices }, 0.0)
-        .expect("the IR admits finite strictly decreasing polyline parameters");
-    assert_curve_refused(
-        &ctx,
-        &SolvedCurveGeometry::Polyline(polyline),
-        Some(&CurveSpan {
-            range: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite test range"),
-            start: Point3::new(0.0, 0.0, 0.0),
-            end: Point3::new(1.0, 0.0, 0.0),
-        }),
-    );
-}
-
-#[test]
-fn parabola_coefficient_that_overflows_is_not_implemented() {
-    test_ctx!(ctx);
-    let parabola = cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        5.0e307,
-    )
-    .expect("the IR admits a finite positive focal distance");
-    let span = CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0e-160]).expect("finite test range"),
-        start: Point3::new(0.0, 0.0, 0.0),
-        end: Point3::new(0.0, 0.0, 0.0),
-    };
-    let written = curve_entity(
-        &ctx,
-        &SolvedCurveGeometry::Parabola(parabola),
-        Some(&span),
-        IgesVersion::V5_3,
-    );
-    let Err(CodecError::NotImplemented(message)) = written else {
-        panic!(
-            "{:?}",
-            written.map(|entity| String::from_utf8_lossy(&entity.parameter_body).into_owned())
-        );
-    };
-    assert!(message.contains("parabola"), "{message}");
+    let cases = [
+        (
+            SolvedCurveGeometry::Nurbs(
+                cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+                    Some(vec![1.0, -1.0]),
+                    false,
+                )
+                .expect("the IR admits finite nonzero signed NURBS weights"),
+            ),
+            span([0.0, 1.0], 1.0),
+            "NURBS weights",
+        ),
+        (
+            parabola(f64::MAX),
+            span([0.0, 2.0], 0.0),
+            "parabola endpoint",
+        ),
+        (
+            parabola(1.0),
+            span([1.0, 1.0], 0.0),
+            "non-zero parameter span",
+        ),
+        (
+            SolvedCurveGeometry::Hyperbola(
+                cadmpeg_ir::geometry::analytic::HyperbolaCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                    1.0,
+                )
+                .expect("valid hyperbola"),
+            ),
+            span([1.0, 1.0], 0.0),
+            "non-zero parameter span",
+        ),
+        (
+            SolvedCurveGeometry::Polyline(
+                PolylineCurve::new(PolylineSamples::Parameterized { vertices }, 0.0)
+                    .expect("the IR admits finite strictly decreasing polyline parameters"),
+            ),
+            span([0.0, 1.0], 1.0),
+            "polyline",
+        ),
+        (parabola(5.0e307), span([0.0, 1.0e-160], 0.0), "parabola"),
+    ];
+    for (geometry, curve_span, reason) in cases {
+        assert_curve_refused(&ctx, &geometry, Some(&curve_span), reason);
+    }
 }

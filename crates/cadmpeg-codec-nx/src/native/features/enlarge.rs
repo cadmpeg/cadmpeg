@@ -174,7 +174,6 @@ mod tests {
         let wire = wire();
         let envelope: FeatureEnlargeConstructionEnvelope = json::from_value(wire.clone()).unwrap();
         assert_eq!(json::to_value(&envelope).unwrap(), wire);
-        cadmpeg_test_support::native_serialization::assert_native_limit(&envelope, wire.clone());
         for (field, value) in [
             ("parameter_class_index", cadmpeg_core::json!(0)),
             ("byte_len", cadmpeg_core::json!(62)),

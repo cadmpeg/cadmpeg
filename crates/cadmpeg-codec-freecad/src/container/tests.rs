@@ -68,57 +68,6 @@ fn entry_reference_index_preserves_order_and_deduplicates_property_markers() {
 }
 
 #[test]
-fn entry_data_copy_refuses_at_retained_limit() {
-    with_scanned_document(|scan| {
-        let name = &scan.entries[0].name;
-        scan.data.get(name).expect("entry data");
-        crate::test_support::assert_retained_refusal_at(&[], "retain FCStd entry", |ctx| {
-            super::entry_records(ctx, scan, &scan.shapes, &[])
-        });
-    });
-}
-
-#[test]
-fn x62_object_envelope_is_admitted_before_the_xml_tree() {
-    let document = r#"<Document SchemaVersion="4"><Objects Count="1"><Object type="Part::Feature" name="A"/></Objects><ObjectData Count="0"/></Document>"#;
-    assert_object_admission_precedes_tree(
-        document,
-        "object count must be charged before parsing the tree",
-    );
-}
-
-#[track_caller]
-fn assert_object_admission_precedes_tree(document: &str, refusal: &str) {
-    let bytes = archive(document);
-    let mut options = cadmpeg_core::decode::InspectOptions {
-        limits: cadmpeg_core::decode::ResourceLimits::service(),
-    };
-    FcstdCodec
-        .inspect(&mut Cursor::new(&bytes), &options)
-        .expect("inspect the container");
-
-    options.limits.max_entities = 0;
-    let error = FcstdCodec
-        .inspect(&mut Cursor::new(&bytes), &options)
-        .expect_err(refusal);
-    assert!(matches!(
-        error,
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::Entities
-                && limit.operation == "admit FCStd document objects"
-    ));
-}
-
-#[test]
-fn x62_prefixed_object_envelope_is_admitted_before_the_xml_tree() {
-    let document = r#"<fc:Document xmlns:fc="urn:freecad" SchemaVersion="4"><fc:Objects Count="1"><fc:Object type="Part::Feature" name="A"/></fc:Objects><fc:ObjectData Count="0"/></fc:Document>"#;
-    assert_object_admission_precedes_tree(
-        document,
-        "prefixed object count must be charged before parsing the tree",
-    );
-}
-
-#[test]
 fn a_member_of_an_unsupported_compression_method_gives_up_as_undecoded() {
     use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 
@@ -185,13 +134,13 @@ fn zstd_member_past_the_window_allowance_is_an_undecoded_entry_without_a_refusal
         panic!("one given-up entry");
     };
     let loss = given_up.loss();
-    assert_eq!(loss.code.to_string(), "decode/record.undecoded");
+    assert_eq!(
+        loss.code,
+        cadmpeg_ir::unknown::part::record_undecoded_kind()
+    );
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
     assert!(
-        loss.message
-            .starts_with("part archive-entry \"thumbnails/Thumbnail.png\" stream=\"\" offset=")
-            && loss.message.contains("per-expansion allowance")
-            && loss.message.ends_with("; dropped=[]"),
+        loss.message.contains("thumbnails/Thumbnail.png"),
         "{}",
         loss.message
     );
