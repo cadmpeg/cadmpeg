@@ -2,10 +2,10 @@
 
 use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::work_axes::DesignWorkAxisConstruction;
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::work_axes::DesignWorkAxisConstruction;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use std::collections::HashMap;
 
 const CARRIER: u32 = 40;
@@ -42,11 +42,12 @@ fn work_axis_scope() -> DesignParameterScope {
     .unwrap();
     scope
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                CARRIER,
-                FIRST_INPUT,
-                SECOND_INPUT,
-            ]);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    CARRIER,
+                    FIRST_INPUT,
+                    SECOND_INPUT,
+                ]);
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -96,7 +97,7 @@ fn read(bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>) -> R
         &mut parts,
     )
     .unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::WorkAxis(slot) =
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::WorkAxis(slot) =
         scope.payload_mut()
     {
         *slot = Some(evidence.clone());

@@ -6,13 +6,13 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
-use crate::ids::native_stream;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_geometry::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
 };
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 pub(crate) mod axis;
 

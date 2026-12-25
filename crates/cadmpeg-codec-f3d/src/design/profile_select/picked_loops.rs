@@ -2,8 +2,8 @@
 //! The profile loops of a Sketch that hold picked curves.
 
 use crate::design::sketches::{SketchEntityUse, SpatialSketchProfile};
-use crate::records::sketch_relations::SketchRelationOperand;
-use crate::records::topology::extrude_selection::{
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember,
 };
 use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
@@ -71,12 +71,12 @@ pub(super) fn member_run<'a>(
     group: &DesignExtrudeSelectionGroup,
     members: &'a [DesignExtrudeSelectionMember],
 ) -> Option<Vec<&'a DesignExtrudeSelectionMember>> {
-    let stream = crate::ids::native_stream(&group.id);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&group.id);
     let mut run: Vec<_> = members
         .iter()
         .filter(|member| {
             member.group_record_index == group.record_index
-                && crate::ids::native_stream(&member.id) == stream
+                && cadmpeg_f3d_native::ids::native_stream(&member.id) == stream
         })
         .collect();
     run.sort_by_key(|member| member.group_member_ordinal);

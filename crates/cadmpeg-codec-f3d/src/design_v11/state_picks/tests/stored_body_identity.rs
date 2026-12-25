@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
-use crate::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TargetPair {

@@ -6,10 +6,10 @@
 use cadmpeg_core::decode::View;
 
 use super::sketch::{parse_genesis_entity_header, parse_settled_entity_header};
-use crate::bytes::{lp_utf16_bounded_view, matrix_rows_at, take_reference, Reference};
 use crate::layout::sketch_item_container_placed_words as words;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view, matrix_rows_at, take_reference, Reference};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 /// Whether `u8 1` stands before the relation run and before the
 /// dimension-frame run, in each form of the container.

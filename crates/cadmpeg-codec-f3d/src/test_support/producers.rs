@@ -9,8 +9,8 @@ use cadmpeg_ir::ids::BodyId;
 
 use crate::design::stored_results::Producer;
 use crate::history::feature_outputs::SourceOutputs;
-use crate::history_records::AsmHistory;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Made {
@@ -53,13 +53,14 @@ fn derived_base_scopes<'a>(
     let stream = feature
         .native_ref
         .as_deref()
-        .and_then(crate::ids::native_stream)?;
+        .and_then(cadmpeg_f3d_native::ids::native_stream)?;
     records
         .split(',')
         .map(|record| {
             let record = record.parse::<u32>().ok()?;
             scopes.iter().find(|scope| {
-                scope.record_index == record && crate::ids::native_stream(&scope.id) == Some(stream)
+                scope.record_index == record
+                    && cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream)
             })
         })
         .collect()

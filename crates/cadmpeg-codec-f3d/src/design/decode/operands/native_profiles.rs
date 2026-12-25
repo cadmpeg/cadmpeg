@@ -9,23 +9,27 @@ use super::sketch_profiles::{composable_sketch_profiles, parse_sketch_profile};
 use crate::container::ContainerScan;
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::DesignEntityHeader;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload, DesignSweepScope};
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, DesignProfileCurveSelection,
-};
-use crate::records::topology::extrude_selection::{DesignExtrudeOperandRole, DesignOperandRole};
-use crate::records::topology::face::DesignFaceOperand;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignParameterScope, DesignScopePayload, DesignSweepScope,
+};
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignEntitySelectionOperand, DesignProfileCurveSelection,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeOperandRole, DesignOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};

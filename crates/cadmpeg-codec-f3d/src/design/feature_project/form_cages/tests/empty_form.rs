@@ -25,7 +25,7 @@ struct EmptyForm {
     second_body: Option<Vec<u8>>,
     first_serializer: Option<Vec<u8>>,
     wide_serializer: Option<u64>,
-    form_scopes: Vec<crate::records::feature::scope::DesignParameterScope>,
+    form_scopes: Vec<cadmpeg_f3d_native::records::feature::scope::DesignParameterScope>,
     result_owner_versions: Vec<u32>,
 }
 
@@ -95,7 +95,8 @@ impl EmptyForm {
         let mut meta = form_meta(&types);
         if let Some(entity) = self.wide_serializer {
             let mut row = meta.types[1].clone();
-            row.entities = crate::records::identity::ReferenceRun::unlocated(vec![entity]);
+            row.entities =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![entity]);
             meta.types.push(row);
         }
         body_construction_in(
@@ -293,7 +294,7 @@ fn a_cage_object_of_another_form_that_names_its_own_form_keeps_the_reading() {
 
 #[test]
 fn the_form_scope_set_holds_the_form_scopes_of_the_scope_stream() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let scopes = [
         form_scope(201, vec![207]),
         DesignParameterScope::try_empty(

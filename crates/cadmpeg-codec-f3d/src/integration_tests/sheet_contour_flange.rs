@@ -8,11 +8,6 @@ use std::sync::Arc;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::feature::sheet_metal::contour::{
-    DesignContourExtent, DesignContourFlangeOperation,
-};
-use crate::records::feature::sheet_metal::DesignFlangeSide;
 use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::sheet_metal_fixture::{
@@ -21,6 +16,11 @@ use crate::test_support::sheet_metal_fixture::{
 use crate::test_support::sheet_metal_rule::Rule;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
+    DesignContourExtent, DesignContourFlangeOperation,
+};
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignFlangeSide;
 
 const RULE_RADIUS_ASSUMED: &str = "feature.contour-rule-radius-assumed";
 const VECTOR_ASSUMED: &str = "feature.contour-owner-vector-direction-assumed";

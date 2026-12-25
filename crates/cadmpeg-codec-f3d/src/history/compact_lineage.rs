@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent lineage selectors for compact edge-treatment scopes.
 use super::brep_source::{entity_in_brep_source, historical_brep_source};
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::states::history_state_pair;
-use crate::history_records::AsmHistory;
-use crate::ids::member_key;
-use crate::records::{
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::states::history_state_pair;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::member_key;
+use cadmpeg_f3d_native::records::{
     feature::scope::DesignParameterScope,
     topology::{
         body_recipe::DesignBodyRecipeOperand,

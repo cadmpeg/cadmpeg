@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::parameter_scope::payload_prologue;
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
-use crate::bytes::finite_reals_at;
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::utf16::Utf16View;
-use crate::bytes::Reference;
-use crate::bytes::{take_reference, take_reference_lossless};
 use crate::design::assembly::RigidGroupLocatorLayout;
 use crate::layout::{
     assembly_locator_prefix_three as prefix_three, assembly_locator_prefix_two as prefix_two,
@@ -13,14 +8,21 @@ use crate::layout::{
 };
 use crate::loss::F3dLossCode;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::direction_frame::{DesignDirectionFrame, DesignDirectionLocator};
-use crate::records::feature::hole::DesignHoleTangentPoint;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_geometry::PointDirectionVersion;
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::finite_reals_at;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
+use cadmpeg_f3d_native::bytes::Reference;
+use cadmpeg_f3d_native::bytes::{take_reference, take_reference_lossless};
+use cadmpeg_f3d_native::records::feature::direction_frame::{
+    DesignDirectionFrame, DesignDirectionLocator,
+};
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleTangentPoint;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::PointDirectionVersion;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::ops::Range;

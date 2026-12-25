@@ -5,8 +5,10 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::component_body_fixture::{body_type, container_type};
 use super::{indexed_header, lp_utf16};
-use crate::records::body_ownership::roster::{OWNER_BASE_GUID, OWNER_GUID, ROSTER_GUID};
-use crate::records::body_ownership::{COMPONENT_GUID, CONTAINER_BASE_GUID};
+use cadmpeg_f3d_native::records::body_ownership::roster::{
+    OWNER_BASE_GUID, OWNER_GUID, ROSTER_GUID,
+};
+use cadmpeg_f3d_native::records::body_ownership::{COMPONENT_GUID, CONTAINER_BASE_GUID};
 
 pub(crate) const COMPONENT: u32 = 40;
 pub(crate) const OTHER_COMPONENT: u32 = 41;
@@ -280,9 +282,9 @@ impl RosterDesign {
                 &[900][..],
             ),
             (
-                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
-                crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-                crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
                 "Fusion",
                 &[100][..],
             ),

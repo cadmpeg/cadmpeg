@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::records::topology::entity_selection::{
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
 };
 
