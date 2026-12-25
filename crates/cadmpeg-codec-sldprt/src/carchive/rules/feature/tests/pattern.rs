@@ -547,6 +547,32 @@ fn body_pattern_block_with(flags: &[u8], words: [u32; 2], footer: &str) -> Vec<u
     bytes
 }
 
+/// The body selector of a pattern and of a mirror takes as many identifiers
+/// as every other body selector, so more than sixty-four.
+#[test]
+fn a_pattern_and_a_mirror_take_a_selector_of_sixty_five_bodies() {
+    let ids: Vec<u32> = (1..=65).collect();
+    let mut selector = 65_u32.to_le_bytes().to_vec();
+    selector.extend(ids.iter().flat_map(|id| id.to_le_bytes()));
+    selector.extend([0; 12]);
+    let expected: Vec<V> = ids.into_iter().map(V::from).collect();
+    read_with(&selector, None, |reader| {
+        assert_eq!(
+            super::super::pattern::pattern_body_ids(reader).unwrap(),
+            expected
+        );
+        assert_eq!(reader.p, selector.len());
+    });
+    // Two null objects, the first with the selector of its body.
+    let mut helper = [0_u16, 2, 0].map(u16::to_le_bytes).concat();
+    helper.extend(&selector);
+    helper.extend([0; 2]);
+    read_with(&helper, None, |reader| {
+        super::super::matrixhelper(reader).expect("a helper");
+        assert_eq!(reader.p, helper.len());
+    });
+}
+
 #[test]
 fn a_body_pattern_reads_its_matrix_objects_before_the_fixed_block() {
     let bytes = body_pattern_block(1, "suObList");
