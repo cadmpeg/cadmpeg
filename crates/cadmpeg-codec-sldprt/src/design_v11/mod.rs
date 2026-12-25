@@ -980,6 +980,7 @@ pub(crate) fn project(
                         &read.configurations,
                         histories,
                         &bodies,
+                        losses,
                     )?,
                     ..Default::default()
                 },
@@ -1313,9 +1314,17 @@ pub(crate) fn state_current_model(
             }
         }
     }
+    let mut losses = Vec::new();
     let retired = if listed {
         let Ok(retired) = ctx.run_part(|| {
-            states::retired_records(ctx, ir, &read.configurations, histories, &bodies)
+            states::retired_records(
+                ctx,
+                ir,
+                &read.configurations,
+                histories,
+                &bodies,
+                &mut losses,
+            )
         })?
         else {
             return Ok(CurrentModel::default());
@@ -1331,7 +1340,6 @@ pub(crate) fn state_current_model(
     } else {
         BTreeMap::new()
     };
-    let mut losses = Vec::new();
     let unassigned =
         configurations::unassigned_bodies(&ir.geometry.bodies, &bodies, &retired, &mut losses);
     bodies.extend(unassigned);

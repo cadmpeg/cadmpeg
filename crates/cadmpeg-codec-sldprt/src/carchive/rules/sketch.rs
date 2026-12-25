@@ -6377,11 +6377,8 @@ const BODY_SELECTOR_MAX: u32 = 64;
 /// Whether a cut list body's selector stands at `at`: a u32 count from one
 /// to `BODY_SELECTOR_MAX`, that many identifiers and i32 `-1`.
 pub(crate) fn body_selector_at(r: &Reader<'_>, at: usize) -> bool {
-    r.pu32(at)
-        .ok()
-        .filter(|n| (1..=BODY_SELECTOR_MAX).contains(n))
-        .and_then(|n| usize::try_from(n).ok())
-        .is_some_and(|n| r.ffs(at + 4 + 4 * n, 4))
+    super::feature::body_selector_len(r, at, BODY_SELECTOR_MAX)
+        .is_some_and(|len| r.ffs(at + len - 12, 4))
 }
 
 /// The bytes from a plane reference's time stamp to its box after a

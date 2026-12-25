@@ -2,9 +2,8 @@
 //! their prefix and placement, the reference dimension and the dimension tolerance.
 
 use super::{
-    before_named_string, f64s, isclass, isver, list, objat, u32s, unicode_cstring_end, ver_or,
-    F64_ONE, FFFEFF, LONG_REF_EXTRA, LONG_REF_MARK, PLACEMENT_GAPS, TOLERANCE_ZEROS,
-    TOLERANCE_ZEROS_BEFORE_10000,
+    before_named_string, f64s, isclass, isver, list, objat, u32s, ver_or, F64_ONE, FFFEFF,
+    LONG_REF_EXTRA, LONG_REF_MARK, PLACEMENT_GAPS, TOLERANCE_ZEROS, TOLERANCE_ZEROS_BEFORE_10000,
 };
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
 use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
@@ -536,10 +535,11 @@ pub(crate) fn placement(r: &mut Reader<'_>) -> Res<()> {
         let Some(at) = r.find(&FFFEFF, r.p, r.p + PLACEMENT_SHORT_MAX) else {
             return Err(bad("feature dim placement: no short block"));
         };
-        let end = unicode_cstring_end(r, at)
-            .and_then(|first| unicode_cstring_end(r, first))
+        let end = r
+            .cstring_end(at)
+            .and_then(|first| r.cstring_end(first))
             .and_then(|second| second.checked_add(12))
-            .and_then(|tail| unicode_cstring_end(r, tail));
+            .and_then(|tail| r.cstring_end(tail));
         if end.is_none_or(|end| end > r.len()) {
             return Err(bad("feature dim placement: short block strings"));
         }
@@ -596,7 +596,9 @@ pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
         r.skip(6);
         let mut end = r.p;
         for _ in 0..4 {
-            end = unicode_cstring_end(r, end).ok_or_else(|| bad("component dimension strings"))?;
+            end = r
+                .cstring_end(end)
+                .ok_or_else(|| bad("component dimension strings"))?;
         }
         if !r.eq(end + 234, &FFFEFF) && !r.eq(end + 262, &FFFEFF) {
             return Err(bad("component dimension placement frame"));

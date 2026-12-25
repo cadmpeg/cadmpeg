@@ -9,6 +9,7 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::carchive::declaration::schema_one_declarations;
 use crate::container::{ContainerScan, Section};
+use crate::framed_string::text_range;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
@@ -1083,28 +1084,17 @@ fn persistent_surface_references(
     payload: &[u8],
     range: ByteRange,
 ) -> Result<Vec<PersistentSurfaceReference>, cadmpeg_core::CodecError> {
-    const MARKER: &[u8] = &[0xff, 0xfe, 0xff];
+    let payload = &payload[..range.end().min(payload.len())];
     let mut references = Vec::new();
     let mut at = range.start();
-    while at + 4 <= range.end() && at + 4 <= payload.len() {
-        if payload.get(at..at + MARKER.len()) != Some(MARKER) {
-            at += 1;
-            continue;
-        }
-        let count = usize::from(payload[at + 3]);
-        let start = at + 4;
-        let Some(end) = count
-            .checked_mul(2)
-            .and_then(|length| start.checked_add(length))
-            .filter(|end| *end <= range.end())
-        else {
+    while at < payload.len() {
+        let Some(text) = text_range(payload, at) else {
             at += 1;
             continue;
         };
-        let Some(raw) = payload.get(start..end) else {
-            at += 1;
-            continue;
-        };
+        let end = text.end;
+        let raw = &payload[text];
+        let count = raw.len() / 2;
         let text = match ctx.utf16le_text(raw, count, false, "decode display-list reference text") {
             Ok(text) => text,
             Err(cadmpeg_core::CodecError::Malformed(_)) => {

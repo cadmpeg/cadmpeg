@@ -47,7 +47,9 @@ use cadmpeg_ir::topology::Face;
 
 use crate::brep::attrib::NativeIdentity;
 use crate::records::FeatureHistory;
-use crate::resolved_features::hops::{code, wrapper_words};
+use crate::resolved_features::hops::{
+    circular_instance, code, split_wrapped, wrapper_words, Wrapped,
+};
 
 /// The `mo*SurfIdRep_c` classes whose role the hop states, by class code.
 pub(in crate::design_v11) mod class {
@@ -172,10 +174,8 @@ impl Copies {
                 vec![index(first)?, index(second)?]
             }
             (Self::Linear { second: false }, code::LINEAR_PATTERN, &[first, 0])
-            | (Self::Circular, code::CIRCULAR_PATTERN, &[first])
-            | (Self::Circular, code::CIRCULAR_PATTERN_2, &[first, 0])
             | (Self::Steps, code::COPY, &[first]) => vec![index(first)?],
-            (Self::Circular, code::CIRCULAR_PATTERN_2, &[0, second]) => vec![-index(second)?],
+            (Self::Circular, ..) => vec![circular_instance(code, words)?],
             _ => return None,
         };
         Some(InstanceIndex(coordinates))
@@ -487,7 +487,7 @@ impl<'a> Names<'a> {
             if self.linked.contains(&producer) {
                 return linked_face(feature, code, words, fields);
             }
-            let (words, inner) = fields.split_at_checked(words)?;
+            let Wrapped { words, inner, .. } = split_wrapped(list)?;
             let of = Box::new(self.hop(inner, depends)?);
             if let (code::DERIVED | code::SPLIT_LINE, &[index]) = (code, words) {
                 return Some(TopoName::Generated {
