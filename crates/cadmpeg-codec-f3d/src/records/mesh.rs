@@ -42,6 +42,7 @@ cadmpeg_core::named_optional_field!(
     "scene_state_bounds"
 );
 cadmpeg_core::named_optional_field!(deserialize_tessellation_id, String, "tessellation_id");
+cadmpeg_core::named_optional_field!(deserialize_archive_entry_name, String, "archive_entry_name");
 /// A hyphenated hexadecimal GUID with its original letter case.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String")]
@@ -325,7 +326,11 @@ struct DesignMeshTextureResourceWire {
     /// Byte offset of the UTF-16LE filename code units.
     filename_offset: u64,
     /// Complete matching archive-entry name, where the archive has the file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_archive_entry_name"
+    )]
     archive_entry_name: Option<String>,
     /// Neutral asset of the texture file.
     asset: AssetId,
