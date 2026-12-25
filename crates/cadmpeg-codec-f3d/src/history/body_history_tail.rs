@@ -1548,15 +1548,6 @@ fn changed_bodies_with_cached_closures(
     let Some(archive) = history.tail_records() else {
         return bodies;
     };
-    let Some(slots) = topology_slots(left)
-        .and_then(|left| topology_slots(right).and_then(|right| left.checked_add(right)))
-    else {
-        work.exhaust();
-        return bodies;
-    };
-    if !work.charge_by(work_units(slots)) {
-        return bodies;
-    }
     bodies
         .into_iter()
         .filter(|&body| {
