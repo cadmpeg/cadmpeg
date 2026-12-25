@@ -898,6 +898,7 @@ fn decode_legacy(
 }
 
 /// The family of a V2 dimension, with the values that only it stores.
+#[derive(Clone, Copy)]
 pub(crate) enum V2Family {
     Linear,
     Radial,

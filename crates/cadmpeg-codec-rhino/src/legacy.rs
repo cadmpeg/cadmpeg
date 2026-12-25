@@ -1575,24 +1575,24 @@ fn curve_ends(
     Ok([point(start)?, point(end)?])
 }
 
-/// The Brep carrier slot of a joined curve.
-fn curve_slot(joined: NurbsJoin) -> Option<RawBrepCarrier> {
-    Some(RawBrepCarrier::Decoded(DecodedGeometry::Curve {
+/// The Brep carrier of a joined curve.
+fn curve_carrier(joined: NurbsJoin) -> RawBrepCarrier {
+    RawBrepCarrier::Decoded(DecodedGeometry::Curve {
         curve: DecodedCurve::leaf(
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(joined.curve)),
             joined.warnings,
         ),
-    }))
+    })
 }
 
-/// The Brep carrier slot of a surface.
-fn surface_slot(surface: NurbsSurface) -> Option<RawBrepCarrier> {
-    Some(RawBrepCarrier::Decoded(DecodedGeometry::Surface {
+/// The Brep carrier of a surface.
+fn surface_carrier(surface: NurbsSurface) -> RawBrepCarrier {
+    RawBrepCarrier::Decoded(DecodedGeometry::Surface {
         surface: DecodedSurface::Typed {
             geometry: TypedSurface::Nurbs(surface),
             derived: true,
         },
-    }))
+    })
 }
 
 /// The index of the next row of a Brep table that has `len` rows.
@@ -1654,13 +1654,13 @@ impl LegacyBrepReader<'_, '_> {
                     [point.x, point.y, point.z]
                 }),
             });
-            self.brep.c3.push(curve_slot(joined));
+            self.brep.c3.push(Some(curve_carrier(joined)));
             Some(edge)
         } else {
             None
         };
         let index = next_index(self.brep.trims.len())?;
-        self.brep.c2.push(curve_slot(pcurve));
+        self.brep.c2.push(Some(curve_carrier(pcurve)));
         self.brep.trims.push(RawBrepTrim {
             index,
             curve: Some(index),
@@ -1741,7 +1741,7 @@ impl LegacyBrepReader<'_, '_> {
         let seams = legacy_mates(&mut reader, "face seam")?;
         let surface = nested_chunk(self.data, &mut reader, TCODE_LEGACY_SRF)?;
         let surface = legacy_surface(self.data, surface.body(), self.scale)?;
-        self.brep.surfaces.push(surface_slot(surface));
+        self.brep.surfaces.push(Some(surface_carrier(surface)));
         if boundary_count > reader.remaining() / 8 {
             return Err(CodecError::Malformed(
                 "V1 face boundary count exceeds the remaining bytes".to_string(),

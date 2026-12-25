@@ -39,7 +39,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::SourceProvenance;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
@@ -5077,42 +5077,54 @@ fn decode_pcurves(
         let Some(trim_curve) = trim_refs.curve else {
             continue;
         };
-        if !decoded_slots.contains_key(&trim_curve) {
-            let decoded = (|| -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
-                let child = raw
-                    .c2
-                    .get(trim_curve)
-                    .and_then(Option::as_ref)
-                    .ok_or_else(|| {
-                        crate::curves::error(trim.source_range.start, "trim C2 slot missing")
-                    })?;
-                let decoded = child.decode_2d(ctx, data, archive)?;
-                let crate::curves::DecodedGeometry::Curve { curve } = decoded.as_ref() else {
-                    return Err(crate::curves::error(
-                        trim.source_range.start,
-                        "C2 child is not a curve",
-                    ));
-                };
-                append_curve_warnings(ctx, &mut warnings, curve, format_args!("trim {index}"))?;
-                crate::curves::exact_nurbs(curve, trim.source_range.start)
-            })();
-            match decoded {
-                Ok(joined) => {
-                    warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
-                    decoded_slots.insert(trim_curve, Some(joined.curve));
-                }
-                Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
-                Err(error) => {
-                    warnings.push_coded(
-                        crate::loss::RhinoLossCode::TrimPcurveDropped,
-                        format_args!("trim {index} C2 omitted: {error}"),
-                    );
-
-                    decoded_slots.insert(trim_curve, None);
+        let nurbs = match decoded_slots.entry(trim_curve) {
+            Entry::Occupied(slot) => slot.into_mut(),
+            Entry::Vacant(slot) => {
+                let decoded =
+                    (|| -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
+                        let child =
+                            raw.c2
+                                .get(trim_curve)
+                                .and_then(Option::as_ref)
+                                .ok_or_else(|| {
+                                    crate::curves::error(
+                                        trim.source_range.start,
+                                        "trim C2 slot missing",
+                                    )
+                                })?;
+                        let decoded = child.decode_2d(ctx, data, archive)?;
+                        let crate::curves::DecodedGeometry::Curve { curve } = decoded.as_ref()
+                        else {
+                            return Err(crate::curves::error(
+                                trim.source_range.start,
+                                "C2 child is not a curve",
+                            ));
+                        };
+                        append_curve_warnings(
+                            ctx,
+                            &mut warnings,
+                            curve,
+                            format_args!("trim {index}"),
+                        )?;
+                        crate::curves::exact_nurbs(curve, trim.source_range.start)
+                    })();
+                match decoded {
+                    Ok(joined) => {
+                        warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
+                        slot.insert(Some(joined.curve))
+                    }
+                    Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
+                    Err(error) => {
+                        warnings.push_coded(
+                            crate::loss::RhinoLossCode::TrimPcurveDropped,
+                            format_args!("trim {index} C2 omitted: {error}"),
+                        );
+                        slot.insert(None)
+                    }
                 }
             }
-        }
-        let Some(Some(nurbs)) = decoded_slots.get(&trim_curve) else {
+        };
+        let Some(nurbs) = nurbs else {
             continue;
         };
         let surface = resolved

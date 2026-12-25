@@ -4878,14 +4878,11 @@ pub(crate) fn install(
                 },
                 &mut losses,
             )?;
-            let mut links = Vec::new();
-            links.push(identity.record_id().to_string());
-
             object_presentation.push(ObjectPresentationRecord {
                 id: format!("rhino:presentation:object#{}", identity.key),
                 source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
                 attributes: attributes_presentation,
-                links,
+                links: vec![identity.record_id().to_string()],
             });
         }
     }
