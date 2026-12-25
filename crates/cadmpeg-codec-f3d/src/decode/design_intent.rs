@@ -1264,6 +1264,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         crate::design::decode::operands::fillets::fixed_fillet_assignment_losses(
             &design.design_parameter_scopes,
             &design.design_construction_operand_groups,
+            &design.design_edge_operands,
         ),
     );
     losses.extend(
