@@ -2,9 +2,7 @@
 //! Validation of edge operands, face boundaries, and edge treatment groups.
 
 use super::operand_groups::recipe_reference_frames_match;
-use super::{
-    design_stream, push_constant_finding, push_unread_operand_finding, reload_native_arena, Ctx,
-};
+use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
 use crate::{design, history, records};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -26,12 +24,14 @@ pub(super) fn validate_edge_operands<'a>(
     let mut edge_operand_records = HashSet::new();
     let mut expected_face_boundaries = Vec::new();
     let expected_edge_operands = ctx.documents.bind(
-        reload_native_arena::<records::topology::edge_identity::DesignEdgeOperand>(
-            ctx.decode,
-            ctx.token,
-            ctx.ir,
-            "design_edge_operands",
-        )?,
+        match ctx.ir.native.own(ctx.token) {
+            Some(namespace) => crate::native::load_edge_operands_for_validate(
+                ctx.decode,
+                namespace,
+                ctx.ir.fragment,
+            )?,
+            None => Vec::new(),
+        },
         |operand| &operand.id,
         |operands, histories| {
             expected_face_boundaries.extend(
@@ -297,13 +297,14 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
     scope_histories: &HashMap<String, String>,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
-    let mut expected =
-        reload_native_arena::<records::feature::work_geometry::DesignEdgeTreatmentVertexOperand>(
+    let mut expected = match ctx.ir.native.own(ctx.token) {
+        Some(namespace) => crate::native::load_edge_treatment_vertex_operands_for_validate(
             ctx.decode,
-            ctx.token,
-            ctx.ir,
-            "design_edge_treatment_vertex_operands",
-        )?;
+            namespace,
+            ctx.ir.fragment,
+        )?,
+        None => Vec::new(),
+    };
     for operand in &mut expected {
         for reference in &mut operand.recipe.recipe_references {
             ctx.recipe_tags.bind(reference, &operand.id);

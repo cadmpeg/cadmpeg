@@ -191,7 +191,7 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
             incident_curves: Vec::new(),
         },
         record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            20,
+            std::num::NonZeroU64::new(20).unwrap(),
             crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
             Some(2),
             0.0,

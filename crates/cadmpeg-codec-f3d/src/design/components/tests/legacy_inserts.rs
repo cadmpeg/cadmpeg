@@ -8,11 +8,12 @@ use crate::records::identity::ReferenceRun;
 use cadmpeg_core::serde_erase::json;
 
 fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#30",
         DesignFeatureKind::ComponentInsert,
         30,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 385;

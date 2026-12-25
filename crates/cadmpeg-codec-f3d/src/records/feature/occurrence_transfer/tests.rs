@@ -5,11 +5,12 @@ use crate::records::identity::ReferenceRun;
 use cadmpeg_core::serde_erase::json;
 
 fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#1000",
         DesignFeatureKind::CopyPaste,
         21,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 1000;

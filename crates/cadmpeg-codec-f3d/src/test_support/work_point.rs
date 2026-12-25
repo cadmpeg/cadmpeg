@@ -38,7 +38,7 @@ pub(crate) fn bound_work_point(
 ) -> (DesignParameterScope, Vec<LossNote>) {
     let scope = |record: u32, kind| {
         let id = format!("{stream}:design-parameter-scope#{record}");
-        DesignParameterScope::empty(&id, kind, record)
+        DesignParameterScope::try_empty(&id, kind, record).unwrap()
     };
     let mut scope_histories = HashMap::new();
     let mut scopes = Vec::new();

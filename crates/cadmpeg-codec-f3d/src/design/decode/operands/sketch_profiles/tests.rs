@@ -4,7 +4,8 @@
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
-fn sketch_profile_operand() -> super::DesignSketchProfileOperand {
+fn sketch_profile_operand() -> crate::records::topology::sketch_profile::DesignSketchProfileOperand
+{
     json::from_value(json!({
         "scope_reference_ordinal": 0, "record_index": 7, "byte_offset": 0,
         "class_tag": "300", "paired_class_tag": "301", "paired_byte_offset": 160,
@@ -22,8 +23,11 @@ fn a_member_of_kind_zero_reports_the_assumed_kind() {
             "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0], "incidence_words_offset": 8,
         })
     };
-    let selection = |own: u32, atomic: u32| -> super::DesignSketchProfileRegionSelection {
-        json::from_value(json!({
+    let selection =
+        |own: u32,
+         atomic: u32|
+         -> crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection {
+            json::from_value(json!({
             "record_index": 8, "byte_offset": 90, "class_tag": "302", "region_count_offset": 100,
             "regions": [{"member_count_offset": 104, "members": [member(own)]}],
             "atomic_regions": [{
@@ -33,13 +37,13 @@ fn a_member_of_kind_zero_reports_the_assumed_kind() {
             "companion_class_tag": "303", "companion_byte_offset": 200,
         }))
         .unwrap()
-    };
+        };
     let mut operand = sketch_profile_operand();
-    assert!(operand.member_kind_assumption_loss().is_none());
+    assert!(super::profile_member_kind_assumption_loss(&operand).is_none());
     for (own, atomic, assumed) in [(2, 3, false), (0, 0, true), (3, 0, true), (0, 3, true)] {
         operand.region_selection = Some(selection(own, atomic));
         assert_eq!(
-            operand.member_kind_assumption_loss().map(|loss| loss.code),
+            super::profile_member_kind_assumption_loss(&operand).map(|loss| loss.code),
             assumed.then(|| crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.kind())
         );
     }
