@@ -299,8 +299,6 @@ fn readable_numeric_capabilities_are_retained_separately_from_projection_precisi
     );
 }
 
-/// Asserts that the point file with `value` in Global field `field` keeps its
-/// point and reports one `code` loss, in salvage and in strict mode.
 #[track_caller]
 fn assert_one_loss_in_salvage_and_strict_modes(field: usize, value: &str, code: IgesLossCode) {
     let bytes = point_file_with_field(field, value);
@@ -356,8 +354,6 @@ fn a_malformed_single_precision_significance_decodes_in_salvage_and_is_refused_w
 
 #[test]
 fn an_absent_significance_in_a_legacy_global_substitutes_without_a_floor() {
-    // Version flag 3 (IGES 2.0) states no Global field as required, so an
-    // absent field 9 is valid input and the substitution decodes when pinned.
     let mut fields = valid_global_fields();
     fields[8].clear();
     fields[22] = "3".into();

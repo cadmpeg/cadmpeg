@@ -34,8 +34,6 @@ use crate::loss::{identity_statement, CatiaLossCode};
 use crate::operation::{Operation, Pick, Record as OperationRecord, ToolBody};
 use crate::sketch::record::{ConstraintRecord, SketchRecord};
 
-/// Push the part's containers and their member features, and return the
-/// scope's roots: the part's group first, then its sets in list order.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -193,8 +191,6 @@ pub(super) fn project(
     Ok(roots)
 }
 
-/// The sketches that a body states at their first user in place of a list
-/// position, and the expanded member lists of `UdfFeature` records.
 #[derive(Default)]
 struct Nested {
     /// The sketches stated right before each user.
@@ -208,10 +204,6 @@ struct Nested {
 }
 
 impl Nested {
-    /// A sketch that no list holds, or that a body lists after its first user
-    /// in that body, is a member right before that user. Sketches used by a
-    /// member of a template instance sit before the instance so its members
-    /// stay contiguous.
     fn new(
         tree: &Tree<'_>,
         operation_records: &BTreeMap<&FeatureId, &OperationRecord>,
@@ -280,7 +272,6 @@ impl Nested {
     }
 }
 
-/// The feature of each sketch.
 fn owners<'r>(
     records: impl IntoIterator<Item = &'r OperationRecord>,
 ) -> BTreeMap<SketchId, FeatureId> {
@@ -337,8 +328,6 @@ fn homes(
     })
 }
 
-/// Add the container of each feature that `items` lists. `home` holds the
-/// list.
 fn list_homes(
     graph_offset: u64,
     items: &[Item<'_>],
@@ -383,7 +372,6 @@ fn set_homes(
     list_homes(graph_offset, &set.members, &home, homes, stateless)
 }
 
-/// The bodies among `set` and the sets it lists.
 fn ordered_sets<'s, 'a>(set: &'s Set<'a>, bodies: &mut Vec<&'s Set<'a>>) {
     if set.kind == SetKind::Body {
         bodies.push(set);
@@ -395,7 +383,6 @@ fn ordered_sets<'s, 'a>(set: &'s Set<'a>, bodies: &mut Vec<&'s Set<'a>>) {
     }
 }
 
-/// What the statements leave unread, one loss each.
 #[derive(Default)]
 struct Charges {
     /// Members kept in place whose record is unread.
@@ -527,7 +514,6 @@ impl Statements<'_, '_> {
             .current
             .map(|entity_id| member_feature_id(graph_offset, entity_id))
             .transpose()?;
-        // The count of members up to the in-work item's position.
         let mut in_work = None;
         let mut first = set.opens_empty;
         for item in &set.members {
@@ -604,7 +590,6 @@ impl Statements<'_, '_> {
         Ok(id)
     }
 
-    /// The member for one listed item, a feature of which sits at `place`.
     fn item(
         &mut self,
         graph_offset: u64,
@@ -650,8 +635,6 @@ impl Statements<'_, '_> {
         self.push(id, stated, native_ref, place)
     }
 
-    /// The body the Boolean `entity_id` absorbs, or the charge for it. A
-    /// Boolean that absorbs the solid of a feature has it as an operand.
     fn boolean_tool(
         &mut self,
         entity_id: u32,
@@ -682,8 +665,6 @@ impl Statements<'_, '_> {
             .is_some_and(|facts| facts.operands.tool.is_some())
     }
 
-    /// State the feature of an admitted record, and the sketch and
-    /// constraints a sketch feature owns.
     fn record(&mut self, record: &OperationRecord, place: Place<'_>) -> Result<Member, CodecError> {
         let options =
             selections::parents(record, place, |id| self.operation_records.get(id).copied())?;
@@ -910,19 +891,11 @@ fn feature(
     })
 }
 
-/// The design identity of a native feature container.
-///
-/// The kind is `container` and the key is the native record's, so
-/// `catia:outer:feature-container#{key}` and `catia:outer:container#{key}`
-/// name different records. `Container` has no `native_ref`; the shared key
-/// is how the native record is named.
 fn design_container_id(native_id: &str) -> Result<ContainerId, CodecError> {
     neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
         .map(ContainerId::from)
 }
 
-/// The feature identity of a listed record: the identity the decoder gives
-/// the design object of the record's entity.
 pub(crate) fn member_feature_id(
     graph_offset: u64,
     entity_id: u32,

@@ -18,8 +18,6 @@ use crate::xt::XtKind;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendCrossSection;
 
-/// The largest model-space or parameter difference that a metre round trip
-/// of a millimetre value introduces at the cube scale.
 const ROUND_TRIP_TOLERANCE: f64 = 1.0e-12;
 
 fn stream_of(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
@@ -99,7 +97,6 @@ fn a_scaled_chart_reads_back_to_its_exact_parameters() {
     assert_eq!(intersection.samples.parameters(), parameters);
 }
 
-/// Chart points with chords of unequal, irregular lengths.
 fn irregular_points() -> Vec<Point3> {
     (0..12_i32)
         .map(|step| {
@@ -202,7 +199,6 @@ fn a_cache_off_the_chord_rule_is_reduced_to_its_cache() {
     assert!(read_intersections(&stream_of(&ir)).is_empty());
 }
 
-/// Whether the serialized plane `lane` in metres reproduces the model `lane`.
 fn states_plane_lane(serialized: &[FiniteVector<2>], lane: &[Point2]) -> bool {
     serialized.len() == lane.len()
         && serialized.iter().zip(lane).all(|(pair, point)| {
@@ -288,8 +284,6 @@ fn an_incomplete_lane_is_not_stated() {
     assert_eq!(intersection.support_uv, [None, None]);
 }
 
-/// Give each coedge on the first edge of `ir` the lane of the support side
-/// that carries its face as its pcurve.
 fn with_edge_pcurves(ir: &mut CadIr) {
     use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
     use cadmpeg_ir::topology::PcurveUse;
@@ -341,7 +335,6 @@ fn with_edge_pcurves(ir: &mut CadIr) {
     }
 }
 
-/// Raise the cache fit tolerance of every construction of `ir` to `value`.
 fn raise_cache_tolerances(ir: &mut CadIr, value: f64) {
     for procedural in &mut ir.geometry.procedural_curves {
         procedural
@@ -456,8 +449,6 @@ fn a_lane_constant_over_distinct_chart_points_is_not_stated() {
     assert_eq!(intersection.support_uv, [None, None]);
 }
 
-/// [`intersection_on_blend`] with the edge interval `[0, end_factor · span]`
-/// over the chart span.
 fn blend_supported_edge(
     spine: Option<usize>,
     cross_section: BlendCrossSection,

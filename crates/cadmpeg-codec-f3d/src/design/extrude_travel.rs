@@ -24,12 +24,9 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 const MM_PER_CM: f64 = 10.0;
 
-/// How an extrusion travels from the plane of its profile. Lengths are in
-/// millimeters.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExtrudeTravel {
     pub(crate) operation: DesignExtrudeOperation,
-    /// Whether the travel runs against the normal of the profile.
     pub(crate) reversed: Option<bool>,
     pub(crate) start: TravelStart,
     pub(crate) sides: TravelSides,
@@ -77,13 +74,11 @@ pub(crate) enum TravelEnd {
 }
 
 impl ExtrudeTravel {
-    /// The direction of the travel along the normal of the profile.
     pub(crate) fn sign(&self) -> Option<f64> {
         self.reversed
             .map(|reversed| if reversed { -1.0 } else { 1.0 })
     }
 
-    /// The height above the plane of the profile where the travel starts.
     pub(crate) fn start_height(&self) -> Option<f64> {
         match self.start {
             TravelStart::ProfilePlane => Some(0.0),
@@ -125,7 +120,6 @@ impl ExtrudeTravel {
         }
     }
 
-    /// Whether the plane of the profile places the start or an end.
     pub(crate) fn follows_profile_plane(&self) -> bool {
         let follows =
             |end: &TravelEnd| !matches!(end, TravelEnd::Faces { .. } | TravelEnd::ThroughAll);
@@ -139,8 +133,6 @@ impl ExtrudeTravel {
         }
     }
 
-    /// A distance from the plane of the profile that no side passes. `None`
-    /// when the start or an end is no distance.
     pub(crate) fn reach(&self) -> Option<f64> {
         let start = self.start_height()?.abs();
         let length = match &self.sides {
@@ -153,7 +145,6 @@ impl ExtrudeTravel {
 }
 
 impl TravelEnd {
-    /// The distance of an end that no draft changes.
     pub(crate) fn blind(&self) -> Option<f64> {
         match self {
             Self::Distance {
@@ -177,7 +168,6 @@ impl TravelEnd {
 }
 
 impl TravelSides {
-    /// Whether the geometry of a target ends a side.
     pub(crate) fn limited(&self) -> bool {
         match self {
             Self::One(end) | Self::Symmetric(end) => end.limited(),
@@ -187,7 +177,6 @@ impl TravelSides {
     }
 }
 
-/// The groups that an extrusion selects as its start and its ends.
 pub(crate) struct LimitGroups<'a> {
     pub(crate) start: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) ends: Vec<&'a DesignConstructionOperandGroup>,
@@ -198,8 +187,6 @@ pub(crate) struct LimitGroups<'a> {
     pub(crate) start_absent: bool,
 }
 
-/// Whether `groups`, the groups of an extrusion or a sweep, hold its one
-/// profile and the bodies that its operation needs.
 pub(crate) fn profile_and_bodies_read<'a>(
     operation: DesignExtrudeOperation,
     groups: impl Iterator<Item = &'a DesignConstructionOperandGroup>,
@@ -232,7 +219,6 @@ pub(crate) fn start_group_unclosed<'a>(
 }
 
 impl<'a> LimitGroups<'a> {
-    /// The limits among `groups`, the groups of `scope`.
     pub(crate) fn read(
         scope: &DesignParameterScope,
         prologue: DesignExtrudePrologue,
@@ -318,7 +304,6 @@ impl<'a> LimitGroups<'a> {
         }
     }
 
-    /// Whether `group` selects bodies that can end an extrusion.
     pub(crate) fn shape(group: &DesignConstructionOperandGroup) -> bool {
         group.role() == DesignOperandRole::ROLE_0X5 && group.extrude_role().is_none()
     }
@@ -346,7 +331,6 @@ pub(crate) struct Stored<P> {
     pub(crate) parameter: Option<P>,
 }
 
-/// What the parameters of one role state.
 pub(crate) enum Held<P> {
     Absent,
     /// The value and the link of the one parameter.
@@ -358,18 +342,13 @@ pub(crate) enum Held<P> {
 const TARGET_OFFSETS: [&str; 2] = ["Side1Offset", "Side2Offset"];
 const TAPERS: [&str; 2] = ["TaperAngle", "Side2TaperAngle"];
 
-/// The numbers that an extrusion stores. `P` links a number to its parameter.
 pub(crate) struct Numbers<P> {
     pub(crate) along: Option<Stored<P>>,
-    /// The stored distance is a magnitude, and the prologue gives its side.
     pub(crate) unsigned: bool,
     pub(crate) against: Option<Stored<P>>,
     pub(crate) profile_offset: Option<Stored<P>>,
-    /// The offsets of the targets of the two sides.
     pub(crate) offsets: [Option<Stored<P>>; 2],
-    /// The tapers that are not 0.
     pub(crate) tapers: [Option<Stored<P>>; 2],
-    /// The roles whose parameters and lane do not state one number.
     pub(crate) unread: Vec<&'static str>,
 }
 
@@ -473,7 +452,6 @@ impl<P> Numbers<P> {
     }
 }
 
-/// One end of an extrusion.
 pub(crate) enum StoredEnd<'a, P> {
     /// The plane or the faces that the travel starts from.
     Origin,
@@ -494,7 +472,6 @@ pub(crate) enum StoredEnd<'a, P> {
 }
 
 impl<P> StoredEnd<'_, P> {
-    /// The distance of the end on its own side of the origin.
     fn distance(&self) -> Option<f64> {
         match self {
             Self::Origin => Some(0.0),
@@ -504,7 +481,6 @@ impl<P> StoredEnd<'_, P> {
     }
 }
 
-/// Which stored side the end of an extrusion is.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Sides {
     /// The extrusion has one stored side.
@@ -522,7 +498,6 @@ pub(crate) enum Sides {
     Ahead { last: usize },
 }
 
-/// How far an extrusion goes, by the numbers and the groups that state it.
 pub(crate) enum StoredExtent<'a, P> {
     Unread,
     /// From `start`, against the direction, to `end`, along it.
@@ -540,16 +515,12 @@ pub(crate) enum StoredExtent<'a, P> {
     },
 }
 
-/// The direction and the extent of an extrusion, as its record states them.
 pub(crate) struct StoredSides<'a, P> {
-    /// Whether the direction runs against the normal of the profile, unless a
-    /// signed distance and a stored reversal both give it.
     pub(crate) reversed: Option<bool>,
     pub(crate) extent: StoredExtent<'a, P>,
 }
 
 impl<'a, P> StoredSides<'a, P> {
-    /// What the form of `prologue` makes of `numbers` and `limits`.
     pub(crate) fn read(
         prologue: DesignExtrudePrologue,
         numbers: &'a Numbers<P>,
@@ -557,7 +528,6 @@ impl<'a, P> StoredSides<'a, P> {
     ) -> Self {
         use DesignExtrudeExtent as Form;
         let stored = prologue.direction_reversed();
-        // A signed distance gives the side that the prologue gives to the others.
         let signed = numbers.along.as_ref().filter(|_| !numbers.unsigned);
         let by_distance = match signed {
             Some(_) if stored => None,
@@ -694,8 +664,6 @@ impl<'a, P> StoredSides<'a, P> {
     }
 }
 
-/// The symmetric reading that the measurement word names, where the record
-/// stores one.
 fn symmetric_measure(prologue: DesignExtrudePrologue) -> Option<SymmetricMeasure> {
     match prologue.distance_tail()?.measurement {
         DesignExtrudeMeasurement::EachSide => Some(SymmetricMeasure::PerSide),
@@ -704,7 +672,6 @@ fn symmetric_measure(prologue: DesignExtrudePrologue) -> Option<SymmetricMeasure
     }
 }
 
-/// What the parameters of `role` state.
 fn held(parameters: &[&DesignParameter], role: &str, quantity: Quantity) -> Held<()> {
     let mut held = parameters
         .iter()
@@ -796,7 +763,6 @@ pub(crate) fn read<'a>(
         } => match sides {
             Sides::Symmetric => TravelSides::Symmetric(travel_end(far)),
             Sides::One => TravelSides::One(travel_end(far)),
-            // A distance of 0 is no side.
             Sides::Two | Sides::Second if near.distance() == Some(0.0) => {
                 TravelSides::One(travel_end(far))
             }

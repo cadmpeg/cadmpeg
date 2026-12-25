@@ -87,8 +87,6 @@ fn standard_nested_pipeline_aligns_detection_inspection_and_decode() {
     assert_valid(&result);
 }
 
-/// One standard topology is attached, no loss blocks the shape, and the model
-/// validates.
 #[track_caller]
 fn assert_attached_valid_topology(result: &EditableDecodeResult) {
     assert_eq!(
@@ -165,8 +163,6 @@ fn fbb_only_pipeline_places_a_row_with_separate_handles_through_the_point_table(
     assert_attached_valid_topology(&result);
 }
 
-/// A population without a point table drops its faces as undecoded records,
-/// each named by one give-up, and a pinned decode admits them.
 #[test]
 fn a_pinned_decode_admits_faces_dropped_without_a_point_table() {
     let bytes = standard_catpart_from_streams(
@@ -269,8 +265,6 @@ fn e5_unclosed_result_transfers_the_nested_fbb_spine() {
 
 #[test]
 fn a_nested_spine_with_an_open_boundary_graph_leaves_the_e5_route_in_place() {
-    // Two FBB populations. The point table ends before the handles of one edge
-    // row of the second one.
     let mut main = fbb_only_quad_topology_stream();
     main.extend(fbb_only_quad_unmatched_edge_topology_stream());
     main.extend(visualization_point_table(

@@ -18,8 +18,6 @@ fn tail(state: i64, history: Option<&'static str>) -> Tail<'static> {
     }
 }
 
-/// A timeline of two items, whose tails store the states 10 and 20 of one
-/// history, and the tails of those items and of the owner `owner`.
 fn two_items(owner: Option<Tail<'static>>) -> (timeline::Projected, Tails<'static>) {
     let mut projected = timeline::Projected::default();
     projected.containers.push(Container::Ordered {
@@ -360,9 +358,6 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
     assert_eq!(findings_of(&ir), 0);
 }
 
-/// The order of the timeline of [`two_items`] after it takes the owner of the
-/// sketch, whose scope stores no tail, and the losses, where the item at the
-/// record `item` lists the sketch.
 fn listed_by(item: u64) -> (Vec<String>, usize) {
     let (mut projected, tails) = two_items(None);
     let mut owner = unresolved_sketch(OWNER);
@@ -398,7 +393,6 @@ fn a_sketch_without_a_state_lies_before_the_item_whose_result_owner_lists_it() {
     let order = |ids: [&str; 3]| ids.map(str::to_owned).to_vec();
     assert_eq!(listed_by(2), (order([FIRST, OWNER, SECOND]), 0));
     assert_eq!(listed_by(1), (order([OWNER, FIRST, SECOND]), 0));
-    // No item of the timeline has this record.
     assert_eq!(listed_by(9), (order([OWNER, FIRST, SECOND]), 1));
 }
 
@@ -457,7 +451,6 @@ fn the_feature_that_holds_a_sketch_is_found_by_the_entity_of_the_sketch() {
         &[],
         holder(FeatureOperation::SpatialSketch(spatial.clone()))
     ));
-    // A listed Sketch feature takes its sketch as its operation later.
     let listed = Stored {
         id: FeatureId::mint(FIRST).unwrap(),
         sketch: Some((planar, spatial)),

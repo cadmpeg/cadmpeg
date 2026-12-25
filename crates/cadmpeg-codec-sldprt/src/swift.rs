@@ -54,15 +54,9 @@ const ROOT_CLASS: &str = "PrizMetrik.GdtAnalysisSupport.GdtPart";
 const ENTITY_TOKEN: &[u8] = b"\x06Entity";
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 32;
-/// Floor of the feature visits one projection may spend across all of its
-/// feature walks.
 const SWIFT_FEATURE_WALK_WORK: usize = 1 << 24;
-/// Feature visits a projection may spend per feature and annotation of its
-/// root, above [`SWIFT_FEATURE_WALK_WORK`].
 const SWIFT_FEATURE_WALK_WORK_PER_ROW: usize = 1024;
 
-/// The walk work of a projection over `rows` features and annotations, where
-/// `None` means past `usize`.
 fn swift_feature_walk_work_limit(rows: Option<usize>) -> usize {
     rows.and_then(|rows| rows.checked_mul(SWIFT_FEATURE_WALK_WORK_PER_ROW))
         .map_or(SWIFT_FEATURE_WALK_WORK, |work| {
@@ -84,7 +78,6 @@ struct ObjectSection {
 }
 
 impl ObjectSection {
-    /// Admits distinct references and their matching embedded entity prefix.
     fn new(references: Vec<Reference>, entities: Vec<Entity>) -> Result<Option<Self>, CodecError> {
         let mut ids = std::collections::HashSet::new();
         for reference in &references {
@@ -127,13 +120,6 @@ struct Entity {
     related: Vec<RelatedObject>,
 }
 
-/// Exact primary topology identities addressable by a SWIFT `CadIdentifier`.
-///
-/// Sequence suffixes use the active source's bridge, edge-use, and vertex-use
-/// sequence fields before any emitted-arena suffix lookup. Supporting geometry
-/// and boundary records are intentionally not indexed: a `CadRef` to one of
-/// those records remains a source `ShapeAspect` until a primary identity is
-/// available.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct TopologyIdentityIndex {
     entries: BTreeMap<u64, Vec<PmiTarget>>,
@@ -152,7 +138,6 @@ pub(crate) struct PrimaryTopology<'a> {
 }
 
 impl TopologyIdentityIndex {
-    /// Build an index from the emitted primary topology arenas.
     pub(crate) fn from_model(
         topology: PrimaryTopology<'_>,
         face_bridge_sequences: &[(u32, u32)],
@@ -266,9 +251,6 @@ impl TopologyIdentityIndex {
     }
 }
 
-/// The ids of one arena by the attribute their key names: `<prefix><attr>`
-/// exactly, or one `<prefix><attr>@<site>` where no exact id exists or every
-/// site-qualified id is the same.
 struct AttributeIds<'a, T> {
     by_attr: HashMap<u32, AttributeMatch<'a, T>>,
 }
@@ -331,7 +313,6 @@ impl<'a, T> AttributeIds<'a, T> {
     }
 }
 
-/// The features of one projection and the walk work they share.
 struct FeatureIndex<'a> {
     entities: BTreeMap<&'a str, &'a Entity>,
     cyclic: BTreeSet<&'a str>,
@@ -368,7 +349,6 @@ impl<'a> FeatureIndex<'a> {
             .map(|(id, feature)| (*id, *feature))
     }
 
-    /// Counts a walk that stopped at a bound. Its result is unknown.
     fn record_cap(&self) {
         let counter = if self.work.exhausted() {
             &self.work_capped
@@ -393,15 +373,12 @@ impl<'a> FeatureIndex<'a> {
     }
 }
 
-/// A feature-walk result, or `Capped` when the walk stopped at `MAX_DEPTH` or
-/// at the projection's walk work and its result is unknown.
 #[derive(Debug, Clone, PartialEq)]
 enum Walk<T> {
     Done(T),
     Capped,
 }
 
-/// Feature walks of one projection that stopped at a bound, by bound.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct WalkCaps {
     depth: usize,
@@ -435,10 +412,6 @@ impl WalkCaps {
     }
 }
 
-/// The depth each feature of one walk was expanded from. A feature is
-/// expanded again only from a shallower depth: a deeper re-entry has less
-/// room and reaches nothing the earlier expansion did not. A feature on the
-/// current path is always shallower, so this also stops cycles.
 #[derive(Default)]
 struct WalkDepths<'a> {
     expanded: BTreeMap<&'a str, usize>,
@@ -449,7 +422,6 @@ struct WalkDepths<'a> {
 }
 
 impl<'a> WalkDepths<'a> {
-    /// The child depth when `id` should be expanded from `depth`.
     fn enter(&mut self, id: &'a str, depth: usize) -> Option<usize> {
         if self
             .expanded
@@ -467,14 +439,11 @@ impl<'a> WalkDepths<'a> {
         Some(child_depth)
     }
 
-    /// Whether a feature met at `MAX_DEPTH` was never expanded, so the walk
-    /// missed it.
     fn truncated(&self) -> bool {
         self.cut.iter().any(|id| !self.expanded.contains_key(id))
     }
 }
 
-/// Features on a reference cycle, a self-reference included.
 fn cyclic_features<'a>(entities: &BTreeMap<&'a str, &'a Entity>) -> BTreeSet<&'a str> {
     let children = entities
         .iter()
@@ -529,7 +498,6 @@ enum ImplicitNominal {
     },
 }
 
-/// Decode the unique GDT-analysis root carried by a SWIFT schema stream.
 pub(crate) fn annotations(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -626,8 +594,6 @@ pub(crate) fn annotations(
     Ok(projected)
 }
 
-/// Positions of the ids that equal each key or continue it with `:`, in id
-/// order.
 fn positions_by_id_prefix<'a>(ids: impl Iterator<Item = &'a str>) -> HashMap<&'a str, Vec<usize>> {
     let mut positions = HashMap::<_, Vec<_>>::new();
     for (position, id) in ids.enumerate() {
@@ -739,9 +705,6 @@ fn parse_unique_root(
     Ok(parsed)
 }
 
-/// The depth of the children of a SWIFT traversal at `depth`, or `None` when
-/// `depth` is at the SWIFT nesting cap. The cap bounds one optional parse or
-/// feature walk; the caller skips that item.
 fn swift_child_depth(depth: usize) -> Option<usize> {
     depth.checked_add(1).filter(|child| *child <= MAX_DEPTH)
 }
@@ -832,7 +795,6 @@ fn parse_entity(
     }
 }
 
-/// A counted map of distinct names to values, closed by the `end` tag.
 fn read_map<'a, T>(
     cursor: &mut View<'a>,
     min_entry_bytes: usize,
@@ -854,7 +816,6 @@ fn read_map<'a, T>(
     (pstr(cursor) == Some(end)).then_some(values)
 }
 
-/// A counted list of string pairs, each made into a value by `make`.
 fn read_pairs<T>(cursor: &mut View<'_>, make: impl Fn(&str, &str) -> T) -> Option<Vec<T>> {
     let count = cursor.u32_le()?;
     let count = cursor.counted(u64::from(count), 2)?.get();
@@ -1348,8 +1309,6 @@ fn unresolved_implicit_diameter(entity: &Entity, annotation: &PmiAnnotation) -> 
         )
 }
 
-/// The equality of `references`, as an ordered key. The written form stands
-/// for a modifier, which holds a length and has no order.
 fn datum_system_key(references: &[DatumReference]) -> Vec<(PmiId, NonZeroU32, String)> {
     references
         .iter()
@@ -1364,8 +1323,6 @@ fn datum_system_key(references: &[DatumReference]) -> Vec<(PmiId, NonZeroU32, St
         .collect()
 }
 
-/// A root's unsuppressed counterbores in source order, keyed by the features
-/// each one applies to other than its cylinder.
 struct Counterbores<'a>(BTreeMap<BTreeSet<&'a str>, Vec<&'a Entity>>);
 
 impl<'a> Counterbores<'a> {
@@ -1427,8 +1384,6 @@ struct ProjectedTolerance {
     references: Option<Vec<DatumReference>>,
 }
 
-/// The tolerance zones a tolerance record states: a `GdtPosition` whose
-/// `ZoneType` is 2 has a spherical zone.
 fn tolerance_zones(class: &str, entity: &Entity) -> Vec<ToleranceZone> {
     if class != "GdtPosition" || entity.integers.get("ZoneType") != Some(&2) {
         return Vec::new();
@@ -2115,7 +2070,6 @@ fn closed_slot_feature_size_distance(
     })())
 }
 
-/// Whether `target` is a child reference within `MAX_DEPTH` below `id`.
 fn feature_reaches(
     ctx: &DecodeContext<'_>,
     id: &str,
@@ -2132,7 +2086,6 @@ fn feature_reaches(
     )
 }
 
-/// `None` when the walk work ran out before `target` was found.
 fn reach_feature<'a>(
     ctx: &DecodeContext<'_>,
     id: &str,
@@ -2265,8 +2218,6 @@ fn collect_rotational_projections(
     )
 }
 
-/// Values of the first features below `id` that `leaf` measures, in
-/// first-visit order. A feature `leaf` does not measure is expanded.
 fn collect_leaves<T>(
     ctx: &DecodeContext<'_>,
     id: &str,
@@ -2296,7 +2247,6 @@ struct LeafCollector<'w, 'a, T, F> {
 }
 
 impl<T, F: Fn(&Entity) -> Option<T>> LeafCollector<'_, '_, T, F> {
-    /// False when the walk work ran out.
     fn collect(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -2925,9 +2875,6 @@ fn measurement_for_feature(
     Ok(measured)
 }
 
-/// One measurement walk: the features on the current path, and values known
-/// for a feature at a depth. A feature on no cycle reaches no feature above
-/// it on any path, so its value depends only on its depth.
 #[derive(Default)]
 struct MeasureWalk<'a> {
     path: BTreeSet<&'a str>,
@@ -3043,8 +2990,6 @@ fn nominal_measurement(feature: &Entity, object: &str, field: &str) -> Option<Po
     )
 }
 
-/// The distance from `from` to `to`, when they differ only along the unit
-/// `axis`.
 fn distance_along(axis: [f64; 3], from: [f64; 3], to: [f64; 3]) -> Option<f64> {
     let [dx, dy, dz] = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let displacement = dx.hypot(dy).hypot(dz);
@@ -3532,7 +3477,6 @@ fn target_walk(
     }))
 }
 
-/// The features the references of an annotation reach.
 #[derive(Default)]
 struct SeenFeatures<'a> {
     sides: BTreeMap<&'a str, usize>,
@@ -3543,7 +3487,6 @@ struct SeenFeatures<'a> {
 }
 
 impl<'a> SeenFeatures<'a> {
-    /// Whether no reference reached `id` before.
     fn insert(&mut self, id: &'a str) -> bool {
         match self.sides.get(id) {
             Some(side) => {
@@ -3866,10 +3809,6 @@ fn visit_cad_identifiers(
     Ok(())
 }
 
-/// Visits the leaves of `id`'s pattern expansion in first-visit order and
-/// stops at the first leaf `visit` rejects. `visit` must accept a repeated
-/// leaf: a pattern re-entered from a shallower depth visits its leaves again.
-/// `None` when the walk work ran out.
 fn visit_expanded_feature_ids<'a>(
     ctx: &DecodeContext<'_>,
     reference: &'a Reference,
@@ -3985,8 +3924,6 @@ fn direct_subfeature_references(feature: &Entity) -> Option<impl Iterator<Item =
     )
 }
 
-/// The modifiers of a tolerance. A value that its modifier has no member for
-/// goes to `options`.
 fn tolerance_modifiers(
     entity: &Entity,
     maximum_stated: bool,
@@ -4060,7 +3997,6 @@ fn maximum_tolerance(
         })
 }
 
-/// A `Modifier` that is not 0.
 enum MaterialWord {
     Maximum,
     Least,
@@ -4084,8 +4020,6 @@ fn integer_name(value: i32) -> NativeName {
     }
 }
 
-/// The unit area of a tolerance. A flag without a type states none and goes to
-/// `options`.
 fn defined_area(
     entity: &Entity,
     options: &mut NativeOptions,
@@ -4194,10 +4128,8 @@ fn object_name(entity: &Entity) -> Option<String> {
         .cloned()
 }
 
-/// The id of each annotation of a SWIFT block starts with this.
 const PMI_ID_PREFIX: &str = "sldprt:model:pmi#";
 
-/// Whether a SWIFT block supplies `pmi`.
 pub(crate) fn supplies(pmi: &PmiAnnotation) -> bool {
     pmi.id.as_str().starts_with(PMI_ID_PREFIX)
 }

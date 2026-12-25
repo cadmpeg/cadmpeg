@@ -10,8 +10,6 @@ use super::valid_generic_starts;
 use crate::parameter::TokenValue;
 use crate::test_support::directory_target;
 
-/// Each analytic surface form as entity type, form, primary fields and the token
-/// start of its trailing pointer groups.
 const ANALYTIC_SURFACE_FORMS: [(i64, i64, &[i64], usize); 10] = [
     (190, 0, &[190, 5, 7], 3),
     (190, 1, &[190, 5, 7, 9], 4),

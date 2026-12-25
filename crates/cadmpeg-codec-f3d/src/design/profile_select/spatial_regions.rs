@@ -22,7 +22,6 @@ use crate::records::topology::sketch_profile::{
 };
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 
-/// Inputs that bind one spatial profile frame.
 pub(super) struct SpatialFrame<'a> {
     pub(super) stream: &'a str,
     pub(super) operand: &'a DesignSketchProfileOperand,
@@ -35,8 +34,6 @@ pub(super) struct SpatialFrame<'a> {
     pub(super) angular_tolerance: f64,
 }
 
-/// The spatial profile indices of a frame, and whether the Extrude
-/// transition certified them.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum SpatialFrameProfiles {
     /// The far caps of the Extrude transition certify the union of the
@@ -141,8 +138,6 @@ pub(super) fn stored_region_profiles(frame: &SpatialFrame<'_>) -> Option<Vec<u32
     (!resolved.is_empty()).then_some(resolved)
 }
 
-/// Whether every selected region of `selection` is one loop, or atomic
-/// regions of one loop each.
 pub(super) fn regions_without_holes(selection: &DesignSketchProfileRegionSelection) -> bool {
     let mut ordinals = Vec::new();
     for region in &selection.regions {
@@ -169,9 +164,6 @@ pub(super) fn regions_without_holes(selection: &DesignSketchProfileRegionSelecti
     })
 }
 
-/// The spatial profile whose boundary curves are exactly the curves `ring`
-/// names. A member names a boundary curve directly, or names a curve that
-/// traces the same geometry as that boundary curve.
 fn ring_profile(
     frame: &SpatialFrame<'_>,
     owner: u32,
@@ -253,8 +245,6 @@ pub(super) fn distinct_profiles(frame: &SpatialFrame<'_>, candidates: &[u32]) ->
     (!kept.is_empty()).then_some(kept)
 }
 
-/// Whether two profile boundaries have the same number of curves and each
-/// curve of one traces the geometry of a curve of the other.
 fn same_boundary(
     frame: &SpatialFrame<'_>,
     first: &[crate::design::sketches::SpatialSketchEntityUse],
@@ -289,8 +279,6 @@ fn same_boundary(
     Some(true)
 }
 
-/// Whether two boundary curves trace the same point set: lines with the same
-/// end points in either order, or coincident full circles.
 fn same_curve(
     frame: &SpatialFrame<'_>,
     first: &crate::design::sketches::SpatialSketchGeometry,

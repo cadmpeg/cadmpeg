@@ -9,9 +9,6 @@ use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{feature, operation, picks, scalar, wire};
 use crate::F3dCodec;
 
-/// The IR of a corpus file whose path pattern has the second Extrude as its
-/// seed and the Adjust method, with a settled step. `placed` tells whether the
-/// layout places the instances.
 fn path_pattern(bytes: &[u8], placed: bool) -> serde_json::Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -64,8 +61,6 @@ fn a_path_pattern_of_four_instances_follows_its_path() {
     assert_eq!(picks(&layout["path"]).len(), 2);
 }
 
-/// The built body has its holes 5 mm from the seed on each side: the distance
-/// of 10 mm less the 15 mm from the start of the path to the start point.
 #[test]
 fn a_symmetric_path_pattern_from_a_start_point_steps_by_its_first_distance() {
     let ir = path_pattern(
@@ -88,8 +83,6 @@ fn a_symmetric_path_pattern_from_a_start_point_steps_by_its_first_distance() {
     assert_eq!(option("f3d:path_start_fraction"), 0.5);
 }
 
-/// The built body has its holes 13.125 mm apart: the extent of 60 mm less the
-/// 7.5 mm from the start of the path to the start point, over four steps.
 #[test]
 fn an_extent_path_pattern_from_a_start_point_divides_the_rest_of_its_extent() {
     let ir = path_pattern(
@@ -108,8 +101,6 @@ fn an_extent_path_pattern_from_a_start_point_divides_the_rest_of_its_extent() {
     assert_eq!(option("f3d:path_start_fraction"), 0.25);
 }
 
-/// The step is the spacing of 26 mm less a quarter of the length of the line
-/// and the quarter circle of radius 20 mm.
 #[test]
 fn a_path_pattern_from_a_start_point_of_a_chain_steps_by_arc_length() {
     let ir = path_pattern(

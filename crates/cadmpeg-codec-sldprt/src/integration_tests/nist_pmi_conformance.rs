@@ -21,7 +21,6 @@ const VALUE_TOLERANCE: f64 = 1.0e-8;
 const CYLINDER_AXIS_DIRECTION_TOLERANCE: f64 = 1.0e-8;
 const CYLINDER_AXIS_ORIGIN_TOLERANCE_MM: f64 = 1.0e-6;
 
-/// Each presentation's text and the sorted names of the annotations it depicts.
 fn depicted_names(ir: &CadIr) -> Vec<(Option<String>, Vec<String>)> {
     ir.model
         .pmi
@@ -49,7 +48,6 @@ fn depicted_names(ir: &CadIr) -> Vec<(Option<String>, Vec<String>)> {
         .collect()
 }
 
-/// The annotation of `ir` whose name is `name`.
 #[track_caller]
 fn annotation_named<'a>(ir: &'a CadIr, name: &str) -> &'a PmiAnnotation {
     ir.model
@@ -59,8 +57,6 @@ fn annotation_named<'a>(ir: &'a CadIr, name: &str) -> &'a PmiAnnotation {
         .unwrap_or_else(|| panic!("missing {name} PMI"))
 }
 
-/// The position tolerance `name`, asserted to have `magnitude` inches, the
-/// datum references `datums` and `modifiers`.
 fn named_tolerance<'a>(
     ir: &'a CadIr,
     name: &str,
@@ -428,11 +424,9 @@ fn ftc_06_hole_dimensions_match_nist_and_step() {
     assert_dimension(ir, &DimensionKind::Diameter, 0.415, 0.008);
     assert_dimension(ir, &DimensionKind::Diameter, 0.625, 0.020);
     assert_counterbore_targets(ir);
-    // The STEP source gives 0.5625 rather than the workbook's 0.563.
     assert_dimension(ir, &DimensionKind::Diameter, 0.5625, 0.008);
     assert_dimension(ir, &DimensionKind::Diameter, 0.281, 0.008);
     assert_dimension(ir, &DimensionKind::Diameter, 0.40, 0.01);
-    // The STEP source gives 0.125 rather than the workbook's 0.12.
     assert_named_dimension_targets(ir, "Radius8", &DimensionKind::Radius, 0.125, 0.02, 24);
     assert_named_dimension_targets(ir, "Radius2", &DimensionKind::Radius, 0.50, 0.02, 2);
     assert_dimension(ir, &DimensionKind::Size, 0.50, 0.02);
@@ -466,7 +460,6 @@ fn ftc_06_hole_dimensions_match_nist_and_step() {
         &["C", "A", "B"],
         &[ToleranceModifier::MaximumMaterialRequirement],
     );
-    // The STEP source gives 0.8125 rather than the workbook's 0.813.
     assert_cylinder_axes(ir, counterbore, 0.8125, 2);
     let hole = assert_tolerance(
         ir,

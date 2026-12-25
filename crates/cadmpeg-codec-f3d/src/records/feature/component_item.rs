@@ -37,13 +37,9 @@ pub(crate) fn can_change_bodies(scope: &DesignParameterScope) -> bool {
     }
 }
 
-/// Distance from the paired header of a scope to the marker of its owner
-/// collection reference.
 pub(crate) const COLLECTION_REFERENCE: usize = 19;
 
 impl DesignComponentItem {
-    /// Whether the owner collection reference follows the paired header at
-    /// `paired_byte_offset`.
     pub(crate) fn frame_holds(&self, paired_byte_offset: u64) -> bool {
         self.item.value != 0
             && self.collection.value != 0

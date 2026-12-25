@@ -32,7 +32,6 @@ use crate::formula::{tokens, Token};
 use crate::loss::NxLossCode;
 use crate::native::operation::Operation;
 
-/// One expression the design states, with the parameter id its record mints.
 struct Row {
     id: ParameterId,
     native_ref: String,
@@ -44,18 +43,11 @@ struct Row {
     cached_value: Option<FiniteReal>,
 }
 
-/// The parameters of a scope.
 pub(super) struct Parameters {
     pub(super) stated: Vec<DesignParameter>,
-    /// The parameters whose unit, or a name of whose formula, is unread.
     pub(super) unread: Vec<ParameterId>,
 }
 
-/// The parameters of the scope of `definition`, one per expression record,
-/// each placed by the record order of the one expression table that holds
-/// them. The owner is the record the expression names, and only when that
-/// record is a history feature; every other expression is a user parameter
-/// of the scope.
 pub(super) fn state(
     token: NativeToken,
     ir: &CadIr,
@@ -135,7 +127,6 @@ pub(super) fn state(
             unread.push(id.clone());
         }
         let definition_expression = expression(&text, &declared, &resolve);
-        // The decoder states no value that it evaluates from a formula.
         let value = rows[index]
             .cached_value
             .map(FiniteReal::get)
@@ -177,7 +168,6 @@ pub(super) fn state(
     })
 }
 
-/// A parameter's declared quantity and unit, from its expression header.
 struct Declared {
     kind: ValueKind,
     unit: Option<Unit>,
@@ -208,9 +198,6 @@ fn declared(token: &str) -> Declared {
     }
 }
 
-/// An NX unit token as a product of unit symbols: factors joined by `*`, a
-/// denominator after each `/`, a power after `^`, and an optional display
-/// label in parentheses.
 fn declared_unit(token: &str) -> Option<Unit> {
     let token = match token.split_once('(') {
         Some((head, label)) if label.ends_with(')') => head,
@@ -255,7 +242,6 @@ fn declared_unit(token: &str) -> Option<Unit> {
     (!factors.is_empty()).then_some(Unit(factors))
 }
 
-/// The value of a formula that is one number, with its sign.
 fn literal(text: &str) -> Option<f64> {
     let text = text.trim();
     let digits = text.strip_prefix('-').map_or(text, str::trim_start);
@@ -270,13 +256,11 @@ fn literal(text: &str) -> Option<f64> {
     })
 }
 
-/// A number in the declared unit as the canonical value of the parameter.
 fn stored_value(value: f64, declared: &Declared) -> Option<ParameterValue> {
     let (factor, _) = declared.unit.as_ref()?.canonical()?;
     FiniteReal::new(value * factor).map(ParameterValue::Number)
 }
 
-/// Whether each name of a formula that is not the name of a function resolves.
 fn reads_names(text: &str, resolve: &impl Fn(&str) -> Option<(ParameterId, String)>) -> bool {
     let Some(lexed) = tokens(text) else {
         return false;
@@ -323,7 +307,6 @@ fn expression(
     Expression::source(ExpressionDialect::Nx, text, placed, [])
 }
 
-/// What a closing parenthesis ends in the canonical text.
 #[derive(Clone, Copy)]
 enum Group {
     Plain,
@@ -417,8 +400,6 @@ fn neutral(
     agrees.then_some(tree)
 }
 
-/// The declared kind of a reference: the one of `kinds` at its place in
-/// `refs`.
 fn kind_of<'a>(
     refs: &'a [ParameterRef],
     kinds: &'a [ValueKind],

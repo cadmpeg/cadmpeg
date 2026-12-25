@@ -16,8 +16,6 @@ fn header() -> Vec<u8> {
     )
 }
 
-/// An `ATTRIBUTE` owned by node 300, whose index cell starts with `01`, with
-/// an `INT_VALUES` and a `CHAR_VALUES` field.
 fn attributed_stream() -> (Vec<u8>, [usize; 3]) {
     let mut fixed = 7u32.to_be_bytes().to_vec();
     for pointer in [50, 300, 1, 1, 1, 1, 101, 102] {
@@ -140,7 +138,6 @@ fn a_terminated_field_name_list_keeps_its_names() {
     });
 }
 
-/// The fixed fields of an `ATTRIBUTE` owned by node 300, then `fields`.
 fn attribute_fields(fields: &[u32]) -> Vec<u8> {
     let mut bytes = 7u32.to_be_bytes().to_vec();
     for pointer in [50, 300, 1, 1, 1, 1].iter().chain(fields) {
@@ -172,7 +169,6 @@ fn an_index_shared_with_an_invalid_node_is_suppressed() {
     });
 }
 
-/// A header whose node types declare their schema at first use.
 fn embedded_header() -> Vec<u8> {
     transmit_header_of(
         b": TRANSMIT FILE (partition) attributes",
@@ -181,8 +177,6 @@ fn embedded_header() -> Vec<u8> {
     )
 }
 
-/// A one-field edit program that replaces the base field with a variable
-/// field `name` of `data_type`.
 fn replaced_variable(name: &str, data_type: u8) -> Vec<u8> {
     let mut program = vec![1, b'D', b'A'];
     program.extend(field_descriptor(name, 1, data_type));

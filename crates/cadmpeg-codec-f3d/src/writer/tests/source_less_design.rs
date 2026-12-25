@@ -91,8 +91,6 @@ fn generated_source_less_writes_design_type_metastream() {
         )
         .unwrap(),
     ];
-    // Record 999 of the third type row, which the write holds with no
-    // primary index entry.
     native.construction_recipes = vec![crate::records::recipes::ConstructionRecipe {
         id: "f3d:generated:recipe#0".into(),
         byte_offset: 0,
@@ -178,8 +176,6 @@ fn generated_source_less_writes_design_type_metastream() {
     assert_eq!(future.version, 11);
 }
 
-/// A dynamic class tag names a design type by its position in the
-/// `MetaStream` type table, so a decode keeps the table order.
 #[test]
 fn decoded_design_types_keep_their_metastream_order() {
     use crate::records::entity_header::{SegmentType, SegmentTypeData};
@@ -578,8 +574,6 @@ fn generated_source_less_writes_design_ownership_and_record_headers() {
     assert_eq!(native.design_record_headers[1].class_tag.as_str(), "351");
 }
 
-/// The unit cube with sketch `0_277`: point `100` with companion `101`,
-/// curves `600` to `602`, and relation `33` between the point and the line.
 pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
     use crate::records::{
         entity_header::{DesignEntityHeader, SegmentType},

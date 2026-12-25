@@ -23,7 +23,6 @@ use std::time::{Duration, Instant};
 // resource-cap: MAX_REPRO_INPUT_BYTES = N
 const MAX_REPRO_INPUT_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The file `repro` writes the bundle to.
 #[derive(Debug, Args)]
 struct BundleDestination {
     /// Bundle destination.
@@ -34,7 +33,6 @@ struct BundleDestination {
     force: bool,
 }
 
-/// Select a finding from a persisted command report.
 #[derive(Debug, Args)]
 pub(crate) struct ReproArgs {
     /// Command report written by `check --report`.
@@ -71,7 +69,6 @@ pub(crate) struct ReproArgs {
     json: bool,
 }
 
-/// Accept a finite shrink budget greater than zero.
 fn parse_shrink_budget(text: &str) -> Result<f64, String> {
     let seconds: f64 = text
         .parse()

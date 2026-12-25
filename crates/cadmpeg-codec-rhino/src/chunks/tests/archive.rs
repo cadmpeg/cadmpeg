@@ -347,7 +347,6 @@ fn polycurve_nested_past_the_curve_depth_cap_fails_one_object() {
 
 #[test]
 fn revolution_profile_over_the_join_degree_cap_fails_one_object() {
-    // Order 66 is degree 65, one above `MAX_JOIN_DEGREE`.
     let order = 66_i32;
     let mut nurbs = vec![0x10];
     for value in [3, 0, order, order, 0, 0] {
@@ -683,10 +682,6 @@ fn required_mesh_channel_failure_is_atomic_and_optional_crc_is_recoverable() {
         .any(|loss| loss.severity == Severity::Error && loss.message.contains("normals")));
 }
 
-/// A framed object record that does not decode is a given-up part. Its
-/// `record.unreadable` charge refuses a pinned decode, and the refusal names
-/// the retained object record: the container parses, one record payload does
-/// not, and salvage mode keeps the result.
 #[test]
 fn strict_decode_refuses_an_undecodable_framed_object_record() {
     let bad_mesh = object_record(0x20, MESH_CLASS, &mesh_payload(3, 5, true, false));
@@ -715,10 +710,6 @@ fn strict_decode_refuses_an_undecodable_framed_object_record() {
         .any(|token| token == "rhino:object:record#000000"));
 }
 
-/// A framed object record the decoder gives up charges `record.unreadable`
-/// naming its retained source record: a pinned decode refuses with that
-/// charge in its report, and a default decode admits the document and reports
-/// the charge as the one loss of the record.
 #[test]
 fn a_given_up_framed_object_record_is_charged_as_unreadable() {
     let bad_mesh = object_record(0x20, MESH_CLASS, &mesh_payload(3, 5, true, false));

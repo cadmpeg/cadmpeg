@@ -18,17 +18,14 @@ use crate::test_support::{
     Member2d, OccurrenceSpec, PatternSpec, ProfileFrame, PATTERN_OBJECT, PATTERN_SITE,
 };
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
-/// A layout sketch on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// A circular pattern on one full-turn arc: three places, one third of a turn apart.
 fn three_arc_circle() -> PatternSpec<'static> {
     PatternSpec {
         frame: &XY,
@@ -41,7 +38,6 @@ fn three_arc_circle() -> PatternSpec<'static> {
     }
 }
 
-/// Decodes the assembly whose pattern lists `copies` of `references`.
 fn decode_copies(
     pattern: &PatternSpec<'_>,
     references: &[OccurrenceSpec],
@@ -65,7 +61,6 @@ fn count(result: &DecodeResult, code: &str) -> usize {
         .count()
 }
 
-/// References 20 (the seed) and 21, 22, ... at `x` metres along X.
 fn references(xs: &[f64]) -> Vec<OccurrenceSpec> {
     xs.iter()
         .enumerate()
@@ -173,8 +168,6 @@ fn second_run_index_is_the_second_coordinate() {
     assert_eq!(component.instances[0].index.0, vec![0, 1]);
 }
 
-/// References 20 (the seed), the copies 21 and 22, the repeat 23 of copy 22 and
-/// the stale clone 24, all copies with the copy role.
 fn stale_references() -> Vec<OccurrenceSpec> {
     let mut references = references(&[0.0, 0.04, 0.08, 0.08, 0.04]);
     for spec in references.iter_mut().skip(1) {
@@ -205,9 +198,7 @@ fn stale_copy_references_are_not_occurrences() {
         vec![occurrence_id(20), occurrence_id(21), occurrence_id(22)]
     );
     assert_eq!(component_pattern(&result).instances.len(), 2);
-    // The repeated copy.
     assert_eq!(count(&result, "assembly.pattern-unread"), 1);
-    // The stale reference 23 and the stale clone 24.
     assert_eq!(count(&result, "assembly.pattern-copy-excluded"), 2);
 }
 
@@ -275,8 +266,6 @@ fn a_pattern_that_does_not_read_keeps_every_copy_reference() {
     for spec in references.iter_mut().skip(1) {
         spec.role = 0x40;
     }
-    // The copies 21 and 22 state one index, and no copy names the reference
-    // 23. A pattern that reads leaves out 22 and 23.
     for (layout, stated) in [(None, vec![20, 21]), (Some(20), vec![20, 21, 22, 23])] {
         let result = decode_copies(&pattern, &references, &[(1, 0, 21), (1, 0, 22)], layout);
         let ids: Vec<_> = result
@@ -305,8 +294,6 @@ fn copy_naming_an_unstated_occurrence_is_left_out() {
     assert_eq!(count(&result, "assembly.pattern-unread"), 1);
 }
 
-/// A pattern object's tail: 20 bytes, a count of one, a gap byte, one item whose
-/// identifier text is `text`, and the 12-byte trailer.
 fn tail(text: &[u8]) -> Vec<u8> {
     let mut list = vec![0_u8; 20];
     list.extend_from_slice(&1_u32.to_le_bytes());
@@ -343,8 +330,6 @@ fn copy_list_rejects_text_that_is_not_the_identifier() {
 
 #[test]
 fn circular_copy_repeating_the_first_index_is_not_an_occurrence() {
-    // A circular pattern keys its copies by the first index alone, so the copy
-    // (1, 1) repeats (1, 0); its reference is stale, not a lone occurrence.
     let pattern = three_arc_circle();
     let mut references = references(&[0.0, 0.04, 0.08]);
     for spec in references.iter_mut().skip(1) {
@@ -373,7 +358,6 @@ fn unreadable_copy_list_keeps_the_copy_references() {
         copies: &[(1, 0, 21)],
         layout: None,
     });
-    // The list item of copy object 40: identifier, 0x10, "40" and zero.
     let item = [40, 0, 0, 0, 0x10, b'4', b'0', 0];
     let at = bytes.windows(item.len()).position(|w| w == item).unwrap();
     bytes[at + 5] = b'x';

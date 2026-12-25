@@ -128,10 +128,6 @@ pub(in crate::design::profile_select) fn make_member(
     .unwrap()
 }
 
-// ---------------------------------------------------------------------------
-// 1. Fallback & Negatives: multi-loop curve selects smallest entity count
-// ---------------------------------------------------------------------------
-
 fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
     SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
 }
@@ -154,9 +150,7 @@ fn multiloop_fallback_selects_smallest_profile() {
         let other_e4 = SketchEntityId::mint("synthetic:test:id#curve_other4").unwrap();
         let other_e5 = SketchEntityId::mint("synthetic:test:id#curve_other5").unwrap();
 
-        // Profile 0 has 4 entities: [shared, other_e2, other_e3, other_e4]
         let prof0 = vec![shared_curve_id.clone(), other_e2, other_e3, other_e4];
-        // Profile 1 has 3 entities: [shared, other_e5, curve_other6]
         let prof1 = vec![
             shared_curve_id,
             other_e5,
@@ -192,7 +186,6 @@ fn multiloop_fallback_selects_smallest_profile() {
         }
         .scoped(&[]);
 
-        // When transition yields nothing, fallback resolves to profile 1 (smallest count = 3 < 4)
         let resolved = super::super::resolved_extrude_profile_selection(
             &sk_id,
             &group,
@@ -276,12 +269,6 @@ fn multiloop_fallback_fails_when_member_not_curve() {
     });
 }
 
-// ---------------------------------------------------------------------------
-// 2. Merged vs Explicit Precedence & Negatives
-// ---------------------------------------------------------------------------
-
-/// Whether the merged selection of `regions` stays when the explicit regions
-/// are the loops `explicit_profiles`.
 fn keeps_merged(
     sk_id: &SketchId,
     explicit_profiles: &[u32],
@@ -345,10 +332,6 @@ fn explicit_precedence_when_merged_loop_not_in_explicit() {
     assert!(!keeps_merged(&sk_id, &explicit_profiles, regions));
 }
 
-// ---------------------------------------------------------------------------
-// 3. HistoricalFaces Metadata & Offset Threshold
-// ---------------------------------------------------------------------------
-
 #[test]
 fn historical_faces_offset_threshold_gates() {
     let face_off_large: f64 = 0.05;
@@ -357,10 +340,6 @@ fn historical_faces_offset_threshold_gates() {
     let face_off_small: f64 = 5.0e-5;
     assert!(face_off_small.abs() <= 1.0e-4);
 }
-
-// ---------------------------------------------------------------------------
-// 4. Extrude Distance Heuristics & Extent Types (OneSided, TwoSided, Decoy)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
@@ -375,11 +354,11 @@ fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
         point_positions: vec![
             AsmHistoricalPoint {
                 point: 10,
-                position: Point3::new(0.0, 0.0, 0.05), // <= 0.1: decoy!
+                position: Point3::new(0.0, 0.0, 0.05),
             },
             AsmHistoricalPoint {
                 point: 11,
-                position: Point3::new(0.0, 0.0, 5.0), // > 0.1: valid target!
+                position: Point3::new(0.0, 0.0, 5.0),
             },
         ]
         .into(),
@@ -413,10 +392,6 @@ fn historical_extrude_to_distance_omits_below_threshold() {
     let dist = historical_extrude_to_distance(&sketch, 0.0, &[history], 1, 0);
     assert_eq!(dist, None);
 }
-
-// ---------------------------------------------------------------------------
-// 5. Chained Walk: Empty intermediate states vs Non-empty rejection
-// ---------------------------------------------------------------------------
 
 #[test]
 fn chained_walk_fails_when_intermediate_state_inserts_entity() {
@@ -590,8 +565,6 @@ pub(super) fn append_cylinder_face(
     });
 }
 
-/// The selection that the walk of `history` from state `from` back to state `to`
-/// reads for `sketch`.
 fn walk_selection(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -635,8 +608,6 @@ pub(super) fn walk_selection_with_losses(
     })
 }
 
-/// The selection that the walk from state 2 back to state 0 of a history of
-/// `topologies` reads for `sketch`.
 fn chained_walk(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -694,11 +665,6 @@ fn chained_walk_succeeds_when_intermediate_step_preserves_topology() {
     assert_eq!(result, Some(ResolvedProfileSelection::Loops(vec![0])));
 }
 
-// ---------------------------------------------------------------------------
-// 6. Sub-rules at :3348-3460 (including the 0.5 constant)
-// ---------------------------------------------------------------------------
-
-/// The profile selection of `sketch` whose boundary holds `points`.
 fn selection_at(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -720,12 +686,10 @@ fn selection_containing_points_single_point_circle_rule() {
     );
     let entities = vec![circle];
 
-    // 2 points projected to the same single point lying on circle boundary (radius 5.0)
     let pts = [Point3::new(5.0, 0.0, 0.0), Point3::new(5.0, 0.0, 0.0)];
     let sel = selection_at(&sketch, &entities, &pts);
     assert_eq!(sel, Some(ResolvedProfileSelection::Loops(vec![0])));
 
-    // Negative: 2 points on a line entity projecting to a single point cannot select a loop
     let line = line_entity(
         &sk_id,
         "neg_line",
@@ -745,7 +709,6 @@ fn selection_containing_points_single_point_circle_rule() {
 #[test]
 fn selection_containing_points_two_points_half_length_line_rule() {
     let sk_id = SketchId::mint("f3d:model:sketch#line_subrule").unwrap();
-    // Line from (0,0) to (10,0), total length 10.0
     let line = line_entity(
         &sk_id,
         "line",
@@ -758,12 +721,10 @@ fn selection_containing_points_two_points_half_length_line_rule() {
     );
     let entities = vec![line];
 
-    // Case A: 2 points with segment length 6.0 (>= 0.5 * 10.0 = 5.0) -> matches!
     let pts_pass = [Point3::new(1.0, 0.0, 0.0), Point3::new(7.0, 0.0, 0.0)];
     let sel_pass = selection_at(&sketch, &entities, &pts_pass);
     assert_eq!(sel_pass, Some(ResolvedProfileSelection::Loops(vec![0])));
 
-    // Case B: 2 points with segment length 3.0 (< 0.5 * 10.0 = 5.0) -> negative, fails match!
     let pts_fail = [Point3::new(1.0, 0.0, 0.0), Point3::new(4.0, 0.0, 0.0)];
     let sel_fail = selection_at(&sketch, &entities, &pts_fail);
     assert_eq!(sel_fail, None);
@@ -781,7 +742,6 @@ fn selection_containing_points_three_points_all_lines_covered_rule() {
     );
     let entities = vec![l1, l2, l3];
 
-    // Case A: 3 points covering all 3 lines: (2, 0, 0) on l1, (4, 1.5, 0) on l2, (2, 1.5, 0) on l3 -> matches!
     let pts_cover_all = [
         Point3::new(2.0, 0.0, 0.0),
         Point3::new(4.0, 1.5, 0.0),
@@ -790,7 +750,6 @@ fn selection_containing_points_three_points_all_lines_covered_rule() {
     let sel_pass = selection_at(&sketch, &entities, &pts_cover_all);
     assert_eq!(sel_pass, Some(ResolvedProfileSelection::Loops(vec![0])));
 
-    // Case B: 3 points covering only 2 of the 3 lines -> fails!
     let pts_partial = [
         Point3::new(1.0, 0.0, 0.0),
         Point3::new(3.0, 0.0, 0.0),
@@ -799,10 +758,6 @@ fn selection_containing_points_three_points_all_lines_covered_rule() {
     let sel_fail = selection_at(&sketch, &entities, &pts_partial);
     assert_eq!(sel_fail, None);
 }
-
-// ---------------------------------------------------------------------------
-// 7. Multi-face loops pre-emption (:2745-2768)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn multi_face_loops_preempt_single_face_loops() {
@@ -846,13 +801,6 @@ fn multi_face_loops_preempt_single_face_loops() {
         let sketch = make_sketch("f3d:model:sketch#preempt", loop_entity_ids);
         let work = ProfileGeometryWork::new();
 
-        // Selections from 3 faces:
-        // Face 1 selects loops [0, 1]
-        // Face 2 selects loops [0, 1]
-        // Face 3 selects loop [2]
-        // Loop 0 and Loop 1 appear twice (multi-face loops).
-        // Loop 2 appears once.
-        // multi-face loops [0, 1] pre-empt loop 2!
         let selections = vec![
             Some(ResolvedProfileSelection::Loops(vec![0, 1])),
             Some(ResolvedProfileSelection::Loops(vec![0, 1])),
@@ -872,10 +820,6 @@ fn multi_face_loops_preempt_single_face_loops() {
         assert_eq!(result, Some(ResolvedProfileSelection::Loops(vec![0, 1])));
     });
 }
-
-// ---------------------------------------------------------------------------
-// 8. Unresolved explicit region selection vs group/transition alternatives
-// ---------------------------------------------------------------------------
 
 fn unresolved_explicit_region_fixture(
     history_states: Option<(i64, i64)>,
@@ -1209,7 +1153,6 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 fixed: None,
             });
         }
-        // Loop 0: outer triangle [100, 101, 102]; Loop 1: inner circle [200].
         let sketch = make_sketch(
             "f3d:model:sketch#resolved_exp_conflict",
             vec![
@@ -1222,7 +1165,6 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
             ],
         );
 
-        // Explicit region selection resolves via resolved_sketch_profile_regions to Some(vec![0, 1]).
         let two_regions_operand: crate::records::topology::sketch_profile::DesignSketchProfileOperand =
             json::from_value(json!({
                 "scope_reference_ordinal": 0,
@@ -1309,18 +1251,10 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
             })
             .unwrap();
 
-        // Transition inserts a planar face on outer loop 0 and a cylinder face on hole loop 1,
-        // so the unresolved group member resolves via transition_profile_selection to
-        // SketchRegions([Loops { outer: 0, holes: [1] }]).
-        // Because explicit_profiles is Some(vec![0, 1]) (both loops 0 and 1 selected as regions),
-        // the binder must reject the A-with-hole-B candidate and keep both loops. Region 0 holds
-        // loop 1 without listing it as a hole, so the bind divides the selection into the atomic
-        // regions that cover the same area.
         let group = extrude_group(vec![10]);
         let member = make_member(group.record_index, 0, 10, None);
         let topo0 = AsmHistoricalTopology::default();
         let mut topo1 = cylinder_face_topology(0, 0.5, 1.0);
-        // Add a planar face on outer triangle loop 0 with points on its three edges.
         let p_face = 510;
         let p_loop = 511;
         let p_coedges = [512, 513, 514];
@@ -1433,8 +1367,6 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
     });
 }
 
-/// A one-face topology whose face 10 is bound to surface 50 with the given
-/// carrier row.
 fn face_member_topology(curved: bool) -> AsmHistoricalTopology {
     let mut topo = AsmHistoricalTopology::default();
     topo.faces.push(10);
@@ -1501,17 +1433,12 @@ fn historical_face_profile_requires_a_face_off_curved_carriers() {
     assert_eq!(historical_face_profile_of(true), None);
 }
 
-/// The tracking identity of an Extrude selection member can be the number of
-/// an entity in the state before the Extrude. A profile group of Sketch curves
-/// keeps the area of its rings.
 #[test]
 fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
     use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
     use crate::records::topology::construction::DesignConstructionOperandRole;
     use crate::records::topology::extrude_selection::DesignOperandRole;
 
-    // A rectangle, its divider, and a line across the part left of the divider
-    // that the selection does not list.
     let segments = [
         (103, (0.0, 0.0), (4.0, 0.0)),
         (106, (4.0, 0.0), (4.0, 3.0)),

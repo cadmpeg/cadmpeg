@@ -27,7 +27,6 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 const TOLERANCE: f64 = 1.0e-6;
 const OWNER: u32 = 42;
 
-/// A curve as its persistent identity pair and geometry.
 type Curve = ((u64, u64), SpatialSketchGeometry);
 
 fn line(start: (f64, f64), end: (f64, f64)) -> SpatialSketchGeometry {
@@ -48,9 +47,6 @@ fn circle(center: (f64, f64), radius: f64) -> SpatialSketchGeometry {
     .unwrap()
 }
 
-/// A square of curves 1 through 4, a circle 5 and a coincident circle 6
-/// drawn again, and four projected lines with secondary identities that bound
-/// no profile. Profiles: the square, circle 5, circle 6.
 fn fixture() -> (
     SpatialSketch,
     Vec<SpatialSketchEntity>,
@@ -120,8 +116,6 @@ fn fixture() -> (
     (sketch, entities, identities)
 }
 
-/// A frame whose nested selection has, per selected region, the rings of
-/// `(primary, secondary)` members.
 fn operand(regions: &[Vec<Vec<(u32, u32)>>]) -> DesignSketchProfileOperand {
     let mut loops = Vec::new();
     for (ordinal, rings) in regions.iter().enumerate() {
@@ -190,7 +184,6 @@ fn frame<'a>(
     }
 }
 
-/// The profiles that the stored rings of `regions` name in the fixture sketch.
 fn stored_profiles(regions: &[Vec<Vec<(u32, u32)>>]) -> Option<Vec<u32>> {
     let (sketch, entities, identities) = fixture();
     let operand = operand(regions);
@@ -210,7 +203,6 @@ fn a_ring_that_names_one_profile_boundary_selects_that_profile() {
 
 #[test]
 fn a_selected_region_with_a_hole_ring_stays_unresolved() {
-    // The square with the projected inner square as its hole.
     assert_eq!(
         stored_profiles(&[vec![
             vec![(1, 0), (2, 0), (3, 0), (4, 0)],
@@ -231,8 +223,6 @@ fn a_ring_of_curves_in_no_profile_stays_unresolved() {
 #[test]
 fn a_member_names_a_curve_by_its_primary_and_secondary_identity() {
     let (sketch, entities, identities) = fixture();
-    // Curve 7 has secondary identity 70; a member that stores 71 names no curve,
-    // and a member that stores zero names the curve by its primary identity.
     let operand = operand(&[vec![vec![(7, 71), (8, 80), (9, 0)]]]);
     let members = &operand.region_selection.as_ref().unwrap().regions[0].members;
     let named = |index: usize| {
@@ -297,7 +287,6 @@ fn stored_groups_without_a_transition_are_stated_as_assumed() {
     let mut operand = operand(&[]);
     operand.region_selection = None;
     let frame = frame(&operand, &sketch, &entities, &identities);
-    // Profile 2 traces the same circle as profile 1 and is named once.
     assert_eq!(
         certified_profiles(&frame, Some(vec![1, 2])),
         Some(SpatialFrameProfiles::Assumed(vec![1]))
@@ -356,18 +345,13 @@ fn a_selected_region_with_more_than_one_loop_has_holes() {
 fn only_one_distinct_profile_leaves_a_single_candidate() {
     let (mut sketch, entities, identities) = fixture();
     let operand = operand(&[vec![vec![(5, 0)]]]);
-    // The square and the circle drawn twice are two distinct regions.
     let both = frame(&operand, &sketch, &entities, &identities);
     assert_eq!(distinct_profiles(&both, &[0, 1, 2]), Some(vec![0, 1]));
-    // The circle drawn twice alone is one region.
     sketch.profiles.remove(0);
     let circles = frame(&operand, &sketch, &entities, &identities);
     assert_eq!(distinct_profiles(&circles, &[0, 1]), Some(vec![0]));
 }
 
-/// The profile that an Extrude with the region selection `regions` binds in
-/// the fixture sketch, whose profiles have the normal `normal`, whether it is
-/// inferred, and the losses, which all name the Extrude.
 fn bound(
     regions: &[Vec<Vec<(u32, u32)>>],
     normal: Vector3,
@@ -399,7 +383,6 @@ fn lifted(geometry: &SpatialSketchGeometry, height: f64) -> SpatialSketchGeometr
 }
 
 /// [`bound`] with the curves at `height` over the Sketch plane and an Extrude
-/// that travels to `sides`.
 fn bound_at(
     regions: &[Vec<Vec<(u32, u32)>>],
     normal: Vector3,

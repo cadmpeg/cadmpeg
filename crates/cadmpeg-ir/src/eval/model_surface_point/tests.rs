@@ -330,7 +330,6 @@ fn zero_offsets_keep_cone_apex_points() {
     }
 }
 
-/// A support and the constructions over it, each named by its position.
 fn construction_chain(
     support: SurfaceGeometry,
     definitions: impl IntoIterator<Item = impl Fn(SurfaceId) -> ProceduralSurfaceDefinition>,
@@ -364,7 +363,6 @@ fn construction_chain(
     (ir, last)
 }
 
-/// The plane `(u, v, 0)` as a NURBS surface with a stated normal sense.
 fn planar_net(normal_reversed: bool) -> SurfaceGeometry {
     use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
@@ -464,7 +462,6 @@ fn an_offset_has_one_side_at_each_partial_order() {
             &[turned_subset, offset_by_two],
             Point3::new(0.75, 0.75, 2.0),
         ),
-        // The partials of the mirrored plane cross at (0, 0, -1).
         (
             false,
             &[mirror, offset_by_two],
@@ -544,7 +541,6 @@ fn an_offset_of_a_placed_net_keeps_the_stated_side_of_the_net() {
                 0.25,
                 0.75,
             );
-            // The partials of the mirrored net cross at (0, 0, -1).
             let expected = Point3::new(x, 0.75, 2.0 * mirrored * side);
             let point = point.unwrap().get();
             assert!(point.distance(expected) < 1.0e-12, "{point:?}");
@@ -594,9 +590,6 @@ fn an_unknown_cache_leaves_a_carrier_to_its_construction() {
     );
 }
 
-/// An offset has the unit normal of its support, and the opposite one past the
-/// center of curvature. So the normal along a contact track turns as that of
-/// the support, whatever the distance.
 #[test]
 fn the_normal_along_a_track_on_an_offset_turns_as_the_support_does() {
     use crate::geometry::analytic::CylinderSurface;

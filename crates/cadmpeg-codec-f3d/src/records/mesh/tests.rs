@@ -398,7 +398,6 @@ fn mesh_texture_file_derives_basename_and_offset_without_wire_changes() {
         "filename": "é😀.png", "filename_offset": 225,
         "archive_entry_name": "Textures/é😀.png", "asset": "test:model:asset#texture"
     });
-    // The basename has seven UTF-16 code units, including the surrogate pair.
     let table = parse(wire.clone()).unwrap();
     let resource = &table.resources()[0];
     assert_eq!(resource.file.filename(), "é😀.png");

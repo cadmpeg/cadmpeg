@@ -25,7 +25,6 @@ use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames, DesignPr
 const MIRROR_COMPONENT: &str = "71BBEDD5-81F8-4585-816B-05908C207204";
 const PRESENTATION: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 
-/// Record the owner of each `Derived Base Feature` scope whose frame names it.
 pub(crate) fn mark_derived_base_owners(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -149,8 +148,6 @@ pub(crate) fn mark_derived_base_runs(
     Ok(())
 }
 
-/// Records what `frame`, the frame of `scope` at stream offset `start`, names
-/// of the component-mirror items `mirrors`.
 fn mark_run(scope: &mut DesignParameterScope, frame: &[u8], start: usize, mirrors: &HashSet<u64>) {
     scope.derived_base_run =
         derived_base_run(frame, start).filter(|run| mirrors.contains(&u64::from(run.owner.value)));
@@ -160,9 +157,6 @@ fn mark_run(scope: &mut DesignParameterScope, frame: &[u8], start: usize, mirror
         && names_any(frame, mirrors);
 }
 
-/// The owner and the result bodies that `frame`, which starts at stream
-/// offset `start`, names in its body run: the parameter bodies, as many
-/// result bodies, the byte one, a zero u32, and the owner.
 fn derived_base_run(frame: &[u8], start: usize) -> Option<DesignDerivedBaseRun> {
     use crate::layout::derived_base_source_pair_prefix as prefix;
     let header = crate::layout::indexed_design_record_header::LEN;
@@ -331,16 +325,10 @@ fn plain_reference(frame: View<'_>, at: usize) -> Option<u32> {
     (index != 0 && reference.u16_le()? == 0).then_some(index)
 }
 
-/// The owner that `frame`, which starts at stream offset `start`, names after
-/// its body references and again twelve bytes before its end, with a zero last
-/// byte. `None` when either reference is malformed or they differ.
 pub(crate) fn derived_base_owner(frame: &[u8], start: usize) -> Option<DesignDerivedBaseOwner> {
     owner_at(frame, start, 0).or_else(|| owner_at(frame, start, further_bodies(frame)?))
 }
 
-/// The length of the body references of `frame` after the first two.
-/// `None` where `frame` does not hold a run of four or more, for two or more
-/// bodies, and the marker and the zero u32 after it.
 fn further_bodies(frame: &[u8]) -> Option<usize> {
     use crate::layout::derived_base_source_pair_prefix as prefix;
     let count = usize::try_from(View::u32_le_at(frame, prefix::BODY_REFERENCE_COUNT)?).ok()?;
@@ -363,8 +351,6 @@ fn further_bodies(frame: &[u8]) -> Option<usize> {
         .then(|| (count - 2) * BODY_REFERENCE_LEN)
 }
 
-/// The owner of `frame` whose reference is `shift` bytes after its place in a
-/// frame with two body references.
 fn owner_at(frame: &[u8], start: usize, shift: usize) -> Option<DesignDerivedBaseOwner> {
     let end = owner::LEN.checked_add(shift)?;
     let reference = frame.get(owner::MARKER.checked_add(shift)?..end)?;

@@ -22,14 +22,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::feature_source::FeatureSourceId;
 
-/// Attribute family binding a face to its producing feature.
 const FACE_ID: &str = "FACE_ID_2001";
 const BODY_ID: &str = "ATOM_ID_2001";
 
-/// Attribute family carrying a body's last native feature source identity.
 const LAST_BODY_MODIFIER: &str = "LAST_BODY_MODIFYING_FEATURE_ID";
 
-/// Attribute family carrying a face's `DisplayLists` table key.
 const FACE_KEY: &str = "SWEntUnchanged";
 
 const FACE_FIELDS: &[AttributeField] = &[
@@ -41,49 +38,35 @@ const FACE_FIELDS: &[AttributeField] = &[
 const BODY_FIELDS: &[AttributeField] = &[AttributeField::Pointer, AttributeField::Integer];
 const FACE_KEY_FIELDS: &[AttributeField] = &[AttributeField::Integer];
 
-/// Widths of a `FACE_ID_2001` list of one identity hop.
 const NATIVE_FACE_ID_WIDTHS: std::ops::RangeInclusive<usize> = 4..=7;
 
-/// Widths of a `FACE_ID_2001` list that states a feature-local face identity.
 const FACE_ID_WIDTHS: std::ops::RangeInclusive<usize> = 5..=7;
 
-/// Payload position of the producing feature's native source id.
 const FACE_ID_FEATURE: usize = 1;
 
-/// Payload position that is zero on a face-identity payload.
 const FACE_ID_GUARD: usize = 3;
 
-/// Payload position of the feature-local face identity.
 const FACE_ID_LOCAL: usize = 4;
 
-/// One face's producing-feature identity.
 #[derive(Debug, Clone)]
 pub(super) struct RawFaceAtom {
-    /// Attribute id of the face bridge record owning the attribute.
     pub(super) face_attr: u32,
     pub(super) identity: Option<super::PersistentFaceIdentity>,
 }
 
-/// A persistent identity bound to an emitted face.
 #[derive(Debug, Clone)]
 pub(crate) struct FaceAtom {
     pub(crate) face: cadmpeg_ir::ids::FaceId,
     pub(crate) identity: super::PersistentFaceIdentity,
 }
 
-/// One body's last modifying history ordinal.
 #[derive(Debug, Clone)]
 pub(crate) struct BodyModifier {
-    /// Attribute id of the body carrying the attribute.
     pub(super) body_attr: u32,
-    /// Native source identity of the last modifying history feature.
     pub(crate) feature_source_id: FeatureSourceId,
-    /// Emitted body identity, resolved once the graph retains its bodies.
     pub(crate) target: Option<String>,
 }
 
-/// The class name of every stated declaration, by node index; a declaration
-/// that resolves no class has none.
 pub(super) fn definition_table(facts: &AttributeFacts) -> HashMap<u32, Option<&str>> {
     facts
         .refused_definitions()
@@ -97,9 +80,6 @@ pub(super) fn definition_table(facts: &AttributeFacts) -> HashMap<u32, Option<&s
         .collect()
 }
 
-/// The owner and the first integer field of each instance of the class
-/// `family` with the declared `fields`, in stream order. An instance whose
-/// first integer field states no integer lane has no values.
 fn family_values<'f>(
     facts: &'f AttributeFacts,
     family: &'static str,
@@ -121,8 +101,6 @@ fn family_values<'f>(
     })
 }
 
-/// Decode every `FACE_ID_2001` binding carried by one stream. A face of
-/// merged faces has one binding for each of its lists.
 pub(super) fn face_atoms(facts: &AttributeFacts) -> Vec<RawFaceAtom> {
     let mut out = Vec::new();
     for (face_attr, values) in family_values(facts, FACE_ID, FACE_FIELDS) {
@@ -149,7 +127,6 @@ pub(super) fn face_atoms(facts: &AttributeFacts) -> Vec<RawFaceAtom> {
     out
 }
 
-/// A complete native identity attached to one emitted topology entity.
 #[derive(Debug, Clone)]
 pub(crate) struct NativeIdentity<T> {
     pub(crate) target: T,
@@ -170,8 +147,6 @@ fn identity_payloads(
     )
 }
 
-/// The `FACE_ID_2001` lists of the faces, each one identity hop, in stream
-/// order. A face of merged faces carries one list for each of them.
 pub(super) fn face_payloads(facts: &AttributeFacts) -> Vec<(u32, Vec<u32>)> {
     family_values(facts, FACE_ID, FACE_FIELDS)
         .filter_map(|(owner, values)| Some((owner, values?)))
@@ -233,7 +208,6 @@ pub(crate) fn wrapped_face_lists(
         .collect()
 }
 
-/// Each distinct payload of each owner, by owner, in the order first seen.
 pub(super) fn distinct_payloads(payloads: Vec<(u32, Vec<u32>)>) -> Vec<(u32, Vec<u32>)> {
     let mut seen = std::collections::HashSet::new();
     let mut out: Vec<_> = payloads
@@ -257,9 +231,6 @@ pub(super) fn unique_payloads(payloads: Vec<(u32, Vec<u32>)>) -> Vec<(u32, Vec<u
     out
 }
 
-/// Decode every body-level last-modifier binding carried by one stream. A
-/// body with an instance that states no feature, or with instances that state
-/// different features, has none.
 pub(super) fn body_modifiers(facts: &AttributeFacts) -> Vec<BodyModifier> {
     let mut found = BTreeMap::<u32, Option<FeatureSourceId>>::new();
     for (body_attr, values) in family_values(facts, LAST_BODY_MODIFIER, BODY_FIELDS) {

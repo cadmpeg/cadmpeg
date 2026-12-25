@@ -36,7 +36,6 @@ fn oriented_loop(
     }
 }
 
-/// A swept surface of `profile` with unit chart scales.
 fn swept_surface(
     record_id: u32,
     profile: cadmpeg_ir::geometry::SolvedCurveGeometry,

@@ -13,7 +13,6 @@ use cadmpeg_core::serde_erase::json;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// The fillet set list without its padding observation.
 fn fillet_set_list(
     bytes: &[u8],
     records: &crate::metastream::IndexedRecordOffsets,
@@ -288,10 +287,8 @@ fn compact_set_follows_prologue_and_compact_flag_run() {
     assert_eq!(list.sets[0].group_record_index, GROUP);
 }
 
-/// Compact flag-run start in a prologue-one prefix of one set.
 const COMPACT_RUN_AT: usize = 44;
 
-/// The notes of a list whose flag run stores `1` in its flag.
 const fn notes(padding_assumed: bool) -> FilletSetNotes {
     FilletSetNotes {
         padding_assumed,
@@ -411,7 +408,6 @@ fn unset_fields_after_the_law_and_weight_owners_hold_any_value() {
     }
 }
 
-/// Current flag-run start in a prologue-zero prefix of one set.
 const CURRENT_RUN_AT: usize = 40;
 
 #[test]
@@ -489,14 +485,11 @@ fn unset_current_flag_run_bytes_keep_each_refusal_of_the_prefix() {
         .copy_from_slice(&[b'n', 0, b'o', 0, b't', 0, b'e', 0]);
     assert!(decode_bytes(&bytes, &scope).is_some());
     for (at, value) in [
-        // The corner byte, the zero byte, and the flag.
         (CURRENT_RUN_AT, 2),
         (CURRENT_RUN_AT + 1, 1),
         (CURRENT_RUN_AT + 2, 2),
-        // The group count and the presence byte of the group reference.
         (CURRENT_RUN_AT + 12, 2),
         (CURRENT_RUN_AT + 16, 0),
-        // The code-unit count of the entity GUID.
         (CURRENT_RUN_AT + 27, 35),
     ] {
         let mut broken = bytes.clone();
@@ -533,8 +526,6 @@ fn set_group_must_match_prefix_group_and_scope_reference() {
     assert!(decode(&unreferenced, "Radius").is_none());
 }
 
-/// The default stream with byte `offset` of its set record set to 1 yields
-/// no set list.
 #[track_caller]
 fn assert_set_byte_rejects_the_set(offset: usize) {
     let (mut bytes, scope) = stream(&Fixture::default());
@@ -613,8 +604,6 @@ fn radius_group(radius_parameter_record_index: u32) -> DesignFilletRadiusGroup {
     }
 }
 
-/// The scope of the set list, `radius_group` and the scopes in conflict after
-/// the sets settle against `radius_group`.
 fn settled(
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
     radius_group: Option<DesignFilletRadiusGroup>,
@@ -676,8 +665,6 @@ fn a_set_list_that_agrees_with_its_radius_group_is_kept() {
     assert!(conflicts.is_empty());
 }
 
-/// The radius-law and `TangencyWeight` parameters of a set apply to its edge
-/// group, whatever the order of the owners gives.
 #[test]
 fn a_radius_group_that_differs_from_its_set_takes_the_parameters_of_the_set() {
     let mut chordal = radius_group(LAW_OWNER - 1);
@@ -706,8 +693,6 @@ fn a_radius_group_that_differs_from_its_set_takes_the_parameters_of_the_set() {
     }
 }
 
-/// A set names its edge group alone, and its face group uses the radius and
-/// the weight of the set too.
 #[test]
 fn the_face_group_of_a_set_follows_the_edge_group() {
     const WEIGHTS: [u32; 2] = [310, 320];
@@ -735,7 +720,6 @@ fn the_face_group_of_a_set_follows_the_edge_group() {
             .unwrap(),
         );
     }
-    // The edge group and the face group of each set, in reference order.
     let assigned = |ordinal: u32, owners: usize| DesignFilletRadiusGroup {
         id: format!("{STREAM}:design-fillet-radius-group#{}", GROUP + ordinal),
         group_ordinal: ordinal,
@@ -776,8 +760,6 @@ fn the_face_group_of_a_set_follows_the_edge_group() {
     );
 }
 
-/// A short constant set names no weight, and the weights of its scope pair
-/// with the groups by order.
 #[test]
 fn a_set_that_names_no_weight_keeps_the_weight_of_its_radius_group() {
     let (_, mut scope) = stream(&Fixture::default());
@@ -1044,11 +1026,8 @@ fn asymmetric_fillet_set_requires_two_offset_owners_and_the_prefix_word() {
 
 const WEIGHT: u32 = 320;
 
-/// The source kind of the parameter of each owner.
 type OwnerKinds<'a> = &'a [(u32, &'a str)];
 
-/// A set frame of the current form: the six flags, the nullable chord,
-/// offset and radius owners, and the owner runs of a variable law.
 #[derive(Clone, Copy)]
 struct Current<'a> {
     flags: [u8; 6],
@@ -1098,8 +1077,6 @@ impl Current<'_> {
         frame
     }
 
-    /// The set that the frame gives in a list of one set, with `kinds` the
-    /// source kind of the parameter of each owner.
     fn read(
         &self,
         kinds: OwnerKinds<'_>,
