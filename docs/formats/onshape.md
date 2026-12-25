@@ -1589,8 +1589,8 @@ the directed side of the edge lies inside the loop, the region is that loop
 with the loops directly inside it as holes, and the reader records
 `sketch.region-boundary-inferred`. An open curve that touches no other sketch
 curve does not partition the face. A directed side outside the loop, loops
-nested more than one level, and an open curve that touches another curve
-refuse, except as the conic rule below states.
+nested more than one level inside it, another loop that meets it, and an open
+curve that touches another curve refuse, except as the conic rule below states.
 
 A region query that stores no deterministic id, and resolves to one face
 description, selected no face when the bundle was captured. It adds no region,

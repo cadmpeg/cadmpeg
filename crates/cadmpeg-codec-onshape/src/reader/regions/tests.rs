@@ -241,6 +241,30 @@ fn unrelated_semicircle_does_not_enclose_the_rectangle_hole_witness() {
 }
 
 #[test]
+fn a_line_that_ends_on_the_outer_loop_from_outside_does_not_divide_the_face() {
+    for (from, divides) in [([-3.0, 3.0], false), ([-3.0, 0.5], true)] {
+        let mut sketches = frame_sketches();
+        let mut added = sketches[0].entities[0].clone();
+        added.id =
+            cadmpeg_ir::design::ids::SketchEntityId::mint("synthetic:model:sketch-entity#added")
+                .unwrap();
+        added.geometry = geometry_from_json(&line(from, [-3.0, 1.0]));
+        sketches[0].entities.push(added);
+        let witness = edge(
+            "synthetic:model:sketch-entity#4",
+            json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+        );
+        let region = exterior_region(
+            "synthetic:model:sketch#frame",
+            &[witness],
+            &sketches,
+            &mut Recovery::default(),
+        );
+        assert_eq!(region.is_err(), divides);
+    }
+}
+
+#[test]
 fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
     let mut sketches = frame_sketches();
     sketches[0].entities[0].id = cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
