@@ -17,6 +17,7 @@ fn occurrence<'a>(ir: &'a CadIr, guid: &str) -> &'a OccurrenceId {
     id
 }
 
+/// Checks that the root holds each occurrence at the x offset in millimetres
 /// that Fusion shows, that it exists at the marker, that `rolled_back` other
 /// occurrences do not, and that the box of `A` is the one current body.
 fn check(bytes: &'static [u8], expected: &[(&str, f64)], rolled_back: usize) {
