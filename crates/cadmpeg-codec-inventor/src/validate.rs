@@ -499,7 +499,7 @@ fn validate_sketches(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
         stored,
         "sketch-entity",
         &data.pm_dc_sketch_entities,
-        |entity, references| add_entity_references(entity, references),
+        add_entity_references,
         |_| true,
     );
     validate_point_tails(data, stored, findings);
@@ -735,7 +735,7 @@ fn validate_features(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
         stored,
         "feature-property",
         &data.pm_dc_feature_properties,
-        |property, references| add_property_references(property, references),
+        add_property_references,
         |property| {
             crate::feature::thicken::property_kind_matches_class(
                 property.identity.type_id.as_str(),
