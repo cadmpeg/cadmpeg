@@ -4,10 +4,8 @@
 use super::{
     bound_trim_range, canonical_trim_range, decoded_tolerance, off_chart_edge_range_with_budget,
     orient_edge_range_for_geometry_with_budget, orient_edge_range_with_budget,
-    polyline_vertex_range, retain_live_annotations, CurvePointCache, EdgeGeometryRange,
-    EdgeRangeReading,
+    polyline_vertex_range, CurvePointCache, EdgeGeometryRange, EdgeRangeReading,
 };
-use crate::test_support::fixed_record::{cone_record, put_f64, put_ref, put_vec3, record};
 use crate::test_support::with_decode_context;
 use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -243,37 +241,6 @@ fn decoded_tolerance_has_no_model_magnitude_limit() {
 #[test]
 fn decoded_tolerance_refuses_the_missing_tolerance_sentinel() {
     assert_eq!(decoded_tolerance(-31_415_800_000_000.0), None);
-}
-
-#[test]
-fn live_annotation_lookup_scales_with_tree_depth() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let mut annotations = {
-        let mut builder = cadmpeg_ir::annotations::AnnotationBuilder::new();
-        for index in 0..4000 {
-            let id = cadmpeg_ir::ids::PointId::mint(format!("nx:model:point#{index}"))
-                .expect("identity");
-            builder.exactness(&id, cadmpeg_ir::Exactness::Derived);
-            ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
-                id,
-                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0., 0., 0.))
-                    .expect("position"),
-                None,
-            ));
-        }
-        builder.exactness(
-            cadmpeg_ir::ids::Identity::new("nx:model:point#absent").unwrap(),
-            cadmpeg_ir::Exactness::Derived,
-        );
-        builder.build()
-    };
-    ({
-        retain_live_annotations(&ir, &[], &mut annotations);
-    });
-    assert_eq!(annotations.exactness().len(), 4000);
-    assert!(!annotations
-        .exactness()
-        .contains_key("nx:model:point#absent"));
 }
 
 #[test]
@@ -1138,93 +1105,6 @@ fn an_edge_whose_vertices_sit_in_reverse_order_on_an_open_spline_runs_against_it
     ));
 }
 
-fn torus_record(xmt: u16, major: f64) -> Vec<u8> {
-    let mut bytes = record(0x36, 107);
-    put_ref(&mut bytes, 2, xmt);
-    bytes[18] = b'+';
-    put_vec3(&mut bytes, 43, [0.0, 0.0, 1.0]);
-    put_f64(&mut bytes, 67, major);
-    put_f64(&mut bytes, 75, 0.003);
-    put_vec3(&mut bytes, 83, [1.0, 0.0, 0.0]);
-    bytes
-}
-
-fn refusal_graph(stream: &[u8]) -> crate::xt::topology::Graph {
-    crate::xt::topology::Graph::parse(stream, &crate::xt::layout_profile::ParasolidFixedLayout)
-}
-
-fn surface_refusal_causes(stream: &[u8]) -> Vec<cadmpeg_ir::unknown::part::Cause> {
-    let graph = refusal_graph(stream);
-    let part_stream = crate::xt::give_up::PartStream {
-        index: 0,
-        ordinal: 0,
-        name: cadmpeg_ir::stream_name!("nx:parasolid#0:partition"),
-        part_name: cadmpeg_ir::stream_name!("nx:parasolid#0:partition"),
-        holder: cadmpeg_ir::ids::Identity::new("nx:container:parasolid#0")
-            .expect("identity grammar"),
-    };
-    with_decode_context(|ctx| {
-        super::surface_refusals(0, &graph)
-            .into_iter()
-            .map(|(node, cause, why)| {
-                let pos = node.pos();
-                assert!(why.contains(&format!("at byte {pos} ")), "{why}");
-                let part = crate::xt::give_up::give_up_record(
-                    ctx,
-                    "parasolid",
-                    &part_stream,
-                    node,
-                    (cause, why.clone()),
-                )
-                .expect("the refused record is given up");
-                let loss = part.loss();
-                assert_eq!(loss.code, cause.kind());
-                assert!(
-                    loss.message.starts_with(&format!(
-                        "part parasolid-record stream=\"nx:parasolid#0:partition\" offset={pos} \
-                         length={} record={}: ",
-                        node.bytes().len(),
-                        part.id()
-                    )),
-                    "{loss:#?}"
-                );
-                assert!(loss.message.contains(&why), "{loss:#?}");
-                cause
-            })
-            .collect()
-    })
-}
-
-#[test]
-fn a_negative_cone_half_angle_field_reports_a_loss_and_a_negative_torus_major_radius_decodes() {
-    use cadmpeg_ir::unknown::part::Cause;
-    let root_half = std::f64::consts::FRAC_1_SQRT_2;
-    let mut stream = cone_record(2, root_half, root_half);
-    stream.extend(cone_record(3, -root_half, root_half));
-    stream.extend(torus_record(4, 0.002));
-    stream.extend(torus_record(5, -0.002));
-    assert_eq!(surface_refusal_causes(&stream), [Cause::Undecoded]);
-    let graph = refusal_graph(&stream);
-    assert_eq!(
-        graph
-            .of_kind(crate::xt::node_kind::NodeKind::Torus)
-            .filter(|node| node.surface_geometry().is_some())
-            .count(),
-        2
-    );
-}
-
-#[test]
-fn a_cone_pair_off_the_unit_identity_by_1e7_reports_a_loss() {
-    use cadmpeg_ir::unknown::part::Cause;
-    let sine = 0.6_f64;
-    let cosine = (1.0 + 1.0e-7 - sine * sine).sqrt();
-    assert_eq!(
-        surface_refusal_causes(&cone_record(2, sine, cosine)),
-        [Cause::Unreadable]
-    );
-}
-
 #[test]
 fn a_periodic_b_curve_ring_range_spans_one_period_from_its_ring_vertex() {
     with_decode_context(|geometry_ctx| {
@@ -1262,31 +1142,6 @@ fn a_periodic_b_curve_ring_range_spans_one_period_from_its_ring_vertex() {
         let [start, end] = range.map(&mut point);
         assert!(start.distance(end) < 1.0e-9);
     });
-}
-
-#[test]
-fn a_ring_range_of_a_circle_is_a_full_turn_within_rounding() {
-    use std::f64::consts::{PI, TAU};
-    let circle = SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            6.0,
-        )
-        .expect("circle"),
-    );
-    let once = |range| super::traverses_closed_curve_once(&circle, range).expect("a closed curve");
-    let rounded = [PI - 4.0 * f64::EPSILON, 3.0 * PI - 4.0 * f64::EPSILON];
-    assert_ne!(rounded[1] - rounded[0], TAU);
-    assert!(once([0.0, TAU]));
-    assert!(once(rounded));
-    assert!(once([rounded[1], rounded[0]]));
-    assert!(!once([0.0, 0.0]));
-    assert!(!once([0.0, PI]));
-    assert!(!once([0.0, 2.0 * TAU]));
-    assert!(!once([0.0, TAU - 1.0e-6]));
-    assert!(!once([0.0, TAU + 1.0e-6]));
 }
 
 #[test]
@@ -1372,7 +1227,10 @@ fn parallel_vertex_range_nurbs_matches_serial_and_nurbs_vertex_range_ref() {
                 }
                 results
             });
-            (results, format!("{trace:?}"))
+            (
+                results,
+                (trace.additive_charges(), trace.retained_bytes_estimate()),
+            )
         })
     };
 

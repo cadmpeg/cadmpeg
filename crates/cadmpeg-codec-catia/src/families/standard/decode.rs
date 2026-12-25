@@ -41,8 +41,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, EntityRewrite};
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::foot::rounding_at;
+use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::{
     DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
@@ -5722,39 +5723,6 @@ fn face_surface<'a>(
     ir.geometry.surfaces.get(*surface_indices.get(id)?)
 }
 
-fn nurbs_surface_control_bounds(surface: &NurbsSurface) -> Option<[[f64; 2]; 3]> {
-    if let NurbsPoleGrid::Rational { rows } = surface.pole_grid() {
-        for pole in rows.iter().flatten() {
-            if pole.weight.get() <= 0.0 {
-                return None;
-            }
-        }
-    }
-    let mut bounds = [[f64::INFINITY, f64::NEG_INFINITY]; 3];
-    for u in 0..surface.u_count() {
-        for v in 0..surface.v_count() {
-            let point = surface.pole(u, v)?;
-            let point = point.get();
-            for (axis, coordinate) in [point.x, point.y, point.z].into_iter().enumerate() {
-                bounds[axis][0] = bounds[axis][0].min(coordinate);
-                bounds[axis][1] = bounds[axis][1].max(coordinate);
-            }
-        }
-    }
-    Some(bounds)
-}
-
-fn point_outside_nurbs_control_bounds(point: Point3, surface: &NurbsSurface, reach: f64) -> bool {
-    nurbs_surface_control_bounds(surface).is_some_and(|bounds| {
-        [point.x, point.y, point.z]
-            .into_iter()
-            .enumerate()
-            .any(|(axis, coordinate)| {
-                coordinate < bounds[axis][0] - reach || coordinate > bounds[axis][1] + reach
-            })
-    })
-}
-
 /// Whether `point` lies on `surface` within the membership tolerance, or within
 /// the rounding of coordinates that no longer resolve it.
 fn point_on_nurbs_surface(
@@ -5763,7 +5731,7 @@ fn point_on_nurbs_surface(
     surface: &NurbsSurface,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
     let reach = NURBS_SURFACE_MEMBERSHIP_TOLERANCE.max(rounding_at(point, 1.0));
-    if point_outside_nurbs_control_bounds(point, surface, reach) {
+    if PoleBox::of_surface(surface).is_some_and(|bounds| bounds.excludes(point, reach)) {
         return Ok(false);
     }
     let mut parameters = surface.nearest_pole_parameters(point);

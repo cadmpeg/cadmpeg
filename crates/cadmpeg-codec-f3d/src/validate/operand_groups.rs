@@ -397,6 +397,19 @@ pub(super) fn validate_operand_group_carriers<'a>(
                         .get(&(native_stream, group.scope_record_index, *record_index))
                         .is_some_and(|ordinal| *ordinal > group.scope_reference_ordinal)
                 });
+        let has_exact_full_round_member = ctx
+            .scopes_by_index
+            .get(&(native_stream, group.scope_record_index))
+            .and_then(|scope| scope.full_rounds())
+            .is_some_and(|list| {
+                list.round(group.record_index).is_none_or(|round| {
+                    group
+                        .members()
+                        .iter()
+                        .map(|member| member.value)
+                        .eq([round.selection.record_index])
+                })
+            });
         let has_exact_trailing_carrier = group.frame.trailing_records().is_empty()
             || operand_identity_groups.contains(&(native_stream, group.record_index))
             || (group.frame.trailing_transforms().len()
@@ -434,6 +447,7 @@ pub(super) fn validate_operand_group_carriers<'a>(
             || has_exact_topology_recipe_members
             || has_exact_sketch_profile_member
             || has_exact_native_profile_members
+            || has_exact_full_round_member
             || has_exact_group_members;
         if !has_exact_member_carrier {
             push_unread_operand_finding(

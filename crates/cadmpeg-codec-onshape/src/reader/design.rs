@@ -771,6 +771,11 @@ pub(super) fn project<'a>(
                 operation
             }
             Err(Fallback { operation, refusal }) => {
+                // A refusal of one parameter already reports it.
+                let causes = [
+                    legacy.map(|legacy| legacy.cause.clone()),
+                    refusal.as_ref().map(|refusal| refusal.0.cause.clone()),
+                ];
                 match refusal.map(|refusal| *refusal) {
                     Some((refusal, _)) if matches!(source.read, Read::Thin(_)) => {
                         thin_refused.push((source.id.clone(), refusal.reason));
@@ -789,6 +794,24 @@ pub(super) fn project<'a>(
                         );
                     }
                     _ => {}
+                }
+                let rows = super::rows(source.record, "parameters").unwrap_or_default();
+                let mut unstated = options::unstated(rows);
+                unstated.retain(|key| {
+                    !causes.iter().any(
+                        |cause| matches!(cause, Some(Cause::Parameter(refused)) if refused == key),
+                    )
+                });
+                if !unstated.is_empty() && !matches!(source.read, Read::Variable) {
+                    note(
+                        notes,
+                        OnshapeLossCode::DesignParameterUnprojected,
+                        name,
+                        &format!(
+                            "the stored options do not state the value of: {}",
+                            unstated.join(", ")
+                        ),
+                    );
                 }
                 operation
             }
@@ -927,6 +950,7 @@ pub(super) fn project<'a>(
         ));
     }
     let current = install_scope(ir, bar, &definition).map_err(malformed)?;
+    ir.separate_unproduced_bodies();
     inputs.evaluations(ctx, ir, &definition)?;
     assign_feature_components(ir, sources, &definition);
     name_bodies(ir, sources, current);

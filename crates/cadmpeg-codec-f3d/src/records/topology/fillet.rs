@@ -30,7 +30,7 @@ pub(crate) struct DesignFilletRadiusGroup {
 }
 
 /// Parameter records defining one Fillet group's radius law.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignFilletRadiusLawWire")]
 pub(crate) enum DesignFilletRadiusLaw {
     /// One radius applies along the complete edge group.
@@ -59,46 +59,6 @@ pub(crate) enum DesignFilletRadiusLaw {
         /// Midpoint radius and normalized-parameter records in owner-local order.
         middle: Vec<DesignFilletMidpoint>,
     },
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static FILLET_RADIUS_LAW_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignFilletRadiusLaw {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        FILLET_RADIUS_LAW_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        match self {
-            Self::Constant {
-                radius_parameter_record_index,
-            } => Self::Constant {
-                radius_parameter_record_index: *radius_parameter_record_index,
-            },
-            Self::Chordal {
-                chord_length_parameter_record_index,
-            } => Self::Chordal {
-                chord_length_parameter_record_index: *chord_length_parameter_record_index,
-            },
-            Self::Asymmetric {
-                offset_one_parameter_record_index,
-                offset_two_parameter_record_index,
-            } => Self::Asymmetric {
-                offset_one_parameter_record_index: *offset_one_parameter_record_index,
-                offset_two_parameter_record_index: *offset_two_parameter_record_index,
-            },
-            Self::Variable {
-                start_radius_parameter_record_index,
-                end_radius_parameter_record_index,
-                middle,
-            } => Self::Variable {
-                start_radius_parameter_record_index: *start_radius_parameter_record_index,
-                end_radius_parameter_record_index: *end_radius_parameter_record_index,
-                middle: middle.clone(),
-            },
-        }
-    }
 }
 
 #[derive(Serialize)]

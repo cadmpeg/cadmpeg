@@ -1,5 +1,7 @@
 //! What the lane objects of patterns and mirrors store (sldprt.md §2).
 
+mod sketch;
+
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -7,7 +9,6 @@ use std::ops::Range;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::AxisValue;
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::axes::{
@@ -53,15 +54,11 @@ pub(crate) struct PatternDirection {
 
 impl PatternDirection {
     pub(crate) fn of_line(line: &WalkedLine) -> Option<Self> {
-        const NATIVE_TO_IR: f64 = 1000.0;
-        let [length, x, y, z, along @ ..] = line.held;
-        let [x, y, z] = [x, y, z].map(|value| value * NATIVE_TO_IR);
-        let origin = FinitePoint3::new(Point3::new(x, y, z))?;
-        let line = UnitVector3::normalized(Vector3::new(along[0], along[1], along[2]))?;
+        let AxisValue { origin, direction } = line.held.axis()?;
         Some(Self {
-            line,
+            line: direction,
             reversed: None,
-            segment: line_segment(origin, line, length),
+            segment: line_segment(origin, direction, line.held.length),
         })
     }
 }
@@ -79,6 +76,15 @@ pub(crate) struct PatternOperands<'a> {
     /// names a seed (DI-41).
     pub(crate) copied_seeds: Vec<&'a Feature>,
     pub(crate) paths: Vec<&'a Feature>,
+    pub(crate) point_layouts: Vec<SketchPattern<'a>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchPattern<'a> {
+    pub(crate) at: usize,
+    pub(crate) sketch: &'a Feature,
+    pub(crate) reference: FinitePoint3,
+    pub(crate) stored_instances: Option<usize>,
 }
 
 pub(crate) fn pattern_operands<'a>(
@@ -176,6 +182,12 @@ pub(crate) fn pattern_operands<'a>(
                 extend(
                     &mut pattern.copied_seeds,
                     object.copied_seeds(identities, &records),
+                );
+            } else if class == "moSketchPattern_c" {
+                let pattern = patterns.entry(record.id.clone()).or_default();
+                extend(
+                    &mut pattern.point_layouts,
+                    sketch::layouts(&object, &records),
                 );
             } else if class == "moCurvePattern_c" {
                 let pattern = patterns.entry(record.id.clone()).or_default();

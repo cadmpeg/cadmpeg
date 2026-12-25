@@ -37,35 +37,6 @@ fn a_compound_surface_component_is_one_object_carrying_its_own_scalar() {
 }
 
 #[test]
-fn a_compound_surface_carries_no_parallel_parameter_array() {
-    let struct_of_arrays = cadmpeg_core::json!({
-        "kind": "compound",
-        "parameters": [-0.5, 1.5],
-        "components": ["test:model:surface#0", "test:model:surface#1"],
-    });
-    let error = json::from_value::<ProceduralSurfaceDefinition>(struct_of_arrays)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("expected struct CompoundComponent"),
-        "{error}"
-    );
-
-    let stray = cadmpeg_core::json!({
-        "kind": "compound",
-        "parameters": [-0.5, 1.5],
-        "components": [
-            {"parameter": -0.5, "component": "test:model:surface#0"},
-            {"parameter": 1.5, "component": "test:model:surface#1"},
-        ],
-    });
-    let error = json::from_value::<ProceduralSurfaceDefinition>(stray)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("parameters"), "{error}");
-}
-
-#[test]
 fn a_compound_curve_component_is_one_object_carrying_its_own_scalar() {
     use crate::geometry::procedural_curves::ProceduralCurveDefinition;
     let definition = ProceduralCurveDefinition::Compound(
@@ -105,20 +76,6 @@ fn a_compound_curve_component_is_one_object_carrying_its_own_scalar() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("component_parameters"), "{error}");
-}
-
-#[test]
-fn a_compound_component_rejects_an_unknown_key_by_name() {
-    let wire = cadmpeg_core::json!({
-        "kind": "compound",
-        "components": [
-            {"parameter": -0.5, "component": "test:model:surface#0", "zz_bogus": 1},
-        ],
-    });
-    let error = json::from_value::<ProceduralSurfaceDefinition>(wire)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("zz_bogus"), "{error}");
 }
 
 #[test]

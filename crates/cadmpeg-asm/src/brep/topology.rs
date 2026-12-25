@@ -530,8 +530,12 @@ fn walk_single_face(
                         if view.kinds[e_pos].is_edge() {
                             let edge = records[e_pos].as_ref();
                             let curve_ref = view.ref_at(e_pos, edge, 8);
+                            let curve_pos = curve_ref.and_then(|cv| view.pos_of(cv));
+                            let curve_known =
+                                curve_ref.is_some_and(|cv| carriers.curve_geo.contains_key(&cv));
                             if purpose != DecodePurpose::History
-                                && !curve_ref.is_some_and(|cv| carriers.curve_geo.contains_key(&cv))
+                                && !curve_known
+                                && curve_pos.is_some_and(|cp| !view.kinds[cp].is_analytic_curve())
                             {
                                 edge_coedge_uses.entry(ei).or_default().push(CoedgeUseRef {
                                     surface: view.ref_at(face_pos, face, 7),
@@ -541,8 +545,8 @@ fn walk_single_face(
                             if reach.mark_edge(e_pos) {
                                 mark_edge_ends(records, view, e_pos, reach);
                                 match curve_ref {
-                                    Some(cv) if carriers.curve_geo.contains_key(&cv) => {
-                                        if let Some(c_pos) = view.pos_of(cv) {
+                                    Some(_) if curve_known => {
+                                        if let Some(c_pos) = curve_pos {
                                             reach.mark_curve(c_pos);
                                         }
                                     }
@@ -550,7 +554,7 @@ fn walk_single_face(
                                         pending_intcurve_edges.entry(cv).or_default().push(ei);
                                     }
                                     Some(cv) => {
-                                        if let Some(c_pos) = view.pos_of(cv) {
+                                        if let Some(c_pos) = curve_pos {
                                             let crec = records[c_pos].as_ref();
                                             if keep_edge_curve(
                                                 inputs,
@@ -1111,10 +1115,10 @@ pub(super) fn ring_coedges_dense(
     visited: &mut VisitedMarks,
     id_cache: &mut IdCache,
 ) -> Vec<CoedgeId> {
-    let mut out = Vec::new();
     let Some(first) = view.ref_at(loop_pos, loop_rec, 4) else {
-        return out;
+        return Vec::new();
     };
+    let mut out = Vec::with_capacity(4);
     let parent_index = view.indices[loop_pos];
     visited.next_epoch();
     let mut cur = Some(first);
@@ -1176,11 +1180,12 @@ pub(super) fn loop_chain_dense(
     visited: &mut VisitedMarks,
     id_cache: &mut IdCache,
 ) -> Vec<LoopId> {
-    let mut out = Vec::new();
+    let first = view.ref_at(face_pos, face_rec, 4);
+    let mut out = Vec::with_capacity(usize::from(first.is_some()));
     let parent_index = view.indices[face_pos];
     visited.next_epoch();
     sibling_chain_dense(
-        view.ref_at(face_pos, face_rec, 4),
+        first,
         RecordKind::Loop,
         |pos, lp| view.ref_at(pos, lp, 5) == Some(parent_index),
         records,

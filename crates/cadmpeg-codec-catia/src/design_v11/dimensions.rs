@@ -139,6 +139,7 @@ pub(super) fn read<'n>(
         graph_offset: tree.graph_offset,
         scope,
         sketches: &sketches,
+        hole_sections: &tree.hole_sections,
         identities: body_identities(tree),
         curves: sketch_curves(&sketches),
         reads: listed_reads(entities.len()),

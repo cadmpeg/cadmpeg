@@ -4072,6 +4072,13 @@ const SKETCH_ELLIPSE_TYPE: (&str, u32, &str) =
     ("FF23079A-D99C-47AB-940E-2F4E18F022AB", 2, "Geometry");
 const SKETCH_TEXT_FRAME_LINE_TYPE_GUID: &str = "16DEFC4D-1816-4FB0-8E39-9BDA23954248";
 const SKETCH_CONIC_TYPE: (&str, u32, &str) = ("111A78C2-801B-4D1D-B92D-05E2B34D991F", 1, "MSketch");
+/// Version of the conic class that stores no reference after the shape ratio.
+const UNREFERENCED_SKETCH_CONIC_VERSION: u32 = 0;
+/// Reference slots between the curve block and the nested members of a conic.
+const CONIC_REFERENCE_SLOTS: usize = 5;
+/// Largest difference of the shape ratio that the weights of a conic give from
+/// its stored shape ratio.
+const CONIC_SHAPE_RATIO_TOLERANCE: f64 = 1.0e-9;
 const SKETCH_CURVE_BASE_TYPE: (&str, &str) = ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -4082,6 +4089,8 @@ enum SketchCurveClass {
     Nurbs,
     TextFrameLine,
     Conic,
+    /// The conic class version without a reference after the shape ratio.
+    UnreferencedConic,
 }
 
 impl SketchCurveClass {
@@ -4108,10 +4117,13 @@ impl SketchCurveClass {
         {
             Some(Self::TextFrameLine)
         } else if type_guid.eq_ignore_ascii_case(SKETCH_CONIC_TYPE.0)
-            && version == SKETCH_CONIC_TYPE.1
             && module == SKETCH_CONIC_TYPE.2
         {
-            Some(Self::Conic)
+            match version {
+                UNREFERENCED_SKETCH_CONIC_VERSION => Some(Self::UnreferencedConic),
+                _ if version == SKETCH_CONIC_TYPE.1 => Some(Self::Conic),
+                _ => None,
+            }
         } else {
             None
         }
@@ -4191,6 +4203,7 @@ fn decode_sketch_curve_identities_with_frames(
             super::record::recover_partial(
                 decode_sketch_curve_geometry(
                     payload,
+                    frame.member_end - frame.start,
                     geometry_shift,
                     record_index,
                     curve_class,
@@ -4976,6 +4989,7 @@ struct DecodedSketchCurveGeometry {
 
 fn decode_sketch_curve_geometry(
     payload: &[u8],
+    member_end: usize,
     geometry_shift: usize,
     record_index: u32,
     class: SketchCurveClass,
@@ -5048,6 +5062,12 @@ fn decode_sketch_curve_geometry(
         SketchCurveClass::Conic => {
             decode_conic(geometry_payload, record_at)?.map(|geometry| (geometry, 133))
         }
+        SketchCurveClass::UnreferencedConic => match payload.get(geometry_shift..member_end) {
+            Some(members) => {
+                decode_unreferenced_conic(members, record_at)?.map(|geometry| (geometry, 133))
+            }
+            None => None,
+        },
     };
     let slot_count = match class {
         SketchCurveClass::Line | SketchCurveClass::TextFrameLine => Some(2),
@@ -5057,7 +5077,7 @@ fn decode_sketch_curve_geometry(
             Some(5)
         }
         SketchCurveClass::Nurbs => Some(1),
-        SketchCurveClass::Conic => None,
+        SketchCurveClass::Conic | SketchCurveClass::UnreferencedConic => None,
     };
     Ok(
         decoded.map(|(geometry, offset)| DecodedSketchCurveGeometry {
@@ -5310,20 +5330,63 @@ fn decode_sketch_nurbs(
     )))
 }
 
-/// Read a conic at offset 133: the f64 rho, a marked reference, the bytes `01
-/// 00`, the u32 degree, the outline-curve token, the knot, weight and
-/// control-point arrays (each `u32 count, u32 capacity, u32 8`), an f64, two
-/// Boolean bytes, and the first and last knots.
+/// Read a conic at offset 133: the f64 rho, a marked reference, and the curve
+/// block.
 fn decode_conic(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
+    // A marked same-segment reference: `01`, a u32 record index, six zero
+    // bytes.
+    if payload.get(141) != Some(&1) || payload.get(146..152) != Some(&[0; 6][..]) {
+        return Ok(None);
+    }
+    Ok(conic_with_block_at(payload, 152, record_at)?.map(|(geometry, _)| geometry))
+}
+
+/// Read a conic whose curve block directly follows the f64 rho at offset 133.
+/// `payload` ends at the nested members of the record. The reference slots
+/// after the block must end there, and the weights must state rho.
+fn decode_unreferenced_conic(
+    payload: &[u8],
+    record_at: usize,
+) -> Result<Option<SketchCurveGeometry>, CodecError> {
+    let Some((geometry, mut cursor)) = conic_with_block_at(payload, 141, record_at)? else {
+        return Ok(None);
+    };
+    let closes = (0..CONIC_REFERENCE_SLOTS)
+        .all(|_| take_curve_reference(payload, &mut cursor).is_some())
+        && cursor == payload.len();
+    Ok((closes && conic_weights_state_rho(&geometry)).then_some(geometry))
+}
+
+/// Whether the weights of a conic are `1`, `rho / (1 - rho)`, and `1`.
+fn conic_weights_state_rho(conic: &SketchCurveGeometry) -> bool {
+    let SketchCurveGeometry::Conic { rho, geometry } = conic else {
+        return false;
+    };
+    let weights: Vec<_> = geometry.poles().weights().collect();
+    let [start, apex, end] = weights.as_slice() else {
+        return false;
+    };
+    [(*start, 1.0), (*end, 1.0), (apex / (1.0 + apex), rho.get())]
+        .into_iter()
+        .all(|(stored, stated)| (stored - stated).abs() <= CONIC_SHAPE_RATIO_TOLERANCE)
+}
+
+/// Read the f64 rho at offset 133 and the curve block of a conic at
+/// `block_at`: the bytes `01 00`, the u32 degree, the outline-curve token, the
+/// knot, weight and control-point arrays (each `u32 count, u32 capacity, u32
+/// 8`), an f64, two Boolean bytes, and the first and last knots. Returns the
+/// conic and the end of the block.
+fn conic_with_block_at(
+    payload: &[u8],
+    block_at: usize,
+    record_at: usize,
+) -> Result<Option<(SketchCurveGeometry, usize)>, CodecError> {
     let parsed = (|| {
         let rho = View::f64_le_at(payload, 133)?;
-        if payload.get(141) != Some(&1) || payload.get(146..152) != Some(&[0; 6][..]) {
-            return None;
-        }
-        let mut cursor = 152usize;
+        let mut cursor = block_at;
         if payload.get(cursor..cursor.checked_add(2)?)? != [1, 0] {
             return None;
         }
@@ -5361,9 +5424,16 @@ fn decode_conic(
         {
             return None;
         }
-        Some((rho, degree, knots, weights, coordinates))
+        Some((
+            rho,
+            degree,
+            knots,
+            weights,
+            coordinates,
+            cursor.checked_add(26)?,
+        ))
     })();
-    let Some((rho, degree, knots, weights, coordinates)) = parsed else {
+    let Some((rho, degree, knots, weights, coordinates, end)) = parsed else {
         return Ok(None);
     };
     let Some(geometry) =
@@ -5371,7 +5441,9 @@ fn decode_conic(
     else {
         return Ok(None);
     };
-    Ok(SketchCurveGeometry::conic_from_parts(rho, geometry).ok())
+    Ok(SketchCurveGeometry::conic_from_parts(rho, geometry)
+        .ok()
+        .map(|geometry| (geometry, end)))
 }
 
 #[derive(Clone, Copy)]

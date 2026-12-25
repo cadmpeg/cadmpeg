@@ -10,8 +10,7 @@
 use std::collections::BTreeSet;
 
 use crate::design::construction::{InputReference, Relation};
-use crate::design::refs::EntityRef;
-use crate::design::selection::{PickTarget, Picked, Picks};
+use crate::design::selection::{Picked, Picks};
 use crate::ids::VertexId;
 use crate::math::{Point3, Vector3};
 use crate::report::check::Finding;
@@ -135,23 +134,7 @@ fn picked_edge<'a>(
     topology: &StateTopology<'a>,
     pick: &Picked,
 ) -> Option<&'a Edge> {
-    if pick.context.is_some() {
-        return None;
-    }
-    let id = match (&pick.resolved, &pick.target) {
-        (Some(resolved), _) => match resolved.as_slice() {
-            [EntityRef::Edge(edge)] => edge.as_str(),
-            _ => return None,
-        },
-        (None, PickTarget::Entity(name)) => {
-            let matched = matcher.matched(name);
-            if matched.len() != 1 {
-                return None;
-            }
-            matched.first().copied()?
-        }
-        (None, _) => return None,
-    };
+    let [id] = <[&str; 1]>::try_from(matcher.picked(pick)?).ok()?;
     topology.edges.get(id).copied()
 }
 

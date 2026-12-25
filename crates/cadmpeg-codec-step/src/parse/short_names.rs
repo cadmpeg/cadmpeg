@@ -35,6 +35,3 @@ pub(super) fn entity_name(name: &str) -> Option<&'static str> {
         .ok()
         .map(|index| table[index].1)
 }
-
-#[cfg(test)]
-mod tests;

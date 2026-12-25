@@ -104,9 +104,6 @@ pub(super) fn try_decode_geometry(
     report.losses.extend(host.take_selection_losses());
     report.losses.extend(host.take_attach_losses());
     report_untransferred_streams(scan, &mut report, crate::native::TypedNative::Available);
-    for (id, classes) in std::mem::take(&mut decoded.untyped) {
-        scan.note_untyped(&id, classes);
-    }
     Ok(Ok((
         decoded.ir,
         report,

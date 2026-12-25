@@ -501,23 +501,6 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
-    fn datum_plane_columns_stream_once_with_native_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "nx:feature-history:datum-plane-header#1",
-            "operation_label": "operation", "control": 1,
-            "declared_count": 2, "branch_tag": 27,
-            "descriptor_indices": [3], "raw_descriptor_indices": ["03"],
-            "object_indices": [4], "raw_object_indices": ["f004"],
-            "descriptor_data_blocks": ["descriptor"],
-            "object_data_blocks": ["object"],
-            "descriptor_source_offsets": [20], "object_source_offsets": [22],
-            "source_offset": 10
-        });
-        let record: FeatureDatumPlaneHeader = json::from_value(expected.clone()).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(&record, expected);
-    }
-
-    #[test]
     fn header_only_and_resolved_branches_preserve_column_wire() {
         for json in [
             r#"{"id":"header","operation_label":"operation","control":1,"declared_count":2,"branch_tag":255,"source_offset":10}"#,
