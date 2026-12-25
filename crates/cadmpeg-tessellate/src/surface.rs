@@ -44,7 +44,7 @@ const MISS_RATIO: f64 = 1e-6;
 const SEEDED_MISS_RATIO: f64 = 1e-3;
 /// Grid steps per parameter of the search that restarts a missed
 /// projection.
-const DENSE_GRID: u16 = 64;
+const DENSE_GRID: u8 = 64;
 /// Gauss-Newton steps of one point projection.
 const PROJECTION_STEPS: usize = 32;
 /// Trials of one step of a point projection: the full step and its halvings.
@@ -610,21 +610,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             MISS_RATIO
         };
         if gap(found)? > miss * self.size {
-            let mut best: Option<(f64, Uv)> = None;
-            let samples = f64::from(DENSE_GRID);
-            for i in 0..=DENSE_GRID {
-                for j in 0..=DENSE_GRID {
-                    let uv = [
-                        domain[0][0] + (domain[0][1] - domain[0][0]) * f64::from(i) / samples,
-                        domain[1][0] + (domain[1][1] - domain[1][0]) * f64::from(j) / samples,
-                    ];
-                    let distance = gap(uv)?;
-                    if best.is_none_or(|(nearest, _)| distance < nearest) {
-                        best = Some((distance, uv));
-                    }
-                }
-            }
-            if let Some((_, start)) = best {
+            if let Some(start) = self.nearest_grid_point(domain, DENSE_GRID, point)? {
                 if let Some(again) = project(Some(start))? {
                     if gap(again)? < gap(found)? {
                         found = again;
@@ -653,11 +639,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             let mut restart = found;
             restart[axis] = opposite;
             if let Some(other) = project(Some(restart))? {
-                let gap = |uv: Uv| -> Result<f64, Refusal> {
-                    Ok(self
-                        .point(uv)?
-                        .map_or(f64::INFINITY, |on| distance(on, point)))
-                };
                 if gap(other)? < gap(found)? {
                     found = other;
                 }
@@ -698,14 +679,24 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 None => Ok(None),
             };
         };
+        self.nearest_grid_point(domain, SEED_GRID, point)
+    }
+
+    /// The point nearest `point` of a grid of `steps` even steps along each
+    /// parameter of `domain`.
+    fn nearest_grid_point(
+        &self,
+        domain: [[f64; 2]; 2],
+        steps: u8,
+        point: Point3,
+    ) -> Result<Option<Uv>, Refusal> {
         let mut best: Option<(f64, Uv)> = None;
-        for i in 0..=SEED_GRID {
-            for j in 0..=SEED_GRID {
-                let fraction = |step: u8| f64::from(step) / f64::from(SEED_GRID);
-                let uv = [
-                    domain[0][0] + (domain[0][1] - domain[0][0]) * fraction(i),
-                    domain[1][0] + (domain[1][1] - domain[1][0]) * fraction(j),
-                ];
+        for i in 0..=steps {
+            for j in 0..=steps {
+                let at = |[low, high]: [f64; 2], step: u8| {
+                    low + (high - low) * f64::from(step) / f64::from(steps)
+                };
+                let uv = [at(domain[0], i), at(domain[1], j)];
                 if let Some(on) = self.point(uv)? {
                     let gap = distance(on, point);
                     if best.is_none_or(|(nearest, _)| gap < nearest) {
