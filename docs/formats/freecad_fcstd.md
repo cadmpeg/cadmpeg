@@ -742,9 +742,21 @@ member or a clone included), a dynamic scalar property (`App::PropertyLength`,
 `App::PropertyString`) of such an object, a bound `App::PropertyString` of such an object, an
 `x`, `y`, or `z` component of its `App::PropertyVectorDistance`, `App::PropertyPosition`, or
 `App::PropertyVector`, a `Base` component of its `Placement` or `AttachmentOffset`, and a
-`Rotation` component of its `AttachmentOffset` then becomes a parameter. Bound dynamic scalar
-properties of a legacy `Draft` `_Array` (`Part::FeaturePython`, `Proxy` `module="Draft"`,
-`class="_Array"`) project as scope-level parameters (`owner` unset, named `<Object>.<Property>`).
+`Rotation` component of its `AttachmentOffset` then becomes a parameter. A `Label` or `Label2`
+(`App::PropertyString`) of an object reached through a local single-object link property
+(`App::PropertyLink`, `App::PropertyLinkChild`, `App::PropertyLinkGlobal`,
+`App::PropertyLinkHidden`, or `App::PropertyXLink` without subelements) referenced by a formula
+projects as a scope-level `Text` parameter (`owner` unset, named `<Object>.Label` or
+`<Object>.Label2`) when the target is not a design feature. A legacy `Draft` `_Array`
+(`Part::FeaturePython`, `Proxy` `module="Draft"`, `class="_Array"`) that stores a `Shape` side
+entry and a single local `Base` link to a design feature projects as a design `Pattern` feature
+with `WholeShape` seed (`join` from `Fuse`): `ArrayType` 0 (`ortho`) projects one or two active
+(`Number* > 1`) runs along normalized `IntervalX`, `IntervalY`, or `IntervalZ` with `Pitch`
+spacing and `NumberX`/`NumberY`/`NumberZ` count parameters; `ArrayType` 1 (`polar`) projects a
+`Circular` layout about `Center` and normalized `Axis` with `Fit` spacing for a full `360°` turn
+or `Span` spacing for a positive partial angle, and `NumberPolar` count parameter. Bound dynamic
+scalar properties of a legacy `Draft` `_Array` without a stored `Shape` project as scope-level
+parameters (`owner` unset, named `<Object>.<Property>`).
 Its expression is the binding, or the stored value where nothing binds it. A dynamic Boolean
 property is a user parameter rather than an unread operation flag. An enumeration property's
 `.String` attribute has kind `Text` in formula kind inference.
@@ -949,7 +961,11 @@ axis) or an identity-placed Body member shares its container's origin frame. On 
 datum (`PartDesign::CoordinateSystem`), `ObjectXY` against such a reference states a `Whole`
 `Coincident` input on that container's principal `Frame` (guarded against duplicate zero-offset
 principal restatements in one container); `ObjectXZ` and `ObjectYZ` on a sketch or with attachment
-post-steps state the container's principal `XzPlane` and `YzPlane`.
+post-steps state the container's principal `XzPlane` and `YzPlane`. A non-sketch, non-datum
+feature in the same scope whose single local `Profile` link names a sketch with an equal stored
+`Placement` matrix (within `1e-9` componentwise) shares that sketch's frame; `ObjectXY`,
+`ObjectXZ`, and `ObjectYZ` against that feature state a `Whole` `Coincident` input on that
+sketch's `Frame`, `XyPlane`, `XzPlane`, or `YzPlane`.
 
 ### Sheet-metal walls
 
