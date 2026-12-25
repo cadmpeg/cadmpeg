@@ -3,11 +3,10 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::names::NameKind;
-use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::options::{BodyForm, BooleanOp};
 use cadmpeg_ir::design::selection::{Picks, SelectionRule};
 
-use super::super::dressup::{dressed, unread};
+use super::super::dressup::unread;
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
 use crate::resolved_features::profiles::ExactProfiles;
 
@@ -612,7 +611,7 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
 /// edges the fillet rounds.
 #[test]
 fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
-    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::carchive::reader::{WalkedEntity, WalkedFaceHop, WalkedList};
     use crate::resolved_features::profiles::ExactProfiles;
     use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
 
@@ -672,6 +671,19 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         panic!("a full round")
     };
     assert_eq!([&center, &first, &second].map(named), [1, 1, 2]);
+    // An edge can stand by the identities of its faces or by one of its own; a face cannot.
+    let hop = |class: &str| WalkedFaceHop {
+        class: class.to_owned(),
+        fid: 42,
+        ts: 7,
+        own: 1_u32.to_le_bytes().to_vec(),
+        wraps: None,
+    };
+    let sides = ["moExtensionSurfIdRep_c", "moFromSktEntSurfIdRep_c"].map(hop);
+    let beside = || Some(WalkedEntity::Beside(sides.to_vec()));
+    let identity = |class| Some(WalkedEntity::Identity(Box::new(hop(class))));
+    let own = || identity("moStartEdgeIdRep_c");
+    let bare_face = || identity("moExtensionSurfIdRep_c");
     // A face stands for its edges, so it is the seed of a rule and no member of the edges.
     for (edges, faces, others, picked) in [
         (vec![edge(1)], vec![], vec![], Some((1, 0))),
@@ -679,6 +691,8 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         (vec![], vec![face(5), face(6)], vec![], Some((0, 2))),
         (vec![edge(1)], vec![], vec![None], None),
         (vec![edge(1)], vec![None], vec![], None),
+        (vec![edge(1), beside(), own()], vec![], vec![], Some((3, 0))),
+        (vec![edge(1), bare_face()], vec![], vec![], None),
     ] {
         let lists = vec![edges, faces, others, vec![], vec![None]];
         let FilletSet::Edges { edges, .. } = read(lists) else {
@@ -980,27 +994,130 @@ fn the_merge_word_of_a_loft_states_its_operation() {
     }
 }
 
+/// The scan of a lane can read an edge of a chamfer without its faces. The
+/// lists of the object then give the edges, and the faces whose edges the
+/// chamfer cuts.
 #[test]
-fn a_sketch_driven_pattern_names_each_unread_operand() {
-    dressed(
-        ("Feature", "moSketchPattern_c"),
-        &[],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let message = unread(feature, typed);
-            for operand in [
-                "the sketch and ordered points of a sketch-driven pattern",
-                "the way the reference point of a sketch-driven pattern was picked",
-                "the skipped instances of a sketch-driven pattern",
-                "the geometry-pattern switch of a sketch-driven pattern",
-                "the seeds of a pattern",
-            ] {
-                assert!(message.contains(operand), "{operand}");
-            }
-            let Operation::Pattern(pattern) = &feature.definition.operation else {
-                panic!("expected pattern")
-            };
-            assert!(matches!(pattern.layout, PatternLayout::Native(_)));
-        },
+fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::resolved_features::profiles::ExactProfiles;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Chamfer Name="Chamfer1" id="44"><Dimension Name="D1">2mm</Dimension></Chamfer></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("Chamfer_c", "Chamfer1", 44)],
     );
+    let list = |producer, side| vec![74, producer, 7, 0, side];
+    let edge = |producer| vec![list(producer, 1), list(producer, 2)];
+    let walked = || Some(WalkedEntity::Edge(edge(42)));
+    let face = || Some(WalkedEntity::Face(list(42, 5)));
+    // The lists, whether the scan names each edge, and the picks by kind: named
+    // edges, natives, and whether the selection is a rule.
+    for (lists, scanned, picked) in [
+        (vec![vec![walked()], vec![], vec![]], 99, (1, 0, false)),
+        (vec![vec![], vec![face()], vec![]], 99, (0, 0, true)),
+        (vec![vec![walked()], vec![face()], vec![]], 99, (0, 0, true)),
+        (
+            vec![vec![walked()], vec![], vec![face()]],
+            99,
+            (1, 1, false),
+        ),
+        (vec![vec![None], vec![], vec![]], 99, (1, 1, false)),
+        (vec![vec![], vec![face()], vec![]], 41, (2, 0, false)),
+    ] {
+        let mut native = crate::test_support::native::sldprt_native(&ir);
+        let record = native.feature_histories[0].features[1].id.clone();
+        let names = native.feature_input_lanes[0].names.clone();
+        // Feature 99 is not in the part. The other edge has another side.
+        let second = match scanned {
+            99 => edge(99),
+            _ => vec![list(42, 3), list(42, 4)],
+        };
+        let scan = [(edge(42), None), (second, None)];
+        let mut lane = super::super::dressup::lane("0", &record, &scan);
+        lane.names = names;
+        let name = lane.names.iter().find(|name| name.value == "Chamfer1");
+        let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+        let mut exact = ExactProfiles::default();
+        let lists = lists.into_iter().map(|members| WalkedList { at, members });
+        exact.insert_fillet_lists(&lane.id, lists.collect());
+        native.feature_input_lanes = vec![lane];
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Chamfer1");
+        let Operation::Chamfer(chamfer) = &feature.definition.operation else {
+            panic!("expected chamfer")
+        };
+        let read = match &chamfer.sets[0].edges.picks {
+            Picks::Named(picks) => {
+                let natives = picks.as_slice().iter().filter(|pick| {
+                    matches!(
+                        pick.target,
+                        cadmpeg_ir::design::selection::PickTarget::Native { .. }
+                    )
+                });
+                let natives = natives.count();
+                (picks.as_slice().len() - natives, natives, false)
+            }
+            Picks::Rule { .. } => (0, 0, true),
+            Picks::Unread => panic!("the edges are read"),
+        };
+        assert_eq!(read, picked);
+    }
+}
+
+/// The reference face of a distance is that of an edge that the chamfer states.
+/// Where the lists of the object give the edges, they give it too, and an edge
+/// of a listed face gives none.
+#[test]
+fn the_reference_face_of_a_chamfer_comes_from_its_listed_edges() {
+    use crate::carchive::reader::{WalkedChamfer, WalkedEntity, WalkedList};
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::ExactProfiles;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Chamfer Name="Chamfer1" id="44"><Dimension Name="D1">2mm</Dimension><Dimension Name="D2">30deg</Dimension></Chamfer></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("Chamfer_c", "Chamfer1", 44)],
+    );
+    let list = |side| vec![74, 42, 7, 0, side];
+    let edge = vec![list(1), list(2)];
+    let walked = Some(WalkedEntity::Edge(edge.clone()));
+    let face = Some(WalkedEntity::Face(list(5)));
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Chamfer1");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    for (lists, stated) in [
+        (vec![vec![walked.clone()], vec![], vec![]], true),
+        (vec![vec![walked], vec![face], vec![]], false),
+        (vec![], false),
+    ] {
+        let mut exact = ExactProfiles::default();
+        let lists = lists.into_iter().map(|members| WalkedList { at, members });
+        exact.insert_fillet_lists(&lane.id, lists.collect());
+        let chamfer = WalkedChamfer {
+            name: "Chamfer1".to_owned(),
+            selected: Vec::new(),
+            edge: edge.clone(),
+            reference: Some(1),
+        };
+        exact.insert_chamfers(&lane.id, vec![chamfer]);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Chamfer1");
+        let Operation::Chamfer(chamfer) = &feature.definition.operation else {
+            panic!("expected chamfer")
+        };
+        let reference = chamfer.sets[0].reference.as_ref();
+        let faces = reference.map(|reference| match &reference.picks {
+            Picks::Named(picks) => picks.as_slice().len(),
+            _ => 0,
+        });
+        assert_eq!(faces, stated.then_some(1));
+        let code = SldprtLossCode::DesignOperandUnread.kind();
+        let mut unread = typed.operations.iter().filter(|note| note.code == code);
+        let clause = "the reference face and the flip of a chamfer";
+        assert_eq!(unread.any(|note| note.message.contains(clause)), !stated);
+    }
 }

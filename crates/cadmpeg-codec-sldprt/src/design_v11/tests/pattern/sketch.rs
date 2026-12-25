@@ -181,3 +181,30 @@ fn a_sketch_pattern_projects_stated_point_picks_and_a_resolved_reference() {
     checked.design.sketch_entities = typed.sketches.entities;
     assert_no_design_findings(&checked);
 }
+
+#[test]
+fn a_sketch_driven_pattern_names_each_unread_operand() {
+    use super::super::dressup::{dressed, unread};
+
+    dressed(
+        ("Feature", "moSketchPattern_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let message = unread(feature, typed);
+            for operand in [
+                "the sketch and ordered points of a sketch-driven pattern",
+                "the way the reference point of a sketch-driven pattern was picked",
+                "the skipped instances of a sketch-driven pattern",
+                "the geometry-pattern switch of a sketch-driven pattern",
+                "the seeds of a pattern",
+            ] {
+                assert!(message.contains(operand), "{operand}");
+            }
+            let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
+                panic!("expected pattern")
+            };
+            assert!(matches!(pattern.layout, PatternLayout::Native(_)));
+        },
+    );
+}
