@@ -2484,7 +2484,7 @@ impl<'a> Read<'a> {
     }
 
     /// The geometry of the entity `slot` of `state`.
-    fn input(
+    pub(super) fn input(
         scope: &'a DesignParameterScope,
         state: i64,
         entity: DesignGroupEntity,
