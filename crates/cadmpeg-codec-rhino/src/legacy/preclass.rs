@@ -6,7 +6,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FiniteVector;
 
 use super::{
-    curve_slot, stated_tolerance, surface_slot, V1NurbsBrep, V1NurbsCurve, V1NurbsCurveGroup,
+    curve_carrier, stated_tolerance, surface_carrier, V1NurbsBrep, V1NurbsCurve, V1NurbsCurveGroup,
     V1NurbsSurface,
 };
 use crate::brep::{
@@ -81,12 +81,12 @@ fn joined(
     source: &V1NurbsCurveGroup,
     scale: MillimeterScale,
     offset: usize,
-) -> Result<Option<RawBrepCarrier>, GeometryError> {
+) -> Result<RawBrepCarrier, GeometryError> {
     let mut segments = Vec::new();
     for segment in &source.segments {
         segments.push(curve(segment, scale, offset)?);
     }
-    Ok(curve_slot(join_nurbs_segments(&segments, offset)?))
+    Ok(curve_carrier(join_nurbs_segments(&segments, offset)?))
 }
 
 /// The tables of the Brep record `chunk`, in millimetres.
@@ -101,14 +101,14 @@ pub(super) fn brep(
     let mut brep = RawBrep::default();
     for curve in &source.curves_2d {
         brep.c2
-            .push(joined(curve, MillimeterScale::IDENTITY, offset)?);
+            .push(Some(joined(curve, MillimeterScale::IDENTITY, offset)?));
     }
     for curve in &source.curves_3d {
-        brep.c3.push(joined(curve, scale, offset)?);
+        brep.c3.push(Some(joined(curve, scale, offset)?));
     }
     for source in &source.surfaces {
         brep.surfaces
-            .push(surface_slot(surface(source, scale, offset)?));
+            .push(Some(surface_carrier(surface(source, scale, offset)?)));
     }
     for vertex in &source.vertices {
         brep.vertices.push(RawBrepVertex {
