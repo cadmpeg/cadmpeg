@@ -4,7 +4,8 @@
 use crate::test_support::test_owned::{
     owned_spec, owned_spec_with_global_and_line_fonts, owned_test_file,
     owned_test_file_with_display, owned_test_file_with_fields, owned_test_file_with_global,
-    owned_test_file_with_global_and_line_fonts, DirectoryFields, OwnedTestEntity, FIXTURE_GLOBAL,
+    owned_test_file_with_global_and_line_fonts, parse_owned_entities, DirectoryFields,
+    OwnedTestEntity, FIXTURE_GLOBAL,
 };
 pub(crate) mod test_boundary_direction;
 pub(crate) mod test_legacy_plane_children;

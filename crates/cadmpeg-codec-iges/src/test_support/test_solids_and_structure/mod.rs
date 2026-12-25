@@ -655,6 +655,17 @@ pub(crate) fn new_general_note_character_set_file(character_set: &str) -> Vec<u8
     new_general_note_file_with_font_and_character_set("0", "1", "1", "0", "0", "1", character_set)
 }
 
+fn new_general_note_character_set_pointer_file(
+    target_line: &str,
+    note_label: &str,
+    pointer: &str,
+) -> Vec<u8> {
+    owned_spec(&format!(
+        "{target_line}\n{note_label}@00000100 {};",
+        new_general_note_parameters("0", "1", "1", "0", "0", "1", pointer)
+    ))
+}
+
 pub(crate) fn new_general_note_even_character_set_pointer_file() -> Vec<u8> {
     new_general_note_character_set_pointer_file(
         "FONT@00000200 310,101,4HBASE,,10,1,65,8,0,0;",
