@@ -1594,8 +1594,12 @@ branch increases the second select by one period when it is below the first;
 the reversed directed branch increases the first select by one period when it
 is below the second. The domain is `0..abs(t2-t1)` after that branch
 adjustment. A `TRIMMED_CURVE` whose basis is a `TRIMMED_CURVE` states its
-parameter selects on the local parameter `s` of that basis. The stored sense maps local parameters in the increasing or
-decreasing parent direction. A
+parameter selects on the local parameter `s` of that basis. The stored sense
+maps local parameters in the increasing or decreasing parent direction. These
+rules hold for the two-dimensional curve of a `PCURVE` too. A trimmed pcurve in
+CADIR keeps the parameter of its own basis, so the reader and the writer add the
+first select of each trim that its basis passes through. The selects are in the
+active plane-angle unit where that chain ends in a circle or an ellipse. A
 `CURVE_REPLICA` retains the complete parent relation, including a trim, and
 inherits the parent's parameter range and parameterization; its transformation
 changes model-space location and dimensions only. Deferred curve dependencies

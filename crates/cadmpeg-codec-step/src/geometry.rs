@@ -509,6 +509,20 @@ fn written_range(geometry: &PcurveGeometry, range: [f64; 2]) -> ([f64; 2], bool)
         }
         PcurveGeometry::Offset(offset) => written_range(offset.basis(), range),
         PcurveGeometry::Transformed(placed) => written_range(placed.basis(), range),
+        // The parameter of a `TRIMMED_CURVE` starts at zero at its first trim
+        // and increases to its second.
+        PcurveGeometry::Trimmed(trimmed) => {
+            let ([low, high], against) =
+                written_range(trimmed.basis(), trimmed.parameter_range().endpoints());
+            let (range, _) = written_range(trimmed.basis(), range);
+            let first = if trimmed.same_sense() { low } else { high };
+            let range = if trimmed.same_sense() == against {
+                range.map(|parameter| first - parameter)
+            } else {
+                range.map(|parameter| parameter - first)
+            };
+            (range, !trimmed.same_sense())
+        }
         _ => (range, false),
     }
 }
@@ -517,13 +531,7 @@ fn written_range(geometry: &PcurveGeometry, range: [f64; 2]) -> ([f64; 2], bool)
 /// `geometry`. The side of an `OFFSET_CURVE_2D` follows the direction of the
 /// record of its basis.
 pub(crate) fn pcurve_record_runs_back(geometry: &PcurveGeometry) -> bool {
-    match geometry {
-        PcurveGeometry::Trimmed(trimmed) => !trimmed.same_sense(),
-        PcurveGeometry::Offset(offset) => pcurve_record_runs_back(offset.basis()),
-        PcurveGeometry::Transformed(placed) => pcurve_record_runs_back(placed.basis()),
-        PcurveGeometry::Parabola(_) => written_range(geometry, [0.0; 2]).1,
-        _ => false,
-    }
+    written_range(geometry, [0.0; 2]).1
 }
 
 /// Whether `geometry` is a conic that no conic record states at the same
