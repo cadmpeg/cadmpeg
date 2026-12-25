@@ -17,6 +17,7 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
+use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
@@ -25,9 +26,11 @@ use super::super::swept::profile;
 use super::picks::{named, text};
 use super::sizes::LENGTH;
 use super::{sketch_chain, Out, Reader};
+use crate::carchive::reader::WalkedSweepCurve;
 use crate::classification::{classify, makes_curve, FeatureClass};
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
+use crate::records;
 use crate::resolved_features::lofts::MIN_SECTIONS;
 
 /// A Boolean explicitly named by the feature's history record.
@@ -66,7 +69,14 @@ impl Reader<'_> {
     /// Whether the feature sweeps a wall about its profile.
     pub(super) fn thin(&self) -> bool {
         let class = self.record.input_class.as_deref().unwrap_or_default();
-        class.contains("Thin_c") || matches_alnum_ascii(&self.record.kind, b"cutextrudethin")
+        class.contains("Thin_c")
+            || matches_alnum_ascii(&self.record.kind, b"cutextrudethin")
+            || self.thin_sweep().is_some()
+    }
+
+    /// The wall type of a sweep whose options state a wall.
+    fn thin_sweep(&self) -> Option<u32> {
+        self.context.read.walked_sweep(self.record)?.options?.thin
     }
 
     /// The wall of a thin feature, by the wall type of its object and its
@@ -74,16 +84,30 @@ impl Reader<'_> {
     /// (type `0`) or inside it (type `1`); the side of an open profile is that
     /// of the source.
     fn wall(&mut self) -> Option<ThinWall> {
-        let kind = self.context.read.thin_wall(self.record)?;
+        let sweep = self.thin_sweep();
+        let kind = sweep.or_else(|| self.context.read.thin_wall(self.record))?;
         let class = self.record.input_class.as_deref().unwrap_or_default();
-        let number = if class.contains("Rev") { "D3" } else { "D5" };
+        let number = match sweep {
+            Some(_) => "D1",
+            None if class.contains("Rev") => "D3",
+            None => "D5",
+        };
         let name = ["Thickness", number]
             .into_iter()
             .find(|name| self.record.parameters.contains_key(*name))?;
         let sketch = self.profile_sketch();
-        let closed = sketch
-            .and_then(|sketch| self.context.stored.get(&sketch))
-            .is_some_and(|stored| !stored.loops.is_empty());
+        let circle = self
+            .context
+            .read
+            .walked_sweep(self.record)
+            .is_some_and(|sweep| {
+                let options = sweep.options;
+                options.is_some_and(|options| options.diameter_m.is_some())
+            });
+        let closed = circle
+            || sketch
+                .and_then(|sketch| self.context.stored.get(&sketch))
+                .is_some_and(|stored| !stored.loops.is_empty());
         let side = match (kind, closed) {
             (0, true) => WallSide::Outside,
             (1, true) => WallSide::Inside,
@@ -219,6 +243,42 @@ pub(super) struct Profiles {
 }
 
 impl Reader<'_> {
+    /// The curves of the sketch `record`, planar or spatial, that the path of
+    /// the sweep names, in the order of the path. An alias `<base><n>` of a sketch names the
+    /// curves of its base.
+    fn stated_chain(&mut self, record: &records::Feature) -> Option<OrderedSelection> {
+        let context = self.context;
+        let record = context.read.repeated(record).unwrap_or(record);
+        let feature = context.features.get(&record.id)?;
+        if !context.precedes(feature, &self.feature.id) {
+            return None;
+        }
+        let chain = context.read.sweep_chain(self.record, record)?;
+        let sketch = self.sketch_of(&record.id);
+        let planar = |curve: &str| {
+            let mut entities = context.entities.iter();
+            let entity = entities.find(|entity| {
+                Some(&entity.sketch) == sketch.as_ref()
+                    && entity.native_ref.as_ref().map(Identity::as_str) == Some(curve)
+            })?;
+            Some(PickTarget::SketchEntity(entity.id.clone()))
+        };
+        let spatial = |curve: &str| {
+            let mut sketches = context.spatial.iter();
+            let sketch = sketches.find(|sketch| sketch.sketch.owner == *feature)?;
+            let mut entities = sketch.entities.iter();
+            let entity = entities
+                .find(|entity| entity.native_ref.as_ref().map(Identity::as_str) == Some(curve))?;
+            Some(PickTarget::SpatialSketchEntity(entity.id.clone()))
+        };
+        let picks = chain.into_iter().map(|curve| {
+            let target = planar(curve).or_else(|| spatial(curve))?;
+            Some(Picked::new(target))
+        });
+        let picks = named(picks)?;
+        Some(self.selection(picks))
+    }
+
     /// The curves of the sketch `record` that are no construction, where they
     /// make one chain, in the order of the chain.
     fn sketch_path(&mut self, record: &str) -> Option<OrderedSelection> {
@@ -247,6 +307,26 @@ impl Reader<'_> {
     }
 }
 
+impl Reader<'_> {
+    /// The diameter `diameter_mm` of a generated section: the dimension `D3`
+    /// where that holds the value.
+    fn section_diameter(&mut self, diameter_mm: f64) -> Option<Dimension<PositiveLength>> {
+        let holds = self
+            .value("D3", &LENGTH, PositiveLength::new)
+            .and_then(|value| value.0)
+            .is_some_and(|value| (value.get() - diameter_mm).abs() <= EPS_SECTION_DIAMETER_MM);
+        let diameter = PositiveLength::new(diameter_mm);
+        if holds {
+            return self.bind("D3", &LENGTH, diameter);
+        }
+        diameter.map(Dimension::Literal)
+    }
+}
+
+/// How far the stored diameter of a generated section can lie from the
+/// dimension that holds it, in millimetres.
+const EPS_SECTION_DIAMETER_MM: f64 = 1.0e-6;
+
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let objects = &context.read.objects;
@@ -260,10 +340,15 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
                 .property_record(reader.record, "Path")
                 .map(|record| record.id.as_str())
         });
-    let section = match stored.and_then(|stored| stored.radius) {
-        Some(radius) => SweepSection::Generated {
+    let walked = context.read.walked_sweep(reader.record);
+    let diameter = stored
+        .and_then(|stored| stored.radius)
+        .map(|radius| 2.0 * radius.get())
+        .or_else(|| Some(walked?.options?.diameter_m? * 1000.0));
+    let section = match diameter {
+        Some(diameter) => SweepSection::Generated {
             shape: SectionShape::Circle {
-                diameter: PositiveLength::new(2.0 * radius.get()).map(Dimension::Literal),
+                diameter: reader.section_diameter(diameter),
                 inner_diameter: None,
             },
             turn: None,
@@ -359,6 +444,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let curve = unsettled
         .filter(|record| makes_curve(record))
         .and_then(|record| reader.chain(&record.id))
+        .or_else(|| reader.stated_chain(unsettled?))
         .or_else(|| reader.sketch_path(&unsettled?.id));
     let path = match (path, curve) {
         (Some(Some(path)), _) | (_, Some(path)) => Some(path),
@@ -387,17 +473,39 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let helix = walked_path
         .or_else(|| context.read.record_of_id(path_record?))
         .filter(|record| classify(record) == Some(FeatureClass::Helix));
-    let orientation = helix
-        .filter(|record| super::sweep_witness::follows_helix(&reader, record))
-        .map(|_| SweepOrientation::FollowPath);
+    // A generated circle stands about the path and normal to it.
+    let follows = if matches!(section, SweepSection::Generated { .. }) {
+        Some(true)
+    } else {
+        helix.and_then(|record| super::sweep_witness::follows_helix(&reader, record))
+    };
+    let shown = follows == Some(true);
+    // The curve of the options is that of the path where the path is a curve feature.
+    let plain = walked.is_some_and(|sweep| {
+        sweep.options.is_some()
+            && match &sweep.curve {
+                WalkedSweepCurve::Unread => false,
+                WalkedSweepCurve::None => true,
+                WalkedSweepCurve::Class(class) => {
+                    walked_path.is_some_and(|path| path.input_class.as_ref() == Some(class))
+                }
+            }
+    });
+    let orientation = (shown || plain && follows.is_none()).then_some(SweepOrientation::FollowPath);
     if orientation.is_some() {
         reader.inferred("definition.operation.value.controls.orientation");
         reader.inferred("definition.operation.value.controls.twist");
+        if !shown {
+            reader.out.sweep_laws.push(reader.feature.id.clone());
+        }
     } else {
         reader.unread("the orientation and the twist of a sweep");
     }
     if reader.record.input_class.is_some() {
         reader.out.sweep_options.push(reader.feature.id.clone());
+        if walked.is_none_or(|sweep| sweep.options.is_none()) {
+            reader.out.sweep_walls.push(reader.feature.id.clone());
+        }
     }
     let joined = objects.joined_sweeps.contains(&reader.record.id);
     let generated = matches!(section, SweepSection::Generated { .. });
@@ -412,7 +520,6 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         reader.out.sweep_merges.push(feature);
         reader.inferred(BOOLEAN_FIELD);
     }
-    // A section whose lines keep together about the axis has no twist.
     let twist = orientation
         .as_ref()
         .and_then(|_| Angle::new(0.0))

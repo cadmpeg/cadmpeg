@@ -113,6 +113,11 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
     };
     assert_eq!(bind(&[binding(80, "second")])[&scope.id], histories[1].id);
     assert!(!bind(&[binding(90, "second")]).contains_key(&scope.id));
+    // Equal pairs of one suffix are one pair (f3d.md §3).
+    let repeated = [binding(80, "second"), binding(80, "second")];
+    assert_eq!(bind(&repeated)[&scope.id], histories[1].id);
+    let contradictory = [binding(80, "second"), binding(80, "first")];
+    assert!(!bind(&contradictory).contains_key(&scope.id));
 
     // A partial suffix match (suffix 80 resolves, suffix 81 does not) must not bind.
     let DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() else {

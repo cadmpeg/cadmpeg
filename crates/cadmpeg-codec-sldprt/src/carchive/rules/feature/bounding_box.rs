@@ -1,14 +1,13 @@
 //! The bounding-box feature object (`moBBoxCenterData_c`).
 
 use super::{
-    bad, bbox_bodies, inplace_pmark_at, isclass, list, objat, ptrs, short_or_long_ref, u32s,
-    zrun_object, zrun_to, Reader, Res, FFFEFF, LONG_REF_EXTRA, LONG_REF_MARK, SPLIT_ITEMS, V,
+    bad, bbox_bodies, body_selector_len, inplace_pmark_at, isclass, list, objat, ptrs,
+    short_or_long_ref, zrun_object, zrun_to, Reader, Res, FFFEFF, LONG_REF_EXTRA, LONG_REF_MARK,
+    SPLIT_ITEMS, V,
 };
 
 /// The most identifiers a body selector in a bounding box's body list holds.
 const BODY_SELECTOR_IDS: u32 = 64;
-/// The bytes of such a selector after its identifiers: a u32 word and eight zero bytes.
-const BODY_SELECTOR_TAIL: usize = 12;
 /// The most identifiers that can follow a bounding box's body list.
 const BODY_LIST_IDS: u32 = 4096;
 
@@ -23,38 +22,29 @@ fn body_list_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     (end == r.len() || objat(r, end)).then_some(end)
 }
 
-/// The length of the body selector at the reader's position after a body of a bounding box's
-/// body list: a u32 count *n*, *n* u32 identifiers and three u32 words, then the next body, or
-/// after the `last` body, where the last two words are `0`, the list's identifiers. After the last body, the list's
-/// identifiers without a selector take precedence.
-pub(super) fn body_selector_len(r: &Reader<'_>, last: bool) -> Option<usize> {
+/// Whether a body selector stands at the reader's position after a body of a bounding box's
+/// body list: the next body follows it, or after the `last` body, where its last two words are
+/// `0`, the list's identifiers. After the last body, the list's identifiers without a selector
+/// take precedence.
+pub(super) fn body_selector_at(r: &Reader<'_>, last: bool) -> bool {
     if last && body_list_end(r, r.p).is_some() {
-        return None;
+        return false;
     }
-    let n = r
-        .pu32(r.p)
-        .ok()
-        .filter(|n| (1..=BODY_SELECTOR_IDS).contains(n))?;
-    let ids = 4 * usize::try_from(n).ok()?;
-    let len = 4 + ids + BODY_SELECTOR_TAIL;
+    let Some(len) = body_selector_len(r, r.p, BODY_SELECTOR_IDS) else {
+        return false;
+    };
     let next = r.p + len;
-    (isclass(r, next, &["moCompSolidBody_c"]).unwrap_or(false)
-        || (last
-            && r.zeros(r.p + 4 + ids + 4, BODY_SELECTOR_TAIL - 4)
-            && body_list_end(r, next).is_some()))
-    .then_some(len)
+    isclass(r, next, &["moCompSolidBody_c"]).unwrap_or(false)
+        || (last && r.zeros(next - 8, 8) && body_list_end(r, next).is_some())
 }
 
-/// Reads the body selector that [`body_selector_len`] finds: its identifiers and its word.
+/// Reads the body selector that [`body_selector_at`] finds: its identifiers and its words.
 pub(super) fn body_selector(r: &mut Reader<'_>) -> Res<V> {
-    let n = r.u32()?;
-    let ids = u32s(r, n)?;
-    let word = r.u32()?;
-    let words = u32s(r, 2)?;
+    let (ids, [word, second, third]) = super::body_selector(r)?;
     Ok(V::map([
         ("ids", list(ids)),
-        ("word", V::from(word)),
-        ("words", list(words)),
+        ("word", word),
+        ("words", list(vec![second, third])),
     ]))
 }
 

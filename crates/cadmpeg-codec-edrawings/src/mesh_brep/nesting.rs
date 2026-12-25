@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 
-use super::geom::{dot, sub, to_u32, to_usize, FastBuildHasher, Slot, NONE, V3};
+use cadmpeg_ir::index::FastBuildHasher;
+
+use super::geom::{dot, sub, to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::{
     MeshBrepError, MAX_NESTING_RAY_TESTS, MIN_REVERSAL_VOLUME_MM3, NESTING_BBOX_SLACK_MM,
@@ -617,7 +619,7 @@ impl Nesting {
         let mut deduped_double_sided = 0_usize;
         if has_zero {
             type TriSideMap = HashMap<(u32, [u32; 3]), (Vec<usize>, Vec<usize>), FastBuildHasher>;
-            let mut by_key: TriSideMap = HashMap::with_hasher(FastBuildHasher);
+            let mut by_key: TriSideMap = HashMap::with_hasher(FastBuildHasher::default());
             let mut comp_tris: Vec<usize> = (0..self.components.len()).map(|_| 0).collect();
             for (t, &component) in self.component_of.iter().enumerate() {
                 let comp_u = to_usize(component)?;

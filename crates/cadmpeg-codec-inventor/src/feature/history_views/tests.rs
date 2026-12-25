@@ -13,7 +13,8 @@ use std::rc::Rc;
 
 use super::*;
 use crate::feature::history_states::{
-    frame_chain, index_chain, prepare, Closed, Framing, Prepared, Reading, StateIndex,
+    frame_chain, index_chain, prepare, stream_subtype_table, Closed, Framing, Prepared, Reading,
+    StateIndex,
 };
 use crate::kernel::{parse_carrier, ActiveCarrier};
 use crate::test_support::history_carrier::{
@@ -71,7 +72,7 @@ fn with_carrier<R>(
     };
     index.first = HashMap::from([(OLDER, 0), (ALIAS, 0), (HEAD, 1)]);
     edit(&mut index);
-    let closed = Closed::new(*chain, index);
+    let closed = Closed::new(*chain, index, header.metadata.save_format_version);
     check(&ctx, &carrier, &closed)
 }
 
@@ -212,8 +213,12 @@ fn a_passthrough_record_over_the_scratch_limit_leaves_room_for_the_document() {
             })
             .collect();
         let versions = archive.keys().map(|&slot| (slot, slot)).collect();
+        let stream = Stream {
+            archive: &archive,
+            subtypes: &stream_subtype_table(&archive, header.metadata.save_format_version),
+        };
         let Decoded::Scratch(scratch) =
-            decode_scratch(&ctx, header, &archive, &versions, 0, |_, state| Ok(state))
+            decode_scratch(&ctx, header, stream, &versions, 0, |_, state| Ok(state))
                 .expect("an optional state leaves the document decoding")
         else {
             panic!("the sphere fits the scratch allowance");
@@ -435,8 +440,12 @@ fn a_state_that_omits_a_definition_resolves_its_subtype_ref() {
         .filter(|slot| *slot != 1)
         .map(|slot| (slot, slot))
         .collect();
+    let stream = Stream {
+        archive: &archive,
+        subtypes: &stream_subtype_table(&archive, header.metadata.save_format_version),
+    };
     let Decoded::Scratch(scratch) =
-        decode_scratch(&ctx, &header, &archive, &versions, 0, |_, state| Ok(state))
+        decode_scratch(&ctx, &header, stream, &versions, 0, |_, state| Ok(state))
             .expect("the state decodes")
     else {
         panic!("the state materializes");

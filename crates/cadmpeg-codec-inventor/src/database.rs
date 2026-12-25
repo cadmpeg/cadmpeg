@@ -5,6 +5,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
+use crate::reader::Cursor;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RseSchema(u32);
 
@@ -243,7 +245,7 @@ pub(crate) fn parse_database(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<DatabaseHeader, CodecError> {
-    let mut cursor = Cursor::new(bytes, "RSe database");
+    let mut cursor = Cursor::scoped("RSe database", View::over_retained(bytes));
     let id = cursor.array("database id")?;
     let schema = RseSchema::from_declared(cursor.u32("schema")?);
     // The schema is a declaration, never a gate (`docs/architecture.md`:
@@ -287,12 +289,12 @@ fn schema_31_body(
         created_filetime: cursor.u64("creation FILETIME")?,
         saved_by: cursor.version("save version")?,
         saved_filetime: cursor.u64("save FILETIME")?,
-        note: cursor.utf16(ctx, "database note", 65_536)?,
+        note: cursor.utf16_max(ctx, "database note", 65_536)?,
         extension: None,
         extension_failure: None,
     };
-    if schema.database_holds_registry() && !cursor.source.is_empty() {
-        let offset = cursor.source.read_len();
+    if schema.database_holds_registry() && cursor.remaining() != 0 {
+        let offset = cursor.position();
         match database_extension(ctx, &mut cursor, schema) {
             Ok(extension) => database.extension = Some(Box::new(extension)),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -307,7 +309,7 @@ fn schema_31_body(
             }
         }
     }
-    cursor.finish()?;
+    cursor.finish("stream")?;
     Ok(database)
 }
 
@@ -327,9 +329,9 @@ fn database_extension(
     let revision_id = cursor.array("extension revision id")?;
     let state = cursor.u16("extension state")?;
     let values = cursor.u32_array("extension values")?;
-    let label = cursor.utf16(ctx, "extension label", 4_096)?;
+    let label = cursor.utf16_max(ctx, "extension label", 4_096)?;
     let label_state = cursor.u64("extension label state")?;
-    let path = cursor.utf16(ctx, "extension path", 4_096)?;
+    let path = cursor.utf16_max(ctx, "extension path", 4_096)?;
     let path_state = cursor.u32_array("extension path state")?;
     let references = database_references(ctx, cursor)?;
     Ok(DatabaseExtension {
@@ -366,10 +368,10 @@ fn database_references(
         references.push(DatabaseReference {
             index,
             database_id: cursor.array("database reference id")?,
-            path: cursor.utf16(ctx, "database reference path", 4_096)?,
-            label: cursor.utf16(ctx, "database reference label", 4_096)?,
+            path: cursor.utf16_max(ctx, "database reference path", 4_096)?,
+            label: cursor.utf16_max(ctx, "database reference label", 4_096)?,
             state: cursor.array("database reference state")?,
-            name: cursor.utf16(ctx, "database reference name", 4_096)?,
+            name: cursor.utf16_max(ctx, "database reference name", 4_096)?,
             values: cursor.u32_array("database reference values")?,
         });
     }
@@ -392,9 +394,9 @@ pub(crate) fn parse_registry(
     bytes: &[u8],
     schema: RseSchema,
 ) -> Result<SegmentRegistry, CodecError> {
-    let mut cursor = Cursor::new(bytes, "RSe segment registry");
+    let mut cursor = Cursor::scoped("RSe segment registry", View::over_retained(bytes));
     let registry = registry_body(ctx, &mut cursor, schema)?;
-    cursor.finish()?;
+    cursor.finish("stream")?;
     Ok(registry)
 }
 
@@ -409,14 +411,14 @@ fn registry_body(
     let count = cursor.count("segment count", 65_536)?;
     let mut entries = Vec::new();
     for _ in 0..count {
-        let display_name = cursor.utf16(ctx, "segment display name", 4_096)?;
+        let display_name = cursor.utf16_max(ctx, "segment display name", 4_096)?;
         let segment_id = cursor.array("segment id")?;
         let revision_id = cursor.array("segment revision id")?;
         let value = cursor.u32("segment value")?;
         let object_count = cursor.count("segment object count", 1_000_000)?;
         let state = cursor.u32_array("segment state")?;
         let secondary_count = cursor.u32("segment secondary count")?;
-        let type_name = cursor.utf16(ctx, "segment type name", 4_096)?;
+        let type_name = cursor.utf16_max(ctx, "segment type name", 4_096)?;
         let type_state = cursor.u32_array("segment type state")?;
         let version = cursor.version("segment version")?;
         let trailing_value = cursor.u32("segment trailing value")?;
@@ -498,7 +500,7 @@ fn registry_body(
 }
 
 pub(crate) fn parse_revisions(bytes: &[u8]) -> Result<RevisionTable, CodecError> {
-    let mut cursor = Cursor::new(bytes, "RSe revision table");
+    let mut cursor = Cursor::scoped("RSe revision table", View::over_retained(bytes));
     // The version word is evidence, kept on the table, and not a gate: the
     // version-3 grammar is attempted at any declared version, and a table that
     // does not obey it fails structurally at the cursor.
@@ -526,57 +528,11 @@ pub(crate) fn parse_revisions(bytes: &[u8]) -> Result<RevisionTable, CodecError>
             payload,
         });
     }
-    cursor.finish()?;
+    cursor.finish("stream")?;
     Ok(RevisionTable { version, entries })
 }
 
-struct Cursor<'a> {
-    source: View<'a>,
-    scope: &'static str,
-}
-
-impl<'a> Cursor<'a> {
-    fn new(bytes: &'a [u8], scope: &'static str) -> Self {
-        Self {
-            source: View::over_retained(bytes),
-            scope,
-        }
-    }
-
-    fn u8(&mut self, field: &'static str) -> Result<u8, CodecError> {
-        crate::reader::u8(&mut self.source, field)
-    }
-
-    fn u16(&mut self, field: &'static str) -> Result<u16, CodecError> {
-        crate::reader::u16(&mut self.source, field)
-    }
-
-    fn i16(&mut self, field: &'static str) -> Result<i16, CodecError> {
-        crate::reader::i16(&mut self.source, field)
-    }
-
-    fn u32(&mut self, field: &'static str) -> Result<u32, CodecError> {
-        crate::reader::u32(&mut self.source, field)
-    }
-
-    fn u64(&mut self, field: &'static str) -> Result<u64, CodecError> {
-        crate::reader::u64(&mut self.source, field)
-    }
-
-    fn array<const N: usize>(&mut self, field: &'static str) -> Result<[u8; N], CodecError> {
-        self.source
-            .array()
-            .ok_or_else(|| CodecError::malformed(format_args!("truncated {} {field}", self.scope)))
-    }
-
-    fn u16_array<const N: usize>(&mut self, field: &'static str) -> Result<[u16; N], CodecError> {
-        crate::reader::u16_array(&mut self.source, field)
-    }
-
-    fn u32_array<const N: usize>(&mut self, field: &'static str) -> Result<[u32; N], CodecError> {
-        crate::reader::u32_array(&mut self.source, field)
-    }
-
+impl Cursor<'_> {
     fn version(&mut self, field: &'static str) -> Result<VersionTuple, CodecError> {
         Ok(VersionTuple {
             revision: self.u8(field)?,
@@ -586,48 +542,9 @@ impl<'a> Cursor<'a> {
         })
     }
 
-    fn count(&mut self, field: &'static str, maximum: usize) -> Result<usize, CodecError> {
-        let count = usize::try_from(self.u32(field)?).map_err(|_| {
-            CodecError::malformed(format_args!("{} {field} is too large", self.scope))
-        })?;
-        if count > maximum {
-            return Err(CodecError::malformed(format_args!(
-                "{} {field} exceeds {maximum}",
-                self.scope
-            )));
-        }
-        Ok(count)
-    }
-
-    fn utf16(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        field: &'static str,
-        maximum: usize,
-    ) -> Result<String, CodecError> {
-        let declared = self.u32(field)?;
-        let count = cadmpeg_core::decode::index_from_u32(declared);
-        if count > maximum {
-            if self.source.counted(u64::from(declared), 2).is_none() {
-                return Err(CodecError::truncated(self.source.location(), field));
-            }
-            return Err(CodecError::NotImplemented(format!(
-                "{} {field} {count} exceeds the reader limit {maximum}",
-                self.scope
-            )));
-        }
-        crate::reader::utf16_text(
-            ctx,
-            &mut self.source,
-            count,
-            field,
-            "retain RSe table UTF-16 field",
-        )
-    }
-
     fn id_list(&mut self, field: &'static str) -> Result<Vec<[u8; 16]>, CodecError> {
         let count = self.count(field, 1_000_000)?;
-        self.source
+        self.view
             .counted(cadmpeg_core::decode::u64_from_index(count), 16)
             .ok_or_else(|| {
                 CodecError::malformed(
@@ -650,24 +567,14 @@ impl<'a> Cursor<'a> {
         field: &'static str,
     ) -> Result<Vec<String>, CodecError> {
         let count = self.count(field, 65_536)?;
-        self.source
+        self.view
             .counted(cadmpeg_core::decode::u64_from_index(count), 4)
             .ok_or_else(|| {
                 CodecError::malformed("Inventor registry name count exceeds remaining payload")
             })?;
-        (0..count).map(|_| self.utf16(ctx, field, 4_096)).collect()
-    }
-
-    fn finish(self) -> Result<(), CodecError> {
-        if self.source.is_empty() {
-            Ok(())
-        } else {
-            Err(CodecError::malformed(format_args!(
-                "{} has {} trailing bytes",
-                self.scope,
-                self.source.remaining()
-            )))
-        }
+        (0..count)
+            .map(|_| self.utf16_max(ctx, field, 4_096))
+            .collect()
     }
 }
 
@@ -689,13 +596,13 @@ mod tests {
     fn registry_identifiers_prove_extent() {
         let bytes = 1_000_000_u32.to_le_bytes();
         assert!(matches!(
-            super::Cursor::new(&bytes, "test").id_list("ids"),
+            super::Cursor::scoped("test", super::View::over_retained(&bytes)).id_list("ids"),
             Err(CodecError::Malformed(_))
         ));
         let mut complete = 1_u32.to_le_bytes().to_vec();
         complete.extend_from_slice(&[0; 16]);
         assert_eq!(
-            super::Cursor::new(&complete, "test")
+            super::Cursor::scoped("test", super::View::over_retained(&complete))
                 .id_list("ids")
                 .expect("one identifier"),
             [[0; 16]]
@@ -858,7 +765,8 @@ mod tests {
         let bytes = 1_000_u32.to_le_bytes();
         with_context(&bytes, |ctx| {
             assert!(matches!(
-                super::Cursor::new(&bytes, "test").name_list(ctx, "names"),
+                super::Cursor::scoped("test", super::View::over_retained(&bytes))
+                    .name_list(ctx, "names"),
                 Err(CodecError::Malformed(_))
             ));
         });

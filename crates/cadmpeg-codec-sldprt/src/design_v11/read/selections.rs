@@ -244,18 +244,68 @@ impl Read<'_> {
         lists.next().is_none().then_some((lane, list))
     }
 
+    /// The sweep `record` that the archive walk read.
+    pub(in crate::design_v11) fn walked_sweep(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedSweep> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let walked = |lane: &FeatureInputLane| exact.sweep(&lane.id, &record.name);
+        self.lane(|lane| walked(lane).is_some()).and_then(walked)
+    }
+
     /// The history records of the section and of the path of the sweep
     /// `record`, where the archive walk read their feature numbers.
     pub(in crate::design_v11) fn sweep_sources(
         &self,
         record: &records::Feature,
     ) -> [Option<&'_ records::Feature>; 2] {
-        let exact = self.objects.witnessed.exact_profiles;
-        let walked = |lane: &FeatureInputLane| exact.sweep(&lane.id, &record.name);
-        let Some(sweep) = self.lane(|lane| walked(lane).is_some()).and_then(walked) else {
+        let Some(sweep) = self.walked_sweep(record) else {
             return [None, None];
         };
         [sweep.section, sweep.path].map(|source| self.record_beside(record, source?))
+    }
+
+    /// The one record that carries the base name of `record`, an alias
+    /// `<base><n>`.
+    pub(in crate::design_v11) fn repeated(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&records::Feature> {
+        let base = crate::history::bind::sketch_alias_base_name(&record.name)?;
+        let mut named = self
+            .histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .filter(|record| record.name == base);
+        named.next().filter(|_| named.next().is_none())
+    }
+
+    /// The curve records that the path of the sweep `record` names in its
+    /// sketch, by their ids and in the order of the path. `None` where a
+    /// chain identifier names no record of the lane, or more than one.
+    pub(in crate::design_v11) fn sweep_chain(
+        &self,
+        record: &records::Feature,
+        sketch: &records::Feature,
+    ) -> Option<Vec<&str>> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let walked = |lane: &FeatureInputLane| exact.sweep(&lane.id, &record.name);
+        let lane = self.lane(|lane| walked(lane).is_some())?;
+        let chain = walked(lane)?.chain.as_ref()?;
+        let curves = chain.iter().map(|identifier| {
+            let mut named = lane.sketch_entities.iter().filter(|marker| {
+                marker.feature_ref.as_deref() == Some(sketch.id.as_str())
+                    && crate::resolved_features::sketch_lists::chain_identifier(
+                        &lane.native_payload,
+                        marker.offset(),
+                    ) == Some(*identifier)
+            });
+            named.next().filter(|_| named.next().is_none())
+        });
+        curves
+            .map(|marker| marker.map(crate::records::SketchInputEntity::id))
+            .collect()
     }
 
     /// The modeled thread `record` that the archive walk read.
@@ -361,6 +411,39 @@ impl Read<'_> {
         let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
         exact.bodies(&lane.id, &span)
+    }
+
+    /// The numbers of the child features that the object of `record` names, in
+    /// stored order.
+    pub(in crate::design_v11) fn walked_children(&self, record: &records::Feature) -> Vec<u32> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let Some(number) = record.source_value() else {
+            return Vec::new();
+        };
+        let lanes = self.lanes.iter();
+        let mut children = lanes.map(|lane| exact.children(&lane.id, number));
+        let children = children.find(|children| !children.is_empty());
+        children.unwrap_or_default().to_vec()
+    }
+
+    /// The edges that the object of the planar surface `record` names.
+    pub(in crate::design_v11) fn surface_edges(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.edges_in(&lane.id, &span)
+    }
+
+    /// What the object lists of the fillet `record` name, member by member.
+    pub(in crate::design_v11) fn fillet_lists(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&[Option<crate::carchive::reader::WalkedEntity>]>> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.fillet_lists(&lane.id, &span)
     }
 
     /// The `FACE_ID_2001` list of the one face of this part that the object
