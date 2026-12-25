@@ -467,6 +467,56 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
 }
 
 #[test]
+fn a_snapshot_names_the_maker_of_a_vertex_or_edge_that_its_bodies_share() {
+    let bytes = crate::test_support::review::members(
+        &sketch_on_model("near", "straight", 0.01),
+        |members| {
+            members.remove("partstudios/studio/bodydetails/2.json");
+            members.insert(
+                "partstudios/studio/bodydetails/index.json".into(),
+                b"[0, 1]".to_vec(),
+            );
+        },
+    );
+    let at = |x: f64| json!({"x":x,"y":0.02,"z":0.0});
+    let within = |bodies: Value| {
+        let snapshot = json!({"schemaVersion":1,"entityIds":[],"variables":{},"sketchPlanes":{},
+        "featureCreations":{"raised-plate":["body", "twin"]},
+        "entities":[
+            {"entityType":"BODY","ids":bodies},
+            {"entityType":"FACE","ids":["side"],"orientation":true,
+             "surface":{"type":"PLANE","origin":{"x":0.01,"y":-0.02,"z":0.005},
+                "normal":{"x":0.0,"y":0.0,"z":1.0}}},
+            {"entityType":"VERTEX","ids":["near"],"point":at(0.01)},
+            {"entityType":"VERTEX","ids":["far"],"point":at(0.05)},
+            {"entityType":"EDGE","ids":["straight"],"vertices":["near","far"],
+             "curve":{"type":"LINE","direction":{"x":1.0,"y":0.0,"z":0.0},"origin":at(0.03)},
+             "geometry":{"startPoint":at(0.01),"midPoint":at(0.03),"endPoint":at(0.05)}}
+        ]});
+        let result =
+            crate::test_support::review::decode(&super::snapshot::with_snapshot(&bytes, snapshot));
+        let wire = crate::test_support::review::wire(&result);
+        crate::test_support::review::validate(result);
+        [("on-vertex", "b"), ("on-middle", "of")].map(|(name, operand)| {
+            let relation = &wire["design"]["sketch_constraints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"].as_str().unwrap().contains(name))
+                .unwrap()["relation"];
+            assert_eq!(relation["value"][operand]["kind"], "model", "{relation}");
+            relation["value"][operand]["value"]["picks"]["value"][0]["target"]["value"]["within"]
+                .clone()
+        })
+    };
+    let maker = json!({"kind":"feature","value":id("feature", "raised-plate")});
+    let made = [maker.clone(), maker];
+    assert_eq!(within(json!(["body"])), made);
+    assert_eq!(within(json!(["body", "twin"])), made);
+    assert_eq!(within(json!(["body", "other"])), [Value::Null, Value::Null]);
+}
+
+#[test]
 fn a_midpoint_of_a_point_and_a_model_edge_stays_native() {
     for (local, external) in [
         ("localEntity2", "externalEntity1"),

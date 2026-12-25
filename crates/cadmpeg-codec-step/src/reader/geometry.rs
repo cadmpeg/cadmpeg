@@ -48,6 +48,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
 use super::placement2::placement2_references;
+use super::topology::pcurve_has_angular_parameterization;
 use super::{opaque_record_id, StageOutcome};
 
 mod units;
@@ -5398,10 +5399,7 @@ fn decode_pcurve_geometry(
                     let (basis, basis_records) = geometry_or_none!(decode_pcurve_geometry(
                         basis_id, exchange, sources, losses, active, ctx,
                     )?);
-                    let scale = if matches!(
-                        basis,
-                        PcurveGeometry::Circle(_) | PcurveGeometry::Ellipse(_)
-                    ) {
+                    let scale = if pcurve_has_angular_parameterization(&basis) {
                         angle_scale
                     } else {
                         1.0
@@ -5505,7 +5503,28 @@ fn trimmed_pcurve_parameterization(
     end: f64,
     sense: bool,
 ) -> ([f64; 2], bool) {
+    let ([start, end], sense) = kept_pcurve_trim(geometry, [start, end], sense);
     directed_parameter_range(pcurve_periodic_domain(geometry), start, end, sense)
+}
+
+/// `trim`, stated on the parameter of the STEP record of `basis`, on the
+/// parameter that `basis` keeps. A `TRIMMED_CURVE` has a local parameter that
+/// starts at zero at its first trim, and a trimmed pcurve keeps the parameter
+/// of its own basis.
+fn kept_pcurve_trim(basis: &PcurveGeometry, trim: [f64; 2], sense: bool) -> ([f64; 2], bool) {
+    match basis {
+        PcurveGeometry::Offset(offset) => kept_pcurve_trim(offset.basis(), trim, sense),
+        PcurveGeometry::Transformed(placed) => kept_pcurve_trim(placed.basis(), trim, sense),
+        PcurveGeometry::Trimmed(trimmed) => {
+            let [low, high] = trimmed.parameter_range().endpoints();
+            if trimmed.same_sense() {
+                (trim.map(|parameter| low + parameter), sense)
+            } else {
+                (trim.map(|parameter| high - parameter), !sense)
+            }
+        }
+        _ => (trim, sense),
+    }
 }
 
 fn pcurve_periodic_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {

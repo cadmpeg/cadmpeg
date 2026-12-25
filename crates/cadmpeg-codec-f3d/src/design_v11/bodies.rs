@@ -386,7 +386,13 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
             ScaleFactors::Uniform(factor(value, "ScaleFactor", source))
         }
         DesignScaleFactors::PerAxis { factors, .. } => ScaleFactors::PerAxis {
-            factors: factors.map(|value| Some(Dimension::Literal(NonZeroReal::from(value)))),
+            factors: std::array::from_fn(|axis| {
+                Some(factor(
+                    factors[axis],
+                    ["ScaleX", "ScaleY", "ScaleZ"][axis],
+                    source,
+                ))
+            }),
             frame: None,
         },
     };

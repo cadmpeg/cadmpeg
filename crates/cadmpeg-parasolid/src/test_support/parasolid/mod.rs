@@ -408,32 +408,6 @@ pub fn sphere_patch_body() -> Vec<u8> {
     b
 }
 
-pub fn sphere_existing_seam_body() -> Vec<u8> {
-    let mut b = Vec::new();
-    b.extend(sphere_carrier(100, [0.0, 0.0, 0.0], 1.0));
-    b.extend(circle_carrier(70, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1.0));
-    b.extend(circle_carrier(71, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 1.0));
-    b.extend(circle_carrier(72, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0));
-    b.extend(bridge(10, 20, 100));
-    b.extend(loop_head(20, 30, 10));
-    b.extend(coedge(30, 20, 31, 51, 0, 40, false));
-    b.extend(coedge(31, 20, 32, 52, 0, 41, false));
-    b.extend(coedge(32, 20, 33, 53, 0, 42, false));
-    b.extend(coedge(33, 20, 30, 51, 0, 43, false));
-    b.extend(edge_use(40, 70));
-    b.extend(edge_use(41, 71));
-    b.extend(edge_use(42, 72));
-    b.extend(edge_use(43, 0));
-    b.extend(vertex_use(51, 60));
-    b.extend(vertex_use(52, 61));
-    b.extend(vertex_use(53, 62));
-    b.extend(world_point(60, [0.0, 0.0, -1.0]));
-    b.extend(world_point(61, [1.0, 0.0, 0.0]));
-    b.extend(world_point(62, [0.0, 1.0, 0.0]));
-    complete_fixture_vertex_owners(&mut b);
-    b
-}
-
 pub fn f64_array(tag: u8, attr: u16, values: &[f64]) -> Vec<u8> {
     let mut b = vec![0x00, tag, 0x2b];
     be32(
