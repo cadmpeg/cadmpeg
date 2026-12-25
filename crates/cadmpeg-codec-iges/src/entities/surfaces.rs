@@ -2794,7 +2794,7 @@ pub(super) fn project(
                 });
                 placed_id
             } else {
-                crate::ids::curve(&crate::ids::Stem::directory(generatrix_sequence))
+                generatrix_id
             };
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
             let (admitted_payload, bounds) =

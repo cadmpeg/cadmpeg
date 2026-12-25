@@ -327,6 +327,29 @@ fn a_ruled_surface_takes_the_model_curve_of_a_type_142_rail() {
 }
 
 #[test]
+fn a_revolution_names_the_model_curve_of_a_type_142_generatrix() {
+    let mut entities = Vec::from(curve_on_surface(OwnedTestEntity::new(
+        126,
+        0,
+        "MODEL",
+        "00010000",
+        "126,1,1,1,0,1,0,0,0,1,1,1,1,2,0,0,3,0,0,0,1,0,1,0;",
+    )));
+    entities.extend([
+        OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
+        OwnedTestEntity::new(120, 0, "REVOLVE", "00000000", "120,9,7,0,1.5;"),
+    ]);
+    let result = decode(owned_test_file(&entities));
+
+    let (_, definition) = constructed_surface(&result, "iges:model:surface#D11");
+    let ProceduralSurfaceDefinition::Revolution(revolution) = definition else {
+        panic!("{definition:?}");
+    };
+    assert_eq!(revolution.directrix().as_str(), "iges:model:curve#D1");
+    assert_valid_model(result.ir());
+}
+
+#[test]
 fn decode_skips_a_nurbs_surface_over_its_pole_limit() {
     let decoded = decode(owned_test_file(&[OwnedTestEntity::new(
         128,
