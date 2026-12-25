@@ -12,7 +12,6 @@ use cadmpeg_ir::CadIr;
 use super::circle_sheets::{circle_sheet, CircleLoop};
 use crate::test_support::{area, has, losses, round_trip};
 
-/// Relative agreement of a written area with its closed form.
 const RATIO: f64 = 1e-6;
 
 const Z: Vector3 = Vector3 {
@@ -39,7 +38,6 @@ fn circle(key: &'static str, height: f64, radius: f64, sense: Sense) -> CircleLo
     }
 }
 
-/// `sheet` with the vertices and the parameter curves of its edges taken away.
 fn rings(mut sheet: CadIr) -> CadIr {
     for edge in &mut sheet.geometry.edges {
         edge.ends = None;
@@ -54,7 +52,6 @@ fn rings(mut sheet: CadIr) -> CadIr {
     sheet
 }
 
-/// A plane face between circles of radius 1 and 3.
 fn annulus() -> CadIr {
     let plane = PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), Z, X).unwrap();
     circle_sheet(

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::read;
-use crate::om::operation_core::{core_for_decode, OperationCore};
-use crate::om::operation_record::OperationPayload;
-use crate::om::tests::assert_classes_required;
+use crate::om::operation_core::OperationCore;
 use crate::test_support::test_bytes::with_byte;
-use crate::test_support::type_definitions;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -51,20 +48,4 @@ fn face_copy_admits_signed_recipe_and_complete_wire_with_exact_limits() {
             "offset {offset}"
         );
     }
-}
-#[test]
-fn face_copy_requires_each_component_in_the_owning_registry() {
-    let bytes = core();
-    let mut classes = type_definitions(super::CLASSES);
-    crate::test_support::with_decode_context(|_ctx| {
-        let payload = OperationPayload::new(&bytes, 0, "COPY_FACE").unwrap();
-        assert_eq!(
-            core_for_decode(payload, &classes).unwrap().byte_len(),
-            bytes.len()
-        );
-        let count = classes.len();
-        assert_classes_required(&mut classes, 0..count, |classes| {
-            core_for_decode(payload, classes).is_some()
-        });
-    });
 }

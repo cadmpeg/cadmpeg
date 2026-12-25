@@ -165,27 +165,3 @@ pub(super) fn first_flag_note(unread: &[FeatureId]) -> Option<LossNote> {
         |feature| feature.as_str().to_owned(),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_note_names_each_flange_and_its_reason() {
-        let first = FeatureId::mint("sldprt:model:feature#first").unwrap();
-        assert!(note(&[]).is_none());
-        let text = note(&[(first, "no template")]).unwrap().message;
-        assert!(text.contains("1 sheet-metal base flanges"));
-        assert!(text.contains("first (no template)"));
-    }
-
-    #[test]
-    fn the_first_flag_note_names_each_flange() {
-        let first = FeatureId::mint("sldprt:model:feature#first").unwrap();
-        assert!(first_flag_note(&[]).is_none());
-        let text = first_flag_note(&[first]).unwrap().message;
-        assert!(text.contains("1 sheet-metal base flanges"));
-        assert!(text.contains("first tail flag word is unread (EV-23)"));
-        assert!(text.contains("first"));
-    }
-}

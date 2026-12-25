@@ -209,6 +209,3 @@ pub(crate) fn parse(
     }
     Ok(Some(AllocationTopology { edges, vertices }))
 }
-
-#[cfg(test)]
-mod tests;

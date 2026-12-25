@@ -74,7 +74,6 @@ impl IdFormat {
         })
     }
 
-    /// Construct the entity namespace with an optional explicit blob qualifier.
     #[must_use]
     pub(crate) fn qualified_brep_namespace(
         self,

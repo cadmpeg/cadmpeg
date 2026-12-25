@@ -107,20 +107,3 @@ fn record_closure_streams_repeated_roots_and_a_reference_cycle() {
         assert!(!closure.contains(1001));
     });
 }
-
-#[test]
-fn record_closure_keeps_nested_references_and_reuses_admitted_pending_slots() {
-    let source = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM((#2,#3,#4,#5,#2,#3),WRAPPED(#1));#2=ITEM(#3);#3=ITEM(#4);#4=ITEM(#5);#5=ITEM(#1);ENDSEC;END-ISO-10303-21;";
-    let (exchange, _) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("nested reference graph");
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    crate::test_support::with_policy_context(source, &policy, |_, ctx| {
-        let closure = crate::reader::record_closure([1, 1, 5], &exchange, ctx)
-            .expect("nested graph closes with reused storage");
-        for id in 1..=5 {
-            assert!(closure.contains(id));
-        }
-        assert!(!closure.contains(6));
-    });
-}

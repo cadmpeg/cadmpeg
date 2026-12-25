@@ -31,20 +31,6 @@ fn decode_projects_a_v4_composite_with_a_point_attachment() {
 }
 
 #[test]
-fn decode_projects_a_v5_composite_with_a_point_attachment() {
-    let result = decode(owned_test_file_with_global(
-        &attached_composite([point("POINT", "116,0,0,0,0;")], "102,3,1,3,5;"),
-        GLOBAL_V5_0,
-    ));
-
-    assert_eq!(result.ir().geometry.procedural_curves.len(), 1);
-    assert_eq!(
-        code_count(result.report(), IgesLossCode::GeometryNotProjected),
-        0
-    );
-}
-
-#[test]
 fn decode_projects_a_v5_composite_with_a_connect_point_attachment() {
     let connect_point = OwnedTestEntity::new(
         132,

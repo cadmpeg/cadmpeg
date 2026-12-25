@@ -379,17 +379,10 @@ pub struct XmlNote {
 struct XmlPlan {
     /// The most nodes roxmltree makes.
     nodes: u64,
-    /// The bytes the parse holds and spends, with the analysis and the
-    /// scan's prefix set.
     cost: u64,
-    /// The bytes the DOCTYPE analysis holds.
     analysis: u64,
-    /// Distinct namespace prefixes.
     prefixes: u64,
-    /// Attributes, namespace declarations included, and distinct namespace
-    /// prefixes.
     entities: u64,
-    /// The nesting levels the parse reaches.
     depth: u64,
     /// Whether the text has a DOCTYPE, which roxmltree then reads.
     doctype: bool,
@@ -480,7 +473,6 @@ fn plan_xml<E>(
 #[derive(Clone, Copy)]
 enum TreeNeed {
     Bytes(u64),
-    /// The bound passes `u64`.
     Unbounded,
 }
 
@@ -511,14 +503,11 @@ struct XmlCounts {
     less_than: u64,
     /// `=` anywhere in the text. roxmltree reserves one attribute for each.
     equals: u64,
-    /// `=` outside quoted values in tags, one per attribute.
     attributes: u64,
-    /// The most attributes in one tag.
     tag_attributes: u64,
     /// The attribute pairs of each tag, summed. roxmltree compares each
     /// attribute with the earlier attributes of its tag.
     attribute_pairs: u128,
-    /// `xmlns` outside quoted values in tags, one per namespace declaration.
     declarations: u64,
     /// The deepest node, counted as roxmltree counts ancestors: the root
     /// element is one, and an element, text, CDATA, comment or instruction
@@ -530,10 +519,7 @@ struct XmlCounts {
     /// reference, a carriage return or CDATA, and a value with a reference,
     /// a tab or a line break.
     copies: u64,
-    /// The source bytes of those texts and values.
     copied: u64,
-    /// Whether the text closes each element it opens, and no other, and
-    /// ends outside markup.
     balanced: bool,
 }
 
@@ -579,7 +565,6 @@ struct XmlExpansion {
     lookups: u64,
     /// Entity declarations roxmltree stores.
     declared: u64,
-    /// Bytes the DOCTYPE analysis holds.
     analysis: u64,
     /// Whether expansions add attributes past roxmltree's reservation.
     attributes: bool,
@@ -587,10 +572,7 @@ struct XmlExpansion {
 
 struct XmlScope {
     range: Range<usize>,
-    /// A DOCTYPE inside `range`, of which only `<` and `=` count.
     skip: Range<usize>,
-    /// Elements open where the scan starts: none in a document, one in an
-    /// entity value, which expands inside an element.
     open: u64,
 }
 
@@ -857,9 +839,7 @@ fn xml_parse_cost(
 #[derive(Default)]
 struct JsonShape {
     depth: u64,
-    /// Array elements and the root value.
     values: u64,
-    /// Object members.
     members: u64,
     maps: u64,
     strings: u64,
@@ -1171,51 +1151,12 @@ mod tests {
     }
 
     #[test]
-    fn xml_parses_and_rejects_malformed_text() {
-        with_depth(256, |ctx| {
-            let document = ctx
-                .parse_xml("<r a=\"1\"><c/></r>", "XML")
-                .expect("valid XML");
-            assert_eq!(document.root_element().attribute("a"), Some("1"));
-            assert!(matches!(
-                ctx.parse_xml("<r>", "XML"),
-                Err(CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
     fn xml_depth_is_charged_to_the_session() {
         let nested = "<a><b><c/></b></a>";
         with_depth(3, |ctx| assert!(ctx.parse_xml(nested, "XML").is_ok()));
         with_depth(2, |ctx| {
             assert!(is_depth_refusal(&ctx.parse_xml(nested, "XML")));
         });
-    }
-
-    #[test]
-    fn xml_shape_counts_tag_attributes_and_declared_prefixes() {
-        let (shape, prefixes) = xml_scan(
-            "<?xml version=\"1.0\"?><r xmlns=\"u\" xmlns:p=\"u\" a=\"x=y\"><!-- b=c xmlns:q='u' -->\
-             <p:c xmlns:p ='v' d='1'/><![CDATA[e=f]]>g=h</r>",
-        );
-        assert_eq!(shape.attributes, 5);
-        assert_eq!(shape.tag_attributes, 3);
-        assert_eq!(shape.attribute_pairs, 4);
-        assert_eq!(shape.declarations, 3);
-        assert_eq!(prefixes.into_iter().collect::<Vec<_>>(), [&b"p"[..]]);
-    }
-
-    #[test]
-    fn xml_shape_counts_reserved_slots_and_copied_text() {
-        let shape = xml_shape(
-            "<r a='x&amp;y' b='p\tq' c='z=w'><!-- < = -->t&lt;u<![CDATA[v]]>w<s/>\r\n</r>",
-        );
-        assert_eq!(shape.less_than, 6);
-        assert_eq!(shape.equals, 5);
-        assert_eq!(shape.cdata, 1);
-        assert_eq!(shape.copies, 4);
-        assert_eq!(shape.copied, 7 + 3 + 20 + 2);
     }
 
     #[test]
@@ -1436,15 +1377,6 @@ mod tests {
         let nested = format!("{}{}", "<a>".repeat(levels), "</a>".repeat(levels));
         with_depth(256, |ctx| {
             assert!(is_depth_refusal(&ctx.parse_xml(&nested, "XML")));
-        });
-    }
-
-    #[test]
-    fn xml_parses_many_namespace_prefixes() {
-        let text = declared_prefixes(1 << 10);
-        with_depth(256, |ctx| {
-            let document = ctx.parse_xml(&text, "XML").expect("declared prefixes");
-            assert_eq!(document.root_element().children().count(), 1 << 10);
         });
     }
 

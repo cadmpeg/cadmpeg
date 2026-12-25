@@ -19,7 +19,6 @@ pub(crate) struct FastLoadOccurrences(Option<OccurrenceLane>);
 struct OccurrenceLane {
     form: OccurrenceLaneForm,
     flags: OccurrenceLaneFlags,
-    /// At least one occurrence.
     records: Vec<FastLoadComponentOccurrence>,
 }
 

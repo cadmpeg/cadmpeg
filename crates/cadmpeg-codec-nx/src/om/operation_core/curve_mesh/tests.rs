@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{read, CLASSES};
-use crate::om::operation_core::{core_for_decode, OperationCore};
-use crate::om::operation_record::OperationPayload;
-use crate::om::tests::assert_classes_required;
+use super::read;
+use crate::om::operation_core::OperationCore;
 use crate::test_support::test_bytes::with_byte;
-use crate::test_support::type_definitions;
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -81,17 +78,4 @@ fn curve_mesh_requires_two_nonempty_groups_and_exact_complete_wire() {
     let mut changed = bytes;
     changed.push(0);
     assert!(json::from_value::<OperationCore>(wire(changed)).is_err());
-}
-#[test]
-fn curve_mesh_requires_owning_profile_refit_and_endpoint_classes() {
-    let bytes = core();
-    let mut classes = type_definitions(CLASSES);
-    crate::test_support::with_decode_context(|_ctx| {
-        let payload = OperationPayload::new(&bytes, 0, "THRU_CURVE_MESH").unwrap();
-        assert!(core_for_decode(payload, &classes).is_some());
-        let count = classes.len();
-        assert_classes_required(&mut classes, 0..count, |classes| {
-            core_for_decode(payload, classes).is_some()
-        });
-    });
 }

@@ -14,25 +14,16 @@ use cadmpeg_parasolid::records::node_type::{BODY, B_CURVE};
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::records::PrimaryRecords;
 
-/// The `body_type` of a wire body.
 const WIRE_BODY: u8 = 2;
-/// The pointer that names no node.
 const NULL: u32 = 1;
 
-/// A construction curve.
 #[cfg_attr(test, derive(Debug))]
 pub(crate) enum ConstructionCurve {
-    /// The stated spline.
     Spline(NurbsCurve),
-    /// The control vertices of a spline whose knot vector the stream does not
-    /// state.
     Vertices(Vec<Point3>),
 }
 
 impl ConstructionCurve {
-    /// Points on the stated curve: the end points and `per_span` points in each
-    /// non-empty knot span. The control vertices where the stream states no
-    /// valid knot vector.
     pub(crate) fn sample(
         self,
         ctx: &DecodeContext<'_>,
@@ -70,7 +61,6 @@ impl ConstructionCurve {
     }
 }
 
-/// The one B-spline curve on the boundary of the one wire body of `bytes`.
 pub(crate) fn construction_curve(bytes: &[u8]) -> Result<Option<ConstructionCurve>, CodecError> {
     let records = match PrimaryRecords::read(bytes) {
         Ok(Some(records)) => records,
@@ -92,8 +82,6 @@ pub(crate) fn construction_curve(bytes: &[u8]) -> Result<Option<ConstructionCurv
     )
 }
 
-/// The one node of the boundary curve list of the one wire body with such a
-/// list.
 fn boundary_curve<'a>(nodes: &BTreeMap<u32, Node<'a>>) -> Option<Node<'a>> {
     let mut heads = nodes
         .values()
@@ -106,7 +94,6 @@ fn boundary_curve<'a>(nodes: &BTreeMap<u32, Node<'a>>) -> Option<Node<'a>> {
         .then_some(curve)
 }
 
-/// The control vertices, in millimetres, of a non-rational space curve.
 fn control_vertices(nodes: &BTreeMap<u32, Node<'_>>, curve: Node<'_>) -> Option<Vec<Point3>> {
     let data = nodes.get(&curve.pointer("nurbs")?)?;
     let count = usize::try_from(data.integer("n_vertices")?).ok()?;

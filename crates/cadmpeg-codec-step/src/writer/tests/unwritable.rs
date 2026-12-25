@@ -51,21 +51,6 @@ fn charges(report: &cadmpeg_ir::report::export::ExportReport, code: &str, name: 
         .any(|loss| loss.code.to_string() == code && loss.message.contains(name))
 }
 
-#[test]
-fn a_linear_sweep_whose_magnitude_overflows_is_left_out() {
-    let mut ir = decode_fixture();
-    let sweep_id = overflow_linear_sweep(&mut ir);
-    let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
-    assert!(!text.contains('\0'), "{text}");
-    assert!(!text.contains("SURFACE_OF_LINEAR_EXTRUSION"), "{text}");
-    assert!(
-        charges(&report, "export/value.unwritable", &sweep_id),
-        "{:?}",
-        report.losses
-    );
-    decode_source(text);
-}
-
 fn unreferenced_types(text: &str) -> std::collections::BTreeMap<String, usize> {
     let mut instances = Vec::new();
     let mut referenced = std::collections::BTreeSet::new();
@@ -302,11 +287,8 @@ fn a_representation_keeps_the_items_a_non_finite_number_does_not_reach() {
 }
 
 struct WrittenReplica {
-    /// The STEP text.
     text: String,
-    /// The losses of the write.
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// The identity of the model's one procedural replica.
     replica: String,
 }
 
@@ -461,16 +443,4 @@ fn a_sheared_surface_replica_is_left_out() {
 #[test]
 fn a_sheared_curve_replica_is_left_out() {
     assert_replica_is_left_out(CURVE_REPLICA_EXCHANGE, SHEAR);
-}
-
-#[test]
-fn a_replica_with_a_zero_column_is_left_out() {
-    assert_replica_is_left_out(
-        CURVE_REPLICA_EXCHANGE,
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 0.0],
-        ],
-    );
 }

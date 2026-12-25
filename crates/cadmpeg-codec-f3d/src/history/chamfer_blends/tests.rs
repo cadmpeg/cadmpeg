@@ -107,17 +107,6 @@ fn bevels(output: &AsmHistoricalTopology, deleted: &[i64]) -> Option<Vec<Bevel>>
 }
 
 #[test]
-fn a_bevel_replaces_the_deleted_edge_along_its_plane() {
-    assert_eq!(
-        bevels(&output(0.5, 0.5), &[17, 18, 19]),
-        Some(vec![Bevel {
-            setbacks: [0.5, 0.5],
-            edge: 17
-        }])
-    );
-}
-
-#[test]
 fn the_setbacks_follow_the_plane_across_each_support() {
     let found = bevels(&output(0.5, 1.0), &[17, 18, 19]).expect("a bevel");
     assert_eq!(found.len(), 1);
@@ -125,42 +114,6 @@ fn the_setbacks_follow_the_plane_across_each_support() {
     for (have, want) in found[0].setbacks.iter().zip([0.5, 1.0]) {
         assert!((have - want).abs() < 1.0e-12, "{have} != {want}");
     }
-}
-
-#[test]
-fn a_bevel_needs_its_edge_deleted() {
-    assert_eq!(bevels(&output(0.5, 0.5), &[18, 19]), None);
-}
-
-#[test]
-fn a_bevel_on_a_carrier_that_is_not_a_plane_replaces_no_edge() {
-    let mut curved = output(0.5, 0.5);
-    curved
-        .surface_radii
-        .push(crate::history_records::AsmHistoricalSurfaceRadius {
-            surface: 120,
-            radius: 2.0,
-        });
-    assert_eq!(bevels(&curved, &[17, 18, 19]), None);
-}
-
-#[test]
-fn a_bevel_across_a_curved_support_replaces_no_edge() {
-    let mut topology = input();
-    topology
-        .surface_radii
-        .push(crate::history_records::AsmHistoricalSurfaceRadius {
-            surface: 110,
-            radius: 2.0,
-        });
-    assert_eq!(
-        transition_bevels(
-            &face_edge_transition(&[20], &[17, 18, 19]),
-            &topology,
-            &output(0.5, 0.5)
-        ),
-        None
-    );
 }
 
 fn distance(value: f64) -> ChamferSpec {

@@ -5,14 +5,10 @@
 
 use serde_json::Value;
 
-/// A refusal the reader repairs, as `serde` words it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Refusal {
-    /// An unknown field, with the names its type expects.
     UnknownField { name: String, expected: Vec<String> },
-    /// An unknown variant, with the names its type expects.
     UnknownVariant { name: String, expected: Vec<String> },
-    /// A missing field.
     MissingField(String),
 }
 
@@ -105,10 +101,10 @@ fn at<'a>(value: &'a Value, path: &[Step]) -> Option<&'a Value> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum MemberRepair {
-    /// The member is read under the one name its letter case varies.
-    Renamed { from: String, to: String },
-    /// The member's letter case varies the name `to`, which the object also
-    /// states. Where both hold one value, `to` is kept; otherwise neither is.
+    Renamed {
+        from: String,
+        to: String,
+    },
     Restated {
         from: String,
         to: String,

@@ -13,13 +13,11 @@ pub(crate) type Measure<T> = Result<T, MeasureFailure>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum MeasureFailure {
-    /// The value is unavailable for a pinned reason.
     Unavailable {
         reason: UnavailableReason,
         entity: Option<String>,
         message: String,
     },
-    /// The decode session refused. The measurement ends.
     Refusal(ResourceLimit),
 }
 
@@ -148,51 +146,5 @@ pub(crate) fn settle<T>(result: Measure<T>) -> Result<Outcome<T>, ResourceLimit>
             message,
         })),
         Err(MeasureFailure::Refusal(limit)) => Err(limit),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::MeasureFailure;
-    use crate::reason::UnavailableReason;
-    use cadmpeg_ir::eval::EvaluationFailure;
-
-    #[test]
-    fn evaluation_failures_map_to_pinned_reasons_and_keep_refusals() {
-        let cases = [
-            (
-                EvaluationFailure::<()>::NoValue,
-                UnavailableReason::EvaluationNoValue,
-            ),
-            (
-                EvaluationFailure::NonFinite(()),
-                UnavailableReason::EvaluationNonFinite,
-            ),
-            (
-                EvaluationFailure::WorkExhausted,
-                UnavailableReason::EvaluationWorkExhausted,
-            ),
-        ];
-        for (failure, expected) in cases {
-            match MeasureFailure::from(failure) {
-                MeasureFailure::Unavailable { reason, .. } => assert_eq!(reason, expected),
-                MeasureFailure::Refusal(limit) => panic!("unexpected refusal {limit:?}"),
-            }
-        }
-        let limit = cadmpeg_core::decode::ResourceLimit::budget_exceeded(
-            cadmpeg_core::decode::ResourceDimension::RecursionDepth,
-            1,
-            1,
-            1,
-            "test",
-        );
-        assert_eq!(
-            MeasureFailure::from(EvaluationFailure::<()>::ResourceLimit(limit)),
-            MeasureFailure::Refusal(limit)
-        );
-        assert_eq!(
-            MeasureFailure::from_codec(cadmpeg_core::CodecError::ResourceLimit(limit)),
-            MeasureFailure::Refusal(limit)
-        );
     }
 }

@@ -69,8 +69,6 @@ pub(super) fn item_tail_loss(scope: u32) -> Option<LossNote> {
 
 pub(super) struct BaseFeaturePlan<'a> {
     bodies: Vec<PlannedBody<'a>>,
-    /// The scope's persistent identity: the one after the `Sketch` and
-    /// `WorkPlane` items'.
     persistent_id: u64,
 }
 
@@ -159,9 +157,6 @@ struct BodyRecords {
 struct Indices {
     timeline: u32,
     context: u32,
-    /// The scope, the result owner and its parameter companion, the
-    /// tracked-results table, the item-tail companion and the scope's
-    /// record-timestamp table, where the design has result bodies.
     item: Option<ItemIndices>,
     owner_collection: u32,
     component: u32,
@@ -193,8 +188,6 @@ struct ItemIndices {
 struct Classes {
     timeline: DesignClassTag,
     context: DesignClassTag,
-    /// The classes of the `Base Feature` item's own types, which a design
-    /// with a geometry item in its place does not register.
     item: Option<ItemClasses>,
     timestamps: DesignClassTag,
     owner_collection: DesignClassTag,
@@ -212,8 +205,6 @@ struct Classes {
     collection: DesignClassTag,
     collection_companion: DesignClassTag,
     aggregate: DesignClassTag,
-    /// The class of the body-reference records, which a design with no
-    /// result body does not register.
     body_reference: Option<DesignClassTag>,
     object: DesignClassTag,
     tracking_entry: DesignClassTag,
@@ -659,16 +650,10 @@ struct Writer<'a> {
     /// The ACT component record the `549FBB80` record names, where the
     /// archive holds an ACT segment.
     act_component: Option<u32>,
-    /// The records of the `Sketch` items before the `Base Feature`.
     sketches: &'a [SketchRecords],
-    /// The records of the `WorkPlane` items, each before its first sketch.
     planes: &'a [PlaneRecords],
-    /// The `Base Feature` scope's persistent identity.
     persistent_id: u64,
-    /// The geometry items in timeline order: the item written in place of
-    /// the `Base Feature`, then the items after the timeline marker.
     geometry: Vec<GeometryItem<'a>>,
-    /// The timeline context value.
     context_value: u64,
 }
 

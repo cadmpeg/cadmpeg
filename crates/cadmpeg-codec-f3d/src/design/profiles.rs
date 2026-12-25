@@ -80,8 +80,6 @@ impl<'a, T> IntoIterator for &'a NonEmpty<T> {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchProfileBoundaryUse {
     pub(crate) entity: SketchEntityId,
-    /// The parameters of the curve that the ring runs, from 0 to 1 on a line
-    /// and in radians on an arc, a circle and an ellipse.
     pub(crate) parameter_range: DirectedParameterRange,
     pub(crate) reversed: bool,
 }
@@ -122,9 +120,9 @@ impl<'a> From<&'a SketchProfileBoundaryUse> for TrimmedUse<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum SketchProfileRegion {
-    /// Whole loops of the sketch.
-    Loops { loops: SketchProfileLoops },
-    /// Rings that change curve where curves cross.
+    Loops {
+        loops: SketchProfileLoops,
+    },
     Trimmed {
         outer_boundary: NonEmpty<SketchProfileBoundaryUse>,
         hole_boundaries: Vec<NonEmpty<SketchProfileBoundaryUse>>,
@@ -146,9 +144,6 @@ impl SketchProfileLoops {
         Ok(Self { outer, holes })
     }
 
-    /// The loops that stored `rings` name, each with the index of its loop and
-    /// whether it is a hole. `None` when a ring names no loop, when a loop
-    /// repeats, and unless exactly one ring is not a hole.
     pub(crate) fn of_rings(rings: impl IntoIterator<Item = Option<(u32, bool)>>) -> Option<Self> {
         let mut outer = None;
         let mut holes = Vec::new();
@@ -249,11 +244,8 @@ impl SketchProfileRegion {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PlanarProfileRef {
-    /// The record that selects the profile, which is not resolved.
     Native(String),
-    /// Every loop of a sketch.
     Sketch(SketchId),
-    /// Loops of a sketch, by index.
     SketchProfiles {
         sketch: SketchId,
         profiles: NonEmpty<u32>,
@@ -266,18 +258,15 @@ pub(crate) enum PlanarProfileRef {
         sketch: SketchId,
         entities: NonEmpty<SketchEntityId>,
     },
-    /// The records that select the profile in a known sketch.
     SketchSelection {
         sketch: SketchId,
         selections: NonEmpty<String>,
     },
-    /// Faces of a history state, and the groups that select them.
     HistoricalFaces {
         state_id: i64,
         slots: NonEmpty<i64>,
         native: NonEmpty<String>,
     },
-    /// Faces of the bodies of the design.
     Faces(Vec<FaceId>),
 }
 
@@ -340,17 +329,14 @@ impl PlanarProfileRef {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ProfileRef {
-    /// Loops of a spatial sketch, by index.
     SpatialSketchProfiles {
         sketch: SpatialSketchId,
         profiles: NonEmpty<u32>,
     },
-    /// Curves of a spatial sketch, in boundary or path order.
     SpatialSketchEntities {
         sketch: SpatialSketchId,
         entities: NonEmpty<SpatialSketchEntityId>,
     },
-    /// The records that select the profile in a known spatial sketch.
     SpatialSketchSelection {
         sketch: SpatialSketchId,
         selections: NonEmpty<String>,

@@ -64,6 +64,7 @@ impl Serialize for FeatureSwp104LeadingBranch {
 mod tests {
     use super::*;
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_test_support::bytes::push_fields;
     use cadmpeg_test_support::native_serialization::assert_native_limit;
 
     #[test]
@@ -72,9 +73,7 @@ mod tests {
         for _ in 0..4 {
             payload.extend([47, 164, 122, 225, 71, 174, 20, 123]);
         }
-        payload.extend([35, 1, 2, 240, 255]);
-        payload.extend([0; 5]);
-        payload.extend([255, 1, 2, 241, 1, 0, 0]);
+        push_fields(&mut payload, "23 01 02 f0 ff 00*5 ff 01 02 f1 01 00 00");
         let record =
             crate::om::operation_record::OperationPayload::new(&payload, 200, "SWP104").unwrap();
         let source = crate::om::swp104_payload_leading_branch(record).unwrap();

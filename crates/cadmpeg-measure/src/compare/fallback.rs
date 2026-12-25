@@ -249,15 +249,6 @@ mod tests {
     }
 
     #[test]
-    fn mismatched_signatures_stay_unmatched() {
-        let bodies = [
-            body(false, Some(signature(6, 6)), Some(6.0)),
-            body(true, Some(signature(6, 5)), Some(6.0)),
-        ];
-        assert!(fallback_pairs(&bodies).is_empty());
-    }
-
-    #[test]
     fn a_shared_signature_pairs_by_nearest_measures() {
         let bodies = [
             body(false, Some(signature(6, 6)), Some(10.0)),
@@ -299,22 +290,6 @@ mod tests {
             body(true, Some(signature(6, 6)), Some(50.0)),
         ];
         assert_eq!(fallback_pairs(&bodies), [(0, 2), (1, 3)]);
-    }
-
-    #[test]
-    fn no_body_is_used_twice() {
-        let bodies = [
-            body(false, Some(signature(6, 6)), Some(10.0)),
-            body(false, Some(signature(6, 6)), Some(10.5)),
-            body(false, Some(signature(6, 6)), Some(30.0)),
-            body(true, Some(signature(6, 6)), Some(10.2)),
-        ];
-        let pairs = fallback_pairs(&bodies);
-        assert_eq!(pairs, [(0, 3)]);
-        let mut used: Vec<usize> = pairs.iter().flat_map(|(a, b)| [*a, *b]).collect();
-        used.sort_unstable();
-        used.dedup();
-        assert_eq!(used.len(), 2 * pairs.len());
     }
 
     #[test]

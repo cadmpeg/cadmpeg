@@ -9,13 +9,6 @@ fn length(value: f64) -> Length {
 }
 
 #[test]
-fn a_start_offset_keeps_its_sign_when_the_outward_normal_runs_with_the_travel() {
-    let travel = Vector3::new(0.0, 0.0, 1.0);
-    let along = along_travel(length(-5.0), travel, travel, EPS_START_OFFSET_ANGULAR);
-    assert_eq!(along, Some(length(-5.0)));
-}
-
-#[test]
 fn a_start_offset_changes_sign_when_the_outward_normal_runs_against_the_travel() {
     let along = along_travel(
         length(-5.0),

@@ -12,7 +12,6 @@ use crate::units::{ProperRigidTransform, UnitVector3};
 /// points at.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Turn {
-    /// The direction, of unit length to rounding.
     axis: Vector3,
     sine: f64,
     cosine: f64,

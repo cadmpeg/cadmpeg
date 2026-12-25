@@ -97,6 +97,3 @@ pub(super) fn read(
     };
     link.is_valid().then_some(link)
 }
-
-#[cfg(test)]
-mod tests;

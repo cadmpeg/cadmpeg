@@ -10,12 +10,10 @@ use super::MeshBrepError;
 
 pub(super) type V3 = [f64; 3];
 
-/// Sentinel for "no index" in dense `u32` index tables.
 pub(super) const NONE: u32 = u32::MAX;
 
 pub(super) type Cell = [i64; 3];
 
-/// Convert a `u32` index to `usize`.
 pub(super) fn to_usize(value: u32) -> Result<usize, MeshBrepError> {
     usize::try_from(value).map_err(|_| MeshBrepError::Internal("index conversion"))
 }

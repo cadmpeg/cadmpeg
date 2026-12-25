@@ -18,21 +18,16 @@ use crate::records::identity::Located;
 use cadmpeg_core::decode::View;
 
 const RIP_GUID: &str = "DF92E94F-7F86-495F-814D-B3DD2D139C5E";
-/// The least width of a local reference.
 pub(super) const REFERENCE_LEN: usize = 11;
 /// The code units of the UUID that closes an operation frame, and the zero
 /// bytes after it.
 const UUID_UNITS: u32 = 36;
 const CLOSING_ZERO_BYTES: usize = 3;
-/// What a rip removes: the wall under a face, or a cut between two points.
 const FACE: u32 = 1;
 const BETWEEN_POINTS: u32 = 3;
 
-/// A nullable reference of an operation frame.
 pub(super) struct Slot(pub(super) Option<Located<u32>>);
 
-/// A reference to a record of type `guid` that the reference table of `scope`
-/// names, or a null reference.
 pub(super) fn slot(
     view: &mut View<'_>,
     scope: &DesignParameterScope,

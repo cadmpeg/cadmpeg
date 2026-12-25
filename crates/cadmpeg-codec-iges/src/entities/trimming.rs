@@ -53,19 +53,14 @@ pub(super) const MAX_BOUNDARY_CLUSTER_ENDPOINTS: usize = 16_384;
 
 const CLOSED_EDGE_PROBE: f64 = 1.0 / 64.0;
 
-/// The representation of a boundary segment that its preference field selects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Preference {
-    /// The model-space curve `C`; the parameter curves are an alternate.
     ModelCurve,
-    /// No selection: both representations state the segment, and must agree.
     Either,
-    /// The composition `S o B`; the model-space curve is an alternate.
     ParameterCurves,
 }
 
 impl Preference {
-    /// Whether the segment needs its parameter curves.
     fn needs_parameter_curves(self) -> bool {
         self != Self::ModelCurve
     }
@@ -109,11 +104,9 @@ impl BoundaryItem {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PcurveDirection {
-    /// The collection runs in the boundary traversal.
     Traversal,
     /// A `SENSE=2` collection runs in the direction of its model-space curve.
     ModelCurve,
-    /// The collection does not compose the model-space curve.
     Disagrees,
 }
 
@@ -128,8 +121,6 @@ enum BoundaryEdgeSelectionError {
 }
 
 impl BoundaryEdgeSelectionError {
-    /// Why the model-space curve bounds no edge of the boundary, or the
-    /// resource error that stopped the selection.
     fn non_resource(self) -> Result<&'static str, CodecError> {
         Ok(match self {
             Self::NoBoundedEdge => "boundary model curve has no bounded edge",
@@ -298,32 +289,6 @@ fn cluster_boundary_positions(
     }
     clusters.sort_by(|left, right| left.members[0].cmp(&right.members[0]));
     Ok(clusters)
-}
-
-#[cfg(test)]
-fn create_boundary_vertices(
-    candidate: &mut ModelDraft,
-    stem: &crate::ids::Stem,
-    source: (&str, usize),
-    source_endpoints: &[BoundaryVertexSourceEndpoint],
-    tolerance: cadmpeg_ir::scalar::PositiveReal,
-    sequences: &mut super::geometry::SourceSequences,
-    ctx: &DecodeContext<'_>,
-) -> Result<(Vec<VertexId>, Vec<BoundaryVertexDerivation>), BoundaryVertexCreationError> {
-    let mut recorded_points = Vec::new();
-    let result = create_boundary_vertices_recording(
-        candidate,
-        stem,
-        source,
-        source_endpoints,
-        tolerance,
-        &mut recorded_points,
-        ctx,
-    )?;
-    for (point_id, point_stem) in recorded_points {
-        sequences.record_point(&point_id, &point_stem);
-    }
-    Ok(result)
 }
 
 fn create_boundary_vertices_recording(
@@ -606,8 +571,6 @@ struct PcurveCollection<'a, 'ir, 'c> {
     tolerance: Option<f64>,
     ctx: &'a DecodeContext<'c>,
     composite_index: Option<&'a CompositeIndex>,
-    /// The pieces of each nested composite, with the deepest nesting at which
-    /// they were read.
     collected: BTreeMap<CurveId, (usize, CollectedPcurvePieces)>,
 }
 
@@ -1227,11 +1190,6 @@ fn linear_boundary_geometry(
 
 type UseRanges = Vec<Vec<Option<cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange>>>;
 
-/// The use interval of each parameter curve of each item when the boundary
-/// is traversed backward (`runs_backward`) or in source order: absent when
-/// the collection runs in the coedge traversal, and the reversed interval of
-/// the parameter curve when it runs against it. The error names why a
-/// reversed interval cannot be stated.
 fn use_ranges(items: &[BoundaryItem], runs_backward: bool) -> Result<UseRanges, &'static str> {
     items
         .iter()
@@ -1455,7 +1413,6 @@ type SharedPcurveGeometry = Result<Option<Vec<((PcurveGeometry, [f64; 2]), Curve
 #[derive(Default)]
 struct SharedPcurves {
     geometry: BTreeMap<(CurveId, u32), SharedPcurveGeometry>,
-    /// The support-bounds verdict after the source control-polygon fallback.
     bounds: BTreeMap<(CurveId, u32), PcurveBounds>,
 }
 
@@ -1516,10 +1473,6 @@ fn restricted_pcurve_spans(
         .bezier_spans()
 }
 
-/// The least and the greatest value that a pcurve of the support can have on
-/// each parameter: the declared bounds, and one period more on each side of a
-/// periodic parameter. `None` where a bound is not finite or a period is not
-/// positive.
 fn admitted_parameter_limits(
     bounds: [Option<DeclaredInterval>; 4],
     periodic: [bool; 2],
@@ -1583,17 +1536,10 @@ fn pcurve_within_intervals(
         .is_some_and(|hull| hull.into_iter().all(|pair| pair == clamped(pair, limits)))
 }
 
-/// The nearest parameter pair inside `limits`.
 fn clamped(pair: [f64; 2], limits: [[f64; 2]; 2]) -> [f64; 2] {
     std::array::from_fn(|axis| pair[axis].max(limits[axis][0]).min(limits[axis][1]))
 }
 
-/// Whether the part of a pcurve outside the support domain is coincident with
-/// the domain boundary in model space.
-///
-/// The support has no value outside its domain, so each control pair that
-/// leaves it is measured by the equal step on the inner side of the bound: the
-/// support must move by less than `resolution` over that step.
 fn pcurve_excess_is_coincident(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
@@ -1796,7 +1742,6 @@ fn select_boundary_edge_from_resolved(
         let points = [start.get(), end.get()];
         if edge_range_matches_curve(ctx, edge, carrier_index, points, tolerance)
             .map_err(|limit| BoundaryEdgeSelectionError::Resource(limit.into()))?
-            // The candidates lie on one curve, so one range is one answer.
             && !matched
                 .iter()
                 .any(|(kept, ..)| kept.param_range() == edge.param_range())
@@ -3321,7 +3266,6 @@ fn stage_trimmed_entry<'entry>(
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         candidate.geometry_mut().surfaces.push(Surface {
             id: derived_surface_id.clone(),
-            // The construction of the support belongs to the support alone.
             geometry: match support_geometry {
                 SurfaceGeometry::Procedural { cache: None, .. } => SurfaceGeometry::Procedural {
                     construction: derived_construction.clone(),

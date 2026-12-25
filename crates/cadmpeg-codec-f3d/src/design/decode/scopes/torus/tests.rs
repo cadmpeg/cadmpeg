@@ -14,8 +14,6 @@ const ROWS: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// A scope whose operation is at `operation_at`, with `marker` before its
-/// local matrix. Marker one omits the matrix.
 fn fixture(operation_at: usize, marker: u8, position: u32) -> (Vec<u8>, DesignParameterScope) {
     let mut frame = vec![0; operation_at];
     frame.extend_from_slice(&2u32.to_le_bytes());

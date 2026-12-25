@@ -23,8 +23,6 @@ fn place(key: &str) -> DesignOccurrencePlace {
     }
 }
 
-/// Resolve an Extrude to operand 101, whose limit face is face 7 of another
-/// component. The pick has the witness of the face where `reached`.
 fn resolved(reached: bool) -> (Picked, usize) {
     let plane = PlaneSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),

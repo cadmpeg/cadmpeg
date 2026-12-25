@@ -23,9 +23,7 @@ pub(super) type Bodies = BTreeMap<(String, u32), Option<StoredBody>>;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum StoredBody {
-    /// A body of the current model or of a history head.
     Held(BodyId),
-    /// The body of a history-only pair that no read history head holds.
     Unread { blob: String, key: u64 },
 }
 
@@ -326,9 +324,7 @@ fn source_suffixes(scope: &DesignParameterScope) -> BTreeSet<u64> {
 }
 
 struct StoredBodies<'a> {
-    /// Bodies by Design stream and body-map entity.
     by_entity: BTreeMap<(&'a str, u64), BTreeSet<StoredBody>>,
-    /// Bodies by the Design id and reference of their highest-ordinal link.
     by_link: BTreeMap<(&'a str, i64), Vec<&'a BodyId>>,
     in_stream: BTreeSet<(&'a str, &'a BodyId)>,
 }

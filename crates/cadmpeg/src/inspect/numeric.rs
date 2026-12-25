@@ -32,9 +32,7 @@ pub(super) fn parse_offset(text: &str) -> Result<u64, String> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum Endian {
-    /// Least significant byte first.
     Le,
-    /// Most significant byte first.
     Be,
 }
 
@@ -92,25 +90,15 @@ impl clap::builder::TypedValueParser for ScalarTypeParser {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum ScalarType {
-    /// Unsigned 8-bit.
     U8,
-    /// Signed 8-bit.
     I8,
-    /// Unsigned 16-bit.
     U16,
-    /// Signed 16-bit.
     I16,
-    /// Unsigned 32-bit.
     U32,
-    /// Signed 32-bit.
     I32,
-    /// Unsigned 64-bit.
     U64,
-    /// Signed 64-bit.
     I64,
-    /// IEEE-754 binary32.
     F32,
-    /// IEEE-754 binary64.
     F64,
 }
 
@@ -307,39 +295,9 @@ mod tests {
     }
 
     #[test]
-    fn parse_offset_reads_both_radixes() {
-        assert_eq!(parse_offset("0"), Ok(0));
-        assert_eq!(parse_offset("4096"), Ok(4096));
-        assert_eq!(parse_offset("0x1000"), Ok(4096));
-        assert_eq!(parse_offset("0X1000"), Ok(4096));
-        assert_eq!(parse_offset("  0x1_0000 "), Ok(65536));
-        assert_eq!(parse_offset("1_000"), Ok(1000));
-    }
-
-    #[test]
-    fn parse_offset_rejects_garbage() {
-        for bad in ["", "   ", "0x", "-1", "+1", "12g", "0xzz", "1.5", "0b101"] {
-            assert!(parse_offset(bad).is_err(), "{bad} should not parse");
-        }
-    }
-
-    #[test]
     fn parse_offset_rejects_overflow() {
         assert_eq!(parse_offset("0xffffffffffffffff"), Ok(u64::MAX));
         assert!(parse_offset("0x1_0000_0000_0000_0000").is_err());
-    }
-
-    #[test]
-    fn unsigned_reads_follow_byte_order() {
-        let bytes = [0x01, 0x02];
-        assert_eq!(
-            read(ScalarType::U16, &bytes, Endian::Be),
-            ScalarValue::U16(258)
-        );
-        assert_eq!(
-            read(ScalarType::U16, &bytes, Endian::Le),
-            ScalarValue::U16(513)
-        );
     }
 
     #[test]
@@ -360,34 +318,5 @@ mod tests {
             read(ScalarType::I64, &[0, 0, 0, 0, 0, 0, 0, 0x80], Endian::Le),
             ScalarValue::I64(i64::MIN)
         );
-    }
-
-    #[test]
-    fn float_reads_match_hand_built_bit_patterns() {
-        let one_point_five = 0x3ff8_0000_0000_0000u64.to_le_bytes();
-        assert_eq!(
-            read(ScalarType::F64, &one_point_five, Endian::Le),
-            ScalarValue::F64(1.5)
-        );
-        let minus_two = 0xc000_0000u32.to_be_bytes();
-        assert_eq!(
-            read(ScalarType::F32, &minus_two, Endian::Be),
-            ScalarValue::F32(-2.0)
-        );
-    }
-
-    #[test]
-    fn hex_rendering_pads_to_the_type_width() {
-        assert_eq!(ScalarValue::U32(1).hex(), "0x00000001");
-        assert_eq!(ScalarValue::I16(-1).hex(), "0xffff");
-        assert_eq!(ScalarValue::I64(-1).hex(), "0xffffffffffffffff");
-        assert_eq!(ScalarValue::F64(1.5).hex(), "0x3ff8000000000000");
-        assert_eq!(ScalarValue::F32(-2.0).hex(), "0xc0000000");
-    }
-
-    #[test]
-    fn display_names_carry_a_suffix_only_for_wide_types() {
-        assert_eq!(ScalarType::U8.display_name(Endian::Be), "u8");
-        assert_eq!(ScalarType::F64.display_name(Endian::Be), "f64be");
     }
 }

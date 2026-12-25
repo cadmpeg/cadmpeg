@@ -107,9 +107,7 @@ pub fn undrawn_message(format: &str, undrawn: &[PcurveId]) -> Option<String> {
 }
 
 struct RecordChart {
-    /// The map to the parameters of the solved form that the record is or is over.
     form: ArcChart,
-    /// The map from there to the parameters of the record.
     record: ArcChart,
 }
 

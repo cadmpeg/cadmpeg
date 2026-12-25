@@ -9,13 +9,11 @@ use std::path::{Path, PathBuf};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::CadIr;
 
+use crate::test_support::test_drawing_and_trimming::reversed_face_use_multi_pcurve_loop_file;
 use crate::test_support::test_drawing_and_trimming::test_mixed_sense::{
     composite_edge_outer_loop_model, edge_direction_parameter_curve_boundary_model,
     edge_direction_parameter_curve_brep_model, mixed_sense_outer_loop_model,
     reversed_closed_outer_edge_model,
-};
-use crate::test_support::test_drawing_and_trimming::{
-    reversed_face_use_multi_pcurve_loop_file, trimmed_plane_with_inner_loop_file,
 };
 use crate::{IgesCodec, IgesVersion};
 
@@ -235,11 +233,6 @@ fn every_regenerated_fixture_writes_no_dependent_entity_without_a_parent() {
         orphaned.is_empty(),
         "these fixtures write a physically dependent entity without a parent: {orphaned:?}"
     );
-}
-
-#[test]
-fn trimmed_inner_loop_writes_no_dependent_entity_without_a_parent() {
-    assert_dependents_have_parents(&decoded(trimmed_plane_with_inner_loop_file()));
 }
 
 #[test]

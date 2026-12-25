@@ -35,7 +35,6 @@ const POINT_RUN_FACE: &str = "catia:point_run:face#";
 #[derive(Debug, Default)]
 struct FaceRows {
     colors: Vec<[u8; 4]>,
-    /// Each bound face and the position of its row in `colors`.
     faces: Vec<(FaceId, usize)>,
 }
 

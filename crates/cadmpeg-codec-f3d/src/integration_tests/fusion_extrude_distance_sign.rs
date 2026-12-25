@@ -156,8 +156,6 @@ fn a_negative_distance_from_the_bottom_plane_misses_the_box() {
     );
 }
 
-/// The Sketch had the normal +Z when its profile was picked, and has -Z since
-/// it was redefined. The rod follows the Sketch, and its caps show it.
 #[test]
 fn a_positive_distance_follows_the_normal_of_a_redefined_sketch() {
     let bytes = include_bytes!("../../../../corpus/f3d/extrude_sketch_redefined.f3d");

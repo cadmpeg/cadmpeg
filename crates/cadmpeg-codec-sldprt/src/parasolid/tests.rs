@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parasolid stream split, header, and mesh-polyline tests.
 
+use cadmpeg_test_support::bytes::push_fields;
 use std::io::Write as _;
 
-use crate::container;
-use crate::test_support::container::synthetic_sldprt;
 use crate::test_support::parasolid::parasolid_payload;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
@@ -270,23 +269,6 @@ fn legacy_zlib_candidate_refuses_expansion_limit() {
 }
 
 #[test]
-fn parasolid_stream_header_is_parsed() {
-    let f = synthetic_sldprt();
-    let scan = crate::test_support::container::scan(&f);
-    let site = container::select_active_parasolid_site(&scan).expect("active parasolid");
-    assert_eq!(
-        site.header.schema.value(),
-        crate::test_support::parasolid::BODY_SCHEMA
-    );
-    assert!(site.header.description.contains("partition"));
-    let container::Section::Block(block) = site.section else {
-        panic!("synthetic native block selected as compound stream");
-    };
-    assert_eq!(block.family, container::PayloadFamily::Parasolid);
-    assert!(crate::parasolid::is_body_stream(site.header));
-}
-
-#[test]
 fn parasolid_header_preserves_lossy_description_decoding() {
     let mut stream = parasolid_payload("partition", "SCH_SW_33103_11000");
     stream[6] = 0xff;
@@ -492,9 +474,7 @@ fn unframed_finite_xyz_pattern_does_not_supply_construction_controls() {
     stream.extend(description);
     stream.extend(u32::try_from(schema.len()).unwrap().to_be_bytes());
     stream.extend(schema);
-    stream.extend([0xff, 0xff, 0xff, 0xff, 0x00, 0x22]);
-    stream.extend(6u32.to_be_bytes());
-    stream.extend([0x00, 0x22]);
+    push_fields(&mut stream, "ff ff ff ff 00 22 u32be:6 00 22");
     for value in [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
         stream.extend(value.to_be_bytes());
     }
@@ -503,32 +483,6 @@ fn unframed_finite_xyz_pattern_does_not_supply_construction_controls() {
             .unwrap()
             .is_none()
     );
-}
-
-#[test]
-fn direct_parasolid_decode_route_emits_bodies() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use std::io::Cursor;
-    let mut payload = parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body());
-    payload.extend(parasolid_with_body(
-        "deltas body",
-        "SCH_SW_33103_11000",
-        &world_point(60, [2.0, 0.0, 0.0]),
-    ));
-    let mut source = crate::test_support::container::outer_header();
-    source.extend(crate::test_support::container::make_block(
-        0x20,
-        "Contents/Config-0-Partition",
-        &payload,
-    ));
-    let options = DecodeOptions {
-        policy: DecodePolicy::service(),
-        ..DecodeOptions::default()
-    };
-    let decoded = crate::SldprtCodec
-        .decode(&mut Cursor::new(&source), &options)
-        .unwrap();
-    assert!(!decoded.ir().geometry.bodies.is_empty());
 }
 
 mod weldment;

@@ -656,7 +656,6 @@ struct Tolerance<'a> {
     kind: &'a GeometricToleranceKind,
     magnitude: Option<f64>,
     datum_system: Option<&'a PmiId>,
-    /// The stored references of the tolerance do not all read.
     datums_unread: bool,
     faces: BTreeSet<&'a FaceId>,
 }
@@ -667,7 +666,6 @@ struct SemanticIndex<'a> {
     sources: Vec<(&'a str, BTreeSet<&'a str>)>,
     tolerances: Vec<Tolerance<'a>>,
     datums: HashMap<&'a str, Vec<&'a PmiId>>,
-    /// The identifiers of the datums that do not transfer.
     unread_datums: HashSet<&'a str>,
     systems: HashMap<&'a PmiId, Vec<&'a PmiId>>,
 }
@@ -1015,10 +1013,7 @@ impl<'a> SemanticIndex<'a> {
 #[derive(PartialEq)]
 enum Compartment<'a> {
     Datum(&'a PmiId),
-    /// Datums that do not read: one that does not transfer, one of several
-    /// with the same identifier, or several joined by `-`.
     Unread,
-    /// No datum, such as a projected height.
     Value,
 }
 

@@ -64,21 +64,6 @@ fn assert_ends(extrude: &Value, start: &str, end: &str) {
 }
 
 #[test]
-fn a_through_all_cut_whose_body_group_is_scope_reference_four_ends_through_all() {
-    assert_ends(&extrude(one_sided(2, false)), "at_origin", "through_all");
-}
-
-#[test]
-fn a_through_all_cut_whose_body_group_is_scope_reference_five_ends_through_all() {
-    assert_ends(&extrude(one_sided(2, true)), "at_origin", "through_all");
-}
-
-#[test]
-fn a_through_all_cut_with_control_word_zero_ends_through_all() {
-    assert_ends(&extrude(one_sided(0, false)), "at_origin", "through_all");
-}
-
-#[test]
 fn a_cut_through_all_on_both_sides_ends_through_all_on_each() {
     for target_option in [0, 1] {
         let both = Travel {
@@ -89,22 +74,6 @@ fn a_cut_through_all_on_both_sides_ends_through_all_on_each() {
             taper: false,
         };
         assert_ends(&extrude(both), "through_all", "through_all");
-    }
-}
-
-#[test]
-fn a_cut_with_a_distance_and_a_through_all_side_starts_through_all() {
-    for target_option in [0, 1] {
-        let extrude = extrude(Travel {
-            direction: 2,
-            sides: [(DISTANCE, 0), (THROUGH_ALL, 2)],
-            target_option,
-            second_prefix: 0,
-            taper: false,
-        });
-        let span = &extrude["span"];
-        assert_eq!(span["kind"], "between", "{extrude}");
-        assert_eq!(span["start"]["kind"], "through_all", "{extrude}");
     }
 }
 

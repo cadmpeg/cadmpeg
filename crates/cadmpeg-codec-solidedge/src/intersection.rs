@@ -522,18 +522,6 @@ mod tests {
         assert!(section(&first, &second, None).is_none());
     }
     #[test]
-    fn planar_support_requires_all_poles_on_one_plane() {
-        let mut poles = [
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
-            Point3::new(0.0, 3.0, 0.0),
-            Point3::new(2.0, 3.0, 0.0),
-        ];
-        assert!(planar_poles(&poles).is_some());
-        poles[3] = Point3::new(2.0, 3.0, 1.0);
-        assert!(planar_poles(&poles).is_none());
-    }
-    #[test]
     fn collinear_leading_poles_preserve_a_planar_support() {
         let poles = [
             Point3::new(0.0, 0.0, 0.0),

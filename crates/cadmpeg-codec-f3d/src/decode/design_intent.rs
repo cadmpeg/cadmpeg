@@ -98,9 +98,7 @@ pub(super) struct DesignGeometry<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) enum DesignPath {
-    /// A B-rep was transferred.
     Geometry,
-    /// No B-rep.
     Bodyless,
 }
 
@@ -152,13 +150,8 @@ pub(super) struct DesignNative {
     design_body_bounds: Vec<DesignBodyBounds>,
     pub(super) design_configurations: Vec<NativeDesignConfiguration>,
     pub(super) configuration_roots_unbound: usize,
-    /// Phase-1 scopes with their design-intent bindings. Supersedes the
-    /// product-prerequisite scopes in native storage.
     design_parameter_scopes: Vec<DesignParameterScope>,
-    /// While phase 2 runs, every header it reads, starting from the phase-1
-    /// headers. Phase 2 returns only the headers it added.
     design_record_headers: Vec<DesignRecordHeader>,
-    /// Surface-trim operations of the admitted scopes.
     design_surface_trim_operations: Vec<DesignSurfaceTrimOperation>,
     design_sheet_metal_settings:
         Vec<crate::records::sheet_metal_settings::DesignSheetMetalSettings>,
@@ -2236,71 +2229,13 @@ pub(super) fn owner_related_indices(
 }
 
 struct RelatedDesignOutcome {
-    /// Construction tracking path references that stay source-only.
     untyped_tracking_paths: usize,
-    /// Profile and edge-selection loss notes.
     losses: Vec<LossNote>,
-    /// The faces that face recipes name, which the Extrude targets can settle.
     own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
-    /// Sketch-container records given up as parts.
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-    /// Bound scope-to-history map reused after `extend_related_design_records`.
     scope_histories: HashMap<String, String>,
-    /// Losses collected while binding `scope_histories`.
     scope_history_losses: Vec<LossNote>,
-    /// Shell wall selections computed once and reused for recipe-vs-wall losses.
     shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
-}
-
-/// Bind each `WorkPoint` input to its carrier, then the persistent subentity
-/// candidates of every vertex recipe that a `WorkPlane` or `WorkPoint`
-/// construction carries, then the historical vertex those candidates select.
-/// Returns the losses of the constructions that the binding withholds.
-#[cfg(test)]
-pub(super) fn bind_work_construction_inputs(
-    scan: &ContainerScan,
-    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
-    inputs: WorkConstructionInputs<'_>,
-) -> Result<Vec<LossNote>, CodecError> {
-    let mut losses = Vec::new();
-    crate::design::decode::operands::work_constructions::bind_work_point_input_carriers(
-        scan,
-        scopes,
-        crate::design::decode::operands::work_constructions::WorkPointCarrierInputs {
-            headers: inputs.headers,
-            recipes: inputs.recipes,
-            edge_operands: inputs.edge_operands,
-            sketch_points: inputs.sketch_points,
-            types: inputs.types,
-        },
-        &mut losses,
-    )?;
-    crate::design::decode::operands::edge_operands::bind_vertex_recipe_candidates(
-        scopes,
-        inputs.tags,
-    );
-    losses.extend(crate::history::vertex_recipes::bind_vertex_recipe_history(
-        scopes,
-        inputs.timelines,
-        inputs.histories,
-        inputs.scope_histories,
-    )?);
-    Ok(losses)
-}
-
-/// The decoded records that [`bind_work_construction_inputs`] reads.
-#[cfg(test)]
-#[derive(Clone, Copy)]
-pub(super) struct WorkConstructionInputs<'a> {
-    pub(super) headers: &'a [crate::records::decal::DesignRecordHeader],
-    pub(super) recipes: &'a [crate::records::recipes::ConstructionRecipe],
-    pub(super) edge_operands: &'a [crate::records::topology::edge_identity::DesignEdgeOperand],
-    pub(super) sketch_points: &'a [crate::records::sketch_geometry::SketchPoint],
-    pub(super) types: &'a [crate::records::entity_header::SegmentType],
-    pub(super) tags: &'a [PersistentSubentityTag],
-    pub(super) timelines: &'a [DesignFeatureTimeline],
-    pub(super) histories: &'a [AsmHistory],
-    pub(super) scope_histories: &'a HashMap<String, String>,
 }
 
 fn settle_companion_payloads(

@@ -56,12 +56,8 @@ pub(super) enum Component {
     F16,
     F32,
     F64,
-    /// A string index; [`Value::String`].
     String,
-    /// A token index; [`Value::String`].
     Token,
-    /// An asset path: a token index when inlined, a string index in an
-    /// array.
     Asset,
 }
 
@@ -87,7 +83,6 @@ impl Component {
 pub(super) enum Shape {
     Scalar,
     Vector(usize),
-    /// Stored `(i, j, k, real)`; written `(real, i, j, k)`.
     Quaternion,
     Matrix(usize),
 }
@@ -177,7 +172,6 @@ pub(super) enum Item {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Datum {
-    /// A value of a value type, as the value syntax.
     Value {
         type_name: &'static str,
         array: bool,
@@ -189,7 +183,6 @@ pub(super) enum Datum {
     Tokens(Vec<String>),
     Strings(Vec<String>),
     Doubles(Vec<f64>),
-    /// Layer offsets: offset and scale.
     LayerOffsets(Vec<(f64, f64)>),
     Specifier(u32),
     Permission(u32),
@@ -198,10 +191,8 @@ pub(super) enum Datum {
     TimeSamples(Vec<(f64, Datum)>),
     Payload(Reference),
     Relocates(Vec<(String, String)>),
-    /// `None`: a value block.
     Block,
     AnimationBlock,
-    /// A value this reader does not decode, named for the loss note.
     Unread(&'static str),
 }
 

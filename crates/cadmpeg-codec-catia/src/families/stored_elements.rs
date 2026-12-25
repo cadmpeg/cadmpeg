@@ -28,12 +28,10 @@ const WIDE_ORDINALS: std::ops::Range<u32> = 1..1 << 20;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum StoredElement {
     Point(FinitePoint3),
-    /// The two ends of a line, in stored order.
     Line([FinitePoint3; 2]),
     Plane(PlaneSurface),
     AxisSystem {
         origin: FinitePoint3,
-        /// The X, Y, and Z axes.
         axes: [UnitVector3; 3],
     },
 }
@@ -72,26 +70,20 @@ pub(crate) fn read(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Class {
     Group,
-    /// The vertices of a point group. The same E5 class is also the incidence
-    /// of a vertex on a surface.
     PointSet,
     Wire,
     Sheet,
     Vertex,
     Edge,
     Face,
-    /// The incidences of a vertex.
     Roster,
     PointIncidence,
     SurfaceIncidence,
     CurveIncidence,
-    /// Curves that correspond to each other.
     CurveMap,
     Plane,
     Line,
-    /// A line in the chart of a surface.
     ChartLine,
-    /// A circle in the chart of a surface.
     ChartCircle,
 }
 
@@ -142,11 +134,8 @@ impl Class {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Form {
-    /// By allocation address.
     Addressed,
-    /// By object identity, in an object stream.
     Object,
-    /// By record identity, in an E5 stream.
     E5,
 }
 
@@ -162,7 +151,6 @@ struct Link(Option<u32>);
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Station {
     Unstated,
-    /// The lower or the upper end of the parameter range.
     End(usize),
     At(f64),
 }
@@ -243,7 +231,6 @@ fn lift(plane: &PlaneSurface, [u, v]: [f64; 2]) -> Option<FinitePoint3> {
 struct Store<'s> {
     form: Form,
     records: Vec<Record<'s>>,
-    /// The position of each name. A repeated name has none.
     positions: HashMap<u32, Option<usize>, FastBuildHasher>,
 }
 

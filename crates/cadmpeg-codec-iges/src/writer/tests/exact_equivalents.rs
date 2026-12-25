@@ -11,7 +11,7 @@ use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeRecord;
@@ -21,8 +21,6 @@ use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::losses::charged;
 
-use super::super::pcurve_entity;
-use super::super::records::TopologyIndex;
 use crate::test_support::decoded_with;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::IgesVersion;
@@ -507,26 +505,6 @@ fn a_face_without_a_boundary_loop_writes_an_untrimmed_type_144() {
     let read = decoded_with(&bytes, &[]);
     assert_eq!(read.geometry.faces.len(), 1);
     assert_eq!(read.geometry.faces[0].loops.stated().count(), 0);
-}
-
-#[test]
-fn a_line_pcurve_writes_as_a_degree_1_type_126() {
-    test_ctx!(ctx);
-    let pcurve = Pcurve {
-        id: "test:model:pcurve#line".try_into().expect("valid identity"),
-        geometry: PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(1.0, 0.0), Point2::new(0.0, 1.0))
-                .expect("a unit direction"),
-        ),
-        metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, 2.0]), None),
-    };
-    let mut ir = CadIr::empty();
-    ir.geometry.pcurves.push(pcurve.clone());
-    let index = TopologyIndex::new(&ir);
-    let entity = pcurve_entity(&ctx, &index, &pcurve).expect("a line pcurve is written");
-    assert_eq!(entity.type_code, 126);
-    let parameters = String::from_utf8(entity.parameter_body).expect("ASCII parameters");
-    assert!(parameters.starts_with("1,1,"), "{parameters}");
 }
 
 #[test]

@@ -11,7 +11,6 @@ use cadmpeg_container::compression::inflate_deflate;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
-/// The two identification bytes that open a GZIP member.
 const MAGIC: [u8; 2] = [0x1f, 0x8b];
 /// The one compression method RFC 1952 defines: DEFLATE.
 const METHOD_DEFLATE: u8 = 8;
@@ -26,7 +25,6 @@ const FIXED_TAIL_LEN: usize = 6;
 const TRAILER_LEN: usize = 8;
 const ISIZE_MODULUS: u64 = 1 << 32;
 
-/// Expands the one GZIP member that fills `member` exactly.
 pub(crate) fn expand<'a>(
     ctx: &DecodeContext<'a>,
     member: View<'_>,

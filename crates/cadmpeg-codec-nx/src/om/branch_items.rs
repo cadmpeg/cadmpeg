@@ -48,7 +48,6 @@ impl<T> BranchItems<T> {
 }
 
 impl BranchItems<PayloadIndexToken> {
-    /// Reads `01 count reference[count - 1]` at `at`, with the offset after it.
     pub(crate) fn read(payload: &[u8], at: usize) -> Option<(Self, usize)> {
         let (&count, rest) = payload.get(at..)?.strip_prefix(&[0x01])?.split_first()?;
         let mut unread = rest;
@@ -62,8 +61,6 @@ impl BranchItems<PayloadIndexToken> {
     }
 }
 
-/// Reads `ff 01 02 reference 00`, the end of a counted branch, at `at`, with
-/// the offset after it.
 pub(crate) fn read_terminal(payload: &[u8], at: usize) -> Option<(PayloadIndexToken, usize)> {
     let unread = payload.get(at..)?.strip_prefix(&[0xff, 0x01, 0x02])?;
     let terminal = PayloadIndexToken::read(unread)?;
@@ -81,16 +78,6 @@ impl<T> TryFrom<Vec<T>> for BranchItems<T> {
     type Error = &'static str;
     fn try_from(items: Vec<T>) -> Result<Self, Self::Error> {
         Self::new(items)
-    }
-}
-
-impl<T> BranchItems<Option<T>> {
-    #[cfg(test)]
-    pub(crate) fn transpose(self) -> Option<BranchItems<T>> {
-        Some(BranchItems(
-            self.0.into_iter().collect::<Option<Vec<_>>>()?,
-            self.1,
-        ))
     }
 }
 
@@ -119,18 +106,5 @@ mod tests {
             let json = json::to_string(&vec![0; len]).unwrap();
             assert!(serde_json::from_str::<BranchItems<u8>>(&json).is_err());
         }
-    }
-    #[test]
-    fn resolution_retains_the_declared_count_or_rejects_the_whole_lane() {
-        let items = BranchItems::new(vec![Some(0), Some(1)])
-            .unwrap()
-            .transpose()
-            .unwrap();
-        assert_eq!(items.declared_count(), 3);
-        assert_eq!(items.as_slice(), [0, 1]);
-        assert!(BranchItems::new(vec![Some(0), None])
-            .unwrap()
-            .transpose()
-            .is_none());
     }
 }

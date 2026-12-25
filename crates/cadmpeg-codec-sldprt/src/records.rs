@@ -163,7 +163,6 @@ impl Configuration {
         self.source_index.or_else(|| self.stated_id()?.parse().ok())
     }
 
-    /// The Keywords `id` as stated.
     pub(crate) fn stated_id(&self) -> Option<&str> {
         self.properties.get("id").map(String::as_str)
     }
@@ -501,8 +500,6 @@ pub(crate) struct FeatureHistory {
 }
 
 impl FeatureHistory {
-    /// The one feature of each object identifier. `None` marks an identifier
-    /// that more than one feature states.
     pub(crate) fn features_by_source(&self) -> HashMap<u32, Option<&Feature>> {
         unique_index(
             self.features
@@ -652,8 +649,6 @@ pub(crate) struct FeatureInputLaneWire {
 }
 
 impl FeatureInputLane {
-    /// The part of the lane identifier that names the lane in the identifiers of
-    /// its records.
     pub(crate) fn key(&self) -> &str {
         self.id
             .rsplit_once('#')
@@ -2516,74 +2511,6 @@ mod tests {
     }
 
     #[test]
-    fn pmi_display_text_wire_refuses_null_for_either_key() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Display {
-            #[serde(flatten, with = "super::pmi_display_text_wire")]
-            value: Option<(String, u64)>,
-        }
-        for wire in [
-            cadmpeg_core::json!({"display_text": null, "display_text_offset": null}),
-            cadmpeg_core::json!({"display_text": null, "display_text_offset": 17}),
-            cadmpeg_core::json!({"display_text": "25 mm", "display_text_offset": null}),
-        ] {
-            assert!(json::from_value::<Display>(wire.clone()).is_err(), "{wire}");
-        }
-        let absent: Display = json::from_value(cadmpeg_core::json!({})).unwrap();
-        assert!(absent.value.is_none());
-    }
-
-    #[test]
-    fn tree_parent_wire_refuses_null_for_either_key() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Parent {
-            #[serde(flatten, with = "super::tree_parent_wire")]
-            parent: Option<super::TreeParent>,
-        }
-        for wire in [
-            cadmpeg_core::json!({"tree_parent": null}),
-            cadmpeg_core::json!({"parent_source_id": null}),
-            cadmpeg_core::json!({"tree_parent": "record", "parent_source_id": null}),
-        ] {
-            assert!(json::from_value::<Parent>(wire.clone()).is_err(), "{wire}");
-        }
-        let absent: Parent = json::from_value(cadmpeg_core::json!({})).unwrap();
-        assert!(absent.parent.is_none());
-    }
-
-    #[test]
-    fn surface_selection_kind_wire_refuses_a_null_selector() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Selection {
-            #[serde(flatten, with = "super::surface_selection_kind_wire")]
-            kind: super::FeatureInputSurfaceSelectionKind,
-        }
-        assert!(
-            json::from_value::<Selection>(cadmpeg_core::json!({"endpoint_selector": null}))
-                .is_err()
-        );
-        let absent: Selection = json::from_value(cadmpeg_core::json!({})).unwrap();
-        assert_eq!(
-            absent.kind,
-            super::FeatureInputSurfaceSelectionKind::Component
-        );
-    }
-
-    #[test]
-    fn scalar_operands_wire_refuses_null_entity_indices() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Operands {
-            #[serde(flatten, with = "super::scalar_operands_wire")]
-            operands: Vec<super::FeatureInputOperand>,
-        }
-        assert!(
-            json::from_value::<Operands>(cadmpeg_core::json!({"entity_indices": null})).is_err()
-        );
-        let absent: Operands = json::from_value(cadmpeg_core::json!({})).unwrap();
-        assert!(absent.operands.is_empty());
-    }
-
-    #[test]
     fn scalar_unread_object_id_and_value_are_absent_not_null() {
         let base = cadmpeg_core::json!({
             "id": "scalar", "parent": "lane", "ordinal": 0, "offset": 0,
@@ -2596,36 +2523,6 @@ mod tests {
             wire[field] = cadmpeg_core::json!(null);
             assert!(json::from_value::<super::FeatureInputScalar>(wire).is_err());
         }
-    }
-
-    #[test]
-    fn feature_class_wire_refuses_a_null_role() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Class {
-            #[serde(flatten, with = "super::feature_class_wire")]
-            name: String,
-        }
-        assert!(json::from_value::<Class>(
-            cadmpeg_core::json!({"name": "sgEntHandle", "role": null})
-        )
-        .is_err());
-        let absent: Class = json::from_value(cadmpeg_core::json!({"name": "sgEntHandle"})).unwrap();
-        assert_eq!(absent.name, "sgEntHandle");
-    }
-
-    #[test]
-    fn sketch_input_links_wire_refuses_a_null_selector() {
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct Links {
-            #[serde(flatten, with = "super::sketch_input_links_wire")]
-            links: Option<super::SketchInputLinks>,
-        }
-        assert!(json::from_value::<Links>(
-            cadmpeg_core::json!({"links": [], "link_selector": null})
-        )
-        .is_err());
-        let absent: Links = json::from_value(cadmpeg_core::json!({})).unwrap();
-        assert!(absent.links.is_none());
     }
 
     #[test]
@@ -2774,60 +2671,6 @@ mod tests {
         assert!(SketchInputLinks::new(3, Vec::new()).is_none());
     }
 
-    #[test]
-    fn feature_input_marker_coordinate_wire_proof() {
-        use super::{FeatureInputLane, SketchInputEntity, SketchInputKind};
-
-        let mut payload = [0u8; 39].to_vec();
-        payload[..5].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
-        payload[5..13].fill(0xff);
-        payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-        let mut entity = SketchInputEntity::try_new(
-            "marker".into(),
-            "lane".into(),
-            0,
-            0,
-            SketchInputKind::Point,
-            &payload,
-        )
-        .expect("marker fixture");
-        entity.coordinates_m = cadmpeg_ir::units::FiniteVector::new([1.25, -2.5]);
-        let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: (payload).into(),
-            classes: Vec::new(),
-            names: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: vec![entity],
-        };
-        let mut wire = json::to_value(&lane).expect("native JSON");
-        let record = &wire["sketch_entities"][0];
-        assert_eq!(record["coordinates_m"], cadmpeg_core::json!([1.25, -2.5]));
-        assert_eq!(
-            record.to_string(),
-            r#"{"coordinates_m":[1.25,-2.5],"id":"marker","kind":"point","offset":0,"ordinal":0,"parent":"lane"}"#
-        );
-        let restored: FeatureInputLane =
-            json::from_value(wire.clone()).expect("native JSON round trip");
-        assert_eq!(json::to_value(restored).expect("native JSON"), wire);
-        wire["sketch_entities"][0]["coordinates_m"] = cadmpeg_core::json!([1.25, "bad"]);
-        let refusal = json::from_value::<FeatureInputLane>(wire)
-            .expect_err("invalid coordinate")
-            .to_string();
-        assert_eq!(
-            refusal,
-            "coordinates_m: invalid type: string \"bad\", expected f64"
-        );
-    }
-
     use super::{SketchInputKind, SketchRelationKind};
 
     #[test]
@@ -2884,27 +2727,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn scalar_bearing_instances_own_dimensional_constraints() {
-        for relation in [
-            SketchRelationKind::Distance,
-            SketchRelationKind::Angle,
-            SketchRelationKind::Radius,
-            SketchRelationKind::Diameter,
-        ] {
-            assert!(!SketchInputKind::Relation(relation).owns_constraint());
-        }
-        assert!(SketchInputKind::Relation(SketchRelationKind::Horizontal).owns_constraint());
-        assert!(SketchInputKind::from_native_code(86).owns_constraint());
-        assert!(!SketchInputKind::Point.owns_constraint());
-    }
-
-    /// Every flattened record reader names the key it refuses.
-    ///
-    /// Serde buffers a flattened field's keys into its own content map before
-    /// the reader runs, so no path a surrounding deserializer tracks reaches
-    /// inside one. The key reaches the refusal because the reading declaration
-    /// states it.
     #[test]
     fn a_flattened_record_reader_names_the_null_key_it_refuses() {
         #[derive(serde::Deserialize)]

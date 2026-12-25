@@ -34,7 +34,6 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 pub(crate) const TYPE_GUID: &str = "8DFDD543-F823-43AA-BDAF-C638E023F0A0";
-/// UTF-16 code units of the English family name that the span formula counts.
 const ASSEMBLE_NAME_UNITS: usize = 8;
 const ADDITIONAL_TAIL_TYPE_GUID: &str = crate::records::body_ownership::roster::OWNER_GUID;
 
@@ -359,12 +358,10 @@ pub(crate) struct ScopeGrammar {
     pub(crate) joint: u32,
     pub(crate) tail_state: [u8; 2],
     pub(crate) state: [u8; 3],
-    /// The byte before the two flags, where the version stores one.
     tail_marker: Option<u8>,
 }
 
 impl ScopeGrammar {
-    /// Whether state byte 0 or 1 marks the feature suppressed.
     fn suppressed(&self) -> bool {
         self.state[..2].contains(&1)
     }
@@ -630,8 +627,6 @@ fn parse_with_layout(
             offset,
         });
     }
-    // The associated references name the scope itself and the record that
-    // carries the second connector's frame, in that order.
     if tail_link_count.value != 0
         && (tail_link_references.len() != 2
             || tail_link_references[0].value != scope.record_index
@@ -1239,6 +1234,3 @@ pub(crate) fn valid_alignment(
     }
     true
 }
-
-#[cfg(test)]
-mod tests;

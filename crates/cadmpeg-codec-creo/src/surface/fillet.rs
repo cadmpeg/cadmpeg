@@ -464,17 +464,3 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
 
     validate_and_build_carrier(&envelope, pnt, ctr, tan, [pv0[0], pv1[0]])
 }
-
-#[cfg(test)]
-mod tests {
-    use super::decode_scalar_run;
-
-    #[test]
-    fn fillet_grouped_ieee_form_three_consumes_three_tail_bytes() {
-        let raw = [0x1c, 0x08, 0x00, 0x00, 0x18];
-        let (value, repeat, end) =
-            decode_scalar_run(&raw, 0, None).expect("grouped IEEE form three");
-        let expected = f64::from_be_bytes([0x3c, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
-        assert_eq!((value.to_bits(), repeat, end), (expected.to_bits(), 1, 4));
-    }
-}

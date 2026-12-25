@@ -60,13 +60,8 @@ const PROFILE_SET_CLASS: &str = "CLSID_JProfileSet";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Navigator {
-    /// No cluster-0 object is a part feature navigator.
     Absent,
-    /// A navigator object exists and does not parse, or names an object the
-    /// cluster does not hold.
     Unread,
-    /// The navigator's last-feature identifier and the features in
-    /// feature-tree order.
     Features {
         last: u32,
         listed: Vec<Listed>,
@@ -100,7 +95,6 @@ struct Section {
     kind: u32,
     owner: u32,
     last: u32,
-    /// Each pair of a link word and an object identifier.
     entries: Vec<(u32, u32)>,
 }
 
@@ -122,35 +116,19 @@ struct Entries {
 pub(crate) struct SectionList {
     last: u32,
     objects: Vec<u32>,
-    /// The section objects that are not items of the feature list. In a
-    /// predecessor chain, the objects that a listed mirror group stands for.
     apart: Vec<u32>,
-    /// The number of entries of the flat-pattern section.
     flat: usize,
-    /// Whether the synchronous section states no body.
     empty_synchronous: bool,
-    /// Where `last` names a section object that is not an item: the number of
-    /// items before it in build order.
     built: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// A part function and its function name; `None` where the stored block
-    /// does not read.
     Function(Option<String>),
-    /// A construction object and its function name; `None` where the object
-    /// does not hold exactly one.
     Construction(Option<String>),
-    /// A mirror copy or pattern.
     Group,
-    /// A feature-tree folder and its member object identifiers; `None` where
-    /// the member list does not read.
     Folder(Option<Vec<u32>>),
-    /// An object of another class.
     Other(String),
-    /// A listed object that the cluster does not hold or whose class the
-    /// type table does not name.
     Unreadable,
 }
 

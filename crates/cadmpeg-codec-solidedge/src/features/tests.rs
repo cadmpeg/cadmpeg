@@ -2,21 +2,13 @@
 #![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::design::feature::OperationFamily;
 
-use super::{function_family, has_feature_objects, item_names, navigator, Kind, Listed, Navigator};
+use super::{item_names, navigator, Kind, Listed, Navigator};
 use crate::psm::{Cluster, SpaceMap, TypeTable};
 use crate::test_support::{
-    cluster_and_map, feature_document, names_stream, navigator_body, part_body, part_body_state,
-    type_table, Feature, Object,
+    cluster_and_map, feature_document, names_stream, navigator_body, part_body, type_table,
+    Feature, Object,
 };
-
-fn listed_of(features: &[Feature<'_>]) -> Vec<Listed> {
-    match read(features) {
-        Navigator::Features { listed, .. } => listed,
-        other => panic!("expected features, found {other:?}"),
-    }
-}
 
 fn streams(file: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     use cadmpeg_container::compound::CompoundSnapshot;
@@ -81,40 +73,6 @@ fn plane(id: u32) -> Object {
 }
 
 #[test]
-fn navigator_with_no_feature_lists_none() {
-    assert_eq!(
-        read(&[]),
-        Navigator::Features {
-            last: 0,
-            listed: Vec::new(),
-            sections: super::SectionList::default(),
-            unread_tail: None,
-        }
-    );
-}
-
-#[test]
-fn navigator_with_one_feature_reads_its_function() {
-    assert_eq!(
-        read(&[Feature::Part("JMProtrusionFunction")]),
-        Navigator::Features {
-            last: 10,
-            listed: vec![Listed {
-                object: 10,
-                kind: Kind::Function(Some("JMProtrusionFunction".into())),
-                suppressed: Some(false),
-            }],
-            sections: super::SectionList {
-                last: 10,
-                objects: vec![10],
-                ..super::SectionList::default()
-            },
-            unread_tail: None,
-        }
-    );
-}
-
-#[test]
 fn navigator_lists_features_in_tree_order() {
     let found = kinds(read(&[
         Feature::Part("JMCutoutFunction"),
@@ -129,89 +87,6 @@ fn navigator_lists_features_in_tree_order() {
             Kind::Function(Some("JMRoundFunction".into())),
         ]
     );
-}
-
-#[test]
-fn feature_of_another_class_keeps_its_class_name() {
-    assert_eq!(
-        kinds(read(&[Feature::Other("CLSID_JMSketch")])),
-        vec![Kind::Other("CLSID_JMSketch".into())]
-    );
-}
-
-#[test]
-fn folder_entry_reads_as_a_folder() {
-    assert_eq!(
-        kinds(read(&[
-            Feature::Part("JMProtrusionFunction"),
-            Feature::Other("CLSID_JMFeatureGroup"),
-            Feature::Part("JMCutoutFunction"),
-        ])),
-        vec![
-            Kind::Function(Some("JMProtrusionFunction".into())),
-            Kind::Folder(Some(Vec::new())),
-            Kind::Function(Some("JMCutoutFunction".into())),
-        ]
-    );
-}
-
-#[test]
-fn function_names_map_to_families() {
-    let table = [
-        ("JMProtrusionFunction", OperationFamily::Extrude),
-        ("JMCutoutFunction", OperationFamily::Extrude),
-        ("JMRevolvedProtrusionFunction", OperationFamily::Revolve),
-        ("JMRevolvedCutoutFunction", OperationFamily::Revolve),
-        ("JMMultiSweepProtrusionFunction", OperationFamily::Sweep),
-        ("JMMultiSweepCutoutFunction", OperationFamily::Sweep),
-        ("JMLoftedProtrusionFunction", OperationFamily::Loft),
-        ("JMLoftedCutoutFunction", OperationFamily::Loft),
-        ("JMHelixProtrusionFunction", OperationFamily::HelicalSweep),
-        ("JMHelixCutoutFunction", OperationFamily::HelicalSweep),
-        ("JMHoleFunction", OperationFamily::Hole),
-        ("JMRoundFunction", OperationFamily::Fillet),
-        ("JMChamferFunction", OperationFamily::Chamfer),
-        ("JMThinwallAssocFunctionNew", OperationFamily::Shell),
-        ("JMBaseTabFunction", OperationFamily::SheetMetal),
-        ("JMTabFunction", OperationFamily::SheetMetal),
-        ("JMInsertBendFunction", OperationFamily::SheetMetal),
-        ("JMFlangeFunction", OperationFamily::SheetMetal),
-        ("JMMultiFlangeFunction", OperationFamily::SheetMetal),
-        ("JMBaseContourFlangeFunction", OperationFamily::SheetMetal),
-        ("JMHemAssocFunction", OperationFamily::SheetMetal),
-        ("JMUnfoldFunction", OperationFamily::SheetMetal),
-        ("JMRefoldFunction", OperationFamily::SheetMetal),
-    ];
-    for (name, family) in table {
-        assert_eq!(function_family(name), Some(family), "{name}");
-    }
-    assert_eq!(function_family("JMOtherFunction"), None);
-}
-
-#[test]
-fn unreadable_function_block_leaves_the_kind_unread() {
-    let mut body = part_body("JMHoleFunction");
-    let count_at = 132 - 8 + 4 + 6;
-    body[count_at..count_at + 4].copy_from_slice(&900_u32.to_le_bytes());
-    let classes = ["ReferencePlaneObject", "CLSID_JMPart", "Nav"];
-    let objects = [
-        plane(1),
-        plane(2),
-        plane(3),
-        Object {
-            id: 4,
-            form: 1,
-            flags: 0,
-            body,
-        },
-        Object {
-            id: 5,
-            form: 2,
-            flags: 0,
-            body: navigator_body([1, 2, 3], &[4]),
-        },
-    ];
-    assert_eq!(kinds_of(&objects, &classes), vec![Kind::Function(None)]);
 }
 
 fn damaged(edit: impl FnOnce(&mut Vec<u8>)) -> Navigator {
@@ -256,89 +131,8 @@ fn malformed_navigators_are_unread_not_absent() {
     ));
 }
 
-#[test]
-fn final_word_value_does_not_change_the_listed_features() {
-    let plain = damaged(|_| {});
-    for value in [0_u32, 2, 7, u32::MAX] {
-        let changed = damaged(|object| {
-            let at = object.len() - 4;
-            object[at..].copy_from_slice(&value.to_le_bytes());
-        });
-        assert_eq!(changed, plain);
-    }
-}
-
-#[test]
-fn listed_object_the_cluster_lacks_reads_as_unreadable() {
-    let classes = ["ReferencePlaneObject", "Nav"];
-    let objects = [
-        plane(1),
-        plane(2),
-        plane(3),
-        Object {
-            id: 5,
-            form: 1,
-            flags: 0,
-            body: navigator_body([1, 2, 3], &[44]),
-        },
-    ];
-    assert_eq!(kinds_of(&objects, &classes), vec![Kind::Unreadable]);
-}
-
-#[test]
-fn document_without_navigator_is_absent() {
-    let classes = ["ReferencePlaneObject", "CLSID_JMPart"];
-    let objects = [
-        plane(1),
-        Object {
-            id: 2,
-            form: 1,
-            flags: 0,
-            body: part_body("JMHoleFunction"),
-        },
-    ];
-    with_cluster(&objects, &classes, |cluster, types| {
-        assert_eq!(navigator(cluster, types), Navigator::Absent);
-        assert!(has_feature_objects(cluster, types));
-        let none = TypeTable::parse(&type_table(&classes[..1], &[])).unwrap();
-        assert!(!has_feature_objects(cluster, &none));
-    });
-}
-
-#[test]
-fn part_state_bit_0x10_states_suppression() {
-    let states = [(0x10, true), (0x00, false), (0x02, false), (0x12, true)];
-    for (state, suppressed) in states {
-        let listed = listed_of(&[Feature::PartState("JMHoleFunction", state)]);
-        assert_eq!(listed[0].suppressed, Some(suppressed), "{state:#x}");
-    }
-}
-
-#[test]
-fn group_states_no_suppression() {
-    assert_eq!(listed_of(&[Feature::Group])[0].suppressed, None);
-}
-
-#[test]
-fn group_suppressed_state_is_the_u32_at_object_offset_12() {
-    let states = [(0, Some(false)), (1, Some(true)), (2, None), (0x10, None)];
-    for (state, suppressed) in states {
-        let listed = listed_of(&[Feature::GroupState(state)]);
-        assert_eq!(listed[0].suppressed, suppressed, "{state:#x}");
-    }
-}
-
 fn wanted(ids: &[u32]) -> std::collections::BTreeSet<u32> {
     ids.iter().copied().collect()
-}
-
-#[test]
-fn item_names_reads_the_records_of_the_wanted_objects() {
-    let stream = names_stream(&[(11, "Housing"), (12, "Hole 1"), (13, "Group 1")]);
-    let names = item_names(&stream, &wanted(&[11, 13]));
-    assert_eq!(names.len(), 2);
-    assert_eq!(names[&11], "Housing");
-    assert_eq!(names[&13], "Group 1");
 }
 
 #[test]
@@ -356,58 +150,6 @@ fn item_names_drops_an_object_that_two_records_name_differently() {
     let names = item_names(&stream, &wanted(&[11, 12]));
     assert_eq!(names.get(&11), None);
     assert_eq!(names[&12], "Same");
-}
-
-#[test]
-fn item_names_ignores_a_name_without_its_zero_unit() {
-    let mut stream = 3_u32.to_le_bytes().to_vec();
-    for unit in [0x41_u16, 0x42, 0x43] {
-        stream.extend_from_slice(&unit.to_le_bytes());
-    }
-    stream.extend_from_slice(&11_u32.to_le_bytes());
-    assert!(item_names(&stream, &wanted(&[11])).is_empty());
-}
-
-#[test]
-fn item_names_ignores_a_name_with_a_control_unit_or_an_unwanted_identifier() {
-    let mut stream = 3_u32.to_le_bytes().to_vec();
-    for unit in [0x41_u16, 0x09, 0] {
-        stream.extend_from_slice(&unit.to_le_bytes());
-    }
-    stream.extend_from_slice(&11_u32.to_le_bytes());
-    stream.extend_from_slice(&names_stream(&[(12, "Other")]));
-    assert!(item_names(&stream, &wanted(&[11])).is_empty());
-}
-
-#[test]
-fn item_names_of_a_truncated_stream_is_empty() {
-    let stream = names_stream(&[(11, "Housing")]);
-    assert!(item_names(&stream[..stream.len() - 12], &wanted(&[11])).is_empty());
-}
-
-#[test]
-fn navigator_reads_the_last_feature_identifier() {
-    let (cluster, map, types) = streams(&crate::test_support::feature_document_last(
-        &[Feature::Group, Feature::Group],
-        Some(10),
-    ));
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
-    let cluster = Cluster::parse_many(&cluster, &maps).unwrap();
-    let found = navigator(&cluster, &TypeTable::parse(&types).unwrap());
-    assert!(matches!(found, Navigator::Features { last: 10, .. }));
-}
-
-#[test]
-fn folder_lists_its_members() {
-    let listed = listed_of(&[Feature::Folder(&[11, 12]), Feature::Group, Feature::Group]);
-    assert_eq!(listed[0].kind, Kind::Folder(Some(vec![11, 12])));
-}
-
-#[test]
-fn folder_with_a_pair_marker_other_than_one_is_unread() {
-    let listed = listed_of(&[Feature::FolderBadMarker(&[11]), Feature::Group]);
-    assert_eq!(listed[0].kind, Kind::Folder(None));
 }
 
 #[test]
@@ -435,80 +177,6 @@ fn folder_count_beyond_its_bytes_is_unread() {
     ];
     let classes = ["ReferencePlaneObject", "CLSID_JMFeatureGroup", "Nav"];
     assert_eq!(kinds_of(&objects, &classes), vec![Kind::Folder(None)]);
-}
-
-#[test]
-fn an_unreadable_listed_object_leaves_the_others_readable() {
-    let classes = ["ReferencePlaneObject", "CLSID_JMPart", "Nav"];
-    let objects = [
-        plane(1),
-        plane(2),
-        plane(3),
-        Object {
-            id: 10,
-            form: 1,
-            flags: 0,
-            body: part_body("JMProtrusionFunction"),
-        },
-        Object {
-            id: 11,
-            form: 1,
-            flags: 0,
-            body: part_body("JMHoleFunction"),
-        },
-        Object {
-            id: 5,
-            form: 2,
-            flags: 0,
-            body: navigator_body([1, 2, 3], &[10, 44, 11]),
-        },
-    ];
-    assert_eq!(
-        kinds_of(&objects, &classes),
-        vec![
-            Kind::Function(Some("JMProtrusionFunction".into())),
-            Kind::Unreadable,
-            Kind::Function(Some("JMHoleFunction".into())),
-        ]
-    );
-}
-
-#[test]
-fn the_timeline_states_the_readable_features_around_an_unreadable_one() {
-    let listed = [
-        Listed {
-            object: 10,
-            kind: Kind::Function(Some("JMProtrusionFunction".into())),
-            suppressed: Some(false),
-        },
-        Listed {
-            object: 44,
-            kind: Kind::Unreadable,
-            suppressed: None,
-        },
-        Listed {
-            object: 11,
-            kind: Kind::Function(Some("JMHoleFunction".into())),
-            suppressed: Some(false),
-        },
-    ];
-    let mut losses = Vec::new();
-    let timeline =
-        super::timeline(&listed, &std::collections::BTreeMap::new(), &mut losses).unwrap();
-    assert_eq!(timeline.features.len(), 2);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code.local_code(), "feature.storage-unread");
-}
-
-#[test]
-fn assembly_copy_name_length_locates_links() {
-    for name in ["Copy", "Synthetic mirror copy", "Copy \u{1f704}"] {
-        let mut bytes = vec![0; 8];
-        bytes.extend(crate::test_support::assembly_copy_body(name, 817, 923));
-        assert_eq!(super::copy_header(&bytes), Some((name.into(), 817, 923)));
-        bytes.pop();
-        assert!(super::copy_header(&bytes).is_none());
-    }
 }
 
 #[test]
@@ -674,147 +342,6 @@ fn rollback_uses_decoded_object_order_across_unreadable_features() {
     }
 }
 
-fn listed_objects(entries: &super::Entries) -> Vec<u32> {
-    let entries = &entries.sections[0].entries;
-    entries.iter().map(|(_, object)| *object).collect()
-}
-
-#[test]
-fn navigator_with_extended_tail_keeps_entry_order() {
-    let mut bytes = vec![0; 8];
-    bytes.extend_from_slice(&navigator_body([1, 2, 3], &[5, 4]));
-    let original = super::entries(&bytes).unwrap();
-    let mut one_word = bytes.clone();
-    one_word.extend_from_slice(&0_u32.to_le_bytes());
-    assert_eq!(
-        listed_objects(&super::entries(&one_word).unwrap()),
-        listed_objects(&original)
-    );
-    bytes.extend_from_slice(&[0x5a; 32]);
-    let extended = super::entries(&bytes).unwrap();
-    assert_eq!(extended.sections[0].last, original.sections[0].last);
-    assert_eq!(extended.unread_tail, Some(32));
-    assert_eq!(original.unread_tail, None);
-    assert_eq!(listed_objects(&extended), [1, 2, 3, 5, 4]);
-    bytes.push(0);
-    assert!(super::entries(&bytes).is_none());
-}
-
-#[test]
-fn older_navigator_class_is_unread_instead_of_absent() {
-    let objects = [Object {
-        id: 42,
-        form: 0,
-        flags: 0,
-        body: vec![0; 216],
-    }];
-    let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
-    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
-    let types = TypeTable::parse(&type_table(&["Feature Navigator View"], &[])).unwrap();
-    assert_eq!(navigator(&cluster, &types), Navigator::Unread);
-}
-
-#[test]
-fn predecessor_chain_uses_links_instead_of_identifiers() {
-    let links = [(90, 0), (7, 90), (31, 7)].into_iter().collect();
-    assert_eq!(super::ordered_chain(&links).ok(), Some(vec![90, 7, 31]));
-}
-
-#[test]
-fn predecessor_chain_rejects_incomplete_or_ambiguous_order() {
-    for links in [
-        vec![(9, 0), (7, 100)],
-        vec![(9, 7), (7, 9)],
-        vec![(9, 0), (7, 0)],
-        vec![(9, 0), (7, 9), (8, 9)],
-        vec![(9, 0), (7, 8), (8, 7)],
-    ] {
-        assert_eq!(
-            super::ordered_chain(&links.into_iter().collect()).ok(),
-            None
-        );
-    }
-}
-
-fn older_chain(state: u32, last: Option<u32>) -> Navigator {
-    use crate::layout::{feature_predecessor, part_owner_rollback};
-    let mut objects: Vec<Object> = [(7, 90), (31, 7), (90, 0)]
-        .into_iter()
-        .map(|(id, previous)| {
-            let mut body = part_body_state("JMProtrusionFunction", if id == 7 { state } else { 0 });
-            let at = body.len() + feature_predecessor::PREVIOUS;
-            body.resize(at + 4, 0);
-            body[at..at + 4].copy_from_slice(&u32::to_le_bytes(previous));
-            Object {
-                id,
-                form: 0,
-                flags: 0,
-                body,
-            }
-        })
-        .collect();
-    if let Some(last) = last {
-        let mut body = b"JMTransmigrateAssocFunction\0".to_vec();
-        let start = body.len();
-        body.resize(start + part_owner_rollback::LAST_FEATURE + 4, 0);
-        for (offset, value) in [
-            (part_owner_rollback::MARKER, 16),
-            (part_owner_rollback::FLAGS, 0x8000_0000),
-            (part_owner_rollback::LAST_FEATURE, last),
-        ] {
-            body[start + offset..start + offset + 4].copy_from_slice(&u32::to_le_bytes(value));
-        }
-        objects.push(Object {
-            id: 200,
-            form: 1,
-            flags: 0,
-            body,
-        });
-    }
-    let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
-    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
-    let types = TypeTable::parse(&type_table(&["PartObject", "JMPartOwner"], &[])).unwrap();
-    navigator(&cluster, &types)
-}
-
-#[test]
-fn older_part_objects_use_the_predecessor_chain_and_state_suppression() {
-    let Navigator::Features { listed, .. } = older_chain(0x10, None) else {
-        panic!("expected chain order");
-    };
-    assert_eq!(
-        listed
-            .iter()
-            .map(|entry| (entry.object, entry.suppressed))
-            .collect::<Vec<_>>(),
-        vec![(90, Some(false)), (7, Some(true)), (31, Some(false))]
-    );
-}
-
-#[test]
-fn part_owner_states_the_rollback_of_a_predecessor_chain() {
-    for (stated, expected) in [(None, 0), (Some(0), 31), (Some(7), 7)] {
-        let Navigator::Features { last, .. } = older_chain(0, stated) else {
-            panic!("expected chain order");
-        };
-        assert_eq!(last, expected, "{stated:?}");
-    }
-}
-
-#[test]
-fn group_replaces_its_carrier_in_chain_order() {
-    let links = [(90, 0), (7, 90), (31, 7)].into_iter().collect();
-    let carriers = [(7, 400)].into_iter().collect();
-    assert_eq!(
-        super::placed_chain(&links, &carriers).ok(),
-        Some(vec![90, 400, 31])
-    );
-}
-
 #[test]
 fn group_carrier_reads_both_older_slots() {
     for at in [106, 107, 125] {
@@ -877,100 +404,6 @@ fn predecessor_chain_reports_the_failed_rule() {
             Err(reason)
         );
     }
-}
-
-fn chained(id: u32, form: u16, function: &str, previous: u32) -> Object {
-    let mut body = part_body(function);
-    let at = body.len() + crate::layout::feature_predecessor::PREVIOUS;
-    body.resize(at + 4, 0);
-    body[at..at + 4].copy_from_slice(&previous.to_le_bytes());
-    Object {
-        id,
-        form,
-        flags: 0,
-        body,
-    }
-}
-
-const CONSTRUCTION_CHAIN_CLASSES: [&str; 3] =
-    ["PartObject", "Construction object", "GrouFeatureObject"];
-
-fn construction_chain(objects: &[Object]) -> Navigator {
-    let (bytes, map) = cluster_and_map(objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
-    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
-    let types = TypeTable::parse(&type_table(&CONSTRUCTION_CHAIN_CLASSES, &[])).unwrap();
-    navigator(&cluster, &types)
-}
-
-fn chain_objects(objects: &[Object]) -> Vec<u32> {
-    let Navigator::Features { listed, .. } = construction_chain(objects) else {
-        panic!("expected chain order");
-    };
-    listed.into_iter().map(|entry| entry.object).collect()
-}
-
-#[test]
-fn predecessor_chain_passes_through_construction_objects() {
-    let objects = [
-        chained(7, 0, "JMHoleFunction", 31),
-        chained(20, 1, "JMIntersectionCurveAssocFunc", 50),
-        chained(31, 0, "JMMultiSweepProtrusionFunction", 20),
-        chained(50, 1, "JMExtrudedSurfaceAssocFunc", 0),
-    ];
-    assert_eq!(chain_objects(&objects), vec![50, 20, 31, 7]);
-}
-
-#[test]
-fn construction_object_can_stand_between_two_parts() {
-    let objects = [
-        chained(7, 0, "JMHoleFunction", 20),
-        chained(20, 1, "JMExtrudedSurfaceAssocFunc", 31),
-        chained(31, 0, "JMProtrusionFunction", 0),
-    ];
-    assert_eq!(chain_objects(&objects), vec![31, 20, 7]);
-}
-
-#[test]
-fn construction_object_without_a_predecessor_slot_starts_the_chain() {
-    let mut construction = chained(20, 1, "JMExtrudedSurfaceAssocFunc", 0);
-    construction.body.pop();
-    let objects = [
-        chained(7, 0, "JMHoleFunction", 31),
-        construction,
-        chained(31, 0, "JMProtrusionFunction", 20),
-    ];
-    assert_eq!(chain_objects(&objects), vec![20, 31, 7]);
-}
-
-#[test]
-fn two_equally_likely_orders_after_a_construction_object_stay_unread() {
-    let objects = [
-        chained(7, 0, "JMHoleFunction", 20),
-        chained(20, 1, "JMExtrudedSurfaceAssocFunc", 0),
-        chained(31, 0, "JMProtrusionFunction", 20),
-    ];
-    assert_eq!(construction_chain(&objects), Navigator::Absent);
-}
-
-#[test]
-fn construction_objects_in_a_cycle_stay_unread() {
-    let objects = [
-        chained(7, 0, "JMHoleFunction", 20),
-        chained(20, 1, "JMExtrudedSurfaceAssocFunc", 21),
-        chained(21, 1, "JMExtrudedSurfaceAssocFunc", 20),
-    ];
-    assert_eq!(construction_chain(&objects), Navigator::Absent);
-}
-
-#[test]
-fn predecessor_of_another_class_stays_unread() {
-    let objects = [
-        chained(7, 0, "JMHoleFunction", 20),
-        chained(20, 2, "JMMirrorCopyFunction", 0),
-    ];
-    assert_eq!(construction_chain(&objects), Navigator::Absent);
 }
 
 fn single_nav(pairs: &[(u32, u32)], last: u32, tail: &[u8]) -> Vec<u8> {

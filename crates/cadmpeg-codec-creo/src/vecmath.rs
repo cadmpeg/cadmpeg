@@ -47,9 +47,6 @@ pub(crate) fn scale(vector: [f64; 3], factor: f64) -> [f64; 3] {
     <[f64; 3]>::from(Vector3::from(vector).scale(factor))
 }
 
-/// The components of an admitted direction divided by its length. This is the
-/// arithmetic of [`normalize`]; an admitted direction's length is within `1e-9`
-/// of one, so there is no degenerate length to refuse.
 pub(crate) fn unit_length(direction: UnitVector3) -> [f64; 3] {
     <[f64; 3]>::from(*direction.to_unit_length().as_raw())
 }

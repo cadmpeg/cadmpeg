@@ -3,7 +3,6 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LegacyTypeCode {
-    /// Type 0 object node.
     Object,
     /// Type 1 signed decimal integer.
     Integer,
@@ -13,19 +12,14 @@ pub(crate) enum LegacyTypeCode {
     NullableString,
     /// Type 4 byte-string scalar, including literal `NULL` bytes.
     ByteString,
-    /// Type 5 unsigned decimal integer.
     Unsigned5,
     /// Type 6 compact real.
     Real6,
-    /// Type 7 unsigned decimal integer.
     Unsigned7,
-    /// Type 9 unsigned decimal integer.
     Unsigned9,
     /// Type 10 nullable byte-string scalar or array.
     String,
-    /// Type 11 unsigned decimal integer.
     Unsigned11,
-    /// A declaration code outside the defined grammars.
     Other(UnknownTypeCode),
 }
 

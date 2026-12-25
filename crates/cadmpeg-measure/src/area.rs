@@ -27,7 +27,6 @@ use crate::reason::UnavailableReason;
 use crate::region::{ClosedRegion, LoopIntegral, LoopShape, Region};
 use crate::tolerance::{LOOP_DEGENERATE_RELATIVE_AREA, QUADRATURE_ACCEPTANCE_RELATIVE};
 
-/// An area and its quadrature error estimate.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Area {
     pub(crate) value: f64,
@@ -46,8 +45,6 @@ fn antiderivative(chart: &Chart, v: f64) -> Measure<f64> {
     chart.area_antiderivative(v).ok_or_else(elliptic_cone)
 }
 
-/// Whether the chart has no closed form, so its area integrals run the
-/// generic quadrature.
 fn needs_generic_quadrature(chart: &Chart<'_>) -> bool {
     matches!(
         chart,
@@ -84,9 +81,6 @@ pub(crate) fn loop_integral_with_bases(
     cut_loop_integral(eval, chart, resolved, base, None, scale)
 }
 
-/// Loop integral for sign and non-degeneracy classification only. Uses a
-/// certified coarse G3/K7 pass on generic charts and falls back to exact
-/// [`loop_integral`] whenever the result is uncertain. Returns `(integral, exact)`.
 #[cfg(test)]
 pub(crate) fn loop_integral_for_classification(
     eval: &Eval<'_, '_>,
@@ -761,10 +755,6 @@ pub(crate) fn domain_area_with_bases(
     })
 }
 
-/// The area of a region: each loop oriented by its role and moved to the
-/// region's common base, plus the whole domain when the region reaches the
-/// domain's natural edges. A contractible loop's integral does not depend
-/// on its base, so only loops with a net shift are moved.
 pub(crate) fn region_area_with_bases(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,

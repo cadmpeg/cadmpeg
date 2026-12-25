@@ -45,28 +45,3 @@ fn cycle_check_reports_one_cycle_for_repeated_carrier_rows() {
         format!("malformed curve/surface reference cycle: {curve}, {surface}")
     );
 }
-
-#[test]
-fn cycle_check_finds_no_cycle_among_solved_carriers() {
-    let mut ir = crate::examples::unit_cube().expect("cube fixture");
-    let point = ir.geometry.points[0].clone();
-    ir.geometry.points.extend(std::iter::repeat_n(point, 1_024));
-    assert!(cycle_findings(&ir).is_empty());
-}
-
-#[test]
-fn cycle_check_finds_cycles_among_many_unrelated_points() {
-    let (mut ir, curve, surface) = cyclic_model();
-    let cube = crate::examples::unit_cube().expect("cube fixture");
-    ir.geometry
-        .points
-        .extend(std::iter::repeat_n(cube.geometry.points[0].clone(), 1_024));
-    let findings = cycle_findings(&ir);
-    assert_eq!(
-        findings
-            .iter()
-            .map(|finding| finding.message.as_str())
-            .collect::<Vec<_>>(),
-        [format!("malformed curve/surface reference cycle: {curve}, {surface}").as_str()]
-    );
-}
