@@ -71,11 +71,12 @@ mod binder;
 mod body;
 pub(crate) mod cell_content;
 mod chamfer_side;
-pub(crate) mod clone;
+mod clone;
 mod combine;
 mod corner_relief;
 mod curve;
 mod datum;
+pub(crate) mod draft;
 mod dressup;
 mod edge_sizes;
 mod extrude;
@@ -86,6 +87,7 @@ mod helical_sweep;
 mod hole;
 pub(crate) use hole::freecad_program_version;
 mod loft;
+mod named_parameters;
 pub(crate) mod names;
 pub(crate) mod neutral;
 mod offset_parameters;
@@ -484,6 +486,7 @@ pub(crate) fn transfer(
     append_property_expression_parameters(&mut reads, objects, &properties_by_owner, &names)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     flag_parameters::append(ctx, &mut reads, objects, &properties_by_owner)?;
+    named_parameters::append(ctx, &mut reads, objects, &properties_by_owner, &names)?;
     let read = FileParameters {
         parameters: reads,
         sheets,
@@ -1333,6 +1336,7 @@ fn append_operation_parameters(
         "Occurrences",
         "Occurrences2",
         "Factor",
+        "MapPathParameter",
         "Pitch",
         "Turns",
         "Growth",
@@ -1414,6 +1418,13 @@ fn append_operation_parameters(
         {
             continue;
         }
+        // Every attached object stores it, and only one mode reads it.
+        if property.name == "MapPathParameter"
+            && self::property(properties, "MapMode").and_then(crate::attachment::map_mode_name)
+                != Some("NormalToEdge")
+        {
+            continue;
+        }
         if known.contains(&property.name) {
             continue;
         }
@@ -1433,6 +1444,7 @@ fn append_operation_parameters(
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
             || (sheet_metal::is_neutral_factor(&property.name)
                 && class_names.contains(&property.name.as_str()))
+            || property.name == "MapPathParameter"
             || matches!(property.name.as_str(), "Turns" | "Rotations")
         {
             parameter.value = Some(StoredValue::Real(value));
@@ -4909,7 +4921,7 @@ fn is_spreadsheet(kind: &str) -> bool {
 }
 
 /// Whether the design reads `object` as a feature by itself: by its class, or
-/// as a clone.
+/// as an object that `Draft` made.
 fn is_feature_object(
     object: &ObjectRecord,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -4917,7 +4929,7 @@ fn is_feature_object(
     is_design_object(&object.type_name)
         || properties_by_owner
             .get(object.id().as_str())
-            .is_some_and(|owned| clone::is_clone(object, owned))
+            .is_some_and(|owned| draft::is_feature(object, owned))
 }
 
 pub(crate) fn is_design_object(kind: &str) -> bool {

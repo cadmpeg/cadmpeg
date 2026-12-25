@@ -80,6 +80,8 @@ pub(crate) struct Walk {
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     /// What each component of a reference names, with the position after it, in stream order.
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
+    /// What the components of each object list of a fillet name, by the tag position of the list.
+    pub(crate) fillet_lists: Vec<reader::WalkedList>,
     /// The edge references whose every entry has a list, by the place of their marker.
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     /// Every `moEndSpec_c` object read, in stream order.
@@ -92,6 +94,8 @@ pub(crate) struct Walk {
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     /// The sketch lines that references name and hold.
     pub(crate) lines: Vec<reader::WalkedLine>,
+    /// The values of the cosmetic threads read, in stream order.
+    pub(crate) thread_values: Vec<reader::ThreadValues>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The counted lists of references read, in stream order.
@@ -103,6 +107,11 @@ pub(crate) struct Walk {
     /// The macro features that take the mesh of another feature, with the number of that feature,
     /// and those that hold a mesh of their own.
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
+    /// The lengths that `moDisplayDistanceDim_c` objects show, in metres, each with the position of its
+    /// object, and none for a display object of another class.
+    pub(crate) displayed: Vec<(usize, Option<f64>)>,
+    /// The numbers of the child features that each feature object names, by its own number.
+    pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
@@ -481,14 +490,18 @@ fn read<'b>(
         edge_refs: r.edge_refs,
         entities: r.entity_reads,
         contexts: r.contexts,
+        fillet_lists: r.fillet_lists,
         threads: r.threads,
         flat_faces: r.flat_faces,
         lines: r.lines,
+        thread_values: r.thread_values,
         reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
+        displayed: r.displayed,
+        feature_children: r.feature_children,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,

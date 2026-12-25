@@ -126,6 +126,33 @@ pub(crate) fn rows(
     Ok(all)
 }
 
+/// The loss of the rows whose cell toggles a timeline item that has linked
+/// features (`linked`): the cell toggles these features too, and the row states
+/// it only for the item.
+pub(crate) fn linked_features_unstated(
+    rows: &[Configuration],
+    linked: &BTreeMap<FeatureId, BTreeSet<FeatureId>>,
+) -> Option<LossNote> {
+    let unstated = rows
+        .iter()
+        .filter(|row| !row.active)
+        .flat_map(|row| {
+            row.features
+                .keys()
+                .filter_map(|item| linked.get(item))
+                .flatten()
+                .map(move |feature| format!("{feature} in {}", row.id))
+        })
+        .collect::<Vec<_>>();
+    (!unstated.is_empty()).then(|| {
+        F3dLossCode::ConfigurationOverrideUnstated.note(format!(
+            "{} linked feature(s) take the suppression of a timeline item that a configuration cell toggles, and their rows state it only for the item: {}",
+            unstated.len(),
+            unstated.join("; ")
+        ))
+    })
+}
+
 /// Each row takes its place in the one table that holds rows. A document in
 /// `hosted`, or one `scopes` does not key, has no scope of its own.
 /// `features` holds the ids of the scopes' features and `parameters`

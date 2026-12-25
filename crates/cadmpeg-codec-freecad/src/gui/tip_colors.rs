@@ -5,7 +5,7 @@
 //! face. The Tip's face index applies to the Body only where both stored shapes
 //! list the same faces in the same order, so the two shapes are compared.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -215,16 +215,14 @@ pub(super) fn bind(
                     continue;
                 };
                 plan.bindings.push(AppearanceBinding {
-                    id: binding_id(format_args!(
-                        "fcstd:appearance:binding#tip-material:{body_key}:{binding_index}"
-                    ))?,
-                    target: AppearanceTarget::Face(ir.geometry.faces[position].id.clone()).into(),
-                    appearance: appearance.clone(),
-                    precedence: None,
                     source_entity_id: Some(tip.to_owned()),
-                    visible: None,
-                    channels: BTreeMap::new(),
-                    native_ref: None,
+                    ..AppearanceBinding::new(
+                        binding_id(format_args!(
+                            "fcstd:appearance:binding#tip-material:{body_key}:{binding_index}"
+                        ))?,
+                        AppearanceTarget::Face(ir.geometry.faces[position].id.clone()),
+                        appearance.clone(),
+                    )
                 });
                 binding_index += 1;
             }

@@ -9,14 +9,14 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::placement::Placement;
 use super::surface::canal::CanalColumn;
 use super::surface::{Chart, Partials, SecondPartials};
 use crate::context::Eval;
-use crate::failure::Measure;
+use crate::failure::{Measure, MeasureFailure};
+use crate::reason::UnavailableReason;
 use crate::report::PlacementClass;
 use crate::tolerance::{ANALYTIC_INNER_ROUNDING_UNITS, DOMAIN_ROUNDOFF_RELATIVE};
 
@@ -33,6 +33,7 @@ pub(crate) struct Column<'a, 'ir> {
     chart: &'a Chart<'ir>,
     at: f64,
     along_u: bool,
+    analytic_trig: Option<(f64, f64)>,
     isoline: Option<Isoline<'a>>,
     canal: Option<CanalColumn>,
 }
@@ -177,10 +178,23 @@ impl<'a, 'ir> Column<'a, 'ir> {
             Chart::Canal(canal) => Some(canal.column(eval, u)?),
             _ => None,
         };
+        let analytic_trig = match chart {
+            Chart::Cylinder(_) | Chart::Cone(_) | Chart::Sphere(_) => Some(u.sin_cos()),
+            Chart::Torus(torus) => {
+                let std_u = if torus.reversed {
+                    u + std::f64::consts::PI
+                } else {
+                    u
+                };
+                Some(std_u.sin_cos())
+            }
+            _ => None,
+        };
         Ok(Self {
             chart,
             at: u,
             along_u: false,
+            analytic_trig,
             isoline,
             canal,
         })
@@ -231,6 +245,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
             chart,
             at: v,
             along_u: true,
+            analytic_trig: None,
             isoline,
             canal: None,
         })
@@ -406,6 +421,18 @@ impl<'a, 'ir> Column<'a, 'ir> {
             if let Some(partials) = isoline.partials::<POINT>(eval, s)? {
                 return Ok(partials);
             }
+        }
+        if let Some(trig) = self.analytic_trig {
+            return self
+                .chart
+                .closed_partials_with_u_trig(self.at, s, trig)
+                .ok_or_else(|| {
+                    MeasureFailure::unavailable(
+                        UnavailableReason::EvaluationNoValue,
+                        None,
+                        "the chart has no closed form".to_owned(),
+                    )
+                });
         }
         if self.along_u {
             self.chart.partials(eval, s, self.at)
@@ -641,22 +668,92 @@ impl<'a> Isoline<'a> {
                         twice_across.push(second);
                     }
                 } else {
-                    for j in j_lo..=j_hi {
-                        let mut control = [0.0, 0.0, 0.0, 1.0];
-                        let mut partial = [0.0; 4];
-                        for (r, row) in active_rows.iter().enumerate() {
-                            let pole = row[j].get();
-                            let val = values[r];
-                            let slp = slopes[r];
-                            control[0] += val * pole.x;
-                            control[1] += val * pole.y;
-                            control[2] += val * pole.z;
-                            partial[0] += slp * pole.x;
-                            partial[1] += slp * pole.y;
-                            partial[2] += slp * pole.z;
+                    match active_rows {
+                        [r0, r1] => {
+                            let (v0, v1) = (values[0], values[1]);
+                            let (s0, s1) = (slopes[0], slopes[1]);
+                            for (a, b) in r0[j_lo..=j_hi].iter().zip(&r1[j_lo..=j_hi]) {
+                                let (p0, p1) = (a.get(), b.get());
+                                controls.push([
+                                    v0 * p0.x + v1 * p1.x,
+                                    v0 * p0.y + v1 * p1.y,
+                                    v0 * p0.z + v1 * p1.z,
+                                    1.0,
+                                ]);
+                                across.push([
+                                    s0 * p0.x + s1 * p1.x,
+                                    s0 * p0.y + s1 * p1.y,
+                                    s0 * p0.z + s1 * p1.z,
+                                    0.0,
+                                ]);
+                            }
                         }
-                        controls.push(control);
-                        across.push(partial);
+                        [r0, r1, r2] => {
+                            let (v0, v1, v2) = (values[0], values[1], values[2]);
+                            let (s0, s1, s2) = (slopes[0], slopes[1], slopes[2]);
+                            for ((a, b), c) in r0[j_lo..=j_hi]
+                                .iter()
+                                .zip(&r1[j_lo..=j_hi])
+                                .zip(&r2[j_lo..=j_hi])
+                            {
+                                let (p0, p1, p2) = (a.get(), b.get(), c.get());
+                                controls.push([
+                                    (v0 * p0.x + v1 * p1.x) + v2 * p2.x,
+                                    (v0 * p0.y + v1 * p1.y) + v2 * p2.y,
+                                    (v0 * p0.z + v1 * p1.z) + v2 * p2.z,
+                                    1.0,
+                                ]);
+                                across.push([
+                                    (s0 * p0.x + s1 * p1.x) + s2 * p2.x,
+                                    (s0 * p0.y + s1 * p1.y) + s2 * p2.y,
+                                    (s0 * p0.z + s1 * p1.z) + s2 * p2.z,
+                                    0.0,
+                                ]);
+                            }
+                        }
+                        [r0, r1, r2, r3] => {
+                            let (v0, v1, v2, v3) = (values[0], values[1], values[2], values[3]);
+                            let (s0, s1, s2, s3) = (slopes[0], slopes[1], slopes[2], slopes[3]);
+                            for (((a, b), c), d) in r0[j_lo..=j_hi]
+                                .iter()
+                                .zip(&r1[j_lo..=j_hi])
+                                .zip(&r2[j_lo..=j_hi])
+                                .zip(&r3[j_lo..=j_hi])
+                            {
+                                let (p0, p1, p2, p3) = (a.get(), b.get(), c.get(), d.get());
+                                controls.push([
+                                    ((v0 * p0.x + v1 * p1.x) + v2 * p2.x) + v3 * p3.x,
+                                    ((v0 * p0.y + v1 * p1.y) + v2 * p2.y) + v3 * p3.y,
+                                    ((v0 * p0.z + v1 * p1.z) + v2 * p2.z) + v3 * p3.z,
+                                    1.0,
+                                ]);
+                                across.push([
+                                    ((s0 * p0.x + s1 * p1.x) + s2 * p2.x) + s3 * p3.x,
+                                    ((s0 * p0.y + s1 * p1.y) + s2 * p2.y) + s3 * p3.y,
+                                    ((s0 * p0.z + s1 * p1.z) + s2 * p2.z) + s3 * p3.z,
+                                    0.0,
+                                ]);
+                            }
+                        }
+                        _ => {
+                            for j in j_lo..=j_hi {
+                                let mut control = [0.0, 0.0, 0.0, 1.0];
+                                let mut partial = [0.0; 4];
+                                for (r, row) in active_rows.iter().enumerate() {
+                                    let pole = row[j].get();
+                                    let val = values[r];
+                                    let slp = slopes[r];
+                                    control[0] += val * pole.x;
+                                    control[1] += val * pole.y;
+                                    control[2] += val * pole.z;
+                                    partial[0] += slp * pole.x;
+                                    partial[1] += slp * pole.y;
+                                    partial[2] += slp * pole.z;
+                                }
+                                controls.push(control);
+                                across.push(partial);
+                            }
+                        }
                     }
                 }
             }
@@ -691,23 +788,112 @@ impl<'a> Isoline<'a> {
                         twice_across.push(second);
                     }
                 } else {
-                    for j in j_lo..=j_hi {
-                        let mut control = [0.0; 4];
-                        let mut partial = [0.0; 4];
-                        for (r, row) in active_rows.iter().enumerate() {
-                            let pole = &row[j];
-                            let weight = pole.weight.get();
-                            let p = pole.point.get();
-                            let homogeneous = [p.x * weight, p.y * weight, p.z * weight, weight];
-                            let val = values[r];
-                            let slp = slopes[r];
-                            for lane in 0..4 {
-                                control[lane] += val * homogeneous[lane];
-                                partial[lane] += slp * homogeneous[lane];
+                    match active_rows {
+                        [r0, r1] => {
+                            let (v0, v1) = (values[0], values[1]);
+                            let (s0, s1) = (slopes[0], slopes[1]);
+                            for (a, b) in r0[j_lo..=j_hi].iter().zip(&r1[j_lo..=j_hi]) {
+                                let (w0, w1) = (a.weight.get(), b.weight.get());
+                                let (p0, p1) = (a.point.get(), b.point.get());
+                                let (h0x, h0y, h0z) = (p0.x * w0, p0.y * w0, p0.z * w0);
+                                let (h1x, h1y, h1z) = (p1.x * w1, p1.y * w1, p1.z * w1);
+                                controls.push([
+                                    v0 * h0x + v1 * h1x,
+                                    v0 * h0y + v1 * h1y,
+                                    v0 * h0z + v1 * h1z,
+                                    v0 * w0 + v1 * w1,
+                                ]);
+                                across.push([
+                                    s0 * h0x + s1 * h1x,
+                                    s0 * h0y + s1 * h1y,
+                                    s0 * h0z + s1 * h1z,
+                                    s0 * w0 + s1 * w1,
+                                ]);
                             }
                         }
-                        controls.push(control);
-                        across.push(partial);
+                        [r0, r1, r2] => {
+                            let (v0, v1, v2) = (values[0], values[1], values[2]);
+                            let (s0, s1, s2) = (slopes[0], slopes[1], slopes[2]);
+                            for ((a, b), c) in r0[j_lo..=j_hi]
+                                .iter()
+                                .zip(&r1[j_lo..=j_hi])
+                                .zip(&r2[j_lo..=j_hi])
+                            {
+                                let (w0, w1, w2) = (a.weight.get(), b.weight.get(), c.weight.get());
+                                let (p0, p1, p2) = (a.point.get(), b.point.get(), c.point.get());
+                                let (h0x, h0y, h0z) = (p0.x * w0, p0.y * w0, p0.z * w0);
+                                let (h1x, h1y, h1z) = (p1.x * w1, p1.y * w1, p1.z * w1);
+                                let (h2x, h2y, h2z) = (p2.x * w2, p2.y * w2, p2.z * w2);
+                                controls.push([
+                                    (v0 * h0x + v1 * h1x) + v2 * h2x,
+                                    (v0 * h0y + v1 * h1y) + v2 * h2y,
+                                    (v0 * h0z + v1 * h1z) + v2 * h2z,
+                                    (v0 * w0 + v1 * w1) + v2 * w2,
+                                ]);
+                                across.push([
+                                    (s0 * h0x + s1 * h1x) + s2 * h2x,
+                                    (s0 * h0y + s1 * h1y) + s2 * h2y,
+                                    (s0 * h0z + s1 * h1z) + s2 * h2z,
+                                    (s0 * w0 + s1 * w1) + s2 * w2,
+                                ]);
+                            }
+                        }
+                        [r0, r1, r2, r3] => {
+                            let (v0, v1, v2, v3) = (values[0], values[1], values[2], values[3]);
+                            let (s0, s1, s2, s3) = (slopes[0], slopes[1], slopes[2], slopes[3]);
+                            for (((a, b), c), d) in r0[j_lo..=j_hi]
+                                .iter()
+                                .zip(&r1[j_lo..=j_hi])
+                                .zip(&r2[j_lo..=j_hi])
+                                .zip(&r3[j_lo..=j_hi])
+                            {
+                                let (w0, w1, w2, w3) = (
+                                    a.weight.get(),
+                                    b.weight.get(),
+                                    c.weight.get(),
+                                    d.weight.get(),
+                                );
+                                let (p0, p1, p2, p3) =
+                                    (a.point.get(), b.point.get(), c.point.get(), d.point.get());
+                                let (h0x, h0y, h0z) = (p0.x * w0, p0.y * w0, p0.z * w0);
+                                let (h1x, h1y, h1z) = (p1.x * w1, p1.y * w1, p1.z * w1);
+                                let (h2x, h2y, h2z) = (p2.x * w2, p2.y * w2, p2.z * w2);
+                                let (h3x, h3y, h3z) = (p3.x * w3, p3.y * w3, p3.z * w3);
+                                controls.push([
+                                    ((v0 * h0x + v1 * h1x) + v2 * h2x) + v3 * h3x,
+                                    ((v0 * h0y + v1 * h1y) + v2 * h2y) + v3 * h3y,
+                                    ((v0 * h0z + v1 * h1z) + v2 * h2z) + v3 * h3z,
+                                    ((v0 * w0 + v1 * w1) + v2 * w2) + v3 * w3,
+                                ]);
+                                across.push([
+                                    ((s0 * h0x + s1 * h1x) + s2 * h2x) + s3 * h3x,
+                                    ((s0 * h0y + s1 * h1y) + s2 * h2y) + s3 * h3y,
+                                    ((s0 * h0z + s1 * h1z) + s2 * h2z) + s3 * h3z,
+                                    ((s0 * w0 + s1 * w1) + s2 * w2) + s3 * w3,
+                                ]);
+                            }
+                        }
+                        _ => {
+                            for j in j_lo..=j_hi {
+                                let mut control = [0.0; 4];
+                                let mut partial = [0.0; 4];
+                                for (r, row) in active_rows.iter().enumerate() {
+                                    let pole = &row[j];
+                                    let weight = pole.weight.get();
+                                    let p = pole.point.get();
+                                    let homogeneous =
+                                        [p.x * weight, p.y * weight, p.z * weight, weight];
+                                    let val = values[r];
+                                    let slp = slopes[r];
+                                    for lane in 0..4 {
+                                        control[lane] += val * homogeneous[lane];
+                                        partial[lane] += slp * homogeneous[lane];
+                                    }
+                                }
+                                controls.push(control);
+                                across.push(partial);
+                            }
+                        }
                     }
                 }
             }
@@ -782,48 +968,194 @@ impl<'a> Isoline<'a> {
         eval.charge(work)?;
         let mut controls = Controls::new(span_len);
         let mut across = Controls::new(span_len);
+        let v_start = span - v_degree;
         let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
-        if rational {
-            for i in i_lo..=i_hi {
-                let mut control = [0.0; 4];
-                let mut partial = [0.0; 4];
-                for r in 0..=v_degree {
-                    let column = span + r - v_degree;
-                    let Some(pole) = surface.pole(i, column) else {
+        match surface.pole_grid() {
+            NurbsPoleGrid::Rational { rows } => {
+                let Some(active_rows) = rows.get(i_lo..=i_hi) else {
+                    return Ok(None);
+                };
+                for row in active_rows {
+                    let Some(slice) = row.get(v_start..=span) else {
                         return Ok(None);
                     };
-                    let weight = surface.weight(i, column).map_or(1.0, NonZeroReal::get);
-                    let pole = pole.get();
-                    let homogeneous = [pole.x * weight, pole.y * weight, pole.z * weight, weight];
-                    for lane in 0..4 {
-                        control[lane] += values[r] * homogeneous[lane];
-                        partial[lane] += slopes[r] * homogeneous[lane];
+                    match slice {
+                        [a, b] => {
+                            let (v0, v1) = (values[0], values[1]);
+                            let (s0, s1) = (slopes[0], slopes[1]);
+                            let (w0, w1) = (a.weight.get(), b.weight.get());
+                            let (p0, p1) = (a.point.get(), b.point.get());
+                            let (h0x, h0y, h0z) = (p0.x * w0, p0.y * w0, p0.z * w0);
+                            let (h1x, h1y, h1z) = (p1.x * w1, p1.y * w1, p1.z * w1);
+                            controls.push([
+                                v0 * h0x + v1 * h1x,
+                                v0 * h0y + v1 * h1y,
+                                v0 * h0z + v1 * h1z,
+                                v0 * w0 + v1 * w1,
+                            ]);
+                            across.push([
+                                s0 * h0x + s1 * h1x,
+                                s0 * h0y + s1 * h1y,
+                                s0 * h0z + s1 * h1z,
+                                s0 * w0 + s1 * w1,
+                            ]);
+                        }
+                        [pole0, pole1, pole2] => {
+                            let (v0, v1, v2) = (values[0], values[1], values[2]);
+                            let (s0, s1, s2) = (slopes[0], slopes[1], slopes[2]);
+                            let (w0, w1, w2) =
+                                (pole0.weight.get(), pole1.weight.get(), pole2.weight.get());
+                            let (p0, p1, p2) =
+                                (pole0.point.get(), pole1.point.get(), pole2.point.get());
+                            let (h0x, h0y, h0z) = (p0.x * w0, p0.y * w0, p0.z * w0);
+                            let (h1x, h1y, h1z) = (p1.x * w1, p1.y * w1, p1.z * w1);
+                            let (h2x, h2y, h2z) = (p2.x * w2, p2.y * w2, p2.z * w2);
+                            controls.push([
+                                (v0 * h0x + v1 * h1x) + v2 * h2x,
+                                (v0 * h0y + v1 * h1y) + v2 * h2y,
+                                (v0 * h0z + v1 * h1z) + v2 * h2z,
+                                (v0 * w0 + v1 * w1) + v2 * w2,
+                            ]);
+                            across.push([
+                                (s0 * h0x + s1 * h1x) + s2 * h2x,
+                                (s0 * h0y + s1 * h1y) + s2 * h2y,
+                                (s0 * h0z + s1 * h1z) + s2 * h2z,
+                                (s0 * w0 + s1 * w1) + s2 * w2,
+                            ]);
+                        }
+                        [pole0, pole1, pole2, pole3] => {
+                            let (v0, v1, v2, v3) = (values[0], values[1], values[2], values[3]);
+                            let (s0, s1, s2, s3) = (slopes[0], slopes[1], slopes[2], slopes[3]);
+                            let (w0, w1, w2, w3) = (
+                                pole0.weight.get(),
+                                pole1.weight.get(),
+                                pole2.weight.get(),
+                                pole3.weight.get(),
+                            );
+                            let (p0, p1, p2, p3) = (
+                                pole0.point.get(),
+                                pole1.point.get(),
+                                pole2.point.get(),
+                                pole3.point.get(),
+                            );
+                            let (h0x, h0y, h0z) = (p0.x * w0, p0.y * w0, p0.z * w0);
+                            let (h1x, h1y, h1z) = (p1.x * w1, p1.y * w1, p1.z * w1);
+                            let (h2x, h2y, h2z) = (p2.x * w2, p2.y * w2, p2.z * w2);
+                            let (h3x, h3y, h3z) = (p3.x * w3, p3.y * w3, p3.z * w3);
+                            controls.push([
+                                ((v0 * h0x + v1 * h1x) + v2 * h2x) + v3 * h3x,
+                                ((v0 * h0y + v1 * h1y) + v2 * h2y) + v3 * h3y,
+                                ((v0 * h0z + v1 * h1z) + v2 * h2z) + v3 * h3z,
+                                ((v0 * w0 + v1 * w1) + v2 * w2) + v3 * w3,
+                            ]);
+                            across.push([
+                                ((s0 * h0x + s1 * h1x) + s2 * h2x) + s3 * h3x,
+                                ((s0 * h0y + s1 * h1y) + s2 * h2y) + s3 * h3y,
+                                ((s0 * h0z + s1 * h1z) + s2 * h2z) + s3 * h3z,
+                                ((s0 * w0 + s1 * w1) + s2 * w2) + s3 * w3,
+                            ]);
+                        }
+                        _ => {
+                            let mut control = [0.0; 4];
+                            let mut partial = [0.0; 4];
+                            for (r, pole) in slice.iter().enumerate() {
+                                let weight = pole.weight.get();
+                                let p = pole.point.get();
+                                let homogeneous =
+                                    [p.x * weight, p.y * weight, p.z * weight, weight];
+                                let val = values[r];
+                                let slp = slopes[r];
+                                for lane in 0..4 {
+                                    control[lane] += val * homogeneous[lane];
+                                    partial[lane] += slp * homogeneous[lane];
+                                }
+                            }
+                            controls.push(control);
+                            across.push(partial);
+                        }
                     }
                 }
-                controls.push(control);
-                across.push(partial);
             }
-        } else {
-            for i in i_lo..=i_hi {
-                let mut control = [0.0, 0.0, 0.0, 1.0];
-                let mut partial = [0.0; 4];
-                for r in 0..=v_degree {
-                    let column = span + r - v_degree;
-                    let Some(pole) = surface.pole(i, column) else {
+            NurbsPoleGrid::Polynomial { rows } => {
+                let Some(active_rows) = rows.get(i_lo..=i_hi) else {
+                    return Ok(None);
+                };
+                for row in active_rows {
+                    let Some(slice) = row.get(v_start..=span) else {
                         return Ok(None);
                     };
-                    let pole = pole.get();
-                    let val = values[r];
-                    let slp = slopes[r];
-                    control[0] += val * pole.x;
-                    control[1] += val * pole.y;
-                    control[2] += val * pole.z;
-                    partial[0] += slp * pole.x;
-                    partial[1] += slp * pole.y;
-                    partial[2] += slp * pole.z;
+                    match slice {
+                        [a, b] => {
+                            let (v0, v1) = (values[0], values[1]);
+                            let (s0, s1) = (slopes[0], slopes[1]);
+                            let (p0, p1) = (a.get(), b.get());
+                            controls.push([
+                                v0 * p0.x + v1 * p1.x,
+                                v0 * p0.y + v1 * p1.y,
+                                v0 * p0.z + v1 * p1.z,
+                                1.0,
+                            ]);
+                            across.push([
+                                s0 * p0.x + s1 * p1.x,
+                                s0 * p0.y + s1 * p1.y,
+                                s0 * p0.z + s1 * p1.z,
+                                0.0,
+                            ]);
+                        }
+                        [pole0, pole1, pole2] => {
+                            let (v0, v1, v2) = (values[0], values[1], values[2]);
+                            let (s0, s1, s2) = (slopes[0], slopes[1], slopes[2]);
+                            let (p0, p1, p2) = (pole0.get(), pole1.get(), pole2.get());
+                            controls.push([
+                                (v0 * p0.x + v1 * p1.x) + v2 * p2.x,
+                                (v0 * p0.y + v1 * p1.y) + v2 * p2.y,
+                                (v0 * p0.z + v1 * p1.z) + v2 * p2.z,
+                                1.0,
+                            ]);
+                            across.push([
+                                (s0 * p0.x + s1 * p1.x) + s2 * p2.x,
+                                (s0 * p0.y + s1 * p1.y) + s2 * p2.y,
+                                (s0 * p0.z + s1 * p1.z) + s2 * p2.z,
+                                0.0,
+                            ]);
+                        }
+                        [pole0, pole1, pole2, pole3] => {
+                            let (v0, v1, v2, v3) = (values[0], values[1], values[2], values[3]);
+                            let (s0, s1, s2, s3) = (slopes[0], slopes[1], slopes[2], slopes[3]);
+                            let (p0, p1, p2, p3) =
+                                (pole0.get(), pole1.get(), pole2.get(), pole3.get());
+                            controls.push([
+                                ((v0 * p0.x + v1 * p1.x) + v2 * p2.x) + v3 * p3.x,
+                                ((v0 * p0.y + v1 * p1.y) + v2 * p2.y) + v3 * p3.y,
+                                ((v0 * p0.z + v1 * p1.z) + v2 * p2.z) + v3 * p3.z,
+                                1.0,
+                            ]);
+                            across.push([
+                                ((s0 * p0.x + s1 * p1.x) + s2 * p2.x) + s3 * p3.x,
+                                ((s0 * p0.y + s1 * p1.y) + s2 * p2.y) + s3 * p3.y,
+                                ((s0 * p0.z + s1 * p1.z) + s2 * p2.z) + s3 * p3.z,
+                                0.0,
+                            ]);
+                        }
+                        _ => {
+                            let mut control = [0.0, 0.0, 0.0, 1.0];
+                            let mut partial = [0.0; 4];
+                            for (r, pole) in slice.iter().enumerate() {
+                                let p = pole.get();
+                                let val = values[r];
+                                let slp = slopes[r];
+                                control[0] += val * p.x;
+                                control[1] += val * p.y;
+                                control[2] += val * p.z;
+                                partial[0] += slp * p.x;
+                                partial[1] += slp * p.y;
+                                partial[2] += slp * p.z;
+                            }
+                            controls.push(control);
+                            across.push(partial);
+                        }
+                    }
                 }
-                controls.push(control);
-                across.push(partial);
             }
         }
         let kind = ControlKind::new(rational, u_degree, &controls);
@@ -1163,6 +1495,7 @@ impl<'a> Isoline<'a> {
 #[derive(Clone, Copy)]
 struct SpanPower {
     span: usize,
+    degree: usize,
     /// Whether the span's knots and coefficients admit the power form.
     usable: bool,
     low: f64,
@@ -1239,12 +1572,80 @@ thread_local! {
         const { RefCell::new([None; SPAN_BASIS_SLOTS]) };
 }
 
+/// Closed-form exact integer power-basis matrix for degree-1 spans and
+/// Bezier degree-2/3 spans, skipping the thread-local `SPAN_BASES` hash
+/// lookup while keeping the exact same knot range admission check.
+#[inline]
+fn bezier_span_basis(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis> {
+    let in_range = |value: f64| {
+        value == 0.0 || (SPAN_POWER_RANGE[0]..=SPAN_POWER_RANGE[1]).contains(&value.abs())
+    };
+    let (low, high) = (*knots.get(span)?, *knots.get(span + 1)?);
+    let width = high - low;
+    if !(low.is_finite()
+        && high.is_finite()
+        && in_range(low)
+        && in_range(high)
+        && width > 0.0
+        && in_range(width))
+    {
+        return None;
+    }
+    match degree {
+        1 => {
+            if span + 1 >= knots.len() {
+                return None;
+            }
+            Some([
+                [1.0, -1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0; 4],
+                [0.0; 4],
+            ])
+        }
+        2 => {
+            let local = knots.get(span.checked_sub(1)?..=span + 2)?;
+            if local[0] == local[1] && local[2] == local[3] {
+                Some([
+                    [1.0, -2.0, 1.0, 0.0],
+                    [0.0, 2.0, -2.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0; 4],
+                ])
+            } else {
+                None
+            }
+        }
+        3 => {
+            let local = knots.get(span.checked_sub(2)?..=span + 3)?;
+            if local[0] == local[1]
+                && local[1] == local[2]
+                && local[3] == local[4]
+                && local[4] == local[5]
+            {
+                Some([
+                    [1.0, -3.0, 3.0, -1.0],
+                    [0.0, 3.0, -6.0, 3.0],
+                    [0.0, 0.0, 3.0, -3.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ])
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// The basis of `span` of `degree` in power form in the fraction
 /// `(s - knots[span]) / (knots[span + 1] - knots[span])`, or `None` where
 /// the knots are too extreme or too uneven for the power form.
 fn span_basis(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis> {
     if degree > 3 {
         return None;
+    }
+    if let Some(basis) = bezier_span_basis(knots, degree, span) {
+        return Some(basis);
     }
     let first = span.checked_sub(degree.max(1) - 1)?;
     let local = knots.get(first..=span + degree.max(1))?;
@@ -1325,6 +1726,7 @@ impl SpanPower {
     fn unusable(span: usize) -> Self {
         Self {
             span,
+            degree: 0,
             usable: false,
             low: 0.0,
             scale: 0.0,
@@ -1360,7 +1762,9 @@ impl SpanPower {
         };
         let scale = 1.0 / (high - low);
         let base = span.checked_sub(degree)?.checked_sub(isoline.pole_offset)?;
-        let start = *controls.get(base)?;
+        let ctrl_slice = controls.get(base..=base + degree)?;
+        let across_slice = across.get(base..=base + degree)?;
+        let start = ctrl_slice[0];
         let reference = if rational {
             let weight = start[3];
             if !weight.is_normal() {
@@ -1370,47 +1774,135 @@ impl SpanPower {
         } else {
             [start[0], start[1], start[2]]
         };
+        let [rx, ry, rz] = reference;
         let mut point = [[0.0; 4]; 4];
         let mut partial = [[0.0; 4]; 4];
         if rational {
-            // Homogeneous lanes less the reference point at their weight.
-            let less_reference = |lanes: [f64; 4], weight: f64| {
-                [
-                    lanes[0] - weight * reference[0],
-                    lanes[1] - weight * reference[1],
-                    lanes[2] - weight * reference[2],
-                    lanes[3],
-                ]
-            };
-            for (r, basis) in basis.iter().enumerate().take(degree + 1) {
-                let control = *controls.get(base + r)?;
-                let control = less_reference(control, control[3]);
-                let across = *across.get(base + r)?;
-                let across = less_reference(across, across[3]);
-                for power in 0..=degree {
-                    let coefficient = basis[power];
+            let less_ref =
+                |l: [f64; 4]| [l[0] - l[3] * rx, l[1] - l[3] * ry, l[2] - l[3] * rz, l[3]];
+            match degree {
+                1 => {
+                    let (c0, c1) = (less_ref(ctrl_slice[0]), less_ref(ctrl_slice[1]));
+                    let (a0, a1) = (less_ref(across_slice[0]), less_ref(across_slice[1]));
+                    let (b0, b1) = (basis[0], basis[1]);
                     for lane in 0..4 {
-                        point[power][lane] += coefficient * control[lane];
-                        partial[power][lane] += coefficient * across[lane];
+                        point[0][lane] = b0[0] * c0[lane] + b1[0] * c1[lane];
+                        point[1][lane] = b0[1] * c0[lane] + b1[1] * c1[lane];
+                        partial[0][lane] = b0[0] * a0[lane] + b1[0] * a1[lane];
+                        partial[1][lane] = b0[1] * a0[lane] + b1[1] * a1[lane];
                     }
                 }
+                2 => {
+                    let (c0, c1, c2) = (
+                        less_ref(ctrl_slice[0]),
+                        less_ref(ctrl_slice[1]),
+                        less_ref(ctrl_slice[2]),
+                    );
+                    let (a0, a1, a2) = (
+                        less_ref(across_slice[0]),
+                        less_ref(across_slice[1]),
+                        less_ref(across_slice[2]),
+                    );
+                    let (b0, b1, b2) = (basis[0], basis[1], basis[2]);
+                    for power in 0..3 {
+                        for lane in 0..4 {
+                            point[power][lane] = (b0[power] * c0[lane] + b1[power] * c1[lane])
+                                + b2[power] * c2[lane];
+                            partial[power][lane] = (b0[power] * a0[lane] + b1[power] * a1[lane])
+                                + b2[power] * a2[lane];
+                        }
+                    }
+                }
+                3 => {
+                    let (c0, c1, c2, c3) = (
+                        less_ref(ctrl_slice[0]),
+                        less_ref(ctrl_slice[1]),
+                        less_ref(ctrl_slice[2]),
+                        less_ref(ctrl_slice[3]),
+                    );
+                    let (a0, a1, a2, a3) = (
+                        less_ref(across_slice[0]),
+                        less_ref(across_slice[1]),
+                        less_ref(across_slice[2]),
+                        less_ref(across_slice[3]),
+                    );
+                    let (b0, b1, b2, b3) = (basis[0], basis[1], basis[2], basis[3]);
+                    for power in 0..4 {
+                        for lane in 0..4 {
+                            point[power][lane] = ((b0[power] * c0[lane] + b1[power] * c1[lane])
+                                + b2[power] * c2[lane])
+                                + b3[power] * c3[lane];
+                            partial[power][lane] = ((b0[power] * a0[lane] + b1[power] * a1[lane])
+                                + b2[power] * a2[lane])
+                                + b3[power] * a3[lane];
+                        }
+                    }
+                }
+                _ => return None,
             }
         } else {
-            for (r, basis) in basis.iter().enumerate().take(degree + 1) {
-                let control = *controls.get(base + r)?;
-                let c0 = control[0] - reference[0];
-                let c1 = control[1] - reference[1];
-                let c2 = control[2] - reference[2];
-                let across = *across.get(base + r)?;
-                for power in 0..=degree {
-                    let coefficient = basis[power];
-                    point[power][0] += coefficient * c0;
-                    point[power][1] += coefficient * c1;
-                    point[power][2] += coefficient * c2;
-                    partial[power][0] += coefficient * across[0];
-                    partial[power][1] += coefficient * across[1];
-                    partial[power][2] += coefficient * across[2];
+            match degree {
+                1 => {
+                    let (c0, c1) = (ctrl_slice[0], ctrl_slice[1]);
+                    let (a0, a1) = (across_slice[0], across_slice[1]);
+                    let (d0, d1) = (
+                        [c0[0] - rx, c0[1] - ry, c0[2] - rz],
+                        [c1[0] - rx, c1[1] - ry, c1[2] - rz],
+                    );
+                    let (b0, b1) = (basis[0], basis[1]);
+                    for lane in 0..3 {
+                        point[0][lane] = b0[0] * d0[lane] + b1[0] * d1[lane];
+                        point[1][lane] = b0[1] * d0[lane] + b1[1] * d1[lane];
+                        partial[0][lane] = b0[0] * a0[lane] + b1[0] * a1[lane];
+                        partial[1][lane] = b0[1] * a0[lane] + b1[1] * a1[lane];
+                    }
                 }
+                2 => {
+                    let (c0, c1, c2) = (ctrl_slice[0], ctrl_slice[1], ctrl_slice[2]);
+                    let (a0, a1, a2) = (across_slice[0], across_slice[1], across_slice[2]);
+                    let (d0, d1, d2) = (
+                        [c0[0] - rx, c0[1] - ry, c0[2] - rz],
+                        [c1[0] - rx, c1[1] - ry, c1[2] - rz],
+                        [c2[0] - rx, c2[1] - ry, c2[2] - rz],
+                    );
+                    let (b0, b1, b2) = (basis[0], basis[1], basis[2]);
+                    for power in 0..3 {
+                        for lane in 0..3 {
+                            point[power][lane] = (b0[power] * d0[lane] + b1[power] * d1[lane])
+                                + b2[power] * d2[lane];
+                            partial[power][lane] = (b0[power] * a0[lane] + b1[power] * a1[lane])
+                                + b2[power] * a2[lane];
+                        }
+                    }
+                }
+                3 => {
+                    let (c0, c1, c2, c3) =
+                        (ctrl_slice[0], ctrl_slice[1], ctrl_slice[2], ctrl_slice[3]);
+                    let (a0, a1, a2, a3) = (
+                        across_slice[0],
+                        across_slice[1],
+                        across_slice[2],
+                        across_slice[3],
+                    );
+                    let (d0, d1, d2, d3) = (
+                        [c0[0] - rx, c0[1] - ry, c0[2] - rz],
+                        [c1[0] - rx, c1[1] - ry, c1[2] - rz],
+                        [c2[0] - rx, c2[1] - ry, c2[2] - rz],
+                        [c3[0] - rx, c3[1] - ry, c3[2] - rz],
+                    );
+                    let (b0, b1, b2, b3) = (basis[0], basis[1], basis[2], basis[3]);
+                    for power in 0..4 {
+                        for lane in 0..3 {
+                            point[power][lane] = ((b0[power] * d0[lane] + b1[power] * d1[lane])
+                                + b2[power] * d2[lane])
+                                + b3[power] * d3[lane];
+                            partial[power][lane] = ((b0[power] * a0[lane] + b1[power] * a1[lane])
+                                + b2[power] * a2[lane])
+                                + b3[power] * a3[lane];
+                        }
+                    }
+                }
+                _ => return None,
             }
         }
         if placement.class != PlacementClass::Identity {
@@ -1423,31 +1915,43 @@ impl SpanPower {
                 place(&mut partial[power]);
             }
         }
+        let orders = [scale, 2.0 * scale, 3.0 * scale];
         let mut along = [[0.0; 4]; 3];
         if rational {
             for power in 0..degree {
-                let order = f64_from_index(power + 1)? * scale;
+                let order = orders[power];
                 for lane in 0..4 {
                     along[power][lane] = order * point[power + 1][lane];
                 }
             }
         } else {
             for power in 0..degree {
-                let order = f64_from_index(power + 1)? * scale;
+                let order = orders[power];
                 along[power][0] = order * point[power + 1][0];
                 along[power][1] = order * point[power + 1][1];
                 along[power][2] = order * point[power + 1][2];
             }
         }
-        let placed = placement.point(Point3::new(reference[0], reference[1], reference[2]));
+        let placed = placement.point(Point3::new(rx, ry, rz));
         let mut finite = placed.is_finite();
-        for lanes in point.iter().chain(&partial).chain(&along) {
-            for value in lanes {
+        for row in point.iter().take(degree + 1) {
+            for &value in row {
+                finite &= value.is_finite();
+            }
+        }
+        for row in partial.iter().take(degree + 1) {
+            for &value in row {
+                finite &= value.is_finite();
+            }
+        }
+        for row in along.iter().take(degree) {
+            for &value in row {
                 finite &= value.is_finite();
             }
         }
         finite.then_some(Self {
             span,
+            degree,
             usable: true,
             low,
             scale,
@@ -1533,15 +2037,31 @@ impl SpanPower {
         for i in 0..K {
             tau[i] = (xs[i] - self.low) * self.scale;
         }
+        let degree = self.degree;
         let horner_lane = |coefficients: &[[f64; 4]; 4], lane: usize| -> [f64; K] {
             let c0 = coefficients[0][lane];
             let c1 = coefficients[1][lane];
             let c2 = coefficients[2][lane];
             let c3 = coefficients[3][lane];
             let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+            match degree {
+                1 => {
+                    for i in 0..K {
+                        out[i] = c1 * tau[i] + c0;
+                    }
+                }
+                2 => {
+                    for i in 0..K {
+                        let t = tau[i];
+                        out[i] = (c2 * t + c1) * t + c0;
+                    }
+                }
+                _ => {
+                    for i in 0..K {
+                        let t = tau[i];
+                        out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+                    }
+                }
             }
             out
         };
@@ -1550,9 +2070,19 @@ impl SpanPower {
             let c1 = self.along[1][lane];
             let c2 = self.along[2][lane];
             let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = (c2 * t + c1) * t + c0;
+            match degree {
+                1 => out.fill(c0),
+                2 => {
+                    for i in 0..K {
+                        out[i] = c1 * tau[i] + c0;
+                    }
+                }
+                _ => {
+                    for i in 0..K {
+                        let t = tau[i];
+                        out[i] = (c2 * t + c1) * t + c0;
+                    }
+                }
             }
             out
         };
@@ -1674,7 +2204,7 @@ impl SpanPower {
         &self,
         xs: &[f64; K],
         rational: bool,
-        along_u: bool,
+        _along_u: bool,
     ) -> Option<[f64; K]> {
         let mut out = [0.0; K];
         if !rational {
@@ -1682,14 +2212,25 @@ impl SpanPower {
             for i in 0..K {
                 tau[i] = (xs[i] - self.low) * self.scale;
             }
+            let degree = self.degree;
             let slope_lane = |lane: usize| -> [f64; K] {
                 let c0 = self.along[0][lane];
                 let c1 = self.along[1][lane];
                 let c2 = self.along[2][lane];
                 let mut lane_out = [0.0; K];
-                for i in 0..K {
-                    let t = tau[i];
-                    lane_out[i] = (c2 * t + c1) * t + c0;
+                match degree {
+                    1 => lane_out.fill(c0),
+                    2 => {
+                        for i in 0..K {
+                            lane_out[i] = c1 * tau[i] + c0;
+                        }
+                    }
+                    _ => {
+                        for i in 0..K {
+                            let t = tau[i];
+                            lane_out[i] = (c2 * t + c1) * t + c0;
+                        }
+                    }
                 }
                 lane_out
             };
@@ -1699,9 +2240,24 @@ impl SpanPower {
                 let c2 = self.across[2][lane];
                 let c3 = self.across[3][lane];
                 let mut lane_out = [0.0; K];
-                for i in 0..K {
-                    let t = tau[i];
-                    lane_out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+                match degree {
+                    1 => {
+                        for i in 0..K {
+                            lane_out[i] = c1 * tau[i] + c0;
+                        }
+                    }
+                    2 => {
+                        for i in 0..K {
+                            let t = tau[i];
+                            lane_out[i] = (c2 * t + c1) * t + c0;
+                        }
+                    }
+                    _ => {
+                        for i in 0..K {
+                            let t = tau[i];
+                            lane_out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+                        }
+                    }
                 }
                 lane_out
             };
@@ -1711,39 +2267,28 @@ impl SpanPower {
             let cx = across_lane(0);
             let cy = across_lane(1);
             let cz = across_lane(2);
+            // |along × across| == |across × along|, so skip the `along_u` swap.
+            let mut finite_ok = true;
             for i in 0..K {
                 let along = Vector3::new(ax[i], ay[i], az[i]);
                 let across = Vector3::new(cx[i], cy[i], cz[i]);
-                if !(along.is_finite() && across.is_finite()) {
-                    return None;
-                }
-                let (du, dv) = if along_u {
-                    (along, across)
-                } else {
-                    (across, along)
-                };
-                let norm = fast_cross_norm(du, dv).unwrap_or_else(|| du.cross(dv).norm());
-                if !norm.is_finite() {
-                    return None;
-                }
+                let norm =
+                    fast_cross_norm(along, across).unwrap_or_else(|| along.cross(across).norm());
+                finite_ok &= along.is_finite() && across.is_finite() && norm.is_finite();
                 out[i] = norm;
             }
-            return Some(out);
+            return finite_ok.then_some(out);
         }
         let (_, alongs, acrosses) = self.sample_batch(xs, true, false)?;
+        let mut finite_ok = true;
         for i in 0..K {
-            let (du, dv) = if along_u {
-                (alongs[i], acrosses[i])
-            } else {
-                (acrosses[i], alongs[i])
-            };
-            let norm = fast_cross_norm(du, dv).unwrap_or_else(|| du.cross(dv).norm());
-            if !norm.is_finite() {
-                return None;
-            }
+            let along = alongs[i];
+            let across = acrosses[i];
+            let norm = fast_cross_norm(along, across).unwrap_or_else(|| along.cross(across).norm());
+            finite_ok &= norm.is_finite();
             out[i] = norm;
         }
-        Some(out)
+        finite_ok.then_some(out)
     }
 }
 
@@ -3368,9 +3913,11 @@ pub(crate) struct PcurveSpanPower {
     point: [[f64; 2]; 4],
     /// First derivative of `point` with respect to parameter `t`.
     along: [[f64; 2]; 3],
-    /// Conservative L1 magnitude bounds for cancellation checks.
-    point_bound: [f64; 2],
+    /// Conservative L1 magnitude bounds for derivative cancellation checks.
     along_bound: [f64; 2],
+    /// Precomputed `8 * eps * |ref| + point_bound`.
+    point_err_floor: [f64; 2],
+    bound_flags: u8,
     last_span: bool,
 }
 
@@ -3386,8 +3933,9 @@ impl PcurveSpanPower {
             reference: [0.0; 2],
             point: [[0.0; 2]; 4],
             along: [[0.0; 2]; 3],
-            point_bound: [0.0; 2],
             along_bound: [0.0; 2],
+            point_err_floor: [0.0; 2],
+            bound_flags: 0,
             last_span,
         }
     }
@@ -3432,77 +3980,84 @@ impl PcurveSpanPower {
         }
         let basis = span_basis(knots, degree, span_idx)?;
         let base = span_idx.checked_sub(degree)?;
+        let slice = points.get(base..=span_idx)?;
         let last_span = span_idx == count - 1;
-        let mut b_abs = [0.0_f64; 4];
-        for (dst, row) in b_abs.iter_mut().zip(basis.iter()).take(degree + 1) {
-            let mut sum = 0.0;
-            for coeff in row.iter().take(degree + 1) {
-                sum += coeff.abs();
-            }
-            *dst = sum;
-        }
+        let orders = [scale, 2.0 * scale, 3.0 * scale];
 
-        let start = points.get(base)?.get();
+        let start = slice[0].get();
         let reference = [start.u, start.v];
         let mut point = [[0.0_f64; 2]; 4];
         let mut point_bound = [0.0_f64; 2];
         let mut along_bound = [0.0_f64; 2];
-        for r in 0..=degree {
-            let p = points.get(base + r)?.get();
+        for (r, pole) in slice.iter().enumerate() {
+            let row = &basis[r];
+            let mut b_sum = 0.0_f64;
+            for &coeff in row.iter().take(degree + 1) {
+                b_sum += coeff.abs();
+            }
+            let p = pole.get();
             let du = p.u - reference[0];
             let dv = p.v - reference[1];
-            point_bound[0] += b_abs[r] * du.abs();
-            point_bound[1] += b_abs[r] * dv.abs();
+            let adu = du.abs();
+            let adv = dv.abs();
+            point_bound[0] += b_sum * adu;
+            point_bound[1] += b_sum * adv;
             for power in 0..=degree {
-                let c = basis[r][power];
+                let c = row[power];
                 point[power][0] += c * du;
                 point[power][1] += c * dv;
             }
             for power in 0..degree {
-                let order = f64_from_index(power + 1)? * scale;
-                let cd = (order * basis[r][power + 1]).abs();
-                along_bound[0] += cd * du.abs();
-                along_bound[1] += cd * dv.abs();
+                let cd = (orders[power] * row[power + 1]).abs();
+                along_bound[0] += cd * adu;
+                along_bound[1] += cd * adv;
             }
         }
 
         let mut along = [[0.0_f64; 2]; 3];
         for power in 0..degree {
-            let order = f64_from_index(power + 1)? * scale;
+            let order = orders[power];
             along[power][0] = order * point[power + 1][0];
             along[power][1] = order * point[power + 1][1];
         }
 
-        // Convert conservative L1 basis + Horner coefficient bounds directly
-        // into absolute rounding error bounds (eps-scaled, no FMA).
         let mut p_err = [0.0_f64; 2];
         let mut d_err = [0.0_f64; 2];
+        let mut point_err_floor = [0.0_f64; 2];
+        let mut bound_flags = 0_u8;
         for lane in 0..2 {
             let mut h_p = 0.0_f64;
-            for row in &point {
+            for row in point.iter().take(degree + 1) {
                 h_p += row[lane].abs();
             }
             let mut h_d = 0.0_f64;
-            for row in &along {
+            for row in along.iter().take(degree) {
                 h_d += row[lane].abs();
             }
             p_err[lane] = f64::EPSILON * (8.0 * h_p + 16.0 * point_bound[lane]);
             d_err[lane] = f64::EPSILON * (8.0 * h_d + 16.0 * along_bound[lane]);
+            point_err_floor[lane] = 8.0 * f64::EPSILON * reference[lane].abs() + p_err[lane];
+            if p_err[lane] != 0.0 {
+                bound_flags |= 1 << lane;
+            }
+            if d_err[lane] != 0.0 {
+                bound_flags |= 1 << (lane + 2);
+            }
         }
 
-        let mut finite = reference[0].is_finite() && reference[1].is_finite();
-        for lane in 0..2 {
-            finite &= p_err[lane].is_finite() && d_err[lane].is_finite();
+        let mut finite = reference[0].is_finite()
+            && reference[1].is_finite()
+            && p_err[0].is_finite()
+            && p_err[1].is_finite()
+            && d_err[0].is_finite()
+            && d_err[1].is_finite()
+            && point_err_floor[0].is_finite()
+            && point_err_floor[1].is_finite();
+        for row in point.iter().take(degree + 1) {
+            finite &= row[0].is_finite() && row[1].is_finite();
         }
-        for row in &point {
-            for val in row {
-                finite &= val.is_finite();
-            }
-        }
-        for row in &along {
-            for val in row {
-                finite &= val.is_finite();
-            }
+        for row in along.iter().take(degree) {
+            finite &= row[0].is_finite() && row[1].is_finite();
         }
         finite.then_some(Self {
             span: span_idx,
@@ -3514,8 +4069,9 @@ impl PcurveSpanPower {
             reference,
             point,
             along,
-            point_bound: p_err,
             along_bound: d_err,
+            point_err_floor,
+            bound_flags,
             last_span,
         })
     }
@@ -3526,37 +4082,45 @@ impl PcurveSpanPower {
             return None;
         }
         let tau = (t - self.low) * self.scale;
-        let horner = |lane: usize| {
-            ((self.point[3][lane] * tau + self.point[2][lane]) * tau + self.point[1][lane]) * tau
-                + self.point[0][lane]
-        };
-        let slope = |lane: usize| {
-            (self.along[2][lane] * tau + self.along[1][lane]) * tau + self.along[0][lane]
+        let (ou, ov, du, dv) = match self.degree {
+            1 => (
+                self.point[1][0] * tau + self.point[0][0],
+                self.point[1][1] * tau + self.point[0][1],
+                self.along[0][0],
+                self.along[0][1],
+            ),
+            2 => (
+                (self.point[2][0] * tau + self.point[1][0]) * tau + self.point[0][0],
+                (self.point[2][1] * tau + self.point[1][1]) * tau + self.point[0][1],
+                self.along[1][0] * tau + self.along[0][0],
+                self.along[1][1] * tau + self.along[0][1],
+            ),
+            _ => (
+                ((self.point[3][0] * tau + self.point[2][0]) * tau + self.point[1][0]) * tau
+                    + self.point[0][0],
+                ((self.point[3][1] * tau + self.point[2][1]) * tau + self.point[1][1]) * tau
+                    + self.point[0][1],
+                (self.along[2][0] * tau + self.along[1][0]) * tau + self.along[0][0],
+                (self.along[2][1] * tau + self.along[1][1]) * tau + self.along[0][1],
+            ),
         };
         let [ru, rv] = self.reference;
-        let ou = horner(0);
-        let ov = horner(1);
         let u = ru + ou;
         let v = rv + ov;
-        let du = slope(0);
-        let dv = slope(1);
         if !(u.is_finite() && v.is_finite() && du.is_finite() && dv.is_finite()) {
             return None;
         }
-        if self.point_bound[0] != 0.0
-            && 8.0 * f64::EPSILON * ru.abs() + self.point_bound[0] > POWER_MAX_REL_ERR * u.abs()
-        {
+        let flags = self.bound_flags;
+        if (flags & 1) != 0 && self.point_err_floor[0] > POWER_MAX_REL_ERR * u.abs() {
             return None;
         }
-        if self.point_bound[1] != 0.0
-            && 8.0 * f64::EPSILON * rv.abs() + self.point_bound[1] > POWER_MAX_REL_ERR * v.abs()
-        {
+        if (flags & 2) != 0 && self.point_err_floor[1] > POWER_MAX_REL_ERR * v.abs() {
             return None;
         }
-        if self.along_bound[0] != 0.0 && self.along_bound[0] > POWER_MAX_REL_ERR * du.abs() {
+        if (flags & 4) != 0 && self.along_bound[0] > POWER_MAX_REL_ERR * du.abs() {
             return None;
         }
-        if self.along_bound[1] != 0.0 && self.along_bound[1] > POWER_MAX_REL_ERR * dv.abs() {
+        if (flags & 8) != 0 && self.along_bound[1] > POWER_MAX_REL_ERR * dv.abs() {
             return None;
         }
         Some(([u, v], [du, dv]))
@@ -3620,15 +4184,24 @@ pub(crate) fn pcurve_fast_eval(
     if !(low..=high).contains(&t) {
         return Ok(None);
     }
+    let single_guard;
     let mut guards = [None, None, None, None];
-    if depth_count > guards.len() {
-        return Ok(None);
-    }
-    for slot in guards.iter_mut().take(depth_count) {
+    if depth_count == 1 {
         let Ok(guard) = eval.ctx.enter_nested("IR pcurve evaluation depth") else {
             return Ok(None);
         };
-        *slot = Some(guard);
+        single_guard = Some(guard);
+    } else {
+        if depth_count > guards.len() {
+            return Ok(None);
+        }
+        for slot in guards.iter_mut().take(depth_count) {
+            let Ok(guard) = eval.ctx.enter_nested("IR pcurve evaluation depth") else {
+                return Ok(None);
+            };
+            *slot = Some(guard);
+        }
+        single_guard = None;
     }
     let need_rebuild = cache.as_ref().is_none_or(|p| !p.contains(t));
     if need_rebuild {
@@ -3656,6 +4229,7 @@ pub(crate) fn pcurve_fast_eval(
     } else {
         (result.0, [0.0; 2])
     };
+    drop(single_guard);
     drop(guards);
     Ok(Some(result))
 }
@@ -3680,6 +4254,11 @@ pub(crate) struct CurveSpanPower {
     /// Conservative L1 magnitude bounds for cancellation checks.
     point_bound: [f64; 4],
     along_bound: [f64; 4],
+    /// Precomputed `8 * eps * |ref[axis]| + point_bound[axis]`.
+    point_err_floor: [f64; 3],
+    /// Bitmask of nonzero bounds: bits `0..3` = `point_bound[0..3]`,
+    /// bits `3..6` = `along_bound[0..3]`, bit `6` = `along_bound[3]`.
+    bound_flags: u8,
     min_weight: f64,
     last_span: bool,
 }
@@ -3699,6 +4278,8 @@ impl CurveSpanPower {
             along: [[0.0; 4]; 3],
             point_bound: [0.0; 4],
             along_bound: [0.0; 4],
+            point_err_floor: [0.0; 3],
+            bound_flags: 0,
             min_weight: 0.0,
             last_span,
         }
@@ -3736,48 +4317,97 @@ impl CurveSpanPower {
         let basis = span_basis(knots, degree, span_idx)?;
         let base = span_idx.checked_sub(degree)?;
         let last_span = span_idx == count - 1;
-        let mut b_abs = [0.0_f64; 4];
-        for (dst, row) in b_abs.iter_mut().zip(basis.iter()).take(degree + 1) {
-            let mut sum = 0.0;
-            for coeff in row.iter().take(degree + 1) {
-                sum += coeff.abs();
-            }
-            *dst = sum;
-        }
+        let orders = [scale, 2.0 * scale, 3.0 * scale];
 
         let mut point = [[0.0_f64; 4]; 4];
         let mut point_bound = [0.0_f64; 4];
         let mut along_bound = [0.0_f64; 4];
         let (reference, rational, min_weight) = match curve.pole_rows() {
             NurbsPoles3::Polynomial { points } => {
-                let start = points.get(base)?.get();
+                let slice = points.get(base..=span_idx)?;
+                let start = slice[0].get();
                 let reference = [start.x, start.y, start.z];
-                for r in 0..=degree {
-                    let p = points.get(base + r)?.get();
-                    let dx = p.x - reference[0];
-                    let dy = p.y - reference[1];
-                    let dz = p.z - reference[2];
-                    point_bound[0] += b_abs[r] * dx.abs();
-                    point_bound[1] += b_abs[r] * dy.abs();
-                    point_bound[2] += b_abs[r] * dz.abs();
-                    for power in 0..=degree {
-                        let c = basis[r][power];
-                        point[power][0] += c * dx;
-                        point[power][1] += c * dy;
-                        point[power][2] += c * dz;
+                let [rx, ry, rz] = reference;
+                match degree {
+                    1 => {
+                        let s1 = slice[1].get();
+                        let p1 = [s1.x - rx, s1.y - ry, s1.z - rz];
+                        let b1 = basis[1];
+                        let bs1 = b1[0].abs() + b1[1].abs();
+                        let cd1 = (orders[0] * b1[1]).abs();
+                        let (adx, ady, adz) = (p1[0].abs(), p1[1].abs(), p1[2].abs());
+                        point_bound[0] = bs1 * adx;
+                        point_bound[1] = bs1 * ady;
+                        point_bound[2] = bs1 * adz;
+                        along_bound[0] = cd1 * adx;
+                        along_bound[1] = cd1 * ady;
+                        along_bound[2] = cd1 * adz;
+                        for lane in 0..3 {
+                            point[0][lane] = b1[0] * p1[lane];
+                            point[1][lane] = b1[1] * p1[lane];
+                        }
                     }
-                    for power in 0..degree {
-                        let order = f64_from_index(power + 1)? * scale;
-                        let cd = (order * basis[r][power + 1]).abs();
-                        along_bound[0] += cd * dx.abs();
-                        along_bound[1] += cd * dy.abs();
-                        along_bound[2] += cd * dz.abs();
+                    2 => {
+                        let (s1, s2) = (slice[1].get(), slice[2].get());
+                        let d1 = [s1.x - rx, s1.y - ry, s1.z - rz];
+                        let d2 = [s2.x - rx, s2.y - ry, s2.z - rz];
+                        let (b1, b2) = (basis[1], basis[2]);
+                        let bs1 = (b1[0].abs() + b1[1].abs()) + b1[2].abs();
+                        let bs2 = (b2[0].abs() + b2[1].abs()) + b2[2].abs();
+                        let cd1 = (orders[0] * b1[1]).abs() + (orders[1] * b1[2]).abs();
+                        let cd2 = (orders[0] * b2[1]).abs() + (orders[1] * b2[2]).abs();
+                        let (a1x, a1y, a1z) = (d1[0].abs(), d1[1].abs(), d1[2].abs());
+                        let (a2x, a2y, a2z) = (d2[0].abs(), d2[1].abs(), d2[2].abs());
+                        point_bound[0] = bs1 * a1x + bs2 * a2x;
+                        point_bound[1] = bs1 * a1y + bs2 * a2y;
+                        point_bound[2] = bs1 * a1z + bs2 * a2z;
+                        along_bound[0] = cd1 * a1x + cd2 * a2x;
+                        along_bound[1] = cd1 * a1y + cd2 * a2y;
+                        along_bound[2] = cd1 * a1z + cd2 * a2z;
+                        for power in 0..3 {
+                            for lane in 0..3 {
+                                point[power][lane] = b1[power] * d1[lane] + b2[power] * d2[lane];
+                            }
+                        }
                     }
+                    3 => {
+                        let (s1, s2, s3) = (slice[1].get(), slice[2].get(), slice[3].get());
+                        let d1 = [s1.x - rx, s1.y - ry, s1.z - rz];
+                        let d2 = [s2.x - rx, s2.y - ry, s2.z - rz];
+                        let d3 = [s3.x - rx, s3.y - ry, s3.z - rz];
+                        let (b1, b2, b3) = (basis[1], basis[2], basis[3]);
+                        let bs1 = ((b1[0].abs() + b1[1].abs()) + b1[2].abs()) + b1[3].abs();
+                        let bs2 = ((b2[0].abs() + b2[1].abs()) + b2[2].abs()) + b2[3].abs();
+                        let bs3 = ((b3[0].abs() + b3[1].abs()) + b3[2].abs()) + b3[3].abs();
+                        let cd1 = ((orders[0] * b1[1]).abs() + (orders[1] * b1[2]).abs())
+                            + (orders[2] * b1[3]).abs();
+                        let cd2 = ((orders[0] * b2[1]).abs() + (orders[1] * b2[2]).abs())
+                            + (orders[2] * b2[3]).abs();
+                        let cd3 = ((orders[0] * b3[1]).abs() + (orders[1] * b3[2]).abs())
+                            + (orders[2] * b3[3]).abs();
+                        let (a1x, a1y, a1z) = (d1[0].abs(), d1[1].abs(), d1[2].abs());
+                        let (a2x, a2y, a2z) = (d2[0].abs(), d2[1].abs(), d2[2].abs());
+                        let (a3x, a3y, a3z) = (d3[0].abs(), d3[1].abs(), d3[2].abs());
+                        point_bound[0] = (bs1 * a1x + bs2 * a2x) + bs3 * a3x;
+                        point_bound[1] = (bs1 * a1y + bs2 * a2y) + bs3 * a3y;
+                        point_bound[2] = (bs1 * a1z + bs2 * a2z) + bs3 * a3z;
+                        along_bound[0] = (cd1 * a1x + cd2 * a2x) + cd3 * a3x;
+                        along_bound[1] = (cd1 * a1y + cd2 * a2y) + cd3 * a3y;
+                        along_bound[2] = (cd1 * a1z + cd2 * a2z) + cd3 * a3z;
+                        for power in 0..4 {
+                            for lane in 0..3 {
+                                point[power][lane] = (b1[power] * d1[lane] + b2[power] * d2[lane])
+                                    + b3[power] * d3[lane];
+                            }
+                        }
+                    }
+                    _ => return None,
                 }
                 (reference, false, 1.0)
             }
             NurbsPoles3::Rational { points } => {
-                let first = points.get(base)?;
+                let slice = points.get(base..=span_idx)?;
+                let first = &slice[0];
                 let w0 = first.weight.get();
                 if !(w0 > 0.0 && w0.is_normal()) {
                     return None;
@@ -3786,8 +4416,7 @@ impl CurveSpanPower {
                 let reference = [start.x, start.y, start.z];
                 let mut w_min = w0;
                 let mut w_max = w0;
-                for r in 0..=degree {
-                    let pole = points.get(base + r)?;
+                for (r, pole) in slice.iter().enumerate() {
                     let w = pole.weight.get();
                     if !(w > 0.0 && w.is_normal()) {
                         return None;
@@ -3797,6 +4426,7 @@ impl CurveSpanPower {
                     if w_max > POWER_WEIGHT_RATIO_LIMIT * w_min {
                         return None;
                     }
+                    let row = &basis[r];
                     let p = pole.point.get();
                     let nx = w * (p.x - reference[0]);
                     let ny = w * (p.y - reference[1]);
@@ -3804,24 +4434,59 @@ impl CurveSpanPower {
                     let rx_scale = w * (p.x.abs() + reference[0].abs());
                     let ry_scale = w * (p.y.abs() + reference[1].abs());
                     let rz_scale = w * (p.z.abs() + reference[2].abs());
-                    point_bound[0] += b_abs[r] * (nx.abs() + rx_scale);
-                    point_bound[1] += b_abs[r] * (ny.abs() + ry_scale);
-                    point_bound[2] += b_abs[r] * (nz.abs() + rz_scale);
-                    point_bound[3] += b_abs[r] * w;
-                    for power in 0..=degree {
-                        let c = basis[r][power];
-                        point[power][0] += c * nx;
-                        point[power][1] += c * ny;
-                        point[power][2] += c * nz;
-                        point[power][3] += c * w;
-                    }
-                    for power in 0..degree {
-                        let order = f64_from_index(power + 1)? * scale;
-                        let cd = (order * basis[r][power + 1]).abs();
-                        along_bound[0] += cd * (nx.abs() + rx_scale);
-                        along_bound[1] += cd * (ny.abs() + ry_scale);
-                        along_bound[2] += cd * (nz.abs() + rz_scale);
-                        along_bound[3] += cd * w;
+                    let sx = nx.abs() + rx_scale;
+                    let sy = ny.abs() + ry_scale;
+                    let sz = nz.abs() + rz_scale;
+                    let (b_sum, cd_sum) = match degree {
+                        1 => (row[0].abs() + row[1].abs(), (orders[0] * row[1]).abs()),
+                        2 => (
+                            (row[0].abs() + row[1].abs()) + row[2].abs(),
+                            (orders[0] * row[1]).abs() + (orders[1] * row[2]).abs(),
+                        ),
+                        _ => (
+                            ((row[0].abs() + row[1].abs()) + row[2].abs()) + row[3].abs(),
+                            ((orders[0] * row[1]).abs() + (orders[1] * row[2]).abs())
+                                + (orders[2] * row[3]).abs(),
+                        ),
+                    };
+                    point_bound[0] += b_sum * sx;
+                    point_bound[1] += b_sum * sy;
+                    point_bound[2] += b_sum * sz;
+                    point_bound[3] += b_sum * w;
+                    along_bound[0] += cd_sum * sx;
+                    along_bound[1] += cd_sum * sy;
+                    along_bound[2] += cd_sum * sz;
+                    along_bound[3] += cd_sum * w;
+                    match degree {
+                        1 => {
+                            let (c0, c1) = (row[0], row[1]);
+                            point[0][0] += c0 * nx;
+                            point[0][1] += c0 * ny;
+                            point[0][2] += c0 * nz;
+                            point[0][3] += c0 * w;
+                            point[1][0] += c1 * nx;
+                            point[1][1] += c1 * ny;
+                            point[1][2] += c1 * nz;
+                            point[1][3] += c1 * w;
+                        }
+                        2 => {
+                            for power in 0..3 {
+                                let c = row[power];
+                                point[power][0] += c * nx;
+                                point[power][1] += c * ny;
+                                point[power][2] += c * nz;
+                                point[power][3] += c * w;
+                            }
+                        }
+                        _ => {
+                            for power in 0..4 {
+                                let c = row[power];
+                                point[power][0] += c * nx;
+                                point[power][1] += c * ny;
+                                point[power][2] += c * nz;
+                                point[power][3] += c * w;
+                            }
+                        }
                     }
                 }
                 (reference, true, w_min)
@@ -3830,7 +4495,7 @@ impl CurveSpanPower {
 
         let mut along = [[0.0_f64; 4]; 3];
         for power in 0..degree {
-            let order = f64_from_index(power + 1)? * scale;
+            let order = orders[power];
             along[power][0] = order * point[power + 1][0];
             along[power][1] = order * point[power + 1][1];
             along[power][2] = order * point[power + 1][2];
@@ -3839,35 +4504,51 @@ impl CurveSpanPower {
             }
         }
 
-        // Convert conservative L1 basis + Horner coefficient bounds directly
-        // into absolute rounding error bounds (eps-scaled, no FMA).
+        let lanes = if rational { 4 } else { 3 };
         let mut p_err = [0.0_f64; 4];
         let mut d_err = [0.0_f64; 4];
-        for lane in 0..4 {
+        let mut point_err_floor = [0.0_f64; 3];
+        let mut bound_flags = 0_u8;
+        for lane in 0..lanes {
             let mut h_p = 0.0_f64;
-            for row in &point {
+            for row in point.iter().take(degree + 1) {
                 h_p += row[lane].abs();
             }
             let mut h_d = 0.0_f64;
-            for row in &along {
+            for row in along.iter().take(degree) {
                 h_d += row[lane].abs();
             }
             p_err[lane] = f64::EPSILON * (8.0 * h_p + 16.0 * point_bound[lane]);
             d_err[lane] = f64::EPSILON * (8.0 * h_d + 16.0 * along_bound[lane]);
+            if lane < 3 {
+                point_err_floor[lane] = 8.0 * f64::EPSILON * reference[lane].abs() + p_err[lane];
+                if p_err[lane] != 0.0 {
+                    bound_flags |= 1 << lane;
+                }
+                if d_err[lane] != 0.0 {
+                    bound_flags |= 1 << (lane + 3);
+                }
+            } else if d_err[3] != 0.0 {
+                bound_flags |= 1 << 6;
+            }
         }
 
-        let mut finite =
-            reference[0].is_finite() && reference[1].is_finite() && reference[2].is_finite();
-        for lane in 0..4 {
+        let mut finite = reference[0].is_finite()
+            && reference[1].is_finite()
+            && reference[2].is_finite()
+            && point_err_floor[0].is_finite()
+            && point_err_floor[1].is_finite()
+            && point_err_floor[2].is_finite();
+        for lane in 0..lanes {
             finite &= p_err[lane].is_finite() && d_err[lane].is_finite();
         }
-        for row in &point {
-            for val in row {
+        for row in point.iter().take(degree + 1) {
+            for &val in row.iter().take(lanes) {
                 finite &= val.is_finite();
             }
         }
-        for row in &along {
-            for val in row {
+        for row in along.iter().take(degree) {
+            for &val in row.iter().take(lanes) {
                 finite &= val.is_finite();
             }
         }
@@ -3884,6 +4565,8 @@ impl CurveSpanPower {
             along,
             point_bound: p_err,
             along_bound: d_err,
+            point_err_floor,
+            bound_flags,
             min_weight,
             last_span,
         })
@@ -3905,11 +4588,18 @@ impl CurveSpanPower {
             return None;
         }
         let tau = (t - self.low) * self.scale;
-        let horner = |lane: usize| {
-            ((self.point[3][lane] * tau + self.point[2][lane]) * tau + self.point[1][lane]) * tau
-                + self.point[0][lane]
+        let deg = self.degree;
+        let horner = |lane: usize| match deg {
+            1 => self.point[1][lane] * tau + self.point[0][lane],
+            2 => (self.point[2][lane] * tau + self.point[1][lane]) * tau + self.point[0][lane],
+            _ => {
+                ((self.point[3][lane] * tau + self.point[2][lane]) * tau + self.point[1][lane])
+                    * tau
+                    + self.point[0][lane]
+            }
         };
         let [rx, ry, rz] = self.reference;
+        let flags = self.bound_flags;
         if !self.rational {
             let x = rx + horner(0);
             let y = ry + horner(1);
@@ -3917,14 +4607,17 @@ impl CurveSpanPower {
             if !(x.is_finite() && y.is_finite() && z.is_finite()) {
                 return None;
             }
-            let mut err_l1 = 0.0;
-            for (axis, (val, r)) in [(x, rx), (y, ry), (z, rz)].into_iter().enumerate() {
-                let err = 8.0 * f64::EPSILON * r.abs() + self.point_bound[axis];
-                if self.point_bound[axis] != 0.0 && err > POWER_MAX_REL_ERR * val.abs() {
-                    return None;
-                }
-                err_l1 += err;
+            if (flags & 1) != 0 && self.point_err_floor[0] > POWER_MAX_REL_ERR * x.abs() {
+                return None;
             }
+            if (flags & 2) != 0 && self.point_err_floor[1] > POWER_MAX_REL_ERR * y.abs() {
+                return None;
+            }
+            if (flags & 4) != 0 && self.point_err_floor[2] > POWER_MAX_REL_ERR * z.abs() {
+                return None;
+            }
+            let err_l1 =
+                (self.point_err_floor[0] + self.point_err_floor[1]) + self.point_err_floor[2];
             return err_l1.is_finite().then_some((Point3::new(x, y, z), err_l1));
         }
         let weight = horner(3);
@@ -3951,7 +4644,7 @@ impl CurveSpanPower {
         {
             let err = 8.0 * f64::EPSILON * ref_val.abs()
                 + (self.point_bound[axis] + off.abs() * self.point_bound[3]) * inv_w;
-            if self.point_bound[axis] != 0.0 && err > POWER_MAX_REL_ERR * val.abs() {
+            if (flags & (1 << axis)) != 0 && err > POWER_MAX_REL_ERR * val.abs() {
                 return None;
             }
             err_l1 += err;
@@ -3974,15 +4667,31 @@ impl CurveSpanPower {
         for i in 0..K {
             tau[i] = (xs[i] - self.low) * self.scale;
         }
+        let deg = self.degree;
         let horner_lane = |lane: usize| -> [f64; K] {
             let c0 = self.point[0][lane];
             let c1 = self.point[1][lane];
             let c2 = self.point[2][lane];
             let c3 = self.point[3][lane];
             let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+            match deg {
+                1 => {
+                    for i in 0..K {
+                        out[i] = c1 * tau[i] + c0;
+                    }
+                }
+                2 => {
+                    for i in 0..K {
+                        let t = tau[i];
+                        out[i] = (c2 * t + c1) * t + c0;
+                    }
+                }
+                _ => {
+                    for i in 0..K {
+                        let t = tau[i];
+                        out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+                    }
+                }
             }
             out
         };
@@ -3991,9 +4700,19 @@ impl CurveSpanPower {
             let c1 = self.along[1][lane];
             let c2 = self.along[2][lane];
             let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = (c2 * t + c1) * t + c0;
+            match deg {
+                1 => out.fill(c0),
+                2 => {
+                    for i in 0..K {
+                        out[i] = c1 * tau[i] + c0;
+                    }
+                }
+                _ => {
+                    for i in 0..K {
+                        let t = tau[i];
+                        out[i] = (c2 * t + c1) * t + c0;
+                    }
+                }
             }
             out
         };
@@ -4088,14 +4807,23 @@ impl CurveSpanPower {
             return None;
         }
         let tau = (t - self.low) * self.scale;
-        let horner = |lane: usize| {
-            ((self.point[3][lane] * tau + self.point[2][lane]) * tau + self.point[1][lane]) * tau
-                + self.point[0][lane]
+        let deg = self.degree;
+        let horner = |lane: usize| match deg {
+            1 => self.point[1][lane] * tau + self.point[0][lane],
+            2 => (self.point[2][lane] * tau + self.point[1][lane]) * tau + self.point[0][lane],
+            _ => {
+                ((self.point[3][lane] * tau + self.point[2][lane]) * tau + self.point[1][lane])
+                    * tau
+                    + self.point[0][lane]
+            }
         };
-        let slope = |lane: usize| {
-            (self.along[2][lane] * tau + self.along[1][lane]) * tau + self.along[0][lane]
+        let slope = |lane: usize| match deg {
+            1 => self.along[0][lane],
+            2 => self.along[1][lane] * tau + self.along[0][lane],
+            _ => (self.along[2][lane] * tau + self.along[1][lane]) * tau + self.along[0][lane],
         };
         let [rx, ry, rz] = self.reference;
+        let flags = self.bound_flags;
         if !self.rational {
             let x = rx + horner(0);
             let y = ry + horner(1);
@@ -4112,20 +4840,23 @@ impl CurveSpanPower {
             {
                 return None;
             }
-            for (axis, (val, r)) in [(x, rx), (y, ry), (z, rz)].into_iter().enumerate() {
-                if self.point_bound[axis] != 0.0
-                    && 8.0 * f64::EPSILON * r.abs() + self.point_bound[axis]
-                        > POWER_MAX_REL_ERR * val.abs()
-                {
-                    return None;
-                }
+            if (flags & 1) != 0 && self.point_err_floor[0] > POWER_MAX_REL_ERR * x.abs() {
+                return None;
             }
-            for (axis, dval) in [dx, dy, dz].into_iter().enumerate() {
-                if self.along_bound[axis] != 0.0
-                    && self.along_bound[axis] > POWER_MAX_REL_ERR * dval.abs()
-                {
-                    return None;
-                }
+            if (flags & 2) != 0 && self.point_err_floor[1] > POWER_MAX_REL_ERR * y.abs() {
+                return None;
+            }
+            if (flags & 4) != 0 && self.point_err_floor[2] > POWER_MAX_REL_ERR * z.abs() {
+                return None;
+            }
+            if (flags & 8) != 0 && self.along_bound[0] > POWER_MAX_REL_ERR * dx.abs() {
+                return None;
+            }
+            if (flags & 16) != 0 && self.along_bound[1] > POWER_MAX_REL_ERR * dy.abs() {
+                return None;
+            }
+            if (flags & 32) != 0 && self.along_bound[2] > POWER_MAX_REL_ERR * dz.abs() {
+                return None;
             }
             return Some((Point3::new(x, y, z), Vector3::new(dx, dy, dz)));
         }
@@ -4160,7 +4891,7 @@ impl CurveSpanPower {
             .into_iter()
             .enumerate()
         {
-            if self.point_bound[axis] != 0.0 {
+            if (flags & (1 << axis)) != 0 {
                 let err = 8.0 * f64::EPSILON * ref_val.abs()
                     + (self.point_bound[axis] + off.abs() * self.point_bound[3]) * inv_w;
                 if err > POWER_MAX_REL_ERR * val.abs() {
@@ -4168,8 +4899,9 @@ impl CurveSpanPower {
                 }
             }
         }
+        let has_dw = (flags & 64) != 0;
         for (axis, (dval, off)) in [(dx, ox), (dy, oy), (dz, oz)].into_iter().enumerate() {
-            if self.along_bound[axis] != 0.0 || self.along_bound[3] != 0.0 {
+            if has_dw || (flags & (1 << (axis + 3))) != 0 {
                 let err = (self.along_bound[axis]
                     + off.abs() * self.along_bound[3]
                     + (self.point_bound[axis] * inv_w) * wd.abs())
@@ -4232,10 +4964,10 @@ pub(crate) const CURVE_SPAN_CACHE_LIMIT: usize = 64;
 pub(crate) enum CurveSpanCache {
     /// Curve degree outside `1..=3` or not an evaluated NURBS curve.
     None,
-    /// Single-span degree `1..=3` NURBS stored boxed so non-NURBS charts stay compact.
-    Single(Box<CurveSpanPower>),
-    /// Multi-span curve with at most [`CURVE_SPAN_CACHE_LIMIT`] spans, built once across threads.
-    Table(std::sync::OnceLock<Box<[CurveSpanPower]>>),
+    /// Single-span degree `1..=3` NURBS built lazily on first evaluation.
+    Single(std::sync::OnceLock<Box<CurveSpanPower>>),
+    /// Multi-span curve with at most [`CURVE_SPAN_CACHE_LIMIT`] spans, each built lazily on first access.
+    Table(Box<[std::sync::OnceLock<Box<CurveSpanPower>>]>),
     /// Curve with more than [`CURVE_SPAN_CACHE_LIMIT`] spans; callers use a stack-local slot.
     Unindexed,
 }
@@ -4244,11 +4976,21 @@ impl Clone for CurveSpanCache {
     fn clone(&self) -> Self {
         match self {
             Self::None => Self::None,
-            Self::Single(power) => Self::Single(power.clone()),
-            Self::Table(cell) => match cell.get() {
-                Some(table) => Self::Table(std::sync::OnceLock::from(table.clone())),
-                None => Self::Table(std::sync::OnceLock::new()),
+            Self::Single(cell) => match cell.get() {
+                Some(power) => Self::Single(std::sync::OnceLock::from(power.clone())),
+                None => Self::Single(std::sync::OnceLock::new()),
             },
+            Self::Table(slots) => {
+                let cloned = slots
+                    .iter()
+                    .map(|cell| match cell.get() {
+                        Some(power) => std::sync::OnceLock::from(power.clone()),
+                        None => std::sync::OnceLock::new(),
+                    })
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice();
+                Self::Table(cloned)
+            }
             Self::Unindexed => Self::Unindexed,
         }
     }
@@ -4268,17 +5010,29 @@ impl CurveSpanCache {
         };
         match span_count {
             0 => Self::None,
-            1 => {
-                let knots = curve.knots();
-                let s_low = knots.get(degree).copied().unwrap_or(0.0);
-                let s_high = knots.get(degree + 1).copied().unwrap_or(0.0);
-                let power = CurveSpanPower::of(curve, degree)
-                    .unwrap_or_else(|| CurveSpanPower::unusable(degree, s_low, s_high, true));
-                Self::Single(Box::new(power))
+            1 => Self::Single(std::sync::OnceLock::new()),
+            2..=CURVE_SPAN_CACHE_LIMIT => {
+                let slots = (0..span_count)
+                    .map(|_| std::sync::OnceLock::new())
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice();
+                Self::Table(slots)
             }
-            2..=CURVE_SPAN_CACHE_LIMIT => Self::Table(std::sync::OnceLock::new()),
             _ => Self::Unindexed,
         }
+    }
+
+    #[inline]
+    fn build_span(
+        curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+        span_idx: usize,
+    ) -> CurveSpanPower {
+        let knots = curve.knots();
+        let count = curve.pole_count();
+        let low = knots.get(span_idx).copied().unwrap_or(0.0);
+        let high = knots.get(span_idx + 1).copied().unwrap_or(0.0);
+        CurveSpanPower::of(curve, span_idx)
+            .unwrap_or_else(|| CurveSpanPower::unusable(span_idx, low, high, span_idx + 1 == count))
     }
 
     #[inline]
@@ -4292,34 +5046,21 @@ impl CurveSpanCache {
     ) -> Option<R> {
         match self {
             Self::None => None,
-            Self::Single(power) => (power.span == span_idx).then(|| f(power)),
-            Self::Table(cell) => {
-                let table = cell.get_or_init(|| {
-                    let knots = curve.knots();
-                    let count = curve.pole_count();
-                    (degree..count)
-                        .map(|idx| {
-                            let low = knots.get(idx).copied().unwrap_or(0.0);
-                            let high = knots.get(idx + 1).copied().unwrap_or(0.0);
-                            CurveSpanPower::of(curve, idx).unwrap_or_else(|| {
-                                CurveSpanPower::unusable(idx, low, high, idx + 1 == count)
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                        .into_boxed_slice()
-                });
-                table.get(span_idx.checked_sub(degree)?).map(f)
+            Self::Single(cell) => {
+                if span_idx != degree {
+                    return None;
+                }
+                let power = cell.get_or_init(|| Box::new(Self::build_span(curve, degree)));
+                Some(f(power))
+            }
+            Self::Table(slots) => {
+                let slot = slots.get(span_idx.checked_sub(degree)?)?;
+                let power = slot.get_or_init(|| Box::new(Self::build_span(curve, span_idx)));
+                Some(f(power))
             }
             Self::Unindexed => {
                 if local.as_ref().is_none_or(|power| power.span != span_idx) {
-                    let knots = curve.knots();
-                    let count = curve.pole_count();
-                    let low = knots.get(span_idx).copied().unwrap_or(0.0);
-                    let high = knots.get(span_idx + 1).copied().unwrap_or(0.0);
-                    let built = CurveSpanPower::of(curve, span_idx).unwrap_or_else(|| {
-                        CurveSpanPower::unusable(span_idx, low, high, span_idx + 1 == count)
-                    });
-                    *local = Some(built);
+                    *local = Some(Self::build_span(curve, span_idx));
                 }
                 local.as_ref().map(f)
             }
@@ -4399,20 +5140,39 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
                 {
                     let t_eval = wrap_periodic(t, curve.periodic(), [low, high]);
                     if (low..=high).contains(&t_eval) {
-                        if let Some(span_idx) = span(knots, degree, count, t_eval) {
-                            let sampled = cache
-                                .with_span(curve, degree, span_idx, local, |power| {
-                                    power
-                                        .usable
-                                        .then(|| power.sample_local(t_eval))
-                                        .flatten()
-                                        .map(|val| (val, power.degree))
-                                })
-                                .flatten();
-                            if let Some(((at, tangent), power_degree)) = sampled {
-                                eval.charge((power_degree + 1) * (power_degree + 2))?;
-                                return Ok(Some((placement.point(at), placement.vector(tangent))));
+                        let sampled = match cache {
+                            CurveSpanCache::Single(cell) => {
+                                let power = cell.get_or_init(|| {
+                                    Box::new(CurveSpanCache::build_span(curve, degree))
+                                });
+                                (power.contains(t_eval) && power.usable)
+                                    .then(|| power.sample_local(t_eval))
+                                    .flatten()
+                                    .map(|val| (val, power.degree))
                             }
+                            CurveSpanCache::Unindexed
+                                if local.as_ref().is_some_and(|p| p.contains(t_eval)) =>
+                            {
+                                local
+                                    .as_ref()
+                                    .filter(|p| p.usable)
+                                    .and_then(|p| p.sample_local(t_eval).map(|val| (val, p.degree)))
+                            }
+                            _ => span(knots, degree, count, t_eval)
+                                .and_then(|span_idx| {
+                                    cache.with_span(curve, degree, span_idx, local, |power| {
+                                        power
+                                            .usable
+                                            .then(|| power.sample_local(t_eval))
+                                            .flatten()
+                                            .map(|val| (val, power.degree))
+                                    })
+                                })
+                                .flatten(),
+                        };
+                        if let Some(((at, tangent), power_degree)) = sampled {
+                            eval.charge((power_degree + 1) * (power_degree + 2))?;
+                            return Ok(Some((placement.point(at), placement.vector(tangent))));
                         }
                     }
                 }
@@ -4420,6 +5180,72 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
         }
     }
     nurbs_curve_point_and_tangent_fast(eval, curve, t, placement)
+}
+
+/// Evaluate model-space points and first derivatives across `K` ordered nodes
+/// inside one knot span with a single span lookup, `CurveSpanCache::with_span`
+/// borrow, and `WorkBudget` charge. Returns `Ok(None)` without charging if the
+/// nodes span multiple spans, lack a usable power form, or cannot afford the
+/// batch charge.
+#[cfg(test)]
+pub(crate) fn nurbs_curve_points_and_tangents_batch_cached<const K: usize>(
+    eval: &Eval<'_, '_>,
+    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    xs: &[f64; K],
+    placement: Placement,
+    cache: &CurveSpanCache,
+    local: &mut Option<CurveSpanPower>,
+) -> Measure<Option<[(Point3, Vector3); K]>> {
+    if matches!(cache, CurveSpanCache::None) || K == 0 {
+        return Ok(None);
+    }
+    let Ok(degree) = usize::try_from(curve.degree()) else {
+        return Ok(None);
+    };
+    if !(1..=3).contains(&degree) {
+        return Ok(None);
+    }
+    let knots = curve.knots();
+    let count = curve.pole_count();
+    let (Some(low), Some(high)) = (knots.get(degree).copied(), knots.get(count).copied()) else {
+        return Ok(None);
+    };
+    if xs[0] < low || xs[K - 1] > high {
+        return Ok(None);
+    }
+    let Some(span_idx) = span(knots, degree, count, xs[0]) else {
+        return Ok(None);
+    };
+    let Some(span_high) = knots.get(span_idx + 1).copied() else {
+        return Ok(None);
+    };
+    if !(xs[K - 1] < span_high
+        || (xs[0] == xs[K - 1] && span(knots, degree, count, xs[K - 1]) == Some(span_idx)))
+    {
+        return Ok(None);
+    }
+    let batch_work = K * (degree + 1) * (degree + 2);
+    if eval.work.remaining() < batch_work {
+        return Ok(None);
+    }
+    let sampled = cache
+        .with_span(curve, degree, span_idx, local, |power| {
+            if !power.usable {
+                return None;
+            }
+            let mut out = [(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 0.0)); K];
+            for (slot, &t) in out.iter_mut().zip(xs) {
+                let (at, tangent) = power.sample_local(t)?;
+                *slot = (placement.point(at), placement.vector(tangent));
+            }
+            Some(out)
+        })
+        .flatten();
+    let Some(out) = sampled else {
+        return Ok(None);
+    };
+    eval.charge(batch_work)?;
+    Ok(Some(out))
 }
 
 /// Evaluate curve speeds `|C'(t)|` across `K` ordered nodes inside one knot
@@ -6760,6 +7586,129 @@ mod tests {
             let outside = sub.partials(&eval, 0.1).unwrap();
             let expected_outside = full.partials(&eval, 0.1).unwrap();
             assert!(rel_err(outside.point.x, expected_outside.point.x) <= 1.0e-12);
+        }
+    }
+}
+
+#[cfg(test)]
+mod batch_curve_tests {
+    use super::*;
+
+    #[test]
+    fn curve_span_power_degrees_1_2_3_and_batch_match_scalar() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
+
+        let ctx = crate::test_support::builders::service_context();
+        let ir = cadmpeg_ir::CadIr::empty();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let pass = crate::budget::PassAllowance::new(1 << 24);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &slice,
+        };
+        let rel_err = |a: f64, b: f64| (a - b).abs() / a.abs().max(b.abs()).max(1.0);
+        let curves = [
+            NurbsCurve::new(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                NurbsPoles3::Polynomial {
+                    points: vec![Point3::new(0.0, 1.0, 2.0), Point3::new(3.0, 5.0, 8.0)],
+                },
+                false,
+            )
+            .unwrap(),
+            NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                NurbsPoles3::Polynomial {
+                    points: vec![
+                        Point3::new(0.0, 0.0, 0.0),
+                        Point3::new(1.5, 2.5, 0.5),
+                        Point3::new(4.0, 1.0, 3.0),
+                    ],
+                },
+                false,
+            )
+            .unwrap(),
+            NurbsCurve::new(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0],
+                NurbsPoles3::Rational {
+                    points: vec![
+                        WeightedPole3 {
+                            point: Point3::new(0.0, 0.0, 0.0),
+                            weight: cadmpeg_ir::scalar::NonZeroReal::new(1.0).unwrap(),
+                        },
+                        WeightedPole3 {
+                            point: Point3::new(10.0, 12.0, 8.0),
+                            weight: cadmpeg_ir::scalar::NonZeroReal::new(1.05).unwrap(),
+                        },
+                        WeightedPole3 {
+                            point: Point3::new(22.0, 25.0, 18.0),
+                            weight: cadmpeg_ir::scalar::NonZeroReal::new(0.95).unwrap(),
+                        },
+                        WeightedPole3 {
+                            point: Point3::new(36.0, 40.0, 30.0),
+                            weight: cadmpeg_ir::scalar::NonZeroReal::new(1.02).unwrap(),
+                        },
+                        WeightedPole3 {
+                            point: Point3::new(50.0, 55.0, 42.0),
+                            weight: cadmpeg_ir::scalar::NonZeroReal::new(1.0).unwrap(),
+                        },
+                    ],
+                },
+                false,
+            )
+            .unwrap(),
+        ];
+        let xs = [0.15, 0.25, 0.35, 0.45];
+        for (idx, curve) in curves.iter().enumerate() {
+            let cache = super::CurveSpanCache::for_nurbs(curve);
+            let mut local = None;
+            let batch = super::nurbs_curve_points_and_tangents_batch_cached(
+                &eval,
+                curve,
+                &xs,
+                Placement::identity(),
+                &cache,
+                &mut local,
+            )
+            .unwrap()
+            .unwrap_or_else(|| panic!("batch returned None for curve idx={idx}"));
+            for (i, &t) in xs.iter().enumerate() {
+                let (wp, wt) = super::nurbs_curve_point_and_tangent_cached(
+                    &eval,
+                    curve,
+                    t,
+                    Placement::identity(),
+                    &cache,
+                    &mut local,
+                )
+                .unwrap()
+                .expect("scalar");
+                assert_eq!(batch[i].0.x.to_bits(), wp.x.to_bits());
+                assert_eq!(batch[i].0.y.to_bits(), wp.y.to_bits());
+                assert_eq!(batch[i].0.z.to_bits(), wp.z.to_bits());
+                assert_eq!(batch[i].1.x.to_bits(), wt.x.to_bits());
+                assert_eq!(batch[i].1.y.to_bits(), wt.y.to_bits());
+                assert_eq!(batch[i].1.z.to_bits(), wt.z.to_bits());
+                let (fp, ft) = super::nurbs_curve_point_and_tangent_fast(
+                    &eval,
+                    curve,
+                    t,
+                    Placement::identity(),
+                )
+                .unwrap()
+                .expect("fast");
+                assert!(rel_err(wp.x, fp.x) <= 1.0e-12);
+                assert!(rel_err(wp.y, fp.y) <= 1.0e-12);
+                assert!(rel_err(wp.z, fp.z) <= 1.0e-12);
+                assert!(rel_err(wt.x, ft.x) <= 1.0e-12);
+                assert!(rel_err(wt.y, ft.y) <= 1.0e-12);
+                assert!(rel_err(wt.z, ft.z) <= 1.0e-12);
+            }
         }
     }
 }

@@ -123,9 +123,6 @@ pub(crate) enum F3dLossCode {
     /// take the last component stored before them, that of the scope that creates
     /// the body of their history, or the one that owns the bodies that they change.
     ScopeOwnerPositionAssumed,
-    /// Feature kinds whose component is read from the owner collection by the
-    /// rule that other kinds settle.
-    ScopeOwnerKindAssumed,
     /// A history output body belongs to another product definition, and no record
     /// of the scope names it.
     ScopeOutputOwnerMismatch,
@@ -188,6 +185,10 @@ pub(crate) enum F3dLossCode {
     SpherePlacementFrameAssumed,
     SphereDiameterOwnerAssumed,
     SphereDiameterSourceAssumed,
+    TorusPlacementFrameAssumed,
+    TorusPlacementFlagsAssumed,
+    TorusLocalFrameAssumed,
+    TorusPositionAssumed,
 
     /// A construction tracking path has no matching indexed type registration.
     ConstructionTrackingPathUntyped,
@@ -778,7 +779,7 @@ pub(crate) enum F3dLossCode {
     FeatureBaseFeatureNullFlagAssumed,
     /// A Base Feature suffix result-body frame with more than one body reads its body, repeated, and result entries as three consecutive runs.
     FeatureBaseFeatureSuffixRunOrderAssumed,
-    /// A Base Feature whose only body entity suffix no body-map pair names takes the one body that the state after it adds.
+    /// Body entity suffixes of a Base Feature that no body-map pair names take the other bodies that the state after it adds, where there are as many.
     FeatureBaseFeatureStateBodyAssumed,
     /// The third byte of a compact Fillet flag run, or the padding of a current Fillet flag run or set frame, is nonzero and is read as padding.
     FeatureFilletPaddingAssumed,
@@ -1382,9 +1383,6 @@ pub(crate) enum F3dLossCode {
     /// A linked Reverse Normal scope takes no timeline position: several
     /// timeline items carry its link GUID.
     FeatureReverseNormalLinkShared,
-    /// A linked Reverse Normal scope takes its timeline position by record
-    /// order among the other linked scopes of its timeline item.
-    FeatureReverseNormalLinkOrderAssumed,
     /// A Combine tool in an inserted design is read as that design's final
     /// body in the frame of the inserting occurrence.
     FeatureCombineToolExternalFinalStateAssumed,
@@ -1436,6 +1434,9 @@ pub(crate) enum F3dLossCode {
     FeatureCombineToolConsumptionAssumed,
     FeatureSplitFaceGroupsUnresolved,
     FeatureSplitFaceCarrierTypeAssumed,
+    /// The frame of a solved direction is not proven for its feature, or its
+    /// locators are not read.
+    FeatureDirectionFrameAssumed,
     FeatureSplitFaceIndexedOperandAssumed,
     /// Fixed Fillet scalar lanes have no complete group assignment.
     FeatureFixedFilletAssignmentNative,
@@ -1537,7 +1538,8 @@ pub(crate) enum F3dLossCode {
     FeatureFaceOperandFallbackContradicted,
     FeatureFaceOperandFallbackReplacedByRecipeEdge,
     /// An Extrude to-face termination keeps its native group: its recipe face and
-    /// the derived preceding-face set disagree and no stored cap decides.
+    /// the derived preceding-face set disagree and no stored cap decides, or the
+    /// plane of its derived face is parallel to the travel.
     FeatureExtrudeTargetDisputed,
     /// A rectangular-pattern instance search stopped at a local cap.
     FeaturePatternInstanceSearchCapped,
@@ -1944,7 +1946,6 @@ impl F3dLossCode {
             Self::SceneOverrideDocumentUnread => "scene.override-document-unread",
             Self::ScopeOwnerUnresolved => "scope.owner-unresolved",
             Self::ScopeOwnerPositionAssumed => "scope.owner-position-assumed",
-            Self::ScopeOwnerKindAssumed => "scope.owner-kind-assumed",
             Self::ScopeOutputOwnerMismatch => "scope.output-owner-mismatch",
             Self::ScopeOutputOwnerUnresolved => "scope.output-owner-unresolved",
             Self::ScopeSketchOwnerMismatch => "scope.sketch-owner-mismatch",
@@ -1981,6 +1982,10 @@ impl F3dLossCode {
             Self::SpherePlacementFrameAssumed => "feature.sphere-placement-frame-assumed",
             Self::SphereDiameterOwnerAssumed => "feature.sphere-diameter-owner-assumed",
             Self::SphereDiameterSourceAssumed => "feature.sphere-diameter-source-assumed",
+            Self::TorusPlacementFrameAssumed => "feature.torus-placement-frame-assumed",
+            Self::TorusPlacementFlagsAssumed => "feature.torus-placement-flags-assumed",
+            Self::TorusLocalFrameAssumed => "feature.torus-local-frame-assumed",
+            Self::TorusPositionAssumed => "feature.torus-position-assumed",
 
             Self::ConstructionTrackingPathUntyped => "feature.tracking-path-untyped",
             Self::ConstructionClosingFlagAssumed => "feature.construction-closing-flag-assumed",
@@ -2713,9 +2718,6 @@ impl F3dLossCode {
             }
             Self::FeatureReverseNormalLinkUnplaced => "feature.reverse-normal-link-unplaced",
             Self::FeatureReverseNormalLinkShared => "feature.reverse-normal-link-shared",
-            Self::FeatureReverseNormalLinkOrderAssumed => {
-                "feature.reverse-normal-link-order-assumed"
-            }
             Self::FeatureCombineToolExternalFinalStateAssumed => {
                 "feature.combine-tool-external-final-state-assumed"
             }
@@ -2767,6 +2769,7 @@ impl F3dLossCode {
             }
             Self::FeatureSplitFaceGroupsUnresolved => "feature.split-face-groups-unresolved",
             Self::FeatureSplitFaceCarrierTypeAssumed => "feature.split-face-carrier-type-assumed",
+            Self::FeatureDirectionFrameAssumed => "feature.direction-frame-assumed",
             Self::FeatureSplitFaceIndexedOperandAssumed => {
                 "feature.split-face-indexed-operand-assumed"
             }
@@ -3138,7 +3141,6 @@ impl F3dLossCode {
             Self::WriterAppearanceGuidAllocated => Severity::Warning,
             Self::ScopeOwnerUnresolved
             | Self::ScopeOwnerPositionAssumed
-            | Self::ScopeOwnerKindAssumed
             | Self::ScopeOutputOwnerUnresolved
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
@@ -3209,6 +3211,10 @@ impl F3dLossCode {
             | Self::SpherePlacementFrameAssumed
             | Self::SphereDiameterOwnerAssumed
             | Self::SphereDiameterSourceAssumed
+            | Self::TorusPlacementFrameAssumed
+            | Self::TorusPlacementFlagsAssumed
+            | Self::TorusLocalFrameAssumed
+            | Self::TorusPositionAssumed
             | Self::PlacementConstructionUntyped
             | Self::ConstructionTrackingPathUntyped
             | Self::ConstructionClosingFlagAssumed
@@ -3672,7 +3678,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeParticipantBodyUnverified
             | Self::FeatureReverseNormalLinkUnplaced
             | Self::FeatureReverseNormalLinkShared
-            | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
@@ -3700,6 +3705,7 @@ impl F3dLossCode {
             | Self::FeatureCombineToolConsumptionAssumed
             | Self::FeatureSplitFaceGroupsUnresolved
             | Self::FeatureSplitFaceCarrierTypeAssumed
+            | Self::FeatureDirectionFrameAssumed
             | Self::FeatureSplitFaceIndexedOperandAssumed
             | Self::FeatureFixedFilletAssignmentNative
             | Self::FeatureFilletSetListNative
@@ -3962,7 +3968,6 @@ impl F3dLossCode {
             | Self::TsplineRecordUntyped => LossTaxonomy::RecordNotTyped,
             Self::ScopeOwnerUnresolved
             | Self::ScopeOwnerPositionAssumed
-            | Self::ScopeOwnerKindAssumed
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
@@ -4152,6 +4157,10 @@ impl F3dLossCode {
             | Self::SpherePlacementFrameAssumed
             | Self::SphereDiameterOwnerAssumed
             | Self::SphereDiameterSourceAssumed
+            | Self::TorusPlacementFrameAssumed
+            | Self::TorusPlacementFlagsAssumed
+            | Self::TorusLocalFrameAssumed
+            | Self::TorusPositionAssumed
             | Self::FeaturePointDirectionInputsUnrepresented
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
@@ -4410,7 +4419,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeParticipantBodyUnverified
             | Self::FeatureReverseNormalLinkUnplaced
             | Self::FeatureReverseNormalLinkShared
-            | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
@@ -4438,6 +4446,7 @@ impl F3dLossCode {
             | Self::FeatureCombineToolConsumptionAssumed
             | Self::FeatureSplitFaceGroupsUnresolved
             | Self::FeatureSplitFaceCarrierTypeAssumed
+            | Self::FeatureDirectionFrameAssumed
             | Self::FeatureSplitFaceIndexedOperandAssumed
             | Self::FeatureFixedFilletAssignmentNative
             | Self::FeatureFilletSetListNative
@@ -4824,7 +4833,6 @@ mod tests {
                 "assembly.operation-table-frame-assumed",
                 "scope.owner-unresolved",
                 "scope.owner-position-assumed",
-                "scope.owner-kind-assumed",
                 "scope.output-owner-mismatch",
                 "scope.output-owner-unresolved",
                 "scope.sketch-owner-mismatch",
@@ -4855,6 +4863,10 @@ mod tests {
                 "feature.sphere-placement-frame-assumed",
                 "feature.sphere-diameter-owner-assumed",
                 "feature.sphere-diameter-source-assumed",
+                "feature.torus-placement-frame-assumed",
+                "feature.torus-placement-flags-assumed",
+                "feature.torus-local-frame-assumed",
+                "feature.torus-position-assumed",
                 "feature.tracking-path-untyped",
                 "feature.construction-closing-flag-assumed",
                 "sketch.fixed-point-assumed",
@@ -5366,7 +5378,6 @@ mod tests {
                 "feature.extrude-participant-body-unverified",
                 "feature.reverse-normal-link-unplaced",
                 "feature.reverse-normal-link-shared",
-                "feature.reverse-normal-link-order-assumed",
                 "feature.combine-tool-external-final-state-assumed",
                 "feature.silhouette-split-prefix-unparsed",
                 "feature.rib-wall-finish-native",
@@ -5394,6 +5405,7 @@ mod tests {
                 "feature.combine-tool-consumption-assumed",
                 "feature.split-face-groups-unresolved",
                 "feature.split-face-carrier-type-assumed",
+                "feature.direction-frame-assumed",
                 "feature.split-face-indexed-operand-assumed",
                 "feature.fixed-fillet-assignment-native",
                 "feature.fillet-set-list-native",
