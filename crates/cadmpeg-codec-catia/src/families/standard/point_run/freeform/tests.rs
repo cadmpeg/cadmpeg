@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_geometry::cylinder_surface;
 use std::collections::HashMap;
 
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 
 use crate::families::standard::point_run::{decode, PointRunModel};
@@ -12,12 +10,7 @@ use crate::families::standard::records::StandardSurfaceRecord;
 use crate::test_support::test_point_run::CylinderStore;
 
 fn cylinder(radius: f64) -> SurfaceGeometry {
-    cylinder_surface(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        radius,
-    )
+    SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(radius))
 }
 
 fn bound_to(radius: f64) -> PointRunModel {
