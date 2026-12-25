@@ -331,7 +331,11 @@ pub(crate) fn spatial_sketches(
                 candidates.push((lane, vertices));
             }
         }
-        if let [(lane, vertices)] = candidates.as_slice() {
+        let agreeing = candidates.first().filter(|(_, first)| {
+            let mut others = candidates.iter().map(|(_, vertices)| vertices);
+            others.all(|vertices| vertices == first)
+        });
+        if let Some((lane, vertices)) = agreeing {
             if vertices
                 .chunks_exact(2)
                 .any(|vertices| vertices[0] == vertices[1])
@@ -361,7 +365,9 @@ pub(crate) fn spatial_sketches(
 
             let sketch_record_id = sketch_id.clone();
             let name = node.name.clone();
-            let configuration = lane.configuration.clone();
+            let configuration = (candidates.len() == 1)
+                .then(|| lane.configuration.clone())
+                .flatten();
             let native_lane_ref = lane.id.clone();
             sketches.push(SpatialSketch {
                 id: sketch_record_id,
