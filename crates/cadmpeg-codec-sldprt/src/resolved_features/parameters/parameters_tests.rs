@@ -381,7 +381,7 @@ fn thin_revolve_lengths(kind: &str, class: &str) {
     let parameters = &histories[0].features[0].parameters;
     for (name, expected) in [("D3", 0.000_25), ("D4", 7.5)] {
         let length =
-            crate::history::literals::parse_dimension_length_mm(&parameters[name]).unwrap();
+            crate::history::literals::parse_dimension_display_length(&parameters[name]).unwrap();
         assert!((length.get() - expected).abs() < 1e-12);
     }
     let angle = crate::history::literals::parse_angle_rad(&parameters["D1"]).unwrap();

@@ -7,7 +7,7 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::Reader;
-use crate::history::literals::{parse_angle_rad, parse_dimension_length_mm, parse_length_mm};
+use crate::history::literals::{parse_angle_rad, parse_dimension_display_length, parse_length_mm};
 use crate::records::FeatureContent;
 use cadmpeg_ir::scalar::Length;
 
@@ -162,7 +162,7 @@ impl<'a> Reader<'a> {
             self.context.entries.owned(&self.feature.id, name.as_str()) == Some(parameter)
         })?;
         let Value(read) = self.value(name.as_str(), &LENGTH, Length::new)?;
-        read.or_else(|| parse_dimension_length_mm(&self.record.parameters[name]))
+        read.or_else(|| parse_dimension_display_length(&self.record.parameters[name]))
     }
 
     /// The operand that the dimension `D1` of the record holds, or its one
