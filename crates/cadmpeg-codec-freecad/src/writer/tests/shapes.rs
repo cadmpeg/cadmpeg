@@ -83,7 +83,7 @@ fn a_suppressed_component_is_omitted() {
         ir.model
             .occurrences
             .iter()
-            .any(|occurrence| occurrence.name.as_deref() == Some("Occurrence0"))
+            .any(|occurrence| occurrence.name.as_deref() == Some("fcstd:native:object#Occurrence0"))
     };
     let (placed, _) = write(&ir);
     assert!(places(&placed));
