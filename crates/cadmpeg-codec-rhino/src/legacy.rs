@@ -3949,9 +3949,14 @@ mod tests {
             .map(|loss| loss.message.as_str())
             .collect::<Vec<_>>();
         assert_eq!(joins.len(), 2, "{joins:?}");
-        assert!(joins
-            .iter()
-            .all(|message| message.contains("trim 0") && message.contains("0.01")));
+        for carrier in ["trim 0", "C3 slot 0"] {
+            assert!(
+                joins
+                    .iter()
+                    .any(|message| message.contains(carrier) && message.contains("0.01")),
+                "{carrier}: {joins:?}"
+            );
+        }
     }
 
     #[test]
