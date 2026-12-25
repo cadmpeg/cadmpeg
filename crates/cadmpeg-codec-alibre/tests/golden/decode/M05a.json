@@ -4239,7 +4239,9 @@
           ],
           "source_name": "M05a",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "2408456C-5E12-4B7C-8250-90AA3D86B66A"
+            },
             "kind": "file"
           },
           "units": {
@@ -4256,6 +4258,7 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "P01a",
           "storage": {
             "document": {
               "document_id": "E2F7898F-4D4D-4B3B-AE14-E65C08D143C5",
@@ -4265,9 +4268,17 @@
             "source": {
               "attributes": {
                 "acis_save_format_version": "3300",
+                "creation_author": "default user",
+                "creation_time": "30 Nov 2026 17:01:40 GMT",
                 "kernel_family": "acis",
+                "last_accessed_author": "default user",
+                "last_accessed_time": "30 Nov 2026 17:01:40 GMT",
+                "last_modification_author": "default user",
+                "last_modification_time": "30 Nov 2026 17:01:40 GMT",
+                "minor_version_number": "1",
                 "product_family": "Alibre, Inc",
-                "product_version": "ACIS 33.0.1 NT"
+                "product_version": "ACIS 33.0.1 NT",
+                "step_file_version": "PRODUCTVERSION 28,1,1,28227"
               },
               "identity": {
                 "dialects": {
@@ -4606,6 +4617,13 @@
     },
     "source": {
       "attributes": {
+        "creation_author": "default user",
+        "creation_time": "30 Nov 2026 17:01:46 GMT",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "30 Nov 2026 17:01:46 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "30 Nov 2026 17:01:46 GMT",
+        "minor_version_number": "1",
         "product_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
@@ -4653,36 +4671,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
         "message": "document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P01a: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
         "severity": "warning"
       },
       {
@@ -5481,7 +5475,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "0be0637bfc4211f7dfa35c7c4ca462317a9979621db20d21b2db5da4c4b382b4",
+    "content_digest": "e4372ff834cc8f707ef5ceb8b59ff7a7ee2f16a57a97e603e606ec76150d72cc",
     "decode_digest": "0c59f68ae33d2ee5ef3254e73e228cdf60f23606e1f9335a37cbd1195dfc017c",
     "file_digests": {
       "alibre:xref:product-definition#m0": "c29e5781a594201b8ed4eec4768f6a99489d66891d4c02eb6428476c020f6f73"

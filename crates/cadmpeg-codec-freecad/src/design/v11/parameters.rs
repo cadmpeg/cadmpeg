@@ -39,6 +39,12 @@ const CONSTRAINT_LIST: &str = "Sketcher::PropertyConstraintList";
 
 const PLACEMENT: &str = "App::PropertyPlacement";
 
+const VECTOR: &str = "App::PropertyVector";
+
+const VECTOR_DISTANCE: &str = "App::PropertyVectorDistance";
+
+const POSITION: &str = "App::PropertyPosition";
+
 /// The property type of a spreadsheet's cells, one parameter each (§5.12).
 const SHEET: &str = "Spreadsheet::PropertySheet";
 
@@ -449,6 +455,7 @@ pub(crate) fn property_kind(type_name: &str, sub: &[String]) -> Kind {
         ) => Quantity::REAL,
         (Some("Bool"), []) => return Kind::Boolean,
         (Some("String" | "Enumeration" | "File" | "FileIncluded" | "Font"), [])
+        | (Some("Enumeration"), ["String"])
         | (
             Some("Link" | "LinkChild" | "LinkGlobal" | "LinkHidden" | "XLink"),
             ["Label" | "Label2"],
@@ -618,6 +625,9 @@ impl Lookup<'_, '_> {
             Some(StoredValue::Length(_)) => (Kind::Quantity(Quantity::LENGTH), Python::Object),
             Some(StoredValue::Angle(_)) => (Kind::Quantity(Quantity::ANGLE), Python::Object),
             Some(StoredValue::Real(_)) => (Kind::Quantity(Quantity::REAL), Python::Unsettled),
+            Some(StoredValue::Quantity { quantity, .. }) => {
+                (Kind::Quantity(*quantity), Python::Object)
+            }
             Some(StoredValue::Integer(_)) => (Kind::Quantity(Quantity::REAL), Python::Int),
             Some(StoredValue::Boolean(_)) => (Kind::Boolean, Python::Int),
             Some(StoredValue::String(_)) => (Kind::Text, Python::Object),
@@ -662,7 +672,7 @@ struct Context<'c, 'a> {
 fn list(parameter: &StoredParameter, carriers: &HashMap<&str, &str>) -> Option<List> {
     match carriers.get(parameter.native_ref.as_deref()?).copied()? {
         CONSTRAINT_LIST => Some(List::Constraints),
-        PLACEMENT | SHEET => None,
+        PLACEMENT | VECTOR | VECTOR_DISTANCE | POSITION | SHEET => None,
         _ => Some(List::Properties),
     }
 }
@@ -853,6 +863,10 @@ fn kind_and_value(value: Option<&StoredValue>) -> (Option<ValueKind>, Option<Par
         Some(StoredValue::Length(value)) => quantity(Quantity::LENGTH, value.get()),
         Some(StoredValue::Angle(value)) => quantity(Quantity::ANGLE, value.get()),
         Some(StoredValue::Real(value)) => quantity(Quantity::REAL, value.get()),
+        Some(StoredValue::Quantity {
+            quantity: kind,
+            value,
+        }) => quantity(*kind, value.get()),
         Some(StoredValue::Integer(value)) => (
             Some(ValueKind::Integer),
             Some(ParameterValue::Integer(*value)),
@@ -957,6 +971,7 @@ fn carrier_unit(value: &StoredValue, carrier: Option<&str>) -> Option<Unit> {
             Some(UnitSymbol::Deg.into())
         }
         StoredValue::Real(_) => Some(Unit::default()),
+        StoredValue::Quantity { quantity, .. } => Some(stored_unit(*quantity)),
         StoredValue::Angle(_)
         | StoredValue::Integer(_)
         | StoredValue::Boolean(_)
@@ -990,6 +1005,7 @@ fn stored_literal(value: &StoredValue, carrier: Option<&str>) -> Option<Node<Par
         StoredValue::Length(value) => value.get(),
         StoredValue::Angle(value) => value.get(),
         StoredValue::Real(value) => value.get(),
+        StoredValue::Quantity { value, .. } => value.get(),
         StoredValue::Integer(_) | StoredValue::Boolean(_) | StoredValue::String(_) => return None,
     };
     Node::stored(canonical, carrier_unit(value, carrier)?)

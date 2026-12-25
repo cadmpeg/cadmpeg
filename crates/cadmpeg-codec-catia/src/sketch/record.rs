@@ -63,6 +63,13 @@ pub(crate) struct SketchProjection {
     pub(crate) roles: Vec<EntityRole<Planar>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ProfileMarks {
+    #[default]
+    Settled,
+    Unread,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRecord {
     pub(crate) id: SketchId,
@@ -77,6 +84,7 @@ pub(crate) struct SketchRecord {
     pub(crate) minted_points: Vec<SketchEntity<Planar>>,
     pub(crate) unstated_constraints: bool,
     pub(crate) unread_entities: bool,
+    pub(crate) profile_marks: ProfileMarks,
 }
 
 impl SketchRecord {

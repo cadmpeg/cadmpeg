@@ -44,6 +44,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::reference::ReferenceRule;
@@ -109,6 +110,8 @@ const TANGENT_TAIL: u32 = 4;
 const ENTRY_MARK: u8 = 0;
 /// Bit of a planar relation's flags that marks opposed plane normals (§9.7).
 const OPPOSED_FLAG: u32 = 0x2;
+/// Bit of a planar relation's flags that marks a free (floating) offset (§9.7).
+const FREE_OFFSET_FLAG: u32 = 0x4;
 /// High byte of a point relation's flags, the byte a range limit changes (§9.9).
 const POINT_RANGE_BYTE: u32 = 0xFF00_0000;
 const EPS_SAME_PLACEMENT: f64 = 1e-9;
@@ -121,6 +124,8 @@ const EPS_ZERO_OFFSET_MM: f64 = 1e-6;
 
 pub(super) struct Placed {
     pub(super) occurrence: OccurrenceId,
+    /// The `CLSID_JSite` object identifier of the referenced document (§9.2).
+    pub(super) site: u32,
     /// The placement of §9.2, or why it does not read.
     pub(super) transform: Result<Transform, String>,
     /// Whether the state word of §9.2 says the occurrence is grounded, or
@@ -193,6 +198,7 @@ type LocalPick = (FinitePoint3, UnitVector3);
 enum TypedRelation {
     Planar {
         opposed: bool,
+        offset_mm: Option<f64>,
         occurrences: [OccurrenceId; 2],
         planes: [LocalPick; 2],
     },
@@ -207,6 +213,7 @@ enum UntypedReason {
     Suppressed,
     UnreadControls,
     RefPlane,
+    FreeOffset,
     NonZeroOffset,
     UnknownState,
     VerificationFailed(&'static str),
@@ -241,6 +248,7 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
     match typed {
         TypedRelation::Planar {
             opposed,
+            offset_mm,
             occurrences,
             planes,
         } => {
@@ -259,9 +267,15 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
             let [first, second] = connectors
                 .try_into()
                 .map_err(|_| CodecError::malformed("expected two planar connectors"))?;
+            let offset = match offset_mm {
+                Some(mm) => Some(Dimension::Literal(
+                    Length::new(*mm).ok_or_else(|| CodecError::malformed("non-finite offset"))?,
+                )),
+                None => None,
+            };
             Ok(Joint {
                 connectors: [first, second],
-                kind: JointKind::Coincident { offset: None },
+                kind: JointKind::Coincident { offset },
                 alignment: Some(if *opposed {
                     Alignment::Opposed
                 } else {
@@ -316,6 +330,7 @@ fn verify_planar(
     placements: &Placements,
     operands: &[OperandRecord],
     opposed: bool,
+    offset_mm: f64,
 ) -> Result<TypedRelation, &'static str> {
     let [first, second] = operands else {
         return Err("operand count is not two");
@@ -342,11 +357,17 @@ fn verify_planar(
     let (_, distance) = parallel::planes(placed1, placed2, EPS_PARALLEL_SINE)
         .filter(|(sense, _)| *sense == stated)
         .ok_or("plane normal sense mismatch")?;
-    if distance.abs() > EPS_COINCIDENT_MM {
-        return Err("non-coplanar planes");
+    if (distance - offset_mm).abs() > EPS_COINCIDENT_MM {
+        return Err(if offset_mm.abs() <= EPS_ZERO_OFFSET_MM {
+            "non-coplanar planes"
+        } else {
+            "plane offset mismatch"
+        });
     }
+    let typed_offset = (offset_mm.abs() > EPS_ZERO_OFFSET_MM).then_some(offset_mm);
     Ok(TypedRelation::Planar {
         opposed,
+        offset_mm: typed_offset,
         occurrences: [occ1.clone(), occ2.clone()],
         planes,
     })
@@ -880,10 +901,10 @@ fn placement(
                 untyped_reason = Some(UntypedReason::RefPlane);
             } else if record.suppressed.is_none() {
                 untyped_reason = Some(UntypedReason::UnknownState);
-            } else if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
-                untyped_reason = Some(UntypedReason::NonZeroOffset);
+            } else if flags & FREE_OFFSET_FLAG != 0 {
+                untyped_reason = Some(UntypedReason::FreeOffset);
             } else {
-                match verify_planar(placements, &record.operands, opposed) {
+                match verify_planar(placements, &record.operands, opposed, offset_mm) {
                     Ok(verified) => typed = Some(verified),
                     Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
                 }
@@ -1091,7 +1112,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     (cluster, types): (&Cluster<'_>, &TypeTable),
-    placements: &Placements,
+    (placements, mirrored_copies): (&Placements, &BTreeSet<u32>),
     root: &cadmpeg_ir::ids::ProductDefinitionId,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -1196,6 +1217,7 @@ pub(super) fn project(
         let frame = frames.get(reference);
         match (placed.grounded, frame.is_some()) {
             (Some(true), true) | (Some(false), false) => {}
+            (Some(true), false) if mirrored_copies.contains(reference) => {}
             (Some(grounded), listed) => {
                 losses.push(SolidEdgeLossCode::AssemblyGroundDisagrees.note(format!(
                     "occurrence object {reference:#x} {} ground relation and its state word says \
@@ -1262,6 +1284,7 @@ pub(super) fn project(
                 UntypedReason::Suppressed => format!("{count} suppressed"),
                 UntypedReason::UnreadControls => format!("{count} with unread control bytes"),
                 UntypedReason::RefPlane => format!("{count} using a reference plane"),
+                UntypedReason::FreeOffset => format!("{count} with free offset"),
                 UntypedReason::NonZeroOffset => format!("{count} with non-zero offset"),
                 UntypedReason::UnknownState => format!("{count} with unknown relation state"),
                 UntypedReason::VerificationFailed(check) => {
