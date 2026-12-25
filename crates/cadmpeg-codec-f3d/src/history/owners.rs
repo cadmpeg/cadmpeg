@@ -736,6 +736,11 @@ fn read(
     Ok(features)
 }
 
+/// Moves the inputs a feature consumes to the definition that its outputs moved
+/// it to or that a record states, so that definition's history replays on its own.
+///
+/// An input moves only when it produces and changes no body and every feature that
+/// consumes it already belongs to the new definition. The captured bodies of a
 /// base feature keep their component, and so do a joint, a constraint, a rigid
 /// group, a scope that names its owner collection, and a sketch that a
 /// collection of another definition lists: the explicit collection reference
@@ -1036,6 +1041,8 @@ fn follow_body_histories(
     moved
 }
 
+/// The definition that owns the record `record_index` named `id`: for a scope,
+/// that of the component whose owner collection lists it. For another record,
 /// and for a scope that names none and is no joint, constraint or rigid group, it
 /// is that of the last component stored before the record. `group` is the owner
 /// that a scope takes where the component that it names has no definition.
