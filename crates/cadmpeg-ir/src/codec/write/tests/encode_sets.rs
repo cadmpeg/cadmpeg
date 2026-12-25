@@ -851,6 +851,7 @@ fn a_stored_state_an_output_changes_and_drops_states_no_changed_delta() {
         Some(&definition_id("part")),
         Some(&definition_id("root")),
         &two_names(),
+        &mut None,
     )
     .unwrap();
     assert!(released.dropped.contains(STATE), "{:?}", released.dropped);
