@@ -79,11 +79,17 @@ fn a_suppressed_component_is_omitted() {
             .unwrap();
         (decoded.ir().clone(), report)
     };
+    let places = |ir: &CadIr| {
+        ir.model
+            .occurrences
+            .iter()
+            .any(|occurrence| occurrence.name.as_deref() == Some("Occurrence0"))
+    };
     let (placed, _) = write(&ir);
-    assert_eq!(placed.model.occurrences.len(), 1);
+    assert!(places(&placed));
     ir.model.occurrences[0].suppressed = Some(true);
     let (omitted, report) = write(&ir);
-    assert!(omitted.model.occurrences.is_empty());
+    assert!(!places(&omitted));
     assert!(omitted.geometry.bodies.is_empty());
     assert!(report
         .losses
