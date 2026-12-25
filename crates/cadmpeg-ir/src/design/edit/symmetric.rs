@@ -26,10 +26,11 @@ use crate::design::timeline::{ScopeTimeline, TimelineFeature, TimelineProblem, T
 use crate::document::Topology;
 use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::ids::{BodyId, FaceId, ProductDefinitionId, RegionId, ShellId, SurfaceId};
+use crate::ids::{BodyId, FaceId, ProductDefinitionId, SurfaceId};
 use crate::index::identities::FastBuildHasher;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::topology::owners::BodyOwners;
 use crate::topology::Face;
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, UnitVector3};
@@ -350,7 +351,7 @@ fn signed_plane_offset(
 struct TopologyPlaneIndex<'a> {
     faces: HashMap<&'a FaceId, &'a Face>,
     surfaces: HashMap<&'a SurfaceId, &'a crate::geometry::Surface>,
-    shell_to_body: HashMap<&'a ShellId, &'a BodyId>,
+    owners: BodyOwners<'a>,
     body_transforms: HashMap<&'a BodyId, Transform>,
     parallel_offsets_all: Vec<f64>,
     parallel_offsets_by_body: HashMap<&'a BodyId, Vec<f64>>,
@@ -366,17 +367,10 @@ impl<'a> TopologyPlaneIndex<'a> {
             .iter()
             .filter_map(|b| b.transform.map(|t| (&b.id, t)))
             .collect();
-        let region_to_body: HashMap<&RegionId, &BodyId> =
-            topo.regions.iter().map(|r| (&r.id, &r.body)).collect();
-        let shell_to_body = topo
-            .shells
-            .iter()
-            .filter_map(|sh| region_to_body.get(&sh.region).map(|&bid| (&sh.id, bid)))
-            .collect();
         Self {
             faces,
             surfaces,
-            shell_to_body,
+            owners: topo.body_owners(),
             body_transforms,
             parallel_offsets_all: Vec::new(),
             parallel_offsets_by_body: HashMap::new(),
@@ -425,7 +419,7 @@ impl<'a> TopologyPlaneIndex<'a> {
             SurfaceGeometry::Procedural { cache: None, .. } => return None,
         };
         let (local_plane, surf_tx) = leaf_plane(solved)?;
-        let body_id = self.shell_to_body.get(&face.shell).copied();
+        let body_id = self.owners.of_face(face);
         let local_normal = UnitVector3::new(*local_plane.frame().axis().as_raw())?;
         let combined_tx = match (
             body_id.and_then(|bid| self.body_transforms.get(bid)),

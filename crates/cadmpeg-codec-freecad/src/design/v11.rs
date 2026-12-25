@@ -417,7 +417,7 @@ pub(crate) fn project(
         scope: &scope,
         targets: &sketches.targets,
         texts: &texts,
-        geometry: &ir.geometry,
+        geometry: cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
     };
     let mut derived = BTreeMap::new();
     for feature in &mut features {

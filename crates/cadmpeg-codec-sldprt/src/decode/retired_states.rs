@@ -22,7 +22,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
 
@@ -102,7 +101,6 @@ enum Owner {
 /// evaluation states leaves with the records only it reaches, and one loss
 /// names each such body with its partition.
 pub(super) fn drop_unstated(
-    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     configurations: &mut [Configuration],
     annotations: &mut Annotations,
@@ -179,7 +177,7 @@ pub(super) fn drop_unstated(
         .iter()
         .map(|(body, _)| body.clone())
         .collect::<Vec<_>>();
-    let gone = unstated_records(ctx, &ir.geometry, &bodies, &kept)?
+    let gone = unstated_records(&ir.geometry, &bodies, &kept)?
         .into_iter()
         .filter_map(|(id, position)| Some((id, leaving.get(position)?.1.clone())))
         .collect::<BTreeMap<_, _>>();

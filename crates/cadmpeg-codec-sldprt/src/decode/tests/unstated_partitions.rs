@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
 
-use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::ids::ConfigurationId;
@@ -51,7 +50,6 @@ fn two_partitions() -> (CadIr, BodyId, BodyId) {
 fn drop_unstated(ir: &mut CadIr, stored: &HashMap<BodyId, usize>) -> Vec<LossNote> {
     let mut losses = Vec::new();
     super::super::retired_states::drop_unstated(
-        &service_decode_context(),
         ir,
         &mut [],
         &mut Annotations::default(),
@@ -99,10 +97,8 @@ fn a_stored_body_that_no_evaluation_states_leaves_the_geometry_with_a_loss() {
 #[test]
 fn a_stored_body_that_an_evaluation_states_is_retired_without_a_second_loss() {
     let (mut ir, active, stored) = two_partitions();
-    let ctx = service_decode_context();
     let configuration = ConfigurationId::mint("sldprt:model:configuration#7:1").unwrap();
     let retired = crate::design_v11::states::unstated_records(
-        &ctx,
         &ir.geometry,
         std::slice::from_ref(&stored),
         std::slice::from_ref(&active),

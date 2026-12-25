@@ -341,7 +341,7 @@ fn result(stating: &Stating<'_>) -> Result<Sheet, &'static str> {
     let [body] = outputs else {
         return Err("it stores no single body");
     };
-    Sheet::of(stating.context.geometry, body).ok_or("the body it stores is not read")
+    Sheet::of(&stating.context.geometry, body).ok_or("the body it stores is not read")
 }
 
 #[cfg(test)]

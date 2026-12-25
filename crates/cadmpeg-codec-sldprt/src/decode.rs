@@ -3912,7 +3912,6 @@ fn build_ir(
         crate::history::enrich_design_classes(&mut tree_histories, &design_classes);
         let wrapped = {
             let current = crate::design_v11::faces_of(&ir.geometry, &current_bodies)
-                .into_iter()
                 .collect::<std::collections::HashSet<_>>();
             crate::brep::attrib::wrapped_face_lists(&ir.model.attributes, &current)
         };
@@ -4135,7 +4134,6 @@ fn build_ir(
         )?;
     }
     retired_states::drop_unstated(
-        ctx,
         &mut ir,
         &mut read.configurations,
         &mut annotations,

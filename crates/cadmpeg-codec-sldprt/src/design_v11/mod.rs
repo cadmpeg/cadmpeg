@@ -718,15 +718,7 @@ pub(crate) fn project(
     losses.extend(equations::link(&mut parameters, &linking));
     let flanges = edge_flange::project(
         &mut timeline.features,
-        &edge_flange::Brep {
-            surfaces: &ir.geometry.surfaces,
-            faces: &ir.geometry.faces,
-            loops: &ir.geometry.loops,
-            coedges: &ir.geometry.coedges,
-            edges: &ir.geometry.edges,
-            vertices: &ir.geometry.vertices,
-            points: &ir.geometry.points,
-        },
+        &cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
         &edge_flange::Inputs {
             edge_flanges: &edge_flanges,
             rules: &sheet_metal_rules,
@@ -976,7 +968,6 @@ pub(crate) fn project(
             (
                 states::States {
                     retired: states::retired_records(
-                        ctx,
                         ir,
                         &read.configurations,
                         histories,
@@ -1318,14 +1309,7 @@ pub(crate) fn state_current_model(
     let mut losses = Vec::new();
     let retired = if listed {
         let Ok(retired) = ctx.run_part(|| {
-            states::retired_records(
-                ctx,
-                ir,
-                &read.configurations,
-                histories,
-                &bodies,
-                &mut losses,
-            )
+            states::retired_records(ir, &read.configurations, histories, &bodies, &mut losses)
         })?
         else {
             return Ok(CurrentModel::default());

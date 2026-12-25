@@ -18,7 +18,8 @@ use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::refs::{EntityRef, Member};
 use cadmpeg_ir::design::selection::{MemberOrder, Members, PickTarget, Picked, Picks, Selection};
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, RegionId, ShellId, VertexId};
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, VertexId};
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -605,49 +606,23 @@ fn all_features_before(
 /// ordered `(BodyId, min(name0, name1), max(name0, name1))` pair, used to
 /// detect ambiguous `TopoName::Bounded` edge picks.
 #[derive(Default)]
-struct AmbiguityIndex {
+struct AmbiguityIndex<'a> {
     face_counts: BTreeMap<TopoName, usize>,
     edge_pair_counts: BTreeMap<(BodyId, TopoName, TopoName), usize>,
-    face_body: BTreeMap<FaceId, BodyId>,
+    face_body: FastMap<&'a FaceId, &'a BodyId>,
 }
 
-fn build_face_body_map(ir: &CadIr) -> BTreeMap<FaceId, BodyId> {
-    let region_body: FastMap<&RegionId, &BodyId> = ir
-        .geometry
-        .regions
-        .iter()
-        .map(|r| (&r.id, &r.body))
-        .collect();
-    let shell_body: FastMap<&ShellId, &BodyId> = ir
-        .geometry
-        .shells
-        .iter()
-        .filter_map(|s| Some((&s.id, *region_body.get(&s.region)?)))
-        .collect();
-    let mut face_body = BTreeMap::new();
-    for face in &ir.geometry.faces {
-        if let Some(&body) = shell_body.get(&face.shell) {
-            face_body.insert(face.id.clone(), body.clone());
-        }
-    }
-    face_body
-}
-
-impl AmbiguityIndex {
-    fn build(ir: &CadIr, face_topo: &BTreeMap<FaceId, TopoName>) -> Self {
+impl<'a> AmbiguityIndex<'a> {
+    fn build(geometry: &'a Topology, face_topo: &BTreeMap<FaceId, TopoName>) -> Self {
         let mut face_counts = BTreeMap::new();
         for name in face_topo.values() {
             *face_counts.entry(name.clone()).or_default() += 1;
         }
-        let face_body = build_face_body_map(ir);
-        let loop_face: FastMap<&LoopId, &FaceId> = ir
-            .geometry
-            .loops
-            .iter()
-            .map(|lp| (&lp.id, &lp.face))
-            .collect();
+        let face_body = geometry.body_owners().of_faces(&geometry.faces);
+        let loop_face: FastMap<&LoopId, &FaceId> =
+            geometry.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
         let mut edge_faces: BTreeMap<&EdgeId, BTreeSet<&FaceId>> = BTreeMap::new();
-        for coedge in &ir.geometry.coedges {
+        for coedge in &geometry.coedges {
             if let Some(&face) = loop_face.get(&coedge.owner_loop) {
                 edge_faces.entry(&coedge.edge).or_default().insert(face);
             }
@@ -656,7 +631,7 @@ impl AmbiguityIndex {
         for faces in edge_faces.values() {
             let list: Vec<&FaceId> = faces.iter().copied().collect();
             for i in 0..list.len() {
-                let (Some(body), Some(n0)) = (face_body.get(list[i]), face_topo.get(list[i]))
+                let (Some(&body), Some(n0)) = (face_body.get(list[i]), face_topo.get(list[i]))
                 else {
                     continue;
                 };
@@ -693,11 +668,11 @@ impl AmbiguityIndex {
         let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
         let bodies0: BTreeSet<&BodyId> = faces0
             .iter()
-            .filter_map(|face| self.face_body.get(face))
+            .filter_map(|face| self.face_body.get(face).copied())
             .collect();
         let bodies1: BTreeSet<&BodyId> = faces1
             .iter()
-            .filter_map(|face| self.face_body.get(face))
+            .filter_map(|face| self.face_body.get(face).copied())
             .collect();
         let mut common = bodies0.intersection(&bodies1);
         let matching = match (common.next(), common.next()) {
@@ -736,7 +711,7 @@ struct ResolveCtx<'a> {
     names: &'a BodyNames,
     surviving_faces: &'a BTreeSet<FaceId>,
     face_topo: &'a BTreeMap<FaceId, TopoName>,
-    ambiguity: Option<&'a AmbiguityIndex>,
+    ambiguity: Option<&'a AmbiguityIndex<'a>>,
     feature_order: &'a BTreeMap<FeatureId, usize>,
 }
 
@@ -1074,7 +1049,9 @@ pub(crate) fn project(
         .map(|feature| feature.id.clone())
         .collect();
     let stored_owner = sole_stored_body_owner(ir);
-    let face_body = stored_owner.as_ref().map(|_| build_face_body_map(ir));
+    let face_body = stored_owner
+        .as_ref()
+        .map(|_| ir.geometry.body_owners().of_faces(&ir.geometry.faces));
 
     let surviving_faces: BTreeSet<FaceId> = ir
         .geometry
@@ -1116,7 +1093,7 @@ pub(crate) fn project(
                     &feature_order,
                     &blend_features,
                     stored_owner.as_ref(),
-                    face_body.as_ref().and_then(|map| map.get(face_id)),
+                    face_body.as_ref().and_then(|map| map.get(face_id).copied()),
                     cutoff,
                 )?);
             }
@@ -1162,8 +1139,8 @@ pub(crate) fn project(
     }
     ir.design.names = entries.into();
 
-    let ambiguity =
-        has_edge_byte_picks(&ir.design.features).then(|| AmbiguityIndex::build(ir, &face_topo));
+    let ambiguity = has_edge_byte_picks(&ir.design.features)
+        .then(|| AmbiguityIndex::build(&ir.geometry, &face_topo));
     let ctx = ResolveCtx {
         names,
         surviving_faces: &surviving_faces,
