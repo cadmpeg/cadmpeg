@@ -7921,8 +7921,6 @@ fn bind_planar_selection_operands<'a>(
     Ok(bound)
 }
 
-/// Resolve the region selection of each sketch-profile operand that the
-/// source pairs of a sheet-metal Face carrier hold. The map holds the
 pub(crate) fn bind_face_source_profiles(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,

@@ -368,8 +368,6 @@ impl Unread {
     }
 }
 
-/// document, each holding its expanded bytes and marked with the classes that
-/// `unread` gives it, or as unknown content where the decoder read none of it.
 fn retained_records(
     ctx: &DecodeContext<'_>,
     source: &Source<'_>,

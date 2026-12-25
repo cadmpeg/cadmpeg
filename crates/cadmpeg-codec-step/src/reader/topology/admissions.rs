@@ -16,7 +16,6 @@ pub(super) struct PcurveAdmission {
     pub(super) coedge_use: u64,
 }
 
-/// warning gives the count, names the first
 pub(super) fn pcurve_admission_note(
     admissions: &[PcurveAdmission],
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {

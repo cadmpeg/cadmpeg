@@ -14,7 +14,6 @@ fn admissions(count: usize) -> Vec<PcurveAdmission> {
         .collect()
 }
 
-/// The warning names the first `NAMED` relations in
 #[test]
 fn admission_warning_names_the_bounded_exemplars_and_counts_the_rest() {
     let extra = 4;
