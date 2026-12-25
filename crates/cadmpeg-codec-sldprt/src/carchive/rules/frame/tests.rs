@@ -2,14 +2,14 @@
 
 use super::{frame, frame_end};
 use crate::carchive::reader::V;
-use crate::test_support::carchive::{put_f64s, read_with};
+use crate::test_support::carchive::read_with;
 
 /// A frame with flag byte `flag`, `count` numbers and scale `scale`, between
 /// two other bytes.
 fn framed(flag: u8, count: usize, scale: f64) -> Vec<u8> {
     let mut bytes = vec![0xaa, flag];
-    put_f64s(&mut bytes, &vec![0.25; count]);
-    put_f64s(&mut bytes, &[scale]);
+    bytes.extend([0.25_f64.to_le_bytes()].repeat(count).concat());
+    bytes.extend(scale.to_le_bytes());
     bytes.push(0xbb);
     bytes
 }
