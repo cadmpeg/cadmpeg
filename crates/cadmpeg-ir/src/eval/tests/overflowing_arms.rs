@@ -1027,6 +1027,31 @@ fn a_tolerant_intersection_reads_the_point_of_a_pcurve_whose_placed_tangent_over
 }
 
 #[test]
+fn a_tolerant_intersection_inverts_a_point_within_the_tolerance_of_the_caller() {
+    let (mut ir, curve) =
+        tolerant_intersection_model(line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)));
+    ir.geometry.curves[0].geometry = CurveGeometry::Procedural {
+        construction: ir.geometry.procedural_curves[0].id.clone(),
+        cache: None,
+    };
+    let index = crate::index::ModelIndex::build(&ir);
+    let invert = |tolerance| {
+        crate::eval::model_curve_parameter_near_point_in_index_with_tolerance(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &index,
+            &curve,
+            Point3::new(0.5, 0.005, 0.0),
+            0.0,
+            tolerance,
+        )
+        .expect("find the model curve parameter near the point")
+        .map(crate::scalar::FiniteReal::get)
+    };
+    assert_eq!(invert(0.001), None);
+    assert_eq!(invert(0.01), Some(0.5));
+}
+
+#[test]
 fn a_tolerant_intersection_has_no_point_where_its_offset_pcurve_point_overflows() {
     // The offset of the vertical line at u = MAX reaches u = +inf, which no
     // support lifts to a finite point.
