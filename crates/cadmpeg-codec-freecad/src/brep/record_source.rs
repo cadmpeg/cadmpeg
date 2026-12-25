@@ -652,7 +652,10 @@ impl RecordSource for BinaryCursor<'_> {
     }
 
     fn degree(&mut self, label: &str) -> Result<u32, CodecError> {
-        let degree = self.view.u16_le().ok_or_else(|| Self::truncated(label))?;
+        let degree = self
+            .view
+            .u16_le()
+            .ok_or_else(|| Self::truncated(format_args!("binary {label}")))?;
         Ok(u32::from(degree))
     }
 
