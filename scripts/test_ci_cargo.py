@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import ci_cargo, ci_rustc_lock
+from scripts import ci_cargo, ci_codec_families, ci_rustc_lock
 from scripts.ci_cargo import command, low_ram_rustc_wrapper, package_name, plan, run, test_binaries
 from scripts.ci_rustc_lock import WORKSPACE, crate_name, evaluate_warnings, is_clippy_driver, peak_gib, slots
 
@@ -358,6 +358,48 @@ class ShardTests(unittest.TestCase):
             self.assertEqual(compiled_source('cadmpeg_codec_f3d', '--test'), os.devnull)
             self.assertEqual(compiled_source('cadmpeg_codec_f3d'), 'src/lib.rs')
             self.assertEqual(compiled_source('cadmpeg_registry', '--test'), 'src/lib.rs')
+
+    def test_codec_family_stubs_comma_separated_harnesses_and_runs_family_lib_tests(self):
+        with patch.dict(
+            ci_codec_families.CODEC_FAMILIES,
+            {'f3d': ('cadmpeg-codec-f3d', 'cadmpeg-f3d-native')},
+            clear=True,
+        ):
+            cli, cli_env = self.build('CLI')
+            self.assertEqual(cli_env['CI_RUSTC_EMPTY_HARNESS'], 'cadmpeg_codec_f3d,cadmpeg_f3d_native')
+            self.assertIn('-p', cli)
+            codec, codec_env = self.build('codec')
+            self.assertNotIn('CI_RUSTC_EMPTY_HARNESS', codec_env)
+            self.assertEqual(
+                codec,
+                ['cargo', 'test', '-q', '-p', 'cadmpeg', '-p', 'cadmpeg-codec-f3d',
+                 '-p', 'cadmpeg-f3d-native', '--no-default-features', '--features',
+                 'cadmpeg/f3d', '--no-run', '--lib'],
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, CI_RUSTC_LOCK_FILE=f'{tmp}/budget', CI_RUSTC_MEMORY_GIB='12',
+                       CI_RUSTC_EMPTY_HARNESS='cadmpeg_codec_f3d, cadmpeg_f3d_native,')
+
+            def compiled_source(driver: str, crate: str, *flags: str) -> str:
+                echo = [sys.executable, '-c', 'import sys; print(sys.argv[3])']
+                if driver == 'clippy-driver':
+                    clippy_shim = Path(tmp) / 'clippy-driver'
+                    clippy_shim.write_text(f'#!{sys.executable}\nimport sys; print(sys.argv[3])\n')
+                    clippy_shim.chmod(0o755)
+                    target_driver = [str(clippy_shim)]
+                else:
+                    target_driver = echo
+                return subprocess.run(
+                    [sys.executable, str(low_ram_rustc_wrapper()), *target_driver,
+                     '--crate-name', crate, 'src/lib.rs', *flags],
+                    env=env, capture_output=True, text=True, check=True,
+                ).stdout.strip()
+
+            self.assertEqual(compiled_source('rustc', 'cadmpeg_codec_f3d', '--test'), os.devnull)
+            self.assertEqual(compiled_source('rustc', 'cadmpeg_f3d_native', '--test'), os.devnull)
+            self.assertEqual(compiled_source('rustc', 'cadmpeg_f3d_native'), 'src/lib.rs')
+            self.assertEqual(compiled_source('clippy-driver', 'cadmpeg_f3d_native', '--test'), 'src/lib.rs')
+            self.assertEqual(compiled_source('rustc', 'cadmpeg_registry', '--test'), 'src/lib.rs')
 
 
 class TestBinaryTests(unittest.TestCase):

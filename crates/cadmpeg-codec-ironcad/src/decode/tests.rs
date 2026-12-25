@@ -141,13 +141,7 @@ fn transferred(
 }
 
 fn unreadable_charges(decoded: &Decoded) -> Vec<&str> {
-    decoded
-        .body
-        .losses
-        .iter()
-        .filter(|loss| loss.code == record_unreadable_kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&decoded.body.losses, &record_unreadable_kind())
 }
 
 fn given_up(payload: &[u8], bodies: Bodies, losses: Vec<LossNote>) -> (LossNote, Vec<u8>) {
