@@ -9,7 +9,8 @@ use cadmpeg_ir::document::CadIr;
 use serde_json::Value;
 
 use super::{
-    box_sizes, document, faces, feature, float, integer, linear, operation, property, vector,
+    box_sizes, document, document_with, faces, feature, float, integer, linear, list_entry,
+    operation, property, vector,
 };
 use crate::test_support::link_list_property;
 
@@ -132,6 +133,48 @@ fn a_stage_of_two_directions_names_the_parameters_of_each() {
 }
 
 #[test]
+fn a_run_with_uneven_gaps_keeps_its_count_as_an_option() {
+    let run = [
+        vector("Direction", [1.0, 0.0, 0.0]),
+        integer("Mode", "Enumeration", 1),
+        float("Offset", "Length", 5.0),
+        integer("Occurrences", "IntegerConstraint", 3),
+        property("Spacings", "FloatList", "<FloatList file=\"Spacings\"/>"),
+        vector("Direction2", [0.0, 1.0, 0.0]),
+        integer("Mode2", "Enumeration", 1),
+        float("Offset2", "Length", 6.0),
+        integer("Occurrences2", "IntegerConstraint", 4),
+        property("Spacings2", "FloatList", "<FloatList file=\"Spacings2\"/>"),
+    ]
+    .concat();
+    let alone = link_list_property("Originals", &["Seed"]) + &run;
+    let ir = document_with(
+        &[
+            ("Seed", "PartDesign::AdditiveBox", &box_sizes()),
+            ("Alone", "PartDesign::LinearPattern", &alone),
+            ("Row", "PartDesign::LinearPattern", &run),
+            ("Multi", "PartDesign::MultiTransform", &multi(&["Row"])),
+        ],
+        &[
+            ("Spacings", &list_entry(2, &[-1.0, 9.0])),
+            ("Spacings2", &list_entry(3, &[-1.0, -1.0, 8.0])),
+        ],
+    );
+    for (pattern, object, prefix) in [("Alone", "Alone", ""), ("Multi", "Row", "Row.")] {
+        let stated = operation(&ir, pattern)["value"].clone();
+        let gaps = &stated["layout"]["value"]["first"]["run"]["spacing"];
+        assert_eq!(gaps["kind"], json!("list"), "{pattern}");
+        assert_eq!(gaps["value"][0], bound(&format!("{object}:Offset")));
+        assert_eq!(gaps["value"][1]["value"], json!(9.0));
+        for name in ["Occurrences", "Occurrences2"] {
+            let option = &stated["native_options"][format!("fcstd:{prefix}{name}")];
+            assert_eq!(option["kind"], json!("integer"), "{pattern} {name}");
+            assert_eq!(option["value"], bound(&format!("{object}:{name}")));
+        }
+    }
+}
+
+#[test]
 fn a_mirrored_stage_states_no_parameter_and_a_whole_turn_names_its_angle() {
     let turn = [
         vector("Axis", [0.0, 0.0, 1.0]),
@@ -231,4 +274,18 @@ fn a_stage_of_a_listed_multi_transform_belongs_to_the_one_that_is_a_feature() {
     ]);
     assert_listed(&ir, "Row:Occurrences", "Outer", "Row.Occurrences");
     assert_listed(&ir, "Row:Length", "Outer", "Row.Length");
+}
+
+#[test]
+fn a_stage_that_a_listed_and_a_top_multi_transform_share_belongs_to_the_top_one() {
+    let ir = document(&[
+        ("Seed", "PartDesign::AdditiveBox", &box_sizes()),
+        ("Row", "PartDesign::LinearPattern", &linear(3, "")),
+        ("Inner", "PartDesign::MultiTransform", &multi(&["Row"])),
+        ("Outer", "PartDesign::MultiTransform", &multi(&["Inner"])),
+        ("Plain", "PartDesign::MultiTransform", &multi(&["Row"])),
+    ]);
+    assert_listed(&ir, "Row:Occurrences", "Plain", "Row.Occurrences");
+    let spacing = &layout(&ir, "Plain")["value"]["first"]["run"]["spacing"]["value"];
+    assert_eq!(spacing["count"], bound("Row:Occurrences"));
 }

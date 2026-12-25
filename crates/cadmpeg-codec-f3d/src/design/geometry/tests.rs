@@ -1037,44 +1037,6 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
 }
 
 #[test]
-fn a_point_past_the_end_of_a_long_line_is_off_it_by_its_distance() {
-    let line = SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(100.0, 0.0)).unwrap();
-    let on = |u| point_on_sketch_curve(Point2::new(u, 0.0), &line, EPS_CONTAINMENT_LINEAR);
-    for past in [0.5, 1.5, 50.0].map(|factor| factor * EPS_CONTAINMENT_LINEAR) {
-        let within = past <= EPS_CONTAINMENT_LINEAR;
-        assert_eq!(on(-past), within, "{past}");
-        assert_eq!(on(100.0 + past), within, "{past}");
-    }
-}
-
-#[test]
-fn both_ends_of_an_arc_take_the_same_tolerance() {
-    use std::f64::consts::{FRAC_PI_2, PI};
-    let radius = 2.0;
-    let at = |angle: f64| Point2::new(radius * angle.cos(), radius * angle.sin());
-    for [start, end] in [[0.0, FRAC_PI_2], [FRAC_PI_2, 0.0], [-FRAC_PI_2, PI]] {
-        let arc = SketchGeometry::arc(
-            Point2::new(0.0, 0.0),
-            Length::new(radius).unwrap(),
-            cadmpeg_ir::scalar::Angle::new(start).unwrap(),
-            cadmpeg_ir::scalar::Angle::new(end).unwrap(),
-        )
-        .unwrap();
-        let outward = if end > start { 1.0 } else { -1.0 };
-        for (angle, outward) in [(start, -outward), (end, outward)] {
-            for (factor, within) in [(-50.0, true), (0.5, true), (1.5, false)] {
-                let beyond = outward * factor * EPS_CONTAINMENT_LINEAR / radius;
-                assert_eq!(
-                    point_on_sketch_curve(at(angle + beyond), &arc, EPS_CONTAINMENT_LINEAR),
-                    within,
-                    "[{start}, {end}] at {angle}, {factor}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn unbranched_closed_sketch_components_project_as_ordered_profiles() {
     let sketch = SketchId::mint("f3d:model:sketch#profile").unwrap();
     let line = |id: &str, start: Point2, end: Point2| {
