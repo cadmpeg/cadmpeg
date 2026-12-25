@@ -48,6 +48,7 @@ use crate::records::feature::scope_joint::{
     first_by_scope, Connector, JointForm, Operand, OperandContainer, ScopeJoint, ScopeLimits,
     ScopeMotion,
 };
+use crate::records::mesh::DesignOccurrenceKey;
 use crate::tree::operand_keys::{KeyedChildren, KeyedOccurrences, Named, OperandKeys};
 
 mod geometric_relationship;
@@ -114,6 +115,39 @@ pub(super) struct Places<'a> {
     by_definition: KeyedChildren<&'a ProductDefinitionId, usize>,
 }
 
+/// The end of a path of occurrence keys.
+pub(super) struct NamedPlace<'a> {
+    pub(super) path: OccurrencePath,
+    /// The definition that the last occurrence places.
+    pub(super) definition: &'a ProductDefinitionId,
+    /// The placement of that definition in the first owner, where it is finite.
+    pub(super) placement: Option<Transform>,
+}
+
+impl<'a> NamedPlace<'a> {
+    /// The place of `owner` itself.
+    fn at(owner: &'a ProductDefinitionId) -> Self {
+        Self {
+            path: OccurrencePath(Vec::new()),
+            definition: owner,
+            placement: Some(Transform::identity()),
+        }
+    }
+
+    /// Go down to `child`, an occurrence of the definition of this place.
+    fn enter(&mut self, child: &'a Occurrence) {
+        self.path.0.push(PathStep {
+            occurrence: StepRef::Occurrence(child.id.clone()),
+            configuration: None,
+        });
+        self.definition = &child.prototype;
+        self.placement = self.placement.and_then(|held| match child.transform {
+            Some(transform) => held.compose(transform).ok(),
+            None => Some(held),
+        });
+    }
+}
+
 impl<'a> Places<'a> {
     pub(super) fn new(
         definitions: &'a [ProductDefinition],
@@ -162,6 +196,92 @@ impl<'a> Places<'a> {
             chain.push(at.clone());
         }
         Some(chain.into_iter().rev().collect())
+    }
+
+    /// What the occurrences that `keys` name below `owner`, outermost first,
+    /// lead to. `None` where a key names no single child.
+    pub(super) fn named(
+        &self,
+        keys: &[DesignOccurrenceKey],
+        owner: &'a ProductDefinitionId,
+    ) -> Option<NamedPlace<'a>> {
+        let mut named = NamedPlace::at(owner);
+        for key in keys {
+            let Some(Named::Child(child)) =
+                self.by_definition.step(&named.definition, key.as_str())
+            else {
+                return None;
+            };
+            named.enter(&self.occurrences[child]);
+        }
+        Some(named)
+    }
+
+    /// What `keys` lead to below `owner` now. An occurrence that another
+    /// component holds since `keys` were stored is the one occurrence that the
+    /// last key names.
+    pub(super) fn named_since(
+        &self,
+        keys: &[DesignOccurrenceKey],
+        owner: &'a ProductDefinitionId,
+    ) -> Option<NamedPlace<'a>> {
+        if let Some(named) = self.named(keys, owner) {
+            return Some(named);
+        }
+        let Some(Named::Child(last)) = self.by_definition.anywhere(keys.last()?.as_str()) else {
+            return None;
+        };
+        self.reached(&self.occurrences[last].id, owner)
+    }
+
+    /// The place of `occurrence` below `owner`.
+    fn reached(
+        &self,
+        occurrence: &OccurrenceId,
+        owner: &'a ProductDefinitionId,
+    ) -> Option<NamedPlace<'a>> {
+        let mut named = NamedPlace::at(owner);
+        for step in self.path(occurrence, owner)?.0 {
+            let StepRef::Occurrence(id) = &step.occurrence else {
+                return None;
+            };
+            named.enter(self.occurrences.iter().find(|held| held.id == *id)?);
+        }
+        Some(named)
+    }
+
+    /// The present placements in `owner` of the component that `keys` name and of
+    /// `stated`, where that is another one. `None` where neither has one, or one
+    /// of them is not known.
+    pub(super) fn present_placements(
+        &self,
+        keys: &[DesignOccurrenceKey],
+        stated: Option<&ProductDefinitionId>,
+        owner: &'a ProductDefinitionId,
+    ) -> Option<Vec<Transform>> {
+        let named = self.named_since(keys, owner);
+        let stated = stated.filter(|stated| {
+            named
+                .as_ref()
+                .is_none_or(|named| named.definition != *stated)
+        });
+        let mut placements = Vec::new();
+        if let Some(named) = &named {
+            placements.push(named.placement?);
+        }
+        if let Some(stated) = stated {
+            if stated == owner {
+                placements.push(Transform::identity());
+            }
+            for occurrence in self
+                .occurrences
+                .iter()
+                .filter(|occurrence| &occurrence.prototype == stated)
+            {
+                placements.push(self.reached(&occurrence.id, owner)?.placement?);
+            }
+        }
+        (!placements.is_empty()).then_some(placements)
     }
 
     /// The path from `owner` to the one occurrence of `home`; `None` where

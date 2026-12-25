@@ -79,7 +79,7 @@ fn read(fixture: &ContourFixture) -> Option<AttachmentEdges> {
     attachment_edges(&fixture.plate, |r| fixture.property(r), resolved)
 }
 
-fn admission(fixture: &ContourFixture, attachment: Option<&AttachmentEdges>) -> ContourRefusal {
+fn admission(fixture: &ContourFixture, attachment: Option<&AttachmentEdges>) -> PlateRefusal {
     let mut children = fixture.children();
     children.attachment_edges = attachment;
     operands(
@@ -135,9 +135,9 @@ fn attachment_edges_keep_wrapper_item_and_selector_order() {
     );
     assert_eq!(
         admission(&fixture, Some(&attachment)),
-        ContourRefusal::EdgeAttached(4)
+        PlateRefusal::EdgeAttached(4)
     );
-    assert_eq!(admission(&fixture, None), ContourRefusal::ReservedSlot);
+    assert_eq!(admission(&fixture, None), PlateRefusal::ReservedSlot);
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn undecoded_attachment_keeps_the_reserved_slot_refusal() {
         let mut fixture = attached();
         fixture.edit(index, |kind| *kind = boolean(false));
         assert_eq!(read(&fixture), None);
-        assert_eq!(admission(&fixture, None), ContourRefusal::ReservedSlot);
+        assert_eq!(admission(&fixture, None), PlateRefusal::ReservedSlot);
     }
     let fixture = attached();
     for missing in [901, 902, 903, 904] {
@@ -231,13 +231,13 @@ fn duplicate_empty_and_unresolved_attachment_edges_stay_reserved() {
     attachment.selection = reference(999);
     assert_eq!(
         admission(&fixture, Some(&attachment)),
-        ContourRefusal::ReservedSlot
+        PlateRefusal::ReservedSlot
     );
     attachment.selection = reference(121);
     attachment.edges.clear();
     assert_eq!(
         admission(&fixture, Some(&attachment)),
-        ContourRefusal::ReservedSlot
+        PlateRefusal::ReservedSlot
     );
 }
 
@@ -257,7 +257,7 @@ fn decoded_attachment_preserves_other_reserved_slot_checks() {
         fixture.plate = feature(100, &slots);
         assert_eq!(
             admission(&fixture, Some(&attachment)),
-            ContourRefusal::ReservedSlot
+            PlateRefusal::ReservedSlot
         );
     }
 }
@@ -265,7 +265,7 @@ fn decoded_attachment_preserves_other_reserved_slot_checks() {
 #[test]
 fn edge_attached_loss_names_the_decoded_edge_count() {
     let mut refusals = Refusals::default();
-    refusals.insert("plate".to_owned(), ContourRefusal::EdgeAttached(4));
+    refusals.insert("plate".to_owned(), PlateRefusal::EdgeAttached(4));
     let losses = refusals.losses(crate::test_support::records::read(vec![(
         native("attached", "plate"),
         None,

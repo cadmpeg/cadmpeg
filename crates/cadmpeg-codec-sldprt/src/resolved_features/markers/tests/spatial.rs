@@ -15,8 +15,8 @@ use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureSource;
 use crate::records::{
     Feature as NativeFeature, FeatureHistory, FeatureInputClass, FeatureInputLane,
-    FeatureInputOperand, FeatureInputOperandKind, FeatureInputScalar, FeatureInputScalarRole,
-    SketchInputKind, SketchRelationKind,
+    FeatureInputName, FeatureInputOperand, FeatureInputOperandKind, FeatureInputScalar,
+    FeatureInputScalarRole, ObjectId, SketchInputKind, SketchRelationKind,
 };
 use crate::resolved_features::markers::additional_linked_profile_point_coordinates;
 use crate::resolved_features::markers::compact_legacy_profile_vertex;
@@ -31,7 +31,9 @@ use crate::resolved_features::markers::sketch_input_entities;
 use crate::resolved_features::markers::spatial_sketches;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
-use crate::test_support::records::{feature_lane, feature_node, history_feature, input_class};
+use crate::test_support::records::{
+    feature_lane, feature_node, history_feature, input_class, input_name,
+};
 use crate::test_support::sketch_records::{
     marker_payload, put_marker_head, put_marker_point, put_spatial_point,
 };
@@ -1204,6 +1206,58 @@ fn spatial_vertex_record_decodes_model_coordinates() {
     );
     payload[7 + 43] = 0x1e;
     assert!(crate::resolved_features::markers::spatial_vertex_coordinates(&payload).is_empty());
+}
+
+/// A 3D sketch of lines stored as vertex pairs has them in the lane of each configuration.
+#[test]
+fn spatial_lines_that_the_configurations_agree_on_are_one_sketch() {
+    let lane = |number: usize, end: f64| {
+        let mut payload = vec![0; 40];
+        for point in [[0.0, 0.0, 0.0], [end, 2.0, 3.0]] {
+            payload.extend([0xff, 0xfe, 0xff, 0x06]);
+            payload.extend("Vertex".encode_utf16().flat_map(u16::to_le_bytes));
+            payload.extend([0x00; 27]);
+            payload.extend([0x0e, 0x00]);
+            payload.extend(point.map(f64::to_le_bytes).concat());
+        }
+        let id = format!("lane#{number}");
+        FeatureInputLane {
+            configuration: Some(number.to_string()),
+            names: vec![FeatureInputName {
+                object_id: ObjectId::from_value(1),
+                ..input_name("name", &id, 0, "3D Sketch")
+            }],
+            ..feature_lane(&id, payload)
+        }
+    };
+    let read = |ends: &[f64]| {
+        let history = history(vec![NativeFeature {
+            source_id: FeatureSource::from_value(1),
+            ..history_feature(
+                "sketch",
+                "3D Sketch",
+                "3DSketch",
+                Some("mo3DProfileFeature_c"),
+            )
+        }]);
+        let mut nodes = vec![feature_node(
+            FeatureId::mint("sldprt:model:feature#1".to_owned()).expect("identity grammar"),
+            Some("3D Sketch"),
+            "sketch",
+            Role::SpatialSketch(None),
+        )];
+        let lanes = ends
+            .iter()
+            .enumerate()
+            .map(|(number, end)| lane(number, *end));
+        let (sketches, entities) =
+            spatial_sketches(&mut nodes, &[history], &lanes.collect::<Vec<_>>(), None);
+        let configurations = sketches.into_iter().map(|sketch| sketch.configuration);
+        (configurations.collect::<Vec<_>>(), entities.len())
+    };
+    assert_eq!(read(&[1.0]), (vec![Some("0".to_owned())], 1));
+    assert_eq!(read(&[1.0, 1.0]), (vec![None], 1));
+    assert_eq!(read(&[1.0, 1.5]), (vec![], 0));
 }
 
 #[test]

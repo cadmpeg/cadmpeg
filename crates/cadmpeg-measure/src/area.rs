@@ -16,7 +16,7 @@ use crate::ahead::integrate_piece;
 use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
 use crate::canonical::column::{Column, SpanBasis};
-use crate::canonical::surface::Chart;
+use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::quadrature::{
@@ -59,6 +59,7 @@ fn needs_generic_quadrature(chart: &Chart<'_>) -> bool {
 /// `∮ F du` with the generic inner integral `F(u, v) = −∫_base^v |N(u, s)| ds`
 /// on a NURBS or procedural chart. `scale` is the length the quadrature target
 /// is relative to.
+#[cfg(test)]
 pub(crate) fn loop_integral(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -66,8 +67,19 @@ pub(crate) fn loop_integral(
     base: f64,
     scale: f64,
 ) -> Measure<LoopIntegral> {
+    loop_integral_with_bases(eval, chart, resolved, base, scale, None)
+}
+
+pub(crate) fn loop_integral_with_bases(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    resolved: &ResolvedLoop<'_>,
+    base: f64,
+    scale: f64,
+    face_bases: Option<&FaceSpanBases>,
+) -> Measure<LoopIntegral> {
     if needs_generic_quadrature(chart) {
-        return generic_loop_integral(eval, chart, resolved, base, scale);
+        return generic_loop_integral(eval, chart, resolved, base, scale, face_bases);
     }
     cut_loop_integral(eval, chart, resolved, base, None, scale)
 }
@@ -75,6 +87,7 @@ pub(crate) fn loop_integral(
 /// Loop integral for sign and non-degeneracy classification only. Uses a
 /// certified coarse G3/K7 pass on generic charts and falls back to exact
 /// [`loop_integral`] whenever the result is uncertain. Returns `(integral, exact)`.
+#[cfg(test)]
 pub(crate) fn loop_integral_for_classification(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -82,12 +95,25 @@ pub(crate) fn loop_integral_for_classification(
     base: f64,
     scale: f64,
 ) -> Measure<(LoopIntegral, bool)> {
+    loop_integral_for_classification_with_bases(eval, chart, resolved, base, scale, None)
+}
+
+pub(crate) fn loop_integral_for_classification_with_bases(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    resolved: &ResolvedLoop<'_>,
+    base: f64,
+    scale: f64,
+    face_bases: Option<&FaceSpanBases>,
+) -> Measure<(LoopIntegral, bool)> {
     if needs_generic_quadrature(chart) {
-        if let Some(coarse) = generic_loop_integral_coarse(eval, chart, resolved, base, scale)? {
+        if let Some(coarse) =
+            generic_loop_integral_coarse(eval, chart, resolved, base, scale, face_bases)?
+        {
             return Ok((coarse, false));
         }
         return Ok((
-            generic_loop_integral(eval, chart, resolved, base, scale)?,
+            generic_loop_integral(eval, chart, resolved, base, scale, face_bases)?,
             true,
         ));
     }
@@ -439,14 +465,21 @@ fn generic_loop_integral(
     resolved: &ResolvedLoop<'_>,
     base: f64,
     scale: f64,
+    face_bases: Option<&FaceSpanBases>,
 ) -> Measure<LoopIntegral> {
     let target = Target::outer([scale * scale; 3]).with_active([true, true, false]);
     let along_u = match chart {
         Chart::Nurbs(nurbs) if chart.inner_along_u() => Some(nurbs.domain[0][0]),
         _ => None,
     };
-    let span_bases = chart.span_bases(along_u.is_some());
-    let bases = span_bases.as_deref();
+    let owned_bases;
+    let bases = match face_bases {
+        Some(fb) => fb.get(chart, along_u.is_some()),
+        None => {
+            owned_bases = chart.span_bases(along_u.is_some());
+            owned_bases.as_deref()
+        }
+    };
     let mut value = 0.0_f64;
     let mut error = 0.0_f64;
     let mut swept = 0.0_f64;
@@ -579,6 +612,7 @@ fn generic_loop_integral_coarse(
     resolved: &ResolvedLoop<'_>,
     base: f64,
     scale: f64,
+    face_bases: Option<&FaceSpanBases>,
 ) -> Measure<Option<LoopIntegral>> {
     let target = Target::outer([scale * scale; 3])
         .with_relative(COARSE_OUTER_RELATIVE)
@@ -587,8 +621,14 @@ fn generic_loop_integral_coarse(
         Chart::Nurbs(nurbs) if chart.inner_along_u() => Some(nurbs.domain[0][0]),
         _ => None,
     };
-    let span_bases = chart.span_bases(along_u.is_some());
-    let bases = span_bases.as_deref();
+    let owned_bases;
+    let bases = match face_bases {
+        Some(fb) => fb.get(chart, along_u.is_some()),
+        None => {
+            owned_bases = chart.span_bases(along_u.is_some());
+            owned_bases.as_deref()
+        }
+    };
     let mut value = 0.0_f64;
     let mut error = 0.0_f64;
     let mut swept = 0.0_f64;
@@ -702,7 +742,12 @@ fn generic_loop_integral_coarse(
 
 /// The area of a chart's whole domain, `∫∫ |N| du dv`: closed forms on a
 /// sphere and a torus, a quadrature on a NURBS chart.
-pub(crate) fn domain_area(eval: &Eval<'_, '_>, chart: &Chart<'_>, scale: f64) -> Measure<Area> {
+pub(crate) fn domain_area_with_bases(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    scale: f64,
+    face_bases: Option<&FaceSpanBases>,
+) -> Measure<Area> {
     if let Some(value) = chart.closed_area() {
         return Ok(Area {
             value,
@@ -717,8 +762,14 @@ pub(crate) fn domain_area(eval: &Eval<'_, '_>, chart: &Chart<'_>, scale: f64) ->
         ));
     };
     let [[u0, u1], v] = nurbs.domain;
-    let span_bases = chart.span_bases(false);
-    let bases = span_bases.as_deref();
+    let owned_bases;
+    let bases = match face_bases {
+        Some(fb) => fb.get(chart, false),
+        None => {
+            owned_bases = chart.span_bases(false);
+            owned_bases.as_deref()
+        }
+    };
     let mut charge = |units| eval.charge(units);
     let mut integrand = |u: f64| -> Measure<[f64; 2]> {
         let (column, column_error) = inner(eval, chart, u, v, scale, bases)?;
@@ -744,13 +795,14 @@ pub(crate) fn domain_area(eval: &Eval<'_, '_>, chart: &Chart<'_>, scale: f64) ->
 /// region's common base, plus the whole domain when the region reaches the
 /// domain's natural edges. A contractible loop's integral does not depend
 /// on its base, so only loops with a net shift are moved.
-pub(crate) fn region_area(
+pub(crate) fn region_area_with_bases(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
     region: &Region,
     shapes: &[Option<LoopShape>],
     resolved: &[Option<&ResolvedLoop<'_>>],
     scale: f64,
+    face_bases: Option<&FaceSpanBases>,
 ) -> Measure<Area> {
     if let Some(closed) = &region.closed {
         return closed_region_area(eval, chart, region, closed, resolved, scale);
@@ -773,7 +825,7 @@ pub(crate) fn region_area(
             && resolved.net_shift != [0, 0]
             || !shape.integral_exact
         {
-            loop_integral(eval, chart, resolved, region.base, scale)?
+            loop_integral_with_bases(eval, chart, resolved, region.base, scale, face_bases)?
         } else {
             shape.integral
         };
@@ -797,7 +849,7 @@ pub(crate) fn region_area(
         numeric_error += integral.error;
     }
     if region.exterior != 0.0 {
-        let domain = domain_area(eval, chart, scale)?;
+        let domain = domain_area_with_bases(eval, chart, scale, face_bases)?;
         value += region.exterior * domain.value;
         numeric_error += domain.numeric_error;
     }

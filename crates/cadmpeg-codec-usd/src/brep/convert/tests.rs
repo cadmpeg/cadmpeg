@@ -6,7 +6,7 @@ mod seamless_bands;
 use super::{
     elliptic_arc, evaluate, hyperbolic_arc, inverse, nurbs_only, on_pole_circle, project,
     projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain, surface_point, traced,
-    ParamMap, TraceTolerance, VertexGrid,
+    ParamMap, TraceTolerance,
 };
 use crate::brep::{
     AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
@@ -894,38 +894,6 @@ fn project_recovers_from_singular_boundary_partial() {
     let got = surface_point(&surface, uv).expect("surface point");
     let err = super::sub(got, target);
     assert!(super::dot(err, err).sqrt() < 1e-9, "got {got:?}, uv={uv:?}");
-}
-
-/// The grid names the vertex that a scan of the arena in order names first,
-/// also across cell borders, at a distance of the whole tolerance, and for
-/// coordinates that no cell holds.
-#[test]
-fn a_vertex_grid_finds_the_first_vertex_of_a_scan() {
-    for tolerance in [0.5, 1e-6, 0.0] {
-        let steps = [-2.0, -1.0, -0.5, -0.0, 0.0, 0.5, 1.0, 2.0, 3.0];
-        let mut points = Vec::new();
-        for x in steps {
-            for y in steps {
-                points.push([x * tolerance, y * tolerance, -x * tolerance]);
-            }
-        }
-        points.push([1e300, 0.0, 0.0]);
-        points.push([f64::INFINITY, 0.0, 0.0]);
-        points.extend(points.clone());
-        let mut grid = VertexGrid::new(tolerance);
-        let mut vertices: Vec<[f64; 3]> = Vec::new();
-        for point in points {
-            let scanned = vertices.iter().position(|known| {
-                (0..3)
-                    .map(|axis| (known[axis] - point[axis]).powi(2))
-                    .sum::<f64>()
-                    .sqrt()
-                    <= tolerance
-            });
-            assert_eq!(grid.first_near(&vertices, point), scanned, "{point:?}");
-            vertices.push(point);
-        }
-    }
 }
 
 /// The two arcs share a control polygon and part by 1.25 at their middles.

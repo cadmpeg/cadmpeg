@@ -196,13 +196,26 @@ fn edge_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
 }
 
 /// The boundary of a planar surface: the edge selections its record states,
+/// else the sketch or the edges that the archive walk gives,
 /// else the two defining component paths of its interval, which the decoder
 /// charges because no stored result tests that pair.
 fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
     if let Some(boundary) = edge_boundary(reader) {
         return Some(boundary);
     }
-    let stored = reader.context.read.faces(reader.record);
+    let read = reader.context.read;
+    if let [sketch] = read.children(reader.record)[..] {
+        if let Some(sketch) = reader.sketch(&sketch.id) {
+            return Some(sketch);
+        }
+    }
+    let edges = read.surface_edges(reader.record);
+    let edges = edges.filter(|edges| !edges.is_empty());
+    let edges = edges.map(|edges| edges.into_iter().map(|edge| reader.entity(edge)));
+    if let Some(edges) = edges.and_then(picks::named) {
+        return Some(reader.selection(edges));
+    }
+    let stored = read.faces(reader.record);
     if stored.len() != 2 {
         return None;
     }

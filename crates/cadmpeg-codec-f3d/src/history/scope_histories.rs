@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope history binding.
 
-use super::face_resolution::{active_brep_face_matches_source, historical_brep_source};
+use super::brep_source::{active_brep_face_matches_source, is_history_of_blob, sole_history};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::{insert_scope_history_binding, StateLookup};
 use crate::history_records::AsmHistory;
@@ -9,6 +9,7 @@ use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::derived_base::derived_base_results;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope_layout::sole;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) fn bind_scope_histories(
@@ -40,7 +41,8 @@ pub(crate) fn bind_scope_histories(
             .push(binding);
     }
     for group in bindings.values_mut() {
-        group.sort_unstable_by_key(|binding| binding.entity_suffix);
+        group.sort_unstable_by_key(|binding| (binding.entity_suffix, binding.brep_body()));
+        group.dedup_by_key(|binding| (binding.entity_suffix, binding.brep_body()));
     }
     let mut recipes = FastMap::<_, Vec<_>>::default();
     for operand in body_recipe_operands {
@@ -122,12 +124,11 @@ pub(crate) fn bind_scope_histories(
             });
         if let Some(binding) = output_bindings.next() {
             if output_bindings.next().is_none() {
-                let mut matching = candidates.iter().filter(|history| {
-                    historical_brep_source(&history.id).is_some_and(|source| {
-                        binding.blob_name().strip_prefix("BREP.") == Some(source)
-                    })
-                });
-                if let Some(history) = matching.next().filter(|_| matching.next().is_none()) {
+                if let Some(history) = sole(
+                    candidates
+                        .iter()
+                        .filter(|history| is_history_of_blob(&history.id, binding.blob_name())),
+                ) {
                     insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
                     continue;
                 }
@@ -146,14 +147,11 @@ pub(crate) fn bind_scope_histories(
         let candidate_faces =
             candidate_faces.filter(|face| !has_current || !past_faces.contains(face.as_str()));
         if candidate_faces.clone().next().is_some() {
-            let mut matching = candidates.iter().filter(|history| {
-                historical_brep_source(&history.id).is_some_and(|source| {
-                    candidate_faces
-                        .clone()
-                        .any(|face| active_brep_face_matches_source(face, source))
-                })
-            });
-            if let Some(history) = matching.next().filter(|_| matching.next().is_none()) {
+            if let Some(history) = sole_history(candidates.iter().copied(), |source| {
+                candidate_faces
+                    .clone()
+                    .any(|face| active_brep_face_matches_source(face, source))
+            }) {
                 insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
                 continue;
             }
@@ -390,11 +388,10 @@ fn confirms_results(
         return derived_result_history(scope, body_bindings, candidates).is_some();
     };
     let results = results.into_iter().collect::<HashSet<_>>();
-    let source = historical_brep_source(&sole.id);
     body_bindings
         .iter()
         .filter(|binding| results.contains(&binding.entity_suffix))
-        .all(|binding| binding.blob_name().strip_prefix("BREP.") == source)
+        .all(|binding| is_history_of_blob(&sole.id, binding.blob_name()))
 }
 
 /// The one candidate history whose BREP blob holds a body suffix binding.
@@ -411,12 +408,12 @@ fn unique_suffix_history<'h>(
     if bindings.next().is_some() {
         return None;
     }
-    let mut matching = candidates.iter().filter(|history| {
-        historical_brep_source(&history.id)
-            .is_some_and(|source| binding.blob_name().strip_prefix("BREP.") == Some(source))
-    });
-    let history = matching.next()?;
-    matching.next().is_none().then_some(history.id.as_str())
+    sole(
+        candidates
+            .iter()
+            .filter(|history| is_history_of_blob(&history.id, binding.blob_name())),
+    )
+    .map(|history| history.id.as_str())
 }
 
 /// The one candidate history whose BREP blob holds each of the body suffixes

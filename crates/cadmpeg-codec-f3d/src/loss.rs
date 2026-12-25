@@ -123,9 +123,6 @@ pub(crate) enum F3dLossCode {
     /// take the last component stored before them, that of the scope that creates
     /// the body of their history, or the one that owns the bodies that they change.
     ScopeOwnerPositionAssumed,
-    /// Feature kinds whose component is read from the owner collection by the
-    /// rule that other kinds settle.
-    ScopeOwnerKindAssumed,
     /// A history output body belongs to another product definition, and no record
     /// of the scope names it.
     ScopeOutputOwnerMismatch,
@@ -786,7 +783,7 @@ pub(crate) enum F3dLossCode {
     FeatureBaseFeatureNullFlagAssumed,
     /// A Base Feature suffix result-body frame with more than one body reads its body, repeated, and result entries as three consecutive runs.
     FeatureBaseFeatureSuffixRunOrderAssumed,
-    /// A Base Feature whose only body entity suffix no body-map pair names takes the one body that the state after it adds.
+    /// Body entity suffixes of a Base Feature that no body-map pair names take the other bodies that the state after it adds, where there are as many.
     FeatureBaseFeatureStateBodyAssumed,
     /// The third byte of a compact Fillet flag run, or the padding of a current Fillet flag run or set frame, is nonzero and is read as padding.
     FeatureFilletPaddingAssumed,
@@ -1542,7 +1539,8 @@ pub(crate) enum F3dLossCode {
     FeatureFaceOperandFallbackContradicted,
     FeatureFaceOperandFallbackReplacedByRecipeEdge,
     /// An Extrude to-face termination keeps its native group: its recipe face and
-    /// the derived preceding-face set disagree and no stored cap decides.
+    /// the derived preceding-face set disagree and no stored cap decides, or the
+    /// plane of its derived face is parallel to the travel.
     FeatureExtrudeTargetDisputed,
     /// A rectangular-pattern instance search stopped at a local cap.
     FeaturePatternInstanceSearchCapped,
@@ -1949,7 +1947,6 @@ impl F3dLossCode {
             Self::SceneOverrideDocumentUnread => "scene.override-document-unread",
             Self::ScopeOwnerUnresolved => "scope.owner-unresolved",
             Self::ScopeOwnerPositionAssumed => "scope.owner-position-assumed",
-            Self::ScopeOwnerKindAssumed => "scope.owner-kind-assumed",
             Self::ScopeOutputOwnerMismatch => "scope.output-owner-mismatch",
             Self::ScopeOutputOwnerUnresolved => "scope.output-owner-unresolved",
             Self::ScopeSketchOwnerMismatch => "scope.sketch-owner-mismatch",
@@ -3145,7 +3142,6 @@ impl F3dLossCode {
             Self::WriterAppearanceGuidAllocated => Severity::Warning,
             Self::ScopeOwnerUnresolved
             | Self::ScopeOwnerPositionAssumed
-            | Self::ScopeOwnerKindAssumed
             | Self::ScopeOutputOwnerUnresolved
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
@@ -3973,7 +3969,6 @@ impl F3dLossCode {
             | Self::TsplineRecordUntyped => LossTaxonomy::RecordNotTyped,
             Self::ScopeOwnerUnresolved
             | Self::ScopeOwnerPositionAssumed
-            | Self::ScopeOwnerKindAssumed
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
@@ -4839,7 +4834,6 @@ mod tests {
                 "assembly.operation-table-frame-assumed",
                 "scope.owner-unresolved",
                 "scope.owner-position-assumed",
-                "scope.owner-kind-assumed",
                 "scope.output-owner-mismatch",
                 "scope.output-owner-unresolved",
                 "scope.sketch-owner-mismatch",

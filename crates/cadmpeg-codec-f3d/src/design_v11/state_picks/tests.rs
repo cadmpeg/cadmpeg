@@ -23,7 +23,7 @@ use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
 use self::marked_fields::{resolve, resolve_with_head_consumed};
-use super::{entity_matches_slot, id_names_brep, Inputs};
+use super::{entity_matches_slot, Inputs};
 use crate::design_v11::body::tests::{face_operand_draft, group, scope_at, SCOPE, STREAM};
 use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::design_v11::records::Records;
@@ -176,19 +176,6 @@ fn feature(id: &str, native_ref: Option<&str>, operation: FeatureOperation) -> F
     feat.definition.operation = operation;
     feat.native_ref = native_ref.map(|r| Identity::new(r).unwrap());
     feat
-}
-
-#[test]
-fn only_an_id_with_the_stream_of_its_brep_names_that_brep() {
-    for (id, expected) in [
-        ("f3d:brep/b.smbh/brep:entity#1", true),
-        ("f3d:part@brep/b.smbh/brep:entity#1", true),
-        ("f3d:brep/ab.smbh/brep:entity#1", false),
-        ("f3d:brep/a.smbh/brep:entity#1", false),
-        ("f3d:brep:entity#1", false),
-    ] {
-        assert_eq!(id_names_brep(id, "b.smbh"), expected, "{id}");
-    }
 }
 
 #[test]
@@ -1696,7 +1683,6 @@ mod extrude_extents {
         }
 
         let mut shared_ir = ir;
-        let shared_base = super::super::SharedBaseGeometry::new(&shared_ir.geometry);
         let mut shared_marks = Vec::new();
         let mut shared_losses = Vec::new();
         let head_consumed = BTreeMap::new();
@@ -1708,10 +1694,7 @@ mod extrude_extents {
                 head_consumed: &head_consumed,
             })
             .collect();
-        for picks in
-            super::super::resolve_scopes(&mut shared_ir, Some(&shared_base), &records, &requests)
-                .unwrap()
-        {
+        for picks in super::super::resolve_scopes(&mut shared_ir, &records, &requests).unwrap() {
             picks.settle(&mut shared_marks, &mut shared_losses);
         }
 
@@ -1823,25 +1806,24 @@ mod extrude_extents {
             ),
         ];
 
+        let base = super::super::BaseGeometry::new(&ir.geometry);
         let meta_empty = ScopeMeta::collect(&ir, &empty_scope_def).unwrap();
         assert!(ScopeStates::build(
-            &ir.geometry,
+            &base,
             &ir.design.scopes,
             &ir.design.evaluations,
             &empty_scope_def,
             meta_empty,
-            None,
         )
         .is_none());
 
         let meta = ScopeMeta::collect(&ir, &scope_def).unwrap();
         let states = ScopeStates::build(
-            &ir.geometry,
+            &base,
             &ir.design.scopes,
             &ir.design.evaluations,
             &scope_def,
             meta,
-            None,
         )
         .unwrap();
         assert_eq!(states.evaluations.len(), 1);
@@ -1950,7 +1932,9 @@ mod copied_bodies;
 mod datum_elements;
 mod datum_face_blob;
 mod datum_faces;
+mod other_component_limit;
 mod paged_bits;
 mod pattern_edge_source;
 mod sketch_derivation_candidates;
 mod surface_extend_tail;
+mod tangent_chain_set;
