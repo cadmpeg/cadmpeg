@@ -14,6 +14,8 @@ use cadmpeg_ir::drawings::{
 };
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
+use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, UnitVector2};
 
@@ -22,13 +24,11 @@ use super::super::shape::MILLIMETRES_PER_METRE;
 use super::super::tree::SegmentTree;
 use super::super::walk::{AxisQuantization, PolyPolyline, Record};
 
-const CONIC_RADIUS_TOLERANCE: f64 = 1.0e-7;
 const ORTHO_TOLERANCE: f64 = 1.0e-6;
 const RECT_TOLERANCE: f64 = 1.0e-6;
 const MIN_LENGTH_SQ: f64 = 1.0e-24;
 const MIN_SPAN_RAD: f64 = 1.0e-12;
 const POINT_EQ_TOL: f64 = 1.0e-12;
-const COLLINEAR_TOLERANCE: f64 = 1.0e-12;
 pub(super) const RETAIN_DRAWING: &str = "edrawings_drawing";
 const CURVE_POINT_BYTES: u64 = 16;
 pub(super) const CURVE_BYTES: u64 = 64;
@@ -479,6 +479,8 @@ pub(super) fn decode_poly_polyline_batch(
     Ok(Some(geometries))
 }
 
+/// Decodes a `Circle` (`C`) or `CircularArc` (`c`) record as the circle through
+/// the three stored boundary points.
 pub(super) fn decode_circle_or_arc(
     points: &[u8],
     is_arc: bool,
@@ -491,8 +493,9 @@ pub(super) fn decode_circle_or_arc(
     let p0 = transform.point_mm(raw[0][0], raw[0][1])?;
     let p1 = transform.point_mm(raw[1][0], raw[1][1])?;
     let p2 = transform.point_mm(raw[2][0], raw[2][1])?;
-    let (center, radius) = circumcircle_2d(p0, p1, p2)?;
-    let center_v = FiniteVector::new(center)?;
+    let [a, b, c] = [p0, p1, p2].map(Point2::from);
+    let (center, radius) = circle::through(a, b, c)?;
+    let center_v = FiniteVector::new(<[f64; 2]>::from(center.get()))?;
     let rad = PositiveLength::new(radius)?;
     if !is_arc {
         return Some(DrawingCurveGeometry::Circle {
@@ -508,34 +511,6 @@ pub(super) fn decode_circle_or_arc(
         end: FiniteVector::new(p2)?,
     };
     geom.is_valid().then_some(geom)
-}
-
-fn circumcircle_2d(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2]) -> Option<([f64; 2], f64)> {
-    let ax = p1[0] - p0[0];
-    let ay = p1[1] - p0[1];
-    let bx = p2[0] - p0[0];
-    let by = p2[1] - p0[1];
-    let d = 2.0 * (ax * by - ay * bx);
-    let scale = f64::hypot(ax, ay) * f64::hypot(bx, by);
-    if !d.is_finite() || scale <= 0.0 || d.abs() <= scale * COLLINEAR_TOLERANCE {
-        return None;
-    }
-    let a2 = ax * ax + ay * ay;
-    let b2 = bx * bx + by * by;
-    let cx = p0[0] + (by * a2 - ay * b2) / d;
-    let cy = p0[1] + (ax * b2 - bx * a2) / d;
-    let r0 = f64::hypot(p0[0] - cx, p0[1] - cy);
-    let r1 = f64::hypot(p1[0] - cx, p1[1] - cy);
-    let r2 = f64::hypot(p2[0] - cx, p2[1] - cy);
-    let radius = (r0 + r1 + r2) / 3.0;
-    if !radius.is_finite() || radius <= 0.0 {
-        return None;
-    }
-    let max_err = (r0 - radius)
-        .abs()
-        .max((r1 - radius).abs())
-        .max((r2 - radius).abs());
-    (max_err <= radius * CONIC_RADIUS_TOLERANCE).then_some(([cx, cy], radius))
 }
 
 pub(super) fn decode_ellipse(
@@ -702,7 +677,7 @@ pub(super) fn decode_nurbs_curve(
         let Some([px, py]) = transform.point_mm(x, y) else {
             return Ok(None);
         };
-        let Some(pt) = FinitePoint2::new(cadmpeg_ir::math::Point2 { u: px, v: py }) else {
+        let Some(pt) = FinitePoint2::new(Point2 { u: px, v: py }) else {
             return Ok(None);
         };
         pts_mm.push(pt);

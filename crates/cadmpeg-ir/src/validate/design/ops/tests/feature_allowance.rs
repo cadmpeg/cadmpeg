@@ -69,7 +69,7 @@ fn a_feature_without_a_bend_states_no_allowance() {
             },
             k_factor(),
         ),
-        "a kind that has no bend states an allowance",
+        "design.sheet-metal-allowance-kind-no-bend",
     );
 }
 
@@ -81,7 +81,7 @@ fn the_table_of_a_feature_allowance_is_checked() {
     });
     assert_finding(
         &stating(flange(&[1], None), empty),
-        "do not increase strictly",
+        "design.kfactortable-empty-ratios-do-not-increase",
     );
 }
 
@@ -90,6 +90,6 @@ fn a_flange_corner_joins_two_edges() {
     assert_no_design_finding(&with(sheet(flange(&[1, 2], Some(open_corner())))));
     assert_finding(
         &with(sheet(flange(&[1], Some(open_corner())))),
-        "a corner on fewer than two edges",
+        "design.flange-corner-fewer-two-edges",
     );
 }

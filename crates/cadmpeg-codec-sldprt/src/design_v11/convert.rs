@@ -11,7 +11,7 @@
 //! the document does not state. A conversion with a bend of its own radius
 //! stays native.
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -29,7 +29,7 @@ use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 
 use super::names::native;
 use super::swept::Context;
-use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::conversions::{BendRadius, Conversion, Stated};
 
 const MM_PER_M: f64 = 1000.0;
@@ -195,39 +195,22 @@ fn fixed(feature: &FeatureId, stated: &Stated, context: &Context<'_>) -> Option<
 pub(super) fn notes(converted: &Converted) -> Vec<LossNote> {
     let mut notes = Vec::new();
     if !converted.unprojected.is_empty() {
-        let shown = converted
+        let unprojected = converted
             .unprojected
             .iter()
-            .take(NAMED_INSTANCES_PER_NOTE)
-            .map(|(feature, why)| format!("{} ({why})", feature.as_str()))
-            .collect::<Vec<_>>()
-            .join(", ");
+            .map(|(feature, why)| format!("{feature} ({why})"));
         notes.push(SldprtLossCode::DesignSheetConvertUnread.note(format!(
-            "{} sheet-metal conversions stay native: {shown}{}",
+            "{} sheet-metal conversions stay native: {}",
             converted.unprojected.len(),
-            more(converted.unprojected.len())
+            NamedCount::of(unprojected)
         )));
     }
     if !converted.unstated.is_empty() {
-        let shown = converted
-            .unstated
-            .iter()
-            .take(NAMED_INSTANCES_PER_NOTE)
-            .map(FeatureId::as_str)
-            .collect::<Vec<_>>()
-            .join(", ");
         notes.push(SldprtLossCode::DesignSheetConvertUnread.note(format!(
-            "{} sheet-metal conversions do not state their side, relief, rips or bend edges: {shown}{}",
+            "{} sheet-metal conversions do not state their side, relief, rips or bend edges: {}",
             converted.unstated.len(),
-            more(converted.unstated.len())
+            NamedCount::of(&converted.unstated)
         )));
     }
     notes
-}
-
-fn more(count: usize) -> String {
-    match count.checked_sub(NAMED_INSTANCES_PER_NOTE) {
-        Some(rest) if rest > 0 => format!(", and {rest} more"),
-        _ => String::new(),
-    }
 }

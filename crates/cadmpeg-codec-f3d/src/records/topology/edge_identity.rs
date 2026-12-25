@@ -56,7 +56,7 @@ impl DesignEdgeIdentityLayout {
 }
 
 /// Persistent selection identity owned by a Fillet or Chamfer operand group.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignEdgeIdentityOperandWire")]
 pub(crate) struct DesignEdgeIdentityOperand {
     frame: crate::records::frame_chain::RecordFrameChain,
@@ -95,36 +95,6 @@ pub(crate) struct DesignEdgeIdentityOperand {
     /// Native identity or embedded bounded-face operand proving the resolved
     /// edge selection.
     pub(crate) resolution_identity_id: Option<String>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static EDGE_IDENTITY_OPERAND_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignEdgeIdentityOperand {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        EDGE_IDENTITY_OPERAND_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            frame: self.frame,
-            id: self.id.clone(),
-            scope_record_index: self.scope_record_index,
-            group_record_index: self.group_record_index,
-            group_member_ordinal: self.group_member_ordinal,
-            class_tag: self.class_tag.clone(),
-            layout: self.layout,
-            local_id: self.local_id,
-            asset_id: self.asset_id.clone(),
-            context_id: self.context_id.clone(),
-            historical: self.historical.clone(),
-            treatment_radius_candidates: self.treatment_radius_candidates.clone(),
-            transition_edge_candidates: self.transition_edge_candidates.clone(),
-            resolved_edge_slots: self.resolved_edge_slots.clone(),
-            resolved_edge_slot: self.resolved_edge_slot,
-            resolution_identity_id: self.resolution_identity_id.clone(),
-        }
-    }
 }
 
 impl Serialize for DesignEdgeIdentityOperand {
@@ -416,8 +386,6 @@ impl<T> PartialEq for DecodeOnly<T> {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignEdgeOperandDraft")]
 pub(crate) struct DesignEdgeOperand {
-    #[cfg(test)]
-    clone_probe: EdgeOperandCloneProbe,
     frame: crate::records::frame_chain::RecordFrameChain,
     /// Distance from the primary record to the recipe record: `3` after a tail
     /// marker at record `N + 2`, `2` with a separate tail marker.
@@ -552,23 +520,6 @@ pub(crate) struct DesignEdgeOperand {
     pub(crate) next_record_index: u32,
     /// Byte offset of the indexed record following the operand frame.
     next_byte_offset: u64,
-}
-
-#[cfg(test)]
-thread_local! {
-    static EDGE_OPERAND_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-#[derive(Debug, PartialEq, Eq)]
-struct EdgeOperandCloneProbe;
-
-#[cfg(test)]
-impl Clone for EdgeOperandCloneProbe {
-    fn clone(&self) -> Self {
-        EDGE_OPERAND_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self
-    }
 }
 
 impl Serialize for DesignEdgeOperand {
@@ -720,8 +671,6 @@ impl DesignEdgeOperand {
             0,
         )?;
         let value = Self {
-            #[cfg(test)]
-            clone_probe: EdgeOperandCloneProbe,
             frame,
             recipe_index_delta,
             id: draft.id,
@@ -1167,6 +1116,3 @@ cadmpeg_core::named_optional_field!(
     FiniteVector3,
     "resolved_axis_direction"
 );
-
-#[cfg(test)]
-mod tests;

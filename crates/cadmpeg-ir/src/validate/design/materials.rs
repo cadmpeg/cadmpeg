@@ -16,7 +16,6 @@ use crate::report::check::Finding;
 
 use super::index::DesignIndex;
 use super::matching::Matchers;
-use super::names::derived_kinds;
 use super::selections::{resolving_definition, Stored};
 
 pub(super) fn check<'a>(
@@ -136,7 +135,7 @@ pub(super) fn check<'a>(
 fn picks_bodies(pick: &Picked) -> bool {
     match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.is_empty() || kinds.contains(&NameKind::Body)
         }
         PickTarget::Native { .. }

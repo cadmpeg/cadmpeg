@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::graph::dependency_order;
-use cadmpeg_ir::design::container::{Folder, Remapped};
+use cadmpeg_ir::design::container::Remapped;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -54,6 +54,7 @@ pub(super) fn regeneration_order<'a>(
     })
 }
 
+/// present order. Picks that form a cycle move no member of it.
 fn order<'a>(
     timeline: &Timeline,
     picks: &[(FeatureId, FeatureId)],
@@ -99,10 +100,31 @@ fn order<'a>(
         for (rank, index) in preferred.into_iter().enumerate() {
             priority[index] = rank;
         }
-        sorted(&picked_edges, &priority)
+        sorted(&picked_edges, &priority).or_else(|| sorted(&acyclic(picked_edges), &serialized))
     })?;
     let moved = order.iter().enumerate().any(|(at, &index)| at != index);
     moved.then_some(order)
+}
+
+/// `edges` without those that close a cycle: an edge on a cycle, or on a way
+/// from one cycle to another, stays only where its source is serialized before
+/// its consumer.
+fn acyclic(mut edges: HashSet<(usize, usize)>) -> HashSet<(usize, usize)> {
+    let mut cyclic = edges.clone();
+    loop {
+        let sources = cyclic.iter().map(|(source, _)| *source);
+        let sources = sources.collect::<HashSet<_>>();
+        let consumers = cyclic.iter().map(|(_, consumer)| *consumer);
+        let consumers = consumers.collect::<HashSet<_>>();
+        let held = cyclic.len();
+        cyclic
+            .retain(|(source, consumer)| consumers.contains(source) && sources.contains(consumer));
+        if cyclic.len() == held {
+            break;
+        }
+    }
+    edges.retain(|edge| edge.0 < edge.1 || !cyclic.contains(edge));
+    edges
 }
 
 fn sorted<'a>(
@@ -120,31 +142,17 @@ fn sorted<'a>(
     );
     (order.len() == priority.len()).then_some(order)
 }
+#[cfg(test)]
+mod tests {
+    use super::{acyclic, sorted};
+    use std::collections::HashSet;
 
-pub(super) fn keep_folders<'a>(
-    folders: impl IntoIterator<Item = &'a Folder>,
-    stays: impl IntoIterator<Item = bool>,
-) -> (Vec<Folder>, Vec<String>) {
-    let mut next = 0_u32;
-    let positions = stays
-        .into_iter()
-        .map(|stays| {
-            stays.then(|| {
-                let position = next;
-                next += 1;
-                position
-            })
-        })
-        .collect::<Vec<_>>();
-    let mut kept = Vec::new();
-    let mut emptied = Vec::new();
-    for folder in folders {
-        match folder.remap(|index| *positions.get(usize::try_from(index).ok()?)?) {
-            Remapped::Run(folder) => kept.push(folder),
-            Remapped::Split | Remapped::Empty => {
-                emptied.push(folder.name.clone().unwrap_or_default());
-            }
-        }
+    #[test]
+    fn a_cycle_of_picks_leaves_the_other_picks_in_force() {
+        // 1 and 2 pick each other; 0 picks 3 and 4 picks 2.
+        let edges = HashSet::from([(1, 2), (2, 1), (3, 0), (2, 4)]);
+        let kept = acyclic(edges);
+        assert_eq!(kept, HashSet::from([(1, 2), (3, 0), (2, 4)]));
+        assert_eq!(sorted(&kept, &[0, 1, 2, 3, 4]), Some(vec![1, 2, 3, 0, 4]));
     }
-    (kept, emptied)
 }

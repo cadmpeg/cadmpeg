@@ -2,41 +2,6 @@
 
 use cadmpeg_core::serde_erase::json;
 
-fn decal_wire_fixture() -> serde_json::Value {
-    let base = cadmpeg_core::json!({
-        "id": "decal", "scope_record_index": 23, "scope_layout": "compact", "asset_reference_offset": 222,
-        "scope_code": 96, "scope_code_offset": 232, "target_group_record_index": 24,
-        "target_group_reference_offset": 234, "asset_class_tag": "258", "asset_record_index": 17,
-        "asset_byte_offset": 100, "asset_frame_length": 30, "asset_entity_suffix": 50,
-        "asset_entity_reference_offset": 120, "name_class_tag": "279", "name_record_index": 18,
-        "name_byte_offset": 130, "name_frame_length": 41, "asset_name": "mark.png", "asset_name_offset": 155
-    });
-    base
-}
-
-fn decal_image_fixture() -> super::DesignDecalImage {
-    let mut wire = decal_wire_fixture();
-    wire["id"] = cadmpeg_core::json!("f3d:native:decal#0");
-    json::from_value(wire).unwrap()
-}
-
-#[test]
-fn decal_image_borrowed_wire_matches_owned_wire_bytes() {
-    let image = decal_image_fixture();
-    let owned = super::DesignDecalImageWire::from(image.clone());
-    assert_eq!(json::to_vec(&image).unwrap(), json::to_vec(&owned).unwrap());
-}
-
-#[test]
-fn decal_image_native_retained_limit_refuses_before_record_clone() {
-    let image = decal_image_fixture();
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &image,
-        "design_decal_images",
-        &super::DECAL_IMAGE_CLONE_COUNT,
-    );
-}
-
 #[test]
 fn placement_normal_is_parallel_to_the_axes_within_the_tolerance() {
     let u = [1.0f64, 2.0, 0.5];

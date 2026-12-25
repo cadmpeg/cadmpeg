@@ -12,8 +12,6 @@ use crate::design::selection::{Anchor, Picks, Selection};
 use crate::document::CadIr;
 use crate::validate::design::fixture::{assert_finding, design_findings, document, feature};
 
-const NONE_BUILT: &str = "evaluation evaluates the tool body of";
-
 fn tool_of_extrude(boolean: Option<Boolean>) -> CadIr {
     let mut ir = document();
     ir.design.evaluations[1].of = Evaluated::Tool(feature("extrude"));
@@ -44,8 +42,10 @@ fn tool_of_extrude(boolean: Option<Boolean>) -> CadIr {
 fn tool_findings(ir: &CadIr) -> Vec<String> {
     design_findings(ir)
         .into_iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "design.evaluation-evaluates-tool-body-operation-evaluation"
+        })
         .map(|finding| finding.message)
-        .filter(|message| message.starts_with(NONE_BUILT))
         .collect()
 }
 
@@ -54,7 +54,7 @@ fn a_tool_evaluation_names_a_feature_with_a_tool_body() {
     let ir = tool_of_extrude(Some(Boolean::NewBody));
     assert_finding(
         &ir,
-        "evaluation evaluates the tool body of test:design:feature#extrude, whose operation in the evaluation's configuration builds none",
+        "design.evaluation-evaluates-tool-body-operation-evaluation",
     );
 }
 

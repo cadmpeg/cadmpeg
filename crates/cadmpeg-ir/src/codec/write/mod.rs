@@ -1006,12 +1006,8 @@ fn placed_definition_loss(ir: &CadIr, coverage: &ArenaCoverage, format: &str) ->
          occurrence places at the top of the output",
         crate::products::unplaced_definitions(&ir.model)
             .filter(|definition| {
-                !definition.bodies.is_empty()
+                definition.listed_bodies().next().is_some()
                     || !definition.occurrences.is_empty()
-                    || definition
-                        .instance_bodies
-                        .iter()
-                        .any(|instance| !instance.bodies.is_empty())
                     || meshed(&definition.id)
             })
             .map(|definition| definition.id.as_str().to_owned()),

@@ -7,6 +7,8 @@ use crate::codec::write::NamedOutside;
 use crate::ids::AttributeId;
 use crate::topology::{BodyKind, FaceLoops, RegionUnstated};
 
+use cadmpeg_core::decode::test_support::service_decode_context as context;
+
 use super::{without_faces_and_bodies, without_partial_topology};
 
 fn cube_with_partial_face() -> (crate::CadIr, String) {
@@ -26,7 +28,7 @@ fn messages(losses: &[crate::report::loss::LossNote]) -> Vec<&str> {
 #[test]
 fn a_partial_face_is_left_out_and_its_solid_is_written_as_a_valid_sheet() {
     let (ir, partial) = cube_with_partial_face();
-    let (written, losses) = without_partial_topology(&ir, "TEST", "shells")
+    let (written, losses) = without_partial_topology(&context(), &ir, "TEST", "shells")
         .unwrap()
         .unwrap();
     let geometry = &written.geometry;
@@ -55,7 +57,7 @@ fn a_marked_region_lists_its_shells_and_keeps_every_face() {
     let mut ir = crate::examples::unit_cube().unwrap();
     crate::examples::add_document_root(&mut ir);
     ir.geometry.regions[0].unstated = Some(RegionUnstated::Voids);
-    let (written, losses) = without_partial_topology(&ir, "TEST", "shells")
+    let (written, losses) = without_partial_topology(&context(), &ir, "TEST", "shells")
         .unwrap()
         .unwrap();
     let geometry = &written.geometry;
@@ -77,6 +79,7 @@ fn a_dropped_face_opens_its_solid_into_a_valid_sheet() {
     crate::examples::add_document_root(&mut ir);
     let dropped = ir.geometry.faces[0].id.as_str().to_owned();
     let written = without_faces_and_bodies(
+        &context(),
         &ir,
         &BTreeSet::from([dropped.as_str()]),
         &BTreeSet::new(),
@@ -109,7 +112,8 @@ fn dropping_every_face_leaves_out_the_shell_region_body_and_carriers() {
         .iter()
         .map(|face| face.id.as_str())
         .collect::<BTreeSet<_>>();
-    let written = without_faces_and_bodies(&ir, &faces, &BTreeSet::new(), &mut None).unwrap();
+    let written =
+        without_faces_and_bodies(&context(), &ir, &faces, &BTreeSet::new(), &mut None).unwrap();
     let geometry = &written.geometry;
     assert!(geometry.bodies.is_empty());
     assert!(geometry.regions.is_empty());
@@ -127,6 +131,7 @@ fn a_dropped_body_takes_its_topology_and_carriers() {
     crate::examples::add_document_root(&mut ir);
     let body = ir.geometry.bodies[0].id.as_str().to_owned();
     let written = without_faces_and_bodies(
+        &context(),
         &ir,
         &BTreeSet::new(),
         &BTreeSet::from([body.as_str()]),
@@ -145,6 +150,28 @@ fn a_dropped_body_takes_its_topology_and_carriers() {
 }
 
 #[test]
+fn a_name_that_spells_an_identity_does_not_keep_a_carrier() {
+    let mut ir = crate::examples::unit_cube().unwrap();
+    crate::examples::add_document_root(&mut ir);
+    let dropped = ir.geometry.faces[0].id.as_str().to_owned();
+    let surface = ir.geometry.faces[0].surface.clone();
+    ir.geometry.faces[1].name = Some(surface.as_str().to_owned());
+    let written = without_faces_and_bodies(
+        &context(),
+        &ir,
+        &BTreeSet::from([dropped.as_str()]),
+        &BTreeSet::new(),
+        &mut None,
+    )
+    .unwrap();
+    assert!(written
+        .geometry
+        .surfaces
+        .iter()
+        .all(|row| row.id != surface));
+}
+
+#[test]
 fn turns_that_share_the_outside_names_drop_the_same_records() {
     let mut ir = crate::examples::unit_cube().unwrap();
     crate::examples::add_document_root(&mut ir);
@@ -156,7 +183,14 @@ fn turns_that_share_the_outside_names_drop_the_same_records() {
         values: Vec::new(),
     });
     let drop = |ir: &crate::CadIr, face: &str, outside: &mut Option<NamedOutside>| {
-        without_faces_and_bodies(ir, &BTreeSet::from([face]), &BTreeSet::new(), outside).unwrap()
+        without_faces_and_bodies(
+            &context(),
+            ir,
+            &BTreeSet::from([face]),
+            &BTreeSet::new(),
+            outside,
+        )
+        .unwrap()
     };
     let mut outside = None;
     let mut shared = ir.clone();

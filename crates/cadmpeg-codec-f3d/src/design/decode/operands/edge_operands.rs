@@ -505,6 +505,9 @@ pub(crate) fn decode_edge_identity_operands(
         }) else {
             continue;
         };
+        if scope.full_rounds().is_some() {
+            continue;
+        }
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;

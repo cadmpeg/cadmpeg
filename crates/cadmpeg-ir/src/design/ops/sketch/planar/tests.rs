@@ -290,6 +290,24 @@ fn an_open_spline_passes_through_its_ends_and_not_through_an_inner_pole() {
             assert_eq!(found, on, "{u}, {v}");
         }
     }
+}
+
+/// A periodic spline states each knot and pole of its turn, so its domain holds
+/// the whole curve: here from the middle of the first two poles.
+#[test]
+fn a_periodic_spline_passes_through_the_points_of_its_turn() {
     let periodic = spline((0..7).map(f64::from).collect(), None, true);
-    assert!(!periodic.passes_through(Point2::new(1.0, 2.0), EPS_ON));
+    assert!(periodic.passes_through(Point2::new(1.0, 2.0), EPS_ON));
+    assert!(!periodic.passes_through(Point2::new(0.0, 0.0), EPS_ON));
+}
+
+/// The end of the second span is nearer to the samples of the first span than
+/// they are to a point of that span.
+#[test]
+fn a_point_between_the_ends_of_a_span_lies_on_a_two_span_spline() {
+    let poles = [[0.0, 0.0], [10.0, 0.0], [5.0, 0.2]].map(Point2::from);
+    let knots = vec![0.0, 0.0, 1.0, 2.0, 2.0];
+    let spline = PcurveNurbs::from_lanes(1, knots, poles.to_vec(), None, false).unwrap();
+    assert!(spline.passes_through(Point2::new(5.0, 0.0), 1.0e-5));
+    assert!(!spline.passes_through(Point2::new(5.0, 1.0), 1.0e-5));
 }

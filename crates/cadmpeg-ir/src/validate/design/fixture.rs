@@ -247,36 +247,33 @@ pub(in crate::validate) fn assert_no_design_finding(ir: &CadIr) {
 }
 
 #[track_caller]
-pub(in crate::validate) fn assert_finding(ir: &CadIr, fragment: &str) {
-    let findings = design_findings(ir);
-    assert!(
-        findings.iter().any(
-            |finding| finding.severity == Severity::Error && finding.message.contains(fragment)
-        ),
-        "no design error containing {fragment:?} in {findings:#?}"
-    );
-}
-
-#[track_caller]
-pub(in crate::validate) fn assert_warning(ir: &CadIr, fragment: &str) {
+pub(in crate::validate) fn assert_finding(ir: &CadIr, rule: &str) {
     let findings = design_findings(ir);
     assert!(
         findings
             .iter()
-            .any(|finding| finding.severity == Severity::Warning
-                && finding.message.contains(fragment)),
-        "no design warning containing {fragment:?} in {findings:#?}"
+            .any(|finding| finding.severity == Severity::Error && finding.rule.as_str() == rule),
+        "no design error with rule {rule:?} in {findings:#?}"
     );
 }
 
 #[track_caller]
-pub(in crate::validate) fn assert_no_finding_containing(ir: &CadIr, fragment: &str) {
+pub(in crate::validate) fn assert_warning(ir: &CadIr, rule: &str) {
     let findings = design_findings(ir);
     assert!(
-        !findings
+        findings
             .iter()
-            .any(|finding| finding.message.contains(fragment)),
-        "a design finding containing {fragment:?} in {findings:#?}"
+            .any(|finding| finding.severity == Severity::Warning && finding.rule.as_str() == rule),
+        "no design warning with rule {rule:?} in {findings:#?}"
+    );
+}
+
+#[track_caller]
+pub(in crate::validate) fn assert_no_finding(ir: &CadIr, rule: &str) {
+    let findings = design_findings(ir);
+    assert!(
+        !findings.iter().any(|finding| finding.rule.as_str() == rule),
+        "a design finding with rule {rule:?} in {findings:#?}"
     );
 }
 

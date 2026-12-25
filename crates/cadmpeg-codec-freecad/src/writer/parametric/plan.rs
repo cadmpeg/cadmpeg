@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation, FuzzyTolerance};
+use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation, FuzzyTolerance};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::options::{Boolean, LoopNesting, Targets};
 use cadmpeg_ir::design::parameter::ParameterOwner;
@@ -250,14 +250,18 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
             .component
             .as_ref()
             .is_some_and(|c| c != &scope.definition)
-            || feature.placement.is_some()
-            || feature.driven_by.is_some()
-            || feature.unstated.is_some()
-            || feature.definition.assembly.is_some()
-            || !matches!(
-                feature.definition.fuzzy_tolerance,
-                None | Some(FuzzyTolerance::KernelDefault)
-            )
+            || feature
+                .beside_operation(&feature.definition)
+                .any(|beside| match beside {
+                    BesideOperation::Unstated
+                    | BesideOperation::Placement
+                    | BesideOperation::DrivenBy
+                    | BesideOperation::Assembly => true,
+                    BesideOperation::FuzzyTolerance(tolerance) => {
+                        *tolerance != FuzzyTolerance::KernelDefault
+                    }
+                    BesideOperation::Refine(_) => false,
+                })
         {
             return Err(refuse(
                 "unresolved operands, placement, assembly context or custom tolerance",

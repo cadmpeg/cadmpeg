@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Spline surfaces that lie outside the stored bounds of their faces.
 
-use super::{nurbs_surface_control_bounds, STANDARD_FACE_BOUNDS_TOLERANCE};
+use super::STANDARD_FACE_BOUNDS_TOLERANCE;
 use crate::families::standard::records::StandardFaceBounds;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use std::collections::HashMap;
 
@@ -30,13 +31,13 @@ pub(super) fn withhold_disjoint_spline_surfaces(
             continue;
         };
         let (Some(control), Some(faces)) = (
-            nurbs_surface_control_bounds(nurbs),
+            PoleBox::of_surface(nurbs),
             bounds_by_surface.get(surface.id.as_str()),
         ) else {
             continue;
         };
         let disjoint = |bounds: &Option<StandardFaceBounds>| {
-            bounds.is_some_and(|bounds| standard_bounds_are_disjoint(control, bounds))
+            bounds.is_some_and(|bounds| standard_bounds_are_disjoint(control.bounds(), bounds))
         };
         if faces.iter().all(disjoint) {
             surface.geometry =

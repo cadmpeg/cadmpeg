@@ -1803,6 +1803,7 @@ mod constraint_tests;
 mod ownership_tests;
 mod profile_tests;
 mod roster_curve_tests;
+mod stale;
 
 fn nested_sets(count: u32) -> Vec<u8> {
     let list = |member: u32| {
