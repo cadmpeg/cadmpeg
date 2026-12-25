@@ -132,6 +132,9 @@ impl Measure {
         }
     }
 
+    /// The arc point of an angle: on the circle about the vertex, between the
+    /// two rays that the quadrant names: `D1` and `D2` for `0`, `-D1` and
+    /// `D2` for `1` (f3d.md §3.1, "Sketch dimensions").
     pub(in crate::writer::generate::design) fn arc(&self) -> Option<[f64; 2]> {
         let Self::Angle {
             points: [p0, p1, p2, p3],
@@ -147,7 +150,7 @@ impl Measure {
         let bisector = if quadrant == 0 {
             add(u1, u2)
         } else {
-            sub(u1, u2)
+            sub(u2, u1)
         };
         Some(add(vertex, scale(unit(bisector)?, radius)))
     }
