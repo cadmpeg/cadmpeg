@@ -555,7 +555,8 @@ fn exact_reference(
         }
         _ => None,
     };
-    Ok(measured)
+    // A measurement that states nothing is a loss.
+    Ok(measured.filter(|measured| measured.value.is_some() || !measured.anchors.is_empty()))
 }
 
 fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> Result<bool, CodecError> {
