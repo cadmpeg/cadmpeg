@@ -1070,8 +1070,7 @@ pub(super) fn project(
                     entry,
                     &entries,
                     &records,
-                    global.length_factor_mm(),
-                    global.real_precision(),
+                    global.matrix_context(),
                     ctx,
                 ) {
                     Ok(transform) => Some(transform),
