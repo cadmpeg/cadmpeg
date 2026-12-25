@@ -11,8 +11,8 @@
 //! each other, carrier by carrier over their whole intervals.
 
 use super::{
-    face_outlines_cover_caps, far_caps, polygon_area, push_polyline, Cap, CapPlane, Piece,
-    PlaneFrame, Step, PARALLEL_CAP,
+    face_outlines_cover_caps, far_caps, polygon_area, push_polyline, Cap, CapPlane, PlaneFrame,
+    Step, PARALLEL_CAP,
 };
 use crate::design::geometry::loop_nesting::loops_lie_apart;
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
@@ -56,29 +56,7 @@ pub(in crate::design::profile_select) fn profiles_lie_apart(
     tolerance: f64,
 ) -> bool {
     profile_caps(sketch, entities, selected, tolerance)
-        .and_then(|(_, caps)| {
-            caps.iter()
-                .map(|cap| cap.pieces.iter().map(planar_segment).collect())
-                .collect::<Option<Vec<Vec<_>>>>()
-        })
-        .is_some_and(loops_lie_apart)
-}
-
-fn planar_segment(piece: &Piece) -> Option<PlanarSegment> {
-    Some(match *piece {
-        Piece::Line(start, end) => PlanarSegment::Line { start, end },
-        Piece::Arc {
-            center,
-            radius,
-            start,
-            sweep,
-        } => PlanarSegment::Arc {
-            center,
-            radius: PositiveLength::new(radius)?,
-            start_angle: start,
-            end_angle: start + sweep,
-        },
-    })
+        .is_some_and(|(_, caps)| loops_lie_apart(caps.into_iter().map(|cap| cap.pieces).collect()))
 }
 
 /// The plane of the `selected` profiles of `sketch` and their boundaries on
