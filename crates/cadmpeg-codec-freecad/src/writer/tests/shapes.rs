@@ -97,6 +97,88 @@ fn a_suppressed_component_is_omitted() {
         .any(|loss| loss.message.contains("it is suppressed")));
 }
 
+/// The side and the upper cap share a circle, so a circle without a carrier
+/// leaves the lower cap alone.
+#[test]
+fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
+    use cadmpeg_ir::topology::BodyKind;
+
+    let mut ir = solid_cylinder();
+    let circle = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .rfind(|curve| {
+            matches!(
+                curve.geometry.solved(),
+                Some(SolvedCurveGeometry::Circle(_))
+            )
+        })
+        .expect("a rim");
+    circle.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
+    let mut bytes = Vec::new();
+    let report = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("the other faces are written")
+        .write_to(&mut bytes)
+        .expect("the archive is written");
+    let omitted = |face: &cadmpeg_ir::topology::Face| {
+        report.losses.iter().any(|loss| {
+            loss.message.contains(face.id.as_str()) && loss.message.contains("edge curve family")
+        })
+    };
+    assert_eq!(
+        ir.geometry
+            .faces
+            .iter()
+            .filter(|face| omitted(face))
+            .count(),
+        2
+    );
+    let read = read_back(&ir);
+    assert_eq!(read.faces.len(), 1);
+    assert_eq!(read.edges.len(), 1);
+    assert_ne!(read.bodies[0].kind, BodyKind::Solid);
+}
+
+#[test]
+fn a_partial_face_and_a_wire_edge_are_left_out_of_their_body() {
+    use cadmpeg_ir::topology::{BodyKind, FaceLoops, ShellMember};
+
+    let mut ir = solid_cylinder();
+    let face = &mut ir.geometry.faces[0];
+    face.loops = FaceLoops::PartialUnspecified {
+        loops: face.loops.stated().cloned().collect(),
+    };
+    let partial = face.id.to_string();
+    let mut wire = ir.geometry.edges[0].clone();
+    wire.id = "test:model:edge#wire".try_into().expect("an edge id");
+    ir.geometry.shells[0].members.push(ShellMember::WireEdge {
+        id: wire.id.clone(),
+    });
+    let named = [partial, wire.id.to_string()];
+    ir.geometry.edges.push(wire);
+    let mut bytes = Vec::new();
+    let report = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("the other faces are written")
+        .write_to(&mut bytes)
+        .expect("the archive is written");
+    for (id, code) in named.iter().zip(["face.partial", "writer.record-omitted"]) {
+        assert!(
+            report
+                .losses
+                .iter()
+                .any(|loss| loss.code.local_code() == code && loss.message.contains(id.as_str())),
+            "{id}: {:#?}",
+            report.losses
+        );
+    }
+    let read = read_back(&ir);
+    assert_eq!(read.faces.len(), ir.geometry.faces.len() - 1);
+    assert_ne!(read.bodies[0].kind, BodyKind::Solid);
+}
+
 /// The cylinder solid with its side bulged onto `surface` through both circles.
 fn barrel(surface: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
     let mut ir = solid_cylinder();
