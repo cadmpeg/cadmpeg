@@ -30,8 +30,6 @@ fn fixtures() -> Vec<PathBuf> {
     paths
 }
 
-/// Every body of every measurement fixture has the full pass's box in the
-/// box pass, or a difference the box pass states.
 #[test]
 fn the_box_pass_differs_from_the_full_pass_only_where_it_says_so() {
     let paths = fixtures();
@@ -51,9 +49,6 @@ fn the_box_pass_differs_from_the_full_pass_only_where_it_says_so() {
     }
 }
 
-/// The plane whose outer boundary is the plane itself, with one hole: the
-/// face is unbounded, so neither pass gives a box, rather than the box of
-/// the hole.
 #[test]
 fn the_box_pass_gives_no_box_for_a_plane_with_an_implicit_outer_boundary() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

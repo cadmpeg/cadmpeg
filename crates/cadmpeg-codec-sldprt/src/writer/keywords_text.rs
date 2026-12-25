@@ -22,15 +22,11 @@ use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
 use crate::records::{FeatureContent, HistoryContent, HistoryElement, HistoryElementContent};
 
-/// The attributes the emitter writes itself on each element it generates. A
-/// property with one of these names is left out: it would repeat the
-/// attribute, or the reader would read it as the field.
 const ROOT_ATTRIBUTES: &[&str] = &["Name"];
 const CONFIGURATION_ATTRIBUTES: &[&str] = &["Name", "SourceIndex", "Material"];
 const FEATURE_ATTRIBUTES: &[&str] = &["id", "Name", "Type", "Suppressed"];
 const DIMENSION_ATTRIBUTES: &[&str] = &["Name"];
 
-/// What [`readable_keywords`] changed, by record.
 #[derive(Default)]
 struct Changes {
     /// Records with a character replaced.
@@ -47,9 +43,6 @@ struct Changes {
     elements: Vec<String>,
 }
 
-/// Make every name, tag and text of the histories of `native` one the
-/// reader's XML parser reads back, and name each record changed. Records are
-/// named by the identity of the feature or parameter `read` reads from them.
 pub(crate) fn readable_keywords(read: &DesignRead, native: &mut SldprtNative) -> Vec<LossNote> {
     let features = read
         .nodes
@@ -238,9 +231,6 @@ impl Changes {
     }
 }
 
-/// Make `element`, an element of the history `parent` names, readable with
-/// its subtree. Returns false when XML cannot hold its tag, so the caller
-/// leaves it out.
 fn readable_element(element: &mut HistoryElement, parent: &str, changes: &mut Changes) -> bool {
     let label = match element.attributes.get("Name") {
         Some(name) => format!("{parent} > {} {name:?}", element.tag),
@@ -264,10 +254,6 @@ fn readable_element(element: &mut HistoryElement, parent: &str, changes: &mut Ch
     true
 }
 
-/// Write `text`, a text item of the record `label` names, without its edge
-/// whitespace. Returns false when nothing is left, so the caller leaves the
-/// item out. Records `label` in `trimmed` when the item changes or is left
-/// out.
 fn readable_text(text: &mut String, label: &str, trimmed: &mut BTreeSet<String>) -> bool {
     let kept = text.trim();
     if kept.is_empty() || kept.len() != text.len() {
@@ -284,11 +270,6 @@ fn dimension_label(parameters: &HashMap<(&str, &str), &str>, owner: &str, name: 
     )
 }
 
-/// Write each dimension name of `feature` that holds a character XML 1.0
-/// does not allow with U+FFFD in its place, in its parameters, its dimension
-/// properties and its content. A dimension whose written name is already a
-/// name of `feature` is left out. Returns the source names written and the
-/// source names left out.
 fn dimension_names(feature: &mut crate::records::Feature) -> (Vec<String>, Vec<String>) {
     let renames = feature
         .parameters
@@ -328,10 +309,6 @@ fn dimension_names(feature: &mut crate::records::Feature) -> (Vec<String>, Vec<S
     (written_names, collided)
 }
 
-/// Leave out of `properties` each entry whose name is not an attribute name
-/// of an element whose own attributes are `reserved`, recording `label` with
-/// the names, and replace the characters XML 1.0 does not allow in the
-/// values. Returns whether a value changed.
 fn properties(
     properties: &mut BTreeMap<NonBlankString, String>,
     reserved: &[&str],
@@ -357,8 +334,6 @@ fn properties(
     changed
 }
 
-/// Write U+FFFD in place of each character of `text` XML 1.0 does not allow,
-/// and return whether one was replaced.
 fn replace(text: &mut String) -> bool {
     if text.chars().all(xml_char) {
         return false;

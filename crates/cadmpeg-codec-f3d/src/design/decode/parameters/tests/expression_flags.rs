@@ -2,8 +2,6 @@
 
 use super::*;
 
-/// A wide discriminator-6 owned dimension parameter with the given wide
-/// expression trailer.
 fn wide_owned(trailer: [u8; 11]) -> Vec<u8> {
     let mut frame = owned_dimension_record();
     widen_discriminator(&mut frame, 6);
@@ -12,8 +10,6 @@ fn wide_owned(trailer: [u8; 11]) -> Vec<u8> {
     frame
 }
 
-/// A wide discriminator-6 document parameter with the given wide expression
-/// trailer.
 fn wide_document(trailer: [u8; 11]) -> Vec<u8> {
     let mut frame = parameter_record(None, "12 mm", "User Parameter", Some("mm"), "uf", 1.2);
     widen_discriminator(&mut frame, 6);
@@ -43,8 +39,6 @@ fn wide_expression_trailer_states_the_driven_and_favorite_flags() {
         read([0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0]),
         Some((true, true, Some(false)))
     );
-    // Reserved bytes, other flag values, and an owned parameter with the
-    // document flag match no grammar.
     for refused in [
         [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
         [0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0],
@@ -97,8 +91,6 @@ fn a_wide_parameter_without_the_document_flag_can_have_the_null_owner() {
     }
 }
 
-/// A wide owned dimension parameter with family discriminator `discriminator`
-/// and the given expression trailer bytes.
 fn wide_owned_with(discriminator: u64, trailer: &[u8]) -> Vec<u8> {
     let mut frame = owned_dimension_record();
     widen_discriminator(&mut frame, discriminator);
@@ -107,9 +99,6 @@ fn wide_owned_with(discriminator: u64, trailer: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// A wide frame with discriminator 2 stores the eleven-byte wide trailer, and
-/// its nine-byte reading keeps its meaning. Discriminators 1 and 3 store no
-/// wide trailer.
 #[test]
 fn wide_frame_with_discriminator_2_reads_the_wide_trailer() {
     let read = |discriminator: u64, trailer: &[u8]| {
@@ -139,8 +128,6 @@ fn wide_frame_with_discriminator_2_reads_the_wide_trailer() {
         expected(true, true)
     );
     assert_eq!(read(2, &[0; 9]), expected(false, false));
-    // Reserved bytes and the document flag of an owned parameter match no
-    // grammar.
     for refused in [
         [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
         [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
@@ -164,7 +151,6 @@ fn wide_document_trailer_states_the_favorite_flag() {
     let plain = parse_design_parameter_record(&wide_document([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]))
         .expect("document parameter");
     assert!(!plain.flags().favorite);
-    // A document parameter has driven flag 0.
     assert!(
         parse_design_parameter_record(&wide_document([0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1])).is_none()
     );
@@ -255,7 +241,6 @@ fn compact_owned_opaque_flag_frame_with_source_ordinal_three_keeps_its_owner() {
     assert!(parameter.comment().is_none());
 }
 
-/// A wide discriminator-6 text parameter with the given trailer and text value.
 fn wide_text(owner: Option<u32>, trailer: [u8; 11], text: &str) -> Vec<u8> {
     let kind = if owner.is_some() {
         "Text1-Text"
@@ -296,7 +281,6 @@ fn text_flag_admits_the_text_value_after_the_source_kind() {
     assert_eq!(owned.text_value(), Some("AB"));
     assert_eq!(owned.source_kind(), "Text1-Text");
 
-    // Without the text flag, the field after the source kind is empty.
     let numeric = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
     assert_eq!(
         parse_design_parameter_record(&wide_text(None, numeric, ""))
@@ -313,8 +297,6 @@ fn text_flag_admits_the_text_value_after_the_source_kind() {
     .is_none());
 }
 
-/// An eleven-byte discriminated parameter whose expression `1` is followed by
-/// `trailer`.
 fn discriminated(owner: Option<u32>, kind: &str, trailer: &[u8]) -> Vec<u8> {
     let mut frame = parameter_record(owner, "1", kind, None, "d4", 1.0);
     let expression_end = if owner.is_some() { 46 } else { 36 } + 4 + 2;
@@ -405,8 +387,6 @@ fn second_flag_byte_of_the_nine_and_ten_byte_trailers_is_the_driven_flag() {
         assert!(driven.flags().driven, "{trailer:?}");
         assert_eq!(driven.driving(), Some(false), "{trailer:?}");
     }
-    // A document parameter has driven flag 0, so the byte is not its
-    // driven flag.
     let document = parse_design_parameter_record(&discriminated(
         None,
         "User Parameter",
@@ -464,8 +444,6 @@ fn document_flag_selects_a_document_parameter_whatever_its_source_kind() {
         assert_eq!(parameter.owner_record_index(), None);
         assert_eq!(parameter.name(), "d4");
 
-        // Without the document flag, a document source kind names an owned
-        // parameter.
         let mut unflagged = trailer.to_vec();
         *unflagged.last_mut().unwrap() = 0;
         let owned =
@@ -474,7 +452,6 @@ fn document_flag_selects_a_document_parameter_whatever_its_source_kind() {
         assert_ne!(owned.kind(), DesignParameterKind::User);
         assert_eq!(owned.owner_record_index(), Some(0x31));
 
-        // An owner with the document flag matches no grammar.
         assert!(parse_design_parameter_record(&discriminated(
             Some(0x31),
             "Benutzerparameter",
@@ -484,7 +461,6 @@ fn document_flag_selects_a_document_parameter_whatever_its_source_kind() {
     }
 }
 
-/// Each trailer form that has the fourth flag byte, with that byte set.
 fn fourth_flag_frames(owner: Option<u32>, kind: &str) -> Vec<Vec<u8>> {
     let mut wide = parameter_record(owner, "1", kind, None, "d4", 1.0);
     widen_discriminator(&mut wide, 6);
@@ -506,13 +482,10 @@ fn fourth_flag_frames(owner: Option<u32>, kind: &str) -> Vec<Vec<u8>> {
     frames
 }
 
-/// The fourth flag states that no record holds the parameter. It has that
-/// meaning only where the owner is null or the type table has no such record.
 #[test]
 fn the_fourth_flag_states_a_parameter_that_no_record_holds() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let kind = "Angular Dimension-2";
-    // The type table registers record 19 only.
     for (owner, detached) in [(None, true), (Some(0x5d), true), (Some(19), false)] {
         for bulk in fourth_flag_frames(owner, kind) {
             let archive = design_stream_archive(stream, &bulk, &parameter_type_metadata());

@@ -51,7 +51,6 @@ fn switching_at_an_unstated_rollback_preserves_both_states() {
         .design
         .evaluations
         .retain(|evaluation| evaluation.id != id("evaluation", 6));
-    // Keep the end evaluation before the exact one to check lookup precedence.
     document.design.evaluations.push(evaluation(
         7,
         Evaluated::State(at.clone()),
@@ -586,8 +585,6 @@ fn setting_a_configuration_when_none_is_active_installs_its_state() {
     );
 }
 
-/// [`configured`] with a child of the root, to which the evaluation of
-/// configuration 2 at the current position gives body 1.
 fn configured_with_a_child_that_owns_the_body() -> (CadIr, ProductDefinitionId) {
     let mut document = configured();
     let child: ProductDefinitionId = id("product-definition", 2);

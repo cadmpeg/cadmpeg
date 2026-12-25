@@ -24,9 +24,7 @@ use crate::proxy::{face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::reference_planes;
 
-/// Function name of a draft feature (spelled without `c` in the source).
 pub(crate) const DRAFT_FUNCTION: &str = "JMAddDraftAssocFuntionEx";
-/// Function name of a synchronous move-face feature.
 pub(crate) const MOVE_FACE_FUNCTION: &str = "SEMoveFaceAssocFunction";
 
 /// Slot offsets relative to the end of `JMAddDraftAssocFuntionEx\0` (§7.8).
@@ -194,7 +192,6 @@ fn read_move_faces(
     ))
 }
 
-/// Project listed draft and move-face features.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -348,10 +345,10 @@ mod tests {
     fn draft_reads_angle_faces_neutral_plane_and_charges_assumed() {
         let mut draft_part = part_body(DRAFT_FUNCTION);
         draft_part.extend(vec![0_u8; 60]);
-        draft_part.extend(list1_slot(20)); // angle
-        draft_part.extend(list1_slot(21)); // faces
-        draft_part.extend(one_slot(22)); // mode
-        draft_part.extend(one_slot(23)); // neutral
+        draft_part.extend(list1_slot(20));
+        draft_part.extend(list1_slot(21));
+        draft_part.extend(one_slot(22));
+        draft_part.extend(one_slot(23));
 
         let classes = [
             "CLSID_JMPart",
@@ -425,11 +422,11 @@ mod tests {
         let make_part = |dist_id: u32, ref_id: u32| {
             let mut body = part_body(MOVE_FACE_FUNCTION);
             body.extend(vec![0_u8; 60]);
-            body.extend(one_slot(21)); // faces
+            body.extend(one_slot(21));
             body.extend(one_slot(0));
             body.extend(one_slot(ref_id));
             body.extend(one_slot(0));
-            body.extend(one_slot(dist_id)); // value
+            body.extend(one_slot(dist_id));
             body
         };
         let classes = ["CLSID_JMPart", DOUBLE_CLASS, PROXY_CLASS];

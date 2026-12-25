@@ -72,9 +72,6 @@ fn complete_visual_token_selects_one_revision_record() {
     );
 }
 
-/// One appearance has the token in every letter case. Of several, the one with
-/// the letter case of the token holds, and then the first one when all show
-/// the same.
 #[test]
 fn the_letter_case_selects_among_several_appearances() {
     let one = [appearance("lower", BASE, 1.0)];
@@ -100,7 +97,6 @@ fn the_letter_case_selects_among_several_appearances() {
     }
 }
 
-/// Two appearances with one token in one letter case are not told apart by it.
 #[test]
 fn equal_tokens_of_appearances_that_differ_select_none() {
     let two = [
@@ -111,7 +107,6 @@ fn equal_tokens_of_appearances_that_differ_select_none() {
     assert_eq!(index.token(&two, &token(BASE)), Selection::Several);
 }
 
-/// The preset selects when no appearance has the token.
 #[test]
 fn a_preset_selects_one_appearance_or_the_first_of_equal_ones() {
     for (red, expected) in [(1.0, true), (0.5, false)] {
@@ -119,7 +114,6 @@ fn a_preset_selects_one_appearance_or_the_first_of_equal_ones() {
             appearance("first", BASE, 1.0),
             appearance("second", REVISED, red),
         ];
-        // The physical token comes from another assignment.
         two[1].physical_token = Some("PrismMaterial-018".into());
         let index = AppearanceIndex::new(&two);
         let selected = index.assignment(&two, &assignment(UNKNOWN, PRESET));

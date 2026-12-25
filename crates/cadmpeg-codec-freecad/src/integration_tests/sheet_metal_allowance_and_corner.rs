@@ -23,7 +23,6 @@ use crate::test_support::test_archive::{assert_valid_document, rewrite_entry};
 use crate::FcstdCodec;
 
 const EPS: f64 = 1.0e-12;
-/// A stored coordinate is a decimal of 15 significant digits.
 const EPS_VERTEX_MM: f64 = 1.0e-6;
 const NOT_STATED: &str = "feature.operand-not-transferred";
 
@@ -40,8 +39,6 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
         .expect("recipe decode")
 }
 
-/// The document of `bytes` with `from` replaced by `to`, once, after the start
-/// of property `name` of object `object`.
 fn with_property(bytes: &[u8], object: &str, name: &str, from: &str, to: &str) -> Vec<u8> {
     rewrite_entry(bytes, "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -86,7 +83,6 @@ fn flange(ir: &CadIr) -> &Flange {
     }
 }
 
-/// The parameter that `dimension` binds to.
 fn bound<'a, T: std::fmt::Debug>(ir: &'a CadIr, dimension: &Dimension<T>) -> &'a DesignParameter {
     let Dimension::Parameter(id) = dimension else {
         panic!("{dimension:?}")
@@ -118,7 +114,6 @@ fn assert_k_factor(ir: &CadIr, object: &str, name: &str, value: f64) {
     assert_bound(ir, factor, name, value);
 }
 
-/// The messages of the operands that the design does not state.
 fn not_stated(result: &DecodeResult) -> Vec<&str> {
     result
         .report()
@@ -147,11 +142,9 @@ fn the_unfolded_wall_measures_its_k_factor_from_the_inside_face() {
             .map(|point| axis(point.position().get()))
             .fold(f64::NEG_INFINITY, f64::max)
     };
-    // The bend of radius 1 ends 1 above the top of the plate, at z = 2.
     let straight = highest("1.1.4-S02a", |point| point.z) - 3.0;
     let flat = highest("1.1.4-S11a", |point| point.y);
     assert!((straight - 17.0).abs() < EPS_VERTEX_MM, "{straight}");
-    // The bend starts at y = 57 and turns through a right angle.
     let zone = flat - 57.0 - straight;
     assert!(
         (zone - FRAC_PI_2 * (1.0 + 0.44 * 2.0)).abs() < EPS_VERTEX_MM,
@@ -300,7 +293,6 @@ fn walls_on_edges_that_do_not_meet_state_no_corner() {
         .all(|message| !message.contains("common corner")));
 }
 
-/// The wall stays a flange, with its miter in native options and a loss.
 fn assert_miter_not_stated(bytes: Vec<u8>, gap: f64) {
     let result = decode(bytes);
     let ir = result.ir();

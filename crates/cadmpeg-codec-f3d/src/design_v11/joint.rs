@@ -58,27 +58,18 @@ pub(in crate::design_v11) use geometric_relationship::GeometricInputs;
 /// Millimetres per stored centimetre of a translation lane.
 const MM_PER_CM: f64 = 10.0;
 
-/// What a joint's scope record states beside its joint.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Source<'a> {
-    /// Whether the scope is an `As-built` joint.
     pub(super) as_built: bool,
-    /// Whether the scope is an as-built rigid group.
     pub(super) group: bool,
-    /// What the scope is when it has the rigid-group layout.
     pub(super) rigid: Option<RigidAsBuilt>,
-    /// The definition that the scope record states as the owner of its feature.
     pub(super) owner: Option<&'a ProductDefinitionId>,
     pub(super) additional_members: &'a [DesignQualifiedAssemblyOperand],
-    /// The motion record that binds to the scope.
     pub(super) motion: Option<&'a DesignJointMotion>,
-    /// Whether two or more motion records bind to the scope.
     pub(super) ambiguous: bool,
 }
 
 impl Source<'_> {
-    /// Whether the joint is locked, and whether the light bulb of the joint or
-    /// of the rigid group is off.
     fn locked_and_unlit(&self) -> (bool, bool) {
         self.motion
             .and_then(|motion| motion.activation)
@@ -91,7 +82,6 @@ impl Source<'_> {
     }
 }
 
-/// State a lock, and a light bulb that is off, as native options.
 fn insert_state(source: &Source<'_>, native_options: &mut NativeOptions) {
     let (locked, unlit) = source.locked_and_unlit();
     if locked {
@@ -102,11 +92,9 @@ fn insert_state(source: &Source<'_>, native_options: &mut NativeOptions) {
     }
 }
 
-/// The occurrences a connector's context path walks.
 pub(super) struct Places<'a> {
     pub(super) occurrences: &'a [Occurrence],
     pub(super) parents: BTreeMap<OccurrenceId, OccurrenceId>,
-    /// The definition that lists each occurrence.
     pub(super) owners: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
     /// The occurrence that each key names below the occurrence that holds it.
     by_parent: KeyedOccurrences<'a>,
@@ -178,9 +166,6 @@ impl<'a> Places<'a> {
         }
     }
 
-    /// The path from `owner` to `occurrence`: the chain of parents from the
-    /// first occurrence `owner` lists. `None` where no occurrence of the
-    /// chain is one that `owner` lists.
     pub(super) fn path(
         &self,
         occurrence: &OccurrenceId,
@@ -305,10 +290,6 @@ impl<'a> Places<'a> {
         }
     }
 
-    /// The occurrence an `Occurrence` operand names: its occurrence, moved
-    /// down by the native occurrence keys below it (its `occurrence_path`,
-    /// then its `subelements`), with the keys that name no single child.
-    /// `None` for another container.
     fn reach(&self, operand: &Operand) -> Option<(OccurrenceId, Vec<String>)> {
         let OperandContainer::Occurrence {
             occurrence,
@@ -323,10 +304,6 @@ impl<'a> Places<'a> {
         Some((descent.occurrence.clone(), rest))
     }
 
-    /// The occurrences below `start` that the leading keys of `keys` name,
-    /// outermost first, while exactly one child matches. The walk goes down
-    /// through the definition each occurrence places, so the keys pick an
-    /// occurrence of a definition that several occurrences place.
     pub(super) fn below(
         &self,
         start: &'a Occurrence,
@@ -345,9 +322,6 @@ impl<'a> Places<'a> {
         below
     }
 
-    /// The path from `owner` to the occurrence that a rigid-group connector
-    /// names, or to the definition `home` whose origin it names. `None` where a
-    /// key names no single child.
     fn member_path(
         &self,
         connector: &Connector,
@@ -365,10 +339,6 @@ impl<'a> Places<'a> {
         )
     }
 
-    /// The path from `owner` to `home`, whose origin a rigid-group connector
-    /// names; empty where `home` is `owner`. In an archive member, the path goes
-    /// through the occurrence that places the member. `Err` holds the path to
-    /// the definition of the document where no known occurrence places `home`.
     fn origin_path(
         &self,
         connector: &Connector,
@@ -403,11 +373,6 @@ impl<'a> Places<'a> {
         }
     }
 
-    /// The path from `owner` to the occurrence that `container` and the
-    /// `subelements` below it name. The walk goes down through the definition
-    /// each occurrence places, so the stored keys pick the placement of a
-    /// definition that several occurrences place. `None` where a key names no
-    /// single child.
     fn walk(
         &self,
         container: &OperandContainer,
@@ -452,7 +417,6 @@ impl<'a> Places<'a> {
     }
 }
 
-/// The records a joint feature restates.
 pub(super) struct Inputs<'a> {
     /// The joint that the joint feature of each scope binds, by scope id.
     bound: BTreeMap<&'a str, &'a ScopeJoint>,
@@ -463,7 +427,6 @@ pub(super) struct Inputs<'a> {
     geometric: GeometricInputs<'a>,
 }
 
-/// A joint's scope record.
 struct Scope<'a> {
     source: Source<'a>,
     /// The joints of the scope, in order.
@@ -503,20 +466,16 @@ impl<'a> Inputs<'a> {
         self
     }
 
-    /// The joint that `feature` binds.
     fn bound(&self, feature: &Feature) -> Option<&'a ScopeJoint> {
         self.bound
             .get(feature.native_ref.as_ref()?.as_str())
             .copied()
     }
 
-    /// The scope record of `joint`.
     fn scope(&self, joint: &ScopeJoint) -> Option<&Scope<'a>> {
         self.scopes.get(joint.scope.as_str())
     }
 
-    /// Whether the z axes of the connector frames of `joint` oppose, where
-    /// the joint or the placed frames state it.
     fn opposed(&self, joint: &Joint) -> Option<bool> {
         joint.opposed(|id| {
             let mut occurrences = self.places.occurrences.iter();
@@ -524,7 +483,6 @@ impl<'a> Inputs<'a> {
         })
     }
 
-    /// What the scope record of `joint` states.
     fn source(&self, joint: &ScopeJoint) -> Source<'a> {
         self.scope(joint)
             .map(|scope| scope.source)
@@ -532,16 +490,6 @@ impl<'a> Inputs<'a> {
     }
 }
 
-/// Restate each joint feature of `features`, a scope's features, from the
-/// joint its scope record binds. `owner` is the scope's definition. A
-/// feature that does not restate keeps its operation, and a loss names it. A
-/// rigid group states every joint of its scope.
-///
-/// A joint keeps its component. Where the component has no path to each
-/// occurrence that a connector names and the scope's definition has one, the
-/// picks reach their occurrences through the scope's definition. A rigid group
-/// whose component has no such path gives it up, with a loss: its member paths
-/// start at the scope's definition.
 pub(super) fn project(
     features: &mut [Feature],
     owner: &ProductDefinitionId,
@@ -819,9 +767,6 @@ pub(super) fn project(
     }
 }
 
-/// Give each `Assemble` or `As-built` feature of `stored` the suppression its
-/// joint's motion record stores, where its scope tail or the active
-/// configuration states none.
 pub(super) fn motion_suppression(
     stored: &mut [crate::design::features::Feature<'_>],
     motions: &[crate::records::feature::joint_motion::DesignJointMotion],
@@ -844,8 +789,6 @@ pub(super) fn motion_suppression(
             .or(feature.scope.configured_suppression)
         {
             Some(stated) => {
-                // A timeline item and its joint have separate suppressions:
-                // the joint of a suppressed item can store a clear byte.
                 if motion && !stated {
                     losses.push(F3dLossCode::AssemblyJointSuppressionConflict.note(format!(
                         "scope {} states suppression {stated} and its motion record {motion} at byte {}; the stated suppression is kept.",
@@ -859,7 +802,6 @@ pub(super) fn motion_suppression(
     }
 }
 
-/// Whether `operation` is a motion link that no coupling states yet.
 fn is_motion_link(operation: &FeatureOperation) -> bool {
     matches!(
         operation,
@@ -868,8 +810,6 @@ fn is_motion_link(operation: &FeatureOperation) -> bool {
     )
 }
 
-/// The loss that names each of `joints` whose scope has no joint feature in
-/// `design`, the design's features.
 pub(super) fn unbound<'a>(
     joints: &[ScopeJoint],
     design: impl IntoIterator<Item = &'a Feature>,
@@ -908,7 +848,6 @@ pub(super) fn unbound<'a>(
     })
 }
 
-/// Whether `connector` states a frame.
 fn framed(connector: &JointConnector) -> bool {
     match connector {
         JointConnector::Frame(construction) => {
@@ -918,7 +857,6 @@ fn framed(connector: &JointConnector) -> bool {
     }
 }
 
-/// The context of one joint feature.
 struct Site<'s, 'a> {
     /// The definition the feature's connector paths start at.
     owner: &'s ProductDefinitionId,
@@ -938,8 +876,6 @@ struct Site<'s, 'a> {
 }
 
 impl<'a> Site<'_, 'a> {
-    /// The connectors `joint` places: its own two, and for a rigid group
-    /// the second connector of each other joint of its scope.
     fn placed<'j>(&self, joint: &'j ScopeJoint) -> Vec<(&'j ScopeJoint, &'j Connector)>
     where
         'a: 'j,
@@ -957,10 +893,6 @@ impl<'a> Site<'_, 'a> {
         connectors
     }
 
-    /// The context of a pick in `occurrence`, or below it in the occurrences
-    /// the native keys `below` name and the document does not hold: the path
-    /// from `owner`, through `owner` where the feature's definition is
-    /// another.
     fn context(&self, occurrence: &OccurrenceId, below: &[String]) -> Option<PickContext> {
         let mut path = self.inputs.places.path(occurrence, self.owner)?;
         for key in below {
@@ -972,9 +904,6 @@ impl<'a> Site<'_, 'a> {
         self.through(Some(path))
     }
 
-    /// The context of a pick at the end of `path` from `owner`, or in
-    /// `owner` itself: through `owner` where the feature's definition is
-    /// another.
     fn through(&self, path: Option<OccurrencePath>) -> Option<PickContext> {
         if let Some(owner) = self.context_owner {
             Some(PickContext::InContext {
@@ -995,15 +924,10 @@ impl<'a> Site<'_, 'a> {
         }
     }
 
-    /// The definition that a connector without an occurrence names: the owner
-    /// of the feature, or `member`, the definition of the archive member that
-    /// holds the connector, where nothing states an owner.
     fn root<'r>(&'r self, member: Option<&'r ProductDefinitionId>) -> &'r ProductDefinitionId {
         self.stated.or(member).unwrap_or(self.home)
     }
 
-    /// The definition of the datum feature a `Root` operand names in the
-    /// document of `root`.
     fn datum(
         &self,
         operand: &Operand,
@@ -1021,9 +945,6 @@ impl<'a> Site<'_, 'a> {
             .map(|(object, definition)| (object.as_str(), definition))
     }
 
-    /// Whether the definition at `owner` has a path to each occurrence that
-    /// the connectors `joint` places name, and to the definition of each
-    /// `Root` operand a joint picks, except the feature's own definition.
     fn roots(&self, joint: &ScopeJoint) -> bool {
         let group = self.inputs.source(joint).group;
         self.placed(joint).into_iter().all(|(_, connector)| {
@@ -1054,8 +975,6 @@ impl<'a> Site<'_, 'a> {
         })
     }
 
-    /// Whether the rigid group of `joint` connects the origin of a component
-    /// that no known occurrence places.
     fn assumes_an_origin(&self, joint: &ScopeJoint) -> bool {
         self.placed(joint).into_iter().any(|(_, connector)| {
             let home = self.root(connector.member_root.as_ref());
@@ -1068,7 +987,6 @@ impl<'a> Site<'_, 'a> {
         })
     }
 
-    /// The design operation of `joint`.
     fn operation(&self, joint: &ScopeJoint) -> Result<FeatureOperation, Cow<'static, str>> {
         let source = self.inputs.source(joint);
         if source.group {
@@ -1189,16 +1107,6 @@ impl<'a> Site<'_, 'a> {
         })
     }
 
-    /// A connector on the operand of `connector` at its frame: a joint origin's
-    /// frame datum, a frame on an occurrence moved by the frame, or the native
-    /// operand at the frame. The frame is in the coordinates of the document at
-    /// the end of the operand's path; an occurrence path that goes below the
-    /// occurrences the document holds ends in their native keys. A `Root`
-    /// operand lies in `home`, or in its datum feature's own definition, and
-    /// its pick reaches that definition from `owner`; that of an archive member
-    /// lies in the member only where nothing states an owner. An external
-    /// document's placement is not one occurrence's, so its frame states no
-    /// resolved value.
     fn connector(&self, connector: &Connector) -> Option<JointConnector> {
         let Connector { operand, frame, .. } = connector;
         let pick = |target, context, native| Picked {
@@ -1276,9 +1184,6 @@ impl<'a> Site<'_, 'a> {
         }))
     }
 
-    /// The rigid group of the as-built scope `joint` names: the occurrences
-    /// its joints connect, with each member's locator frame and each
-    /// unresolved member as native options.
     fn rigid_group(&self, joint: &ScopeJoint) -> Result<RigidGroup, &'static str> {
         let connectors = self.placed(joint);
         let mut members = BTreeSet::new();
@@ -1403,8 +1308,6 @@ fn offset(stated: &ScopeMotion, opposed: bool) -> JointOffset {
     }
 }
 
-/// Whether a freedom of `motion` has no lane that gives its range, and
-/// `operation` states no range on its axis from another source.
 fn leaves_a_range_unread(motion: &DesignJointMotion, operation: &FeatureOperation) -> bool {
     let limits = match operation {
         FeatureOperation::Joint(design) => match &design.kind {
@@ -1436,7 +1339,6 @@ fn leaves_a_range_unread(motion: &DesignJointMotion, operation: &FeatureOperatio
                 _ => false,
             })
     };
-    // The limits of the joint record are those of a sole freedom.
     let sole = motion.freedoms.len() == 1 && motion.limits.is_some();
     motion
         .freedoms
@@ -1449,7 +1351,6 @@ fn leaves_a_range_unread(motion: &DesignJointMotion, operation: &FeatureOperatio
         .any(|(_, code)| !stated(code.value))
 }
 
-/// The limit lane of the one freedom of `motion`.
 fn sole_lane(motion: &DesignJointMotion) -> Option<&DesignJointLimitLanes> {
     match motion.lanes.as_slice() {
         [] => motion.limits.as_ref(),
@@ -1458,10 +1359,6 @@ fn sole_lane(motion: &DesignJointMotion) -> Option<&DesignJointLimitLanes> {
     }
 }
 
-/// Whether a freedom of `motion` is a rotation whose range is stated from the
-/// joint record, and the motion record of one of its occurrences stores another
-/// maximum. The range of a sole rotation stays native where the first motion
-/// record stores it.
 fn has_two_maxima(motion: &DesignJointMotion) -> bool {
     if conflicting_rotation_limits(motion) {
         return false;
@@ -1490,8 +1387,6 @@ fn has_two_maxima(motion: &DesignJointMotion) -> bool {
         })
 }
 
-/// Whether an expression drives a freedom of `motion`, in one of its
-/// occurrences.
 fn is_driven(motion: &DesignJointMotion) -> bool {
     motion
         .entry_words
@@ -1505,7 +1400,6 @@ fn is_driven(motion: &DesignJointMotion) -> bool {
         .any(|entry| entry.driven_value().is_some())
 }
 
-/// State the value of each driven freedom of `motion` as a native option.
 fn insert_driven_values(motion: &DesignJointMotion, native_options: &mut NativeOptions) {
     for (code, entry) in motion.freedoms.iter().zip(&motion.entry_words) {
         let (Some(value), Some(axis)) = (entry.driven_value(), FreeAxis::of(code.value)) else {
@@ -1709,7 +1603,6 @@ fn axis_limits(
     }
 }
 
-/// The range between two ordered values.
 fn axis_bounds<Q: PartialOrd>(
     (min, max): (f64, f64),
     value: impl Fn(f64) -> Option<Q>,
@@ -1717,7 +1610,6 @@ fn axis_bounds<Q: PartialOrd>(
     Bounds::literal(value(min), value(max)).ok().flatten()
 }
 
-/// The affine rows of a frame, row by row, as text.
 fn rows(frame: &Transform) -> String {
     frame
         .affine_rows()
@@ -1728,7 +1620,6 @@ fn rows(frame: &Transform) -> String {
         .join(" ")
 }
 
-/// The occurrences of a path, outermost first, as text.
 fn steps(path: &OccurrencePath) -> String {
     path.0
         .iter()
@@ -1740,8 +1631,6 @@ fn steps(path: &OccurrencePath) -> String {
         .join("/")
 }
 
-/// Every stored value of an operand, outermost first: its occurrence or its
-/// external document's identity, its object, and the native keys below them.
 fn stored_parts(operand: &Operand) -> Vec<&str> {
     let (container, path) = match &operand.container {
         OperandContainer::Root => (None, &[][..]),
@@ -1760,7 +1649,6 @@ fn stored_parts(operand: &Operand) -> Vec<&str> {
         .collect()
 }
 
-/// A native name of `parts` joined by `/`.
 pub(super) fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeName> {
     Some(NativeName {
         codec: cadmpeg_ir::codec_id!("f3d"),
@@ -1804,8 +1692,6 @@ fn insert_angle(options: &mut NativeOptions, name: &str, value: f64) {
     }
 }
 
-/// Insert `value` as a quantity of `axis`: an angle for a rotation, a length
-/// for a translation.
 fn insert_quantity(options: &mut NativeOptions, name: &str, axis: FreeAxis, value: f64) {
     match axis {
         FreeAxis::Translation(_) => {

@@ -38,7 +38,6 @@ struct NativeComparison {
     matches_plan: bool,
 }
 
-/// Final placement and the configuration facts requested at that placement.
 pub(in crate::writer) struct Destination<'a> {
     pub(in crate::writer) documents: Cow<'a, [DesignConfiguration]>,
     /// The configuration of each written row, with the values that the row's
@@ -272,8 +271,6 @@ impl<'a> Destination<'a> {
         ))
     }
 
-    /// Compare the Design record of each configured parameter the write
-    /// places with what the write states for it.
     fn compare_parameters(&self, target: &CadIr, read: &CadIr, losses: &mut Vec<LossNote>) {
         if read.design.scopes.is_empty() {
             return;

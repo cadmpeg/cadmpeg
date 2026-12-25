@@ -37,7 +37,6 @@ fn place() -> FeatureOperation {
     }))
 }
 
-/// A Fusion cut-and-paste of the occurrence.
 fn cut() -> FeatureOperation {
     let FeatureOperation::Place(mut cut) = place() else {
         panic!("expected a placement")
@@ -91,8 +90,6 @@ fn mirror() -> FeatureOperation {
     }))
 }
 
-/// [`timeline`] without its evaluations, with the operations of features 1 to
-/// 3 replaced where stated.
 fn with(operations: [Option<FeatureOperation>; 3]) -> CadIr {
     let mut document = timeline();
     document.design.evaluations.clear();

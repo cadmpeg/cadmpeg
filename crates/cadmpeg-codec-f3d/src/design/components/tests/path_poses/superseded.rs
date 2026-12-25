@@ -22,8 +22,6 @@ fn new_pose() -> [[f64; 4]; 4] {
     )
 }
 
-/// A path of record `record` with the elements that name `target` alone and
-/// the closing chain `chain`.
 fn chained(record: u64, target: u64, chain: &[u64], rows: [[f64; 4]; 4]) -> DesignComponentPath {
     let component = if target == LEAF { 159 } else { 100 };
     closing_frame(

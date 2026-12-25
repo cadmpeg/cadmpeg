@@ -27,8 +27,6 @@ use super::super::{export, Exporter};
 use crate::brep::convert::nurbs_only;
 use crate::brep::EdgeRecord;
 
-/// The record of edge `key` of `ir`, the count of edges with no curve
-/// record, and whether the B-rep stays valid.
 fn exported(ir: &CadIr, key: &str) -> (EdgeRecord, usize, bool) {
     let index = ModelIndex::new_model_only(ir);
     let mut exporter = Exporter::new(&index);
@@ -46,9 +44,6 @@ fn exported(ir: &CadIr, key: &str) -> (EdgeRecord, usize, bool) {
     )
 }
 
-/// [`solid_cylinder`] whose edge `key` lies on a degenerate curve at
-/// `point`, or on no curve, with edge tolerance `edge` and top vertex
-/// tolerance `vertex`.
 fn with_curve(key: &str, point: Option<Point3>, edge: Option<f64>, vertex: Option<f64>) -> CadIr {
     let mut ir = solid_cylinder();
     let curve = point.map(|point| {
@@ -150,10 +145,6 @@ fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &st
     mint(format!("test:model:apex#{key}")).expect("identity grammar")
 }
 
-/// A sheet on a bilinear patch whose `v = 1` side collapses to an apex. Its
-/// loop runs along `v = 0`, up `u = 1`, back along the collapsed side on
-/// `apex`, and down `u = 0`. Each side has a line pcurve on `[0, 1]`; the
-/// apex side's runs from `(1, 1)` to `apex_end`.
 fn apex_sheet(apex: Option<&CurveGeometry>, apex_end: [f64; 2]) -> CadIr {
     let corners = [
         Point3::new(0.0, 0.0, 0.0),
@@ -174,7 +165,6 @@ fn apex_sheet(apex: Option<&CurveGeometry>, apex_end: [f64; 2]) -> CadIr {
             tolerance: None,
         });
     }
-    // (side, start vertex, end vertex, pcurve start, pcurve end)
     let sides = [
         ("bottom", 0, 1, [0.0, 0.0], [1.0, 0.0]),
         ("right", 1, 2, [1.0, 0.0], [1.0, 1.0]),
@@ -306,7 +296,6 @@ fn apex_sheet(apex: Option<&CurveGeometry>, apex_end: [f64; 2]) -> CadIr {
     ir
 }
 
-/// The NURBS form of the only body of `ir`, or the reason it has none.
 fn converted(ir: &CadIr) -> Result<crate::brep::Brep, String> {
     let index = ModelIndex::new_model_only(ir);
     let mut tessellator =

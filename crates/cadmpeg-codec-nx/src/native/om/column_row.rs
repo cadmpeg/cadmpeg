@@ -71,7 +71,6 @@ pub(in crate::native) struct DataBlockTargetIndexRow {
     pub(in crate::native) opening_block_offset: u32,
 }
 
-/// Decode complete index rows from offset-store column storage.
 pub(in crate::native) fn data_block_index_rows(
     container: &Container,
 ) -> Result<Vec<DataBlockIndexRow>, CodecError> {
@@ -103,7 +102,6 @@ pub(in crate::native) fn data_block_index_rows(
     )
 }
 
-/// Decode complete in-range linked index rows from column storage.
 pub(in crate::native) fn data_block_linked_index_rows(
     container: &Container,
 ) -> Result<Vec<DataBlockLinkedIndexRow>, CodecError> {
@@ -137,7 +135,6 @@ pub(in crate::native) fn data_block_linked_index_rows(
     )
 }
 
-/// Decode complete in-range target-index rows from column storage.
 pub(in crate::native) fn data_block_target_index_rows(
     container: &Container,
 ) -> Result<Vec<DataBlockTargetIndexRow>, CodecError> {
@@ -171,7 +168,6 @@ pub(in crate::native) fn data_block_target_index_rows(
     )
 }
 
-/// One owner for section framing, source locations and admitted row ordinals.
 fn project_column_rows<R, F, T>(
     container: &Container,
     scan: impl Fn(&[u8]) -> Vec<R>,

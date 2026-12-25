@@ -6,7 +6,6 @@ use crate::test_support::carchive::{read_whole, read_with_classes};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The map index of the class of the revolve's end specification.
 const END_SPEC_CLASS: u16 = 5;
 
 /// The u32 `0` that files of `swVersion` 16000 and above write, seven f64 and a zero byte.
@@ -22,7 +21,6 @@ fn tail_bytes(with_u32: bool, values: [f64; 7]) -> Vec<u8> {
     bytes
 }
 
-/// Reads the axis tail at the start of `bytes` for a file of `version`: the result and the position after it.
 fn read(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize) {
     let known = HashMap::from([(u32::from(END_SPEC_CLASS), Arc::from("moRevEndSpec_c"))]);
     read_with_classes(bytes, known, 0x40, Some(version), |reader| {

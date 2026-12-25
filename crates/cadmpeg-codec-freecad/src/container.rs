@@ -25,14 +25,10 @@ use crate::native::{
     LogicalSpan, PropertyFamily, PropertyRecord, StringTableRecord,
 };
 
-/// Whether `name` is the member that every `FCStd` archive holds.
 pub(crate) fn is_document_member(name: &str) -> bool {
     name == "Document.xml"
 }
 
-/// How strongly a byte prefix names an `FCStd` archive: High when its first
-/// member is a persistence document, Medium when it has such a member any
-/// other way, and Low for any other ZIP, as for every ZIP-based format.
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
     let evidence = PackageEvidence::read(ctx, prefix, is_document_member, |head| {
         contains(head, b"<Document") && contains(head, b"SchemaVersion")
@@ -45,30 +41,19 @@ pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confi
     })
 }
 
-/// The persistence document admitted from `Document.xml`.
 pub(crate) struct Persistence<'a> {
-    /// Persistence metadata.
     pub(crate) document: DocumentFacts,
-    /// Declared persistence schema version, owned by the source declaration.
     pub(crate) schema_version: String,
-    /// One admitted persistence tree shared by all document readers.
     pub(crate) xml: XmlDocument<'a>,
 }
 
-/// An archive entry that could not be opened. It is given up once the
-/// records that need it are known.
 pub(crate) struct UnreadableEntry<'a> {
-    /// The archive entry name.
     pub(crate) name: String,
     part: Part<'a>,
     error: CodecError,
 }
 
 impl UnreadableEntry<'_> {
-    /// Gives the entry up, naming the records dropped because they need it.
-    /// An encrypted member or one of an unsupported compression method is
-    /// undecoded; a member whose frame or stream breaks the ZIP rules is
-    /// unreadable.
     pub(crate) fn give_up(
         self,
         ctx: &DecodeContext<'_>,
@@ -87,30 +72,20 @@ impl UnreadableEntry<'_> {
     }
 }
 
-/// Fully scanned container used by inspection and decode.
 pub(crate) struct Scan<'a> {
-    /// Recoverable container metadata diagnostics.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Container summary entries.
     pub(crate) entries: Vec<ContainerEntry>,
-    /// The persistence document, or `None` when `Document.xml` was given up.
     pub(crate) persistence: Option<Persistence<'a>>,
-    /// Exact physical archive partition.
     pub(crate) ledger: Vec<ArchiveSpan>,
-    /// Archive entries that could not be opened, to be given up as parts.
     pub(crate) unreadable: Vec<UnreadableEntry<'a>>,
-    /// Names of the given-up archive entries.
     pub(crate) unreadable_names: BTreeSet<String>,
-    /// Inflated entry views, each retaining its [`SpaceId`](cadmpeg_core::decode::SpaceId).
     pub(crate) data: BTreeMap<String, View<'a>>,
     /// The raw-DEFLATE stream of each inflated entry the archive stores
     /// deflated.
     pub(crate) deflated: HashMap<String, &'a [u8]>,
-    /// Independently owned until the shape and any other readers finish.
     pub(crate) shapes: BTreeMap<String, Vec<u8>>,
 }
 
-/// Scan an archive through the session resource budget.
 pub(crate) fn scan<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
@@ -132,9 +107,6 @@ pub(crate) fn scan<'a>(
         .into_iter()
         .collect();
     let mut persistence = None;
-    // Opening the entry is the part; a Part refusal while admitting its tree
-    // gives the part up too. A declaration that does not admit refuses the
-    // file.
     let opened = ctx.run_part(|| {
         let view = archive.open(ctx, "Document.xml")?;
         Ok(admit_persistence(ctx, view))
@@ -217,10 +189,6 @@ pub(crate) fn scan<'a>(
             Err(error) => error,
         };
         let stored = file.stored(root)?;
-        // The ledger span of the stored payload names the entry; an empty
-        // payload has no span and belongs to the document, or with no
-        // document, to the span of its name. A decode that does not store
-        // the ledger has only the document.
         let span_of = |payload: bool| {
             ledger
                 .iter()
@@ -269,9 +237,6 @@ pub(crate) fn scan<'a>(
     })
 }
 
-/// Admit the aggregate extent before any worker can allocate. A session
-/// with less headroom opens members serially, as does a failed frame, so
-/// the ZIP reader owns the exact refusal and part recovery.
 fn open_members<'a>(
     ctx: &DecodeContext<'a>,
     archive: &ArchiveSnapshot<'a>,
@@ -335,8 +300,6 @@ fn open_members<'a>(
     result
 }
 
-/// Admits the opened `Document.xml`, returning its view, the persistence
-/// document, and the metadata losses its declaration charges.
 fn admit_persistence<'a>(
     ctx: &DecodeContext<'_>,
     view: View<'a>,
@@ -366,7 +329,6 @@ fn admit_persistence<'a>(
     ))
 }
 
-/// The content classes an entry of `role` can hold.
 fn held_classes(role: ContainerRole) -> &'static [ArenaClass] {
     match role {
         ContainerRole::Directory => &[],
@@ -377,10 +339,6 @@ fn held_classes(role: ContainerRole) -> &'static [ArenaClass] {
     }
 }
 
-/// The entry record of each readable archive entry, in archive order, each
-/// borrowing its inflated bytes. The records are built and their bytes
-/// digested on worker threads; each entry's retained bytes are charged in
-/// archive order before its record is taken.
 pub(crate) fn entry_records<'a>(
     ctx: &DecodeContext<'_>,
     scan: &Scan<'a>,
@@ -392,7 +350,6 @@ pub(crate) fn entry_records<'a>(
         for (index, property) in properties.iter().enumerate() {
             for name in property.side_entries() {
                 let owners = references.entry(name.as_str()).or_default();
-                // Repeated side-entry markers in one property yield one owner.
                 if owners.last() != Some(&index) {
                     owners.push(index);
                 }
@@ -412,7 +369,6 @@ pub(crate) fn entry_records<'a>(
             .or_else(|| scan.data.get(&entry.name).map(|view| view.window()))
         else {
             if scan.unreadable_names.contains(&entry.name) {
-                // Stored source-only bytes have no expanded-byte coverage.
                 continue;
             }
             stop = Some(CodecError::malformed(format_args!(
@@ -485,7 +441,6 @@ pub(crate) fn source_attributes(
     Ok(attributes)
 }
 
-/// Summarize one scan.
 pub(crate) fn summarize(
     ctx: &DecodeContext<'_>,
     mut scan: Scan<'_>,
@@ -545,7 +500,6 @@ pub(crate) fn summarize(
     })
 }
 
-/// Notes shared by inspect and decode without reclassifying host identity.
 pub(crate) fn summary_notes(scan: &Scan<'_>) -> Vec<String> {
     let mut notes = Vec::new();
     if let Some(Persistence {
@@ -624,14 +578,9 @@ pub(crate) fn unique_section<'a, 'input>(
     }
 }
 
-// This allocation-free lexical pass admits the XML tree and direct object
-// declarations before roxmltree constructs any nodes. Syntax errors remain
-// owned by the complete XML parser.
 pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
     let mut offset = 0;
     let mut depth = 0_usize;
-    // Include the document node. Count lexical text and markup nodes as an upper
-    // bound because roxmltree can merge adjacent text into one stored node.
     let mut nodes = 1_u64;
     let mut objects = 0_u64;
     let mut envelope = None;
@@ -729,7 +678,6 @@ fn scan_tag_end(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
-/// Parse the persistence tree once, charging its nesting depth.
 pub(crate) fn admit_document<'input>(
     ctx: &DecodeContext<'_>,
     bytes: &'input [u8],
@@ -750,7 +698,6 @@ pub(crate) fn admit_document<'input>(
     Ok(admitted_xml)
 }
 
-/// Read container metadata from the admitted persistence tree.
 pub(crate) fn parse_document(
     xml: &roxmltree::Document<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -820,7 +767,6 @@ pub(crate) fn parse_document(
     Ok((document, schema_version))
 }
 
-/// Canonical metadata controls interpretation when a noncanonical alias conflicts.
 fn metadata_attribute(
     root: roxmltree::Node<'_, '_>,
     canonical: &str,
@@ -963,8 +909,6 @@ pub(crate) fn logical_ledger(
     Ok(output)
 }
 
-/// The logical partition of entries no persistence document reads: each
-/// entry is one named opaque span.
 pub(crate) fn opaque_ledger(entries: &[EntryRecord]) -> Result<Vec<LogicalSpan>, CodecError> {
     let mut output = Vec::new();
     for entry in entries {

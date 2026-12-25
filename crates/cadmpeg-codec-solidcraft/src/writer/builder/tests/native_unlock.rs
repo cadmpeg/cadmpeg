@@ -113,12 +113,9 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
             *measure = None;
         }
     }
-    // Without input/after evaluations establishing the convention, the writer
-    // does not invent a convention from the format or operation kind.
     let err = document(&unstated, Encoding::Json, None).unwrap_err();
     assert!(err.to_string().contains("unsupported span"), "{err}");
 
-    // Add unambiguous input and after evaluations with caps at ±2.0 (Total for amount=4.0).
     let scope_def = unstated.design.scopes[0].definition.clone();
     let container_id = unstated.design.scopes[0].roots[0].clone();
     let feat_id = unstated
@@ -224,7 +221,6 @@ fn a_canvas_is_omitted_without_a_step_import() {
             source_settings: NativeOptions::new(),
         },
     );
-    // Canvas sits between the sketch and the extrude in the timeline.
     let canvas = ir.design.features.pop().unwrap();
     let extrude = ir.design.features.pop().unwrap();
     ir.design.features.push(canvas);

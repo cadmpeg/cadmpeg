@@ -29,7 +29,6 @@ const X: Vector3 = Vector3 {
     z: 0.0,
 };
 
-/// The box from `low` to `high` in radii about the center.
 fn bounds(low: [f64; 3], high: [f64; 3]) -> StandardFaceBounds {
     let center = [CENTER.x, CENTER.y, CENTER.z];
     StandardFaceBounds {
@@ -62,7 +61,6 @@ fn meridian(boxes: [StandardFaceBounds; 2], pole: Vector3) -> Option<CircleCurve
     )
 }
 
-/// The direction of the middle of the half circle.
 fn middle(circle: &CircleCurve) -> Vector3 {
     circle
         .frame()

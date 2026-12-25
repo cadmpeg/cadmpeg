@@ -93,7 +93,6 @@ macro_rules! positioned_frame {
 positioned_frame!(usize);
 positioned_frame!(u64);
 
-/// Retain fields with their exact suffix; assign no endpoint or operation role.
 pub(crate) fn operation_reference_fields(
     record: OperationPayload<'_>,
     kind: ReferenceFieldKind,
@@ -137,7 +136,6 @@ pub(crate) fn operation_reference_fields(
 
 #[cfg(test)]
 mod tests {
-    // Preserve the fixture suite's existing unwrap lint policy.
     mod operation_data_block_references;
     mod tagged_references;
     use super::super::reference_index::CanonicalFeatureReferenceToken;
@@ -148,8 +146,6 @@ mod tests {
         OperationPayload::new(payload, payload_offset, "EXTRUDE").unwrap()
     }
 
-    /// Three fields of `kind`, each built by `field` around its index and one
-    /// byte apart: each one reads back with its own position and bounds.
     #[track_caller]
     fn assert_three_canonical_fields(
         kind: ReferenceFieldKind,

@@ -6,25 +6,18 @@ use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The map index of the class whose objects a corner relief's tail opens.
 pub(super) const OBJECT_CLASS: u16 = 0x21;
 
-/// The map index that no class holds.
 pub(super) const UNKNOWN_CLASS: u16 = 0x30;
 
-/// The map count at which a read starts.
 pub(super) const FIRST_INDEX: u32 = 0x40;
 
-/// The bytes of a corner relief's tail.
 pub(super) const TAIL_LEN: usize = 126;
 
-/// The ranges of the tail that hold zero bytes: offset and length.
 pub(super) const ZERO_RANGES: [(usize, usize); 4] = [(0, 14), (18, 16), (38, 16), (76, 50)];
 
-/// The offsets of the u32 `1` values of the tail.
 pub(super) const ONE_OFFSETS: [usize; 3] = [34, 54, 68];
 
-/// The class map: a node name, a display class and the class of the tail's object.
 pub(super) fn known() -> HashMap<u32, Arc<str>> {
     HashMap::from([
         (1, Arc::from("moNodeName_c")),
@@ -33,8 +26,6 @@ pub(super) fn known() -> HashMap<u32, Arc<str>> {
     ])
 }
 
-/// The 126 bytes after a corner relief's feature: `word`, the class tag of an object of `class`, and the object's
-/// identifiers.
 pub(super) fn tail(word: u32, class: u16, ids: [u32; 3]) -> Vec<u8> {
     let mut bytes = vec![0; 14];
     bytes.extend(word.to_le_bytes());
@@ -52,7 +43,6 @@ pub(super) fn tail(word: u32, class: u16, ids: [u32; 3]) -> Vec<u8> {
     bytes
 }
 
-/// A named object that opens with a class declaration and has the identifier `id`.
 pub(super) fn named_object(id: u32) -> Vec<u8> {
     let mut bytes = declaration("moNextFeature_c");
     bytes.extend([0x01, 0x80]);
@@ -61,8 +51,6 @@ pub(super) fn named_object(id: u32) -> Vec<u8> {
     bytes
 }
 
-/// A corner relief of a file of `version`: the feature, the u32 that ends its block, `tail`, a display object,
-/// `between` filler bytes and a named object. Returns the bytes and the start of the named object.
 pub(super) fn relief_with_gap(version: u32, tail: &[u8], between: usize) -> (Vec<u8>, usize) {
     let mut bytes = feature_bytes(version);
     bytes.extend([0; 4]);
@@ -74,12 +62,10 @@ pub(super) fn relief_with_gap(version: u32, tail: &[u8], between: usize) -> (Vec
     (bytes, named)
 }
 
-/// A corner relief of a file of `version` whose named object follows its display object after 90 filler bytes.
 fn relief(version: u32, tail: &[u8]) -> Vec<u8> {
     relief_with_gap(version, tail, 90).0
 }
 
-/// Reads the corner relief at the start of `bytes`: the result, the position and the map counter after it.
 fn read(bytes: &[u8], version: u32, rule: bool) -> (bool, usize, u32) {
     read_with_classes(bytes, known(), FIRST_INDEX, Some(version), |reader| {
         reader.depth = 1;
@@ -92,7 +78,6 @@ fn read(bytes: &[u8], version: u32, rule: bool) -> (bool, usize, u32) {
     })
 }
 
-/// The refusal that reading `bytes` as a corner relief gives.
 fn refusal(bytes: &[u8], version: u32) -> Option<Stop> {
     read_with_classes(bytes, known(), FIRST_INDEX, Some(version), |reader| {
         reader.depth = 1;
@@ -100,7 +85,6 @@ fn refusal(bytes: &[u8], version: u32) -> Option<Stop> {
     })
 }
 
-/// Asserts that `refusal_of` refuses each tail that breaks one fixed field of `good`.
 #[track_caller]
 pub(super) fn assert_broken_fields_refused(
     good: &[u8],
@@ -195,13 +179,11 @@ fn the_object_in_a_corner_relief_tail_takes_one_map_index() {
     let (_, _, feature_only) = read(&bytes, 17000, false);
     let (ok, _, with_tail) = read(&bytes, 17000, true);
     assert!(ok);
-    // The tail's object and the display object read after it take one index each.
     assert_eq!(with_tail, feature_only + 2);
 }
 
 #[test]
 fn the_ids_of_the_tail_object_are_not_read_as_class_tags() {
-    // Identifiers whose low words look like the tags of known classes take no map index.
     let ids = [0x0041, 0x8001_8006, 0x8021_8001];
     let bytes = relief(17000, &tail(58, OBJECT_CLASS, ids));
     let (_, _, feature_only) = read(&bytes, 17000, false);
@@ -233,7 +215,6 @@ fn a_corner_relief_tail_needs_a_display_object_after_it() {
     bytes.extend(tail(58, OBJECT_CLASS, [51, 1, 1]));
     bytes.extend([0x11; 40]);
     assert!(matches!(refusal(&bytes, 17000), Some(Stop::Bad(_))));
-    // A display object cut short by the end of the stream.
     let mut bytes = relief(17000, &tail(58, OBJECT_CLASS, [51, 1, 1]));
     bytes.truncate(feature_bytes(17000).len() + 4 + TAIL_LEN + 10);
     assert!(matches!(refusal(&bytes, 17000), Some(Stop::Bad(_))));
