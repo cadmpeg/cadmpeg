@@ -3004,3 +3004,6 @@ mod trimmed_curve_tests;
 
 #[cfg(test)]
 mod trimmed_support_tests;
+
+#[cfg(test)]
+mod unstated_face_tests;
