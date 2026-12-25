@@ -3,12 +3,11 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
-use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::eval::{finite_or_refusal, nurbs_pcurve_parameter_domain};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -504,10 +503,11 @@ pub(super) fn native_reason(
 pub(super) const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = 1.0e-5;
 
 pub(super) fn point_matches_polynomial_at(
+    ctx: &DecodeContext<'_>,
     curve: &PcurveNurbs,
     parameter: f64,
     point: Point2,
-) -> bool {
+) -> Result<bool, ResourceLimit> {
     let domain =
         nurbs_pcurve_parameter_domain(curve.degree(), curve.knots(), curve.pole_rows().count());
     if curve.weights().is_some()
@@ -516,13 +516,13 @@ pub(super) fn point_matches_polynomial_at(
             (start..=end).contains(&parameter)
         })
     {
-        return false;
+        return Ok(false);
     }
     let curve = PcurveGeometry::Nurbs {
         nurbs: curve.clone(),
     };
-    pcurve_uv(EvaluationAdmission::Standard, &curve, parameter)
-        .is_ok_and(|at| (at.u - point.u).hypot(at.v - point.v) <= EPS_SPLINE_POINT_ON_CURVE_MM)
+    let at = finite_or_refusal(pcurve_uv(ctx, &curve, parameter))?;
+    Ok(at.is_some_and(|at| (at.u - point.u).hypot(at.v - point.v) <= EPS_SPLINE_POINT_ON_CURVE_MM))
 }
 
 pub(crate) fn point_relation_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
