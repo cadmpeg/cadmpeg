@@ -132,6 +132,30 @@ impl Context<'_, '_> {
         self.topology.input_state(source.ordinal, source.record)
     }
 
+    /// The frame of the plane that the feature `native` makes, where that
+    /// feature stands before `source` and is not suppressed.
+    fn earlier_plane(
+        &self,
+        source: &Source<'_>,
+        native: &str,
+    ) -> Reading<crate::reader::sketch::SketchFrame> {
+        let id = crate::reader::id("feature", native);
+        let plane = self
+            .sources
+            .features
+            .iter()
+            .find(|candidate| {
+                candidate.id == id
+                    && candidate.ordinal < source.ordinal
+                    && candidate.suppressed != Some(true)
+            })
+            .ok_or("the picked plane feature is not an earlier active plane")?;
+        match &plane.read {
+            Read::Plane(plane) => Ok(plane.support.offset(plane.distance.get())),
+            _ => Err("the picked plane feature has no mapped plane".into()),
+        }
+    }
+
     /// The parameter `source` owns for `role`.
     fn owned(&self, source: &Source<'_>, role: &str) -> Option<ParameterId> {
         self.owned
@@ -558,6 +582,11 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
     let operation = family_operation(source, family);
     let code = if refusal.cause == Cause::BodyFaceProfile {
         OnshapeLossCode::ExtrudeBodyFaceUnsupported
+    } else if source.kind() == Some("shell")
+        && refusal.cause != Cause::Parameters
+        && features::shell_record_valid(source.record)
+    {
+        OnshapeLossCode::ShellNotSupported
     } else if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
         OnshapeLossCode::DesignOperationUnresolved
     } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {

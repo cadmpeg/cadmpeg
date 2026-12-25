@@ -46,7 +46,7 @@ Need: The omission rules and the source encodings for each hole standard family.
 
 Conflict: Opposite hands and alternate depth references change the construction.
 
-Note: A `Tapped` standard value without `hand` reads as right-handed, an omitted `modeled` or `cosmetic` field reads as `false`, and a blind hole with no `tipAngleStyle`, `tipAngle` or `tipAngleV2` row reads as a 118 degree drill point with the depth measured to the shoulder. A blind tapped hole without `tappedDepth` reads as a thread over the whole hole depth. Each reading charges `history.hole-default-assumed`. A `Clearance` standard needs no hand. Other required unresolved construction facts retain the hole as Native with `history.not-supported`.
+Note: A `Tapped` standard value without `hand` reads as right-handed, an omitted `modeled` or `cosmetic` field reads as `false`, and a blind hole with no `tipAngleStyle`, `tipAngle` or `tipAngleV2` row reads as a 118 degree drill point with the depth measured to the shoulder. Another blind drill point without `depthToTip` also reads the depth to the shoulder. A blind tapped hole without `tappedDepth` reads as a thread over the whole hole depth. Each reading charges `history.hole-default-assumed`. A `Clearance` standard needs no hand. Other required unresolved construction facts retain the hole as Native with `history.not-supported`.
 
 ## ONSHAPE-006 — Negative revolve quantities
 

@@ -411,7 +411,10 @@ fn through_bores_with_unread_finite_thread_depths_stay_native() {
             }
         });
         let result = decode(&bytes);
-        history_unsupported(&result);
+        assert!(result.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "onshape/history.design-operation-unresolved"
+                && loss.message.contains("tappedDepth")
+        }));
         validate(result);
     }
 }
