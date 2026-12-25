@@ -4,6 +4,7 @@ use crate::carchive::rules::feature::owner_block_tail;
 use crate::test_support::carchive::named_feature_object;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn fixed_and_tail() -> Vec<u8> {
     let object = named_feature_object(false, false);
@@ -46,10 +47,7 @@ fn a_block_with_children_can_open_its_head_with_u32_one_and_four_zero_bytes() {
     let (read, plain_end) = feature_end(&plain, "moSMMiteredFlange_c");
     assert!(read);
     let mut child = crate::test_support::carchive::declaration("moUnitComponent_c");
-    child.extend([2, 0, 0, 0]);
-    child.extend([0; 39]);
-    child.extend([0xff; 16]);
-    child.extend([0; 20]);
+    push_fields(&mut child, "02 00 00 00 00*39 ff*16 00*20");
     let mut bytes = plain[..34].to_vec();
     bytes.extend(1_u16.to_le_bytes());
     bytes.extend(&child);

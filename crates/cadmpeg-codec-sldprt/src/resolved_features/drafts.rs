@@ -732,6 +732,7 @@ fn draft_operand_candidates(
 mod tests {
     use crate::test_support::history::bare_feature;
     use crate::test_support::history::bare_lane;
+    use cadmpeg_test_support::bytes::push_fields;
     mod declared_neutral;
 
     use super::super::selections::COMPACT_EDGE_VECTOR_MARKER;
@@ -771,15 +772,10 @@ mod tests {
         bytes.push(0);
         bytes.extend(source.to_le_bytes());
         bytes.extend(source.to_le_bytes());
-        bytes.extend([0; 28]);
-        bytes.extend([0xff; 16]);
-        bytes.extend([0; 9]);
-        bytes.extend(0x8099u16.to_le_bytes());
-        bytes.extend(1u32.to_le_bytes());
-        bytes.extend(0u32.to_le_bytes());
-        bytes.extend(2u32.to_le_bytes());
-        bytes.extend([0, 2, 0, 0]);
-        bytes.extend(17u32.to_le_bytes());
+        push_fields(
+            &mut bytes,
+            "00*28 ff*16 00*9 u16:0x8099 u32:1 u32:0 u32:2 00 02 00 00 u32:17",
+        );
         bytes.extend(COMPACT_EDGE_VECTOR_MARKER);
         bytes.extend([0, 0]);
         bytes.extend(component(0x8194, source, 91, local_id));
@@ -815,9 +811,7 @@ mod tests {
 
     fn aligned_direction(direction: [f64; 3]) -> Vec<u8> {
         let mut bytes = vec![0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-        bytes.extend(0u32.to_le_bytes());
-        bytes.extend(5000u32.to_le_bytes());
-        bytes.extend([0; 8]);
+        push_fields(&mut bytes, "u32:0 u32:5000 00*8");
         for value in [
             1.0f64,
             1.0,
@@ -841,10 +835,7 @@ mod tests {
     fn extended_draft_direction_uses_its_unaligned_discriminated_vector() {
         let mut payload = vec![0; 8];
         let frame = payload.len();
-        payload.extend([0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-        payload.extend(0u32.to_le_bytes());
-        payload.extend(5000u32.to_le_bytes());
-        payload.extend([0; 8]);
+        push_fields(&mut payload, "c7 cf ff ff c7 cf ff ff u32:0 u32:5000 00*8");
         for value in [
             -1.0f64, 1.0, 1.0, -1.0, 0.25, -0.5, 0.75, -1.0, 0.0, 0.0, 0.0, 0.0,
         ] {

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The neutral surface of an analytic surface, from its stored fields
+//! The neutral geometry of an analytic surface or conic, from its stored fields
 //! ([spec §6.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#62-analytic-surface-byte-layouts)).
 //!
 //! Positions, vectors, and radii are in the stored length unit. A field that
-//! the neutral surface cannot hold gives no surface.
+//! the neutral geometry cannot hold gives none.
 
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use cadmpeg_ir::geometry::analytic::{
-    ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
+    CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, PlaneSurface, SphereSurface,
+    TorusSurface,
 };
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
@@ -22,6 +23,33 @@ pub(crate) fn direction(value: [f64; 3]) -> Option<UnitVector3> {
 /// degenerate or the two are not perpendicular.
 pub(crate) fn frame(axis: [f64; 3], reference: [f64; 3]) -> Option<OrthonormalFrame3> {
     OrthonormalFrame3::from_units(direction(axis)?, direction(reference)?)
+}
+
+/// The curve of an `ellipse`: a circle when the magnitude of `ratio` is one.
+///
+/// The length of `major` is the major radius and the magnitude of `ratio` is
+/// the minor radius over the major one.
+pub(crate) fn ellipse(
+    center: [f64; 3],
+    axis: [f64; 3],
+    major: [f64; 3],
+    ratio: f64,
+) -> Option<SolvedCurveGeometry> {
+    let center = FinitePoint3::new(millimetres(center))?;
+    let frame = frame(axis, major)?;
+    let radius = Vector3::from(major).norm() * LEN_TO_MM;
+    let major_radius = PositiveLength::new(radius)?;
+    if (ratio.abs() - 1.0).abs() <= f64::EPSILON {
+        return Some(SolvedCurveGeometry::Circle(CircleCurve::new(
+            center,
+            frame,
+            major_radius,
+        )));
+    }
+    let minor_radius = PositiveLength::new(radius * ratio.abs())?;
+    EllipseCurve::try_from_parts(center, frame, major_radius, minor_radius)
+        .ok()
+        .map(SolvedCurveGeometry::Ellipse)
 }
 
 pub(crate) fn plane(

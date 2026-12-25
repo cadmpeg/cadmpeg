@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -153,8 +154,8 @@ fn the_timeline_lists_the_records_in_their_order() {
 
 #[test]
 fn a_section_no_feature_lists_is_a_sketch_feature_outside_the_timeline() {
-    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch id");
-    let owner = FeatureId::mint("creo:model:sketch_feature#917").expect("feature id");
+    let sketch = mint::<SketchId>("creo:model:sketch#917");
+    let owner = mint::<FeatureId>("creo:model:sketch_feature#917");
     let (ir, _) = project_model(
         vec![record(40, unread())],
         vec![section(&sketch, Vec::new(), Vec::new())],
@@ -181,7 +182,7 @@ fn a_section_no_feature_lists_is_a_sketch_feature_outside_the_timeline() {
 
 #[test]
 fn sections_alone_state_no_timeline_and_leave_the_bodies_unproduced() {
-    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch id");
+    let sketch = mint::<SketchId>("creo:model:sketch#917");
     let (ir, _) = project_model(Vec::new(), vec![section(&sketch, Vec::new(), Vec::new())]);
     let scope = &ir.design.scopes[0];
     assert!(matches!(
@@ -198,8 +199,8 @@ fn sections_alone_state_no_timeline_and_leave_the_bodies_unproduced() {
 #[test]
 fn the_one_feature_that_consumes_a_section_owns_it() {
     use crate::decode::operation::{Effect, Extrude, Profile, Travel};
-    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch id");
-    let unlisted = FeatureId::mint("creo:model:sketch_feature#917").expect("feature id");
+    let sketch = mint::<SketchId>("creo:model:sketch#917");
+    let unlisted = mint::<FeatureId>("creo:model:sketch_feature#917");
     let extrude = Operation::Extrude(Extrude {
         measured_from_section: false,
         profile: Profile::Sketch(sketch.clone()),

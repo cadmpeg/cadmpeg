@@ -9,7 +9,7 @@ use crate::nurbs::pcurve::tests::assert_no_procedural_surface;
 use crate::nurbs::pcurve::tests::curve_block;
 use crate::nurbs::pcurve::tests::curve_block_with_endpoint;
 use crate::nurbs::pcurve::tests::decode_surface_record;
-use crate::nurbs::pcurve::tests::f64_at;
+use crate::nurbs::pcurve::tests::number_at;
 use crate::nurbs::pcurve::tests::pcurve_block;
 use crate::nurbs::pcurve::tests::push_f64;
 use crate::nurbs::pcurve::tests::push_ident;
@@ -19,20 +19,15 @@ use crate::nurbs::pcurve::tests::push_vector;
 use crate::nurbs::pcurve::tests::selects_pcurve;
 use crate::nurbs::pcurve::tests::surface_block;
 use crate::nurbs::pcurve::tests::surface_block_with_x_offset;
-use crate::nurbs::proc_curve::intersection_patch_layout;
-use crate::nurbs::proc_curve::projection_patch_layout;
-use crate::nurbs::proc_curve::silhouette_patch_layout;
-use crate::nurbs::proc_curve::spring_patch_layout;
-use crate::nurbs::proc_curve::surface_curve_patch_layout;
-use crate::nurbs::proc_curve::surface_offset_patch_layout;
-use crate::nurbs::proc_curve::three_surface_patch_layout;
+use crate::nurbs::pcurve::tests::tokens;
 use crate::nurbs::proc_curve::EmbeddedSurfaceCurve;
-use crate::nurbs::proc_curve::ProjectionTailPatchLayout;
+use crate::nurbs::proc_curve::ProjectionTailFields;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use crate::nurbs::proc_surface::OffsetSupport;
 use crate::nurbs::proc_surface::TaperReference;
 use crate::nurbs::toks::lex_test_span;
 use crate::nurbs::toks::test_table;
+use crate::nurbs::toks::LexedPayload;
 use crate::test_support::carrier::put_int;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -827,6 +822,96 @@ fn revolution_surface_rejects_nested_profile_substitution() {
 }
 
 #[test]
+fn a_revolved_analytic_profile_keeps_the_parameter_of_its_bounds() {
+    type Profile<'a> = &'a dyn Fn(&mut Vec<u8>);
+
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .expect("test decode context");
+    let ellipse = |ratio: f64| {
+        move |bytes: &mut Vec<u8>| {
+            push_ident(bytes, "ellipse");
+            push_position(bytes, [4.0, 0.0, 0.0]);
+            push_vector(bytes, [0.0, -1.0, 0.0]);
+            push_vector(bytes, [2.0, 0.0, 0.0]);
+            push_f64(bytes, ratio);
+        }
+    };
+    let straight = |bytes: &mut Vec<u8>| {
+        push_ident(bytes, "straight");
+        push_position(bytes, [4.0, 0.0, 0.0]);
+        push_vector(bytes, [0.0, 0.0, 2.0]);
+    };
+    let (sin, cos) = 0.5_f64.sin_cos();
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let cases: [(Profile<'_>, f64, Point3); 5] = [
+        (
+            &ellipse(1.0),
+            0.5,
+            Point3::new(40.0 + 20.0 * cos, 0.0, 20.0 * sin),
+        ),
+        (
+            &ellipse(0.5),
+            0.5,
+            Point3::new(40.0 + 20.0 * cos, 0.0, 10.0 * sin),
+        ),
+        (
+            &ellipse(-0.5),
+            0.5,
+            Point3::new(40.0 + 20.0 * cos, 0.0, -10.0 * sin),
+        ),
+        (&straight, 0.5, Point3::new(40.0, 0.0, 10.0)),
+        // A minor radius above the major one is a rational arc, which keeps
+        // the angle at its joints.
+        (
+            &ellipse(1.0 + 1.0e-12),
+            quarter,
+            Point3::new(40.0, 0.0, 20.0),
+        ),
+    ];
+    let bounds = [-quarter, quarter];
+    for (push_profile, parameter, expected) in cases {
+        let mut bytes = vec![0x0f];
+        push_ident(&mut bytes, "rot_spl_sur");
+        put_int(&mut bytes, RefWidth::Four, 0x04, 23_100);
+        push_profile(&mut bytes);
+        for bound in bounds {
+            bytes.push(0x0a);
+            push_f64(&mut bytes, bound);
+        }
+        push_position(&mut bytes, [0.0, 0.0, 0.0]);
+        push_vector(&mut bytes, [0.0, 0.0, 1.0]);
+        put_int(&mut bytes, RefWidth::Four, 0x15, 0);
+        bytes.extend_from_slice(&surface_block(RefWidth::Four));
+        push_f64(&mut bytes, 0.001);
+        for _ in 0..6 {
+            put_int(&mut bytes, RefWidth::Four, 0x04, 0);
+        }
+        bytes.extend_from_slice(&[0x0b, 0x10]);
+
+        let decoded = decode_surface_record(&ctx, &bytes, RefWidth::Four).expect("revolution");
+        let (definition, _) = decoded.into_parts();
+        let DecodedProceduralSurfaceDefinition::Revolution {
+            directrix: CurveGeometry::Solved(directrix),
+            parameter_interval,
+            ..
+        } = definition
+        else {
+            panic!("expected revision revolution surface");
+        };
+        assert_eq!(parameter_interval, bounds);
+        let point = cadmpeg_ir::eval::decode::curve_point_solved(&ctx, &directrix, parameter)
+            .expect("a parameter inside the bounds")
+            .get();
+        assert!(point.distance(expected) < 1.0e-9, "{point:?} {expected:?}");
+    }
+}
+
+#[test]
 fn revision_revolution_uses_the_shared_tails_solved_cache_domain() {
     let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
     let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -953,7 +1038,7 @@ fn spring_layout_walks_both_integer_widths() {
         bytes.extend_from_slice(&[0x0d, 0x06]);
         bytes.extend_from_slice(b"nullbs");
         push_f64(&mut bytes, -2.0);
-        push_f64(&mut bytes, 2.0);
+        push_f64(&mut bytes, 3.0);
         for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
             put_int(
                 &mut bytes,
@@ -968,16 +1053,28 @@ fn spring_layout_walks_both_integer_widths() {
         bytes.push(0x0a);
         let direction = bytes.len();
         put_int(&mut bytes, int_width, 0x15, -3);
+        bytes.push(0x10);
 
-        let layout = spring_patch_layout(&bytes, int_width)
-            .unwrap_or_else(|| panic!("spring layout at width {int_width}"));
-        assert_eq!(layout.direction, direction);
-        assert_eq!(
-            layout.discontinuities.iter().map(Vec::len).sum::<usize>(),
-            3
-        );
-        assert_eq!(layout.discontinuity_flag + 1, layout.direction);
+        let payload = LexedPayload::new(&bytes, int_width);
+        let fields = crate::nurbs::proc_curve::spring_fields(payload.tokens())
+            .unwrap_or_else(|| panic!("spring fields at width {int_width}"));
+        assert_eq!(payload.offset(fields.direction), Some(direction));
+        assert_context_fields(&payload, fields.context);
+        assert_eq!(fields.discontinuity_flag + 1, fields.direction);
     }
+}
+
+/// The fields name the range `[-2, 3]` and the discontinuity lists
+/// `[0.25]`, `[]` and `[0.5, 0.75]`.
+fn assert_context_fields(payload: &LexedPayload, fields: crate::nurbs::proc_curve::ContextFields) {
+    let number = |position| number_at(payload.tokens(), position);
+    assert_eq!(fields.parameter_range.map(number), [-2.0, 3.0]);
+    assert_eq!(
+        fields
+            .discontinuities
+            .map(|positions| positions.map(number).collect::<Vec<_>>()),
+        [vec![0.25], vec![], vec![0.5, 0.75]]
+    );
 }
 
 fn curve_context_record(name: &str, int_width: RefWidth) -> Vec<u8> {
@@ -1016,13 +1113,12 @@ fn three_surface_layout_walks_both_integer_widths() {
         bytes.extend_from_slice(&surface_block(int_width));
         bytes.extend_from_slice(&pcurve_block(int_width));
 
-        let layout = three_surface_patch_layout(&bytes, int_width)
-            .unwrap_or_else(|| panic!("three-surface layout at width {int_width}"));
-        assert_eq!(layout.selector, selector);
-        assert_eq!(
-            layout.discontinuities.iter().map(Vec::len).sum::<usize>(),
-            3
-        );
+        let payload = LexedPayload::new(&bytes, int_width);
+        let (_, fields) =
+            crate::nurbs::proc_curve::embedded_three_surface_intersection(payload.tokens())
+                .unwrap_or_else(|| panic!("three-surface fields at width {int_width}"));
+        assert_eq!(payload.offset(fields.selector), Some(selector));
+        assert_context_fields(&payload, fields.context);
     }
 }
 
@@ -1038,12 +1134,11 @@ fn surface_curve_layout_walks_each_family_at_both_widths() {
         ] {
             let bytes = curve_context_record(name, int_width);
 
-            let layout = surface_curve_patch_layout(&bytes, int_width, family)
-                .unwrap_or_else(|| panic!("{name} layout at width {int_width}"));
-            assert_eq!(
-                layout.discontinuities.iter().map(Vec::len).sum::<usize>(),
-                3
-            );
+            let payload = LexedPayload::new(&bytes, int_width);
+            let (stored, fields) = crate::nurbs::proc_curve::surface_curve_fields(payload.tokens())
+                .unwrap_or_else(|| panic!("{name} fields at width {int_width}"));
+            assert_eq!(stored, family);
+            assert_context_fields(&payload, fields);
         }
     }
 }
@@ -1056,13 +1151,11 @@ fn intersection_layout_walks_modern_and_legacy_names_at_both_widths() {
             let flag = bytes.len();
             bytes.push(0x0a);
 
-            let layout = intersection_patch_layout(&bytes, int_width)
-                .unwrap_or_else(|| panic!("{name} layout at width {int_width}"));
-            assert_eq!(layout.discontinuity_flag, flag);
-            assert_eq!(
-                layout.discontinuities.iter().map(Vec::len).sum::<usize>(),
-                3
-            );
+            let payload = LexedPayload::new(&bytes, int_width);
+            let fields = crate::nurbs::proc_curve::intersection_fields(payload.tokens())
+                .unwrap_or_else(|| panic!("{name} fields at width {int_width}"));
+            assert_eq!(payload.offset(fields.discontinuity_flag), Some(flag));
+            assert_context_fields(&payload, fields.context);
         }
     }
 }
@@ -1472,24 +1565,28 @@ fn projection_layout_walks_both_tail_forms_at_both_widths() {
                 bytes.extend_from_slice(b"surf1");
             }
 
-            let layout = projection_patch_layout(&bytes, int_width)
-                .unwrap_or_else(|| panic!("projection layout at width {int_width}"));
-            assert_eq!(layout.discontinuity_flag, context_flag);
-            match layout.tail {
-                ProjectionTailPatchLayout::EarlyClose { flag } => {
+            let payload = LexedPayload::new(&bytes, int_width);
+            let (_, fields) = crate::nurbs::proc_curve::embedded_projection(payload.tokens())
+                .unwrap_or_else(|| panic!("projection fields at width {int_width}"));
+            assert_eq!(
+                payload.offset(fields.discontinuity_flag),
+                Some(context_flag)
+            );
+            assert_context_fields(&payload, fields.context);
+            match fields.tail {
+                ProjectionTailFields::EarlyClose { flag } => {
                     assert!(early_close);
-                    assert_eq!(flag, tail_flag);
+                    assert_eq!(payload.offset(flag), Some(tail_flag));
                 }
-                ProjectionTailPatchLayout::Ranged { flag, role, .. } => {
+                ProjectionTailFields::Ranged { flag, role, .. } => {
                     assert!(!early_close);
-                    assert_eq!(flag, tail_flag);
-                    let role = role.range();
+                    assert_eq!(payload.offset(flag), Some(tail_flag));
+                    let role = payload.offset(role).expect("the role") + 2..bytes.len();
                     assert_eq!(&bytes[role.clone()], b"surf1");
                     for word in [b"surf".as_slice(), b"surf12", b"wrong"] {
                         let mut malformed = bytes[..role.start - 1].to_vec();
                         malformed.push(u8::try_from(word.len()).expect("test value fits"));
                         malformed.extend_from_slice(word);
-                        assert!(projection_patch_layout(&malformed, int_width).is_none());
                         let record = crate::sab::Record {
                             index: 0,
                             name: "intcurve".into(),
@@ -1560,10 +1657,13 @@ fn silhouette_layout_walks_each_family_at_both_widths() {
                 push_f64(&mut bytes, 0.5);
             }
 
-            let layout = silhouette_patch_layout(&bytes, int_width, &kind)
-                .unwrap_or_else(|| panic!("{name} layout at width {int_width}"));
-            assert_eq!(layout.light_direction, light);
-            assert_eq!(layout.draft_factor.is_some(), name.starts_with("taper"));
+            let payload = LexedPayload::new(&bytes, int_width);
+            let (silhouette, fields) =
+                crate::nurbs::proc_curve::embedded_silhouette(payload.tokens())
+                    .unwrap_or_else(|| panic!("{name} fields at width {int_width}"));
+            assert_eq!(silhouette.silhouette, kind);
+            assert_eq!(payload.value_offset(fields.light_direction), Some(light));
+            assert_eq!(fields.draft_factor.is_some(), name.starts_with("taper"));
         }
     }
 }
@@ -1583,14 +1683,19 @@ fn surface_offset_layout_walks_both_integer_widths() {
             push_f64(&mut bytes, value);
         }
 
-        let layout = surface_offset_patch_layout(&bytes, int_width)
-            .unwrap_or_else(|| panic!("surface-offset layout at width {int_width}"));
-        assert_eq!(layout.discontinuity_flag, flag);
+        let payload = LexedPayload::new(&bytes, int_width);
+        let fields = crate::nurbs::proc_curve::surface_offset_fields(payload.tokens())
+            .unwrap_or_else(|| panic!("surface-offset fields at width {int_width}"));
+        assert_eq!(payload.offset(fields.discontinuity_flag), Some(flag));
+        assert_context_fields(&payload, fields.context);
+        let number = |position| number_at(payload.tokens(), position);
+        assert_eq!(fields.base_u_range.map(number), [-1.0, 1.0]);
+        assert_eq!(fields.base_v_range.map(number), [-2.0, 2.0]);
+        assert_eq!(fields.base_range.map(number), [-3.0, 3.0]);
         assert_eq!(
-            layout.discontinuities.iter().map(Vec::len).sum::<usize>(),
-            3
+            fields.scalars.map(number).collect::<Vec<_>>(),
+            [0.5, 0.25, 1.5]
         );
-        assert!(layout.distance < layout.shift && layout.shift < layout.scale);
     }
 }
 
@@ -1658,8 +1763,11 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
             .patch_procedural_curve_definition(&mut bytes, &curve, &definition)
             .expect("patch the intersection context");
 
-        let layout = intersection_patch_layout(&bytes, int_width).expect("layout");
-        let read = |offset: usize| f64_at(&bytes, offset);
+        let tokens = tokens(&bytes, int_width);
+        let layout = crate::nurbs::proc_curve::intersection_fields(&tokens)
+            .expect("fields")
+            .context;
+        let read = |position: usize| number_at(&tokens, position);
         assert_eq!(
             layout.parameter_range.map(read),
             [-2.0, 3.0],
@@ -1668,7 +1776,7 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
         assert_eq!(
             layout
                 .discontinuities
-                .map(|offsets| offsets.into_iter().map(read).collect::<Vec<_>>()),
+                .map(|positions| positions.map(read).collect::<Vec<_>>()),
             [vec![0.25], vec![], vec![0.5, 0.8]],
             "record {record_reversed}, edge {edge_reversed}"
         );

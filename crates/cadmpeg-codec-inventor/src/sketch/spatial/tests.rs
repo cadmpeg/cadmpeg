@@ -4,16 +4,14 @@ use super::*;
 use crate::test_support::reference_list::push_list;
 use crate::test_support::test_fixtures::{content_at, parse as with_source};
 use crate::test_support::truncation::assert_exact_frame;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn record() -> Vec<u8> {
     let mut bytes = content_at(7, 31, &[]);
-    bytes.extend_from_slice(&(-7_i32).to_le_bytes());
-    bytes.extend_from_slice(&9_u32.to_le_bytes());
-    bytes.extend_from_slice(&8_u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
-    bytes.extend_from_slice(&16_u16.to_le_bytes());
-    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    push_fields(
+        &mut bytes,
+        "i32:-7 u32:9 u16:8 u16:0x3000 u32:2 u16:16 u16:0",
+    );
     for reference in [0x8000_0002_u32, 0x8000_0003] {
         bytes.extend_from_slice(&reference.to_le_bytes());
     }
@@ -72,9 +70,7 @@ fn arc(version: u8) -> Vec<u8> {
         &[]
     };
     let mut bytes = content_at(7, version, stamps);
-    bytes.extend_from_slice(&0x40_u32.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_0010_u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:0x40 u32:0 u32:0x80000010");
     if version > 21 {
         bytes.extend_from_slice(&0_u32.to_le_bytes());
     }
@@ -82,10 +78,7 @@ fn arc(version: u8) -> Vec<u8> {
     for value in [1.0_f64, 2.0, 3.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes.extend_from_slice(&5.0_f64.to_le_bytes());
-    bytes.extend_from_slice(&0.5_f64.to_le_bytes());
-    bytes.extend_from_slice(&2.5_f64.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_0069_u32.to_le_bytes());
+    push_fields(&mut bytes, "f64:5.0 f64:0.5 f64:2.5 u32:0x80000069");
     bytes
 }
 
@@ -187,9 +180,7 @@ fn stamps(version: u8) -> &'static [i32] {
 
 fn member(version: u8) -> Vec<u8> {
     let mut bytes = content_at(7, version, stamps(version));
-    bytes.extend_from_slice(&0x41_u32.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_0010_u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:0x41 u32:0 u32:0x80000010");
     if version > 21 {
         bytes.extend_from_slice(&0_u32.to_le_bytes());
     }
@@ -199,22 +190,11 @@ fn member(version: u8) -> Vec<u8> {
 fn spline(version: u8, tail: &[u8]) -> Vec<u8> {
     let mut bytes = member(version);
     bytes.extend_from_slice(&list(2, &[0x8000_0079, 0x8000_007d]));
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(&1e-9_f64.to_le_bytes());
-    bytes.extend_from_slice(&8_u32.to_le_bytes());
-    bytes.extend_from_slice(&8_u32.to_le_bytes());
-    bytes.extend_from_slice(&8_u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:1 u32:0 u32:3 f64:1e-9 u32:8 u32:8 u32:8");
     for knot in [0.0_f64, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0] {
         bytes.extend_from_slice(&knot.to_le_bytes());
     }
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&8_u32.to_le_bytes());
-    bytes.extend_from_slice(&4_u32.to_le_bytes());
-    bytes.extend_from_slice(&4_u32.to_le_bytes());
-    bytes.extend_from_slice(&8_u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:0 u32:0 u32:8 u32:4 u32:4 u32:8");
     for pole in [
         [0.0_f64, 0.0, 0.0],
         [1.0, 0.0, 0.0],
@@ -225,12 +205,7 @@ fn spline(version: u8, tail: &[u8]) -> Vec<u8> {
             bytes.extend_from_slice(&coordinate.to_le_bytes());
         }
     }
-    bytes.extend_from_slice(&1e-12_f64.to_le_bytes());
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&0.0_f64.to_le_bytes());
-    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
-    bytes.extend_from_slice(&0.5_f64.to_le_bytes());
+    push_fields(&mut bytes, "f64:1e-12 u32:1 u32:1 f64:0.0 f64:1.0 f64:0.5");
     bytes.extend_from_slice(tail);
     bytes
 }

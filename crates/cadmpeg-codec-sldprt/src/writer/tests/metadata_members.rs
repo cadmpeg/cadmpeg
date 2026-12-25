@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::set_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
 
@@ -359,14 +361,11 @@ fn unsupported_manager_fields_keep_a_retained_member() {
     let mut records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
     let mut payload = b"moConfigurationMgr_c".to_vec();
     let mut body = [0u8; 125];
-    body[66..70].copy_from_slice(&17u32.to_le_bytes());
-    body[107] = 3;
-    body[117..125].copy_from_slice(&132_537_600_000_000_000u64.to_le_bytes());
+    set_fields(&mut body, "@66 u32:17 @107 03 @117 u64:132537600000000000");
     payload.extend(body);
-    let record_id = cadmpeg_ir::ids::UnknownId::mint("sldprt:file:block#999_999").unwrap();
+    let record_id = mint::<cadmpeg_ir::ids::UnknownId>("sldprt:file:block#999_999");
     let attribute_id =
-        cadmpeg_ir::ids::AttributeId::mint("sldprt:metadata:configuration_manager#999_999:0")
-            .unwrap();
+        mint::<cadmpeg_ir::ids::AttributeId>("sldprt:metadata:configuration_manager#999_999:0");
     for (id, offset) in [
         (
             cadmpeg_ir::annotations::AnnotationKey::from(&record_id),
@@ -472,7 +471,7 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
         })
         .unwrap();
     let duplicate = crate::SourceRecord {
-        id: cadmpeg_ir::ids::UnknownId::mint("sldprt:file:block#999_999").unwrap(),
+        id: mint::<cadmpeg_ir::ids::UnknownId>("sldprt:file:block#999_999"),
         data: record.data,
     };
     crate::annotations::note(
@@ -552,8 +551,7 @@ fn source_unit_code_uses_its_separate_units_route() {
     let mut annotations = decoded.source_fidelity().annotations.clone();
     let records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
     let id =
-        cadmpeg_ir::ids::AttributeId::mint("sldprt:metadata:source_linear_unit_code#999_999:0")
-            .unwrap();
+        mint::<cadmpeg_ir::ids::AttributeId>("sldprt:metadata:source_linear_unit_code#999_999:0");
     crate::annotations::note(
         &mut annotations,
         &id,

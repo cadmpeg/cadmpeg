@@ -12,6 +12,7 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
 use cadmpeg_ir::design::options::BooleanOp as Stated;
+use cadmpeg_test_support::bytes::set_fields;
 use std::collections::BTreeMap;
 
 #[test]
@@ -145,11 +146,7 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
     let name_offset = 10usize;
     let mut payload = vec![0; 40];
     let trailer = name_offset + 6 + 2;
-    payload[trailer + 4] = 0x40;
-    payload[trailer + 5] = 1;
-    payload[trailer + 7] = 0xc0;
-    payload[trailer + 8..trailer + 12].copy_from_slice(&7u32.to_le_bytes());
-    payload[trailer + 16..trailer + 19].copy_from_slice(&[0xff, 0xfe, 0xff]);
+    set_fields(&mut payload[trailer..], "@4 40 01 @7 c0 u32:7 @16 ff fe ff");
     let lane = FeatureInputLane {
         id: "lane".into(),
         configuration: None,
@@ -210,9 +207,10 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
     lane.native_payload[trailer + 6] = 0;
     lane.native_payload[trailer + 16..trailer + 19].fill(0);
     lane.native_payload.resize(trailer + 40, 0);
-    lane.native_payload[trailer + 22..trailer + 24].copy_from_slice(&[1, 0]);
-    lane.native_payload[trailer + 24..trailer + 26].copy_from_slice(&0x0185u16.to_le_bytes());
-    lane.native_payload[trailer + 38..trailer + 40].copy_from_slice(&0x019fu16.to_le_bytes());
+    set_fields(
+        &mut lane.native_payload[trailer..],
+        "@22 01 00 u16:0x0185 @38 u16:0x019f",
+    );
     assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Join));
     lane.native_payload[trailer + 26..trailer + 30].copy_from_slice(&70_321u32.to_le_bytes());
     assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Join));
@@ -224,9 +222,10 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
 
     lane.native_payload[trailer + 4] = 0xca;
     lane.native_payload[trailer + 16..trailer + 40].fill(0);
-    lane.native_payload[trailer + 18..trailer + 20].copy_from_slice(&[1, 0]);
-    lane.native_payload[trailer + 20..trailer + 24].copy_from_slice(&360u32.to_le_bytes());
-    lane.native_payload[trailer + 34..trailer + 36].copy_from_slice(&435u16.to_le_bytes());
+    set_fields(
+        &mut lane.native_payload[trailer..],
+        "@18 01 00 u32:360 @34 u16:435",
+    );
     assert_eq!(
         feature_inline_operation_fields(&lane, &name),
         Some((0x01ca, 0))
@@ -234,10 +233,10 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
     assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
 
     lane.native_payload[trailer + 16..trailer + 40].fill(0);
-    lane.native_payload[trailer + 6] = 2;
-    lane.native_payload[trailer + 22..trailer + 24].copy_from_slice(&[1, 0]);
-    lane.native_payload[trailer + 24..trailer + 26].copy_from_slice(&0x04efu16.to_le_bytes());
-    lane.native_payload[trailer + 38..trailer + 40].copy_from_slice(&0x008bu16.to_le_bytes());
+    set_fields(
+        &mut lane.native_payload[trailer..],
+        "@6 02 @22 01 00 u16:0x04ef @38 u16:0x008b",
+    );
     assert_eq!(
         feature_inline_operation_fields(&lane, &name),
         Some((0x01ca, 2))
@@ -504,10 +503,7 @@ fn the_class_of_a_revolved_cut_states_its_operation() {
 #[test]
 fn ambiguous_thin_join_carrier_does_not_resolve_an_operation() {
     let mut payload = vec![0; 40];
-    payload[22..24].copy_from_slice(&0x0140u16.to_le_bytes());
-    payload[25] = 0xc0;
-    payload[26..30].copy_from_slice(&7u32.to_le_bytes());
-    payload[34..37].copy_from_slice(&[0xff, 0xfe, 0xff]);
+    set_fields(&mut payload, "@22 u16:0x0140 @25 c0 u32:7 @34 ff fe ff");
     let lane = FeatureInputLane {
         id: "lane".into(),
         configuration: None,
@@ -726,11 +722,10 @@ fn zero_continuation_compact_trailer_states_the_family_operation() {
         let mut trailer = vec![0; 40];
         trailer[4..6].copy_from_slice(&family.to_le_bytes());
         trailer[6] = operation;
-        trailer[7] = 0xc0;
-        trailer[8..12].copy_from_slice(&7u32.to_le_bytes());
-        trailer[18] = 1;
-        trailer[20..22].copy_from_slice(&0x0274u16.to_le_bytes());
-        trailer[34..36].copy_from_slice(&0x00d2u16.to_le_bytes());
+        set_fields(
+            &mut trailer,
+            "@7 c0 u32:7 @18 01 @20 u16:0x0274 @34 u16:0x00d2",
+        );
         trailer
     };
     let (lane, name) = trailer_lane(7, &compact(0x0140, 0));
@@ -773,11 +768,10 @@ fn inline_trailer_states_a_classless_extrusion_operation() {
         let mut trailer = vec![0; 40];
         trailer[4..6].copy_from_slice(&family.to_le_bytes());
         trailer[6] = operation;
-        trailer[7] = 0xc0;
-        trailer[8..12].copy_from_slice(&7u32.to_le_bytes());
-        trailer[22] = 1;
-        trailer[24..26].copy_from_slice(&0x0240u16.to_le_bytes());
-        trailer[38..40].copy_from_slice(&0x0114u16.to_le_bytes());
+        set_fields(
+            &mut trailer,
+            "@7 c0 u32:7 @22 01 @24 u16:0x0240 @38 u16:0x0114",
+        );
         trailer
     };
     let classless = |kind: &str| Feature {

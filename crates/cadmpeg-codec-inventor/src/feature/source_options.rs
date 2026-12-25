@@ -229,6 +229,7 @@ mod tests {
     use crate::test_support::sheet_metal::{reference, Fixture};
     use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
     use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn a_partial_wall_keeps_its_attachment_record() {
@@ -251,8 +252,7 @@ mod tests {
     #[test]
     fn a_bend_with_an_unread_line_names_the_plate_it_joins() {
         let fixture = Fixture::new();
-        let plate = cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#plate")
-            .expect("feature");
+        let plate = mint::<cadmpeg_ir::design::ids::FeatureId>("inventor:design:feature#plate");
         let mut operation = Operation::BendWithUnreadLine {
             native: fixture.bend.id(),
             inside_radius: NonNegativeLength::new(1.0).expect("radius"),

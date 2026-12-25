@@ -1,5 +1,6 @@
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::carchive::reader::{Ptr, Res, Stop};
 use crate::carchive::rules::feature::M12345;
@@ -9,10 +10,7 @@ const VERSION: u32 = 16000;
 fn reference_curve(feature: u32, flag: u8, body: &[u8], ending: &[u8]) -> Vec<u8> {
     let mut bytes = declaration("moCompReferenceCurve_c");
     bytes.extend(declaration("moUnitComponent_c"));
-    bytes.extend([2, 0, 0, 0]);
-    bytes.extend([0; 39]);
-    bytes.extend([0xff; 16]);
-    bytes.extend([0; 20]);
+    push_fields(&mut bytes, "02 00 00 00 00*39 ff*16 00*20");
     bytes.extend(feature.to_le_bytes());
     bytes.extend(1234_u32.to_le_bytes());
     bytes.extend(M12345);

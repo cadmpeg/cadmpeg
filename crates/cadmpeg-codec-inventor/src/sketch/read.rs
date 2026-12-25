@@ -557,9 +557,10 @@ mod tests {
     use cadmpeg_ir::design::names::NativeNameValue;
     use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_ir::design::units::Quantity;
+    use cadmpeg_test_support::ids::mint;
 
     fn sketch() -> SketchId {
-        SketchId::mint("inventor:design:sketch#test").expect("sketch")
+        mint::<SketchId>("inventor:design:sketch#test")
     }
 
     fn entity_id(name: &str) -> SketchEntityId {
@@ -585,7 +586,7 @@ mod tests {
         PendingConstraint {
             decision,
             orientation,
-            id: SketchConstraintId::mint("inventor:design:sketch-constraint#stated").expect("id"),
+            id: mint::<SketchConstraintId>("inventor:design:sketch-constraint#stated"),
             sketch: sketch(),
             native_ref: "inventor:pmdc:constraint#stated".into(),
         }

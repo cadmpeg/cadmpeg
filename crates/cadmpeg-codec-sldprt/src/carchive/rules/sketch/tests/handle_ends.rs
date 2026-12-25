@@ -5,6 +5,7 @@ use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::feature::M12345;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{put_empty_cstring, put_f64s, put_u32};
+use cadmpeg_test_support::bytes::push_fields;
 
 fn with_version<T>(bytes: &[u8], version: u32, check: impl FnOnce(&mut Reader<'_>) -> T) -> T {
     read_with(bytes, Some(version), check)
@@ -119,10 +120,7 @@ fn a_context_plane_trailer_ends_with_a_small_word() {
 fn a_component_chain_in_an_in_context_plane_takes_its_map_indices() {
     let plane = |middle: &[u8]| {
         let mut bytes = declaration("moUnitComponent_c");
-        bytes.extend([2, 0, 0, 0]);
-        bytes.extend([0; 39]);
-        bytes.extend([0xff; 16]);
-        bytes.extend([0; 20]);
+        push_fields(&mut bytes, "02 00 00 00 00*39 ff*16 00*20");
         put_u32(&mut bytes, 0x71);
         put_u32(&mut bytes, 0x6a4a);
         bytes.extend([0, 0, 1, 0]);

@@ -4,6 +4,7 @@ use super::super::feature;
 use super::{feature_bytes, next_object};
 use crate::carchive::reader::Stop;
 use crate::test_support::carchive::{read_with, read_with_classes};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -353,23 +354,11 @@ fn a_folder_block_tail_before_11000_has_no_u32_zero_to_confirm_it() {
 fn fillet_own_bytes(count: u16) -> Vec<u8> {
     let mut own = vec![0_u8; 14];
     own.extend(count.to_le_bytes());
-    own.extend([0_u8; 4]);
-    own.extend(3_u32.to_le_bytes());
-    own.extend([0_u8; 10]);
-    own.extend(1_u32.to_le_bytes());
-    own.extend([0_u8; 16]);
-    own.extend(1_u32.to_le_bytes());
+    push_fields(&mut own, "00*4 u32:3 00*10 u32:1 00*16 u32:1");
     if count != 0 {
         own.extend(0x3b_u32.to_le_bytes());
     }
-    own.extend([0_u8; 2]);
-    own.extend(5_u32.to_le_bytes());
-    own.extend(1_u32.to_le_bytes());
-    own.extend(6_u32.to_le_bytes());
-    own.extend([0_u8; 16]);
-    own.extend(7_u32.to_le_bytes());
-    own.extend([0_u8; 30]);
-    own.extend(8_u32.to_le_bytes());
+    push_fields(&mut own, "00*2 u32:5 u32:1 u32:6 00*16 u32:7 00*30 u32:8");
     own
 }
 

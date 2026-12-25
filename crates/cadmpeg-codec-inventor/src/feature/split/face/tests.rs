@@ -2,6 +2,7 @@
 use crate::feature::operation::{Operation, SplitFaceTool};
 use crate::feature::split::tests::property_by_index;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::ids::mint;
 
 use crate::test_support::split::{
     boolean, face_fixture as fixture, face_item, set_kind, set_marker, set_slot,
@@ -622,7 +623,7 @@ fn sketch_face_fixture() -> (
     .expect("sketch id");
     let neutral_sketch = ReadSketch {
         id: sketch_id.clone(),
-        owner: FeatureId::mint("test:design:feature#sketch").expect("owner"),
+        owner: mint::<FeatureId>("test:design:feature#sketch"),
         name: None,
         frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
             axes.origin,
@@ -812,8 +813,7 @@ fn sketch_face_split_resolves_its_profile_wire_curves_and_keeps_result_body() {
 #[test]
 fn sketch_face_split_refuses_invalid_patch_controls_and_slot_five() {
     let (source, properties, ..) = sketch_face_fixture();
-    let curve_id = cadmpeg_ir::design::ids::SketchEntityId::mint("test:design:sketch-entity#c")
-        .expect("curve");
+    let curve_id = mint::<cadmpeg_ir::design::ids::SketchEntityId>("test:design:sketch-entity#c");
     let check = |feature: &PmDcFeature, props: &[PmDcFeatureProperty]| {
         split::noted(
             feature,
@@ -907,10 +907,9 @@ fn admit_sketch(
         },
         |_| None,
         |_| {
-            Some(vec![cadmpeg_ir::design::ids::SketchEntityId::mint(
+            Some(vec![mint::<cadmpeg_ir::design::ids::SketchEntityId>(
                 "test:design:sketch-entity#c",
-            )
-            .expect("curve")])
+            )])
         },
     )
 }

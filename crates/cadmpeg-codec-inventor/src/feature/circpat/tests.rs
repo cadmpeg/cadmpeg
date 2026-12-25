@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 use cadmpeg_ir::scalar::{Angle, FiniteReal};
@@ -137,9 +138,7 @@ fn a_circular_record_parses_its_tail_to_the_end_of_the_payload() {
 #[test]
 fn a_circular_mode_record_reads_its_value_and_the_values_after_it() {
     let mut bytes = content_at(7, 20, &[]);
-    bytes.extend_from_slice(&3i16.to_le_bytes());
-    bytes.extend_from_slice(&2u16.to_le_bytes());
-    bytes.extend_from_slice(&0xffff_ffffu32.to_le_bytes());
+    push_fields(&mut bytes, "i16:3 u16:2 u32:0xffffffff");
     let record = parse(&bytes, |ctx, source| {
         crate::feature::parse_circular_pattern_mode(ctx, source, 20)
     })

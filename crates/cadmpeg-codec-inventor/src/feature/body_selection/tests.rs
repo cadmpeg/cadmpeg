@@ -14,6 +14,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::NonZeroLength;
 use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::ids::mint;
 
 pub(crate) fn body(value: &str) -> BodyId {
     BodyId::mint(format!("test:model:body#{value}")).expect("synthetic body id")
@@ -108,7 +109,7 @@ fn partial_tools_and_aliased_tools_keep_the_whole_tool_selection_native() {
 
 #[test]
 fn split_and_body_motion_resolve_only_complete_distinct_selections() {
-    let plane = FeatureId::mint("test:model:feature#plane").expect("plane");
+    let plane = mint::<FeatureId>("test:model:feature#plane");
     let sources = [
         Operation::SplitBody {
             targets: BodyOperand::one("target".into()),
@@ -158,7 +159,7 @@ fn result_read(feature: FeatureId, wrappers: &[&str], native: &str) -> FeatureRe
 
 #[test]
 fn unresolved_result_wrappers_emit_the_pinned_loss() {
-    let feature = FeatureId::mint("test:model:feature#feature").expect("feature");
+    let feature = mint::<FeatureId>("test:model:feature#feature");
     let result = result_read(feature, &["target"], "selection");
     let operations = std::collections::BTreeMap::new();
     let losses = native_losses(std::slice::from_ref(&result), &operations, &HashMap::new());
@@ -856,9 +857,7 @@ fn body_mirror_pattern_seeds_resolve_with_the_wrapper_joins_and_stay_local_witho
         matches!(&seeds[0], Seed::Bodies(BodyOperand { decision: BodyDecision::Local { native, names }, .. }) if native == "group" && *names == ["target", "tool"])
     );
     let feature_seed = Operation::Pattern {
-        seeds: vec![Seed::Feature(
-            FeatureId::mint("test:model:feature#seed").expect("feature"),
-        )],
+        seeds: vec![Seed::Feature(mint::<FeatureId>("test:model:feature#seed"))],
         law: law(),
     };
     let losses = |operation, bodies: &HashMap<String, BodyId>| {
@@ -985,7 +984,7 @@ fn split_record(wrapper: &str) -> crate::feature::operation::Operation {
     crate::feature::operation::Operation::SplitBody {
         targets: crate::feature::maps::BodyOperand::one(wrapper.to_owned()),
         tool: crate::feature::operation::SplitTool::Plane {
-            plane: FeatureId::mint("test:model:feature#plane").expect("plane"),
+            plane: mint::<FeatureId>("test:model:feature#plane"),
         },
         extend: None,
     }
@@ -994,7 +993,7 @@ fn split_record(wrapper: &str) -> crate::feature::operation::Operation {
 fn plane_trim(wrapper: &str) -> Operation {
     Operation::TrimAtPlane {
         targets: BodyOperand::one(wrapper.into()),
-        plane: FeatureId::mint("test:model:feature#plane").expect("plane"),
+        plane: mint::<FeatureId>("test:model:feature#plane"),
         keep: TrimSide::Forward,
     }
 }
@@ -1114,7 +1113,7 @@ fn check_derived_selection(trim: bool, ordinal: u64, suppressed: Option<bool>, j
     let operation = if trim {
         Operation::TrimAtPlane {
             targets: BodyOperand::one(wrapper.clone()),
-            plane: FeatureId::mint("test:model:feature#plane").expect("plane"),
+            plane: mint::<FeatureId>("test:model:feature#plane"),
             keep: TrimSide::Forward,
         }
     } else {

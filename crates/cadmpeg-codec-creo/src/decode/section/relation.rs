@@ -464,6 +464,7 @@ mod tests {
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
     use cadmpeg_ir::scalar::{Angle, Length, PositiveReal};
+    use cadmpeg_test_support::ids::mint;
 
     fn entity(index: u32) -> SketchEntityId {
         SketchEntityId::mint(format!("creo:test:sketch_entity#{index}")).expect("identity grammar")
@@ -475,7 +476,7 @@ mod tests {
 
     fn relation(kind: SectionRelationKind) -> Option<SectionRelation> {
         SectionRelation::new(
-            SketchConstraintId::mint("creo:test:sketch_constraint#1").expect("identity grammar"),
+            mint::<SketchConstraintId>("creo:test:sketch_constraint#1"),
             kind,
             None,
         )

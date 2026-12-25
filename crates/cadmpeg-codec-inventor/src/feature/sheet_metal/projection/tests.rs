@@ -9,6 +9,8 @@ use crate::test_support::sheet_metal::Fixture;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::IdentityKey;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 #[derive(Clone)]
 struct TestFeature {
@@ -207,9 +209,7 @@ pub(in crate::feature::sheet_metal) fn flange_of(ordinal: u32, children: [u32; 3
     };
     let [plate, bend, corner] = children.map(|record| record + 1);
     let mut bytes = content_at(ordinal + 1, 29, &[]);
-    bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
+    push_fields(&mut bytes, "i32:-1 u16:2 u16:0x3000");
     for value in [3_u32, 1, 0, plate, bend, corner, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -1710,7 +1710,7 @@ fn a_bend_pairs_with_the_one_unattached_plate_that_precedes_it() {
         &[],
         &[],
     );
-    let id = FeatureId::mint("inventor:design:feature#plate").expect("feature");
+    let id = mint::<FeatureId>("inventor:design:feature#plate");
     let pair = |features: Vec<PmDcFeature>, precedes: bool| {
         let inventory = FeatureInventory {
             features,

@@ -16,6 +16,7 @@ use crate::feature::definitions::test_support::append_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
@@ -116,7 +117,7 @@ fn section_solver_saved_points_preserve_incidence_symmetry_and_duplicate_refusal
     assert_eq!(
         section_skamp_constraints(
             &saved_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -434,7 +435,7 @@ fn section_solver_saved_points_preserve_incidence_symmetry_and_duplicate_refusal
     assert_eq!(
         section_skamp_constraints(
             &saved_same_coordinate,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -471,7 +472,7 @@ fn section_solver_saved_points_preserve_incidence_symmetry_and_duplicate_refusal
     assert!(matches!(
         &section_skamp_constraints(
             &saved_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,

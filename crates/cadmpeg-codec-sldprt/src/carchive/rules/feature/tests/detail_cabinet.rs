@@ -2,6 +2,7 @@ use super::{feature_bytes, next_object};
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::detailcabinet;
 use crate::test_support::carchive::read_object;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn detail_cabinet(version: u32, fields: &[u8]) -> Vec<u8> {
     let mut bytes = feature_bytes(version);
@@ -111,9 +112,7 @@ fn a_detail_cabinet_at_10000_reads_a_bounded_link_tail() {
 #[test]
 fn a_detail_cabinet_link_tail_keeps_the_selector_option() {
     let mut fields = vec![1, 0, 7, 0];
-    fields.extend(1.0_f64.to_le_bytes());
-    fields.extend(1.0_f64.to_le_bytes());
-    fields.extend([0, 0, 1, 0]);
+    push_fields(&mut fields, "f64:1.0 f64:1.0 00 00 01 00");
     let mut bytes = detail_cabinet(10000, &fields);
     let expected_end = bytes.len();
     bytes.extend(next_object());

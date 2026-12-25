@@ -8,6 +8,7 @@ use crate::feature::operation::{
     BodyBoolean, Extent, ExtrudeOrigin, Operation, PlaneSource, Side, Termination,
 };
 use crate::test_support::sketch_curves::closed_spline_profile;
+use cadmpeg_test_support::bytes::push_fields;
 
 const UNREAD_SURFACE_FORM: u32 = 27;
 
@@ -896,13 +897,9 @@ fn push_f64s(bytes: &mut Vec<u8>, values: &[f64]) {
 #[test]
 fn parses_kernel_entity_link_work_plane_termination_flag_and_surface() {
     let mut link = Vec::new();
-    link.extend_from_slice(&0u32.to_le_bytes());
-    link.extend_from_slice(&0x1a6u16.to_le_bytes());
-    link.extend_from_slice(&107u32.to_le_bytes());
+    push_fields(&mut link, "u32:0 u16:0x1a6 u32:107");
     link.push(4);
-    link.extend_from_slice(&0x8000_013du32.to_le_bytes());
-    link.extend_from_slice(&3u32.to_le_bytes());
-    link.extend_from_slice(&38u32.to_le_bytes());
+    push_fields(&mut link, "u32:0x8000013d u32:3 u32:38");
     let parsed = parse(&link, |_, source| {
         crate::feature::parse_kernel_entity_link(source, 19).expect("kernel entity link")
     });

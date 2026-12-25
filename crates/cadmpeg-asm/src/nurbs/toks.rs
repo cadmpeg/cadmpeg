@@ -11,22 +11,24 @@ use crate::nurbs::reader::{checked_knot_layout, BsplineMarker, KnotLayout, Nulla
 use crate::sab::{lex_payload, Token};
 use std::ops::Range;
 
-pub(super) struct LexedPayload {
+pub(crate) struct LexedPayload {
     tokens: Vec<Token>,
     offsets: Vec<usize>,
 }
 
 impl LexedPayload {
-    pub(super) fn new(bytes: &[u8], int_width: RefWidth) -> Self {
+    pub(crate) fn new(bytes: &[u8], int_width: RefWidth) -> Self {
         let (tokens, offsets) = lex_payload(bytes, 0, int_width);
         Self { tokens, offsets }
     }
 
-    pub(super) fn tokens(&self) -> &[Token] {
+    pub(crate) fn tokens(&self) -> &[Token] {
         &self.tokens
     }
 
-    pub(super) fn offset(&self, position: usize) -> Option<usize> {
+    /// The byte offset of the tag of the token at `position`. The position
+    /// after the last token gives the end of the payload.
+    pub(crate) fn offset(&self, position: usize) -> Option<usize> {
         self.offsets.get(position).copied()
     }
 
@@ -48,18 +50,23 @@ impl LexedPayload {
     }
 }
 
-pub(super) fn read_payload<T>(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-    read: impl FnOnce(&mut Cur<'_>) -> Option<T>,
-) -> Option<T> {
-    let (tokens, offsets) = lex_payload(bytes, *position, int_width);
-    let mut cur = Cur::at(&tokens, 0);
-    let value = read(&mut cur)?;
-    *position = *offsets.get(cur.pos())?;
-    Some(value)
-}
+/// Modern and legacy spellings of the same intcurve construction.
+const INTCURVE_ALIASES: &[(&str, &str)] = &[
+    ("blend_int_cur", "bldcur"),
+    ("spring_int_cur", "blndsprngcur"),
+    ("exact_int_cur", "exactcur"),
+    ("law_int_cur", "lawintcur"),
+    ("off_int_cur", "offintcur"),
+    ("offset_int_cur", "offsetintcur"),
+    ("off_surf_int_cur", "offsurfintcur"),
+    ("para_silh_int_cur", "parasil"),
+    ("par_int_cur", "parcur"),
+    ("proj_int_cur", "projcur"),
+    ("surf_int_cur", "surfcur"),
+    ("int_int_cur", "surfintcur"),
+    ("skin_int_cur", "d5c2_cur"),
+    ("subset_int_cur", "subsetintcur"),
+];
 
 /// A cursor over one record's payload tokens.
 ///
@@ -202,6 +209,15 @@ impl<'a> Cur<'a> {
             return None;
         };
         Some(value)
+    }
+
+    /// Consume the two bounds of a range. Gives their values and the token
+    /// positions of the two numbers.
+    pub(super) fn take_range(&mut self) -> Option<([f64; 2], [usize; 2])> {
+        let low = self.take_range_value()?;
+        let low_position = self.pos - 1;
+        let high = self.take_range_value()?;
+        Some(([low, high], [low_position, self.pos - 1]))
     }
 
     pub(super) fn take_optional_range_value(&mut self) -> Option<Nullable<f64>> {
@@ -525,7 +541,7 @@ pub(super) fn cache_scope_from_owned<'t>(
 }
 
 fn canonical_intcurve_kind(name: &str) -> &str {
-    super::subtypes::INTCURVE_ALIASES
+    INTCURVE_ALIASES
         .iter()
         .find_map(|(modern, legacy)| (*legacy == name).then_some(*modern))
         .unwrap_or(name)
@@ -538,7 +554,7 @@ pub(super) fn find_owned_intcurve_subtype(toks: &[Token], modern: &str) -> Optio
     if modern.is_empty() {
         return None;
     }
-    let legacy = super::subtypes::INTCURVE_ALIASES
+    let legacy = INTCURVE_ALIASES
         .iter()
         .find_map(|(name, alias)| (*name == modern).then_some(*alias));
     let found = match legacy {
@@ -693,11 +709,40 @@ struct SubtypeDef {
     end: usize,
 }
 
+/// The name of the subtype definition that opens at token `at`. A definition
+/// opens as `SubtypeOpen` followed by an identifier other than `ref`, at any
+/// nesting depth. `{ref N}` names the `N`-th definition of the stream.
+#[must_use]
+pub fn definition_name(toks: &[Token], at: usize) -> Option<&str> {
+    match toks.get(at..)? {
+        [Token::SubtypeOpen, Token::Ident(name) | Token::SubIdent(name), ..] if name != "ref" => {
+            Some(name)
+        }
+        _ => None,
+    }
+}
+
+/// The record position and the token index of every subtype definition of a
+/// stream, in stream order.
+pub(crate) fn definitions(
+    records: &[crate::sab::Record],
+) -> impl Iterator<Item = (usize, usize)> + '_ {
+    records.iter().enumerate().flat_map(|(owner, record)| {
+        let tokens = &record.tokens;
+        let candidates = if tokens.has_subtype_open() {
+            0..tokens.len()
+        } else {
+            0..0
+        };
+        candidates
+            .filter(|&at| definition_name(tokens, at).is_some())
+            .map(move |at| (owner, at))
+    })
+}
+
 /// Token positions of the stream's subtype definitions, in stream order.
 ///
-/// A subtype definition opens as `SubtypeOpen` followed by an identifier other
-/// than `ref`, at any nesting depth; `{ref N}` references resolve to the `N`-th
-/// entry. Each entry holds the owning record's shared payload tokens and the
+/// `{ref N}` references resolve to the `N`-th entry. Each entry holds the owning record's shared payload tokens and the
 /// definition's token index within them, so resolution needs no side channel
 /// back to the record table.
 pub struct SubtypeTable {
@@ -770,18 +815,14 @@ impl SubtypeTable {
         for (pos, token) in record.tokens.iter().enumerate() {
             match token {
                 Token::SubtypeOpen => {
-                    let def_idx = match record.tokens.get(pos + 1) {
-                        Some(Token::Ident(name) | Token::SubIdent(name)) if name != "ref" => {
-                            let idx = defs.len();
-                            defs.push(SubtypeDef {
-                                tokens: record.tokens.clone(),
-                                start: pos,
-                                end: 0,
-                            });
-                            Some(idx)
-                        }
-                        _ => None,
-                    };
+                    let def_idx = definition_name(&record.tokens, pos).map(|_| {
+                        defs.push(SubtypeDef {
+                            tokens: record.tokens.clone(),
+                            start: pos,
+                            end: 0,
+                        });
+                        defs.len() - 1
+                    });
                     open_stack.push(def_idx);
                 }
                 Token::SubtypeClose => {
@@ -1074,12 +1115,38 @@ pub fn test_table(
 #[cfg(test)]
 mod tests {
     use super::{
-        cache_scope, lex_test_span, marker_at, owned_construction_subtype, owned_marker_positions,
-        owned_subtype_defs, subtype_refs, subtype_span, test_table, Cur,
+        cache_scope, find_owned_intcurve_subtype, lex_test_span, marker_at,
+        owned_construction_subtype, owned_marker_positions, owned_subtype_defs, subtype_refs,
+        subtype_span, test_table, Cur,
     };
     use crate::kernel_header::RefWidth;
     use crate::nurbs::reader::BsplineMarker;
     use crate::sab::Token;
+
+    /// A `defm_int_cur` record whose bend data nests a complete `int_int_cur`
+    /// construction is the deformable curve, not the intersection: the
+    /// intersection belongs to the construction the record embeds.
+    #[test]
+    fn a_nested_intcurve_construction_does_not_own_the_record() {
+        let tokens = [
+            Token::SubtypeOpen,
+            Token::Ident("defm_int_cur".into()),
+            Token::Long(0),
+            Token::SubtypeOpen,
+            Token::Ident("int_int_cur".into()),
+            Token::SubtypeClose,
+            Token::SubtypeClose,
+        ];
+        assert_eq!(
+            find_owned_intcurve_subtype(&tokens, "defm_int_cur"),
+            Some(0)
+        );
+        assert_eq!(find_owned_intcurve_subtype(&tokens, "int_int_cur"), None);
+        assert_eq!(
+            owned_construction_subtype(&tokens).as_deref(),
+            Some("defm_int_cur")
+        );
+    }
 
     #[test]
     fn subtype_reference_walk_refuses_depth_before_following_next_definition() {

@@ -9,6 +9,7 @@ use crate::sketch::{PmDcSketchEntityKind, PmDcSketchEntityPayload, AXIS_LINE_FLA
 use crate::test_support::sketch_relations::as_distance;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 
 fn distance_definition(axis: &[u32]) -> serde_json::Value {
     let distance = as_distance(&hinted_relation(0));
@@ -21,8 +22,7 @@ fn distance_definition(axis: &[u32]) -> serde_json::Value {
         std::collections::HashMap::from([(("segment", 7), &first), (("segment", 3), &second)]);
     let parameters = std::collections::HashMap::from([(
         "inventor:pmdc:parameter#segment-4".to_owned(),
-        cadmpeg_ir::design::ids::ParameterId::mint("inventor:test:parameter#1")
-            .expect("parameter id"),
+        mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:test:parameter#1"),
     )]);
     let axis_lines = axis.iter().map(|ordinal| native(*ordinal)).collect();
     let arena = DecodeArena::new();
@@ -78,8 +78,7 @@ fn a_projected_distance_to_an_axis_line_is_doubled() {
             2,
         );
         let parameter = crate::design::ReadParameter {
-            id: cadmpeg_ir::design::ids::ParameterId::mint("inventor:test:parameter#4")
-                .expect("parameter id"),
+            id: mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:test:parameter#4"),
             owner: None,
             name: "d0".into(),
             formula: crate::test_support::formula("1", &[]),

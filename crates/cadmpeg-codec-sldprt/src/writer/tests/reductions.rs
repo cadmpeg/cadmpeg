@@ -7,6 +7,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_test_support::ids::mint;
 
 use crate::SldprtCodec;
 
@@ -89,7 +90,7 @@ fn appearance_fields_beside_name_and_colour_are_named() {
     ir.model
         .appearances
         .push(cadmpeg_ir::appearance::Appearance {
-            id: cadmpeg_ir::ids::AppearanceId::mint("other:model:appearance#steel").unwrap(),
+            id: mint::<cadmpeg_ir::ids::AppearanceId>("other:model:appearance#steel"),
             name: Some("Steel".into()),
             asset_guid: Some("asset".into()),
             library_id: None,
@@ -253,7 +254,7 @@ fn the_colour_of_a_face_that_is_not_written_is_no_invalid_record() {
         .find(|surface| surface.id == face.surface)
         .unwrap();
     surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
-    let appearance = AppearanceId::mint("other:model:appearance#red").unwrap();
+    let appearance = mint::<AppearanceId>("other:model:appearance#red");
     ir.model.appearances.push(Appearance {
         id: appearance.clone(),
         name: None,
@@ -268,7 +269,7 @@ fn the_colour_of_a_face_that_is_not_written_is_no_invalid_record() {
         textures: Vec::new(),
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
-        id: AppearanceBindingId::mint("other:model:binding#red").unwrap(),
+        id: mint::<AppearanceBindingId>("other:model:binding#red"),
         target: AppearanceTarget::Face(face.id).into(),
         appearance,
         precedence: None,
@@ -291,8 +292,8 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
     let mut ir = written_cube();
     ir.design.parameters.push(DesignParameter {
-        id: cadmpeg_ir::design::ids::ParameterId::mint("other:design:parameter#unset").unwrap(),
-        scope: cadmpeg_ir::ids::ProductDefinitionId::mint("other:model:definition#part").unwrap(),
+        id: mint::<cadmpeg_ir::design::ids::ParameterId>("other:design:parameter#unset"),
+        scope: mint::<cadmpeg_ir::ids::ProductDefinitionId>("other:model:definition#part"),
         owner: None,
         position: None,
         name: None,
@@ -329,8 +330,7 @@ fn a_generated_units_member_is_named() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
     let mut ir = written_cube();
     ir.model.attributes.push(SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint("sldprt:metadata:source_linear_unit_code#0:10")
-            .unwrap(),
+        id: mint::<cadmpeg_ir::ids::AttributeId>("sldprt:metadata:source_linear_unit_code#0:10"),
         target: AttributeTarget::Document.into(),
         name: "source_linear_unit_code".into(),
         values: vec![Some(AttributeValue::Integer(0))],

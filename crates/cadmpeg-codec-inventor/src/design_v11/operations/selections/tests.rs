@@ -7,6 +7,7 @@ use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_test_support::ids::mint;
 
 const GROUP: &str = "inventor:pmdc:selection#synthetic";
 
@@ -41,7 +42,7 @@ fn input_edges_keep_their_selector_and_sample() {
     };
     let value = edges(&EdgeRead::Historical {
         edges: vec![InputEdge {
-            id: HistoricalEdgeId::mint("inventor:input-edge#synthetic-7").expect("id"),
+            id: mint::<HistoricalEdgeId>("inventor:input-edge#synthetic-7"),
             selector: 7,
             sample,
         }],
@@ -60,7 +61,7 @@ fn input_edges_keep_their_selector_and_sample() {
 
 #[test]
 fn generated_edges_keep_their_feature_and_local_name() {
-    let feature = FeatureId::mint("inventor:design:feature#producer").expect("id");
+    let feature = mint::<FeatureId>("inventor:design:feature#producer");
     let value = edges(&EdgeRead::Generated {
         edges: vec![GeneratedEdge {
             feature: feature.clone(),
@@ -165,7 +166,7 @@ fn input_faces_keep_their_selectors_and_the_items_that_did_not_join() {
     let value = faces(&FaceRead::Historical {
         faces: vec![InputFace {
             sample: None,
-            id: HistoricalFaceId::mint("inventor:input-face#synthetic-9").expect("id"),
+            id: mint::<HistoricalFaceId>("inventor:input-face#synthetic-9"),
             selector: 9,
         }],
         unresolved: vec!["inventor:pmdc:item#other".to_owned()],
@@ -195,7 +196,7 @@ fn a_joined_face_with_a_surface_states_only_that_surface_as_witness() {
     );
     let read = FaceRead::Historical {
         faces: vec![InputFace {
-            id: HistoricalFaceId::mint("inventor:input-face#synthetic-7").unwrap(),
+            id: mint::<HistoricalFaceId>("inventor:input-face#synthetic-7"),
             selector: 7,
             sample: Some(surface.clone()),
         }],

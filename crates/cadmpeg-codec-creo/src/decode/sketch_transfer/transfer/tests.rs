@@ -7,6 +7,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
+use cadmpeg_test_support::ids::mint;
 
 fn empty_section_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
@@ -118,9 +119,9 @@ fn a_saved_spline_without_a_unique_identifier_is_one_section_curve() {
 
 fn fixed_constraint() -> SectionRelation {
     SectionRelation::new(
-        SketchConstraintId::mint("creo:model:sketch_constraint#1").expect("constraint id"),
+        mint::<SketchConstraintId>("creo:model:sketch_constraint#1"),
         SectionRelationKind::Fixed {
-            entity: SketchEntityId::mint("creo:model:sketch_entity#1").expect("entity id"),
+            entity: mint::<SketchEntityId>("creo:model:sketch_entity#1"),
         },
         None,
     )
@@ -138,7 +139,7 @@ fn admit_constraint_row_appends_one_row() {
 }
 
 fn fixture() -> SectionEntity {
-    let entity = SketchEntityId::mint("creo:model:sketch_entity#1").expect("entity id");
+    let entity = mint::<SketchEntityId>("creo:model:sketch_entity#1");
     SectionEntity {
         id: entity,
         geometry: SectionGeometry::Native {

@@ -5,6 +5,7 @@
 use super::{ids, skeleton, Body, Facts, Numbering};
 use crate::test_support::cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 
 fn streams(bodies: usize) -> Vec<(String, Vec<u8>)> {
     streams_of_kinds(&vec![false; bodies])
@@ -395,10 +396,7 @@ fn a_top_plane_sketch_references_its_plane_with_the_plane_rotation() {
 fn the_origin_sketch_holds_the_plane_reference_trailer_of_native_origin_sketches() {
     let (resolved, _) = extruded_top_sketch();
     let mut trailer = 1.0_f64.to_le_bytes().to_vec();
-    trailer.extend([0, 0, 0]);
-    trailer.extend(4_u32.to_le_bytes());
-    trailer.extend((-7_i32).to_le_bytes());
-    trailer.extend(0_u32.to_le_bytes());
+    push_fields(&mut trailer, "00 00 00 u32:4 i32:-7 u32:0");
     trailer.extend(super::tree::ORIGIN_PLANE_REFERENCE.to_le_bytes());
     trailer.extend([0; 12]);
     let origin = cstring_at(&resolved, "Origin");

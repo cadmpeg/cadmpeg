@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn a_whole_length_direction_states_one_span_and_bound_counts() {
     let bound =
-        cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#synthetic-count")
-            .expect("parameter");
+        mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#synthetic-count");
     let second_bound =
-        cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#second-count")
-            .expect("parameter");
+        mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#second-count");
     let FeatureOperation::Pattern(value) = admit(&operation::Operation::Pattern {
         seeds: vec![operation::Seed::Feature(feature_id(
             "inventor:design:feature#seed",
@@ -99,11 +98,9 @@ fn a_circular_run_states_and_binds_its_angle_and_count() {
     use cadmpeg_ir::scalar::Angle;
 
     let parameter =
-        cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#synthetic-angle")
-            .expect("parameter");
+        mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#synthetic-angle");
     let count =
-        cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#synthetic-count")
-            .expect("parameter");
+        mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#synthetic-count");
     let spacing = |step: bool, bound: bool| {
         let mut operation = admit(&operation::Operation::Pattern {
             seeds: vec![operation::Seed::Feature(feature_id(

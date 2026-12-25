@@ -471,6 +471,7 @@ pub(super) fn named_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn bounded_cylinder_accepts_roundoff_but_rejects_a_skewed_rotation() {
@@ -572,12 +573,11 @@ mod tests {
     #[test]
     fn bounded_cylinder_reads_negative_41_corner_and_entity_reference() {
         let mut body = vec![0x18, 0x18, 0x12, 0x0f];
-        body.extend_from_slice(&[0x10, 0x10, 0x41, 0xd0, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0x18, 0x18, 0x28, 0xe8, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0xf7, 0x19, 0xe3]);
-        body.extend_from_slice(&[0x18, 0xe4, 0x10, 0xe4, 0x18, 0xe5, 0x0f, 0x18]);
-        body.extend_from_slice(&[0x18, 0x18, 0x41, 0xd0, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0x0f, 0xe3]);
+        push_fields(
+            &mut body,
+            "10 10 41 d0 00 00 00 00 00 00 18 18 28 e8 00 00 00 00 00 00 f7 19 e3 18 e4 10 e4 \
+                 18 e5 0f 18 18 18 41 d0 00 00 00 00 00 00 0f e3",
+        );
         let cache = scalar::ScalarCache::default();
         let layout =
             super::super::cylinder_frame_readers::compact_rotation_cylinder_body(&body, &cache)
@@ -596,12 +596,11 @@ mod tests {
     #[test]
     fn quarter_turn_envelope_reads_41_as_positive() {
         let mut body = vec![0x18, 0x18, 0x12, 0x0f];
-        body.extend_from_slice(&[0x18, 0x18, 0x41, 0xd0, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0x0f, 0x0f, 0x28, 0xf4, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0xf7, 0x19, 0xe3]);
-        body.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f]);
-        body.extend_from_slice(&[0x18, 0x18, 0x28, 0xd0, 0, 0, 0, 0, 0, 0]);
-        body.extend_from_slice(&[0x0f, 0xe3]);
+        push_fields(
+            &mut body,
+            "18 18 41 d0 00 00 00 00 00 00 0f 0f 28 f4 00 00 00 00 00 00 f7 19 e3 0f 18 e5 0f \
+                 18 e5 0f 18 18 28 d0 00 00 00 00 00 00 0f e3",
+        );
         let cache = scalar::ScalarCache::default();
         let layout = inline_body(&body, &cache).expect("quarter-turn cylinder");
         let Some(InlineSurfaceCarrier::Cylinder { frame, .. }) = layout.carrier else {
@@ -628,9 +627,7 @@ mod tests {
         scalar(&mut body, -5.0);
         scalar(&mut body, 3.0);
         scalar(&mut body, 5.0);
-        body.extend_from_slice(&[0x18, 0xe3]);
-        body.extend_from_slice(&[0x18, 0xe4, 0x0f, 0x18, 0x0f, 0x18, 0x10, 0x18, 0xe4]);
-        body.extend_from_slice(&[0x18, 0x18, 0x18]);
+        push_fields(&mut body, "18 e3 18 e4 0f 18 0f 18 10 18 e4 18 18 18");
         let mut compact = body.clone();
         compact.extend_from_slice(&[0x2f, 0x14, 0x00]);
         let last_radius = compact.len();
@@ -689,9 +686,7 @@ mod tests {
             scalar(&mut body, -5.0);
             scalar(&mut body, 3.0);
             scalar(&mut body, 5.0);
-            body.extend_from_slice(&[0x18, 0xe3]);
-            body.extend_from_slice(&[0x18, 0xe4, 0x0f, 0x18, 0x0f, 0x18, 0x10, 0x18, 0xe4]);
-            body.extend_from_slice(&[0x18, 0x18, 0x18]);
+            push_fields(&mut body, "18 e3 18 e4 0f 18 0f 18 10 18 e4 18 18 18");
             body
         };
         for trailer in [&[0xe1, 0xe3][..], &[0xe1, 0xf7, 0x17, 0xe3][..]] {

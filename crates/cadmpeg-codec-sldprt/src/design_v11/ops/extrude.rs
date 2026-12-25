@@ -1500,6 +1500,7 @@ fn length(value: f64) -> Option<Length> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn unread_termination_has_a_specific_loss() {
@@ -1507,7 +1508,7 @@ mod tests {
         assert!(losses.notes().is_empty());
         losses
             .termination_unread
-            .push(FeatureId::mint("sldprt:model:feature#synthetic").unwrap());
+            .push(mint::<FeatureId>("sldprt:model:feature#synthetic"));
         let notes = losses.notes();
         assert!(notes
             .iter()

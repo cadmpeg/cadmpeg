@@ -3,6 +3,8 @@ use super::*;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::test_fixtures::{content_at, parse, stamped_content};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 use crate::feature::node::{Node, Nodes};
 use crate::feature::operation::operands::{EdgeRead, FilletSet};
@@ -111,9 +113,7 @@ fn contour_attachment_has_the_extended_attachment_fields_and_one_final_byte() {
     for version in [29, 31] {
         let mut bytes = stamped_content(17, version, 8);
         reference_bytes(&mut bytes, 10);
-        bytes.extend_from_slice(&[1, 1, 1]);
-        bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
-        bytes.extend_from_slice(&0x8000_000c_u32.to_le_bytes());
+        push_fields(&mut bytes, "01 01 01 u32:0x8000000b u32:0x8000000c");
         bytes.push(7);
         let parsed = exact_record_with_shorter_form(
             &bytes,
@@ -191,9 +191,7 @@ fn contour_attachment_without_an_extension_ends_after_the_second_option_and_one_
 fn contour_attachment_validation_uses_the_extended_operand_types() {
     let mut bytes = stamped_content(17, 31, 8);
     reference_bytes(&mut bytes, 10);
-    bytes.extend_from_slice(&[1, 1, 1]);
-    bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_000c_u32.to_le_bytes());
+    push_fields(&mut bytes, "01 01 01 u32:0x8000000b u32:0x8000000c");
     bytes.push(0);
     let payload = decode(&bytes, CONTOUR_ATTACHMENT_TYPE, 31).expect("contour attachment");
     let located = Located::new(
@@ -448,7 +446,7 @@ fn corner_loss_input(family: &str) -> Node {
 
 fn unchanged_corner() -> Operation {
     Operation::Corner {
-        bend: FeatureId::mint("test:model:feature#bend").expect("bend identity"),
+        bend: mint::<FeatureId>("test:model:feature#bend"),
     }
 }
 

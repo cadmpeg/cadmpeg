@@ -8,6 +8,7 @@ use cadmpeg_ir::ids::{BodyId, LoopId, PointId, ProceduralCurveId, ProceduralSurf
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, Point, Vertex};
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::solids::source_less_cube;
 
 const EPS_COORD: f64 = 1.0e-9;
@@ -21,7 +22,7 @@ fn procedural_carriers_are_written_from_their_solved_cache() {
         panic!("cube surfaces are solved");
     };
     surface.geometry = SurfaceGeometry::Procedural {
-        construction: ProceduralSurfaceId::mint("other:model:surface-construction#0").unwrap(),
+        construction: mint::<ProceduralSurfaceId>("other:model:surface-construction#0"),
         cache: Some(solved),
     };
     let curve = &mut ir.geometry.curves[0];
@@ -29,7 +30,7 @@ fn procedural_carriers_are_written_from_their_solved_cache() {
         panic!("cube curves are solved");
     };
     curve.geometry = CurveGeometry::Procedural {
-        construction: ProceduralCurveId::mint("other:model:curve-construction#0").unwrap(),
+        construction: mint::<ProceduralCurveId>("other:model:curve-construction#0"),
         cache: Some(solved),
     };
     let losses = plan_losses(&ir);
@@ -86,9 +87,9 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
                 sum.z + corner.z / count,
             )
         });
-    let point = PointId::mint("other:model:point#pole").unwrap();
-    let vertex = VertexId::mint("other:model:vertex#pole").unwrap();
-    let pole_loop = LoopId::mint("other:model:loop#pole").unwrap();
+    let point = mint::<PointId>("other:model:point#pole");
+    let vertex = mint::<VertexId>("other:model:vertex#pole");
+    let pole_loop = mint::<LoopId>("other:model:loop#pole");
     ir.geometry.points.push(Point::new(
         point.clone(),
         FinitePoint3::new(centre).unwrap(),
@@ -180,7 +181,7 @@ fn display_mesh_groups_are_left_out_and_named() {
 fn a_body_the_encoder_cannot_write_is_left_out_and_the_others_are_written() {
     let mut ir = source_less_cube();
     let mut wire = ir.geometry.bodies[0].clone();
-    wire.id = BodyId::mint("other:model:body#wire").unwrap();
+    wire.id = mint::<BodyId>("other:model:body#wire");
     wire.kind = BodyKind::Wire;
     ir.geometry.bodies.push(wire);
     let losses = plan_losses(&ir);
@@ -202,7 +203,7 @@ fn a_procedural_surface_without_a_cache_leaves_its_body_out() {
     let mut ir = source_less_cube();
     let surface = ir.geometry.surfaces[0].id.as_str().to_owned();
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
-        construction: ProceduralSurfaceId::mint("other:model:surface-construction#0").unwrap(),
+        construction: mint::<ProceduralSurfaceId>("other:model:surface-construction#0"),
         cache: None,
     };
     let losses = plan_losses(&ir);
@@ -278,7 +279,7 @@ fn every_shell_of_a_region_is_written_in_its_shell_chain() {
     use cadmpeg_ir::topology::Shell;
     let mut ir = source_less_cube();
     let region = ir.geometry.regions[0].id.clone();
-    let second = ShellId::mint("other:model:shell#second").unwrap();
+    let second = mint::<ShellId>("other:model:shell#second");
     ir.geometry.shells.push(Shell::new(second.clone(), region));
     ir.geometry.regions[0].push_shell(second.clone());
     for face in ir.geometry.faces.iter_mut().skip(3) {
@@ -446,7 +447,7 @@ fn a_face_binding_whose_colour_differs_from_the_face_colour_is_named_and_the_bod
     let face = ir.geometry.faces[0].id.clone();
     ir.geometry.faces[0].color = Color::new(1.0, 0.0, 0.0, 1.0);
     let appearance = Appearance {
-        id: cadmpeg_ir::ids::AppearanceId::mint("other:model:appearance#blue").unwrap(),
+        id: mint::<cadmpeg_ir::ids::AppearanceId>("other:model:appearance#blue"),
         name: Some("Blue".into()),
         asset_guid: None,
         library_id: None,

@@ -3,6 +3,8 @@
 use crate::test_support::design::{line_entity, project_marker_sketches};
 use crate::test_support::history::history;
 use crate::test_support::records::history_feature;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 use crate::design_read::sketches::SketchEntity;
@@ -18,17 +20,11 @@ use crate::records::{
 
 fn profile_reference_plane_payload(with_component_frame: bool) -> Vec<u8> {
     let mut payload = b"moCompRefPlane_c".to_vec();
-    payload.extend([0; 11]);
-    payload.extend(2u32.to_le_bytes());
-    payload.extend(19u32.to_le_bytes());
-    payload.extend([0, 0, 3, 0]);
-    payload.extend([0; 27]);
-    payload.extend(1.0f64.to_le_bytes());
-    payload.extend([
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-        0x65,
-    ]);
-    payload.extend([0; 4]);
+    push_fields(
+        &mut payload,
+        "00*11 u32:2 u32:19 00 00 03 00 00*27 f64:1.0 00 00 00 04 00 00 00 f9 ff ff ff 00 00 \
+             00 00 65 00*4",
+    );
     if with_component_frame {
         let mut component = [0u8; 138];
         component[..4].copy_from_slice(&2u32.to_le_bytes());
@@ -98,9 +94,10 @@ fn lane_with_position_reference(position_source: u32) -> FeatureInputLane {
         object_id: ObjectId::from_value(7),
     });
     let trailer = 6 + "Hole".encode_utf16().count() * 2;
-    lane.native_payload[trailer..trailer + 8].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40]);
-    lane.native_payload[trailer + 8..trailer + 12].copy_from_slice(&7u32.to_le_bytes());
-    lane.native_payload[trailer + 48..trailer + 50].copy_from_slice(&[0, 0xc0]);
+    set_fields(
+        &mut lane.native_payload[trailer..],
+        "00 00 00 00 00 00 00 40 u32:7 @48 00 c0",
+    );
     lane.native_payload[trailer + 50..trailer + 54].copy_from_slice(&position_source.to_le_bytes());
     lane
 }
@@ -140,9 +137,7 @@ fn table_top_position_sketch() -> (
     payload.extend(profile_reference_plane_payload(false));
     let position_start = payload.len();
     let mut component = [0u8; 138];
-    component[..4].copy_from_slice(&3u32.to_le_bytes());
-    component[10..14].copy_from_slice(&2u32.to_le_bytes());
-    component[14] = 1;
+    set_fields(&mut component, "u32:3 @10 u32:2 01");
     for (index, value) in [1.0f64, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0]
         .into_iter()
         .chain([0.0, 0.0, 0.0, 1.0])
@@ -181,7 +176,7 @@ fn table_top_position_sketch() -> (
     marker_lane.sketch_entities.push(point);
 
     let position = crate::design_read::nodes::Node {
-        id: FeatureId::mint("synthetic:test:id#position-sketch").expect("identity grammar"),
+        id: mint::<FeatureId>("synthetic:test:id#position-sketch"),
         name: Some("Position".into()),
         suppressed: false,
         native_ref: "native-position-sketch".into(),

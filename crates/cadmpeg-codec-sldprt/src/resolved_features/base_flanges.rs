@@ -181,6 +181,7 @@ mod tests {
     use crate::test_support::history::bare_lane;
     use crate::test_support::history::classed_feature;
     use crate::test_support::history::history;
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::*;
     use crate::records::{FeatureInputName, ObjectId};
@@ -191,9 +192,7 @@ mod tests {
             bytes.extend_from_slice(&word.to_le_bytes());
         }
         bytes.extend_from_slice(&[0; ZERO_RUN]);
-        bytes.extend_from_slice(&0.5_f64.to_le_bytes());
-        bytes.extend_from_slice(&[0; 2]);
-        bytes.extend_from_slice(&0.25_f64.to_le_bytes());
+        push_fields(&mut bytes, "f64:0.5 00*2 f64:0.25");
         bytes.extend_from_slice(&[0; CLOSING_ZEROS]);
         bytes
     }
