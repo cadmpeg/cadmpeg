@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::{Identity, IdentityComponent};
 
 use crate::operation::{Operation, PrincipalPlane, Record as OperationRecord};
-use crate::sketch::record::{ConstraintRecord, SketchRecord};
+use crate::sketch::record::{ConstraintRecord, ProfileMarks, SketchRecord};
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
@@ -343,6 +343,7 @@ fn admit_compact_features(
                 minted_points: Vec::new(),
                 unstated_constraints: false,
                 unread_entities: true,
+                profile_marks: ProfileMarks::Settled,
             }))
         };
         ctx.charge_entities(1, "admit CATIA design feature")?;
