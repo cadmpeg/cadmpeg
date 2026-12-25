@@ -16,6 +16,7 @@ mod design_v11;
 mod display_precedence;
 mod distance_joints;
 mod drawing_facts;
+mod edge_sizes;
 mod expressions;
 mod free_vertex_incidence;
 mod geometry_depth;

@@ -379,6 +379,20 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 
 ---
 
+## CL-4800. Draft clone with a scale, with several sources, or with a fused result
+
+**Question.** Which neutral operation states a Draft clone whose `Scale` is not 1, whose `Objects` links more than one object, or whose `Fuse` or `ForceCompound` is true?
+
+**Known.** In `draft_clones.FCStd`, the clone with `Scale` (2, 1, 1) is twice as long as its source along the source's own X axis, and the clone of two objects is a compound of both. The clone of one object with a `Scale` of 1 is that object at the placement of the clone.
+
+**Need.** Saved clones with `Fuse` and `ForceCompound` true, and one of several sources that have placements of their own and a `Scale`.
+
+**Conflict.** None.
+
+**Note.** These clones remain native and emit `fcstd/feature.clone-not-transferred`.
+
+---
+
 ## SM-04. Outlines, offsets, and angles of a sheet-metal corner relief with no stored example
 
 **Question.** What do the `ReliefSketch` values `Circle-Scaled`, `Square-Scaled`, `Weld`, `Weld-Scaled`, and `Sketch` cut, in which directions do `XOffset` and `YOffset` move the relief, and where is its centre at a corner other than a convex one of 90 degrees?

@@ -1632,6 +1632,16 @@ properties are read has a sheet metal operation, or `feature.sheet-metal-not-tra
 The sheet-metal wall, corner relief, and flat pattern are the exceptions: §8 gives their neutral
 operations. A flat pattern that the decoder states is not a member of its Body.
 
+A Draft clone is a `Part::FeaturePython` whose Proxy is class `Clone` of module `draftobjects.clone`.
+`Objects` links the objects it copies, `Scale` is a factor for each axis, and `Shape` holds the
+shape of the one source with the clone's `Placement` in place of the source's. A clone with a
+`PathResource` is a resource of a CAM job (§11, CAM objects) and no design feature. Any other clone
+is a stored feature with a link to its source; the transform of the link is the clone's placement
+after the inverse of the source's. The decoder states the link only where `Objects` links one
+design object, each factor of `Scale` is 1, `Fuse` and `ForceCompound` are false, and the stored
+shape has the face count of the source and its moved vertices. Otherwise the clone is a native
+operation, and `feature.clone-not-transferred` names the cause.
+
 A Draft text outline is a `Part::Part2DObjectPython` object whose `Proxy` property is an
 `App::PropertyPythonObject` with `module` `draftobjects.shapestring` and `class` `ShapeString`.
 The object stores the text in `String`, `FontFile`, `Size`, and `Tracking`, and the filled faces
@@ -1744,6 +1754,20 @@ edge selection in `Base`; `false` uses the edge selection in `Base`. PartDesign 
 carries `FlipDirection` as an `App::PropertyBool` with absent value `false`; a direct `Bool=true`
 reverses the chamfer direction. Part `Fillet` and `Chamfer` do not use these PartDesign carriers;
 their `Base` and `Edges` properties provide the source edge selection and dimensions.
+The rows of `Edges` with the same two values are one set of the feature, in the order of their first
+row. A `Part::Fillet` row with two different radii is a set by itself: `radius1` is at the start of
+the edge's curve and `radius2` at its end, whichever way the faces go along the edge
+(`part_edge_sizes.FCStd`). An `Edges` property that repeats an edge, or that has a value that is not
+positive, states no sets. The feature is then a stored shape, and the decoder emits
+`feature.operand-not-transferred`.
+The first size of a chamfer with two sizes, and the distance of one with a distance and an angle, is
+on the first face of the edge in the order of the shape, for `Part::Chamfer` and for
+`PartDesign::Chamfer` without `FlipDirection`; `FlipDirection` puts it on the other face
+(`part_edge_sizes.FCStd`, `chamfer_sides.FCStd`). A neutral chamfer has it on the face whose loop
+goes along the edge in the edge's own direction. The edges whose first face goes along them against
+that direction are therefore a set of their own, with the opposite `flip`. Where the shape does not
+show the first face of each edge, the set has no `flip`, the native option `fcstd:FlipDirection`
+holds a true flag, and the decoder emits `feature.operand-not-transferred`.
 For a PartDesign chamfer with `ChamferType` index `1` or `2`, a `ProgramVersion` attribute whose
 value begins with `0` inverts the stored `FlipDirection` during restore. The stored value is
 used directly for index `0`, for `ProgramVersion` values beginning with `1`, and when the
@@ -3156,7 +3180,7 @@ Standalone Part revolutions create a new body, PartDesign revolutions join, and 
 subject to the first-feature rule of the extrusion section.
 
 Part and PartDesign fillets distinguish an explicit edge selection from the persisted all-edges
-mode and require a finite positive constant radius. Chamfers retain equal-distance,
+mode and require finite positive radii. Chamfers retain equal-distance,
 two-distance, and distance-angle dimensions plus the persisted reference-side reversal. Their
 linear dimensions must be finite and positive, and their angle must lie strictly between zero and
 180 degrees. An absent selection or invalid dimensional law remains an attributable native

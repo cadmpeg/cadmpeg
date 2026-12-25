@@ -45,6 +45,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use crate::design::clone::ReadClone;
 use crate::design::curve::ReadCurve;
 use crate::design::feature::{ReadFeature, ReadFuzzy};
 use crate::design::operation::ReadOperation;
@@ -1023,6 +1024,7 @@ fn feature(
                 )
                 | ReadOperation::Helix(_)
                 | ReadOperation::Import(_)
+                | ReadOperation::Clone(ReadClone { copy: Ok(_), .. })
                 | ReadOperation::Reverse(_)
         );
     Feature {
@@ -1065,7 +1067,11 @@ fn native(kind: &str) -> FeatureOperation {
 /// the operation is read, and the source's kind where it is not.
 fn operation(read: &ReadFeature) -> FeatureOperation {
     let family = match &read.operation {
-        ReadOperation::Stored | ReadOperation::Import(_) | ReadOperation::Binder(_) => {
+        ReadOperation::Clone(clone) if clone.copy.is_err() => return native(&read.kind),
+        ReadOperation::Stored
+        | ReadOperation::Import(_)
+        | ReadOperation::Binder(_)
+        | ReadOperation::Clone(_) => {
             return FeatureOperation::Stored {
                 bodies: Some(read.outputs.clone()),
                 tessellations: Vec::new(),
@@ -1093,8 +1099,8 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
         ReadOperation::HelicalSweep(_) => OperationFamily::HelicalSweep,
         ReadOperation::Primitive(_) | ReadOperation::Plane(_) => OperationFamily::Primitive,
         ReadOperation::Hole(_) => OperationFamily::Hole,
-        ReadOperation::Fillet(_) => OperationFamily::Fillet,
-        ReadOperation::Chamfer(_) => OperationFamily::Chamfer,
+        ReadOperation::Fillet(_) | ReadOperation::SizedFillet(_) => OperationFamily::Fillet,
+        ReadOperation::Chamfer(_) | ReadOperation::SizedChamfer(_) => OperationFamily::Chamfer,
         ReadOperation::Thickness(_) => OperationFamily::Shell,
         ReadOperation::Draft(_) => OperationFamily::Draft,
         ReadOperation::Combine(_) | ReadOperation::Compound(_) => OperationFamily::Combine,
