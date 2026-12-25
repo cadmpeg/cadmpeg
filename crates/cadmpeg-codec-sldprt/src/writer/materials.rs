@@ -34,12 +34,8 @@ impl<'a> Material<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum MaterialSkip {
-    /// The appearance states no base colour.
     NoBaseColor,
-    /// The part already has a body material; `SWObjects` holds one.
     SecondBodyMaterial,
-    /// The bound body shows another colour, or the binding names one instance
-    /// or state of the body.
     NotShown,
 }
 
@@ -157,7 +153,6 @@ pub(super) struct MaterialsPayload {
     pub(super) bytes: Vec<u8>,
     pub(super) cut: Vec<String>,
     pub(super) omitted: Vec<LossNote>,
-    /// The materials whose opacity the record does not hold.
     pub(super) opaque: Option<LossNote>,
 }
 
@@ -208,12 +203,6 @@ fn omitted_notes(skipped: &[(&str, MaterialSkip)], outcome: &str) -> Vec<LossNot
         .collect()
 }
 
-/// The `WriterMaterialsOmitted` notes of a write that keeps the retained
-/// `SWObjects` materials. An appearance or body that gives no material record
-/// is named unless the `baseline` decode skips it for the same reason or holds
-/// a material record from it: the retained records keep what the source
-/// stated, and [`retained_materials_kept`] names a changed record. Without a
-/// baseline every one is named, and the note says the write cannot tell.
 pub(super) fn retained_materials_omitted(ir: &CadIr, baseline: Option<&CadIr>) -> Vec<LossNote> {
     let current = swobjects_materials(ir);
     let Some(baseline) = baseline else {

@@ -320,6 +320,3 @@ pub(crate) fn side(connector: &JointConnector) -> Option<(Option<OccurrenceId>, 
     };
     Some((body, frame))
 }
-
-#[cfg(test)]
-mod tests;

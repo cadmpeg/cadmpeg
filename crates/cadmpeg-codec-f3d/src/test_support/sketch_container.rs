@@ -3,7 +3,6 @@
 
 use super::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
 
-/// A turn of 180 degrees about the x axis and a shift, row-major.
 pub(crate) const HALF_TURN: [[f64; 4]; 4] = [
     [1.0, 0.0, 0.0, 5.0],
     [0.0, -1.0, 0.0, 0.0],
@@ -11,7 +10,6 @@ pub(crate) const HALF_TURN: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// The type version of a sketch container.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum ContainerVersion {
     V15,
@@ -19,9 +17,6 @@ pub(crate) enum ContainerVersion {
     V18,
 }
 
-/// The primary record of the sketch container `index` and the header of its
-/// Geometry member. `component` is the component placement, `None` for the
-/// identity.
 pub(crate) fn sketch_container(
     version: ContainerVersion,
     index: u32,

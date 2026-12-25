@@ -8,8 +8,6 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 
 use super::current_members::EPS_ENDPOINT;
 
-/// The joints at the ends of each curve. Curve ends that are one point have
-/// one joint.
 pub(crate) fn joints(ends: impl IntoIterator<Item = [(f64, f64); 2]>) -> Vec<[usize; 2]> {
     let mut points = PointGrid::<(f64, f64), 2>::new(EPS_ENDPOINT);
     ends.into_iter()
@@ -17,16 +15,13 @@ pub(crate) fn joints(ends: impl IntoIterator<Item = [(f64, f64); 2]>) -> Vec<[us
         .collect()
 }
 
-/// The first listed member of an open chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FirstMember {
     reversed: bool,
-    /// The members that join its stored start and its stored end.
     pub(crate) beside: [Option<usize>; 2],
 }
 
 impl FirstMember {
-    /// The member of the open chain `links` that comes first in the list.
     pub(crate) fn of(links: &[Link]) -> Option<Self> {
         let at = (0..links.len()).min_by_key(|at| links[*at].curve)?;
         let reversed = links[at].reversed;
@@ -38,9 +33,6 @@ impl FirstMember {
         Some(Self { reversed, beside })
     }
 
-    /// Whether the walk that runs this member against its stored direction, or
-    /// along it where `against` is false, runs `member` of the same chain
-    /// against its own.
     pub(crate) fn runs_against(
         &self,
         links: &[Link],

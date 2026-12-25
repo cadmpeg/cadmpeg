@@ -33,7 +33,6 @@ pub(super) struct LengthValue {
 
 pub(super) struct Parameters {
     cells: BTreeMap<ParameterId, Cell>,
-    /// Why the sheet does not hold each other parameter.
     omitted: BTreeMap<ParameterId, String>,
 }
 
@@ -47,19 +46,13 @@ struct Cell {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CellSource {
-    /// The expression of the parameter.
     Formula,
-    /// The stored value in place of the expression.
     Stored,
-    /// The stored value of a reference dimension.
     Driven,
 }
 
 enum Unstated {
-    /// `FreeCAD` has no form for the expression.
     NoForm(String),
-    /// The expression has no value of the quantity of the parameter, so its
-    /// stored value is no value of it either.
     NoValue(String),
 }
 

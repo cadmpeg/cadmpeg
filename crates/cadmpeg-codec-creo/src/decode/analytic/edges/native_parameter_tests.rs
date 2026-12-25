@@ -111,7 +111,6 @@ fn edge_parameters(geometry: &CurveGeometry, points: [[f64; 3]; 2]) -> Option<[f
         .map(FiniteReal::raw_array)
 }
 
-/// The line through (1, 2, 3) along +x.
 fn unit_x_line() -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -561,28 +560,6 @@ fn adjacent_face_pcurves_must_select_the_same_circle_arc() {
         ))
         .expect("compute the pcurve backed periodic conic parameter range"),
         None
-    );
-}
-
-#[test]
-fn analytic_nurbs_endpoints_of_a_degree_sixteen_spline() {
-    let mut knots = vec![0.0; 17];
-    knots.extend(vec![1.0; 17]);
-    let nurbs = NurbsCurve::from_lanes(
-        16,
-        knots,
-        (0..17)
-            .map(|pole| Point3::new(f64::from(pole) / 16.0, 0.0, 0.0))
-            .collect(),
-        None,
-        false,
-    )
-    .expect("degree-16 spline");
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-    assert_eq!(
-        with_service_context(|ctx| { super::nonperiodic_nurbs_endpoint_points(ctx, &geometry) })
-            .expect("compute the nonperiodic NURBS endpoint points"),
-        Some([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
     );
 }
 

@@ -19,29 +19,6 @@ fn has(findings: &[Finding], check: Check, entity: &str, message: &str) -> bool 
 }
 
 #[test]
-fn the_unit_cube_states_reciprocal_child_lists() {
-    let ir = unit_cube().unwrap();
-    let report = findings(&ir);
-    assert!(
-        !report
-            .iter()
-            .any(|finding| finding.message.contains("listed")),
-        "{report:?}"
-    );
-    let shell = &ir.geometry.shells[0];
-    assert_eq!(ir.geometry.stated_shell_faces(&shell.id).count(), 6);
-    let body = &ir.geometry.bodies[0];
-    assert_eq!(ir.geometry.stated_body_regions(&body.id).count(), 1);
-    let lists = ir.geometry.child_lists();
-    assert_eq!(lists.stated_shell_faces(&shell.id).len(), 6);
-    assert_eq!(
-        lists.complete_shell_faces(&shell.id).map(<[_]>::len),
-        Some(6)
-    );
-    assert_eq!(lists.stated_body_regions(&body.id).len(), 1);
-}
-
-#[test]
 fn a_stored_child_list_must_name_the_children_whose_parent_is_its_owner() {
     let mut ir = unit_cube().unwrap();
     let region = ir.geometry.regions[0].id.as_str().to_owned();

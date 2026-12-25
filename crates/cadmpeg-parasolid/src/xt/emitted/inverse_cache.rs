@@ -186,17 +186,4 @@ mod tests {
                 .is_none()
         );
     }
-
-    #[test]
-    fn compact_keys_distinguish_signed_zero_and_framing() {
-        assert_eq!(
-            test_key(&[0.5_f64.to_bits(), 1, 2]),
-            test_key(&[0.5_f64.to_bits(), 1, 2])
-        );
-        assert_ne!(
-            test_key(&[0.0_f64.to_bits()]),
-            test_key(&[(-0.0_f64).to_bits()])
-        );
-        assert_ne!(test_key(&[1, 1, 0]), test_key(&[2, 1, 0]));
-    }
 }

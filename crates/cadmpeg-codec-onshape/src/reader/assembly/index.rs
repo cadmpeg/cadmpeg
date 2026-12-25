@@ -23,7 +23,6 @@ pub(super) struct Index<'a> {
     pub names: BTreeMap<(String, String, String), usize>,
     pub studios: BTreeMap<StudioKey, usize>,
     pub native_features: BTreeMap<(String, String), &'a Value>,
-    /// The `external` entries of each Part Studio.
     external: BTreeMap<StudioKey, Vec<Reference<'a>>>,
     pinned: String,
     document: String,

@@ -92,7 +92,6 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
     }
 }
 
-/// The stored directrix of a test extrusion.
 struct Directrix {
     degree: u32,
     knots: Vec<f64>,
@@ -100,13 +99,6 @@ struct Directrix {
     weights: Option<Vec<f64>>,
 }
 
-/// The unit cube with face 0 on a cacheless source extrusion along the second
-/// axis of its plane. `interval` and `bounds` state the directrix interval and
-/// the record U bounds; `directrix_of` receives the plane origin and axes.
-/// `pcurves` adds the line pcurves of the plane chart to the face.
-///
-/// Record bounds that reach past the interval map onto it, and the
-/// construction then states no revision form, so it cannot be reversed.
 fn source_extrusion_cube(
     interval: [f64; 2],
     bounds: Option<[f64; 2]>,
@@ -189,7 +181,6 @@ fn source_extrusion_cube(
     (ir, owner)
 }
 
-/// A line pcurve in the plane chart for each coedge of the face on `surface`.
 fn add_face_pcurves(
     ir: &mut CadIr,
     surface: &SurfaceId,
@@ -266,7 +257,6 @@ fn offset(origin: Point3, axis: Vector3, t: f64) -> Point3 {
     )
 }
 
-/// The degree-one directrix `D(s) = origin + (scale * s + shift) * along`.
 fn line(knots: [f64; 2], scale: f64, shift: f64) -> impl Fn(Point3, Vector3, Vector3) -> Directrix {
     move |origin, along, _| Directrix {
         degree: 1,
@@ -279,8 +269,6 @@ fn line(knots: [f64; 2], scale: f64, shift: f64) -> impl Fn(Point3, Vector3, Vec
     }
 }
 
-/// The cubic directrix `D(s) = origin + s * along` over `[start, end]` with one
-/// interior knot: its poles stand at the Greville abscissae.
 fn cubic_line(
     [start, end]: [f64; 2],
     interior: f64,
@@ -302,7 +290,6 @@ fn cubic_line(
     }
 }
 
-/// A directrix over `knots` that leaves the plane of the face.
 fn curved(
     degree: u32,
     knots: Vec<f64>,
@@ -333,8 +320,6 @@ fn curved(
     }
 }
 
-/// Writes `ir`, reads it back, and compares the written sweep with the model's
-/// evaluation of the source construction at the same parameters.
 fn assert_written_sweep_matches(ir: &CadIr, surface: &SurfaceId, parameters: &[f64]) -> CadIr {
     let (text, report) = write(ir);
     assert_eq!(text.matches("ADVANCED_FACE").count(), 6);
@@ -376,8 +361,6 @@ fn assert_written_sweep_matches(ir: &CadIr, surface: &SurfaceId, parameters: &[f
     decoded
 }
 
-/// The written sweep stands in the chart of the source for each way the source
-/// maps `u` to its directrix, and the face pcurves stay on it.
 #[test]
 fn a_source_extrusion_is_written_in_the_chart_the_model_evaluates() {
     type Case = (
@@ -387,7 +370,6 @@ fn a_source_extrusion_is_written_in_the_chart_the_model_evaluates() {
         Box<dyn Fn(Point3, Vector3, Vector3) -> Directrix>,
     );
     let cases: [Case; 5] = [
-        // No record bounds: `u` is the directrix parameter.
         (
             [-16.0, 16.0],
             None,
@@ -401,14 +383,12 @@ fn a_source_extrusion_is_written_in_the_chart_the_model_evaluates() {
             false,
             Box::new(cubic_line([-12.1, 13.3], 0.1)),
         ),
-        // The same without bounds.
         (
             [-12.1, 13.3],
             None,
             false,
             Box::new(cubic_line([-12.1, 13.3], 0.1)),
         ),
-        // Bounds that map affinely onto the interval.
         (
             [0.0, 64.0],
             Some([-16.0, 16.0]),
@@ -434,8 +414,6 @@ fn a_source_extrusion_is_written_in_the_chart_the_model_evaluates() {
     }
 }
 
-/// A rational directrix and a cubic one with an interior knot keep their shape
-/// and parameterization when mapped, reversed or unmoved.
 #[test]
 fn a_curved_source_directrix_is_written_in_the_chart_the_model_evaluates() {
     for (degree, inner, weights) in [
@@ -468,8 +446,6 @@ fn a_curved_source_directrix_is_written_in_the_chart_the_model_evaluates() {
     }
 }
 
-/// A directrix that runs along the sweep bounds no area, and an interval that
-/// leaves the knot domain states no sweep, so the face stays out.
 #[test]
 fn a_source_extrusion_with_no_exact_sweep_is_not_written() {
     let along_the_sweep = |origin: Point3, _: Vector3, sweep: Vector3| Directrix {
@@ -511,8 +487,6 @@ fn a_source_interval_one_ulp_past_the_knot_domain_is_written() {
     assert_written_sweep_matches(&ir, &surface, &[-7.0, 0.0, 10.0]);
 }
 
-/// The moved copy of a directrix does not stand for the curve of an edge that
-/// was not written.
 #[test]
 fn a_moved_directrix_that_an_edge_owns_is_still_reported() {
     let (mut ir, _) = source_extrusion_cube(
@@ -538,12 +512,8 @@ fn a_moved_directrix_that_an_edge_owns_is_still_reported() {
     );
 }
 
-/// Record bounds narrower than the interval leave the written knots on the
-/// directrix parameters, so each face pcurve still follows its 3D edge on the
-/// written surface.
 #[test]
 fn narrowed_record_bounds_keep_the_written_surface_under_its_pcurves() {
-    // The bounds cover the parameters of the face, inside the interval.
     let (ir, surface) = source_extrusion_cube(
         [-16.0, 16.0],
         Some([-10.0, 10.0]),

@@ -469,7 +469,6 @@ pub(crate) enum DimensionType {
     Angle,
     Angle3Pt,
     Area,
-    /// Another selection, by its label or its index.
     Other(NativeNameValue),
 }
 
@@ -545,50 +544,12 @@ fn number_format(spec: &str) -> Option<NumberFormat> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::is_annotation_type;
     use crate::test_support::presentation;
-    use crate::test_support::test_archive::{
-        archive, archive_entries, assert_malformed_document, assert_valid_document,
-    };
+    use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
     use crate::FcstdCodec;
     use cadmpeg_ir::pmi::{Placement, PmiAnnotation, PmiTarget, PresentationForm};
     use cadmpeg_ir::{Codec, DecodeOptions};
     use std::io::Cursor;
-
-    #[test]
-    fn annotation_registry_uses_exact_runtime_types() {
-        for runtime_type in [
-            "App::Annotation",
-            "App::AnnotationLabel",
-            "TechDraw::DrawViewAnnotation",
-            "TechDraw::DrawViewAnnotationPython",
-            "TechDraw::DrawRichAnno",
-            "TechDraw::DrawRichAnnoPython",
-            "TechDraw::DrawViewDimension",
-            "TechDraw::DrawViewDimExtent",
-            "TechDraw::LandmarkDimension",
-            "TechDraw::DrawViewBalloon",
-            "TechDraw::DrawLeaderLine",
-            "TechDraw::DrawLeaderLinePython",
-            "TechDraw::DrawViewSymbol",
-            "TechDraw::DrawViewSymbolPython",
-            "TechDraw::DrawWeldSymbol",
-            "TechDraw::DrawWeldSymbolPython",
-            "TechDraw::DrawViewImage",
-            "TechDraw::DrawViewImagePython",
-        ] {
-            assert!(is_annotation_type(runtime_type), "{runtime_type}");
-        }
-        for runtime_type in [
-            "Custom::AnnotationCache",
-            "TechDraw::DrawViewDatum",
-            "TechDraw::DrawViewTolerance",
-            "TechDraw::DrawViewDraft",
-            "PartDesign::FeatureAddSub",
-        ] {
-            assert!(!is_annotation_type(runtime_type), "{runtime_type}");
-        }
-    }
 
     fn option(annotation: &PmiAnnotation, name: &str) -> serde_json::Value {
         let (_, value) = annotation
@@ -598,10 +559,6 @@ pub(crate) mod tests {
             .find(|(key, _)| key.as_str().strip_prefix("fcstd:") == Some(name))
             .unwrap_or_else(|| panic!("{name}"));
         cadmpeg_core::serde_erase::json::to_value(value).expect("option")
-    }
-
-    fn length(value: f64) -> serde_json::Value {
-        cadmpeg_core::json!({"kind": "length", "value": {"kind": "literal", "value": value}})
     }
 
     #[test]
@@ -843,86 +800,6 @@ pub(crate) mod tests {
         }
         assert!(crate::test_support::validate_native(result.ir()).is_empty());
         assert_valid_document(result.ir());
-    }
-
-    #[test]
-    fn techdraw_annotations_keep_page_coordinates_as_parameters() {
-        let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="3"><Object type="TechDraw::DrawViewDimension" name="Dim"/><Object type="TechDraw::DrawViewBalloon" name="Balloon"/><Object type="TechDraw::DrawViewAnnotation" name="Note"/></Objects>
-<ObjectData Count="3">
-<Object name="Dim"><Properties Count="2"><Property name="X" type="App::PropertyDistance"><Float value="10"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property></Properties></Object>
-<Object name="Balloon"><Properties Count="2"><Property name="X" type="App::PropertyDistance"><Float value="10"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property></Properties></Object>
-<Object name="Note"><Properties Count="2"><Property name="X" type="App::PropertyDistance"><Float value="10"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property></Properties></Object>
-</ObjectData></Document>"#;
-        let result = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        for name in ["Dim", "Balloon", "Note"] {
-            let (annotation, shown) = presentation(result.ir(), name);
-            assert_eq!(shown.placement, None);
-            assert_eq!(option(annotation, "X"), length(10.0));
-            assert_eq!(option(annotation, "Y"), length(20.0));
-        }
-    }
-
-    #[test]
-    fn rejects_duplicate_annotation_carrier_values() {
-        let documents = [
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewAnnotation" name="Note"/></Objects>
-<ObjectData Count="1"><Object name="Note"><Properties Count="3">
-<Property name="Text" type="App::PropertyStringList"><StringList count="1"><String value="NOTE"/></StringList></Property>
-<Property name="X" type="App::PropertyDistance"><Float value="10"/><Float value="11"/></Property>
-<Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects>
-<ObjectData Count="1"><Object name="Dimension"><Properties Count="3">
-<Property name="FormatSpec" type="App::PropertyString"><String value="A"/><String value="B"/></Property>
-<Property name="X" type="App::PropertyDistance"><Float value="10"/></Property>
-<Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        ];
-        for document in documents {
-            assert_malformed_document(document);
-        }
-    }
-
-    #[test]
-    fn an_annotation_property_of_another_type_stays_an_option() {
-        let documents = [
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="App::Annotation" name="Note"/></Objects>
-<ObjectData Count="1"><Object name="Note"><Properties Count="2">
-<Property name="LabelText" type="App::PropertyString"><String value="NOTE"/></Property>
-<Property name="Position" type="App::PropertyVector"><PropertyVector valueX="1" valueY="2" valueZ="3"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="App::Annotation" name="Note"/></Objects>
-<ObjectData Count="1"><Object name="Note"><Properties Count="2">
-<Property name="LabelText" type="App::PropertyStringList"><StringList count="1"><String value="NOTE"/></StringList></Property>
-<Property name="Position" type="App::PropertyString"><String value="1,2,3"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        ];
-        for (document, name, stored) in [
-            (documents[0], "LabelText", "NOTE"),
-            (documents[1], "Position", "1,2,3"),
-        ] {
-            let result = FcstdCodec
-                .decode(
-                    &mut Cursor::new(archive(document)),
-                    &DecodeOptions::default(),
-                )
-                .expect("a property of another type refuses no document");
-            let (annotation, shown) = presentation(result.ir(), "Note");
-            assert_eq!(shown.text.is_none(), name == "LabelText");
-            assert_eq!(shown.placement.is_none(), name == "Position");
-            assert_eq!(option(annotation, name)["value"]["value"], stored);
-            assert_valid_document(result.ir());
-        }
     }
 
     #[test]

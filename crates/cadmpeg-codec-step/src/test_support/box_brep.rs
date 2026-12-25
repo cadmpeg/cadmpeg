@@ -5,14 +5,8 @@ use std::fmt::Write as _;
 
 #[derive(Clone, Copy)]
 pub(crate) enum BoxFaceUse {
-    /// `ADVANCED_FACE` with `same_sense` and bound orientation true: the
-    /// oriented normal points out of the box.
     Outward,
-    /// `ADVANCED_FACE` with `same_sense` and bound orientation false: the
-    /// oriented normal points into the box.
     InwardFlags,
-    /// An outward `ADVANCED_FACE` used through `ORIENTED_FACE(.F.)`: the
-    /// oriented normal points into the box.
     InwardOrientedFace,
 }
 

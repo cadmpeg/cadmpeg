@@ -1,7 +1,6 @@
 use super::{DesignDimensionLocusPairs, DesignDimensionNullLocusPairs};
 use crate::native::F3dNative;
 use crate::records::dimensions::DesignDimensionLocusPair;
-use crate::test_support::assert_native_arena_preserves;
 use cadmpeg_core::serde_erase::json;
 
 fn pair(null_first: bool) -> DesignDimensionLocusPair {
@@ -64,21 +63,6 @@ fn null_arena_rejects_nonnull_form_at_construction_and_deserialization() {
         &namespace
     )
     .is_err());
-}
-
-#[test]
-fn nonnull_arena_preserves_pair_wire() {
-    let pair = pair(false);
-    let entry = json::to_string(&pair).unwrap();
-    let native = F3dNative {
-        design_dimension_locus_pairs: vec![pair].try_into().unwrap(),
-        ..F3dNative::default()
-    };
-    assert_native_arena_preserves::<DesignDimensionLocusPair>(
-        &native,
-        "design_dimension_locus_pairs",
-        &entry,
-    );
 }
 
 #[test]

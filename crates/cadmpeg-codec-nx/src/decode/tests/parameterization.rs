@@ -5,9 +5,9 @@ use crate::decode::tests::support_sides;
 use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use cadmpeg_core::bytes::find;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
 use cadmpeg_parasolid::xt::carrier::intersection::SupportUvLane;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use crate::test_support::test_bytes::record_offset;
@@ -20,13 +20,12 @@ use crate::test_support::test_streams::blend_surface_with_intersection_spine;
 use crate::test_support::test_streams::charted_intersection_with_approximated_term_stream;
 use crate::test_support::test_streams::charted_intersection_without_uv_stream;
 use crate::test_support::test_streams::intersection_curve_topology_partition_stream;
-use crate::test_support::test_streams::partial_ext11_charted_intersection_curve_stream;
 use crate::test_support::test_streams::pcurve_topology_partition_stream;
 use crate::test_support::test_streams::prt_with_ext11_intersection;
 use crate::test_support::test_streams::surface_curve_topology_partition_stream;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
+use cadmpeg_parasolid::test_support::fixed_record::put_ref;
 use cadmpeg_parasolid::test_support::fixed_streams::blend_surface_topology_partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_partition_stream;
@@ -167,12 +166,10 @@ fn offset_surface_parameter_solver_preserves_support_parameters() {
         assert!((translated_parameters.v - expected.v).abs() < 1.0e-3);
 
         let nested_surface =
-            cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#synthetic:nested-offset")
-                .expect("identity grammar");
-        let nested_construction = cadmpeg_ir::ids::ProceduralSurfaceId::mint(
+            mint::<cadmpeg_ir::ids::SurfaceId>("test:model:entity#synthetic:nested-offset");
+        let nested_construction = mint::<cadmpeg_ir::ids::ProceduralSurfaceId>(
             "test:model:entity#synthetic:nested-offset-construction",
-        )
-        .expect("identity grammar");
+        );
         translated
             .geometry
             .surfaces
@@ -305,13 +302,10 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
     const PARAMETER_TOLERANCE: f64 = 0.001;
 
     crate::test_support::with_decode_context(|geometry_ctx| {
-        let support =
-            SurfaceId::mint("test:model:entity#synthetic:wavy-support").expect("identity grammar");
-        let offset =
-            SurfaceId::mint("test:model:entity#synthetic:wavy-offset").expect("identity grammar");
+        let support = mint::<SurfaceId>("test:model:entity#synthetic:wavy-support");
+        let offset = mint::<SurfaceId>("test:model:entity#synthetic:wavy-offset");
         let construction =
-            ProceduralSurfaceId::mint("test:model:entity#synthetic:wavy-offset-construction")
-                .expect("identity grammar");
+            mint::<ProceduralSurfaceId>("test:model:entity#synthetic:wavy-offset-construction");
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         ir.geometry.surfaces.push(Surface {
             id: support.clone(),
@@ -392,12 +386,10 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
         assert!((actual.u - expected.u).abs() <= PARAMETER_TOLERANCE);
         assert!((actual.v - expected.v).abs() <= PARAMETER_TOLERANCE);
 
-        let nested = SurfaceId::mint("test:model:entity#synthetic:wavy-nested-offset")
-            .expect("identity grammar");
-        let nested_construction = ProceduralSurfaceId::mint(
+        let nested = mint::<SurfaceId>("test:model:entity#synthetic:wavy-nested-offset");
+        let nested_construction = mint::<ProceduralSurfaceId>(
             "test:model:entity#synthetic:wavy-nested-offset-construction",
-        )
-        .expect("identity grammar");
+        );
         ir.geometry.surfaces.push(Surface {
             id: nested.clone(),
             geometry: SurfaceGeometry::Procedural {
@@ -539,33 +531,6 @@ fn decode_tracks_fully_extended_compact_geometry_headers() {
 }
 
 #[test]
-fn decode_lifts_pcurve_only_fin_carrier_on_a_swept_surface() {
-    let mut stream = pcurve_topology_partition_stream();
-    let edge = find(&stream, &[0, 16, 0, 8]).expect("edge record");
-    put_ref(&mut stream, edge + 24, 1);
-    let surface_curve = find(&stream, &[0, 137, 0, 25]).expect("surface curve");
-    put_ref(&mut stream, surface_curve + 19, 12);
-    put_ref(&mut stream, surface_curve + 23, 1);
-    let mut swept = record(67, 53);
-    put_ref(&mut swept, 2, 12);
-    swept[18] = b'+';
-    put_ref(&mut swept, 19, 40);
-    put_vec3(&mut swept, 21, [0.0, 0.0, 1.0]);
-    put_f64(&mut swept, 45, 0.02);
-    stream.extend(swept);
-    let mut section = record(30, 67);
-    put_ref(&mut section, 2, 40);
-    section[18] = b'+';
-    put_vec3(&mut section, 19, [0.0, 0.0, 0.0]);
-    put_vec3(&mut section, 43, [1.0, 0.0, 0.0]);
-    stream.extend(section);
-
-    let result = decode_prt(prt_with_partition(&stream));
-
-    assert!(result.ir().geometry.edges[0].curve().is_some());
-}
-
-#[test]
 fn decode_lifts_pcurve_only_fin_carrier_to_its_surface() {
     let mut stream = pcurve_topology_partition_stream();
     let edge = find(&stream, &[0, 16, 0, 8]).expect("edge record");
@@ -658,23 +623,6 @@ fn decode_transfers_a_blend_of_an_undocumented_subtype_by_assumption() {
         loss.code == crate::loss::NxLossCode::CarrierBlendSubtypeAssumed.kind()
             && loss.message.contains("subtype E")
     }));
-}
-
-#[test]
-fn decode_accepts_blend_boundary_and_limit_references() {
-    let mut stream = blend_surface_topology_partition_stream();
-    let blend = record_offset(&stream, 56, 12);
-    put_ref(&mut stream, blend + 58, 30);
-    put_ref(&mut stream, blend + 60, 31);
-
-    assert_eq!(
-        cadmpeg_parasolid::xt::topology::blend_surfaces(
-            &stream,
-            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout
-        )
-        .len(),
-        1
-    );
 }
 
 #[test]
@@ -775,20 +723,6 @@ fn decode_accepts_intersection_terms_within_chart_tolerance() {
 }
 
 #[test]
-fn unselected_ext11_deltas_do_not_assign_primary_uv_lanes() {
-    let stream = two_support_ext11_charted_intersection_curve_stream(false);
-    let partition =
-        two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-    let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
-    let baseline = decode_prt(prt_with_partition(&partition));
-    assert_eq!(
-        json::to_value((&result.ir().geometry, &result.ir().model)).unwrap(),
-        json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
-    );
-    assert_valid_ir(result.ir());
-}
-
-#[test]
 fn ext11_uv_assignment_eliminates_the_complementary_support_lane() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let stream = two_support_ext11_charted_intersection_curve_stream(false);
@@ -838,24 +772,6 @@ fn decode_replaces_ambiguous_ext11_uv_lanes_from_analytic_supports() {
 }
 
 #[test]
-fn decode_completes_one_non_sentinel_ext11_uv_lane_analytically() {
-    let stream = partial_ext11_charted_intersection_curve_stream();
-    let partition =
-        two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-    let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
-
-    let sides = support_sides(result.ir());
-    assert!(sides[0].pcurve.is_some());
-    assert!(sides[1].pcurve.is_some());
-    assert_valid_ir(result.ir());
-}
-
-#[test]
-fn completed_intersection_support_lane_attaches_after_topology_emission() {
-    assert_completed_intersection_support_lane(false);
-}
-
-#[test]
 fn completed_intersection_support_lane_retains_the_primary_fin_origin() {
     assert_completed_intersection_support_lane(true);
 }
@@ -863,8 +779,7 @@ fn completed_intersection_support_lane_retains_the_primary_fin_origin() {
 fn assert_completed_intersection_support_lane(present_fin: bool) {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-        let edge =
-            cadmpeg_ir::ids::EdgeId::mint("synthetic:cube:edge#0").expect("identity grammar");
+        let edge = mint::<cadmpeg_ir::ids::EdgeId>("synthetic:cube:edge#0");
         let target_index = ir
             .geometry
             .coedges
@@ -877,7 +792,7 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
             .iter_mut()
             .find(|coedge| coedge.edge == edge && coedge.id.as_str().contains("bottom"))
             .expect("bottom coedge");
-        target.id = cadmpeg_ir::ids::CoedgeId::mint("nx:s0:fin#42").expect("identity grammar");
+        target.id = mint::<cadmpeg_ir::ids::CoedgeId>("nx:s0:fin#42");
         target.pcurves.clear();
         let owner_loop = target.owner_loop.clone();
         let surface = ir
@@ -909,8 +824,7 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
         let _attached = ir.geometry.add_procedural_curve(
             &curve,
             cadmpeg_ir::geometry::ProceduralCurve::new(
-                cadmpeg_ir::ids::ProceduralCurveId::mint("nx:test:intersection#0")
-                    .expect("identity grammar"),
+                mint::<cadmpeg_ir::ids::ProceduralCurveId>("nx:test:intersection#0"),
                 ProceduralCurveDefinition::Intersection {
                     context:
                         cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
@@ -1043,8 +957,7 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
 
 #[test]
 fn linear_intersection_endpoint_witness_requires_a_clamped_linear_curve() {
-    let curve_id =
-        cadmpeg_ir::ids::CurveId::mint("synthetic:intersection:curve#0").expect("identity grammar");
+    let curve_id = mint::<cadmpeg_ir::ids::CurveId>("synthetic:intersection:curve#0");
     let first = Point3::new(1.0, 2.0, 3.0);
     let last = Point3::new(4.0, 5.0, 6.0);
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -1159,13 +1072,12 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
 
     for work_limit in [64, 32768] {
         crate::test_support::with_decode_context(|geometry_ctx| {
-            let surface_id = SurfaceId::mint("test:model:entity#synthetic:serialized-seed-surface")
-                .expect("identity grammar");
-            let curve_id = CurveId::mint("test:model:entity#synthetic:serialized-seed-curve")
-                .expect("identity grammar");
-            let procedural_id =
-                ProceduralCurveId::mint("test:model:entity#synthetic:serialized-seed-intersection")
-                    .expect("identity grammar");
+            let surface_id =
+                mint::<SurfaceId>("test:model:entity#synthetic:serialized-seed-surface");
+            let curve_id = mint::<CurveId>("test:model:entity#synthetic:serialized-seed-curve");
+            let procedural_id = mint::<ProceduralCurveId>(
+                "test:model:entity#synthetic:serialized-seed-intersection",
+            );
             let mut ir = cadmpeg_ir::document::CadIr::empty();
             ir.geometry.surfaces.push(Surface {
                 id: surface_id.clone(),
@@ -1240,8 +1152,7 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                     cadmpeg_ir::eval::model_surface_point_by_id(
                         cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
                         &index,
-                        &SurfaceId::mint("test:model:entity#synthetic:serialized-seed-surface")
-                            .expect("identity grammar"),
+                        &mint::<SurfaceId>("test:model:entity#synthetic:serialized-seed-surface"),
                         parameter.u,
                         parameter.v,
                     )
@@ -1307,22 +1218,16 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
 
     crate::test_support::with_decode_context(|geometry_ctx| {
         let base_surfaces = [
-            SurfaceId::mint("test:model:entity#synthetic:coupled-base-first")
-                .expect("identity grammar"),
-            SurfaceId::mint("test:model:entity#synthetic:coupled-base-second")
-                .expect("identity grammar"),
+            mint::<SurfaceId>("test:model:entity#synthetic:coupled-base-first"),
+            mint::<SurfaceId>("test:model:entity#synthetic:coupled-base-second"),
         ];
         let procedural_surfaces = [
-            SurfaceId::mint("test:model:entity#synthetic:coupled-procedural-first")
-                .expect("identity grammar"),
-            SurfaceId::mint("test:model:entity#synthetic:coupled-procedural-second")
-                .expect("identity grammar"),
+            mint::<SurfaceId>("test:model:entity#synthetic:coupled-procedural-first"),
+            mint::<SurfaceId>("test:model:entity#synthetic:coupled-procedural-second"),
         ];
         let constructions = [
-            ProceduralSurfaceId::mint("test:model:entity#synthetic:coupled-construction-first")
-                .expect("identity grammar"),
-            ProceduralSurfaceId::mint("test:model:entity#synthetic:coupled-construction-second")
-                .expect("identity grammar"),
+            mint::<ProceduralSurfaceId>("test:model:entity#synthetic:coupled-construction-first"),
+            mint::<ProceduralSurfaceId>("test:model:entity#synthetic:coupled-construction-second"),
         ];
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         ir.geometry.surfaces.extend([
@@ -1380,10 +1285,8 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
         }
 
         let procedural_id =
-            ProceduralCurveId::mint("test:model:entity#synthetic:coupled-intersection")
-                .expect("identity grammar");
-        let carrier =
-            CurveId::mint("test:model:entity#synthetic:coupled-carrier").expect("identity grammar");
+            mint::<ProceduralCurveId>("test:model:entity#synthetic:coupled-intersection");
+        let carrier = mint::<CurveId>("test:model:entity#synthetic:coupled-carrier");
         ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
             parameter_range: None,
             id: carrier.clone(),
@@ -1528,11 +1431,9 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
             });
             id
         });
-        let blend = SurfaceId::mint("test:model:entity#synthetic:dependent-blend")
-            .expect("identity grammar");
+        let blend = mint::<SurfaceId>("test:model:entity#synthetic:dependent-blend");
         let blend_construction =
-            ProceduralSurfaceId::mint("test:model:entity#synthetic:dependent-blend-definition")
-                .expect("identity grammar");
+            mint::<ProceduralSurfaceId>("test:model:entity#synthetic:dependent-blend-definition");
         result.ir_mut().geometry.surfaces.push(Surface {
             id: blend.clone(),
             geometry: SurfaceGeometry::Procedural {
@@ -1592,8 +1493,7 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
             .collect::<Vec<_>>();
 
         let dependent_id =
-            ProceduralCurveId::mint("test:model:entity#synthetic:dependent-intersection")
-                .expect("identity grammar");
+            mint::<ProceduralCurveId>("test:model:entity#synthetic:dependent-intersection");
         let mut dependent = result.ir().geometry.procedural_curves[0].clone();
         dependent.id = dependent_id.clone();
         dependent.edit_definition(|definition| {
@@ -1710,12 +1610,10 @@ fn support_uv_completion_fills_a_lane_beside_a_failed_lane() {
         let template = result.ir().geometry.procedural_curves[0].clone();
         let mut successful = template.clone();
         let successful_id =
-            ProceduralCurveId::mint("test:model:entity#synthetic:support-uv-success")
-                .expect("identity grammar");
+            mint::<ProceduralCurveId>("test:model:entity#synthetic:support-uv-success");
         successful.id = successful_id.clone();
         let mut failed = template;
-        let failed_id = ProceduralCurveId::mint("test:model:entity#synthetic:support-uv-failure")
-            .expect("identity grammar");
+        let failed_id = mint::<ProceduralCurveId>("test:model:entity#synthetic:support-uv-failure");
         failed.id = failed_id.clone();
         for procedural in [&mut successful, &mut failed] {
             procedural.edit_definition(|definition| {

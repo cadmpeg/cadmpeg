@@ -6,8 +6,6 @@ use cadmpeg_core::json;
 use cadmpeg_ir::codec::DecodeResult;
 use serde_json::Value;
 
-/// `name` with each of `rows` put in place of the parameter of that id in the
-/// feature `feature`, and a length variable `#v` and an angle variable `#a`.
 fn with_rows(name: &str, feature: &str, rows: &[Value]) -> DecodeResult {
     let bytes = projection::with_variables(
         &fixture(name),
@@ -154,7 +152,6 @@ fn an_unused_empty_part_selection_does_not_refuse_a_face_removal_shell() {
     review::validate(result);
 }
 
-/// Whether the operation of `feature` is refused over the value of `key`.
 fn refused(result: &DecodeResult, feature: &str, key: &str) -> bool {
     let subject = format!("subject: {feature}");
     result.report().losses.iter().any(|loss| {

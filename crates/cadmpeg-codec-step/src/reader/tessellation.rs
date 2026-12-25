@@ -549,10 +549,7 @@ pub(super) fn decode(
 }
 
 enum CoordinateAddressing {
-    /// The record states a PNINDEX list.
     PnIndex,
-    /// The record states no PNINDEX; these triangle indices name the
-    /// coordinates it uses, in ascending order.
     TriangleIndices(BTreeSet<u32>),
 }
 
@@ -575,11 +572,8 @@ const MAX_ITEM_PLACEMENTS: usize = 64;
 
 #[derive(Default)]
 struct AssociationWalk {
-    /// Items on the current path.
     active: BTreeSet<u64>,
-    /// The inherited placements already followed into each item.
     followed: BTreeMap<u64, BTreeSet<Option<[[u64; 4]; 3]>>>,
-    /// Items that passed `MAX_ITEM_PLACEMENTS` in this walk.
     crowded: BTreeSet<u64>,
 }
 
@@ -593,8 +587,6 @@ struct TessellationItemAssociator<'a, 'ctx, 'arena> {
     geometry: &'a GeometryData,
     placements: &'a mut BTreeMap<u64, Vec<Transform>>,
     unresolved_placements: &'a mut BTreeSet<u64>,
-    /// Items that some walk reached through more than
-    /// `MAX_ITEM_PLACEMENTS` placements.
     crowded_placements: &'a mut BTreeSet<u64>,
     body_context_items: &'a mut BTreeSet<u64>,
     mode: AssociationMode,

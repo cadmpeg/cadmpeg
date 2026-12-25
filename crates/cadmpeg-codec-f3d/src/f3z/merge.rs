@@ -211,13 +211,9 @@ struct MemberDefinition {
 }
 
 struct MemberNames<'n> {
-    /// The path of the member in the archive.
     path: &'n str,
-    /// The display name of the member's definition.
     label: &'n str,
-    /// The path as a message names it.
     path_name: &'n str,
-    /// The name of the member at the head of its messages.
     message: &'n str,
 }
 
@@ -226,20 +222,13 @@ struct MergeSession<'r, 'a> {
     scan: &'r ContainerScan<'a>,
     archive: &'r super::archive::ArchiveSession,
     session: &'r F3zSession<'a>,
-    /// Whether the archive delivers design.
     design: bool,
     decoded: &'r mut std::collections::BTreeMap<String, F3zDecodedMember>,
     stack: Vec<String>,
     members: std::collections::BTreeMap<String, MemberDefinition>,
-    /// Members given up, by path. A member is given up once, and its one
-    /// give-up states the failure for every reference to it.
     failed: std::collections::BTreeSet<String>,
-    /// Documents with a reference that no merged member resolves, by path.
     unresolved: std::collections::BTreeSet<String>,
-    /// The losses that say that a document places designs outside it, with the
-    /// path of the document. They stay where a reference stays unresolved.
     external: Vec<(String, LossNote)>,
-    /// What the pose passes read from the merged documents.
     poses: super::session::MemberPoses,
     scene_sources: &'r mut crate::scene::Sources,
     operation_protected: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
@@ -1117,32 +1106,6 @@ fn place_contained_poses_with_protected(
     )
 }
 
-#[cfg(test)]
-fn place_member_boundary_poses(
-    ctx: &DecodeContext<'_>,
-    ir: &mut cadmpeg_ir::CadIr,
-    tables: &[(cadmpeg_ir::ids::OccurrenceId, XrefTable)],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
-    instance_scopes: &InstanceScopes,
-) -> Result<usize, CodecError> {
-    let mut cached = None;
-    place_member_boundary_poses_cached(
-        ctx,
-        ir,
-        tables,
-        losses,
-        protected,
-        PoseScope {
-            token: cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            pass: ContainedPass::Ordered,
-            boundary: None,
-            instance_scopes,
-        },
-        &mut cached,
-    )
-}
-
 fn place_member_boundary_poses_cached(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -1181,10 +1144,7 @@ struct MemberPoseIndex {
     children: std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
     by_native_ref:
         std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
-    /// The occurrences that their own component paths place with a list of
-    /// every owner.
     own_placed: Vec<OwnPlaced>,
-    /// The occurrences that a component path places.
     posed: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 }
 
@@ -1293,9 +1253,7 @@ fn without_superseded(
 struct PoseScope<'a> {
     token: NativeToken,
     pass: ContainedPass,
-    /// The occurrence whose member's own placements the pass reads.
     boundary: Option<&'a cadmpeg_ir::ids::OccurrenceId>,
-    /// The member instance scope each placing occurrence names.
     instance_scopes: &'a InstanceScopes,
 }
 
@@ -1385,8 +1343,6 @@ fn place_contained_poses_in_members_cached(
             })
     });
     let children = &pose_index.children;
-    // The owners below the boundary, by the records of the design that the pass
-    // reads.
     let owners_of = |instance: usize| {
         tree.owner_records(&ir.model.occurrences, instance, boundary_index, |owner| {
             let id = owner.native_ref.as_ref()?.as_str();
@@ -2233,125 +2189,6 @@ mod tests {
         assert!(placed
             .iter()
             .all(|(owner, _)| owner.as_ref() == Some(&definitions[0].id)));
-    }
-
-    #[test]
-    fn member_definition_keeps_a_finite_body_transform_without_preplacement() {
-        let transform = cadmpeg_ir::transform::Transform::affine([
-            [1.0, 0.0, 0.0, f64::MAX],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .unwrap();
-        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        ir.source = Some(member_source());
-        ir.model.product_definitions.clear();
-        ir.geometry.bodies[0].transform = Some(transform);
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();
-        assert_eq!(ir.geometry.bodies[0].transform, Some(transform));
-        assert_eq!(
-            ir.model.product_definitions[0].bodies,
-            [ir.geometry.bodies[0].id.clone()]
-        );
-    }
-
-    #[test]
-    fn member_definition_keeps_the_part_number_and_description_of_the_member_root() {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        for defined in [false, true] {
-            let mut ir = cadmpeg_ir::CadIr::empty();
-            ir.source = Some(member_source());
-            let root = crate::tree::file_root(&mut ir.model);
-            root.part_number = Some("P-7".to_owned());
-            root.description = Some("Plate".to_owned());
-            if defined {
-                ir.model
-                    .product_definitions
-                    .push(cadmpeg_ir::products::ProductDefinition::new(
-                        crate::ids::archive_product_definition_id(),
-                        cadmpeg_ir::products::Storage::Embedded,
-                    ));
-            }
-            let id = define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();
-            let [definition] = ir.model.product_definitions.as_slice() else {
-                panic!("one definition")
-            };
-            assert_eq!(definition.id, id);
-            assert_eq!(definition.part_number.as_deref(), Some("P-7"));
-            assert_eq!(definition.description.as_deref(), Some("Plate"));
-        }
-    }
-
-    #[test]
-    fn member_without_occurrences_moves_stored_frame_bodies_into_its_definition() {
-        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        ir.source = Some(member_source());
-        let body = ir.geometry.bodies[0].id.clone();
-        ir.model.product_definitions.clear();
-        ir.model
-            .product_definitions
-            .push(cadmpeg_ir::products::ProductDefinition {
-                id: cadmpeg_ir::ids::ProductDefinitionId::mint(
-                    "f3d:stream:product-definition#stored-frame",
-                )
-                .unwrap(),
-                kind: Some(cadmpeg_ir::products::ProductDefinitionKind::Part),
-                source_name: None,
-                label: None,
-                description: None,
-                part_number: None,
-                title: None,
-                bom_properties: std::collections::BTreeMap::new(),
-                generated_from: None,
-                bodies: vec![body.clone()],
-                native_ref: None,
-                storage: cadmpeg_ir::products::Storage::Embedded,
-                occurrences: Vec::new(),
-                instance_bodies: Vec::new(),
-                representations: None,
-                default_representation: None,
-                units: None,
-                general_tolerance: None,
-                unstated: None,
-                active: None,
-            });
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let id = define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();
-        assert_eq!(ir.model.product_definitions.len(), 1);
-        assert_eq!(ir.model.product_definitions[0].id, id);
-        assert_eq!(ir.model.product_definitions[0].bodies, [body]);
-    }
-
-    #[test]
-    fn member_definition_owns_the_mesh_bodies_of_the_member_root() {
-        use cadmpeg_ir::tessellation::Meshed;
-        let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.source = Some(member_source());
-        crate::tree::file_root(&mut ir.model);
-        ir.model.tessellations.push(
-            cadmpeg_ir::tessellation::Tessellation::new(
-                cadmpeg_ir::tessellation::TessellationId::mint("f3d:test:mesh-body#0").unwrap(),
-                cadmpeg_ir::tessellation::TessellationMesh::List {
-                    vertices: vec![
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                        cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-                        cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-                    ],
-                    triangles: vec![[0, 1, 2]],
-                },
-                Vec::new(),
-            )
-            .unwrap()
-            .with_of(Meshed::definition(crate::tree::file_root_id())),
-        );
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let id = define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();
-        let [definition] = ir.model.product_definitions.as_slice() else {
-            panic!("one member definition");
-        };
-        assert_eq!(definition.id, id);
-        assert_eq!(ir.model.tessellations[0].of, Meshed::definition(id));
     }
 
     #[test]

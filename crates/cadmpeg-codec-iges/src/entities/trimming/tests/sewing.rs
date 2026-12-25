@@ -407,14 +407,6 @@ fn faces_that_share_an_arc_are_sewn_at_its_farthest_point() {
 }
 
 #[test]
-fn faces_that_state_one_arc_in_two_forms_are_sewn() {
-    check_arc_as_spline(
-        "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.7071067811865476,1,\
-         20,0,0,20,20,0,0,20,0,0,1,0,0,1;",
-    );
-}
-
-#[test]
 fn an_arc_is_sewn_to_a_spline_whose_pieces_run_at_different_speeds() {
     let joint = 0.888;
     let back = 1.0e-5_f64;

@@ -72,8 +72,6 @@ fn merge(choices: &mut BTreeMap<FaceId, Choice>, face: FaceId, incoming: Choice)
     }
 }
 
-/// The configuration whose exact name prefixes `key`, where that name is the
-/// only one that does.
 fn named_configuration<'a>(
     configurations: &'a [Configuration],
     key: &str,
@@ -284,14 +282,11 @@ fn own_word_runs(own: &[u8]) -> impl Iterator<Item = &[u8]> {
 }
 
 enum FaceScope {
-    /// The one face its identity object names, the identity it carries, and
-    /// whether the colour stored on that face confirms the join.
     Face {
         face: FaceId,
         identity: String,
         confirmed: bool,
     },
-    /// The identity it carries or the reason no face follows from it.
     Unresolved(String, &'static str),
 }
 

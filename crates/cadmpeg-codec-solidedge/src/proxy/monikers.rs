@@ -12,7 +12,6 @@ use crate::layout::{object_frame, topology_proxy};
 const FRAME_EXTENDED_FLAG: u32 = 0x8000_0000;
 const FRAME_FLAGS_OFFSET: usize = 8;
 const WORD: usize = 4;
-/// Bytes of one binary GUID.
 pub(crate) const GUID_BYTES: usize = 16;
 const PAIR_BYTES: usize = 8;
 /// Bytes of the fixed footer between the moniker payload and the first
@@ -113,8 +112,6 @@ fn header_start(bytes: &[u8]) -> Option<usize> {
     (bytes.get(start) == Some(&topology_proxy::MARKER_VALUE)).then_some(start)
 }
 
-/// The offsets of a counted array of `width`-byte items whose count stands at
-/// `pos` and whose items end at or before `limit`.
 fn counted_span(bytes: &[u8], pos: usize, limit: usize, width: usize) -> Option<Range<usize>> {
     let count = u64::from(View::u32_le_at(bytes, pos)?);
     let start = pos.checked_add(WORD)?;
@@ -122,8 +119,6 @@ fn counted_span(bytes: &[u8], pos: usize, limit: usize, width: usize) -> Option<
     Some(start..start.checked_add(count.checked_mul(width)?)?)
 }
 
-/// Read one counted list of `(guid_index, face_index)` pairs bounded by
-/// `limit`. Every `guid_index` must lie strictly below `guid_count`.
 fn read_pair_list(
     bytes: &[u8],
     pos: usize,

@@ -90,25 +90,15 @@ fn appearance(look: &Value) -> Option<(String, Value)> {
 }
 
 pub(crate) struct Looks<'a> {
-    /// The document's appearances: bodies by name, and faces.
     appearances: Option<&'a Value>,
-    /// The face looks of each body name, in document order.
     faces: BTreeMap<Option<&'a str>, Vec<&'a Value>>,
-    /// The document's material of each body name.
     materials: Option<&'a Map<String, Value>>,
-    /// The document's user materials.
     user_materials: &'a [Value],
-    /// The names of the hidden bodies.
     hidden: BTreeSet<&'a str>,
-    /// Whether the document records visibility.
     visibility: bool,
-    /// The appearance records by identity.
     records: BTreeMap<String, Value>,
-    /// The binding records.
     bindings: Vec<Value>,
-    /// The material name of each body that has one.
     assigned: Vec<(BodyId, String)>,
-    /// The recorded looks whose opacity is not in `[0, 1]`, by name.
     unread_opacities: BTreeSet<String>,
 }
 

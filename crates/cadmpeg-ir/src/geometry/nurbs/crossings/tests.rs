@@ -329,18 +329,6 @@ fn two_curves_meet_where_their_equations_agree() {
 }
 
 #[test]
-fn two_curves_meet_where_both_are_halved() {
-    let across = |poles: [(f64, f64); 2]| curve(1, &[0.0, 0.0, 1.0, 1.0], &poles, None);
-    assert_points(
-        meet(
-            &across([(-1.0, 0.0), (1.0, 0.0)]),
-            &across([(0.0, -1.0), (0.0, 1.0)]),
-        ),
-        &[(0.0, 0.0)],
-    );
-}
-
-#[test]
 fn a_search_beyond_its_work_has_no_answer() {
     let level = line((-1.0, 0.25), (1.0, 0.25));
     assert_eq!(

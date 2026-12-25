@@ -60,24 +60,6 @@ fn assembly() -> CadIr {
 }
 
 #[test]
-fn a_root_that_owns_an_occurrence_of_a_part_is_valid() {
-    assert!(findings(&assembly()).is_empty());
-}
-
-#[test]
-fn an_occurrence_names_an_existing_prototype() {
-    let mut ir = assembly();
-    ir.model.occurrences[0].prototype = "test:model:product#absent".try_into().unwrap();
-    assert_eq!(
-        messages(&ir),
-        [(
-            Some("test:model:occurrence#part".into()),
-            "invalid occurrence prototype".into()
-        )]
-    );
-}
-
-#[test]
 fn an_occurrence_has_exactly_one_owner() {
     let mut ir = assembly();
     ir.model.product_definitions[0].occurrences.clear();

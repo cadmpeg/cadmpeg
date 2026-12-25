@@ -20,7 +20,6 @@ pub(super) enum ReadOperands {
         target: ReadSelection,
         tools: ReadSelection,
     },
-    /// The `Shapes` of a fusion or a common of several objects, at least two.
     Peers(ReadSelection),
 }
 

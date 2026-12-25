@@ -58,7 +58,6 @@ fn record_end(record: &Entity51Record) -> usize {
 struct LinkedColor {
     color: Color,
     offset: usize,
-    /// The sequence of the attribute record that the colour record follows.
     parent_seq: u32,
 }
 

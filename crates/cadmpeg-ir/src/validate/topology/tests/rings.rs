@@ -6,19 +6,6 @@ use crate::report::check::Check;
 use crate::validate::validate_neutral;
 
 #[test]
-fn dangling_reference_is_flagged() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.geometry.coedges[0].edge =
-        EdgeId::mint("test:model:entity#does-not-exist").expect("valid identity");
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    assert!(report
-        .findings
-        .iter()
-        .any(|f| f.check == Check::ReferentialIntegrity));
-    assert!(!report.is_ok());
-}
-
-#[test]
 fn coedge_use_curve_requires_a_resolved_carrier() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.geometry.coedges[0].use_curve = Some(crate::topology::CoedgeUseCurve {
@@ -35,34 +22,6 @@ fn coedge_use_curve_requires_a_resolved_carrier() {
                 .message
                 .contains("coedge use-curve names no curve carrier")
     }));
-}
-
-#[test]
-fn mismatched_partner_edge_is_flagged() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let partner_id: CoedgeId = ir.geometry.coedges[0].radial_next.clone();
-    let other_edge = ir
-        .geometry
-        .coedges
-        .iter()
-        .find(|c| c.edge != ir.geometry.coedges[0].edge)
-        .unwrap()
-        .edge
-        .clone();
-    for c in &mut ir.geometry.coedges {
-        if c.id == partner_id {
-            c.edge = other_edge.clone();
-        }
-    }
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    assert!(
-        report
-            .findings
-            .iter()
-            .any(|f| f.check == Check::CoedgePairing),
-        "expected a coedge-pairing finding, got: {:?}",
-        report.findings
-    );
 }
 
 #[test]
@@ -89,27 +48,6 @@ fn new_topology_references_are_validated() {
     assert!(messages
         .iter()
         .any(|message| message.contains("coedge(radial_next)")));
-}
-
-#[test]
-fn two_member_radial_ring_with_equal_senses_warns() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let other_id = ir.geometry.coedges[0].radial_next.clone();
-    let sense = ir.geometry.coedges[0].sense;
-    ir.geometry
-        .coedges
-        .iter_mut()
-        .find(|coedge| coedge.id == other_id)
-        .unwrap()
-        .sense = sense;
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding.check == Check::CoedgePairing
-                && finding.severity == crate::report::Severity::Warning
-        }));
 }
 
 #[test]

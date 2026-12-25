@@ -9,9 +9,7 @@ const FIELD_START_PROBE_LIMIT: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RegistryTokenForm {
-    /// One direct byte in `00..7f`.
     Direct,
-    /// `80..8f` followed by one low byte, with a one-based decoded value.
     Compact,
     /// `90`, `a0..af`, or `f1` followed by a big-endian `u16`, with a
     /// one-based decoded value.

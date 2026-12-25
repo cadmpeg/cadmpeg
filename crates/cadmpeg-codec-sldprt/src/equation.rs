@@ -16,16 +16,13 @@ const MAX_DEPTH: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Token<'a, N> {
-    /// A name in double quotes.
     Name(N),
-    /// An unquoted run: a number and its unit, a function, or a name.
     Word(&'a str),
     Symbol(Symbol),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Symbol {
-    /// The mark of a displayed diameter or radius, before its number.
     Display,
     Comparison(&'static str),
     Sum(AddOp),
@@ -183,7 +180,6 @@ pub(crate) fn names(text: &str) -> Option<Vec<Name<'_>>> {
 pub(crate) enum Tree<'a, N> {
     Name(N),
     Word(&'a str),
-    /// The number after the mark of a displayed diameter or radius.
     Display(&'a str),
     Negate(Box<Self>),
     Sum(Box<Self>, Vec<(AddOp, Self)>),

@@ -293,7 +293,6 @@ pub fn placed_surface(
     })
 }
 
-/// Whether `transform` is a finite, right-handed rigid motion of the plane.
 fn is_proper_rigid_2d(transform: Transform2) -> bool {
     let [[a, b, _], [c, d, _]] = transform.affine_rows();
     (a * a + c * c - 1.0).abs() <= EPS_PROPER_RIGID_2D

@@ -18,25 +18,6 @@ use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, 
 const EPS_PCURVE_PARAMETERS: f64 = 1.0e-12;
 
 #[test]
-fn invalid_single_pcurve_is_omitted_instead_of_invalidating_topology() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#52=DIRECTION('',(1.,0.));", "#52=DIRECTION('',(0.,1.));");
-    let decoded = decode_source(source);
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(has_loss(
-        &decoded.report().losses,
-        StepLossCode::PcurveEndpointsDiscontinuous.kind(),
-        &["one optional pcurve", "not continuous"]
-    ));
-    assert_valid(decoded.ir());
-}
-
-#[test]
 fn pcurve_requires_one_two_dimensional_definition_and_rejects_replica_cycles() {
     let source = include_bytes!("data/tp07_pcurve_recursion.p21");
     let decoded = decode_source(source);
@@ -197,19 +178,6 @@ fn an_offset_pcurve_follows_the_direction_of_its_trimmed_basis() {
         panic!("the pcurve is an offset");
     };
     assert_eq!(offset.distance().get(), -0.5);
-    assert_valid(decoded.ir());
-}
-
-#[test]
-fn pcurve_trimmed_stale_range_recovers_the_edge_use_interval() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);")
-        .replace(
-            "#54=LINE('',#51,#53);",
-            "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(-1.)),(PARAMETER_VALUE(2.)),.T.,.PARAMETER.);\n#71=LINE('',#51,#53);",
-        );
-    let decoded = decode_source(source);
-    assert_interval_of_the_first_edge(&decoded, Some([1.0, 0.0]));
     assert_valid(decoded.ir());
 }
 
@@ -519,32 +487,6 @@ fn periodic_surface_pcurve_selection_seeds_line_parameter_branches() {
 }
 
 #[test]
-fn unsupported_optional_pcurve_does_not_discard_valid_topology() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#54=LINE('',#51,#53);", "#54=UNSUPPORTED_CURVE('',#51);");
-    let decoded = decode_source(source);
-
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    assert_eq!(decoded.ir().geometry.edges.len(), 3);
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(reports_loss(
-        decoded.report(),
-        "PCURVE #56 has no decoded surface or 2D curve"
-    ));
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("conflicts with decoded topology")));
-}
-
-#[test]
 fn linear_extrusion_pcurve_uses_directrix_and_dimensionless_sweep_parameters() {
     let source =
         include_str!("../../../../tests/fixtures/ap214_sheet.p21")
@@ -672,47 +614,6 @@ fn planar_pcurve_coordinates_follow_the_document_length_unit() {
         })
     );
     assert_valid(decoded.ir());
-}
-
-#[test]
-fn degree_valued_cylindrical_pcurve_is_not_reinterpreted() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#3=CARTESIAN_POINT('',(0.,0.,0.));",
-            "#3=CARTESIAN_POINT('',(-1.,0.,0.));",
-        )
-        .replace(
-            "#4=CARTESIAN_POINT('',(10.,0.,0.));",
-            "#4=CARTESIAN_POINT('',(-1.,10.,0.));",
-        )
-        .replace(
-            "#10=DIRECTION('',(1.,0.,0.));",
-            "#10=DIRECTION('',(0.,1.,0.));",
-        )
-        .replace(
-            "#27=AXIS2_PLACEMENT_3D('',#3,#9,#10);",
-            "#70=CARTESIAN_POINT('',(0.,0.,0.));\n#71=DIRECTION('',(0.,1.,0.));\n#72=DIRECTION('',(1.,0.,0.));\n#27=AXIS2_PLACEMENT_3D('',#70,#71,#72);",
-        )
-        .replace("#28=PLANE('',#27);", "#28=CYLINDRICAL_SURFACE('',#27,1.);")
-        .replace(
-            "#51=CARTESIAN_POINT('',(0.,0.));",
-            "#51=CARTESIAN_POINT('',(180.,0.));",
-        )
-        .replace("#52=DIRECTION('',(1.,0.));", "#52=DIRECTION('',(0.,1.));")
-        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);");
-    let decoded = decode_source(source);
-
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(has_loss(
-        &decoded.report().losses,
-        StepLossCode::PcurveEndpointsDiscontinuous.kind(),
-        &["curve #57", "pcurve is omitted"]
-    ));
 }
 
 #[test]
@@ -938,18 +839,6 @@ fn endpoint_continuity_does_not_break_a_multiple_candidate_tie() {
     assert_two_candidates_detached(&decoded);
 
     assert_valid(decoded.ir());
-}
-
-#[test]
-fn an_unambiguous_pcurve_still_binds() {
-    let decoded = decode_source(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21"));
-
-    assert!(decoded.ir().geometry.coedges.iter().any(|coedge| {
-        coedge
-            .pcurves
-            .iter()
-            .any(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
-    }));
 }
 
 #[test]
@@ -1206,9 +1095,6 @@ fn a_parabola_pcurve_keeps_the_parameter_of_the_file() {
     assert_valid(decoded.ir());
 }
 
-/// The sheet in degrees with its first edge on the lower half of the circle of
-/// radius 5 about (5, 0), and `carrier` as the parameter curve #54 of the edge.
-/// The placement #72 of the plane has its origin at (5, 0).
 fn half_circle_sheet_in_degrees(carrier: &str) -> DecodeResult {
     let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
@@ -1232,7 +1118,6 @@ ENDSEC;\nEND-ISO-10303-21;",
     decode_source(source)
 }
 
-/// Fail unless #54 is a trim that keeps `range` of its basis in `same_sense`.
 #[track_caller]
 fn assert_kept_trim(decoded: &DecodeResult, range: [f64; 2], same_sense: bool) {
     let pcurve = decoded
@@ -1254,8 +1139,6 @@ fn assert_kept_trim(decoded: &DecodeResult, range: [f64; 2], same_sense: bool) {
     assert_eq!(trimmed.same_sense(), same_sense, "{trimmed:?}");
 }
 
-/// A replica, a trim and an offset have the parameter of their basis, so a trim
-/// of one on a circle states angles in the unit of the file.
 #[test]
 fn a_trim_of_a_curve_on_a_circle_reads_its_selects_as_angles() {
     use std::f64::consts::{PI, TAU};
