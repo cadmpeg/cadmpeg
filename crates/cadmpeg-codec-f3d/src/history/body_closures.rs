@@ -65,72 +65,6 @@ pub(super) fn bodies_intersecting(
         .map(|v| v.into_iter().collect())
 }
 
-const LEVEL_FACE_SURFACE: u32 = 1 << 0;
-const LEVEL_LOOP_COEDGE_PCURVE: u32 = 1 << 1;
-const LEVEL_EDGE_CURVE: u32 = 1 << 2;
-const LEVEL_VERTEX_POINT: u32 = 1 << 3;
-const LEVEL_ALL: u32 =
-    LEVEL_FACE_SURFACE | LEVEL_LOOP_COEDGE_PCURVE | LEVEL_EDGE_CURVE | LEVEL_VERTEX_POINT;
-
-fn slot_in(slots: &crate::history_records::PagedSlots, slot: i64) -> bool {
-    slots.binary_search(&slot).is_ok()
-}
-
-fn needed_levels_mask(topology: &AsmHistoricalTopology, queries: &[&[i64]]) -> u32 {
-    if queries.iter().all(|q| q.is_empty()) {
-        return LEVEL_ALL;
-    }
-    let all_sorted = topology.bodies.in_key_order()
-        && topology.regions.in_key_order()
-        && topology.shells.in_key_order()
-        && topology.faces.in_key_order()
-        && topology.surfaces.in_key_order()
-        && topology.loops.in_key_order()
-        && topology.coedges.in_key_order()
-        && topology.pcurves.in_key_order()
-        && topology.edges.in_key_order()
-        && topology.curves.in_key_order()
-        && topology.vertices.in_key_order()
-        && topology.points.in_key_order();
-    if !all_sorted {
-        return LEVEL_ALL;
-    }
-    let mut mask = 0_u32;
-    for entities in queries {
-        for &slot in *entities {
-            if slot_in(&topology.bodies, slot)
-                || slot_in(&topology.regions, slot)
-                || slot_in(&topology.shells, slot)
-                || slot_in(&topology.faces, slot)
-            {
-                continue;
-            }
-            if slot_in(&topology.surfaces, slot) {
-                mask |= LEVEL_FACE_SURFACE;
-                continue;
-            }
-            if slot_in(&topology.loops, slot)
-                || slot_in(&topology.coedges, slot)
-                || slot_in(&topology.pcurves, slot)
-            {
-                mask |= LEVEL_LOOP_COEDGE_PCURVE;
-                continue;
-            }
-            if slot_in(&topology.edges, slot) || slot_in(&topology.curves, slot) {
-                mask |= LEVEL_EDGE_CURVE;
-                continue;
-            }
-            if slot_in(&topology.vertices, slot) || slot_in(&topology.points, slot) {
-                mask |= LEVEL_VERTEX_POINT;
-                continue;
-            }
-            // Unknown slot: keep full completeness check semantics.
-            return LEVEL_ALL;
-        }
-    }
-    mask
-}
-
 fn collect_queries_and_run(
     queries: &[&[i64]],
     mut walk: impl FnMut(&mut dyn FnMut(i64, i64)) -> Option<()>,
@@ -194,13 +128,11 @@ fn collect_queries_and_run(
 
 fn walk_body_faces(
     topology: &AsmHistoricalTopology,
-    include_surfaces: bool,
     mut reach: impl FnMut(i64, i64),
 ) -> Option<()> {
     let body_regions = KeyedRows::new(&topology.body_regions);
     let region_shells = KeyedRows::new(&topology.region_shells);
     let shell_faces = KeyedRows::new(&topology.shell_faces);
-    let face_surfaces = include_surfaces.then(|| KeyedRows::new(&topology.face_surfaces));
     for &body in &topology.bodies {
         reach(body, body);
         for &region in body_regions.members(body)? {
@@ -209,9 +141,6 @@ fn walk_body_faces(
                 reach(body, shell);
                 for &face in shell_faces.members(shell)? {
                     reach(body, face);
-                    if let Some(face_surfaces) = &face_surfaces {
-                        reach(body, face_surfaces.get(face)?.carrier);
-                    }
                 }
             }
         }
@@ -220,67 +149,21 @@ fn walk_body_faces(
 }
 
 /// Face-scoped body lookup walking only `body_regions -> region_shells -> shell_faces`.
+///
+/// Intentionally checks completeness only down to `shell_faces` (not lower loop, coedge,
+/// edge, vertex, or carrier tables). Used by `body_recipe_operands`, which only resolves
+/// face slots to owning bodies.
 pub(super) fn bodies_touching_faces(
     topology: &AsmHistoricalTopology,
     queries: &[&[i64]],
 ) -> Option<Vec<Vec<i64>>> {
-    collect_queries_and_run(queries, |reach| walk_body_faces(topology, false, reach))
+    collect_queries_and_run(queries, |reach| walk_body_faces(topology, reach))
 }
 
 pub(super) fn bodies_touching(
     topology: &AsmHistoricalTopology,
     queries: &[&[i64]],
 ) -> Option<Vec<Vec<i64>>> {
-    let mask = needed_levels_mask(topology, queries);
-    if mask & (LEVEL_LOOP_COEDGE_PCURVE | LEVEL_EDGE_CURVE | LEVEL_VERTEX_POINT) == 0 {
-        let include_surfaces = mask & LEVEL_FACE_SURFACE != 0;
-        return collect_queries_and_run(queries, |reach| {
-            walk_body_faces(topology, include_surfaces, reach)
-        });
-    }
-    if mask & (LEVEL_EDGE_CURVE | LEVEL_VERTEX_POINT) == 0 {
-        let body_regions = KeyedRows::new(&topology.body_regions);
-        let region_shells = KeyedRows::new(&topology.region_shells);
-        let shell_faces = KeyedRows::new(&topology.shell_faces);
-        let face_loops = KeyedRows::new(&topology.face_loops);
-        let loop_coedges = KeyedRows::indexed(&topology.loop_coedges);
-        let coedges = KeyedRows::indexed(&topology.coedge_topology);
-        let face_surfaces =
-            (mask & LEVEL_FACE_SURFACE != 0).then(|| KeyedRows::indexed(&topology.face_surfaces));
-        let coedge_pcurves = KeyedRows::new(&topology.coedge_pcurves);
-        return collect_queries_and_run(queries, |reach| {
-            for &body in &topology.bodies {
-                reach(body, body);
-                for &region in body_regions.members(body)? {
-                    reach(body, region);
-                    for &shell in region_shells.members(region)? {
-                        reach(body, shell);
-                        for &face in shell_faces.members(shell)? {
-                            reach(body, face);
-                            if let Some(face_surfaces) = &face_surfaces {
-                                let face_rank = face_surfaces.rank(face)?;
-                                reach(body, face_surfaces.at(face_rank).carrier);
-                            }
-                            for &loop_ in face_loops.members(face)? {
-                                reach(body, loop_);
-                                for &coedge in loop_coedges.members(loop_)? {
-                                    reach(body, coedge);
-                                    let rank = coedges.rank(coedge)?;
-                                    if let Some(pcurve) = coedge_pcurves
-                                        .get_at_rank(coedge, rank)
-                                        .and_then(|binding| binding.carrier)
-                                    {
-                                        reach(body, pcurve);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Some(())
-        });
-    }
     collect_queries_and_run(queries, |reach| {
         BodyClosures::new(topology).walk(&topology.bodies, reach)
     })
@@ -1260,14 +1143,9 @@ mod prh16b_tests {
     }
 
     #[test]
-    fn bodies_touching_faces_and_masked_walk_match_full_closure() {
+    fn bodies_touching_faces_matches_full_closure() {
         let topology = two_body_topology();
         let face_queries: [&[i64]; 3] = [&[1000], &[2000], &[1000, 2000]];
-        assert_eq!(
-            needed_levels_mask(&topology, &face_queries),
-            0,
-            "face-only queries should avoid deeper levels"
-        );
         let full = collect_queries_and_run(&face_queries, |reach| {
             BodyClosures::new(&topology).walk(&topology.bodies, reach)
         });
@@ -1486,5 +1364,108 @@ mod tests {
                 assert_eq!(cache.bodies_touching(&[&probe]), expected);
             }
         }
+    }
+
+    #[test]
+    fn bodies_touching_keeps_lower_completeness_checks_while_bodies_touching_faces_stops_at_faces()
+    {
+        let mut topology = AsmHistoricalTopology {
+            bodies: vec![101].into(),
+            regions: vec![102].into(),
+            shells: vec![103].into(),
+            faces: vec![104].into(),
+            loops: vec![105].into(),
+            coedges: vec![106].into(),
+            edges: vec![107].into(),
+            vertices: vec![108].into(),
+            surfaces: vec![109].into(),
+            points: vec![110].into(),
+            body_regions: vec![AsmHistoricalRelation {
+                owner_ref: 101,
+                member_refs: vec![102],
+            }]
+            .into(),
+            region_shells: vec![AsmHistoricalRelation {
+                owner_ref: 102,
+                member_refs: vec![103],
+            }]
+            .into(),
+            shell_faces: vec![AsmHistoricalRelation {
+                owner_ref: 103,
+                member_refs: vec![104],
+            }]
+            .into(),
+            shell_wire_edges: vec![AsmHistoricalRelation {
+                owner_ref: 103,
+                member_refs: vec![],
+            }]
+            .into(),
+            shell_free_vertices: vec![AsmHistoricalRelation {
+                owner_ref: 103,
+                member_refs: vec![],
+            }]
+            .into(),
+            face_loops: vec![AsmHistoricalRelation {
+                owner_ref: 104,
+                member_refs: vec![105],
+            }]
+            .into(),
+            loop_coedges: vec![AsmHistoricalRelation {
+                owner_ref: 105,
+                member_refs: vec![106],
+            }]
+            .into(),
+            coedge_topology: vec![AsmHistoricalCoedge {
+                coedge: 106,
+                owner_loop: 105,
+                edge: 107,
+                next: 106,
+                previous: 106,
+                radial_next: 106,
+            }]
+            .into(),
+            edge_vertices: vec![AsmHistoricalEdge {
+                edge: 107,
+                start_vertex: 108,
+                end_vertex: 108,
+            }]
+            .into(),
+            face_surfaces: vec![AsmHistoricalCarrierBinding {
+                entity: 104,
+                carrier: 109,
+            }]
+            .into(),
+            vertex_points: vec![AsmHistoricalCarrierBinding {
+                entity: 108,
+                carrier: 110,
+            }]
+            .into(),
+            ..Default::default()
+        };
+
+        assert_eq!(bodies_touching(&topology, &[&[104]]), Some(vec![vec![101]]));
+        assert_eq!(
+            bodies_touching_faces(&topology, &[&[104]]),
+            Some(vec![vec![101]])
+        );
+
+        let mut missing_surface = topology.clone();
+        missing_surface.face_surfaces.clear();
+        assert_eq!(bodies_touching(&missing_surface, &[&[104]]), None);
+        assert_eq!(
+            bodies_touching_faces(&missing_surface, &[&[104]]),
+            Some(vec![vec![101]])
+        );
+
+        let mut missing_point = topology.clone();
+        missing_point.vertex_points.clear();
+        assert_eq!(bodies_touching(&missing_point, &[&[104]]), None);
+        assert_eq!(
+            bodies_touching_faces(&missing_point, &[&[104]]),
+            Some(vec![vec![101]])
+        );
+
+        topology.shell_faces.clear();
+        assert_eq!(bodies_touching_faces(&topology, &[&[104]]), None);
     }
 }

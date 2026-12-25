@@ -1027,33 +1027,36 @@ impl CachedBodyClosures {
         seed_rel(&topology.loop_coedges, &mut out.loop_coedges);
         out.coedges.reserve(topology.coedge_topology.len());
         for row in &topology.coedge_topology {
-            out.coedges.entry(row.coedge).or_insert(row.edge);
+            out.coedges.insert(row.coedge, row.edge);
         }
         out.edges.reserve(topology.edge_vertices.len());
         for row in &topology.edge_vertices {
             out.edges
-                .entry(row.edge)
-                .or_insert([row.start_vertex, row.end_vertex]);
+                .insert(row.edge, [row.start_vertex, row.end_vertex]);
         }
         out.face_surfaces.reserve(topology.face_surfaces.len());
         for row in &topology.face_surfaces {
-            out.face_surfaces.entry(row.entity).or_insert(row.carrier);
+            out.face_surfaces.insert(row.entity, row.carrier);
         }
         out.edge_curves.reserve(topology.edge_curves.len());
         for row in &topology.edge_curves {
             if let Some(carrier) = row.carrier {
-                out.edge_curves.entry(row.entity).or_insert(carrier);
+                out.edge_curves.insert(row.entity, carrier);
+            } else {
+                out.edge_curves.remove(&row.entity);
             }
         }
         out.coedge_pcurves.reserve(topology.coedge_pcurves.len());
         for row in &topology.coedge_pcurves {
             if let Some(carrier) = row.carrier {
-                out.coedge_pcurves.entry(row.entity).or_insert(carrier);
+                out.coedge_pcurves.insert(row.entity, carrier);
+            } else {
+                out.coedge_pcurves.remove(&row.entity);
             }
         }
         out.vertex_points.reserve(topology.vertex_points.len());
         for row in &topology.vertex_points {
-            out.vertex_points.entry(row.entity).or_insert(row.carrier);
+            out.vertex_points.insert(row.entity, row.carrier);
         }
         out
     }
@@ -2177,5 +2180,148 @@ mod cached_closure_tests {
                 assert_eq!(cached.body_closure(&topo, body), fresh_closure(&topo, body));
             }
         }
+    }
+
+    #[test]
+    fn cached_body_closures_uses_last_row_semantics_for_duplicate_keys() {
+        let topology = AsmHistoricalTopology {
+            bodies: vec![101].into(),
+            regions: vec![102].into(),
+            shells: vec![103].into(),
+            faces: vec![104].into(),
+            loops: vec![105].into(),
+            coedges: vec![106].into(),
+            edges: vec![107].into(),
+            vertices: vec![108].into(),
+            surfaces: vec![109, 209].into(),
+            curves: vec![700].into(),
+            pcurves: vec![800].into(),
+            points: vec![110, 210].into(),
+            body_regions: vec![AsmHistoricalRelation {
+                owner_ref: 101,
+                member_refs: vec![102],
+            }]
+            .into(),
+            region_shells: vec![AsmHistoricalRelation {
+                owner_ref: 102,
+                member_refs: vec![103],
+            }]
+            .into(),
+            shell_faces: vec![AsmHistoricalRelation {
+                owner_ref: 103,
+                member_refs: vec![104],
+            }]
+            .into(),
+            shell_wire_edges: vec![AsmHistoricalRelation {
+                owner_ref: 103,
+                member_refs: vec![],
+            }]
+            .into(),
+            shell_free_vertices: vec![AsmHistoricalRelation {
+                owner_ref: 103,
+                member_refs: vec![],
+            }]
+            .into(),
+            face_loops: vec![AsmHistoricalRelation {
+                owner_ref: 104,
+                member_refs: vec![105],
+            }]
+            .into(),
+            loop_coedges: vec![AsmHistoricalRelation {
+                owner_ref: 105,
+                member_refs: vec![106],
+            }]
+            .into(),
+            coedge_topology: vec![
+                AsmHistoricalCoedge {
+                    coedge: 106,
+                    owner_loop: 105,
+                    edge: 999,
+                    next: 106,
+                    previous: 106,
+                    radial_next: 106,
+                },
+                AsmHistoricalCoedge {
+                    coedge: 106,
+                    owner_loop: 105,
+                    edge: 107,
+                    next: 106,
+                    previous: 106,
+                    radial_next: 106,
+                },
+            ]
+            .into(),
+            edge_vertices: vec![
+                AsmHistoricalEdge {
+                    edge: 107,
+                    start_vertex: 998,
+                    end_vertex: 998,
+                },
+                AsmHistoricalEdge {
+                    edge: 107,
+                    start_vertex: 108,
+                    end_vertex: 108,
+                },
+            ]
+            .into(),
+            face_surfaces: vec![
+                AsmHistoricalCarrierBinding {
+                    entity: 104,
+                    carrier: 109,
+                },
+                AsmHistoricalCarrierBinding {
+                    entity: 104,
+                    carrier: 209,
+                },
+            ]
+            .into(),
+            edge_curves: vec![
+                AsmHistoricalOptionalCarrierBinding {
+                    entity: 107,
+                    carrier: Some(700),
+                },
+                AsmHistoricalOptionalCarrierBinding {
+                    entity: 107,
+                    carrier: None,
+                },
+            ]
+            .into(),
+            coedge_pcurves: vec![
+                AsmHistoricalOptionalCarrierBinding {
+                    entity: 106,
+                    carrier: Some(800),
+                },
+                AsmHistoricalOptionalCarrierBinding {
+                    entity: 106,
+                    carrier: None,
+                },
+            ]
+            .into(),
+            vertex_points: vec![
+                AsmHistoricalCarrierBinding {
+                    entity: 108,
+                    carrier: 110,
+                },
+                AsmHistoricalCarrierBinding {
+                    entity: 108,
+                    carrier: 210,
+                },
+            ]
+            .into(),
+            ..Default::default()
+        };
+
+        let cached = CachedBodyClosures::from_topology(&topology);
+        assert_eq!(
+            cached.body_closure(&topology, 101),
+            fresh_closure(&topology, 101)
+        );
+        let closure = cached.body_closure(&topology, 101).unwrap();
+        assert!(closure.contains(&209));
+        assert!(!closure.contains(&109));
+        assert!(closure.contains(&210));
+        assert!(!closure.contains(&110));
+        assert!(!closure.contains(&700));
+        assert!(!closure.contains(&800));
     }
 }
