@@ -290,11 +290,12 @@ fn assert_revolve_losses(
         .map(|selection| selection(&group))
         .into_iter()
         .collect::<Vec<_>>();
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:scope#8"),
         DesignScopePayload::Revolve(None),
         8,
-    );
+    )
+    .unwrap();
     let stored = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "operation": "new_body", "operation_offset": 1,
         "angle": 1.2, "angle_record_index": 20, "angle_offset": 2
@@ -357,11 +358,12 @@ fn a_revolve_of_selected_curves_reports_the_coincident_direction_that_it_assumes
 fn a_loft_section_of_a_ring_reports_the_coincident_direction_that_it_assumes() {
     let (placements, sketches, sketch_entities, curves) = sketch_of(rectangle_with_a_twin_side());
     let (archive, _, headers, entities) = fixture_with_member_ring(&[1, 2, 3, 4, 5], [0, 1, 1]);
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:scope#7"),
         DesignScopePayload::Loft(None),
         7,
-    );
+    )
+    .unwrap();
     let resolution = SketchProfileResolution {
         entities: &entities,
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities)
@@ -402,11 +404,12 @@ fn a_sweep_of_a_ring_reports_the_coincident_direction_that_it_assumes() {
         parse_sketch_profile(bytes, STREAM, 1, header, &entities)
     });
     assert!(groups[0].sketch_profile.is_some());
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:scope#8"),
         DesignScopePayload::Sweep(None),
         8,
-    );
+    )
+    .unwrap();
     let resolution = SketchProfileResolution {
         entities: &entities,
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities)
