@@ -10,6 +10,7 @@ use crate::carchive::rules::feature::FILLET_ZERO_BLOCK_UNTIL;
 use crate::container::ContainerScan;
 use crate::loss::SldprtLossCode;
 use crate::records::{ArchiveParameterClass, FeatureInputClassRole, FeatureInputLane};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
@@ -812,14 +813,7 @@ pub(crate) fn configuration_object_classes(
         let declarations = super::names::class_declarations(source.payload(), &parent)?;
         let names = super::names::object_names(ctx, source.payload(), &parent)?;
         for (object, class) in super::classes::declared_objects(&declarations, &names) {
-            classes
-                .entry(object)
-                .and_modify(|held| {
-                    if held.as_deref() != Some(class) {
-                        *held = None;
-                    }
-                })
-                .or_insert_with(|| Some(class.to_owned()));
+            insert_consistent(&mut classes, object, class.to_owned());
         }
     }
     Ok(classes

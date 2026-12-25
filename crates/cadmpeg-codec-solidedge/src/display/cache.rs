@@ -9,6 +9,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::tessellation::{ShadedVertex, Strip};
 use cadmpeg_ir::units::FinitePoint2;
 
+use super::{read_f32, read_u32};
 use crate::layout::{
     display_cache_face_header as face_hdr, display_cache_info_header as info_hdr,
     display_cache_level_header as level_hdr, display_cache_mesh_header as mesh_hdr,
@@ -450,14 +451,6 @@ fn read_strips_into(
         );
     }
     Ok(())
-}
-
-fn read_u32(bytes: &[u8], at: usize) -> Result<u32, String> {
-    View::u32_le_at(bytes, at).ok_or_else(|| format!("truncated u32 at {at}"))
-}
-
-fn read_f32(bytes: &[u8], at: usize) -> Result<f32, String> {
-    Ok(f32::from_bits(read_u32(bytes, at)?))
 }
 
 fn read_f64(bytes: &[u8], at: usize) -> Result<f64, String> {

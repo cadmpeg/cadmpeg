@@ -1813,16 +1813,7 @@ fn nearest_chart_parameter(
         trials: REFINED_FOOT_TRIALS,
         reach: REFINED_CHART_NEAR_MM,
     };
-    let foot = foot::curve_foot(&search, point, seed, |parameter| {
-        let Some(point) = super::super::evaluate::curve_point(ctx, curve, parameter.get())? else {
-            return Ok(None);
-        };
-        let tangent = super::super::evaluate::curve_tangent(ctx, curve, parameter.get())?;
-        Ok::<_, CodecError>(Some(FootJet {
-            point,
-            partials: tangent.map(|tangent| [tangent]),
-        }))
-    })?;
+    let foot = foot::stored_curve_foot(ctx, curve, &search, point, seed)?;
     Ok(foot.map(|foot| (foot.parameters[0].get(), foot.distance)))
 }
 

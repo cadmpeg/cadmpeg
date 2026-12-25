@@ -17,8 +17,9 @@ use cadmpeg_ir::topology::{Body, Face, Region, Shell};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
-use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::loss::F3dLossCode;
+use cadmpeg_ir::index::FastBuildHasher;
 
 pub(super) fn resolve(
     ctx: &DecodeContext<'_>,
