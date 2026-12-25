@@ -592,11 +592,10 @@ pub(super) fn unknown_arena_message(requested: &str, addressable: &[String]) -> 
 /// The start of the message for an arena that no document or schema has, with
 /// the names near it.
 pub(super) fn unknown_arena(requested: &str, addressable: &[String]) -> String {
-    let mut message = format!("unknown arena {requested};");
-    if let Some(suggestion) = did_you_mean(requested, addressable) {
-        message.push_str(&format!(" {suggestion};"));
-    }
-    message
+    let hint = did_you_mean(requested, addressable)
+        .map(|suggestion| format!(" {suggestion};"))
+        .unwrap_or_default();
+    format!("unknown arena {requested};{hint}")
 }
 
 fn empty_fields_message(values: &[serde_json::Value], empty_paths: &[String]) -> String {
