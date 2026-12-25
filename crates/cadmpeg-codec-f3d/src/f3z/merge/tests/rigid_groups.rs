@@ -20,12 +20,7 @@ const ORIGIN: &str = "00000000-0000-0000-0000-000000000000";
 const SCOPE: &str = "f3d:k1@Design1/BulkStream.dat:design-parameter-scope#100";
 
 fn along_x(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
+    cadmpeg_test_support::model::translate(x, 0.0, 0.0)
 }
 
 fn component(name: &str) -> ProductDefinitionId {
@@ -83,7 +78,7 @@ fn archive(
         .enumerate()
         .map(|(at, second)| {
             let id = format!("f3d:k1@model:joint#group-{at}");
-            let mut joint = ScopeJoint::fixed(&id, SCOPE, [first.clone(), second]);
+            let mut joint = ScopeJoint::try_fixed(&id, SCOPE, [first.clone(), second]).unwrap();
             if origin {
                 joint.connectors[0].frame = along_x(5.0);
             }
@@ -140,10 +135,12 @@ fn archive(
     ];
     let mut scope = rigid_scope(SCOPE, None);
     scope.product_owner = Some(DesignScopeOwner::Component(component("sub")));
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_parameter_scopes", &[scope])
-        .unwrap();
+    crate::native::set_parameter_scopes_arena(
+        &ctx,
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &[scope],
+    )
+    .unwrap();
     (ir, joints, scopes)
 }
 

@@ -27,7 +27,8 @@ pub(crate) fn scope_named(
     references: Vec<u32>,
 ) -> crate::records::feature::scope::DesignParameterScope {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    let mut scope = DesignParameterScope::empty(id, DesignFeatureKind::WorkPlane, record_index);
+    let mut scope =
+        DesignParameterScope::try_empty(id, DesignFeatureKind::WorkPlane, record_index).unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(references);

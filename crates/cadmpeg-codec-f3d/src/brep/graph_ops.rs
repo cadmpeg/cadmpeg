@@ -190,18 +190,20 @@ impl Brep {
         self.replaced_subentity_tags.extend(replaced);
     }
 
+    /// the remaining bodies by their selector position. Returns the removed
+    /// bodies.
     pub(crate) fn omit_sketch_region_bodies(
         &mut self,
         ctx: &DecodeContext<'_>,
         selector_count: usize,
-    ) -> Result<usize, CodecError> {
+    ) -> Result<Vec<BodyId>, CodecError> {
         if self
             .asm
             .body_native_keys
             .iter()
             .any(|key| key.asm_body_key.is_some())
         {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         let regions = if ctx.wants_native("f3d") {
             self.sketch_region_bodies()
@@ -220,7 +222,7 @@ impl Brep {
             region_bodies(&self.asm, &edges)
         };
         if regions.is_empty() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         let selected = self
             .asm
@@ -230,7 +232,7 @@ impl Brep {
             .filter(|body| !regions.contains(body))
             .collect::<Vec<_>>();
         if selected.len() != selector_count {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         self.retain_bodies(ctx, &selected)?;
         self.asm
@@ -240,7 +242,9 @@ impl Brep {
             key.body_ordinal = u32::try_from(ordinal)
                 .map_err(|_| CodecError::malformed("F3D BREP body ordinal exceeds u32"))?;
         }
-        Ok(regions.len())
+        let mut regions = regions.into_iter().collect::<Vec<_>>();
+        regions.sort();
+        Ok(regions)
     }
 
     pub(crate) fn sketch_region_bodies(&self) -> HashSet<BodyId> {

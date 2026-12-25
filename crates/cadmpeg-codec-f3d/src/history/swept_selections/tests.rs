@@ -64,7 +64,7 @@ struct Bound {
 }
 
 fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         SCOPE,
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_prologue: Some(prologue(
@@ -74,7 +74,8 @@ fn scope() -> DesignParameterScope {
             ..DesignExtrudeScope::default()
         })),
         80,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.previous_history_state_id = Some(4);

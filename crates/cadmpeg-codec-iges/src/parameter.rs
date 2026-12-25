@@ -363,6 +363,19 @@ impl ParameterRecord {
             })
     }
 
+    pub(crate) fn unit_component_uncertainty(
+        &self,
+        index: usize,
+        value: f64,
+        precision: RealPrecision,
+    ) -> f64 {
+        let base = self.number_uncertainty(index, value, precision);
+        let floor = self
+            .number_significance_with(index, precision)
+            .map_or(0.0, |digits| 0.5 * 10.0_f64.powf(-f64::from(digits)));
+        base.max(floor)
+    }
+
     fn number_significance_with(&self, index: usize, precision: RealPrecision) -> Option<u32> {
         let token = self.token(index)?;
         if !matches!(token.value, TokenValue::Real(_)) {

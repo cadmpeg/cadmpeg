@@ -158,11 +158,12 @@ fn normal(placed: Placed, spaces: &[u64]) -> Option<Vector3> {
     let mut sketch = fixture().1;
     sketch.id = crate::record_ids::neutral_sketch_id(&placement);
     let scope = |record| {
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:scope#{record}"),
             DesignFeatureKind::Extrude,
             record,
         )
+        .unwrap()
     };
     let holder = placement.scope_record_index.unwrap();
     let scopes = [scope(1424), scope(holder)];
