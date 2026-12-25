@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    datum, entity, group, names, picks, place_last_parameter, reference, scope, work_plane,
-    Document, Stated,
+    datum, entity, group, names, noted_with, picks, place_last_parameter, reference, scope,
+    work_plane, Document, Stated,
 };
 use crate::records::feature::mesh_sources::DesignMeshSource;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
@@ -332,6 +332,9 @@ fn a_repair_keeps_its_rebuild_settings_as_options_only_where_it_rebuilds() {
     assert!(
         stated.marked && stated.lost("the rebuild density") && stated.lost("the rebuild offset")
     );
+    let mut unread = repair(0);
+    unread.places.clear();
+    assert!(unread.stated().lost("the rebuild density"));
 }
 
 /// A remesh to a density of 0.3 or, with `target` 1, to an edge length.
@@ -412,6 +415,9 @@ fn a_remesh_reports_the_values_that_it_does_not_state() {
     let mut unread = remesh(BY_DENSITY, 0.0, None);
     unread.places.clear();
     assert!(unread.stated().lost("the density"));
+    let mut unread = remesh(2, 5.0, None);
+    unread.places.clear();
+    assert!(unread.stated().lost("the edge length"));
 }
 
 /// A combine of the target body with two tool bodies in two groups.
@@ -451,6 +457,14 @@ fn a_combine_states_its_target_its_tools_in_order_and_its_operation() {
             assert_eq!(
                 stated.noted(F3dLossCode::MeshCombineVersionAssumed),
                 algorithm.is_none()
+            );
+            assert_eq!(
+                noted_with(
+                    &stated,
+                    F3dLossCode::FeatureDesignOperandNative,
+                    "the combine operation has the stored selector"
+                ),
+                expected.is_none()
             );
             let mesh = feature(&stated);
             assert_eq!(names(&mesh.source), [i64::from(BODY)]);
@@ -526,6 +540,14 @@ fn a_plane_cut_states_its_plane_its_kept_side_and_its_fill() {
             let stated = plane_cut(cut, fill, side, IDENTITY).stated();
             assert!(stated.complete());
             assert!(!stated.noted(F3dLossCode::MeshCutSideAssumed));
+            assert_eq!(
+                noted_with(
+                    &stated,
+                    F3dLossCode::FeatureDesignOperandNative,
+                    "the fill has the stored selector"
+                ),
+                closed.is_none()
+            );
             let mesh = feature(&stated);
             assert_eq!(names(&mesh.source), [i64::from(BODY)]);
             let MeshKind::PlaneCut {
@@ -555,6 +577,11 @@ fn a_plane_cut_states_its_plane_its_kept_side_and_its_fill() {
 #[test]
 fn a_plane_cut_keeps_the_selectors_that_have_no_neutral_form() {
     let faces = plane_cut(2, 1, 0, IDENTITY).stated();
+    assert!(noted_with(
+        &faces,
+        F3dLossCode::FeatureDesignOperandNative,
+        "the cut has the stored selector 2"
+    ));
     let mesh = feature(&faces);
     assert!(matches!(
         mesh.kind,
@@ -574,6 +601,11 @@ fn a_plane_cut_keeps_the_selectors_that_have_no_neutral_form() {
     );
 
     let side = plane_cut(0, 1, 2, IDENTITY).stated();
+    assert!(noted_with(
+        &side,
+        F3dLossCode::FeatureDesignOperandNative,
+        "the kept side has the stored selector 2"
+    ));
     let mesh = feature(&side);
     assert!(matches!(
         mesh.kind,
@@ -844,4 +876,19 @@ fn an_incomplete_source_group_and_a_nonstandard_field_are_reported() {
     operation.deviations = vec![("zero byte".to_owned(), 1)];
     let stated = document.stated();
     assert!(stated.marked && stated.lost("the nonstandard scope fields"));
+}
+
+#[test]
+fn a_reduce_names_an_owner_of_another_target_that_holds_no_parameter() {
+    let mut document = reduce(2);
+    assert!(document.stated().complete());
+    document.parameters.remove(0);
+    let stated = document.stated();
+    assert!(stated.marked && stated.lost("the tolerance"));
+    assert!(matches!(
+        feature(&stated).kind,
+        MeshKind::Reduce {
+            target: Some(ReduceTarget::FaceCount(_))
+        }
+    ));
 }

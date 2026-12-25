@@ -76,6 +76,7 @@ pub(super) fn mesh(
                         cadmpeg_ir::codec_name!("f3d:mesh_combine_operation"),
                         selector(operation),
                     );
+                    native_setting(source, "the combine operation", operation);
                     None
                 }
             };
@@ -122,6 +123,7 @@ pub(super) fn mesh(
                 _ => {
                     native_options
                         .insert(cadmpeg_ir::codec_name!("f3d:mesh_cut_type"), selector(cut));
+                    native_setting(source, "the cut", cut);
                     (None, false)
                 }
             };
@@ -130,6 +132,9 @@ pub(super) fn mesh(
                     cadmpeg_ir::codec_name!("f3d:plane_cut_side"),
                     selector(u32::from(side)),
                 );
+            }
+            if matches!(cut, Some(MeshCut::Trim { flip: None })) {
+                native_setting(source, "the kept side", u32::from(side));
             }
             let picks_datum = group.is_some_and(|group| {
                 matches!(
@@ -171,6 +176,7 @@ pub(super) fn mesh(
                 // A cut that keeps the mesh whole leaves nothing to close.
                 (held, _) => {
                     let options = if held.is_some() {
+                        native_setting(source, "the fill", fill);
                         &mut native_options
                     } else {
                         &mut source_settings
@@ -219,7 +225,7 @@ pub(super) fn mesh(
                     "the rebuild offset",
                 ),
             ] {
-                if !keep(source, record, &kind, key, options) && rebuilds {
+                if !keep(source, record, &kind, key, options) && (rebuilds || record.is_some()) {
                     source.unstated(operand);
                 }
             }
@@ -264,7 +270,9 @@ pub(super) fn mesh(
                 &mut native_options
             };
             let key = cadmpeg_ir::codec_name!("f3d:mesh_density");
-            if !keep(source, density_owner, &REAL, key, options) && target == BY_DENSITY {
+            if !keep(source, density_owner, &REAL, key, options)
+                && (target == BY_DENSITY || density_owner.is_some())
+            {
                 source.unstated("the density");
             }
             let edge_length = edge_length_owner
@@ -277,8 +285,8 @@ pub(super) fn mesh(
                     &mut native_options
                 };
                 let key = cadmpeg_ir::codec_name!("f3d:mesh_edge_length");
-                keep(source, edge_length_owner, &LENGTH, key, options);
-                if target == BY_EDGE_LENGTH {
+                let kept = keep(source, edge_length_owner, &LENGTH, key, options);
+                if target == BY_EDGE_LENGTH || edge_length_owner.is_some() && !kept {
                     source.unstated("the edge length");
                 }
             }
@@ -371,6 +379,15 @@ pub(super) fn mesh(
             };
             if read.is_none() {
                 source.unstated("the reduction target");
+            }
+            for (selected, record, held, operand) in [
+                (0, tolerance_owner, tolerance, "the tolerance"),
+                (1, proportion_owner, proportion, "the proportion"),
+                (2, face_count_owner, face_count, "the face count"),
+            ] {
+                if target != selected && record.is_some() && held.is_none() {
+                    source.unstated(operand);
+                }
             }
             // The scope keeps the values of the two targets that it does not
             // select.
@@ -542,6 +559,17 @@ fn bodies<O: MemberOrder>(
         );
     }
     source.selection(picks, operand)
+}
+
+/// Report that the operation keeps the selector `value` of `setting` as a native
+/// option.
+fn native_setting(source: &mut Source<'_>, setting: &str, value: u32) {
+    source.assume(
+        F3dLossCode::FeatureDesignOperandNative,
+        format_args!(
+            "{setting} has the stored selector {value}, which has no neutral value; the operation keeps it as a native option"
+        ),
+    );
 }
 
 /// Keep the parameter of owner record `record` in `options`: under `key` where
