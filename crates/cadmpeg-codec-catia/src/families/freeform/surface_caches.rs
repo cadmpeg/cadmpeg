@@ -401,7 +401,7 @@ fn caches(
                     continue;
                 };
                 let cache = UnitVector3::new(extrusion.direction().get()).and_then(|direction| {
-                    let window = sweep_window(directrix, direction, points)?;
+                    let window = widened(directrix.sweep_window(direction, points)?)?;
                     NurbsSurface::extruded(directrix, *direction.as_raw(), window).ok()
                 });
                 (cache, true)
@@ -461,31 +461,6 @@ fn caches(
         found.push((position, cache));
     }
     Ok(found)
-}
-
-/// Sweep distances that hold `points` over every point of the directrix. The
-/// poles of a curve of positive weights hold the curve.
-fn sweep_window(
-    directrix: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
-    direction: UnitVector3,
-    points: &[Point3],
-) -> Option<[f64; 2]> {
-    if directrix
-        .weights()
-        .is_some_and(|weights| weights.iter().any(|weight| weight.get() <= 0.0))
-    {
-        return None;
-    }
-    let origin = Point3::new(0.0, 0.0, 0.0);
-    let height = |point: Point3| point.vector_from(origin).dot(*direction.as_raw());
-    let [low, high] = hull(points.iter().map(|&point| height(point)))?;
-    let [start, end] = hull(
-        directrix
-            .control_points()
-            .iter()
-            .map(|pole| height(pole.get())),
-    )?;
-    widened([low - end, high - start])
 }
 
 /// The parameters of the feet of `points`, inside the domain of `support`.

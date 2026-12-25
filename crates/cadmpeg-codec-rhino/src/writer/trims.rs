@@ -13,7 +13,8 @@ use cadmpeg_ir::eval::decode::{nurbs_surface_point, pcurve_uv};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::math::{interpolate, parameter_in_domain, Point2, Point3};
+use cadmpeg_ir::math::minimum::{narrowed, Minimum};
+use cadmpeg_ir::math::{parameter_in_domain, Point2, Point3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use super::model::{WritableEdge, WritableEdgeCurve, WritableFaceSurface, WritablePcurve};
@@ -21,7 +22,7 @@ use super::EPS_WRITE_DEGENERATE;
 
 /// Golden-section steps that refine the closest edge parameter to a trim
 /// sample.
-const CLOSEST_POINT_STEPS: usize = 48;
+const CLOSEST_POINT_STEPS: u32 = 48;
 
 /// A parameter curve over the interval a trim runs, and what its image has to
 /// meet.
@@ -407,7 +408,7 @@ fn closest_edge_distance(
             along(parameter)?.map_or(f64::INFINITY, |sample| sample.distance(point)),
         )
     })?;
-    Ok(closest.map_or(f64::INFINITY, |(_, distance)| distance))
+    Ok(closest.map_or(f64::INFINITY, |closest| closest.value))
 }
 
 /// The parameter where `distance` is least and that distance: the sample of
@@ -418,8 +419,8 @@ pub(super) fn refine_closest<E>(
     parameters: &[f64],
     distances: &[f64],
     enough: f64,
-    mut distance: impl FnMut(f64) -> Result<f64, E>,
-) -> Result<Option<(f64, f64)>, E> {
+    distance: impl FnMut(f64) -> Result<f64, E>,
+) -> Result<Option<Minimum>, E> {
     let Some((closest, least)) = distances
         .iter()
         .copied()
@@ -428,41 +429,19 @@ pub(super) fn refine_closest<E>(
     else {
         return Ok(None);
     };
-    let mut best = (parameters[closest], least);
-    let mut measure = |parameter: Option<FiniteReal>| -> Result<f64, E> {
-        let Some(parameter) = parameter else {
-            return Ok(f64::INFINITY);
-        };
-        let measured = distance(parameter.get())?;
-        if measured < best.1 {
-            best = (parameter.get(), measured);
-        }
-        Ok(measured)
+    let beside = |index: Option<usize>| {
+        index
+            .and_then(|index| parameters.get(index))
+            .copied()
+            .unwrap_or(parameters[closest])
     };
-    let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
-    let at = |a: f64, b: f64, fraction: f64| interpolate(a, b, fraction);
-    let mut a = closest
-        .checked_sub(1)
-        .map_or(parameters[closest], |index| parameters[index]);
-    let mut b = parameters
-        .get(closest + 1)
-        .copied()
-        .unwrap_or(parameters[closest]);
-    let mut fc = measure(at(a, b, 1.0 - ratio))?;
-    let mut fd = measure(at(a, b, ratio))?;
-    for _ in 0..CLOSEST_POINT_STEPS {
-        if fc.min(fd) <= enough {
-            break;
-        }
-        if fc < fd {
-            b = at(a, b, ratio).map_or(b, FiniteReal::get);
-            fd = fc;
-            fc = measure(at(a, b, 1.0 - ratio))?;
-        } else {
-            a = at(a, b, 1.0 - ratio).map_or(a, FiniteReal::get);
-            fc = fd;
-            fd = measure(at(a, b, ratio))?;
-        }
-    }
-    Ok(Some(best))
+    let start = Minimum {
+        parameter: parameters[closest],
+        value: least,
+    };
+    let bracket = [
+        beside(closest.checked_sub(1)),
+        beside(closest.checked_add(1)),
+    ];
+    narrowed(bracket, start, CLOSEST_POINT_STEPS, enough, distance).map(Some)
 }

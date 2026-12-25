@@ -92,11 +92,6 @@ pub(crate) fn nurbs_surface_point(
     )?)
 }
 
-/// The parameters of the point of one B-spline surface nearest `point`, from
-/// `seed` when one is supplied.
-///
-/// # Errors
-///
 fn surface_inverse_key(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     point: cadmpeg_ir::math::Point3,
@@ -113,6 +108,11 @@ fn surface_inverse_key(
     Some(key)
 }
 
+/// The parameters of the point of one B-spline surface nearest `point`, from
+/// `seed` when one is supplied.
+///
+/// # Errors
+///
 /// Propagates the evaluator's resource refusal.
 pub fn nurbs_surface_parameter_near_point(
     ctx: &DecodeContext<'_>,

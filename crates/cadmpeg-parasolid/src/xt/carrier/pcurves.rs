@@ -4666,7 +4666,9 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget(
     )
 }
 
-fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
+/// The parameters of `surface` at `point`, by the search of its kind within
+/// `tolerance`. `blend_parameter_grids` keeps the grid of each blend it meets.
+pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     point: Point3,

@@ -12,6 +12,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod array;
+/// The least value of a function of one parameter.
+#[doc(hidden)]
+pub mod minimum;
 /// Whole periods of angles and closed parameters.
 #[doc(hidden)]
 pub mod period;

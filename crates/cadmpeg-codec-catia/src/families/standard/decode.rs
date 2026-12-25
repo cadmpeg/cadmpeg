@@ -85,7 +85,7 @@ use crate::families::standard::fbb;
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
-use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
+use crate::nurbs::nurbs_surface_parameter_domain;
 use crate::solve::matching::{distinct_domain_matching, retain_distinct_matching_supports};
 use crate::surface_distance::on_nurbs_surface;
 use crate::variant::Variant;
@@ -6061,7 +6061,7 @@ fn point_on_nurbs_surface(
     }
     // The search from the nearest pole finds most points on the surface before
     // the complete search splits the surface into patches.
-    let mut parameters = nearest_pole_parameters(surface, point);
+    let mut parameters = surface.nearest_pole_parameters(point);
     on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
 }
 

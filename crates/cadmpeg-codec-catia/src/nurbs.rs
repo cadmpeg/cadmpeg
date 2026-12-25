@@ -1574,30 +1574,6 @@ pub(crate) fn nurbs_surface_parameter_domain(surface: &NurbsSurface) -> Option<[
         .then_some(domains)
 }
 
-/// The abscissae of the pole of `surface` nearest to `point`.
-pub(crate) fn nearest_pole_parameters(surface: &NurbsSurface, point: Point3) -> Option<Point2> {
-    let mut nearest: Option<(f64, [usize; 2])> = None;
-    for u in 0..surface.u_count() {
-        for v in 0..surface.v_count() {
-            let distance = surface.pole(u, v)?.get().distance(point);
-            if nearest.is_none_or(|(least, _)| distance < least) {
-                nearest = Some((distance, [u, v]));
-            }
-        }
-    }
-    let [u, v] = nearest?.1;
-    // The mean of the knots inside the support of a pole is its abscissa.
-    let abscissa = |knots: &[f64], degree: u32, index: usize| {
-        let inner = knots.get(index + 1..=index + usize::try_from(degree).ok()?)?;
-        let mean = inner.iter().sum::<f64>() / f64::from(degree);
-        mean.is_finite().then_some(mean)
-    };
-    Some(Point2::new(
-        abscissa(surface.u_knots(), surface.u_degree(), u)?,
-        abscissa(surface.v_knots(), surface.v_degree(), v)?,
-    ))
-}
-
 pub(crate) fn pole_count(multiplicities: &[u32], degree: u32) -> Option<u32> {
     multiplicities
         .iter()
