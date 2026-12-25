@@ -8,12 +8,15 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::without_faces_and_bodies;
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, PointId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{Body, BodyKind, Edge, IncreasingParameterInterval, Point, ShellMember};
+use cadmpeg_ir::topology::{
+    Body, BodyKind, Edge, Face, IncreasingParameterInterval, Point, ShellMember,
+};
 use cadmpeg_ir::CadIr;
 
 use super::records::TopologyIndex;
@@ -136,24 +139,7 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
     }
     let mut document = ir.clone();
     document.geometry = without_bodies(ir, &restated)?;
-    let left = document
-        .geometry
-        .procedural_curves
-        .iter()
-        .map(|procedural| &procedural.id)
-        .collect::<BTreeSet<_>>();
-    let gone = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .filter(|procedural| !left.contains(&procedural.id))
-        .count();
-    if gone != 0 {
-        losses.push(IgesLossCode::ProceduralReduced.note(format!(
-            "{gone} procedural curve definition(s) of wire bodies were reduced to writable solved \
-             carriers"
-        )));
-    }
+    losses.extend(removed_constructions(&ir.geometry, &document.geometry));
     let kept = state(&mut document, free)?;
     Ok(Restated {
         document: Cow::Owned(document),
@@ -162,21 +148,45 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
     })
 }
 
+/// The loss of the constructions and surfaces that `before` holds and `after`,
+/// without the wire bodies, no longer does.
+fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote> {
+    fn gone<'a>(
+        before: impl Iterator<Item = &'a str>,
+        after: impl Iterator<Item = &'a str>,
+    ) -> usize {
+        let after = after.collect::<BTreeSet<_>>();
+        before.filter(|id| !after.contains(id)).count()
+    }
+    let curves = gone(
+        before.procedural_curves.iter().map(|row| row.id.as_str()),
+        after.procedural_curves.iter().map(|row| row.id.as_str()),
+    );
+    let surfaces = gone(
+        before.surfaces.iter().map(|row| row.id.as_str()),
+        after.surfaces.iter().map(|row| row.id.as_str()),
+    );
+    (curves != 0 || surfaces != 0).then(|| {
+        IgesLossCode::ProceduralReduced.note(format!(
+            "{curves} procedural curve definition(s) of wire bodies, and {surfaces} surface(s) \
+             that only these use, were not written: an edge states the solved form of its curve"
+        ))
+    })
+}
+
 /// The geometry of `ir` without the bodies `restated` and the records that
 /// only they use. A record outside the geometry that names one of these holds
 /// none of them: such a curve would be written beside the one that restates
 /// it.
-fn without_bodies(
-    ir: &CadIr,
-    restated: &BTreeSet<&str>,
-) -> Result<cadmpeg_ir::document::Topology, CodecError> {
+fn without_bodies(ir: &CadIr, restated: &BTreeSet<&str>) -> Result<Topology, CodecError> {
     let mut geometry_only = CadIr::empty();
     geometry_only.geometry = ir.geometry.clone();
     Ok(without_faces_and_bodies(&geometry_only, &BTreeSet::new(), restated)?.geometry)
 }
 
 /// The members of the shells of `body`, or `None` where its hierarchy is
-/// incomplete or names a record that the document does not hold.
+/// incomplete or names a record that the document does not hold, or where a
+/// face belongs to one of the shells.
 fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir ShellMember>> {
     let mut members = Vec::new();
     let mut edges = BTreeSet::new();
@@ -191,7 +201,8 @@ fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir Shel
         }
         for shell in shells {
             let shell = index.shells.get(shell.as_str()).copied()?;
-            if shell.region != region.id {
+            let holds_face = |face: &Face| face.shell == shell.id;
+            if shell.region != region.id || index.ir.geometry.faces.iter().any(holds_face) {
                 return None;
             }
             for member in &shell.members {
@@ -411,4 +422,19 @@ fn presentation_losses(body: &Body) -> impl Iterator<Item = LossNote> + '_ {
             body.id
         ))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{members, BodyKind, TopologyIndex};
+
+    #[test]
+    fn a_wire_body_with_a_face_is_not_restated() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("the cube");
+        ir.geometry.bodies[0].kind = BodyKind::Wire;
+        assert!(members(&TopologyIndex::new(&ir), &ir.geometry.bodies[0]).is_none());
+
+        ir.geometry.faces.clear();
+        assert!(members(&TopologyIndex::new(&ir), &ir.geometry.bodies[0]).is_some());
+    }
 }
