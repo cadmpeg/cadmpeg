@@ -554,7 +554,7 @@ projection.
 
 **Question.** What do the extension integer of the extended entity prefix and the `body` integer before the first lump encode (`asm.md` §2.4 "A record whose fields 1 and 2")?
 
-**Known.** The extension integer is `-1` in each record that carries the extended prefix. A `transform` record stores the attribute reference and the entity-id integer, then its matrix. The `body` integer is `0`. The decoder removes both integers before it reads the §5.2 fields, retains the kernel record, and charges `ironcad.body.extensions-retained`.
+**Known.** The extension integer is `-1` in each record that carries the extended prefix. A `transform` record stores the attribute reference and the entity-id integer, then its matrix. The `body` integer is `0`. The decoder removes both integers before it reads the §5.2 fields. An integer with another value charges one loss for the stream (`ironcad.body.extensions-retained`, `source.record-extensions-unprojected` of the `sat` and `alibre` codecs); IronCAD then retains the kernel record, and a bare ACIS file its complete stream.
 
 **Need.** Save a body with a pattern, a body with several lumps, and a body after a boolean operation. Compare the extension integers and the `body` integer.
 

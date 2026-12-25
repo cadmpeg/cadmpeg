@@ -1353,17 +1353,18 @@ pub struct ExtendedBaseRemoval {
 }
 
 impl ExtendedBaseRemoval {
-    /// Whether the normalization removed nothing.
+    /// What the source stored in the removed integers and the decode does not
+    /// state, or `None` where each one holds the constant of its position.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.base_integers == 0 && self.body_integers == 0
-    }
-
-    /// Whether a removed integer has another value than the constant of its
-    /// position.
-    #[must_use]
-    pub const fn deviates(&self) -> bool {
-        self.base_deviations != 0 || self.body_deviations != 0
+    pub fn loss_text(&self) -> Option<String> {
+        (self.base_deviations != 0 || self.body_deviations != 0).then(|| {
+            format!(
+                "the extended entity base stores an integer other than {EXTENDED_BASE_INTEGER} in \
+                 {} record(s), and a body record stores one other than {EXTENDED_BODY_INTEGER} in \
+                 {}; the source states neither, and the decoder drops them",
+                self.base_deviations, self.body_deviations
+            )
+        })
     }
 }
 
@@ -3255,8 +3256,7 @@ mod tests {
                 body_deviations: 1,
             }
         );
-        assert!(!removed.is_empty());
-        assert!(removed.deviates());
+        assert!(removed.loss_text().is_some());
         assert_eq!(
             *records[0].tokens,
             [reference(-1), Token::Long(5), reference(-1), reference(2)]
@@ -3281,7 +3281,10 @@ mod tests {
             Token::Ref(-1),
         ];
         let mut records = [record(0, "lump", tokens.clone())];
-        assert!(super::normalize_extended_base(&mut records).is_empty());
+        assert_eq!(
+            super::normalize_extended_base(&mut records),
+            super::ExtendedBaseRemoval::default()
+        );
         assert_eq!(*records[0].tokens, tokens);
     }
 
@@ -3314,8 +3317,7 @@ mod tests {
         let removed = super::normalize_extended_base(&mut records);
         assert_eq!(removed.base_integers, 2);
         assert_eq!(removed.body_integers, 1);
-        assert!(!removed.is_empty());
-        assert!(!removed.deviates());
+        assert_eq!(removed.loss_text(), None);
         assert_eq!(records[0].tokens.len(), 4);
         assert_eq!(records[1].tokens.len(), 3);
     }
@@ -3491,7 +3493,11 @@ mod tests {
         bytes.push(0x11);
         for save_format in [700, 10_000] {
             let framed = solved(save_format, &bytes).unwrap();
-            assert!(framed.removed.is_empty(), "{save_format}");
+            assert_eq!(
+                framed.removed,
+                super::ExtendedBaseRemoval::default(),
+                "{save_format}"
+            );
             assert_eq!(framed.records[0].tokens.len(), 4);
         }
     }

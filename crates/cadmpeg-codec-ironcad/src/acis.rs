@@ -32,8 +32,9 @@ impl AcisFailure {
 /// One decoded ACIS record.
 pub(crate) struct DecodedAcis {
     pub(crate) brep: AsmBrep,
-    /// Records whose extended entity prefix was reduced to the shared prefix.
-    pub(crate) reduced_records: usize,
+    /// What the integers of the extended entity prefix stored and the graph
+    /// does not state.
+    pub(crate) extensions: Option<String>,
     /// Offset of the bytes that the framed records leave unread.
     pub(crate) unread: Option<usize>,
 }
@@ -87,7 +88,7 @@ pub(crate) fn decode(
     })?;
     Ok(DecodedAcis {
         brep,
-        reduced_records: solved.removed.base_integers,
+        extensions: solved.removed.loss_text(),
         unread: solved.unread(),
     })
 }

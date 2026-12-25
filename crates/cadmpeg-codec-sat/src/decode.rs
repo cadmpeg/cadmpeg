@@ -96,12 +96,12 @@ fn decode_binary(
             ),
         ));
     };
-    let mut extensions = false;
+    let mut extensions = None;
     let payload = if ctx.container_only() {
         None
     } else {
         let solved = frame_binary(ctx, bytes, stream, header)?;
-        extensions = !solved.removed.is_empty();
+        extensions = solved.removed.loss_text();
         Some(decode_with_header(
             ctx,
             &solved.records,
@@ -130,9 +130,14 @@ fn decode_binary(
         None,
         layers(&evidence),
     )?;
-    if extensions {
-        result.body.losses.push(SatLossCode::SourceRecordExtensionsUnprojected.note(
-            "ACIS base extension integers have no neutral projection; shared entity fields decoded; complete stream retained"));
+    let extension_span = extensions
+        .is_some()
+        .then_some(("sat:source:record-extensions#0", 0..bytes.len()));
+    if let Some(text) = extensions {
+        result.body.losses.push(
+            SatLossCode::SourceRecordExtensionsUnprojected
+                .note(format!("{text}; complete stream retained")),
+        );
     }
     let header_span = header
         .metadata
@@ -140,7 +145,6 @@ fn decode_binary(
         .next()
         .is_some()
         .then_some(("sat:source:header#0", 0..stream.offset()));
-    let extension_span = extensions.then_some(("sat:source:record-extensions#0", 0..bytes.len()));
     if header_span.is_some() || extension_span.is_some() {
         retain_source(
             ctx,
