@@ -1318,6 +1318,10 @@ pub(crate) enum F3dLossCode {
     /// Extrude profile selections took stored rings that close against the
     /// traversal flags of some of their lines.
     FeatureProfileLineDirectionAssumed,
+    /// Extrude profile selections took the only area that the stored rings close
+    /// when curves with another piece count bound it with other pieces or not
+    /// at all.
+    FeatureProfileChangedCurveAssumed,
     /// Extrude profile selections assume the smallest concentric sketch-circle ring set that
     /// covers a cap bounded by a preceding body cylinder.
     FeatureProfileBodyCircleRingsAssumed,
@@ -2627,6 +2631,7 @@ impl F3dLossCode {
             Self::FeatureProfilePartsOutlineAssumed => "feature.profile-parts-outline-assumed",
             Self::FeatureProfileLengthenedLineAssumed => "feature.profile-lengthened-line-assumed",
             Self::FeatureProfileLineDirectionAssumed => "feature.profile-line-direction-assumed",
+            Self::FeatureProfileChangedCurveAssumed => "feature.profile-changed-curve-assumed",
             Self::FeatureProfileBodyCircleRingsAssumed => {
                 "feature.profile-body-circle-rings-assumed"
             }
@@ -3628,6 +3633,7 @@ impl F3dLossCode {
             | Self::FeatureProfilePartsOutlineAssumed
             | Self::FeatureProfileLengthenedLineAssumed
             | Self::FeatureProfileLineDirectionAssumed
+            | Self::FeatureProfileChangedCurveAssumed
             | Self::FeatureProfileBodyCircleRingsAssumed
             | Self::FeatureSpatialProfileTransitionAssumed
             | Self::DeleteFaceFrameControlsAssumed
@@ -4366,6 +4372,7 @@ impl F3dLossCode {
             | Self::FeatureProfilePartsOutlineAssumed
             | Self::FeatureProfileLengthenedLineAssumed
             | Self::FeatureProfileLineDirectionAssumed
+            | Self::FeatureProfileChangedCurveAssumed
             | Self::FeatureProfileBodyCircleRingsAssumed
             | Self::FeatureSpatialProfileTransitionAssumed
             | Self::DeleteFaceFrameControlsAssumed
@@ -5322,6 +5329,7 @@ mod tests {
                 "feature.profile-parts-outline-assumed",
                 "feature.profile-lengthened-line-assumed",
                 "feature.profile-line-direction-assumed",
+                "feature.profile-changed-curve-assumed",
                 "feature.profile-body-circle-rings-assumed",
                 "feature.spatial-profile-transition-assumed",
                 "feature.delete-face-frame-controls-assumed",

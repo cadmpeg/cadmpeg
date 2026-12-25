@@ -724,3 +724,79 @@ fn a_side_that_crosses_one_circle_and_misses_another_is_divided_where_it_touches
         );
     }
 }
+
+/// A curve that was changed after the pick has another number of pieces than
+/// its entry counts.
+#[test]
+fn a_changed_curve_bounds_the_ring_with_other_pieces_or_not_at_all() {
+    let fields = |id| (id, [0, 1, 1]);
+    // A line that ran along the bottom side was moved away.
+    let moved = (Shape::Line((0.0, -3.0), (20.0, -3.0)), OLDER);
+    // The arc ended at the top side. Now it runs on and cuts the left side.
+    let extended = [
+        Shape::Line((-2.0, 0.0), (16.0, 0.0)),
+        Shape::Line((16.0, 0.0), (16.0, 6.0)),
+        Shape::Arc((6.0, 6.0), 10.0, [0.0, 2.7]),
+        Shape::Line((-2.0, 14.0), (-2.0, 0.0)),
+    ];
+    let top = (Shape::Line((0.0, 14.0), (-2.0, 14.0)), OLDER);
+    // The arc runs on and crosses the top side again: it closes two areas.
+    let twice = [
+        SIDES[0],
+        SIDES[1],
+        Shape::Arc((15.0, 10.0), 5.0, [0.0, 4.0_f64.atan2(-3.0) + 0.2]),
+        Shape::Line((0.0, 14.0), (0.0, 0.0)),
+    ];
+    let across = (Shape::Line((18.0, 14.0), (0.0, 14.0)), OLDER);
+    let cut_back = (1, [0, 2, 2]);
+    for (name, outline, extra, ring, lengths) in [
+        (
+            "moved away",
+            SIDES,
+            vec![moved],
+            [&WHOLE_SIDES[..], &[(5, [0, 2, 3])]].concat(),
+            Some(vec![4]),
+        ),
+        (
+            "extended",
+            extended,
+            vec![top],
+            [1, 2, 3, 4, 5].map(fields).to_vec(),
+            Some(vec![6]),
+        ),
+        (
+            "cut back",
+            SIDES,
+            Vec::new(),
+            [&[cut_back][..], &WHOLE_SIDES[1..]].concat(),
+            Some(vec![4]),
+        ),
+        (
+            "two areas",
+            twice,
+            vec![across],
+            [1, 2, 3, 4, 5].map(fields).to_vec(),
+            None,
+        ),
+        (
+            "half of the curves",
+            SIDES,
+            Vec::new(),
+            [&[cut_back, (2, [0, 2, 2])][..], &WHOLE_SIDES[2..]].concat(),
+            None,
+        ),
+    ] {
+        let rings = [ring];
+        let changed = Coincident::AssumedWithChangedCurves;
+        assert_eq!(
+            loop_lengths(outline, &extra, &rings, changed),
+            (lengths, false),
+            "{name}"
+        );
+        assert_eq!(
+            loop_lengths(outline, &extra, &rings, Coincident::Assumed),
+            (None, false),
+            "{name}"
+        );
+    }
+}

@@ -44,6 +44,10 @@ pub(super) enum Coincident {
     /// As `Assumed`, and the entries of fewer than half of the edges of a loop
     /// can run against it, when these edges are lines.
     AssumedWithLinesAgainstFlags,
+    /// As `Assumed`, and a curve of a ring that has another number of pieces now
+    /// than its entry counts can bound the ring with other pieces, or not bound
+    /// it.
+    AssumedWithChangedCurves,
 }
 
 /// Read the rings of the one profile that `scope` stores.
@@ -340,12 +344,7 @@ pub(super) fn region(
     if face.is_some() || matches!(coincident, Coincident::Refused) {
         return Ok(face);
     }
-    let flags = if matches!(coincident, Coincident::AssumedWithLinesAgainstFlags) {
-        named_pieces::Flags::FewLinesAgainst
-    } else {
-        named_pieces::Flags::WithLoop
-    };
-    region_of_named_pieces(rings, sketch, resolution, flags)
+    region_of_named_pieces(rings, sketch, resolution, coincident)
 }
 
 /// The area inside the loops that the named pieces of `rings` make.
@@ -353,7 +352,7 @@ fn region_of_named_pieces(
     rings: &[Ring],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
-    flags: named_pieces::Flags,
+    coincident: Coincident,
 ) -> Result<Option<SketchProfileRegion>, CodecError> {
     let ScopedExtrudeProfileResolution {
         entities,
@@ -362,9 +361,19 @@ fn region_of_named_pieces(
         ctx,
         ..
     } = resolution;
-    let Some(traced) =
-        named_pieces::loops_of_rings(rings, sketch, entities, (tolerance, flags), work, ctx)?
-    else {
+    let stored = |flags| {
+        named_pieces::loops_of_rings(rings, sketch, entities, (tolerance, flags), work, ctx)
+    };
+    let traced = match coincident {
+        Coincident::AssumedWithChangedCurves => {
+            named_pieces::loops_of_changed_rings(rings, sketch, entities, tolerance, work, ctx)?
+        }
+        Coincident::AssumedWithLinesAgainstFlags => stored(named_pieces::Flags::FewLinesAgainst)?,
+        Coincident::Refused | Coincident::Assumed | Coincident::AssumedWithLengthenedLines => {
+            stored(named_pieces::Flags::WithLoop)?
+        }
+    };
+    let Some(traced) = traced else {
         return Ok(None);
     };
     let Some(region) = trimmed_region(
