@@ -6,16 +6,14 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::CodecError;
 
 use crate::design::decode::meta::registers_other_component;
-use crate::history_records::AsmHistory;
-use crate::ids::native_stream;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::DesignComponentNamingSpace;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 
-/// The component of `naming_spaces` in the stream of the scope `id`, where all
-/// are those of one component.
 fn bound_component(naming_spaces: &[DesignComponentNamingSpace], id: &str) -> Option<u64> {
     let mut components = naming_spaces
         .iter()
@@ -27,8 +25,6 @@ fn bound_component(naming_spaces: &[DesignComponentNamingSpace], id: &str) -> Op
         .then_some(first)
 }
 
-/// The bound component of the stream of the scope `id`, where the stream
-/// registers no other component in `types`.
 pub(crate) fn sole_component(
     naming_spaces: &[DesignComponentNamingSpace],
     types: &[SegmentType],
@@ -38,13 +34,9 @@ pub(crate) fn sole_component(
     (!registers_other_component(types, native_stream(id)?, component)).then_some(component)
 }
 
-/// Result of following one scope's preceding state through internal scopes.
 pub(crate) enum ScopeHistoryPredecessor<'a> {
-    /// The state chain reaches no projected parameter scope.
     None,
-    /// The chain reaches one projected parameter scope.
     Scope(&'a DesignParameterScope),
-    /// The state or history identity does not select one scope.
     Ambiguous,
 }
 
@@ -53,7 +45,6 @@ pub(crate) enum ScopeHistoryBinding {
     Bound(HashMap<String, String>),
 }
 
-/// History-state index qualified by component-local Design and ASM history.
 pub(crate) struct ScopeHistoryGraph<'a> {
     pub(crate) binding: ScopeHistoryBinding,
     pub(crate) component_namespaces: HashMap<String, ComponentHistoryNamespace>,
@@ -69,7 +60,7 @@ impl<'a> ScopeHistoryGraph<'a> {
         edge_recipes: crate::history::edge_recipe_scope::Sources<'_>,
         component_naming_spaces: &[DesignComponentNamingSpace],
         histories: &[AsmHistory],
-        timelines: &[crate::records::entity_header::DesignFeatureTimeline],
+        timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
     ) -> Self {
         let binding = if histories.is_empty() {
             ScopeHistoryBinding::Absent
@@ -178,8 +169,6 @@ impl<'a> ScopeHistoryGraph<'a> {
         ))
     }
 
-    /// The one scope accepted by `held` whose result is `state` of the history
-    /// of `scope`.
     pub(crate) fn state_scope<F>(
         &self,
         scope: &DesignParameterScope,
@@ -200,9 +189,6 @@ impl<'a> ScopeHistoryGraph<'a> {
         scopes.next().is_none().then_some(found)
     }
 
-    /// Follow `scope.previous_history_state_id()` until a scope accepted by
-    /// `projected` is reached. Internal scopes preserve state continuity but
-    /// are not themselves authored top-level features.
     pub(crate) fn predecessor<F>(
         &self,
         scope: &DesignParameterScope,

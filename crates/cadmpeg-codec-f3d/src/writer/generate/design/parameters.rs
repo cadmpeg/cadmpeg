@@ -43,11 +43,6 @@ use crate::design::configurations::CellValue;
 use crate::design::parameters::lex::reserved;
 use crate::design_v11::parameters::formula::{self, Vocabulary};
 use crate::loss::F3dLossCode;
-use crate::native::F3dNative;
-use crate::records::identity::{Located, RecordedValue};
-use crate::records::parameters::{
-    DesignParameterDiscriminator, DesignParameterDraft, DesignParameterSource,
-};
 use crate::writer::generate::configuration_table::columns::linked;
 use crate::writer::generate::configuration_table::{DestinationParameter, DestinationParameters};
 use crate::writer::generate::presentation::GeneratedDesignRegistry;
@@ -56,43 +51,37 @@ use crate::writer::generate::records::{
 };
 use crate::writer::generate::reduce::{named_loss, Failure};
 use crate::writer::generate::renames::Renames;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::identity::{Located, RecordedValue};
+use cadmpeg_f3d_native::records::parameters::{
+    DesignParameterDiscriminator, DesignParameterDraft, DesignParameterSource,
+};
 
-/// The parameter collection the native path's parameter tails name.
 const NATIVE_PARAMETER_COLLECTION: u32 = 19;
 /// The name stem of a new owned parameter (f3d.md §3.1, "Owned
 /// parameters": `d<n>`, with `n` its source ordinal).
 const OWNED_STEM: &str = "d";
 
-/// The parameters written as Fusion user parameters, and the losses taken.
 #[derive(Clone, Default)]
 pub(in crate::writer::generate) struct ParameterPlan {
     written: Vec<PlannedParameter>,
-    /// The parameters taken out of the user parameters by the feature that
-    /// owns them.
     claimed: Vec<PlannedParameter>,
-    /// The names of the new parameters written features own.
     owned: Vec<String>,
-    /// The names of all of these parameters.
     names: TakenNames,
-    /// The driven parameters, which only the dimension that binds them can
-    /// write.
     driven: Vec<DrivenParameter>,
     losses: Vec<LossNote>,
 }
 
-/// A `Driven` parameter (the parameter of a driven dimension).
 #[derive(Clone)]
 struct DrivenParameter {
     source: ParameterId,
     name: String,
     form: Form,
     unit: Option<UnitSymbol>,
-    /// The cached value in Fusion's database units.
     evaluated: Option<f64>,
     literal: Option<RecordLiteral>,
     comment: Option<String>,
     unheld: Unheld,
-    /// Whether a written dimension owns it.
     taken: bool,
 }
 
@@ -102,13 +91,10 @@ struct DrivenParameter {
 #[derive(Clone)]
 pub(super) struct RecordLiteral {
     pub(super) text: String,
-    /// Its value in Fusion's database units.
     pub(super) value: f64,
 }
 
 impl RecordLiteral {
-    /// The literal of `parameter`'s source setting `f3d:literal`, where it is
-    /// one number with a unit of the parameter's quantity.
     fn of(parameter: &DesignParameter, form: Form) -> Option<Self> {
         let Some(NativeOption::Text(Dimension::Literal(text))) = parameter
             .source_settings
@@ -125,19 +111,13 @@ impl RecordLiteral {
     }
 }
 
-/// A driven parameter that a dimension can own.
 pub(super) struct Driven {
     index: usize,
-    /// The cached value in Fusion's database units.
     pub(super) evaluated: Option<f64>,
-    /// The literal its source record stores, which its record keeps.
     pub(super) literal: Option<RecordLiteral>,
     pub(super) unit: UnitSymbol,
 }
 
-/// What the record of a written parameter does not hold of its source, each
-/// an entry of its loss: a source name other than the written one, a
-/// container or attribute owner, and a display presentation.
 #[derive(Clone)]
 struct Unheld {
     renamed: Option<String>,
@@ -175,25 +155,18 @@ impl Unheld {
     }
 }
 
-/// A parameter a written feature owns, as its record holds it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct OwnedParameter {
     pub(super) source: Option<ParameterId>,
     pub(super) name: String,
     pub(super) expression: String,
     pub(super) unit: UnitSymbol,
-    /// The value in Fusion's database units: cm for a length, rad for an
-    /// angle.
     pub(super) value: f64,
-    /// The source ordinal, which the owner also stores as its parameter
-    /// number.
     pub(super) ordinal: u32,
-    /// Whether the expression names another parameter.
     pub(super) names_parameter: bool,
     pub(super) comment: Option<String>,
 }
 
-/// One user parameter as the record holds it.
 #[derive(Clone)]
 struct PlannedParameter {
     source: ParameterId,
@@ -204,26 +177,15 @@ struct PlannedParameter {
     /// radians for an angle.
     evaluated: f64,
     comment: Option<String>,
-    /// The parameters its definition names.
     references: BTreeSet<ParameterId>,
-    /// Whether the written expression names a parameter.
     names_parameter: bool,
 }
 
-/// Where the native path takes its parameter records from.
 pub(in crate::writer::generate) enum ParameterSource {
-    /// The native records with the names, values and comments their design
-    /// parameters state, and the records of the design parameters that name
-    /// none.
     Native(NativeParameters),
-    /// The design scope's parameters: the document holds no native parameter
-    /// record.
     Neutral(ParameterPlan),
 }
 
-/// What the design states otherwise than a native parameter record, keyed by
-/// record id: its name, its expression and value in database units, and its
-/// comment.
 #[derive(Default)]
 struct RecordEdits {
     names: BTreeMap<String, String>,
@@ -232,7 +194,6 @@ struct RecordEdits {
     comments: BTreeMap<String, String>,
 }
 
-/// The record of a design parameter, as the write states it.
 struct Placed {
     index: u32,
     name: String,
@@ -240,19 +201,12 @@ struct Placed {
     evaluated: f64,
 }
 
-/// The parameter records the native path writes.
 pub(in crate::writer::generate) struct NativeParameters {
-    /// The native records in their user form, encoded.
     records: ParameterRecords,
-    /// The design parameters whose records are native.
     placed: BTreeMap<ParameterId, Placed>,
-    /// The design parameters that name no native record, with the record
-    /// index of each once [`encode`] allocates it.
     appended: ParameterPlan,
     indices: Vec<u32>,
-    /// The greatest source ordinal of the native records.
     last_ordinal: u32,
-    /// The losses of the user form.
     losses: Vec<LossNote>,
 }
 
@@ -283,9 +237,6 @@ impl NativeParameters {
     }
 }
 
-/// The written names and canonical values of the parameters that native
-/// records hold, which a planned parameter can reference, and the names a
-/// planned parameter cannot take.
 #[derive(Default)]
 struct Held {
     names: BTreeMap<ParameterId, String>,
@@ -293,7 +244,6 @@ struct Held {
     taken: TakenNames,
 }
 
-/// The quantity a Fusion user parameter holds.
 #[derive(Clone, Copy)]
 enum Form {
     Length,
@@ -315,7 +265,6 @@ impl Form {
         }
     }
 
-    /// The declared unit where Fusion spells it, else Fusion's default.
     fn unit(self, declared: Option<&Unit>) -> Option<UnitSymbol> {
         let (quantity, default) = match self {
             Self::Length => (Quantity::LENGTH, UnitSymbol::Mm),
@@ -329,8 +278,6 @@ impl Form {
         )
     }
 
-    /// The unit of the canonical value, in which every finite value has a
-    /// finite literal.
     fn canonical_unit(self) -> Option<UnitSymbol> {
         match self {
             Self::Length => Some(UnitSymbol::Mm),
@@ -348,7 +295,6 @@ impl Form {
         }
     }
 
-    /// A value in Fusion's database units in canonical units.
     fn canonical(self, database: f64) -> f64 {
         match self {
             Self::Length => database * 10.0,
@@ -365,7 +311,6 @@ impl Form {
     }
 }
 
-/// The plan for the parameters of the scope of `definition`.
 pub(in crate::writer::generate) fn plan(
     target: &CadIr,
     definition: &ProductDefinitionId,
@@ -402,27 +347,19 @@ pub(in crate::writer::generate) fn plan(
     plan
 }
 
-/// What the record of a user parameter states.
 struct Stated {
     form: Form,
     expression: String,
     unit: Option<UnitSymbol>,
-    /// The value in canonical units.
     canonical: f64,
 }
 
-/// Why a user parameter does not state the expression of its parameter.
 enum Unstated {
-    /// The expression has no established Fusion form, or no value.
     NoForm,
-    /// The expression names a parameter that is no user parameter.
     ReadsUnwritten,
-    /// The value of the expression is no finite number.
     Unbounded,
 }
 
-/// The plan for the parameters of the scope of `definition` that `held` does
-/// not hold.
 fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) -> ParameterPlan {
     let parameters = target
         .design
@@ -444,8 +381,6 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
     }
     in_owner_order(&mut candidates);
     in_owner_order(&mut driven_candidates);
-    // The driven parameters are named after the others, so that their names
-    // change none of those.
     let names = Names::new(
         &candidates
             .iter()
@@ -826,7 +761,7 @@ pub(in crate::writer::generate) fn native_or_neutral(
             if root.is_some()
                 && matches!(record.source(), DesignParameterSource::User { .. })
                 && !record.name().trim().is_empty()
-                && crate::ids::member_key(&record.id).is_none()
+                && cadmpeg_f3d_native::ids::member_key(&record.id).is_none()
             {
                 removed.push(record.id.clone());
             }
@@ -950,12 +885,6 @@ pub(in crate::writer::generate) fn native_or_neutral(
     }))
 }
 
-/// The native parameter records in the user form the Design stream writes,
-/// with `edits`, the greatest source ordinal of that form, and its losses.
-/// The stream writes no parameter owner, so an owned parameter becomes a user
-/// parameter at the next source ordinal after those of the user parameters.
-/// A record that stores no family discriminator takes the one the other
-/// records share, or 0 where they share none.
 fn user_form<'a>(
     native: &'a F3dNative,
     edits: &'a RecordEdits,
@@ -1036,8 +965,6 @@ fn user_form<'a>(
     Ok((written, ordinal, losses))
 }
 
-/// The parameter records of `source`, encoded. It takes the encoded native
-/// records out of `source`.
 pub(in crate::writer::generate) fn encode(
     source: &mut ParameterSource,
     registry: &mut GeneratedDesignRegistry,
@@ -1064,7 +991,6 @@ pub(in crate::writer::generate) fn encode(
 }
 
 impl ParameterPlan {
-    /// The records and names assigned to source parameters in the new stream.
     pub(in crate::writer::generate) fn destinations(
         &self,
         indices: &[u32],
@@ -1087,8 +1013,6 @@ impl ParameterPlan {
             .collect()
     }
 
-    /// The record indices of the written parameters, allocated in
-    /// `registry`, in written order.
     pub(in crate::writer::generate) fn allocate(
         &self,
         registry: &mut GeneratedDesignRegistry,
@@ -1096,9 +1020,6 @@ impl ParameterPlan {
         self.written.iter().map(|_| registry.allocate()).collect()
     }
 
-    /// The user parameter records at `indices`, registered in `registry`,
-    /// encoded with tails that name `collection`, or a collection index no
-    /// other record uses, and source ordinals after `last_ordinal`.
     pub(in crate::writer::generate) fn encode(
         &self,
         registry: &mut GeneratedDesignRegistry,
@@ -1146,12 +1067,9 @@ impl ParameterPlan {
         encode_document_parameters(&records, collection)
     }
 
-    /// The user parameter records of class `class_tag` at `indices`, each
-    /// with family discriminator `discriminator` and a tail that names
-    /// `collection`, as records of `out`.
     pub(in crate::writer::generate) fn roster_records(
         &self,
-        class_tag: &crate::records::references::DesignClassTag,
+        class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
         indices: &[u32],
         collection: u32,
         discriminator: DesignParameterDiscriminator,
@@ -1178,19 +1096,14 @@ impl ParameterPlan {
         Ok(())
     }
 
-    /// The number of written parameters.
     pub(in crate::writer::generate) fn written_count(&self) -> usize {
         self.written.len()
     }
 
-    /// The ids of the written parameters.
     pub(in crate::writer::generate) fn written(&self) -> impl Iterator<Item = &ParameterId> {
         self.written.iter().map(|parameter| &parameter.source)
     }
 
-    /// The ids of the parameters a written record restates: the written
-    /// user parameters, those written features own, and the driven
-    /// parameters a written dimension binds.
     pub(in crate::writer::generate) fn restated(&self) -> BTreeSet<ParameterId> {
         self.written
             .iter()
@@ -1241,7 +1154,6 @@ impl ParameterPlan {
         losses
     }
 
-    /// The names of the written parameters, user, owned and driven.
     pub(super) fn names(&self) -> impl Iterator<Item = &str> {
         self.written
             .iter()
@@ -1251,9 +1163,6 @@ impl ParameterPlan {
             .chain(self.driven.iter().map(|parameter| parameter.name.as_str()))
     }
 
-    /// The driven parameter `id` for a dimension of `quantity` to own;
-    /// `None` where `id` is no driven parameter, and the reason where the
-    /// dimension cannot own it.
     pub(super) fn driven(
         &self,
         id: &ParameterId,
@@ -1282,9 +1191,6 @@ impl ParameterPlan {
         }))
     }
 
-    /// `driven` as the parameter of the dimension that owns it, with source
-    /// ordinal `ordinal`, the literal `expression` and `value` in Fusion's
-    /// database units.
     pub(super) fn take_driven(
         &mut self,
         driven: &Driven,
@@ -1310,7 +1216,6 @@ impl ParameterPlan {
         }
     }
 
-    /// The written parameter `id`, user or claimed.
     fn planned(&self, id: &ParameterId) -> Option<&PlannedParameter> {
         self.written
             .iter()
@@ -1318,13 +1223,10 @@ impl ParameterPlan {
             .find(|parameter| &parameter.source == id)
     }
 
-    /// The written name of parameter `id`.
     pub(super) fn name(&self, id: &ParameterId) -> Option<&str> {
         self.planned(id).map(|parameter| parameter.name.as_str())
     }
 
-    /// The value of the written parameter `id` of `quantity`, in Fusion's
-    /// database units.
     pub(super) fn value(&self, id: &ParameterId, quantity: Quantity) -> Option<f64> {
         self.planned(id)
             .filter(|parameter| {
@@ -1335,16 +1237,11 @@ impl ParameterPlan {
             .map(|parameter| parameter.evaluated)
     }
 
-    /// The value of the written length parameter `id`, in mm.
     pub(super) fn length(&self, id: &ParameterId) -> Option<f64> {
         self.value(id, Quantity::LENGTH)
             .map(|value| Form::Length.canonical(value))
     }
 
-    /// The user parameter `id` of `quantity` as a parameter of the feature
-    /// that owns it, with source ordinal `ordinal`, taken out of the user
-    /// parameters; `None` where it is no user parameter of `quantity` or a
-    /// written parameter names it.
     pub(super) fn claim(
         &mut self,
         id: &ParameterId,
@@ -1381,8 +1278,6 @@ impl ParameterPlan {
         Some(owned)
     }
 
-    /// A new parameter a feature owns, named `d<ordinal>` made unique among
-    /// the written parameters.
     pub(super) fn owned(
         &mut self,
         ordinal: u32,
@@ -1408,16 +1303,14 @@ impl ParameterPlan {
 }
 
 impl PlannedParameter {
-    /// The native record. Its offsets are synthetic and in field order: the
-    /// encoder does not read them.
     fn record(
         &self,
-        class_tag: crate::records::references::DesignClassTag,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
         record_index: u32,
         source_ordinal: u32,
         discriminator: DesignParameterDiscriminator,
-    ) -> Result<crate::records::parameters::DesignParameter, CodecError> {
-        crate::records::parameters::DesignParameter::try_from(DesignParameterDraft {
+    ) -> Result<cadmpeg_f3d_native::records::parameters::DesignParameter, CodecError> {
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(DesignParameterDraft {
             id: format!("f3d:generated:design-parameter#{record_index}"),
             byte_offset: 0,
             class_tag,
@@ -1454,7 +1347,6 @@ impl PlannedParameter {
     }
 }
 
-/// A decoded numeric parameter cache in the Design record's database units.
 pub(in crate::writer) fn database_value(value: &CellValue) -> Option<f64> {
     let (form, value) = match value {
         CellValue::Length(value) => (Form::Length, value.get()),
@@ -1465,7 +1357,6 @@ pub(in crate::writer) fn database_value(value: &CellValue) -> Option<f64> {
     Some(form.database(value))
 }
 
-/// The parameter's cached value in canonical units.
 fn cached(parameter: &DesignParameter) -> Option<f64> {
     match parameter.value.as_ref()? {
         ParameterValue::Number(value) => Some(value.get()),
@@ -1474,8 +1365,6 @@ fn cached(parameter: &DesignParameter) -> Option<f64> {
     }
 }
 
-/// The Fusion text of a definition, with each reference written as `name`
-/// gives it.
 pub(in crate::writer) fn printed_expression<'a>(
     definition: &ParameterDefinition,
     name: &impl Fn(&ParameterId) -> Option<&'a str>,
@@ -1483,7 +1372,6 @@ pub(in crate::writer) fn printed_expression<'a>(
     formula::print(definition.expression()?, name, expression::literal)
 }
 
-/// The parameters of this document that a definition names.
 pub(in crate::writer) fn reference_ids(definition: &ParameterDefinition) -> BTreeSet<&ParameterId> {
     definition
         .expression()
@@ -1494,7 +1382,6 @@ pub(in crate::writer) fn reference_ids(definition: &ParameterDefinition) -> BTre
         .collect()
 }
 
-/// Orders `candidates` by owner, stated position, and id.
 fn in_owner_order(candidates: &mut [(&DesignParameter, Form)]) {
     candidates.sort_by_cached_key(|(parameter, _)| {
         (
@@ -1506,7 +1393,6 @@ fn in_owner_order(candidates: &mut [(&DesignParameter, Form)]) {
     });
 }
 
-/// The id of `parameter`'s owner.
 fn owner_key(parameter: &DesignParameter) -> Option<&str> {
     parameter.owner.as_ref().map(|owner| match owner {
         ParameterOwner::Feature(id) => id.as_str(),
@@ -1515,7 +1401,6 @@ fn owner_key(parameter: &DesignParameter) -> Option<&str> {
     })
 }
 
-/// Legal and unique Fusion names of the candidates, in arena order.
 struct Names(Vec<String>);
 
 impl Names {
@@ -1546,8 +1431,6 @@ impl Names {
     }
 }
 
-/// `name` as a Fusion identifier: ASCII letters, digits and `_`, not
-/// starting with a digit.
 fn legal_name(name: &str) -> String {
     let mut legal = name
         .chars()

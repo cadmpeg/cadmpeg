@@ -21,7 +21,6 @@ pub(crate) const GENERATED_NAME: cadmpeg_ir::codec::write::capacity::TextCapacit
         128,
     );
 
-/// Each marker id's first offset in every lane holding it, in lane order.
 fn first_marker_offsets_by_id<'a>(
     lanes: impl IntoIterator<Item = &'a [crate::records::SketchInputEntity]>,
 ) -> HashMap<String, Vec<(usize, u64)>> {
@@ -44,8 +43,6 @@ fn first_marker_offsets_by_id<'a>(
     by_id
 }
 
-/// Writes the entities of the spatial sketch `id` of `read` to the records
-/// of `native` that hold them.
 pub(crate) fn patch_spatial_sketch(
     read: &DesignRead,
     id: &SpatialSketchId,
@@ -187,7 +184,6 @@ fn stage_spatial_sketch(
             )
         })
         .collect::<Vec<_>>();
-    // An arc keeps its stored record.
     let arcs = entities.iter().filter(|entity| {
         matches!(
             *entity.geometry.definition(),

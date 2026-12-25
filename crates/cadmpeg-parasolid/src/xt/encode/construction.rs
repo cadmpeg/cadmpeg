@@ -45,8 +45,6 @@ impl NoConeRecord {
     }
 }
 
-/// Whether a record states `geometry` where another record names it. A MESH
-/// carries a face alone.
 pub(super) fn surface_has_record(geometry: &SolvedSurfaceGeometry) -> bool {
     match geometry {
         SolvedSurfaceGeometry::Plane(_)
@@ -61,7 +59,6 @@ pub(super) fn surface_has_record(geometry: &SolvedSurfaceGeometry) -> bool {
     }
 }
 
-/// Whether a record states `geometry`.
 pub(super) const fn curve_has_record(geometry: &SolvedCurveGeometry) -> bool {
     matches!(
         geometry,
@@ -152,29 +149,19 @@ impl<'a> NamedCarriers<'a> {
     }
 }
 
-/// The record that states a surface construction.
 pub(super) enum SurfaceRecord<'a> {
-    /// A `BLEND_SURF`: a rolling ball of constant radius and circular
-    /// cross-section on two supports about a spine.
     Blend {
         supports: [&'a BlendSupport; 2],
         spine: &'a CurveId,
         signed_radius: f64,
     },
-    /// A `SWEPT_SURF`.
     Swept(&'a LinearSweepSurfaceConstruction),
-    /// A `SPUN_SURF`.
     Spun(&'a AxisRevolutionSurfaceConstruction),
-    /// An `OFFSET_SURF`. It offsets along the support's sense-oriented normal
-    /// with the support's parameterization.
     Offset(&'a OffsetSurfaceConstruction),
 }
 
-/// Why no record states a surface construction.
 pub(super) enum NoRecord {
-    /// XT has no record family for the construction kind.
     Kind,
-    /// The record family `record` has no field for a part of the construction.
     Form {
         record: &'static str,
         reason: &'static str,
@@ -228,7 +215,6 @@ impl<'a> SurfaceRecord<'a> {
         }
     }
 
-    /// The surfaces and curves that the record names.
     pub(super) fn names(&self) -> impl Iterator<Item = CarrierId<'a>> {
         use CarrierId::{Curve, Surface};
         match *self {
@@ -250,19 +236,10 @@ impl<'a> SurfaceRecord<'a> {
     }
 }
 
-/// The `SP_CURVE` that states a parametric surface-curve construction: a
-/// B-spline parameter-space curve on one support.
-///
-/// The shared decoder reads an edge `SP_CURVE` back as a parametric surface
-/// curve over the full knot range of that B-spline, so the record states a
-/// construction whose second side is empty and whose first side states no
-/// explicit interval.
 pub(super) struct SurfaceCurveRecord<'a> {
     pub(super) surface: &'a SurfaceId,
     pub(super) pcurve: &'a PcurveGeometry,
-    /// The full knot range of `pcurve`.
     pub(super) interval: [f64; 2],
-    /// The interval of the construction.
     pub(super) range: [f64; 2],
 }
 

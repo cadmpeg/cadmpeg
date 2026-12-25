@@ -26,16 +26,11 @@ pub(super) mod query;
 /// What a container states of the order of its members (§5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContainerOrder {
-    /// Members build one cumulative state in the given order.
     Ordered,
-    /// Each member has its own result.
     Unordered,
-    /// The container states none: one member may be before another.
     Unstated,
 }
 
-/// One level of a member's place: the container, the order it states, and
-/// the member's index in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Step {
     pub(super) container: ContainerId,
@@ -43,24 +38,15 @@ pub(super) struct Step {
     pub(super) index: usize,
 }
 
-/// Every member's place in the histories of a design.
 #[derive(Debug, Default)]
 pub(crate) struct History {
-    /// Each placed member's steps from its scope's root container to itself.
     paths: BTreeMap<Member, Vec<Step>>,
-    /// The definition whose scope each root container belongs to.
     roots: BTreeMap<String, ProductDefinitionId>,
-    /// The members of each container, in order where it is ordered.
     members: BTreeMap<String, (ContainerOrder, Vec<Member>)>,
-    /// The containers that state no rollback.
     unstated: BTreeSet<String>,
 }
 
 impl History {
-    /// Indexes the containers of `design`. Part 10 makes the containers a
-    /// tree in which each member has one place, which the editor's document
-    /// keeps; on any other design a member takes its first place, and a walk
-    /// up a cycle of containers stops.
     pub(crate) fn new(design: &Design) -> Self {
         let mut history = Self::default();
         let mut places: BTreeMap<Member, Step> = BTreeMap::new();
@@ -117,8 +103,6 @@ impl History {
         history
     }
 
-    /// The member and every member under it: where it is a container, its
-    /// members and theirs.
     pub(crate) fn members_under(&self, member: &Member) -> Vec<Member> {
         let mut found = Vec::new();
         let mut seen = BTreeSet::new();
@@ -137,17 +121,14 @@ impl History {
         found
     }
 
-    /// The member's steps from its root container, where it is placed.
     pub(super) fn path(&self, member: &Member) -> Option<&[Step]> {
         self.paths.get(member).map(Vec::as_slice)
     }
 
-    /// The members of a container, and the order it states of them.
     pub(super) fn members(&self, container: &str) -> Option<&(ContainerOrder, Vec<Member>)> {
         self.members.get(container)
     }
 
-    /// The definition whose scope holds a member.
     pub(super) fn scope_of(&self, member: &Member) -> Option<&ProductDefinitionId> {
         let root = &self.path(member)?.first()?.container;
         self.roots.get(root.as_str())
@@ -164,8 +145,6 @@ impl History {
         ))
     }
 
-    /// `Input` excludes its member. A root result includes all its members,
-    /// also at an unstated rollback.
     fn extent<'a>(&'a self, anchor: Anchor<'a>) -> Option<Extent<'a>> {
         let (container, at_end) = match anchor {
             Anchor::Input(member) => return Some(Extent::Path(self.path(member)?.into(), false)),
@@ -197,7 +176,6 @@ impl History {
         Some(Extent::Path(Cow::Owned(path), false))
     }
 
-    /// Whether a member at `own` is or can be at or before the state.
     fn holds(steps: &[Step], inclusive: bool, own: &[Step]) -> bool {
         let Some(last) = steps.len().checked_sub(1) else {
             return false;
@@ -226,7 +204,6 @@ impl History {
         false
     }
 
-    /// The definition whose scope holds the state that `anchor` names.
     fn scope_at(&self, anchor: Anchor<'_>) -> Option<&ProductDefinitionId> {
         let container = match anchor {
             Anchor::Input(member) | Anchor::At(Position::After(member)) => match member {
@@ -240,7 +217,6 @@ impl History {
             .or_else(|| self.scope_of(&Member::Container(container.clone())))
     }
 
-    /// Every feature that the state `anchor` names can contain.
     fn features_in(&self, anchor: Anchor<'_>) -> Vec<FeatureId> {
         match self.extent(anchor) {
             Some(Extent::Root(root)) => self.features_of(root),
@@ -251,10 +227,6 @@ impl History {
         }
     }
 
-    /// The features whose paths the steps hold ([`Self::holds`]). Each lies
-    /// under a member that its container lists before one of the steps, under
-    /// any member of a container of unstated order, or, where `inclusive`,
-    /// under the member of the last step.
     fn features_held(&self, steps: &[Step], inclusive: bool) -> BTreeSet<FeatureId> {
         let mut found = BTreeSet::new();
         for (level, step) in steps.iter().enumerate() {
@@ -291,7 +263,6 @@ impl History {
         }
     }
 
-    /// Whether the state at `at` depends on any feature of `features`.
     pub(super) fn state_depends(&self, at: &Position, features: &BTreeSet<FeatureId>) -> bool {
         self.depends(Anchor::At(at), features)
     }
@@ -310,8 +281,6 @@ impl History {
         }
     }
 
-    /// Every feature of a member: the feature itself, or the features of a
-    /// container and its nested containers.
     pub(super) fn features_of(&self, member: &Member) -> Vec<FeatureId> {
         let mut found = Vec::new();
         let mut seen = BTreeSet::new();
@@ -332,10 +301,6 @@ impl History {
         found
     }
 
-    /// Every feature at or after a member's position in its container chain:
-    /// the member and the later members of its container, and, through each
-    /// ordered container above, the members after the container that holds
-    /// it. Each member of a container that states no order may be after it.
     pub(super) fn features_from(&self, member: &Member) -> Vec<FeatureId> {
         let mut found = self.features_of(member);
         let Some(path) = self.path(member) else {
@@ -386,19 +351,14 @@ pub enum DependencyEdgeKind {
     ProgramRef,
 }
 
-/// Where a record reads states from: the feature whose `Input` state an
-/// `Input` anchor reads, and the scope whose current geometry `Current`
-/// reads.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Context {
     pub(super) feature: Option<Member>,
     pub(super) scope: Option<ProductDefinitionId>,
 }
 
-/// The positions of each scope's current states.
 pub(super) type Currents = BTreeMap<ProductDefinitionId, Vec<Position>>;
 
-/// The positions of the current states of every scope of `design`.
 pub(super) fn currents(design: &Design) -> Currents {
     let mut found = Currents::new();
     for scope in &design.scopes {
@@ -463,8 +423,6 @@ impl Context {
         })
     }
 
-    /// Whether any of `states`, read in this context, depends on any of
-    /// `features`.
     pub(super) fn reads_depend(
         &self,
         states: &[StateRead],
@@ -485,7 +443,6 @@ struct Entry {
     states: Vec<StateRead>,
 }
 
-/// The features and parameters of a design, with what each references.
 #[derive(Debug)]
 pub(super) struct Graph {
     entries: Vec<Entry>,
@@ -493,7 +450,6 @@ pub(super) struct Graph {
     reverse: Vec<Vec<usize>>,
 }
 
-/// The features and parameters that depend on an edit.
 #[derive(Debug, Default)]
 pub(super) struct Dependents {
     pub(super) features: BTreeSet<FeatureId>,
@@ -508,12 +464,6 @@ struct Readers {
 }
 
 impl Graph {
-    /// Reads what every feature and parameter of `design` references. A
-    /// feature references what its definition, its definitions in
-    /// configurations, and the sketch or sheet records it owns reference; a
-    /// parameter what its definition, its overrides, and the program that
-    /// assigns it reference. A mention of a sketch, sketch entity, sketch
-    /// constraint, or sheet is a mention of the feature that owns it.
     pub(super) fn new(design: &Design, history: &History) -> Result<Self, EditError> {
         let is_container = |id: &str| history.members(id).is_some();
         let mut entries = Vec::new();
@@ -713,8 +663,6 @@ impl Graph {
         })
     }
 
-    /// The features and parameters that depend, transitively, on the seeds,
-    /// the seeds included.
     pub(super) fn dependents(
         &self,
         history: &History,
@@ -740,10 +688,6 @@ impl Graph {
                 }
             }
         }
-        // At the first differing step a reader accepts earlier siblings,
-        // or either side for unstated order. Each bucket fires only once.
-        // Intern each matching prefix by parent, container and member slot.
-        // Zero denotes the empty prefix.
         let mut prefixes = BTreeMap::new();
         let mut paths = BTreeMap::new();
         let mut roots = BTreeMap::<_, Vec<usize>>::new();
@@ -753,7 +697,6 @@ impl Graph {
                     Some(Extent::Root(root)) => roots.entry(root).or_default().push(at),
                     Some(Extent::Path(steps, inclusive)) => {
                         let mut prefix = 0usize;
-                        // The terminal container does not block earlier ancestors.
                         let blocked = steps.split_last().and_then(|(_, ancestors)| {
                             ancestors
                                 .iter()

@@ -6,31 +6,32 @@
 //! each have a rational B-spline that equals it, which this module builds.
 //! A conic's rational form is not parameterized by angle: [`RationalArc`] maps
 //! between the analytic parameter and the NURBS one, and a pcurve on an
-//! analytic surface is carried through that map ([`composed_pcurve`]).
+//! analytic surface is carried through that map ([`composed_pcurve`]), exactly
+//! where the image has a NURBS form and as a fit where it has none.
 
 use std::cmp::Ordering;
 
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::units::FinitePoint2;
 
-/// Relative slack within which a range end counts as a knot-domain end.
 pub(super) const DOMAIN_END_SLACK: f64 = 1e-12;
-/// Relative spread within which a pcurve coordinate counts as constant.
 const CONSTANT_COORDINATE_SPREAD: f64 = 1e-12;
-/// Relative distance within which two curve pieces meet end to end.
 pub(super) const JOIN_GAP: f64 = 1e-9;
-/// Most arcs one parameter range is split into.
+/// The part of the tolerance of a face that the fit of a trim may use. The rest
+/// is for the distance that the source has between the trim and its edge.
+const TRIM_FIT_SHARE: f64 = 0.1;
 // resource-cap: MAX_ARCS = N
 pub(super) const MAX_ARCS: u32 = 4096;
 
-/// `previous` continued by `next`, a clamped spline of the same degree that
-/// starts where `previous` ends and moves to start at the end of its domain.
 pub(super) fn joined(
     mut previous: HomogeneousSpline,
     next: HomogeneousSpline,
@@ -60,15 +61,10 @@ pub(super) fn joined(
     Ok(previous)
 }
 
-/// Whether a parameter width is more than one `period`, beyond the slack of
-/// a domain end: the bound of every written periodic patch and trim.
 pub(super) fn exceeds_one_period(width: f64, period: f64) -> bool {
     width > period * (1.0 + DOMAIN_END_SLACK)
 }
 
-/// The rational arcs of `(cos t, sin t)`, or of `(cosh t, sinh t)` when
-/// `hyperbolic`, over `range`, with knots at the parameter values that begin
-/// and end each arc.
 pub(super) fn conic_arcs(range: [f64; 2], hyperbolic: bool) -> Result<RationalArc, String> {
     let [lo, hi] = range;
     let width = hi - lo;
@@ -93,7 +89,6 @@ pub(super) fn conic_arcs(range: [f64; 2], hyperbolic: bool) -> Result<RationalAr
     })
 }
 
-/// How an analytic surface parameter maps onto its NURBS parameter.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum ParameterMap {
     Identity,
@@ -110,165 +105,62 @@ impl ParameterMap {
             }
         }
     }
-}
 
-/// One direction of an analytic surface: its knots, weights, and the
-/// `(radial, axial)` lanes of its poles, or the `(cos, sin)` lanes of its
-/// angular direction.
-struct Direction {
-    degree: u32,
-    knots: Vec<f64>,
-    lanes: Vec<[f64; 2]>,
-    weights: Vec<f64>,
-    map: ParameterMap,
-}
-
-impl Direction {
-    fn arc(range: [f64; 2]) -> Result<Self, String> {
-        let arcs = conic_arcs(range, false)?;
-        Ok(Self {
-            degree: 2,
-            knots: arcs.knots(),
-            lanes: arcs.poles().map(|pole| [pole.x, pole.y]).collect(),
-            weights: arcs.poles().map(|pole| pole.weight.get()).collect(),
-            map: ParameterMap::Arc(arcs),
-        })
-    }
-
-    fn linear(range: [f64; 2], lane: impl Fn(f64) -> [f64; 2]) -> Result<Self, String> {
-        let [lo, hi] = range;
-        if !(lo < hi && (hi - lo).is_finite()) {
-            return Err(format!("the parameter range [{lo}, {hi}] is empty"));
+    fn arcs(&self) -> CoordinateArcs {
+        match self {
+            Self::Identity => None,
+            Self::Arc(arcs) => Some(*arcs),
         }
-        Ok(Self {
-            degree: 1,
-            knots: vec![lo, lo, hi, hi],
-            lanes: vec![lane(lo), lane(hi)],
-            weights: vec![1.0, 1.0],
-            map: ParameterMap::Identity,
-        })
-    }
-
-    fn mapped(self, lane: impl Fn([f64; 2]) -> [f64; 2]) -> Self {
-        Self {
-            lanes: self.lanes.iter().copied().map(lane).collect(),
-            ..self
-        }
+        .into()
     }
 }
 
-/// The rational NURBS patch that equals an analytic surface over a
-/// parameter box, with the maps from the analytic to the NURBS parameters.
-pub(super) struct AnalyticPatch {
-    pub(super) surface: NurbsSurface,
+/// The maps from the parameters of an analytic surface to those of its patch.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PatchChart {
     pub(super) u: ParameterMap,
     pub(super) v: ParameterMap,
+    /// The most that a point of the surface moves per unit of each parameter.
+    pub(super) speeds: [f64; 2],
 }
 
-/// The NURBS patch of the cylinder, cone, sphere, or torus `surface` over
-/// `u × v`, in its own parameterization (spec carrier table): the angular
-/// directions are rational quadratic arcs and the axial ones degree 1.
+pub(super) struct AnalyticPatch {
+    pub(super) surface: NurbsSurface,
+    pub(super) chart: PatchChart,
+}
+
 pub(super) fn analytic_patch(
-    surface: &SolvedSurfaceGeometry,
+    form: &RevolvedForm,
     u: [f64; 2],
     v: [f64; 2],
 ) -> Result<AnalyticPatch, String> {
-    let (origin, frame, ratio, along) = match surface {
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            let radius = cylinder.radius().get();
-            (
-                cylinder.origin().get(),
-                *cylinder.frame(),
-                1.0,
-                Direction::linear(v, |value| [radius, value])?,
-            )
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            let radius = cone.radius().get();
-            let slope = cone.half_angle().get().portable_tan();
-            if !slope.is_finite() {
-                return Err("the cone half angle has no finite slope".into());
-            }
-            (
-                cone.origin().get(),
-                *cone.frame(),
-                cone.ratio().get(),
-                Direction::linear(v, |value| [radius + value * slope, value])?,
-            )
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            let radius = sphere.radius().get();
-            (
-                sphere.center().get(),
-                *sphere.frame(),
-                1.0,
-                Direction::arc(v)?.mapped(|[c, s]| [radius * c, radius * s]),
-            )
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            // A reversed parameter frame places the point at azimuth `u + π`
-            // and latitude `π − v`, which is the point at `(u, v)` of the
-            // profile circle centred at the negated major radius.
-            let major = if torus.parameter_frame_reversed() {
-                -torus.major_radius().get()
-            } else {
-                torus.major_radius().get()
-            };
-            let minor = torus.minor_radius().get();
-            (
-                torus.center().get(),
-                *torus.frame(),
-                1.0,
-                Direction::arc(v)?.mapped(|[c, s]| [major + minor * c, minor * s]),
-            )
-        }
-        _ => return Err("the surface is not a cylinder, cone, sphere, or torus".into()),
-    };
-    let around = Direction::arc(u)?;
-    let axis = *frame.axis().as_raw();
-    let reference = *frame.reference().as_raw();
-    let binormal = *frame.binormal().as_raw();
-    let mut rows = Vec::with_capacity(around.lanes.len());
-    let mut weight_rows = Vec::with_capacity(around.lanes.len());
-    for ([c, s], u_weight) in around.lanes.iter().zip(&around.weights) {
-        let radial_direction = Vector3::new(
-            reference.x * c + binormal.x * ratio * s,
-            reference.y * c + binormal.y * ratio * s,
-            reference.z * c + binormal.z * ratio * s,
-        );
-        rows.push(
-            along
-                .lanes
-                .iter()
-                .map(|[radial, axial]| {
-                    origin + radial_direction.scale(*radial) + axis.scale(*axial)
-                })
-                .collect::<Vec<_>>(),
-        );
-        weight_rows.push(
-            along
-                .weights
-                .iter()
-                .map(|weight| u_weight * weight)
-                .collect(),
-        );
+    let turn = conic_arcs(u, false)?;
+    if matches!(form.profile, RevolvedProfile::Circular { .. }) {
+        conic_arcs(v, false)?;
     }
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(around.degree, around.knots, false),
-        NurbsSurfaceAxis::new(along.degree, along.knots, false),
-        NurbsSurfaceLanes::new(rows, Some(weight_rows)),
-        false,
-    )
-    .map_err(|error| error.to_string())?;
+    let patch = form
+        .patch(turn, false, v, false)
+        .map_err(|error| error.to_string())?;
+    let speeds = match form.profile {
+        RevolvedProfile::Ruled { slope, ratio, .. } => {
+            let [low, high] = v.map(|v| form.radius_at(v).abs());
+            let ratio = ratio.max(1.0);
+            [low.max(high) * ratio, (slope * ratio).hypot(1.0)]
+        }
+        RevolvedProfile::Circular { offset, radius } => [offset.abs() + radius.abs(), radius.abs()],
+    };
     Ok(AnalyticPatch {
-        surface,
-        u: around.map,
-        v: along.map,
+        surface: patch.surface,
+        chart: PatchChart {
+            u: ParameterMap::Arc(turn),
+            v: patch
+                .profile
+                .map_or(ParameterMap::Identity, ParameterMap::Arc),
+            speeds,
+        },
     })
 }
 
-/// The bilinear NURBS patch of the plane `origin + u x + v y` over `u × v`,
-/// in the plane's own parameters.
 pub(super) fn plane_patch(
     origin: Point3,
     x: Vector3,
@@ -293,8 +185,6 @@ pub(super) fn plane_patch(
     .map_err(|error| error.to_string())
 }
 
-/// The clamped 2D spline (in x and y) that equals the pcurve `geometry`
-/// over `range`, a range in its own parameter that may run backward.
 pub(super) fn pcurve_spline(
     geometry: &PcurveGeometry,
     range: [f64; 2],
@@ -322,19 +212,15 @@ pub(super) fn pcurve_spline(
     })
 }
 
-/// The pcurve `spline` carried into the parameters of an analytic surface's
-/// NURBS patch by `u` and `v`.
-///
-/// An angular coordinate that stays constant maps to a constant. Where one
-/// angular coordinate varies, monotonically, and the other coordinate is
-/// constant, the image is the straight segment between the mapped ends:
-/// the same image under another parameter over the same interval. Any other
-/// composition has no exact NURBS form.
+/// The image of `spline` in the parameters of the patch of `chart`. An image
+/// without an exact NURBS form is a fit that keeps the trim on its edge within
+/// a share of `tolerance`, and inside the part of the patch that `spline` spans.
 pub(super) fn composed_pcurve(
+    ctx: &DecodeContext<'_>,
     mut spline: HomogeneousSpline,
-    u: &ParameterMap,
-    v: &ParameterMap,
-) -> Result<PcurveGeometry, String> {
+    chart: &PatchChart,
+    tolerance: f64,
+) -> Result<Result<PcurveGeometry, String>, ResourceLimit> {
     let points = spline.points().collect::<Vec<_>>();
     let lane = |point: &Point3, axis: usize| if axis == 0 { point.x } else { point.y };
     let constant = |axis: usize| {
@@ -345,11 +231,18 @@ pub(super) fn composed_pcurve(
             .all(|point| (lane(point, axis) - first).abs() <= CONSTANT_COORDINATE_SPREAD * scale)
             .then_some(first)
     };
-    let maps = [u, v];
+    let maps = [&chart.u, &chart.v];
     let constants = [constant(0), constant(1)];
     let varying_arcs = (0..2)
         .filter(|axis| matches!(maps[*axis], ParameterMap::Arc(_)) && constants[*axis].is_none())
         .collect::<Vec<_>>();
+    // Whether the values along `axis` rise or fall all the way.
+    let monotone = |axis: usize| {
+        let mut steps = points
+            .windows(2)
+            .map(|pair| (lane(&pair[0], axis), lane(&pair[1], axis)));
+        steps.clone().all(|(from, to)| to >= from) || steps.all(|(from, to)| to <= from)
+    };
     match varying_arcs.as_slice() {
         [] => {
             for axis in 0..2 {
@@ -361,45 +254,56 @@ pub(super) fn composed_pcurve(
                 }
             }
         }
-        [axis] => {
-            let other = 1 - axis;
-            if constants[other].is_none() {
-                return Err(
-                    "the pcurve moves along both parameters of a surface with an angular \
-                     parameter, and its image in the NURBS parameters has no exact NURBS form"
-                        .into(),
-                );
-            }
-            let values = points
-                .iter()
-                .map(|point| lane(point, *axis))
-                .collect::<Vec<_>>();
-            let rising = values.windows(2).all(|pair| pair[1] >= pair[0]);
-            let falling = values.windows(2).all(|pair| pair[1] <= pair[0]);
-            if !(rising || falling) {
-                return Err(
-                    "the pcurve turns back along an angular parameter, and its image in the \
-                     NURBS parameters has no exact NURBS form the writer builds"
-                        .into(),
-                );
-            }
+        [axis] if constants[1 - axis].is_some() && monotone(*axis) => {
             let (first, last) = (points[0], points[points.len() - 1]);
             let map =
                 |point: Point3| Point3::new(maps[0].apply(point.x), maps[1].apply(point.y), 0.0);
             spline = HomogeneousSpline::line(map(first), map(last), spline.domain());
         }
         _ => {
-            return Err(
-                "the pcurve moves along two angular parameters, and its image in the NURBS \
-                 parameters has no exact NURBS form"
-                    .into(),
-            )
+            let domain = spline.domain();
+            let source = match spline.into_pcurve() {
+                Ok(source) => source,
+                Err(error) => return Ok(Err(error.to_string())),
+            };
+            let restated = ArcChart::new(chart.u.arcs(), chart.v.arcs()).restate_within(
+                EvaluationAdmission::Write(ctx),
+                source,
+                domain,
+                chart.speeds.map(|speed| TRIM_FIT_SHARE * tolerance / speed),
+            )?;
+            // The fit may pass the bounds of the poles by its error, and a trim
+            // may not leave the patch.
+            let [bounds_u, bounds_v] = [0, 1].map(|axis| {
+                let [low, high] = points
+                    .iter()
+                    .map(|point| lane(point, axis))
+                    .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], value| {
+                        [low.min(value), high.max(value)]
+                    });
+                [maps[axis].apply(low), maps[axis].apply(high)]
+            });
+            let inside = restated.and_then(|mut nurbs| {
+                nurbs
+                    .try_map_control_points(|_, pole| {
+                        let pole = pole.get();
+                        FinitePoint2::new(Point2::new(
+                            pole.u.max(bounds_u[0]).min(bounds_u[1]),
+                            pole.v.max(bounds_v[0]).min(bounds_v[1]),
+                        ))
+                        .ok_or(())
+                    })
+                    .is_ok()
+                    .then_some(nurbs)
+            });
+            return Ok(inside
+                .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
+                .ok_or_else(|| "the pcurve has no image in the NURBS parameters".into()));
         }
     }
-    pcurve_geometry(spline)
+    Ok(pcurve_geometry(spline))
 }
 
-/// The pcurve `spline` as NURBS pcurve geometry, unchanged.
 pub(super) fn pcurve_geometry(spline: HomogeneousSpline) -> Result<PcurveGeometry, String> {
     let nurbs = spline.into_pcurve().map_err(|error| error.to_string())?;
     Ok(PcurveGeometry::Nurbs { nurbs })

@@ -19,23 +19,14 @@ use crate::directory::DirectoryEntry;
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 
-/// The lookups [`state`] reads.
 pub(super) struct Sources<'a> {
     pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
-    /// The Definition Levels properties whose levels decoded.
     pub(super) decoded: &'a BTreeSet<u32>,
-    /// The entities that the passes before this one admitted, among them the
-    /// Level Function properties.
     pub(super) admitted: &'a BTreeSet<u32>,
     pub(super) sequences: &'a SourceSequences,
 }
 
-/// States the Directory display state that a body or a face does not hold:
-/// a carrier's entity label as its `name` attribute; the color and blank
-/// status of a carrier that no topology uses and that is not physically
-/// dependent, as an appearance binding; and each level as a presentation layer
-/// that lists the bodies, faces, and carriers on it.
 pub(super) fn state(
     ir: &mut CadIr,
     sources: &Sources<'_>,
@@ -148,20 +139,13 @@ pub(super) fn state(
     Ok(())
 }
 
-/// The admitted Level Function properties of one Directory level value.
 struct LevelGroup {
-    /// The properties, in Directory order, by index into the property list.
     members: Vec<usize>,
-    /// The levels the value names that have a layer, in increasing order.
     levels: Vec<i64>,
-    /// Why the members describe no layer of some level the value names.
     reason: Option<String>,
-    /// The first member whose description differs from that of the first.
     differing: Option<usize>,
 }
 
-/// The first property of the candidates of one level, and the first whose
-/// description differs from its own.
 struct LevelCandidates {
     first: usize,
     differing: Option<usize>,
@@ -231,8 +215,6 @@ pub(super) fn level_functions<T>(
     descriptions(&properties, groups, losses)
 }
 
-/// The descriptions of the levels of `groups`, and one loss for each property
-/// of a level whose properties state different descriptions.
 fn descriptions(
     properties: &[(&DirectoryEntry, String)],
     mut groups: BTreeMap<i64, LevelGroup>,
@@ -329,8 +311,6 @@ fn descriptions(
     descriptions
 }
 
-/// Charges the Level Function property `entry` for a layer that it does not
-/// describe, for `reason`.
 fn level_function_loss(losses: &mut Vec<LossNote>, entry: &DirectoryEntry, reason: &str) {
     losses.push(
         IgesLossCode::LevelFunctionNotProjected
@@ -339,15 +319,10 @@ fn level_function_loss(losses: &mut Vec<LossNote>, entry: &DirectoryEntry, reaso
     );
 }
 
-/// Whether a carrier carries an IGES source association: one decoded from
-/// its own Directory entry. A used carrier without one is a part of another
-/// entity, such as a body vertex or a line endpoint.
 fn is_iges_source(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> bool {
     source.is_some_and(|source| source.format == cadmpeg_ir::codec_id!("iges"))
 }
 
-/// The levels an entry is on: its Directory level, or the levels of the
-/// decoded Definition Levels property its negative level points to.
 fn entry_levels(entry: &DirectoryEntry, sources: &Sources<'_>) -> Vec<i64> {
     match entry.level {
         Some(level) if level >= 0 => vec![level],
@@ -373,7 +348,6 @@ fn entry_levels(entry: &DirectoryEntry, sources: &Sources<'_>) -> Vec<i64> {
     }
 }
 
-/// The entry's label, trimmed, where it holds text.
 fn entity_label(entry: &DirectoryEntry) -> Option<&str> {
     std::str::from_utf8(&entry.label)
         .ok()

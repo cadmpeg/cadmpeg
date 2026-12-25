@@ -4,14 +4,12 @@
 use super::*;
 use crate::design_v11::records::Records;
 use crate::design_v11::StateTailsIndex;
-use crate::records::entity_header::DesignTimelinePaste;
+use cadmpeg_f3d_native::records::entity_header::DesignTimelinePaste;
 
 const PASTE: u32 = 50;
 const LINKED: u32 = 51;
 const HISTORY: &str = "f3d:BREP.b:asm-history#0";
 
-/// The `Base Feature` scope `record`, which stores the history state `state`
-/// after the state `previous`.
 fn stored(record: u32, state: i64, previous: i64) -> DesignParameterScope {
     let mut stored = scope(STREAM, DesignFeatureKind::BaseFeature, record);
     stored
@@ -24,13 +22,10 @@ fn stored(record: u32, state: i64, previous: i64) -> DesignParameterScope {
     stored
 }
 
-/// The state, the preceding state and the history of the item `PASTE` of
-/// `scopes`, which links the scope `LINKED`.
 fn item(scopes: Vec<DesignParameterScope>) -> Option<(Option<i64>, Option<i64>, Option<String>)> {
     item_flagged(scopes, None)
 }
 
-/// As [`item`], where the item tail of `PASTE` stores `flags`.
 fn item_flagged(
     scopes: Vec<DesignParameterScope>,
     flags: Option<DesignScopeTailFlags>,
@@ -73,7 +68,6 @@ fn item_flagged(
 fn a_paste_object_takes_the_state_of_the_base_feature_that_it_links() {
     let base = || stored(LINKED, 44, 43);
     let of_base = Some((Some(44), Some(43), Some(HISTORY.to_owned())));
-    // The object forms no parameter scope, or one that stores no state.
     assert_eq!(item(vec![base()]), of_base);
     let object = scope(STREAM, DesignFeatureKind::CopyPasteBodies, PASTE);
     assert_eq!(item(vec![object, base()]), of_base);
@@ -84,7 +78,6 @@ fn a_paste_object_keeps_its_own_reading_where_the_link_gives_no_state() {
     let base = || stored(LINKED, 44, 43);
     let own = stored(PASTE, 9, 8);
     assert_eq!(item(vec![own, base()]), Some((Some(9), Some(8), None)));
-    // The linked scope is not read, stores no state, or flags it as no result.
     assert_eq!(item(Vec::new()), None);
     assert_eq!(
         item(vec![scope(STREAM, DesignFeatureKind::BaseFeature, LINKED)]),

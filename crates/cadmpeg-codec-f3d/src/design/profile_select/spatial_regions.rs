@@ -2,9 +2,9 @@
 //! Resolve an Extrude sketch-profile frame on a spatial Sketch to spatial
 //! profile indices.
 //!
-//! The candidate profiles come from the stored selection: the scope's
-//! selection groups, the frame's nested region selection, or every profile
-//! when the frame has neither. Profiles whose boundaries trace the same
+//! The candidate profiles come from the stored selection: the frame's nested
+//! region selection, else the scope's selection groups, or every profile when
+//! the frame has neither. Profiles whose boundaries trace the same
 //! geometry as an earlier candidate are one region and are named once. When
 //! the far caps of the Extrude transition certify the union of the
 //! candidates, the candidates are stated as certified. Candidates from the
@@ -16,45 +16,38 @@
 use super::cap_regions::spatial::profiles_agree;
 use super::{coincident_spatial_profile_geometry, spatial_profile_member_entity};
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::sketch_profile::{
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileRegion, DesignSketchProfileRegionSelection,
 };
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 
-/// Inputs that bind one spatial profile frame.
 pub(super) struct SpatialFrame<'a> {
     pub(super) stream: &'a str,
     pub(super) operand: &'a DesignSketchProfileOperand,
     pub(super) sketch: &'a SpatialSketch,
     pub(super) curve_identities: &'a [SketchCurveIdentity],
     pub(super) entities: &'a [SpatialSketchEntity],
-    pub(super) histories: &'a [crate::history_records::AsmHistory],
+    pub(super) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
     pub(super) state_ids: Option<(i64, i64)>,
     pub(super) linear_tolerance: f64,
     pub(super) angular_tolerance: f64,
 }
 
-/// The spatial profile indices of a frame, and whether the Extrude
-/// transition certified them.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum SpatialFrameProfiles {
-    /// The far caps of the Extrude transition certify the union of the
-    /// profiles.
     Certified(Vec<u32>),
-    /// The stored selection, or the only profile of the Sketch, names the
-    /// profiles; the transition does not certify them.
     Assumed(Vec<u32>),
 }
 
-/// The spatial profile indices of `frame`, from `grouped` when the scope's
-/// selection groups resolved them. `None` keeps the frame native.
+/// The spatial profile indices of `frame`, from `named` when its stored rings
+/// or the scope's selection groups resolved them. `None` keeps the frame native.
 pub(super) fn certified_profiles(
     frame: &SpatialFrame<'_>,
-    grouped: Option<Vec<u32>>,
+    named: Option<Vec<u32>>,
 ) -> Option<SpatialFrameProfiles> {
-    let (candidates, stored) = match grouped {
-        Some(grouped) => (grouped, true),
+    let (candidates, stored) = match named {
+        Some(named) => (named, true),
         None if frame.operand.region_selection.is_some() => (stored_region_profiles(frame)?, true),
         None => {
             let count = u32::try_from(frame.sketch.profiles.len()).ok()?;
@@ -79,14 +72,7 @@ pub(super) fn certified_profiles(
     }
 }
 
-/// The profiles that the nested region selection names, in selection order.
-///
-/// Each selected region is one boundary ring, or a set of atomic regions of
-/// one ring each that name every curve of the selected region. Each ring
-/// must name exactly the curves of one spatial profile boundary. A selected
-/// region with hole rings, a member that names no curve of the Sketch, or a
-/// ring that is not one profile boundary leaves the selection unresolved.
-fn stored_region_profiles(frame: &SpatialFrame<'_>) -> Option<Vec<u32>> {
+pub(super) fn stored_region_profiles(frame: &SpatialFrame<'_>) -> Option<Vec<u32>> {
     let selection = frame.operand.region_selection.as_ref()?;
     let owner = u32::try_from(frame.operand.entity_id.suffix()).ok()?;
     let mut ordinals = Vec::new();
@@ -141,8 +127,6 @@ fn stored_region_profiles(frame: &SpatialFrame<'_>) -> Option<Vec<u32>> {
     (!resolved.is_empty()).then_some(resolved)
 }
 
-/// Whether every selected region of `selection` is one loop, or atomic
-/// regions of one loop each.
 pub(super) fn regions_without_holes(selection: &DesignSketchProfileRegionSelection) -> bool {
     let mut ordinals = Vec::new();
     for region in &selection.regions {
@@ -169,9 +153,6 @@ pub(super) fn regions_without_holes(selection: &DesignSketchProfileRegionSelecti
     })
 }
 
-/// The spatial profile whose boundary curves are exactly the curves `ring`
-/// names. A member names a boundary curve directly, or names a curve that
-/// traces the same geometry as that boundary curve.
 fn ring_profile(
     frame: &SpatialFrame<'_>,
     owner: u32,
@@ -228,9 +209,6 @@ fn ring_profile(
     exact.then(|| u32::try_from(index).ok()).flatten()
 }
 
-/// `candidates` without each profile whose boundary traces the same geometry
-/// as an earlier kept candidate. `None` when a candidate index is out of
-/// range or a boundary curve is missing.
 pub(super) fn distinct_profiles(frame: &SpatialFrame<'_>, candidates: &[u32]) -> Option<Vec<u32>> {
     let mut kept: Vec<u32> = Vec::new();
     for candidate in candidates {
@@ -253,8 +231,6 @@ pub(super) fn distinct_profiles(frame: &SpatialFrame<'_>, candidates: &[u32]) ->
     (!kept.is_empty()).then_some(kept)
 }
 
-/// Whether two profile boundaries have the same number of curves and each
-/// curve of one traces the geometry of a curve of the other.
 fn same_boundary(
     frame: &SpatialFrame<'_>,
     first: &[crate::design::sketches::SpatialSketchEntityUse],
@@ -289,8 +265,6 @@ fn same_boundary(
     Some(true)
 }
 
-/// Whether two boundary curves trace the same point set: lines with the same
-/// end points in either order, or coincident full circles.
 fn same_curve(
     frame: &SpatialFrame<'_>,
     first: &crate::design::sketches::SpatialSketchGeometry,

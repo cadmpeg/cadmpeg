@@ -4,15 +4,13 @@
 use super::fillets::mirror_group_role_admitted;
 use super::path_features::is_path_seed_group;
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
+use crate::design;
 use crate::design::decode::scopes::extrude::is_class_296_two_sided_to_faces_scope;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::{design, records};
+use cadmpeg_f3d_native::records;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{BTreeSet, HashSet};
 
-/// Report each distinct construction operand group of a scope whose frame
-/// does not close as an unread selection operand of that scope, related to
-/// the group's indexed record.
 pub(super) fn validate_unclosed_operand_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
     for scope in &ctx.native.design_parameter_scopes {
         let native_stream = design_stream(&scope.id);
@@ -37,10 +35,9 @@ pub(super) fn validate_unclosed_operand_groups(ctx: &Ctx, findings: &mut Vec<Fin
     }
 }
 
-/// Validate construction operand groups and their role discriminators.
 pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
-    use crate::records::feature::mesh_operation::DesignMeshSettings;
-    use crate::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::feature::mesh_operation::DesignMeshSettings;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -114,8 +111,6 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                             header.byte_offset == transform.byte_offset()
                                 && header.class_tag == transform.class_tag
                         })
-                    // The following header can be the lone paired header of an
-                    // omitted primary frame, which has no header entry.
                     && records_by_index
                         .get(&(native_stream, transform.following_record_index()))
                         .is_none_or(|header| {
@@ -465,9 +460,9 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 Some(_) => false,
                 None if matches!(
                     scope.kind(),
-                    crate::records::feature::scope::DesignFeatureKind::RemoveBody
-                        | crate::records::feature::scope::DesignFeatureKind::ReverseNormal
-                        | crate::records::feature::scope::DesignFeatureKind::Modify
+                    cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::RemoveBody
+                        | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ReverseNormal
+                        | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Modify
                 ) =>
                 {
                     group.role() == DesignOperandRole::BODIES_A && group.extrude_role().is_none()
@@ -479,12 +474,12 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     ) && group.extrude_role().is_none()
                 }
                 None if scope.kind()
-                    == crate::records::feature::scope::DesignFeatureKind::SurfaceStitch =>
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceStitch =>
                 {
                     group.role() == DesignOperandRole::ROLE_0X5 && group.extrude_role().is_none()
                 }
                 None if scope.kind()
-                    == crate::records::feature::scope::DesignFeatureKind::SplitFace =>
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace =>
                 {
                     matches!(
                         group.role(),
@@ -493,16 +488,16 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 }
                 None if matches!(
                     scope.kind(),
-                    crate::records::feature::scope::DesignFeatureKind::MoveFace
-                        | crate::records::feature::scope::DesignFeatureKind::DeleteFace
-                        | crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
-                        | crate::records::feature::scope::DesignFeatureKind::UnStitch
+                    cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::MoveFace
+                        | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace
+                        | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
+                        | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::UnStitch
                 ) =>
                 {
                     group.role() == DesignOperandRole::ROLE_0X10 && group.extrude_role().is_none()
                 }
                 None if scope.kind()
-                    == crate::records::feature::scope::DesignFeatureKind::PathPattern =>
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern =>
                 {
                     let seed = matches!(
                         group.role(),
@@ -515,7 +510,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     (seed || path || is_path_seed_group(group)) && group.extrude_role().is_none()
                 }
                 None if scope.kind()
-                    == crate::records::feature::scope::DesignFeatureKind::Decal =>
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Decal =>
                 {
                     group.role() == DesignOperandRole::BODIES_A && group.extrude_role().is_none()
                 }
@@ -523,7 +518,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     group.role() == DesignOperandRole::BODIES_A && group.extrude_role().is_none()
                 }
                 None if scope.kind_name()
-                    == crate::records::feature::mesh_operation::PLANE_CUT_KIND =>
+                    == cadmpeg_f3d_native::records::feature::mesh_operation::PLANE_CUT_KIND =>
                 {
                     group.extrude_role().is_none()
                         && scope.mesh_operation.as_ref().is_none_or(|operation| {
@@ -535,7 +530,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                         })
                 }
                 None if scope.kind()
-                    == crate::records::feature::scope::DesignFeatureKind::Align =>
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Align =>
                 {
                     matches!(
                         group.role(),
@@ -543,7 +538,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     ) && group.extrude_role().is_none()
                 }
                 None if scope.kind()
-                    == crate::records::feature::scope::DesignFeatureKind::BaseFlange =>
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseFlange =>
                 {
                     group.role() == DesignOperandRole::PROFILE
                         && group.extrude_role().is_none()
@@ -555,21 +550,21 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                                 .eq([profile.record_index])
                         })
                 }
-                None if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hem => {
+                None if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hem => {
                     matches!(
                         group.role(),
                         DesignOperandRole::BODIES_B | DesignOperandRole::ROLE_0X43
                     ) && group.extrude_role().is_none()
                 }
                 None if scope.kind()
-                    == crate::records::feature::scope::DesignFeatureKind::SurfaceUntrim =>
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceUntrim =>
                 {
                     group.role() == DesignOperandRole::ROLE_0X9 && group.extrude_role().is_none()
                 }
                 None if matches!(
                     scope.kind(),
-                    crate::records::feature::scope::DesignFeatureKind::Rib
-                        | crate::records::feature::scope::DesignFeatureKind::Web
+                    cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Rib
+                        | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Web
                 ) =>
                 {
                     group.extrude_role().is_none()
@@ -613,7 +608,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                                 | design::DesignFeatureFamily::RectangularPattern
                         )
                     ) || scope.kind()
-                        == crate::records::feature::scope::DesignFeatureKind::PathPattern
+                        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern
                 }) && is_path_seed_group(group))
             && {
                 let mut seen = HashSet::new();
@@ -639,7 +634,6 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
     }
 }
 
-/// Validate construction operand identity chains; returns identity-backed groups.
 pub(super) fn validate_construction_operand_identities<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -746,10 +740,6 @@ pub(super) fn validate_construction_operand_identities<'a>(
                         })))
                 && records_by_index
                     .get(&(native_stream, persistent.next_record_index))
-                    // The header arena indexes records named by Design entity
-                    // reference lists. A nested identity can terminate at a
-                    // structurally parsed record that no entity names, so the
-                    // arena is not an exhaustive index of terminal records.
                     .is_none_or(|header| header.byte_offset == persistent.next_byte_offset())
         });
         let valid = group.is_some_and(|group| {
@@ -790,9 +780,6 @@ pub(super) fn validate_construction_operand_identities<'a>(
     operand_identity_groups
 }
 
-/// Whether a construction group of the `ContourFlange` scope `scope` has an
-/// admitted role: the profile role, or the role that the profile group of a
-/// version-7 frame has.
 fn contour_flange_group_role_admitted(
     scope: &records::feature::scope::DesignParameterScope,
     group: &records::topology::construction::DesignConstructionOperandGroup,
@@ -807,8 +794,6 @@ fn contour_flange_group_role_admitted(
     }
 }
 
-/// Whether a Thicken scope owns an operand group of this role: a face run, or
-/// the target-body run of its stored Join, Cut, or Intersect operation.
 pub(super) fn thicken_group_role_admitted(
     scope: &records::feature::scope::DesignParameterScope,
     group: &records::topology::construction::DesignConstructionOperandGroup,
@@ -826,9 +811,6 @@ pub(super) fn thicken_group_role_admitted(
     }
 }
 
-/// Whether a `PathPattern` seed group sits at its reference ordinal: ordinal
-/// one, or ordinal three when references one and two name the count and
-/// distance parameter owners of the scope.
 pub(super) fn path_pattern_seed_ordinal(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,

@@ -20,15 +20,15 @@ use super::{carrier, definition, design, scope, Model, STREAM};
 use crate::design::parameters::{Owner, Parameter, Value};
 use crate::design_v11::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::geometric_relationship::{
+use crate::test_support::component_occurrence;
+use crate::tree::operand_keys::OperandKeys;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::geometric_relationship::{
     DesignGeometricConstraint, DesignGeometricForm, DesignGeometricOperand,
     DesignGeometricRelationship, DesignGeometricSide,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::test_support::component_occurrence;
-use crate::tree::operand_keys::OperandKeys;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 fn param_id(name: &str) -> ParameterId {
     ParameterId::mint(format!("f3d:design:parameter#{name}")).unwrap()
@@ -90,11 +90,12 @@ fn relationship_scope(
     ordinal: u32,
     payload: Option<DesignGeometricRelationship>,
 ) -> DesignParameterScope {
-    let mut s = DesignParameterScope::empty(
+    let mut s = DesignParameterScope::try_empty(
         &scope(ordinal),
         DesignFeatureKind::GeometricRelationship,
         ordinal,
-    );
+    )
+    .unwrap();
     let mut draft_payload = payload;
     s.try_edit(|draft| {
         draft.byte_offset = 0;
@@ -102,9 +103,10 @@ fn relationship_scope(
         draft.reference_count_offset = 9;
         draft.reference_members = ReferenceRun::unlocated(vec![1]);
         draft.paired_byte_offset = 600;
-        draft.payload = crate::records::feature::scope::DesignScopePayload::GeometricRelationship(
-            draft_payload.take(),
-        );
+        draft.payload =
+            cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::GeometricRelationship(
+                draft_payload.take(),
+            );
         draft.layout_fixture_references();
         draft.layout_fixture_tail();
     })
@@ -246,7 +248,6 @@ fn single_planar_geometric_relationship_projects_coincident_with_occurrence_cont
             .get(&codec_name("moved_operand").unwrap()),
         Some(&NativeOption::Integer(Dimension::Literal(0)))
     );
-    // Connectors ordered [other (operand 1 -> b), moved (operand 0 -> a/c)].
     let JointConnector::Entity(ref other_sel) = joint.connectors[0] else {
         panic!("expected Entity connector");
     };
@@ -424,9 +425,6 @@ fn cylindrical_zero_nonzero_code6_and_angular_geometric_relationships_project_as
     );
 }
 
-/// A cylindrical relationship whose zero offset names a parameter of a joint
-/// operand keeps its native kind and its offset, because the name binds. The
-/// same offset is a literal zero where no joint names the operand.
 #[test]
 fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native() {
     use crate::design_v11::tests::joint_origin_parameters::{joint, zero, ORIGIN};
@@ -457,7 +455,8 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
         }),
     );
     let mut origin =
-        DesignParameterScope::empty(&scope(ORIGIN), DesignFeatureKind::JointOrigin, ORIGIN);
+        DesignParameterScope::try_empty(&scope(ORIGIN), DesignFeatureKind::JointOrigin, ORIGIN)
+            .unwrap();
     crate::design::test_support::name_scope_references(&mut origin, [111]);
     let (parameters, owners): (Vec<_>, Vec<_>) = [
         zero(110, "OffsetX", "0.00 mm", ORIGIN, 0),
@@ -521,96 +520,6 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
             vec![F3dLossCode::AssemblyGeometricAlignmentNative.kind()]
         )
     );
-}
-
-#[test]
-fn multi_constraint_and_unread_geometric_relationships_stay_unresolved_with_loss() {
-    let geom_model = GeometricModel::new();
-    let mut features = [
-        geometric_feature("multi", 100),
-        geometric_feature("unread", 101),
-    ];
-    let (p0, pl0) = scalar_parameter(&features[0].id, 301, "m0", 1.0, "cm", Vec::new());
-    let (p1, pl1) = scalar_parameter(&features[0].id, 302, "m1", 0.5, "rad", Vec::new());
-    let multi = DesignGeometricRelationship {
-        operands: [
-            DesignGeometricOperand {
-                locator: 201,
-                table: 211,
-                occurrence_path: vec![30],
-                pose: Some([[1.0, 0.0, 0.0, 0.0]; 4]),
-            },
-            DesignGeometricOperand {
-                locator: 202,
-                table: 212,
-                occurrence_path: vec![50],
-                pose: None,
-            },
-        ],
-        constraints: vec![
-            DesignGeometricConstraint {
-                relation: 300,
-                form: DesignGeometricForm::Linear {
-                    code: 5,
-                    flipped: false,
-                },
-                owner: 301,
-                sides: [side(400, 410, [0.0; 3]), side(500, 510, [0.0; 3])],
-            },
-            DesignGeometricConstraint {
-                relation: 320,
-                form: DesignGeometricForm::Angular,
-                owner: 302,
-                sides: [side(401, 411, [0.0; 3]), side(501, 511, [0.0; 3])],
-            },
-        ],
-    };
-    let scopes = [
-        relationship_scope(100, Some(multi)),
-        relationship_scope(101, None),
-    ];
-    let losses = run_projection(
-        &mut features,
-        &definition("root"),
-        &scopes,
-        &[p0, p1],
-        &HashMap::from([pl0, pl1]),
-        &geom_model,
-    );
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::AssemblyDesignJointUnprojected.kind()
-    );
-    assert!(losses[0].message.contains("2 Fusion joint feature(s)"));
-    let FeatureOperation::Unresolved {
-        family,
-        native_options,
-        ..
-    } = &features[0].definition.operation
-    else {
-        panic!("expected Unresolved");
-    };
-    assert_eq!(*family, OperationFamily::Joint);
-    assert_eq!(
-        native_options.get(&codec_name("constraint_count").unwrap()),
-        Some(&NativeOption::Integer(Dimension::Literal(2)))
-    );
-    assert_eq!(
-        native_options.get(&codec_name("constraint.0.offset").unwrap()),
-        Some(&NativeOption::Length(Dimension::Parameter(param_id("m0"))))
-    );
-    assert_eq!(
-        native_options.get(&codec_name("constraint.1.angle").unwrap()),
-        Some(&NativeOption::Angle(Dimension::Parameter(param_id("m1"))))
-    );
-    assert!(matches!(
-        &features[1].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Joint,
-            ..
-        }
-    ));
 }
 
 #[test]

@@ -285,9 +285,6 @@ pub enum ExpressionDialect {
 }
 
 impl ExpressionDialect {
-    /// The expression language of the sources the codec `codec` reads: the
-    /// language of their process records where `process`, and of their
-    /// design otherwise. `None` where `codec` is blank.
     pub(crate) fn of_codec(codec: &str, process: bool) -> Option<Self> {
         Some(match (codec, process) {
             ("catia", _) => Self::Catia,
@@ -846,7 +843,6 @@ impl<R: Serialize + PartialEq + Clone> Serialize for Neutral<R> {
 impl<R: PartialEq + Clone> TryFrom<NeutralWire<R>> for Neutral<R> {
     type Error = ExprError;
 
-    /// Reads a wire payload; see [`read`].
     fn try_from(wire: NeutralWire<R>) -> Result<Self, Self::Error> {
         read(&wire).map(Self)
     }
@@ -902,7 +898,6 @@ mod tests {
     fn a_reference_with_no_range_in_the_source_text_is_unplaced() {
         let text = |text: &str| ExpressionToken::Text(text.to_owned());
         let reference = ExpressionToken::Reference;
-        // Before the last range, inside a character, past the end, and empty.
         assert_eq!(
             source(
                 vec![(4..5, 1), (0..1, 2), (5..6, 3), (7..9, 4), (7..7, 5)],

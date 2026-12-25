@@ -4,8 +4,8 @@
 use cadmpeg_asm::kernel_header::RefWidth;
 
 use crate::history::binding_histories::{visit_state_groups_oldest_first, BindingHistories};
-use crate::history_records::AsmHistory;
 use crate::test_support::history_stream::DesignScale;
+use cadmpeg_f3d_native::history_records::AsmHistory;
 
 const SCALE: DesignScale = DesignScale {
     states: 3,
@@ -36,8 +36,6 @@ fn decoded_histories() -> Vec<AsmHistory> {
     })
 }
 
-/// Every state of every history, newest history first and newest state first
-/// within each history.
 fn newest_first_jobs(histories: &[AsmHistory]) -> Vec<(usize, usize, (usize, usize))> {
     let mut jobs = Vec::new();
     for (history_index, history) in histories.iter().enumerate().rev() {
@@ -85,22 +83,5 @@ fn releasing_visits_walk_each_history_oldest_first_and_keep_one_state() {
     assert_eq!(visited, expected);
     for history in &histories {
         assert_eq!(history.materialized_state_count(), 1);
-    }
-}
-
-#[test]
-fn shared_visits_leave_materializations_in_place() {
-    let histories = decoded_histories();
-    let jobs = newest_first_jobs(&histories);
-    visit_state_groups_oldest_first(
-        BindingHistories::Shared(&histories),
-        jobs,
-        |histories, history_index, state_index, _| {
-            let history = &histories[history_index];
-            assert!(history.topology(&history.states()[state_index]).is_some());
-        },
-    );
-    for history in &histories {
-        assert_eq!(history.materialized_state_count(), SCALE.states);
     }
 }

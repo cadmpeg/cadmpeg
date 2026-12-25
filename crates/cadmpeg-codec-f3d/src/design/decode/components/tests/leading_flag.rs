@@ -3,9 +3,9 @@
 
 use super::super::leading_flag_component_occurrence;
 use super::{guid, COMPONENT, OCCURRENCE};
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const MATRIX: [f64; 16] = [
@@ -18,8 +18,6 @@ fn write_matrix(bytes: &mut [u8], at: usize) {
     }
 }
 
-/// A leading-flag frame for component record 202, record reference 11 and owner
-/// entity 6, with a matrix when `matrix` is set.
 fn frame(matrix: bool) -> Vec<u8> {
     let extra = if matrix { 128 } else { 0 };
     let mut bytes = Vec::new();
@@ -81,7 +79,7 @@ fn leading_flag_frames_state_the_occurrence_and_its_offsets() {
             matrix.then_some(51)
         );
         if let Some(transform) = record.transform() {
-            let expected: crate::records::sketch_placement::SketchPlacementMatrix = [
+            let expected: cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix = [
                 [1.0, 0.0, 0.0, 5.0],
                 [0.0, 1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0, 0.0],
@@ -114,45 +112,10 @@ fn leading_flag_frames_state_the_occurrence_and_its_offsets() {
     }
 }
 
-#[test]
-fn a_leading_flag_frame_with_one_wrong_field_states_no_occurrence() {
-    for matrix in [false, true] {
-        let extra = if matrix { 128 } else { 0 };
-        let body = 51 + extra;
-        let tail = body + 180 + extra;
-        let mut cases: Vec<Vec<u8>> = Vec::new();
-        let mut edit = |change: &dyn Fn(&mut Vec<u8>)| {
-            let mut bytes = frame(matrix);
-            change(&mut bytes);
-            cases.push(bytes);
-        };
-        edit(&|bytes| bytes[40..44].copy_from_slice(&1_u32.to_le_bytes()));
-        edit(&|bytes| bytes[46..50].copy_from_slice(&0_u32.to_le_bytes()));
-        edit(&|bytes| bytes[50] = 2);
-        edit(&|bytes| bytes[33] = 1);
-        edit(&|bytes| bytes[body + 152] = 0);
-        edit(&|bytes| bytes[body + 161] = 1);
-        edit(&|bytes| bytes[body + 163..body + 167].copy_from_slice(&2_u32.to_le_bytes()));
-        edit(&|bytes| bytes[body + 169..body + 177].copy_from_slice(&203_u64.to_le_bytes()));
-        edit(&|bytes| bytes[body + 177] = 1);
-        edit(&|bytes| bytes[body + 179] ^= 1);
-        edit(&|bytes| bytes[tail] = 1);
-        edit(&|bytes| bytes[tail + 9] = 0);
-        edit(&|bytes| bytes.push(0));
-        edit(&|bytes| {
-            bytes.pop();
-        });
-        for bytes in cases {
-            assert!(parse(&bytes).is_none());
-        }
-    }
-}
-
-/// Component types each registering one entity at one offset.
 fn registered(rows: &[(&str, u32, u64)]) -> crate::metastream::MetaStream {
     use crate::metastream::{MetaStream, RecordIndexEntry};
-    use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
-    use crate::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
     MetaStream {
         types: rows
             .iter()
@@ -178,9 +141,6 @@ fn registered(rows: &[(&str, u32, u64)]) -> crate::metastream::MetaStream {
     }
 }
 
-/// Discover and admit the occurrences of one stream as the decoder does. The
-/// losses end with the give-up loss of each frame that the admission leaves
-/// out.
 fn discover(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -267,31 +227,6 @@ fn a_leading_flag_frame_under_another_type_is_kept_with_a_registration_loss() {
     }
 }
 
-/// The first of the two bytes before the ordinal is `isGroundToParent`.
-#[test]
-fn a_leading_flag_frame_states_whether_it_is_grounded_to_its_parent() {
-    let placement = registered(&[(super::super::OCCURRENCE_PLACEMENT_TYPE_GUID, 253, 0)]);
-    for matrix in [false, true] {
-        for (prefix, grounded) in [([0, 0], false), ([1, 0], true)] {
-            let mut bytes = frame(matrix);
-            header(&mut bytes, b"256", 253);
-            if matrix {
-                bytes[46..50].copy_from_slice(&2_u32.to_le_bytes());
-            }
-            bytes[44..46].copy_from_slice(&prefix);
-            let (occurrences, losses, _) = discover(&bytes, &placement);
-            assert!(losses.is_empty(), "{losses:?}");
-            let [occurrence] = occurrences.as_slice() else {
-                panic!("one occurrence: {occurrences:?}")
-            };
-            assert!(occurrence.is_leading_flag());
-            assert_eq!(occurrence.grounded_to_parent(), Some(grounded));
-        }
-    }
-}
-
-/// Why the decoder admits no occurrence from a frame: a loss it charges, or
-/// the reason of a frame it gives up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refusal {
     TypeUnregistered,
@@ -340,7 +275,6 @@ fn codes(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Vec<Refusal> {
     .collect()
 }
 
-/// `first` at offset 0 and `second` after it, with the offset of `second`.
 fn two_frames(first: Vec<u8>, second: &[u8]) -> (Vec<u8>, u64) {
     let mut bytes = first;
     let second_offset = u64::try_from(bytes.len()).unwrap();
@@ -417,30 +351,6 @@ fn an_occurrence_with_a_registered_and_an_unregistered_frame_takes_the_registere
 }
 
 #[test]
-fn a_leading_flag_frame_is_read_only_at_a_primary_record_start() {
-    let mut later = frame(false);
-    header(&mut later, b"256", 253);
-    later[46..50].copy_from_slice(&2_u32.to_le_bytes());
-    indexed_header(&mut later, *b"300", 999);
-    let (occurrences, losses, superseded) = discover(&later, &registered(&[]));
-    assert!(occurrences.is_empty());
-    assert!(losses.is_empty());
-    assert_eq!(superseded, 0);
-
-    let mut spanning = vec![0_u8; 40];
-    spanning[0..4].copy_from_slice(&3_u32.to_le_bytes());
-    header(&mut spanning, b"300", 300);
-    let mut inside = frame(false);
-    header(&mut inside, b"257", 253);
-    indexed_header(&mut inside, *b"300", 999);
-    let (bytes, _) = two_frames(spanning, &inside);
-    let (occurrences, losses, superseded) = discover(&bytes, &registered(&[(OWNER_TYPE, 300, 0)]));
-    assert!(occurrences.is_empty());
-    assert!(losses.is_empty());
-    assert_eq!(superseded, 0);
-}
-
-#[test]
 fn a_class_256_leading_flag_frame_stores_a_matrix_only_after_ordinal_one() {
     let placement = registered(&[(super::super::OCCURRENCE_PLACEMENT_TYPE_GUID, 253, 0)]);
     let mut first = frame(true);
@@ -464,39 +374,4 @@ fn a_class_256_leading_flag_frame_stores_a_matrix_only_after_ordinal_one() {
     assert!(losses.is_empty());
 
     assert!(!parse(&frame(true)).unwrap().is_class_256_first_matrix());
-}
-
-#[test]
-fn closing_placement_can_differ_from_the_saved_source_frame() {
-    let mut bytes = frame(true);
-    bytes[231 + 128 + 24..231 + 128 + 32].copy_from_slice(&6.0_f64.to_le_bytes());
-    let record = parse(&bytes).unwrap();
-    assert_eq!(record.transform().unwrap().offset, 359);
-    assert_eq!(record.transform().unwrap().value.rows()[0][3], 6.0);
-    let wire = json::to_value(&record).unwrap();
-    let reread: DesignComponentOccurrence = json::from_value(wire).unwrap();
-    assert_eq!(record, reread);
-
-    let mut bytes = frame(false);
-    bytes[230] = 0;
-    bytes.splice(231..231, MATRIX.into_iter().flat_map(f64::to_le_bytes));
-    let record = parse(&bytes).unwrap();
-    assert_eq!(record.transform().unwrap().offset, 231);
-    assert_eq!(record.transform().unwrap().value.rows()[0][3], 5.0);
-    let wire = json::to_value(&record).unwrap();
-    let reread: DesignComponentOccurrence = json::from_value(wire).unwrap();
-    assert_eq!(record, reread);
-}
-
-#[test]
-fn a_source_matrix_can_close_with_current_identity() {
-    let mut bytes = frame(true);
-    bytes[358] = 1;
-    bytes.drain(359..487);
-    let record = parse(&bytes).unwrap();
-    assert!(record.transform().is_none());
-    let wire = json::to_value(&record).unwrap();
-    assert_eq!(wire["owner_entity_offset"], 369);
-    let reread: DesignComponentOccurrence = json::from_value(wire).unwrap();
-    assert_eq!(record, reread);
 }

@@ -2,8 +2,9 @@
 //! Validation of work point, work plane, and vertex recipe constructions.
 
 use super::{design_stream, Ctx};
-use crate::{design, records};
+use crate::design;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records;
 
 pub(super) fn valid_work_point_construction(
     ctx: &Ctx,
@@ -74,7 +75,7 @@ pub(super) fn valid_work_point_construction(
                         && native.design_parameter_scopes.iter().any(|plane| {
                             design_stream(&plane.id) == native_stream
                                 && plane.kind()
-                                    == crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
                                 && plane.record_index == selection.work_plane_scope_record_index
                         })
                 }
@@ -122,16 +123,6 @@ pub(super) fn valid_work_point_construction(
         })
 }
 
-/// Whether the inputs of a `WorkPlane` frame are members of its reference
-/// table in table order and of the one form that its placement `refType`
-/// reads: for `refType` 2, 3, and 4 entity selections, each registered as an
-/// input selection, with its identity after its record header and, where the record
-/// headers of its identity record and of the next record are stored, between
-/// them and ending at the next; for `refType` 3, 4, and 13
-/// sketch-curve selections; for `refType` 11 recipe selections, each
-/// registered as a recipe selection, whose face or vertex recipe follows its
-/// record header with no stored header of a record outside its recipe
-/// envelope between.
 fn valid_input_selections(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
@@ -146,7 +137,7 @@ fn valid_input_selections(
     use records::recipes::ConstructionRecipeKind;
     let Some(bulk_entry_name) = native_stream
         .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
     else {
         return false;
     };
@@ -258,8 +249,6 @@ fn valid_input_selections(
         })
 }
 
-/// Whether the plane entity of the frame of `scope` is absent, or the
-/// constructed plane entity directly before the scope.
 fn valid_plane_entity(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
@@ -277,7 +266,7 @@ fn valid_plane_entity(
     };
     native_stream
         .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
         .is_some_and(|entry| {
             is_entity_before_scope(
                 &stream_registrations(&ctx.native.design_types, &entry),
@@ -360,8 +349,6 @@ pub(super) fn valid_work_plane_construction(
     )
 }
 
-/// Whether `construction` is the three-point construction of `scope` whose
-/// construction reference is `reference`.
 fn valid_three_point_plane(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
@@ -444,8 +431,6 @@ pub(super) fn valid_vertex_recipe(
         Some(resolution) => {
             let state_id = resolution.state_id;
             let vertex_slot = resolution.vertex_slot();
-            // The state ids of two body histories can be equal, and the
-            // resolution does not name its history.
             let histories = ctx.documents.of(&scope.id);
             histories.iter().any(|history| {
                 let mut states = history

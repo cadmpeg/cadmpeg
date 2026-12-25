@@ -18,7 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::container::ContainerScan;
 use crate::layout::{scene_override_prefix as prefix, scene_record_index as index_layout};
 use crate::loss::F3dLossCode;
-use crate::records::scene::{
+use cadmpeg_f3d_native::records::scene::{
     valid_path_length, DisplayPose, SceneBinding, ScenePath, SceneTransform,
 };
 
@@ -64,7 +64,9 @@ impl std::fmt::Display for RowError {
     }
 }
 
-fn text<'a>(view: &mut View<'a>) -> Result<crate::bytes::utf16::Utf16View<'a>, RowError> {
+fn text<'a>(
+    view: &mut View<'a>,
+) -> Result<cadmpeg_f3d_native::bytes::utf16::Utf16View<'a>, RowError> {
     let count = view.req_u32_le()?;
     if count > MAX_STRING_UNITS {
         return Err(RowError::Grammar(
@@ -80,7 +82,8 @@ fn text<'a>(view: &mut View<'a>) -> Result<crate::bytes::utf16::Utf16View<'a>, R
             .checked_mul(2)
             .ok_or(RowError::Grammar("UTF-16 length overflow"))?,
     )?;
-    crate::bytes::utf16::Utf16View::new(raw).ok_or(RowError::Grammar("invalid UTF-16 text"))
+    cadmpeg_f3d_native::bytes::utf16::Utf16View::new(raw)
+        .ok_or(RowError::Grammar("invalid UTF-16 text"))
 }
 
 fn row(
@@ -152,7 +155,7 @@ fn row(
         *index = (u64::from(middle) << 32) | u64::from(low);
     }
     Ok(DisplayPose {
-        id: crate::ids::native_scoped_id(stream, "display-pose", offset),
+        id: cadmpeg_f3d_native::ids::native_scoped_id(stream, "display-pose", offset),
         stream: stream.to_owned(),
         byte_offset: offset,
         path: ScenePath(path),
@@ -240,7 +243,7 @@ pub(crate) fn sources(
     let Some(native) = ir.native.own(token) else {
         return Ok(Sources::new());
     };
-    let spaces = native.arena_as_for_decode(ctx, "design_component_naming_spaces")?;
+    let spaces = cadmpeg_f3d_native::native::load_design_component_naming_spaces(ctx, native)?;
     let components = crate::design::decode::components::decode_local_components(scan, &spaces)?;
     let mut owners = BTreeMap::<&str, BTreeMap<u64, Option<u64>>>::new();
     for (stream, components) in &components {
@@ -254,15 +257,15 @@ pub(crate) fn sources(
     }
     let owner = |stream: &str, entity| owners.get(stream)?.get(&entity).copied().flatten();
     let mut out = Sources::new();
-    for carrier in native.arena_iter_as_for_decode::<crate::records::feature::assembly_features::DesignComponentOccurrence>(ctx, "design_component_occurrences") {
+    for carrier in cadmpeg_f3d_native::native::iter_component_occurrences(ctx, native) {
         let carrier = carrier?;
-        if let Some(definition) = crate::ids::native_stream(&carrier.id).and_then(|stream| owner(stream, carrier.owner_entity)) {
+        if let Some(definition) = cadmpeg_f3d_native::ids::native_stream(&carrier.id)
+            .and_then(|stream| owner(stream, carrier.owner_entity))
+        {
             out.insert(carrier.id, [definition, u64::from(carrier.record_index)]);
         }
     }
-    for reference in native
-        .arena_iter_as_for_decode::<crate::records::xref::XrefReference>(ctx, "xref_references")
-    {
+    for reference in cadmpeg_f3d_native::native::iter_xref_references(ctx, native) {
         let reference = reference?;
         if let Some(source) = &reference.placement_source {
             if let Some(definition) = source
@@ -288,13 +291,10 @@ pub(crate) fn bind(
     let Some(native) = ir.native.own(token) else {
         return Ok(());
     };
-    let mut rows: Vec<DisplayPose> = native.arena_as_for_decode(ctx, "display_poses")?;
+    let mut rows: Vec<DisplayPose> = cadmpeg_f3d_native::native::load_display_poses(ctx, native)?;
     if rows.is_empty() {
         return Ok(());
     }
-    // Expand shared definitions so that each insertion has its own path,
-    // and bind each path to the occurrence the definition owns.
-    // A refused expansion binds on the unexpanded tree, as before expansion.
     let expanded = match crate::tree::expand(
         &ctx.policy().limits,
         &ir.model.product_definitions,
@@ -327,14 +327,12 @@ pub(crate) fn bind(
         .filter(|definition| matches!(definition.storage, Storage::External(_)))
         .map(|definition| definition.id.as_str())
         .collect::<BTreeSet<_>>();
-    // Paths of the occurrences that place a document this decode did not read.
     let mut unread_paths = BTreeSet::<Vec<u64>>::new();
     let mut paths = BTreeMap::<Vec<u64>, Option<OccurrenceId>>::new();
     for occurrence in &expanded.occurrences {
         let Some(target) = expanded.occurrence_of.get(&occurrence.id) else {
             continue;
         };
-        // The final path pair is the occurrence's own carrier.
         if !occurrence
             .native_ref
             .as_ref()
@@ -425,9 +423,6 @@ pub(crate) fn bind(
     Ok(())
 }
 
-/// Whether `path` continues inside a document that was not read: its longest
-/// leading run of pairs that is an occurrence path names exactly one occurrence,
-/// and that occurrence places the unread document.
 fn continues_unread(
     path: &[u64],
     paths: &BTreeMap<Vec<u64>, Option<OccurrenceId>>,

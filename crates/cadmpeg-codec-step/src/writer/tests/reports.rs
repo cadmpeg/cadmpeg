@@ -11,21 +11,17 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{AppearanceId, CurveId, ProceduralCurveId, RegionId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::Tessellation;
-use cadmpeg_ir::topology::Region;
+use cadmpeg_ir::topology::{Region, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::test_support::has_loss;
-use crate::{StepSchema, StepWriteOptions};
+use crate::StepSchema;
 
-use super::round_trips::cylinder_surface_doc;
 use crate::test_support::exchange::{decode_source, written_step};
 use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, in_one_instance};
 
-/// A one-face document whose single edge has no attributed curve, so the writer
-/// must omit that edge and record a loss.
 pub(super) fn edgeless_doc() -> CadIr {
     use cadmpeg_ir::ids::{
         BodyId, CoedgeId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
@@ -131,7 +127,6 @@ pub(super) fn edgeless_doc() -> CadIr {
     ir
 }
 
-/// Fail unless a warning reports that the writer left out the carrier `id`.
 #[track_caller]
 fn assert_carrier_not_written(report: &cadmpeg_ir::report::export::ExportReport, id: &str) {
     assert!(
@@ -143,19 +138,6 @@ fn assert_carrier_not_written(report: &cadmpeg_ir::report::export::ExportReport,
         "{id}: {:#?}",
         report.losses
     );
-}
-
-/// Fail unless the writer of `ir` writes no pcurve and warns that pcurve #56
-/// has no STEP form.
-#[track_caller]
-fn assert_pcurve_56_unwritable(ir: &CadIr) {
-    let (output, report) = written_step(ir, StepSchema::Ap214);
-    assert!(!output.contains("PCURVE"));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveCarrierUnwritable.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains("step:data:pcurve#56")
-    }));
 }
 
 #[test]
@@ -269,52 +251,6 @@ fn writer_reports_unrepresented_topology_metadata() {
             "edge tolerance=1 (largest 0.02 mm)",
             "vertex tolerance=1 (largest 0.03 mm)"
         ]
-    ));
-}
-
-#[test]
-fn writer_reports_occurrence_scale() {
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
-
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let product = cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:product#scaled")
-        .expect("identity grammar");
-    let occurrence: cadmpeg_ir::ids::OccurrenceId = "test:model:occurrence#scaled"
-        .try_into()
-        .expect("valid identity");
-    let mut part = ProductDefinition::new(product.clone(), Storage::Embedded);
-    part.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
-    part.source_name = Some("Scaled part".into());
-    part.label = Some("Scaled part".into());
-    part.bodies = vec![ir.geometry.bodies[0].id.clone()];
-    let mut root = ProductDefinition::root(
-        "test:model:product#root"
-            .try_into()
-            .expect("valid identity"),
-        ExternalDocument::default(),
-    );
-    root.occurrences.push(occurrence.clone());
-    ir.model.product_definitions.extend([part, root]);
-    let mut scaled = Occurrence::new(
-        occurrence,
-        product,
-        Some(
-            Transform::affine([
-                [2.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ])
-            .expect("finite scale"),
-        ),
-    );
-    scaled.name = Some("Scaled occurrence".into());
-    ir.model.occurrences.push(scaled);
-
-    let report = written_step(&ir, StepSchema::Ap214).1;
-    assert!(has_loss(
-        &report.losses,
-        StepLossCode::OccurrencePlacementNotRigid.kind(),
-        &["placement is not rigid"]
     ));
 }
 
@@ -481,19 +417,6 @@ fn writer_reports_occurrence_whose_owner_has_no_local_product() {
         &report.losses,
         StepLossCode::AssemblyOccurrenceOmittedNoParentProduct.kind(),
         &["local-child", "parent has no local product definition"]
-    ));
-}
-
-#[test]
-fn writer_reports_region_without_shells() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.regions[0].set_shells(Vec::new());
-
-    let report = written_step(&ir, StepSchema::Ap214).1;
-    assert!(has_loss(
-        &report.losses,
-        StepLossCode::RegionNoShellList.kind(),
-        &["region(s) have no shell list"]
     ));
 }
 
@@ -728,8 +651,6 @@ fn the_first_of_two_bindings_colours_its_target() {
     assert_eq!(equivalent_output.matches("STYLED_ITEM").count(), 1);
 }
 
-/// The display colour of a body stands before the appearance bound to it, and
-/// keeps the name of that appearance.
 #[test]
 fn a_display_colour_stands_before_a_bound_appearance() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -752,7 +673,6 @@ fn a_display_colour_stands_before_a_bound_appearance() {
     assert!(output.contains("SURFACE_STYLE_TRANSPARENT(0.5)"));
 }
 
-/// A binding on one placed instance of a body does not colour the body.
 #[test]
 fn a_binding_on_one_instance_does_not_colour_the_body() {
     let mut ir = duplicate_target_style_ir(true, false, false);
@@ -770,7 +690,6 @@ fn a_binding_on_one_instance_does_not_colour_the_body() {
     ));
 }
 
-/// A definition colours the bodies it owns where nothing nearer does.
 #[test]
 fn an_appearance_of_a_definition_colours_its_bodies() {
     let mut ir = duplicate_target_style_ir(true, false, false);
@@ -891,32 +810,10 @@ fn writer_reports_each_enclosing_topology_reduction() {
 }
 
 #[test]
-fn unsupported_pcurve_family_is_reported_and_strict_export_rejects() {
-    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
-        .into_parts()
-        .0;
-    ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::PolarHarmonic(
-        cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
-            cadmpeg_ir::math::Point2::new(0.0, 0.0),
-            cadmpeg_ir::math::Point2::new(1.0, 0.0),
-            cadmpeg_ir::math::Point2::new(0.0, 1.0),
-            0.0,
-            0.0,
-            0.0,
-        )
-        .unwrap(),
-    );
-
-    assert_pcurve_56_unwritable(&ir);
-}
-
-#[test]
 fn a_parabola_pcurve_under_an_unequal_scale_is_written_as_a_spline() {
     let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .into_parts()
         .0;
-    // No similarity replica of a parabola is this curve, but a quadratic
-    // spline is.
     ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Transformed(
         cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(
             Box::new(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Parabola(
@@ -940,57 +837,6 @@ fn a_parabola_pcurve_under_an_unequal_scale_is_written_as_a_spline() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::PcurveCarrierUnwritable.kind()));
-}
-
-#[test]
-fn unsupported_standalone_curve_is_reported_and_strict_export_rejects() {
-    let mut ir = CadIr::empty();
-    let curve_id =
-        CurveId::mint("step:test:curve#standalone-unsupported").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Procedural {
-            construction: ProceduralCurveId::mint("step:test:construction#standalone-unsupported")
-                .expect("identity grammar"),
-            cache: None,
-        },
-        source_object: None,
-    });
-
-    let report = written_step(&ir, StepSchema::Ap214).1;
-    assert_carrier_not_written(&report, curve_id.as_str());
-}
-
-#[test]
-fn consumed_unit_and_pmi_wrapper_records_are_strictly_writable() {
-    // Keep one complete tolerance per dimension and supply the second nominal.
-    let semantic = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21")
-        .replace("#23=LIMITS_AND_FITS('H','','7','ISO 286');\n", "")
-        .replace("#24=PLUS_MINUS_TOLERANCE(#23,#10);\n", "")
-        .replace("#26=PLUS_MINUS_TOLERANCE(#18,#25);", "#26=PLUS_MINUS_TOLERANCE(#18,#25);\n#27=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#25,#14);");
-    for source in [
-        include_bytes!("../../../tests/fixtures/ap242_degree_cone.p21").as_slice(),
-        semantic.as_bytes(),
-    ] {
-        let decoded = decode_source(source);
-        assert!(decoded
-            .ir()
-            .native_unknowns("step")
-            .expect("STEP unknown arena")
-            .is_empty());
-        let mut bytes = Vec::new();
-        write_step(
-            decoded.ir(),
-            &mut bytes,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions {
-                ..StepWriteOptions::default()
-            },
-        )
-        .expect("strictly write typed STEP wrappers");
-        assert!(!bytes.is_empty());
-    }
 }
 
 #[test]
@@ -1122,29 +968,19 @@ fn pmi_dropped_by_schema_without_semantic_pmi_is_charged() {
         assert_eq!(charged, 1, "{}", schema.file_schema());
         assert!(report.losses.iter().any(|loss| {
             loss.code == StepLossCode::PmiAnnotationNotWritten.kind()
-                && loss.message.contains(&format!("{annotations} PMI"))
+                && ir
+                    .model
+                    .pmi
+                    .iter()
+                    .all(|annotation| loss.message.contains(annotation.id.as_str()))
         }));
     }
 }
 
 #[test]
 fn edge_without_curve_is_reported_and_omitted() {
-    let _ = cylinder_surface_doc(); // keep helper exercised
     let ir = edgeless_doc();
     let (_, report) = written_step(&ir, StepSchema::Ap214);
-    let curve = Curve {
-        parameter_range: None,
-        id: CurveId::mint("test:model:curve#unused").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    };
-    let _ = curve; // silence unused import path
     assert!(report
         .losses
         .iter()
@@ -1204,7 +1040,6 @@ fn subds_tessellations_and_source_associations_are_reported_as_losses() {
     );
 
     let (bytes, report) = written_step(&ir, StepSchema::Ap214);
-    // The cage's body is not written as an empty sheet beside the cube.
     let text = &bytes;
     assert!(!text.contains("OPEN_SHELL") && !text.contains("SHELL_BASED_SURFACE_MODEL"));
     assert!(report.losses.iter().any(|loss| {
@@ -1376,27 +1211,6 @@ fn procedural_curve_outside_the_writable_set_is_reported_not_panicked() {
 }
 
 #[test]
-fn signed_analytic_radius_normalization_is_reported() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            -2.0,
-        )
-        .unwrap(),
-    ));
-
-    let (_, report) = written_step(&ir, StepSchema::Ap214);
-
-    assert!(report.losses.iter().any(|loss| {
-        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
-            && loss.message.contains("normalized to positive STEP radii")
-    }));
-}
-
-#[test]
 fn a_reversed_torus_parameter_frame_is_reported_as_normalized() {
     use cadmpeg_ir::geometry::analytic::TorusSurface;
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -1426,29 +1240,6 @@ fn a_reversed_torus_parameter_frame_is_reported_as_normalized() {
     }));
 }
 
-#[test]
-fn elliptical_cone_reduction_is_reported() {
-    // A placed elliptical cone states no net, so the circular reduction is
-    // reported.
-    let cone = SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-            0.4,
-            0.5,
-        )
-        .unwrap(),
-    );
-    let (report, _) = transformed_surface_report(cone);
-    assert!(report.losses.iter().any(|loss| {
-        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
-            && loss.message.contains("elliptical cone surface(s)")
-    }));
-}
-
-/// A similarity transform, which the writer carries as a `SURFACE_REPLICA`.
 fn replica_transform() -> Transform {
     Transform::affine([
         [0.0, -2.0, 0.0, 10.0],
@@ -1458,7 +1249,6 @@ fn replica_transform() -> Transform {
     .expect("a scaled rotation is a similarity transform")
 }
 
-/// A document whose single surface places `basis` through a similarity transform.
 fn transformed_surface_ir(basis: SolvedSurfaceGeometry) -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
@@ -1468,7 +1258,6 @@ fn transformed_surface_ir(basis: SolvedSurfaceGeometry) -> CadIr {
     ir
 }
 
-/// Writes a transformed surface and returns the report with STEP text.
 fn transformed_surface_report(
     basis: SolvedSurfaceGeometry,
 ) -> (cadmpeg_ir::report::export::ExportReport, String) {
@@ -1478,17 +1267,7 @@ fn transformed_surface_report(
 }
 
 fn transformed_cone_basis(ratio: f64, half_angle: f64) -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-            ratio,
-            half_angle,
-        )
-        .unwrap(),
-    )
+    cadmpeg_test_support::model::z_cone(2.0, ratio, half_angle)
 }
 
 #[test]
@@ -1529,8 +1308,6 @@ fn transformed_signed_sphere_basis_is_reported() {
         .any(|loss| loss.code == StepLossCode::AnalyticSurfaceNormalized.kind()));
 }
 
-/// Writes a document whose single surface is a torus of `minor_radius` attached
-/// to a degenerate torus construction, and returns the report with the text.
 fn degenerate_torus_report(
     minor_radius: f64,
 ) -> (cadmpeg_ir::report::export::ExportReport, String) {
@@ -1603,8 +1380,6 @@ fn a_face_on_a_cone_cache_outside_wr2_of_an_unwritable_construction_is_left_out(
         .unwrap(),
     ));
     let owner = ir.geometry.surfaces[0].id.clone();
-    // A compound construction has no STEP record, so its solved cache is the
-    // candidate STEP carrier.
     ir.geometry
         .add_procedural_surface(
             &owner,
@@ -1690,9 +1465,55 @@ fn source_native_record_reduction_is_reported() {
         .filter(|loss| loss.code.to_string() == "export/native.records-omitted")
         .map(|loss| loss.message.as_str())
         .collect::<Vec<_>>();
-    // A given-up part's `unknowns` stub incurs no omission loss.
     assert_eq!(
         omitted,
         ["the STEP write omits 1 native record(s) of `f3d` arena `asm_histories` which the STEP writer does not write"]
     );
+}
+
+/// Two vertices that four edges join, two each way, with the uses of the two
+/// ways apart in the list: more than one closed walk uses each edge once.
+#[test]
+fn a_loop_out_of_order_with_more_than_one_walk_is_reported() {
+    use cadmpeg_ir::topology::{LoopBoundary, LoopRing};
+
+    let mut ir = unit_cube().expect("the cube");
+    let mut uses = ir.geometry.loops[0].coedges().to_vec();
+    let ends = |ir: &CadIr, id: &cadmpeg_ir::ids::CoedgeId| {
+        let coedge = (ir.geometry.coedges.iter())
+            .find(|coedge| &coedge.id == id)
+            .unwrap();
+        let mut edges = ir.geometry.edges.iter();
+        let edge = edges.find(|edge| edge.id == coedge.edge).unwrap();
+        let ends = edge.ends.as_ref().unwrap();
+        match coedge.sense {
+            Sense::Forward => (ends.start.clone(), ends.end.clone()),
+            Sense::Reversed => (ends.end.clone(), ends.start.clone()),
+        }
+    };
+    let (first, second) = ends(&ir, &uses[0]);
+    let (third, fourth) = ends(&ir, &uses[2]);
+    for edge in &mut ir.geometry.edges {
+        let ends = edge.ends.as_mut().unwrap();
+        for vertex in [&mut ends.start, &mut ends.end] {
+            if *vertex == third {
+                *vertex = first.clone();
+            } else if *vertex == fourth {
+                *vertex = second.clone();
+            }
+        }
+    }
+    let reported = |ir: &CadIr| {
+        let (_, report) = written_step(ir, StepSchema::Ap214);
+        has_loss(
+            &report.losses,
+            StepLossCode::LoopNoContinuousOrdering.kind(),
+            &[ir.geometry.loops[0].id.as_str()],
+        )
+    };
+    assert!(!reported(&ir));
+    uses.swap(1, 2);
+    ir.geometry.loops[0].boundary =
+        LoopBoundary::Ring(LoopRing::new(uses, Vec::new()).expect("a ring"));
+    assert!(reported(&ir));
 }

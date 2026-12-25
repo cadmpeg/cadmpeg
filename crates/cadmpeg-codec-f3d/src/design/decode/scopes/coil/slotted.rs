@@ -2,32 +2,28 @@
 //! Coil scopes whose driving dimensions occupy nullable reference slots.
 
 use super::CoilDiscriminators;
-use crate::bytes::{local_reference_target, typed_local_reference_target};
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::layout::coil_compact_scope_discriminators as compact;
 use crate::layout::coil_prefixed_long_scope_prologue as prologue;
 use crate::layout::coil_ten_reference_compact_prologue as references;
-use crate::records::feature::coil::{
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::{local_reference_target, typed_local_reference_target};
+use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilExtent, DesignCoilSection, DesignCoilSectionPlacement, DesignCoilTransform,
 };
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::identity::{MaybeRecordedValue, RecordedValue};
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::identity::{MaybeRecordedValue, RecordedValue};
 
-/// Bytes of a plain local reference with its zero tail.
 const PLAIN_REFERENCE_LEN: usize = 11;
 /// Bytes of a row-major f64 4x4 matrix.
 const MATRIX_LEN: usize = 16 * 8;
 
-/// The settings of one slotted Coil scope, with its matrix relative to the
-/// support placement where the scope stores one.
 pub(super) struct SlottedCoil {
     pub(super) discriminators: CoilDiscriminators,
     pub(super) transform: Option<DesignCoilTransform>,
 }
 
-/// Reads the reference slots of one scope in one spelling.
 struct Slots<'a> {
     bytes: &'a [u8],
     view: View<'a>,
@@ -36,19 +32,16 @@ struct Slots<'a> {
 }
 
 impl Slots<'_> {
-    /// A present slot, which names a member of the ordered reference table.
     fn member(&mut self) -> Option<u32> {
         let target = local_reference_target(self.bytes, self.view.position(), self.typed)?;
         self.view.take(if self.typed {
-            crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
         } else {
             PLAIN_REFERENCE_LEN
         })?;
         self.members.contains(&target).then_some(target)
     }
 
-    /// The slot of a driving dimension: a member where the extent has that
-    /// dimension, else one zero byte.
     fn dimension(&mut self, stored: bool) -> Option<()> {
         if stored {
             self.member()?;
@@ -67,11 +60,6 @@ impl Slots<'_> {
     }
 }
 
-/// Read the prefixed Coil prologue slot by slot. The slots after the extent
-/// word are the diameter, the height, byte `1`, the pitch, the selected-entity
-/// group, the placement construction, the identity byte and its matrix, the
-/// revolutions, the section position, the section size, the section shape, and
-/// the taper angle.
 pub(super) fn read(
     bytes: &[u8],
     start: usize,

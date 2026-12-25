@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact hole and circular-sweep geometry.
 
+use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
 use crate::vecmath::normalize;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
@@ -9,17 +10,45 @@ use cadmpeg_ir::scalar::NonZeroLength;
 use crate::container::ContainerScan;
 
 use super::super::sweep::planes::{
-    feature_outline_plane, feature_outline_planes, FeatureOutlinePlane,
+    feature_outline_plane, feature_outline_planes, plane_travel, FeatureOutlinePlane,
 };
 use super::super::uniqueness::exactly_one;
 use super::placement::{
-    axis_aligned_with, cap_square_center_radius, cylinder_from_cap_circles, hole_placement,
-    plane_envelope_corners, ExtrusionSpan, SimpleHoleGeometry,
+    axis_aligned_with, cap_square_center_radius, cylinder_from_cap_circles, plane_envelope_corners,
+    ExtrusionSpan, SimpleHoleGeometry,
 };
 
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
+const HOLE_PARALLEL_SINE: f64 = 4.472_135_953_881_546e-5;
 const EPS_OFFSET_NONZERO: f64 = 1.0e-12;
 const EPS_EXTENT_AGREEMENT: f64 = 1.0e-9;
+
+fn hole_travel(
+    (_, entry_origin, entry_normal): FeatureOutlinePlane,
+    (_, end_origin, end_normal): FeatureOutlinePlane,
+) -> Option<([f64; 3], NonZeroLength)> {
+    plane_travel(
+        PlaneEquation {
+            origin: entry_origin,
+            normal: entry_normal,
+        },
+        PlaneEquation {
+            origin: end_origin,
+            normal: end_normal,
+        },
+        HOLE_PARALLEL_SINE,
+    )
+}
+
+pub(in crate::decode) fn hole_placement(
+    scan: &ContainerScan<'_>,
+    feature_id: u32,
+) -> Option<(u32, [f64; 3], NonZeroLength)> {
+    let planes = feature_outline_planes(scan, feature_id)?;
+    let [entry, end] = <[_; 2]>::try_from(planes).ok()?;
+    let (direction, extent) = hole_travel(entry, end)?;
+    Some((entry.0, direction, extent))
+}
 
 pub(in crate::decode) fn simple_hole_geometry<'a>(
     scan: &'a ContainerScan<'_>,
@@ -48,7 +77,7 @@ pub(in crate::decode) fn simple_hole_geometry<'a>(
         };
         let first_row = cylinder_row(first_cylinder.entity_id)?;
         let second_row = cylinder_row(second_cylinder.entity_id)?;
-        let (_, axis, extent) = hole_placement([*first, *second])?;
+        let (axis, extent) = hole_travel(*first, *second)?;
         let aligned_axis = axis_aligned_with(axis)?;
         let square = |(surface_id, ..): &FeatureOutlinePlane| {
             cap_square_center_radius(cap_corners(scan, *surface_id)?, aligned_axis)
@@ -74,7 +103,6 @@ pub(in crate::decode) fn simple_hole_geometry<'a>(
     })
 }
 
-/// The corners of the one visible envelope of a cap.
 fn cap_corners(scan: &ContainerScan<'_>, surface_id: u32) -> Option<[[f64; 3]; 2]> {
     let envelope = exactly_one(
         scan.planes
@@ -82,7 +110,7 @@ fn cap_corners(scan: &ContainerScan<'_>, surface_id: u32) -> Option<[[f64; 3]; 2
             .iter()
             .filter(|envelope| envelope.surface_id == surface_id),
     )?;
-    plane_envelope_corners(&envelope.envelope)
+    plane_envelope_corners(envelope)
 }
 
 fn has_exact_materialized_surface_roster(
@@ -386,10 +414,8 @@ pub(in crate::decode) fn two_cap_circular_sweep_geometry<'a>(
                     row.feature_id == feature_id
                         && row.kind == crate::surface::SurfaceKind::Cylinder
                 })?;
-        let (_, direction, termination) = hole_placement([first, second])?;
+        let (direction, termination) = hole_travel(first, second)?;
         let extent = ExtrudeExtent::OneSided(termination);
-        // The cylinder row states that the sweep is round, so one square cap is
-        // enough. The outline of a trimmed cap is not square.
         let aligned_axis = axis_aligned_with(direction)?;
         let squares = [first, second].into_iter().filter_map(|(surface_id, ..)| {
             cap_square_center_radius(cap_corners(scan, surface_id)?, aligned_axis)
@@ -491,8 +517,6 @@ pub(in crate::decode) fn extrusion_extent_and_direction(
     )
 }
 
-/// The stated extent and travel of an interval along the section normal. An
-/// interval on one side of the section plane travels away from it.
 pub(in crate::decode) fn extrusion_extent(
     span: ExtrusionSpan,
     normal: [f64; 3],

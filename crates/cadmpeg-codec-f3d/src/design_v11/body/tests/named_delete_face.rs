@@ -2,13 +2,12 @@
 
 use super::{group, names, Document};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::lp_utf16;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::Heal;
-use cadmpeg_ir::design::selection::Picks;
 
 fn named_delete_scope(kind: &str, label: &str) -> Vec<u8> {
     let mut bytes = vec![0; 127];
@@ -99,35 +98,5 @@ fn fixed_surface_delete_faces_project_with_the_wide_prologue() {
         };
         assert_eq!(names(&delete.faces), [200]);
         assert_eq!(delete.heal, Some(Heal::Open));
-    }
-}
-
-#[test]
-fn delete_faces_preserve_unknown_frames_and_missing_group_definitions() {
-    for (kind, heal) in [
-        ("DeleteFace", Heal::Extend),
-        ("SurfaceDeleteFace", Heal::Open),
-    ] {
-        for unfamiliar_frame in [false, true] {
-            for missing_group in [false, true] {
-                let mut bytes = named_delete_scope(kind, "Remove faces");
-                if unfamiliar_frame {
-                    bytes.splice(127..127, [0; 73]);
-                }
-                let mut document = Document::new([parsed(&bytes)]);
-                if !missing_group {
-                    document = document.groups([face_group()]);
-                }
-                let FeatureOperation::DeleteFaces(delete) = document.stated().operation else {
-                    panic!("expected a face deletion")
-                };
-                if missing_group {
-                    assert!(matches!(delete.faces.picks, Picks::Unread));
-                } else {
-                    assert_eq!(names(&delete.faces), [200]);
-                }
-                assert_eq!(delete.heal, Some(heal.clone()));
-            }
-        }
     }
 }

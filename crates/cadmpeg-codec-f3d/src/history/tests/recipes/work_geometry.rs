@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::history_records::AsmHistory;
-use crate::records::feature::work_geometry::DesignVertexRecipe;
 use crate::test_support::history::{authored_timeline, set_history_state, three_face_history};
 use crate::test_support::work_point::{bound_work_point, placing_recipe, resolved};
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
@@ -45,23 +45,23 @@ fn three_point_recipe_vertices_must_define_the_solved_plane() {
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// A vertex recipe at `record_index` whose references have the names 10, 11 and
-/// 12, which the faces with these slots carry in the final model.
 fn vertex_recipe(
     record_index: u32,
     recipe_id_tail: impl std::fmt::Display,
-) -> crate::records::feature::work_geometry::DesignVertexRecipe {
+) -> cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe {
     let reference = |face: i64| {
         crate::test_support::history::unlocated_recipe_reference(1, &face.to_string(), 200, &[face])
     };
-    crate::records::feature::work_geometry::DesignVertexRecipe::try_new(
-        crate::records::feature::work_geometry::DesignVertexRecipeDraft {
+    cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe::try_new(
+        cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipeDraft {
             record_index,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("369".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "369".to_owned(),
+            )
+            .unwrap(),
             paired_byte_offset: 16,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "261".to_owned(),
             )
             .unwrap(),
@@ -81,13 +81,10 @@ fn vertex_recipe(
     .unwrap()
 }
 
-/// The history `id` whose state `state_id` names the faces as
-/// [`vertex_recipe`] does.
 fn named_history(id: &str, state_id: i64) -> AsmHistory {
     three_face_history(id, state_id, ["10", "11", "12"], 200)
 }
 
-/// What `recipe` resolves to as the vertex of a work point, and the losses.
 fn read(
     recipe: DesignVertexRecipe,
     before: &[(i64, Option<&str>)],
@@ -107,24 +104,20 @@ fn work_point_vertex_recipe_resolves_common_historical_vertex() {
         (Some((4, 40)), Vec::new())
     );
 
-    // One name leaves the three vertices of its face.
     ambiguous.recipe_references.truncate(1);
     assert_eq!(read(ambiguous, &[(4, None)], &histories).0, None);
 }
 
 #[test]
 fn a_vertex_recipe_takes_the_faces_that_carry_its_names_in_the_input_state() {
-    // A later operation moved the name 12 from face slot 12 to face slot 99.
     let mut moved = vertex_recipe(202, "vertex");
-    moved.recipe_references[2].candidate_faces = vec![crate::ids::brep_face_id(99)];
+    moved.recipe_references[2].candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(99)];
     let histories = [named_history("f3d:history", 4)];
     let (work_point, _) = bound_work_point(STREAM, moved.clone(), &[(4, None)], &histories);
     let recipe = placing_recipe(&work_point);
     assert_eq!(resolved(recipe), Some((4, 40)));
-    // The record states the faces of the final model.
     assert_eq!(recipe.recipe_references, moved.recipe_references);
 
-    // No face of the state carries the name 12.
     let unnamed = [three_face_history(
         "f3d:history",
         4,
@@ -144,7 +137,6 @@ fn a_vertex_recipe_reads_the_history_that_the_feature_before_it_is_bound_to() {
     let read = |history| read(vertex_recipe(202, "vertex"), &[(4, history)], &histories).0;
     assert_eq!(read(Some("f3d:second")), Some((4, 40)));
     assert_eq!(read(Some("f3d:first")), None);
-    // Both histories hold the state 4, so an unbound feature leaves it open.
     assert_eq!(read(None), None);
 }
 
@@ -163,10 +155,8 @@ fn a_vertex_recipe_prefers_the_state_of_the_nearest_feature() {
             &histories,
         )
     };
-    // The body and its copy both agree.
     assert_eq!(read(&[4, 5]), (Some((5, 40)), Vec::new()));
     assert_eq!(read(&[5, 4]), (Some((4, 40)), Vec::new()));
-    // The nearest feature changes a body without the names.
     assert_eq!(read(&[4, 6]), (Some((4, 40)), Vec::new()));
     let (latest, losses) = read(&[5, 4, 6]);
     assert_eq!(latest, Some((4, 40)));
@@ -182,26 +172,28 @@ fn a_vertex_recipe_prefers_the_state_of_the_nearest_feature() {
 
 #[test]
 fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution() {
-    use crate::records::{
-        feature::scope::{
+    use cadmpeg_f3d_native::records::feature::{
+        scope::{
             DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
             DesignWorkPlaneReference, DesignWorkPlaneTransform,
         },
-        feature::work_geometry::DesignWorkPlaneConstruction,
+        work_geometry::DesignWorkPlaneConstruction,
     };
 
-    let mut extrude = DesignParameterScope::empty(
+    let mut extrude = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#100"),
         DesignFeatureKind::Extrude,
         100,
-    );
+    )
+    .unwrap();
     set_history_state(&mut extrude, 4);
     let plane = |frame_reference: Option<u32>| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#200"),
             DesignFeatureKind::WorkPlane,
             200,
-        );
+        )
+        .unwrap();
         if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
             *slot = Some(DesignWorkPlaneTransform {
                 work_plane_transform: [
@@ -232,7 +224,8 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
     };
     let history = named_history("f3d:history", 4);
     let timeline = authored_timeline(STREAM, &[100, 200]);
-    let bind = |frame_reference: Option<u32>, histories: &[crate::history_records::AsmHistory]| {
+    let bind = |frame_reference: Option<u32>,
+                histories: &[cadmpeg_f3d_native::history_records::AsmHistory]| {
         let mut scopes = vec![extrude.clone(), plane(frame_reference)];
         let losses = crate::history::vertex_recipes::bind_vertex_recipe_history(
             &mut scopes,
@@ -244,7 +237,6 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
         (scopes.remove(1), losses)
     };
 
-    // The three recipes select one vertex, so they do not define the plane.
     for (histories, reason) in [
         (
             std::slice::from_ref(&history),

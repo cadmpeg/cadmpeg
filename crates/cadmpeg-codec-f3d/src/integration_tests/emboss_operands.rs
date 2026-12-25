@@ -3,17 +3,18 @@
 use crate::design::decode::operands::extrude_selections::{
     decode_extrude_selection_groups, decode_extrude_selection_members,
 };
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::read_emboss_construction;
 use crate::test_support::{indexed_header, push_marked_reference};
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 fn scope(stream: &str) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#40"),
         DesignFeatureKind::Emboss,
         40,
-    );
+    )
+    .unwrap();
     read_emboss_construction(&mut scope, [7, 9]);
     scope
 }
@@ -53,7 +54,7 @@ fn emboss_auxiliary_counted_frame_uses_its_table_slot_without_asserting_contours
         "{}/Design1/BulkStream.dat",
         crate::manifest::GENERATED_DESIGN_ASSET_FOLDER
     );
-    let stream = crate::ids::native_scope(&name);
+    let stream = cadmpeg_f3d_native::ids::native_scope(&name);
     let scope = scope(&stream);
     let mut bytes = Vec::new();
     let headers = [

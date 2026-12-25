@@ -260,8 +260,6 @@ fn record_retained_transfer(
     );
 }
 
-/// The first ledger entry whose target names no record of the IGES native
-/// namespace, which holds every directory record and given-up part.
 fn unresolved_transfer_target<'a>(
     token: NativeToken,
     ledger: &'a TransferLedger,
@@ -428,10 +426,6 @@ impl<'a> PhysicalParse<'a> {
         losses
     }
 
-    /// The framing recoveries, the give-up by `give_up` of the part of each
-    /// quarantined record in `image` with its error text and the consequence
-    /// that `costing` states for its Directory sequence, and the notes of
-    /// unreadable Parameter Data literals.
     fn record_losses(
         &self,
         image: &entities::CardImage<'_>,
@@ -457,11 +451,8 @@ impl<'a> PhysicalParse<'a> {
             }
             losses.push(give_up(part, record.defect_message())?);
         }
-        // Records whose declared ranges conflict can start at one card.
         let mut parts = PartsAtOffset::default();
         for record in &self.quarantined_parameters {
-            // A record that owns no card is a part of no bytes at the offset
-            // of its Directory Entry.
             let mut part = image.part(
                 entities::PARAMETER_DATA_PART,
                 record.sequence,
@@ -567,7 +558,6 @@ pub(crate) fn decode(
     )
 }
 
-/// The caps one decode applies.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DecodeLimits {
     pub(crate) occurrences: native::ProductOccurrenceLimits,
@@ -576,7 +566,6 @@ pub(crate) struct DecodeLimits {
 
 #[cfg(test)]
 impl DecodeLimits {
-    /// The caps of a decode under the default policy, with `projection`.
     pub(crate) const fn with_projection(projection: entities::geometry::ProjectionLimits) -> Self {
         Self {
             occurrences: native::ProductOccurrenceLimits::new(
@@ -682,8 +671,6 @@ fn decode_with_limits(
         &mut ir,
         &mut source_fidelity,
     )?;
-    // An explicit B-rep input that no shell decodes is dropped with the
-    // given-up entity that reads it, so the give-up is its one loss.
     loop {
         let dropped = projection
             .supports
@@ -742,12 +729,8 @@ fn decode_with_limits(
     drop(scan);
     drop(framing_recoveries);
     drop(global_losses);
-    // The transfer ledger is verified before DecodeResult construction, so its
-    // identity checks require the same canonical arena order as the result.
     ir.finalize();
     let geometry_transferred = !projection.decoded.is_empty();
-    // The source image is the only home of a geometry entry that no typed
-    // record carries.
     let untyped_geometry = directory.iter().any(|entry| {
         (matches!(
             entry.entity_type,
@@ -917,9 +900,6 @@ fn decode_with_limits(
         } else if projection.consumed.contains(&entry.sequence) {
             "record was consumed as construction support"
         } else {
-            // The generic pass attributes every envelope-admitted record that
-            // is neither decoded nor consumed, so no decode reaches this arm;
-            // it names that state truthfully if a later pass admits it.
             "no standalone neutral projection was required"
         };
         let source = format!("D{}", entry.sequence);
@@ -990,9 +970,6 @@ fn decode_with_limits(
     })
 }
 
-/// One `projection.invalid` loss for each error-severity finding of the
-/// projected IR. The decode keeps the document; each loss names the record
-/// the finding is about.
 fn invalid_semantic_ir(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<LossNote>, CodecError> {
     let validation = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, ir)?;
     Ok(validation

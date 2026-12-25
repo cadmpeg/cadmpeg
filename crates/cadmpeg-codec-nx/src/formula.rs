@@ -8,17 +8,13 @@ use cadmpeg_ir::design::expr::{CanonicalText, Node};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// One token of formula text.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Token<'a> {
     Number(&'a str),
     Name(&'a str),
-    /// An operator, a parenthesis, or a comma.
     Mark(char),
 }
 
-/// The tokens of a formula with their byte offsets. White space separates
-/// them. `None` where the text holds another character.
 pub(crate) fn tokens(text: &str) -> Option<Vec<(usize, Token<'_>)>> {
     let bytes = text.as_bytes();
     let end = |mut at: usize, part: fn(&u8) -> bool| {
@@ -52,12 +48,6 @@ pub(crate) fn tokens(text: &str) -> Option<Vec<(usize, Token<'_>)>> {
     Some(out)
 }
 
-/// The tree of a formula of numbers, names, signs, `+ - * / ^`, and
-/// parentheses. Its references are the names, and its numbers have no unit:
-/// all are in the declared unit of the formula's expression.
-///
-/// `None` for another text, such as a function call, and for a tree that is
-/// deeper than a document can hold.
 pub(crate) fn arithmetic(text: &str) -> Option<Node<&str>> {
     let mut canonical = CanonicalText::default();
     for (_, token) in tokens(text)? {
@@ -70,8 +60,6 @@ pub(crate) fn arithmetic(text: &str) -> Option<Node<&str>> {
     canonical.tree().ok()
 }
 
-/// The value of an arithmetic formula in the declared unit of its
-/// expression. `value_of` gives the value of a name in the same unit.
 pub(crate) fn evaluate(
     formula: &Node<&str>,
     value_of: impl Fn(&str) -> Option<FiniteReal>,
@@ -88,7 +76,6 @@ pub(crate) fn evaluate(
     }
 }
 
-/// The value of an arithmetic formula without a name.
 pub(crate) fn constant(text: &str) -> Option<FiniteReal> {
     evaluate(&arithmetic(text)?, |_| None)
 }

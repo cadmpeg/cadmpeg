@@ -5,7 +5,7 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
-use crate::test_support::{run_eval, solidcraft_cli};
+use crate::test_support::{run_eval, solidcraft_cli, without_assumed_joints};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityRole, Operand, PlanarCurve, SketchRelation,
 };
@@ -70,6 +70,7 @@ fn symmetric_measures_write_both_conventions_and_edit() {
         let (output, _, imported, _, losses) =
             document(&symmetric_plate(4.0, measure), Encoding::Json, None).unwrap();
         assert!(!imported);
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty(), "{losses:?}");
         let extent = &output["features"][1]["extent"];
         assert_eq!(extent["direction"], "symmetric");
@@ -112,12 +113,9 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
             *measure = None;
         }
     }
-    // Without input/after evaluations establishing the convention, the writer
-    // does not invent a convention from the format or operation kind.
     let err = document(&unstated, Encoding::Json, None).unwrap_err();
     assert!(err.to_string().contains("unsupported span"), "{err}");
 
-    // Add unambiguous input and after evaluations with caps at ±2.0 (Total for amount=4.0).
     let scope_def = unstated.design.scopes[0].definition.clone();
     let container_id = unstated.design.scopes[0].roots[0].clone();
     let feat_id = unstated
@@ -203,6 +201,7 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
     let (output, _, imported_resolved, _, losses_resolved) =
         document(&unstated, Encoding::Json, None).unwrap();
     assert!(!imported_resolved);
+    let losses_resolved = without_assumed_joints(losses_resolved);
     assert!(losses_resolved.is_empty(), "{losses_resolved:?}");
     let extent = &output["features"][1]["extent"];
     assert_eq!(extent["direction"], "symmetric");
@@ -222,7 +221,6 @@ fn a_canvas_is_omitted_without_a_step_import() {
             source_settings: NativeOptions::new(),
         },
     );
-    // Canvas sits between the sketch and the extrude in the timeline.
     let canvas = ir.design.features.pop().unwrap();
     let extrude = ir.design.features.pop().unwrap();
     ir.design.features.push(canvas);

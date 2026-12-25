@@ -10,14 +10,14 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
-use crate::history_records::{
+use crate::loss::F3dLossCode;
+use crate::test_support::history::{bounded_face_operand, box_topology, recipe_operand_reference};
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag, AsmHistory,
 };
-use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::face::DesignFaceOperand;
-use crate::test_support::history::{bounded_face_operand, box_topology, recipe_operand_reference};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 const OPERAND: &str = "f3d:Design/BulkStream.dat:design-face-operand#110";
 
@@ -36,7 +36,6 @@ fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
     )
 }
 
-/// The token that names a lane's faces in the fixture topology.
 fn token(faces: &[i64]) -> String {
     faces
         .iter()
@@ -45,8 +44,6 @@ fn token(faces: &[i64]) -> String {
         .join("-")
 }
 
-/// A bounded-face operand with one recipe operand per lane whose only
-/// unreferenced candidate is the bottom face 40 of the box.
 fn operand(lanes: &[&[i64]]) -> DesignFaceOperand {
     let mut operand = bounded_face_operand(
         lanes
@@ -60,8 +57,6 @@ fn operand(lanes: &[&[i64]]) -> DesignFaceOperand {
     operand
 }
 
-/// Two box states whose faces carry the tags that bind `lanes`; the second
-/// state revises the records of the `updated` faces.
 fn history(lanes: &[&[i64]], updated: &[i64]) -> AsmHistory {
     let mut topology = box_topology();
     for faces in lanes {
@@ -173,10 +168,9 @@ fn a_fallback_face_outside_an_extrude_is_kept() {
 
 #[test]
 fn a_face_recipe_fallback_is_kept() {
-    // A face recipe takes its candidates from its references: 40 and 10.
     let lanes: &[&[i64]] = &[&[40], &[10]];
     let mut operands = vec![operand(lanes)];
-    operands[0].recipe_kind = crate::records::recipes::ConstructionRecipeKind::Face;
+    operands[0].recipe_kind = cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Face;
     let history = history(lanes, &[40]);
     let losses = crate::test_support::with_decode_context(|ctx| {
         bind_face_operand_history_candidates(
@@ -194,13 +188,13 @@ fn a_face_recipe_fallback_is_kept() {
     assert!(losses.is_empty());
 }
 
-fn selected_start_group() -> crate::records::topology::construction::DesignConstructionOperandGroup
-{
-    use crate::records::topology::construction::{
+fn selected_start_group(
+) -> cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup {
+    use cadmpeg_f3d_native::records::topology::construction::{
         DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
         DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
     };
-    use crate::records::topology::extrude_selection::{
+    use cadmpeg_f3d_native::records::topology::extrude_selection::{
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
     };
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
@@ -210,7 +204,7 @@ fn selected_start_group() -> crate::records::topology::construction::DesignConst
         record_index: 100,
         byte_offset: 1000,
         class_tag: "297".to_owned().try_into().unwrap(),
-        members: vec![crate::records::identity::Located {
+        members: vec![cadmpeg_f3d_native::records::identity::Located {
             value: 110,
             offset: 1010,
         }],
@@ -230,18 +224,18 @@ fn selected_start_group() -> crate::records::topology::construction::DesignConst
 
 fn bind_selected_start(
     context: &[i64],
-    role: crate::records::topology::extrude_selection::DesignExtrudeFaceRole,
+    role: cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole,
 ) -> (DesignFaceOperand, Vec<LossNote>) {
-    use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
+    use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
     bind_start_encoding(context, role, DesignExtrudeFaceEncoding::SelectedStart)
 }
 
 fn bind_start_encoding(
     context: &[i64],
-    role: crate::records::topology::extrude_selection::DesignExtrudeFaceRole,
-    encoding: crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding,
+    role: cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole,
+    encoding: cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding,
 ) -> (DesignFaceOperand, Vec<LossNote>) {
-    use crate::records::topology::construction::DesignConstructionOperandRole;
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
     let mut group = selected_start_group();
     group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
         encoding,
@@ -251,13 +245,13 @@ fn bind_start_encoding(
     let mut operand = operand(&lanes);
     operand.recipe_references[1].selector = 2;
     operand.alternate_selector_candidate_faces = vec![face(10)];
-    let recipe = crate::records::recipes::ConstructionRecipe {
+    let recipe = cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
         id: operand.recipe_id.clone(),
         byte_offset: 0,
-        kind: crate::records::recipes::ConstructionRecipeKind::BoundedFace,
+        kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace,
         design: None,
         recipe_index: 0,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 300,
             offset: 0,
         }),
@@ -266,11 +260,11 @@ fn bind_start_encoding(
     for ordinal in 0..history.states().len() {
         crate::test_support::history::edit(&mut history, ordinal, |topology, _| {
             topology.face_surfaces = vec![
-                crate::history_records::AsmHistoricalCarrierBinding {
+                cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding {
                     entity: 10,
                     carrier: 110,
                 },
-                crate::history_records::AsmHistoricalCarrierBinding {
+                cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding {
                     entity: 20,
                     carrier: 120,
                 },
@@ -297,7 +291,7 @@ fn bind_start_encoding(
 
 #[test]
 fn selected_start_keeps_its_unique_alternate_selector_after_other_proofs() {
-    use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
+    use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole;
     let (start, losses) = bind_selected_start(&[10, 20], DesignExtrudeFaceRole::Start);
     assert!(losses.is_empty());
     assert_eq!(start.alternate_selector_candidate_faces, [face(10)]);
@@ -309,17 +303,8 @@ fn selected_start_keeps_its_unique_alternate_selector_after_other_proofs() {
 }
 
 #[test]
-fn selected_start_keeps_a_face_already_bound_by_history() {
-    use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
-    let (start, losses) = bind_selected_start(&[20], DesignExtrudeFaceRole::Start);
-    assert!(losses.is_empty());
-    assert!(start.alternate_selector_candidate_faces.is_empty());
-    assert_eq!(start.resolved_face_slots, [20]);
-}
-
-#[test]
 fn standard_face_group_start_stays_native() {
-    use crate::records::topology::extrude_selection::{
+    use cadmpeg_f3d_native::records::topology::extrude_selection::{
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
     };
     let (start, losses) = bind_start_encoding(

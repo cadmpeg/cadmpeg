@@ -35,10 +35,10 @@ use cadmpeg_asm::brep::AsmBrep;
 
 use crate::brep::Brep;
 use crate::geometry_admission::{self, Note};
-use crate::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_asm::history::content::{changes_attributes_only, payload};
 use cadmpeg_asm::history::{DeltaStateView, EntityChange, EntityVersionWalker, SlotVersions};
 use cadmpeg_asm::sab::Record;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 use self::step::{HeadState, Refusals, WantRead};
 
@@ -48,27 +48,16 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-/// The least record work, in table entries, that the stored states of one
-/// decode may spend.
 // resource-cap: MAX_STATE_WORK = 4
 pub(crate) const MAX_STATE_WORK: usize = 1 << 22;
 
-/// The record work, in table entries, that each byte of the model blobs
-/// with a history adds to [`MAX_STATE_WORK`].
 pub(crate) const STATE_WORK_PER_BYTE: usize = 4;
 
-/// What reads the stored states of the histories of one decode: the
-/// tolerances of the decode, and the record-table entries that its stored
-/// states may decode together.
 pub(crate) struct StateReader {
     tolerances: Tolerances,
     pub(crate) work: WorkBudget,
 }
 
-/// Runs `work` as a task of `ctx` and commits its charges to `ctx`. Where
-/// a charge of the task reaches a limit of the decode, or `ctx` refuses its
-/// charges, the inner error says that `what` does not fit, and `ctx` is
-/// unchanged.
 pub(crate) fn task<T>(
     ctx: &DecodeContext<'_>,
     what: &str,
@@ -78,7 +67,6 @@ pub(crate) fn task<T>(
     fitting(what, ctx.try_transaction(&arena, work))
 }
 
-/// The outcome of a task, where one that does not fit says so of `what`.
 fn fitting<T>(
     what: &str,
     outcome: Result<Result<T, String>, Rollback<CodecError>>,
@@ -92,9 +80,6 @@ fn fitting<T>(
     }
 }
 
-/// Runs `work`, whose records last only until the decode has stepped past
-/// them, as a task of `ctx`. The task must fit in what `ctx` has left, and
-/// `ctx` gets its charges back.
 fn transient<T>(
     ctx: &DecodeContext<'_>,
     work: impl FnOnce(&DecodeContext<'_>) -> Result<T, CodecError>,
@@ -109,8 +94,6 @@ fn transient<T>(
     }
 }
 
-/// The read of the record table of one stored state as a [`transient`] task,
-/// beside `kept` records of other states.
 fn state_task(
     ctx: &DecodeContext<'_>,
     kept: usize,
@@ -122,8 +105,6 @@ fn state_task(
     }
 }
 
-/// Whether `ctx` has room for the `count` records of a state together with
-/// `kept` records of other states.
 fn fits_beside(
     ctx: &DecodeContext<'_>,
     kept: usize,
@@ -143,29 +124,18 @@ fn fits_beside(
     )
 }
 
-/// What a stored state that has no room is refused for.
 const RECORD_TABLE: &str = "its record table";
 
-/// The model blob of one ASM history.
 pub(crate) struct Blob<'a> {
     pub(crate) bytes: &'a [u8],
-    /// The entry name of the blob.
     pub(crate) stream: &'a str,
     pub(crate) width: RefWidth,
-    /// The namespace that qualifies the blob's record ids, where the decode
-    /// selects several model blobs.
     pub(crate) namespace: Option<&'a str>,
-    /// Optional pre-scanned byte offset of the history partition boundary.
     pub(crate) history_boundary: usize,
 }
 
-/// The identity that the reads of this module give to a history head whose
-/// header stores the identity `0`. The states before that head store higher
-/// identities, and this one orders the head after them.
 pub(crate) const UNNUMBERED_HEAD: i64 = i64::MAX;
 
-/// The identity by which the reads order a state whose header stores
-/// `state_id` and links the node indices `previous_ref` and `next_ref`.
 fn ordered_id(state_id: i64, previous_ref: Option<i64>, next_ref: Option<i64>) -> i64 {
     if state_id == 0 && previous_ref.is_none() && next_ref.is_some() {
         UNNUMBERED_HEAD
@@ -174,7 +144,6 @@ fn ordered_id(state_id: i64, previous_ref: Option<i64>, next_ref: Option<i64>) -
     }
 }
 
-/// The identity that the header of the state `ordered` stores.
 pub(crate) fn stored_id(ordered: i64) -> i64 {
     if ordered == UNNUMBERED_HEAD {
         0
@@ -183,12 +152,9 @@ pub(crate) fn stored_id(ordered: i64) -> i64 {
     }
 }
 
-/// One state of a history, with the consumed bodies it keeps.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Want {
     pub(crate) state: i64,
-    /// The body-map keys of the consumed bodies of the head that the state
-    /// holds.
     pub(crate) consumed: BTreeSet<u64>,
 }
 
@@ -203,12 +169,6 @@ fn wants_at(wanted: &BTreeSet<Want>, state: i64) -> impl Iterator<Item = &Want> 
         .take_while(move |want| want.state == state)
 }
 
-/// Whether the head of the history of `blob` holds the geometry of its state
-/// `state`: each entity slot that a later state changes holds a record of
-/// equal content in both, where the pointer to the attribute chain is no
-/// content, or holds an attribute record or no record in each. `false` where
-/// the history or its record archive does not decode, or where one of the
-/// later states changes a slot twice.
 pub(crate) fn same_geometry_since(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
@@ -221,11 +181,6 @@ pub(crate) fn same_geometry_since(
     })
 }
 
-/// Whether each state of the history of `blob` after its state `state` holds
-/// the records of that state: each entity slot that a later state changes
-/// holds a record of the same name and the same fields in all of them, the
-/// pointer to the attribute chain and the attribute records included. `false`
-/// also where [`compared_since`] compares nothing.
 pub(crate) fn same_records_since(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
@@ -240,14 +195,8 @@ pub(crate) fn same_records_since(
     })
 }
 
-/// The revision of a slot at one state, if any, and its archived record.
 type Held<'r> = (Option<i64>, Option<&'r Record>);
 
-/// Whether `same` holds for each entity slot that a state after `state`
-/// changes, between the state `state` and the head, and with `each` also
-/// between each state after `state` and the head. `false` where the history or
-/// its record archive does not decode, where it stores no state `state`, or
-/// where one of the later states changes a slot twice.
 fn compared_since(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
@@ -272,8 +221,6 @@ fn compared_since(
     let archive = &cached.archive;
     let mut walker = EntityVersionWalker::new(&states, cached.active_count, &cached.archived_ids);
     let mut head = FastMap::<i64, Option<i64>>::default();
-    // The slots that the state visited last changes. With `each`, every other
-    // slot of `head` was compared at its present revision.
     let mut changed = FastSet::default();
     while let Some(index) = walker.next_step() {
         let versions = walker.versions();
@@ -307,63 +254,37 @@ fn compared_since(
     Ok(false)
 }
 
-/// The records of one stored state.
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct StateRecords {
     pub(crate) records: Topology,
     pub(crate) projected_ends: usize,
-    /// The native records of the state that its records leave undecoded.
     pub(crate) unknowns: Vec<UnknownRecord>,
-    /// What the admission of its records leaves unstated.
     pub(crate) notes: Vec<Note>,
-    /// The helix records of the state's graph whose axis the decode states
-    /// because they store the zero vector.
     pub(crate) helix_axes_assumed: usize,
-    /// The number of the records among those the read decodes, the head
-    /// first.
     pub(crate) sequence: u64,
-    /// The records that may differ from those decoded before them.
     pub(crate) dirty: Option<patch::Dirty>,
-    /// The records of the state decoded right before, that the records do
-    /// not take, where the records are built from the records of that
-    /// state; its candidates are these records, in order.
     pub(crate) prior: Option<Topology>,
 }
 
 #[cfg(test)]
 impl StateRecords {
-    /// What a state's records state, without how they were decoded.
     fn stated(self) -> (Topology, Vec<UnknownRecord>, Vec<Note>) {
         (self.records, self.unknowns, self.notes)
     }
 }
 
-/// The head of one history that a timeline's states use.
 pub(crate) struct Read {
-    /// The state id of the head.
     pub(crate) head: i64,
-    /// The body of the head that each key of the read's consumed keys
-    /// selects.
     pub(crate) head_consumed: BTreeMap<u64, BodyId>,
-    /// The bodies of the head that are not current, that no consumed key
-    /// selects, and that are no sketch region and no working body.
     pub(crate) head_unnamed: BTreeSet<BodyId>,
-    /// The working bodies of the head that store a key in no earlier state.
-    /// No state keeps them.
     pub(crate) head_working: BTreeSet<BodyId>,
-    /// The working bodies of the head that store a key in an earlier state.
-    /// No state keeps them.
     pub(crate) head_key_lost: BTreeSet<BodyId>,
-    /// Why the want of the head state that keeps no consumed body is not
-    /// read, where it is wanted.
     pub(crate) head_unread: Option<String>,
 }
 
-/// The revision of each slot of a record table at one state, sorted by slot.
 #[derive(Clone)]
 pub(crate) struct Revisions(std::sync::Arc<[(i64, i64)]>);
 
-/// Slots of a record table.
 #[derive(Default, Clone)]
 pub(crate) struct Slots(FastSet<i64>);
 
@@ -378,13 +299,10 @@ impl Revisions {
         versions.iter().collect()
     }
 
-    /// The number of its slots.
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
 
-    /// Its slots whose revision `before` does not hold, and those whose
-    /// revision `head` does not hold.
     pub(crate) fn changes(&self, before: Option<&Self>, head: Option<&Self>) -> (Slots, Slots) {
         #[inline]
         fn cursor_matches(slice: &[(i64, i64)], cursor: &mut usize, slot: i64, rev: i64) -> bool {
@@ -455,19 +373,14 @@ impl Slots {
     }
 }
 
-/// Result of compacting one state step inside a parallel segment worker.
 pub(crate) struct CompactStep {
     pub(crate) outcome: Result<Box<dyn std::any::Any + Send>, String>,
     pub(crate) sequence: u64,
     pub(crate) records: Option<Box<StateRecords>>,
-    /// The number of records of the state.
     pub(crate) count: usize,
 }
 
-/// Revision comparison input passed to [`StepCompactor::compact_step`].
 pub(crate) enum StepRevisions<'a> {
-    /// Exact O(delta) diff computed in the segment worker against an identity
-    /// head state.
     Delta {
         changed: &'a Slots,
         after: &'a SlotVersions,
@@ -475,9 +388,20 @@ pub(crate) enum StepRevisions<'a> {
     },
 }
 
-/// Optional worker-local compactor used during parallel state walks.
 pub(crate) trait StepCompactor: Sync {
     fn can_compact(&self, prev: &Want, curr: &Want) -> bool;
+
+    /// Whether the worker must retain full `StateRecords` for `want` even when
+    /// it is compacted (for example when a later target reuses `want`).
+    fn must_keep_records(&self, _want: &Want) -> bool {
+        false
+    }
+
+    /// Whether the sink is guaranteed to retain `prev` as a base for a
+    /// [`StateDeltaPatch`] applied to a subsequent item.
+    fn can_delta_base(&self, _prev: &Want) -> bool {
+        false
+    }
 
     fn compact_step(
         &self,
@@ -488,8 +412,6 @@ pub(crate) trait StepCompactor: Sync {
     ) -> CompactStep;
 }
 
-/// What takes the records of the head of a history and of its wanted
-/// states as the walk reads them.
 pub(crate) trait Sink {
     fn revisions(&mut self, _state: i64, _revisions: Revisions) {}
     /// Whether the sink accepts [`Self::state_with_delta`] for `want` (instead
@@ -548,6 +470,22 @@ pub(crate) trait Sink {
     fn done(&self) -> bool {
         false
     }
+    /// Whether this sink supports receiving non-compacted states as
+    /// order-preserving [`StateDeltaPatch`] diffs against the immediately
+    /// preceding state in the segment.
+    fn supports_delta_patch(&self) -> bool {
+        false
+    }
+    /// Borrows the records of `prev_want` if this sink currently holds them as
+    /// its `previous` state (safe to pair with [`Self::release`]).
+    fn peek_previous(&self, _prev_want: &Want) -> Option<&StateRecords> {
+        None
+    }
+    /// Borrows the records of `prev_want` if this sink holds them buffered
+    /// out of order (must NOT call [`Self::release`] for this base).
+    fn peek_buffered(&self, _prev_want: &Want) -> Option<&StateRecords> {
+        None
+    }
     /// Whether this sink supports worker-local compact delta emission.
     fn supports_compaction(&self) -> bool {
         false
@@ -560,40 +498,36 @@ pub(crate) trait Sink {
     ) -> Option<Box<dyn StepCompactor + 'a>> {
         None
     }
+    /// Like [`Self::step_compactor`], also supplying the previous wave's final
+    /// want so Wave 1+ segment entry can compact across wave boundaries.
+    fn step_compactor_after<'a>(
+        &'a self,
+        walk_wants: &[&'a Want],
+        _prev_wave_want: Option<&'a Want>,
+    ) -> Option<Box<dyn StepCompactor + 'a>> {
+        self.step_compactor(walk_wants)
+    }
     /// Commits a pre-computed compact step produced by [`Self::step_compactor`].
     /// The step into `want` must be the sink's next one: the sink takes any
     /// other `want` as a state that is not read.
     fn commit_compact_step(&mut self, _want: &Want, _step: CompactStep) {}
 }
 
-/// The bodies of the head of a history that a read keeps.
 pub(crate) struct HeadBodies<'a> {
-    /// The identity prefix of the document whose records the state holds.
     pub(crate) prefix: &'a str,
-    /// The bodies that the current geometry holds.
     pub(crate) current: &'a BTreeSet<BodyId>,
-    /// The body-map keys whose consumed bodies the head holds.
     pub(crate) keys: &'a BTreeSet<u64>,
-    /// The states keep the bodies of the head that are not current, that no
-    /// key selects, and that are no sketch region and no working body.
     pub(crate) unnamed: bool,
-    /// The keys of `keys` whose consumed bodies no timeline item consumes,
-    /// which the states keep.
     pub(crate) unconsumed: &'a BTreeSet<u64>,
-    /// The keys are zero-based body ordinals of the head's blob.
     pub(crate) ordinal_keys: bool,
-    /// A null body key marks no working body.
     pub(crate) null_keys: bool,
 }
 
 impl HeadBodies<'_> {
-    /// The states keep bodies of the head that its records omit.
     pub(crate) fn projected(&self) -> bool {
         self.unnamed || !self.unconsumed.is_empty()
     }
 
-    /// The head body that each key selects among `body_keys`, or why a key
-    /// selects no single body.
     pub(crate) fn key_bodies<'b>(
         &self,
         body_keys: &'b [cadmpeg_asm::brep::records::BodyNativeKey],
@@ -631,8 +565,6 @@ impl HeadBodies<'_> {
 }
 
 impl StateReader {
-    /// A reader under `tolerances` whose states may decode `work` table
-    /// entries.
     pub(crate) fn new(tolerances: Tolerances, work: usize) -> Self {
         Self {
             tolerances,
@@ -644,15 +576,6 @@ impl StateReader {
         Self { tolerances, work }
     }
 
-    /// The states `wanted` of the history of `blob`, whose head holds the
-    /// bodies `held`. The head and then each wanted state, newest first, go
-    /// to `sink`. A want that is not read leaves the wants of earlier states
-    /// unread. Where `held` keeps bodies of the head that its records omit, a
-    /// want of the head state that keeps no consumed body is the projection
-    /// of the head: it does not go to `sink` where the head has no such body, a
-    /// failure to read it leaves the earlier wants readable, and its table
-    /// charges the work budget once with the head. The outer error is a
-    /// decode ceiling. The inner error says why the history gives no states.
     #[cfg(test)]
     pub(crate) fn read(
         &self,
@@ -696,7 +619,7 @@ impl StateReader {
         for state in &mut states {
             state.state_id = ordered_id(state.state_id, state.previous_ref, state.next_ref);
         }
-        let crate::history_records::CachedRecordArchive {
+        let cadmpeg_f3d_native::history_records::CachedRecordArchive {
             archive,
             active_count,
             archived_ids,
@@ -737,7 +660,6 @@ impl StateReader {
         }
         let mut revisions = FastSet::default();
         let mut before_revs: FastMap<i64, Option<i64>> = FastMap::default();
-        // The state that `before_revs` holds revisions of.
         let mut anchor = None::<i64>;
         let mut walked = None::<i64>;
         let mut head = None::<Result<HeadState<'_>, String>>;
@@ -822,7 +744,6 @@ impl StateReader {
                 let at = (versions, &ambiguous);
                 let mut records = decoder.step(ctx, sink, head, at, read, &mut refusals)?;
                 if let Some(changed) = delta_changed.take() {
-                    // The candidates compare with the state walked before.
                     if walked == anchor {
                         if let (Ok(rec), Some(patch)) =
                             (&mut records, decoder.patch.borrow().as_ref())
@@ -895,6 +816,7 @@ impl StateReader {
         }
         enum SegmentItemOutcome {
             Full(Result<Box<StateRecords>, String>, Option<(i64, Revisions)>),
+            DeltaPatch(Box<StateDeltaPatch>, Option<(i64, Revisions)>),
             Compact(CompactStep, Option<(i64, Revisions)>),
         }
         struct SegmentOutput {
@@ -907,11 +829,11 @@ impl StateReader {
             mut factory,
         } = input;
 
-        let head_unit_workers = (workers / 2).max(1);
+        let head_unit_workers = workers.max(1);
         let mut head_decoder = factory.make(&self.work, 0, head_unit_workers);
         let wave_width = workers.max(2);
-        let seg_min = 4;
-        let seg_size = wanted.len().div_ceil(wave_width).max(seg_min);
+        let seg_size = wanted.len().div_ceil(wave_width).clamp(4, 24);
+        let use_delta_patch = sink.supports_delta_patch();
         let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
         let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
         for want in wanted {
@@ -977,19 +899,25 @@ impl StateReader {
         let mut post_stop: Vec<PostStop> = Vec::new();
         let mut walker_exhausted = false;
         let mut fell_back_to_serial = false;
-        // The plan of a wave runs ahead of the commit of its states.
         let mut plan = Refusals {
             stopped: refusals.stopped.clone(),
             unread: None,
         };
 
         let run_serial_segment = |seg: &PlannedSegment,
+                                  start_item: usize,
                                   start_versions: &SlotVersions,
                                   warmup: Option<&PlannedWarmup>,
                                   sink: &mut dyn Sink,
                                   refusals: &mut Refusals|
          -> Result<(), CodecError> {
-            let serial_decoder = factory.make(&self.work, seg.first_seq, head_unit_workers);
+            let serial_start_seq = seg
+                .first_seq
+                .checked_add(u64_from_index(start_item))
+                .ok_or_else(|| {
+                    CodecError::malformed("stored-state sequence exceeds the u64 range")
+                })?;
+            let serial_decoder = factory.make(&self.work, serial_start_seq, head_unit_workers);
             let mut versions = start_versions.clone();
             for (item_idx, item) in seg.items.iter().enumerate() {
                 if sink.done() {
@@ -998,6 +926,9 @@ impl StateReader {
                 for &later in &item.undo_indices {
                     versions.apply_undo(&states[later]);
                     serial_decoder.table.borrow_mut().undo(&states[later]);
+                }
+                if item_idx < start_item {
+                    continue;
                 }
                 if let Some(reason) = &refusals.stopped {
                     sink.state(&item.want, Err(reason.clone()));
@@ -1051,9 +982,6 @@ impl StateReader {
                            drop_last_records: bool,
                            kept: &std::sync::atomic::AtomicUsize|
          -> Option<SegmentOutput> {
-            // The states that the sink keeps and those that the segments of a
-            // wave hold until their commit fit together in what the decode has
-            // left.
             let holds = |state: &StateRecords| {
                 let count = state.records.entity_count();
                 let before = kept.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
@@ -1061,7 +989,6 @@ impl StateReader {
             };
             let noop_budget = WorkBudget::new(usize::MAX);
             let local_decoder = factory.make(&noop_budget, seg.first_seq, 1);
-            // Release segment version snapshots from the shared wave plan on entry.
             let mut versions = seg
                 .start_versions
                 .lock()
@@ -1076,6 +1003,7 @@ impl StateReader {
             let mut seg_stopped: Option<String> = None;
             let mut prev_state: Option<StateRecords> = None;
             let mut warmup_undo: Option<Vec<usize>> = None;
+            let mut warmup_can_compact = false;
             let mut changed_slots = Vec::<i64>::new();
             let mut before_revs = Vec::<(i64, Option<i64>)>::new();
             if let Some(warmup) = warmup {
@@ -1086,9 +1014,13 @@ impl StateReader {
                     undo_to_first,
                 } = warmup;
                 if let Some(first) = seg.items.first() {
-                    if !first.projection
-                        && compactor.is_some_and(|c| c.can_compact(&warmup_want, &first.want))
-                    {
+                    let can_compact_first = !first.projection
+                        && compactor.is_some_and(|c| c.can_compact(&warmup_want, &first.want));
+                    let can_delta_first = use_delta_patch
+                        && !first.projection
+                        && compactor.is_none_or(|c| c.can_delta_base(&warmup_want));
+                    let should_warmup = can_compact_first || can_delta_first;
+                    if should_warmup {
                         local_decoder.sequence.set(warmup_seq);
                         let warmup_state = transient(local_ctx, |attempt| {
                             local_decoder.state(
@@ -1104,6 +1036,7 @@ impl StateReader {
                         if let Ok(rec) = warmup_state {
                             versions = warmup_versions;
                             warmup_undo = Some(undo_to_first);
+                            warmup_can_compact = can_compact_first;
                             prev_state = Some(rec);
                         } else {
                             drop(warmup_versions);
@@ -1130,11 +1063,21 @@ impl StateReader {
                         && !item.projection
                         && prev_state.is_some()
                         && compactor.is_some_and(|c| c.can_compact(&prev.want, &item.want))
-                } else if warmup_undo.is_some() {
-                    !item.projection && prev_state.is_some()
                 } else {
-                    false
+                    warmup_can_compact && !item.projection && prev_state.is_some()
                 };
+                let delta_base_ok = match prev_want {
+                    Some(prev) => compactor.is_none_or(|c| c.can_delta_base(&prev.want)),
+                    None => seg
+                        .warmup_meta
+                        .as_ref()
+                        .is_some_and(|(w, _, _)| compactor.is_none_or(|c| c.can_delta_base(w))),
+                };
+                let can_delta_curr = use_delta_patch
+                    && !item.projection
+                    && prev_state.is_some()
+                    && prev_want.is_none_or(|prev| !prev.projection)
+                    && delta_base_ok;
                 let undo_indices: &[usize] = if i == 0 {
                     warmup_undo.as_deref().unwrap_or(&item.undo_indices)
                 } else {
@@ -1173,9 +1116,14 @@ impl StateReader {
                     }
                 }
                 let prev_seq = prev_state.as_ref().map_or(0, |prev| prev.sequence);
-                if let Some(prev_rec) = prev_state.take() {
-                    *local_decoder.prior.borrow_mut() = Some(prev_rec);
-                }
+                let delta_prev = if can_delta_curr && !can_compact_curr {
+                    prev_state.take()
+                } else {
+                    if let Some(prev_rec) = prev_state.take() {
+                        *local_decoder.prior.borrow_mut() = Some(prev_rec);
+                    }
+                    None
+                };
                 let decoded = state_task(local_ctx, 0, |attempt| {
                     local_decoder.state(
                         attempt,
@@ -1186,18 +1134,22 @@ impl StateReader {
                         false,
                     )
                 });
-                let restored_prev = local_decoder.prior.borrow_mut().take();
+                let restored_prev = local_decoder.prior.borrow_mut().take().or(delta_prev);
                 let next_will_compact = i + 1 < seg.items.len()
                     && !item.projection
                     && !seg.items[i + 1].projection
                     && compactor.is_some_and(|c| c.can_compact(&item.want, &seg.items[i + 1].want));
-                let multi_use = state_want_counts
-                    .get(&item.want.state)
-                    .copied()
-                    .unwrap_or(0)
-                    > 1;
-                let need_full_revs =
-                    item.needs_revs && (!can_compact_curr || !next_will_compact || multi_use);
+                let must_keep_curr = compactor.is_some_and(|c| c.must_keep_records(&item.want));
+                let next_must_keep = i + 1 < seg.items.len()
+                    && compactor.is_some_and(|c| c.must_keep_records(&seg.items[i + 1].want));
+                let multi_use = must_keep_curr
+                    || state_want_counts
+                        .get(&item.want.state)
+                        .copied()
+                        .unwrap_or(0)
+                        > 1;
+                let need_full_revs = item.needs_revs
+                    && (!can_compact_curr || !next_will_compact || multi_use || next_must_keep);
                 match decoded {
                     Ok(Ok(mut records)) => {
                         if can_compact_curr {
@@ -1226,22 +1178,42 @@ impl StateReader {
                                     (item.want.state, Revisions::from_slot_versions(&versions))
                                 });
                                 if step.outcome.is_ok() {
-                                    if next_will_compact {
-                                        prev_state = Some(records);
-                                    } else {
+                                    let keep_for_sink = must_keep_curr
+                                        || !(next_will_compact
+                                            || i + 1 == seg.items.len() && drop_last_records);
+                                    if keep_for_sink {
                                         if i + 1 < seg.items.len() {
                                             prev_state = Some(prior_for_patch(&records));
                                         }
-                                        if !(i + 1 == seg.items.len() && drop_last_records) {
-                                            if !holds(&records) {
-                                                return None;
-                                            }
-                                            step.records = Some(Box::new(records));
+                                        if !holds(&records) {
+                                            return None;
                                         }
+                                        step.records = Some(Box::new(records));
+                                    } else if next_will_compact {
+                                        prev_state = Some(records);
                                     }
                                 }
                                 outcomes.push(SegmentItemOutcome::Compact(step, step_revs_out));
                                 continue;
+                            }
+                        }
+                        let item_revs = need_full_revs
+                            .then(|| (item.want.state, Revisions::from_slot_versions(&versions)));
+                        if can_delta_curr {
+                            if let Some(prev_rec) = restored_prev.as_ref() {
+                                if let Some(delta_patch) =
+                                    build_delta_patch(prev_rec, prev_seq, &mut records)
+                                {
+                                    drop(restored_prev);
+                                    if i + 1 < seg.items.len() {
+                                        prev_state = Some(records);
+                                    }
+                                    outcomes.push(SegmentItemOutcome::DeltaPatch(
+                                        Box::new(delta_patch),
+                                        item_revs,
+                                    ));
+                                    continue;
+                                }
                             }
                         }
                         drop(restored_prev);
@@ -1252,8 +1224,6 @@ impl StateReader {
                         if i + 1 < seg.items.len() {
                             prev_state = Some(prior_for_patch(&records));
                         }
-                        let item_revs = need_full_revs
-                            .then(|| (item.want.state, Revisions::from_slot_versions(&versions)));
                         outcomes.push(SegmentItemOutcome::Full(Ok(Box::new(records)), item_revs));
                     }
                     Ok(Err(reason)) => {
@@ -1269,7 +1239,17 @@ impl StateReader {
                     Err(_) => return None,
                 }
             }
-            if local_ctx.resource_refusal().is_some() {
+            let local_refused = local_ctx.resource_refusal().is_some();
+            // Eagerly release per-worker decoder, StreamUnits, RecordTable, and
+            // scratch buffers before returning to the wave barrier so finished
+            // workers free memory immediately.
+            drop(prev_state);
+            drop(warmup_undo);
+            drop(changed_slots);
+            drop(before_revs);
+            drop(versions);
+            drop(local_decoder);
+            if local_refused {
                 return None;
             }
             Some(SegmentOutput { items: outcomes })
@@ -1386,13 +1366,22 @@ impl StateReader {
                 .iter()
                 .flat_map(|seg| seg.items.iter().map(|item| &item.want))
                 .collect();
-            let compactor = sink.step_compactor(&wave_wants);
+            let prev_wave_want = wave_segments[0]
+                .warmup_meta
+                .as_ref()
+                .map(|(w_want, _, _)| w_want);
+            let compactor = sink.step_compactor_after(&wave_wants, prev_wave_want);
             let predicted_full: usize = wave_segments
                 .iter()
                 .map(|seg| {
                     let mut full = 0_usize;
                     let mut prev_compact_ok = false;
                     for (i, item) in seg.items.iter().enumerate() {
+                        let has_prev = if i == 0 {
+                            seg.warmup_meta.is_some()
+                        } else {
+                            !seg.items[i - 1].projection
+                        };
                         let compact = if item.projection {
                             false
                         } else if i == 0 {
@@ -1409,7 +1398,17 @@ impl StateReader {
                                     .as_deref()
                                     .is_some_and(|c| c.can_compact(&prev.want, &item.want))
                         };
-                        if !compact {
+                        let delta_patchable = use_delta_patch && !item.projection && has_prev && {
+                            let bw = if i == 0 {
+                                seg.warmup_meta.as_ref().map(|(w, _, _)| w)
+                            } else {
+                                Some(&seg.items[i - 1].want)
+                            };
+                            bw.is_some_and(|bw| {
+                                compactor.as_deref().is_none_or(|c| c.can_delta_base(bw))
+                            })
+                        };
+                        if !compact && !delta_patchable {
                             full += 1;
                         }
                         prev_compact_ok = !item.projection;
@@ -1423,7 +1422,13 @@ impl StateReader {
                 .iter()
                 .enumerate()
                 .map(|(s, seg)| {
-                    let drop_last = s + 1 < wave_segments.len()
+                    let last_must_keep = seg.items.last().is_some_and(|last| {
+                        compactor
+                            .as_deref()
+                            .is_some_and(|c| c.must_keep_records(&last.want))
+                    });
+                    let drop_last = !last_must_keep
+                        && s + 1 < wave_segments.len()
                         && wave_segments[s + 1].warmup_meta.as_ref().is_some_and(
                             |(w_want, _, _)| {
                                 wave_segments[s + 1].items.first().is_some_and(|first| {
@@ -1451,21 +1456,26 @@ impl StateReader {
             drop(compactor);
             let forks_len = forks.len();
             let mut committed_in_wave = 0_usize;
+            let mut delta_fallback_at: Option<usize> = None;
             let mut wave_aborted = wave_aborted_early;
             for (seg, fork) in wave_segments.iter().zip(forks) {
-                if sink.done() {
+                if sink.done() || wave_aborted {
                     break;
                 }
                 if !ctx.commit_fork(&fork) {
                     wave_aborted = true;
                     break;
                 }
-                for (item, outcome) in seg.items.iter().zip(fork.value.items) {
+                let mut seg_aborted = false;
+                for (item_idx, (item, outcome)) in
+                    seg.items.iter().zip(fork.value.items).enumerate()
+                {
                     if sink.done() {
                         break;
                     }
                     let item_revs = match &outcome {
                         SegmentItemOutcome::Full(_, revs)
+                        | SegmentItemOutcome::DeltaPatch(_, revs)
                         | SegmentItemOutcome::Compact(_, revs) => revs,
                     };
                     if let Some((sid, revs)) = item_revs {
@@ -1474,6 +1484,27 @@ impl StateReader {
                     if let Some(reason) = &refusals.stopped {
                         sink.state(&item.want, Err(reason.clone()));
                         continue;
+                    }
+                    // Verify delta-patch base availability before charging work
+                    // so a fallback replays cleanly without double-charging or
+                    // poisoning `refusals.stopped`.
+                    if let SegmentItemOutcome::DeltaPatch(patch, _) = &outcome {
+                        let base_want = if item_idx == 0 {
+                            seg.warmup_meta.as_ref().map(|(w, _, _)| w)
+                        } else {
+                            Some(&seg.items[item_idx - 1].want)
+                        };
+                        let seq_matches = base_want
+                            .and_then(|bw| {
+                                sink.peek_previous(bw).or_else(|| sink.peek_buffered(bw))
+                            })
+                            .is_some_and(|p| p.sequence == patch.dirty.prior);
+                        if !seq_matches {
+                            delta_fallback_at = Some(item_idx);
+                            seg_aborted = true;
+                            wave_aborted = true;
+                            break;
+                        }
                     }
                     if item.charge != 0 && !self.work.charge_by(item.charge) {
                         refusals.note(WORK_BOUND, false);
@@ -1485,6 +1516,7 @@ impl StateReader {
                             Some(records.records.entity_count())
                         }
                         SegmentItemOutcome::Full(Err(_), _) => None,
+                        SegmentItemOutcome::DeltaPatch(patch, _) => Some(patch.count),
                         SegmentItemOutcome::Compact(step, _) => Some(step.count),
                     };
                     let room = match count {
@@ -1503,10 +1535,53 @@ impl StateReader {
                             }
                             sink.state(&item.want, outcome);
                         }
+                        SegmentItemOutcome::DeltaPatch(patch, _) => {
+                            let base_want = if item_idx == 0 {
+                                seg.warmup_meta.as_ref().map(|(w, _, _)| w)
+                            } else {
+                                Some(&seg.items[item_idx - 1].want)
+                            };
+                            let base_is_previous = base_want
+                                .and_then(|bw| sink.peek_previous(bw))
+                                .is_some_and(|p| p.sequence == patch.dirty.prior);
+                            let materialized = if base_is_previous {
+                                if let Some(mut prev) = sink.release(&item.want) {
+                                    apply_delta_patch(&mut prev, *patch)
+                                        .map(|()| prev)
+                                        .map_err(str::to_owned)
+                                } else if let Some(prev_ref) =
+                                    base_want.and_then(|bw| sink.peek_previous(bw))
+                                {
+                                    apply_delta_patch_from_ref(prev_ref, *patch)
+                                        .map_err(str::to_owned)
+                                } else {
+                                    Err("the base state of a delta patch is not held".to_owned())
+                                }
+                            } else if let Some(prev_ref) = base_want
+                                .and_then(|bw| sink.peek_buffered(bw))
+                                .filter(|p| p.sequence == patch.dirty.prior)
+                            {
+                                apply_delta_patch_from_ref(prev_ref, *patch).map_err(str::to_owned)
+                            } else {
+                                Err("the base state of a delta patch is not held".to_owned())
+                            };
+                            match materialized {
+                                Ok(rec) => sink.state(&item.want, Ok(rec)),
+                                Err(_) => {
+                                    delta_fallback_at = Some(item_idx);
+                                    seg_aborted = true;
+                                    wave_aborted = true;
+                                    break;
+                                }
+                            }
+                        }
                         SegmentItemOutcome::Compact(step, _) => {
                             sink.commit_compact_step(&item.want, step);
                         }
                     }
+                }
+                if seg_aborted {
+                    break;
                 }
                 committed_in_wave += 1;
             }
@@ -1522,16 +1597,23 @@ impl StateReader {
                         replay_versions.apply_undo(&states[later]);
                     }
                     if s >= committed_in_wave {
-                        let seg_warmup = seg.warmup_meta.as_ref().zip(prev_end_versions).map(
-                            |((want, seq, undo_to_first), versions)| PlannedWarmup {
+                        let start_item = if s == committed_in_wave {
+                            delta_fallback_at.unwrap_or(0)
+                        } else {
+                            0
+                        };
+                        let seg_warmup = (start_item == 0)
+                            .then(|| seg.warmup_meta.as_ref().zip(prev_end_versions))
+                            .flatten()
+                            .map(|((want, seq, undo_to_first), versions)| PlannedWarmup {
                                 versions,
                                 want: want.clone(),
                                 seq: *seq,
                                 undo_to_first: undo_to_first.clone(),
-                            },
-                        );
+                            });
                         run_serial_segment(
                             seg,
+                            start_item,
                             &replay_versions,
                             seg_warmup.as_ref(),
                             sink,
@@ -1560,6 +1642,7 @@ impl StateReader {
                         };
                         run_serial_segment(
                             &rem,
+                            0,
                             &start_versions,
                             warmup.as_ref(),
                             sink,
@@ -1626,7 +1709,6 @@ impl StateReader {
     }
 }
 
-/// Why a state is not read where its table exceeds the work left.
 const WORK_BOUND: &str = "the state work bound is reached";
 
 struct ParallelInput<'a, 'b> {
@@ -1636,13 +1718,12 @@ struct ParallelInput<'a, 'b> {
     factory: DecoderFactory<'b>,
 }
 
-/// What the decoders of one history share.
 struct DecoderFactory<'a> {
     blob: &'a Blob<'a>,
     prefix: &'a str,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
     subtypes: &'a cadmpeg_asm::nurbs::toks::SubtypeTable,
-    archive: &'a crate::history_records::archive::HistoricalRecordArchive,
+    archive: &'a cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     frozen_carriers: Option<std::sync::Arc<cadmpeg_asm::brep::carriers::FrozenCarriers>>,
 }
@@ -1681,6 +1762,337 @@ impl DecoderFactory<'_> {
     }
 }
 
+/// Compact, exact order-preserving diff between two consecutive
+/// [`StateRecords`] decoded inside a parallel segment worker.
+pub(crate) struct StateDeltaPatch {
+    /// Inserted/modified rows per arena in ascending `dirty.arenas.$field.here`
+    /// order.
+    pub(crate) rows: Topology,
+    /// Predecessor length of each topology arena for exactness checking.
+    pub(crate) expected_old_lens: [usize; 15],
+    /// Candidate position lists preserving `dirty.prior == prev_seq`.
+    pub(crate) dirty: patch::Dirty,
+    pub(crate) projected_ends: usize,
+    pub(crate) unknowns: Vec<UnknownRecord>,
+    pub(crate) notes: Vec<Note>,
+    pub(crate) helix_axes_assumed: usize,
+    pub(crate) sequence: u64,
+    pub(crate) count: usize,
+}
+
+macro_rules! delta_arenas {
+    ($cb:ident) => {
+        $cb! {
+            0 => bodies,
+            1 => regions,
+            2 => shells,
+            3 => faces,
+            4 => loops,
+            5 => coedges,
+            6 => edges,
+            7 => vertices,
+            8 => points,
+            9 => surfaces,
+            10 => curves,
+            11 => subds,
+            12 => pcurves,
+            13 => procedural_surfaces,
+            14 => procedural_curves
+        }
+    };
+}
+
+fn delta_arena_lens(topology: &Topology) -> [usize; 15] {
+    let mut lens = [0_usize; 15];
+    macro_rules! fill {
+        ($($idx:expr => $field:ident),*) => {
+            $(lens[$idx] = topology.$field.len();)*
+        };
+    }
+    delta_arenas!(fill);
+    lens
+}
+
+fn is_strictly_sorted(slice: &[usize]) -> bool {
+    slice.windows(2).all(|w| w[0] < w[1])
+}
+
+/// Verifies that removing `there` from `old` and skipping `here` in `new`
+/// yields the exact same sequence of rows in identical element order.
+fn is_exact_splice<T: PartialEq>(old: &[T], new: &[T], there: &[usize], here: &[usize]) -> bool {
+    if !is_strictly_sorted(there)
+        || !is_strictly_sorted(here)
+        || old.len() < there.len()
+        || new.len() < here.len()
+        || old.len() - there.len() != new.len() - here.len()
+    {
+        return false;
+    }
+    if there.is_empty() && here.is_empty() {
+        return old == new;
+    }
+    let mut old_pos = 0_usize;
+    let mut new_pos = 0_usize;
+    let mut t_idx = 0_usize;
+    let mut h_idx = 0_usize;
+    while old_pos < old.len() || new_pos < new.len() {
+        if let Some(&t) = there.get(t_idx) {
+            if t == old_pos {
+                old_pos += 1;
+                t_idx += 1;
+                continue;
+            }
+        }
+        if let Some(&h) = here.get(h_idx) {
+            if h == new_pos {
+                new_pos += 1;
+                h_idx += 1;
+                continue;
+            }
+        }
+        if old_pos >= old.len() || new_pos >= new.len() || old[old_pos] != new[new_pos] {
+            return false;
+        }
+        old_pos += 1;
+        new_pos += 1;
+    }
+    t_idx == there.len() && h_idx == here.len()
+}
+
+fn build_delta_patch(
+    prev: &StateRecords,
+    prev_seq: u64,
+    records: &mut StateRecords,
+) -> Option<StateDeltaPatch> {
+    let dirty_ref = records.dirty.as_ref()?;
+    if dirty_ref.prior != prev_seq || !records.records.subds.is_empty() {
+        return None;
+    }
+    let expected_old_lens = delta_arena_lens(&prev.records);
+    let mut rows = Topology::default();
+    let mut cloned_dirty = patch::Dirty {
+        prior: dirty_ref.prior,
+        arenas: patch::DirtyArenas::default(),
+        revised_included: dirty_ref.revised_included,
+    };
+    macro_rules! pack {
+        ($($idx:expr => $field:ident),*) => {$({
+            let cand = &dirty_ref.arenas.$field;
+            let here = &cand.here;
+            let there = &cand.there;
+            let old = &prev.records.$field;
+            let new = &records.records.$field;
+            if !is_exact_splice(old, new, there, here) {
+                return None;
+            }
+            if !here.is_empty() {
+                rows.$field.reserve(here.len());
+                for &pos in here {
+                    let row = new.get(pos)?;
+                    rows.$field.push(row.clone());
+                }
+            }
+            cloned_dirty.arenas.$field = patch::Candidates {
+                here: here.clone(),
+                there: there.clone(),
+            };
+        })*};
+    }
+    delta_arenas!(pack);
+    let count = records.records.entity_count();
+    Some(StateDeltaPatch {
+        rows,
+        expected_old_lens,
+        dirty: cloned_dirty,
+        projected_ends: records.projected_ends,
+        unknowns: std::mem::take(&mut records.unknowns),
+        notes: std::mem::take(&mut records.notes),
+        helix_axes_assumed: records.helix_axes_assumed,
+        sequence: records.sequence,
+        count,
+    })
+}
+
+fn check_arena_delta(
+    old_len: usize,
+    expected_old_len: usize,
+    there: &[usize],
+    here: &[usize],
+    here_rows_len: usize,
+) -> Result<(), &'static str> {
+    if old_len != expected_old_len {
+        return Err("delta patch predecessor arena length mismatch");
+    }
+    if here.len() != here_rows_len {
+        return Err("delta patch inserted row count mismatch");
+    }
+    if there.iter().any(|&pos| pos >= old_len) {
+        return Err("delta patch removal index out of bounds");
+    }
+    let remaining = old_len
+        .checked_sub(there.len())
+        .ok_or("delta patch removes more rows than predecessor holds")?;
+    let new_len = remaining
+        .checked_add(here.len())
+        .ok_or("delta patch length overflow")?;
+    if here.iter().any(|&pos| pos >= new_len) {
+        return Err("delta patch insertion index out of bounds");
+    }
+    Ok(())
+}
+
+fn contiguous_runs(indices: &[usize], limit: usize) -> Option<Vec<(usize, usize)>> {
+    let mut runs = Vec::new();
+    let mut i = 0_usize;
+    while i < indices.len() {
+        let start = indices[i];
+        let mut end = start + 1;
+        while i + 1 < indices.len() && indices[i + 1] == end {
+            i += 1;
+            end += 1;
+        }
+        runs.push((start, end - start));
+        if runs.len() > limit {
+            return None;
+        }
+        i += 1;
+    }
+    Some(runs)
+}
+
+fn apply_arena_delta<T>(
+    old: &mut Vec<T>,
+    removed_out: &mut Vec<T>,
+    there: &[usize],
+    here: &[usize],
+    here_rows: Vec<T>,
+) {
+    if there.is_empty() && here.is_empty() {
+        return;
+    }
+    if there.len() == here.len() && there.iter().zip(here).all(|(&t, &h)| t == h) {
+        removed_out.reserve(there.len());
+        for (&pos, row) in there.iter().zip(here_rows) {
+            removed_out.push(std::mem::replace(&mut old[pos], row));
+        }
+        return;
+    }
+    if there.len() <= 256 && here.len() <= 256 {
+        if let (Some(rem_runs), Some(ins_runs)) =
+            (contiguous_runs(there, 8), contiguous_runs(here, 8))
+        {
+            removed_out.reserve(there.len());
+            let mut shifted = 0_usize;
+            for (start, len) in rem_runs {
+                let adj = start - shifted;
+                removed_out.extend(old.drain(adj..adj + len));
+                shifted += len;
+            }
+            let mut rows_iter = here_rows.into_iter();
+            for (start, len) in ins_runs {
+                if start == old.len() {
+                    old.extend(rows_iter.by_ref().take(len));
+                } else {
+                    old.splice(start..start, rows_iter.by_ref().take(len));
+                }
+            }
+            return;
+        }
+    }
+    let old_len = old.len();
+    let new_len = old_len - there.len() + here.len();
+    let prev = std::mem::replace(old, Vec::with_capacity(new_len));
+    removed_out.reserve(there.len());
+    let mut prev_iter = prev.into_iter();
+    let mut here_iter = here.iter().copied().zip(here_rows).peekable();
+    let mut there_iter = there.iter().copied().peekable();
+    let mut old_pos = 0_usize;
+    let mut new_pos = 0_usize;
+    while new_pos < new_len {
+        if let Some((_, row)) = here_iter.next_if(|&(h, _)| h == new_pos) {
+            old.push(row);
+            new_pos += 1;
+            continue;
+        }
+        while there_iter.next_if(|&t| t == old_pos).is_some() {
+            if let Some(removed) = prev_iter.next() {
+                removed_out.push(removed);
+            }
+            old_pos += 1;
+        }
+        if let Some(kept) = prev_iter.next() {
+            old.push(kept);
+            old_pos += 1;
+            new_pos += 1;
+        }
+    }
+    for removed in prev_iter {
+        removed_out.push(removed);
+    }
+}
+
+pub(crate) fn apply_delta_patch(
+    prev: &mut StateRecords,
+    patch: StateDeltaPatch,
+) -> Result<(), &'static str> {
+    if prev.sequence != patch.dirty.prior {
+        return Err("delta patch sequence mismatch");
+    }
+    macro_rules! verify_all {
+        ($($idx:expr => $field:ident),*) => {
+            $(check_arena_delta(
+                prev.records.$field.len(),
+                patch.expected_old_lens[$idx],
+                &patch.dirty.arenas.$field.there,
+                &patch.dirty.arenas.$field.here,
+                patch.rows.$field.len(),
+            )?;)*
+        };
+    }
+    delta_arenas!(verify_all);
+    let mut removed = Topology::default();
+    let StateDeltaPatch {
+        rows,
+        expected_old_lens: _,
+        dirty,
+        projected_ends,
+        unknowns,
+        notes,
+        helix_axes_assumed,
+        sequence,
+        count: _,
+    } = patch;
+    macro_rules! apply_all {
+        ($($idx:expr => $field:ident),*) => {
+            $(apply_arena_delta(
+                &mut prev.records.$field,
+                &mut removed.$field,
+                &dirty.arenas.$field.there,
+                &dirty.arenas.$field.here,
+                rows.$field,
+            );)*
+        };
+    }
+    delta_arenas!(apply_all);
+    prev.projected_ends = projected_ends;
+    prev.unknowns = unknowns;
+    prev.notes = notes;
+    prev.helix_axes_assumed = helix_axes_assumed;
+    prev.sequence = sequence;
+    prev.dirty = Some(dirty);
+    prev.prior = Some(removed);
+    Ok(())
+}
+
+fn apply_delta_patch_from_ref(
+    prev: &StateRecords,
+    patch: StateDeltaPatch,
+) -> Result<StateRecords, &'static str> {
+    let mut cloned = prior_for_patch(prev);
+    apply_delta_patch(&mut cloned, patch)?;
+    Ok(cloned)
+}
+
 fn prior_for_patch(state: &StateRecords) -> StateRecords {
     StateRecords {
         records: state.records.clone(),
@@ -1694,17 +2106,11 @@ fn prior_for_patch(state: &StateRecords) -> StateRecords {
     }
 }
 
-/// The head of a history.
 #[cfg_attr(test, derive(Debug, PartialEq))]
 struct Head {
     bodies: BTreeSet<BodyId>,
-    /// Its body of each consumed body-map key that selects one.
     consumed: BTreeMap<u64, BodyId>,
-    /// Its bodies that are not current, that no consumed key selects, and
-    /// that are no sketch region and no working body.
     unnamed: BTreeSet<BodyId>,
-    /// Its working bodies that are not current, that no consumed key
-    /// selects, and that are no sketch region, each with its slot.
     working: BTreeMap<BodyId, i64>,
 }
 
@@ -1720,48 +2126,33 @@ fn working_bodies(
         .map(|body| (&body.body, i64::from(body.record_index)))
 }
 
-/// What decodes the record table of one state of a history.
 struct StateDecoder<'a> {
     prefix: &'a str,
     blob: &'a Blob<'a>,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
-    /// The carriers that the decoded states share.
     carriers: cadmpeg_asm::brep::carriers::StreamCarriers<'a>,
-    archive: &'a crate::history_records::archive::HistoricalRecordArchive,
+    archive: &'a cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
-    /// The record table of the last state the walk decoded.
     table: std::cell::RefCell<table::RecordTable<'a>>,
-    /// What the records of the last decoded state leave for the next.
     patch: std::cell::RefCell<Option<patch::Patch>>,
-    /// The records of the last decoded state, which the sink gave back for
-    /// the records of the state decoded next to take.
     prior: std::cell::RefCell<Option<StateRecords>>,
-    /// The sequence number of the next records.
     sequence: std::cell::Cell<u64>,
-    /// Maximum nested unit workers for cold or unsplit state decodes.
     unit_workers: usize,
-    /// The records of the last decoded state.
     #[cfg(test)]
     last: std::cell::RefCell<Option<Topology>>,
-    /// How [`StateDecoder::check_state`] decodes a table, while it runs.
     #[cfg(test)]
     shadow: std::cell::Cell<Option<Decode>>,
 }
 
-/// How a test decodes a record table.
 #[cfg(test)]
 #[derive(Clone, Copy)]
 enum Decode {
-    /// As the model decode does.
     Model,
-    /// As stored states are decoded.
     State,
 }
 
 impl StateDecoder<'_> {
-    /// The head and the records its current bodies reach, or why it is not
-    /// read.
     fn head(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1829,12 +2220,6 @@ impl StateDecoder<'_> {
             }))
     }
 
-    /// The records of one state: those its current bodies reach, those of
-    /// the consumed bodies of `head` that `consumed` or the unconsumed keys
-    /// of `held` key, those of the
-    /// unnamed bodies of `head` where `held` keeps them, and those of each
-    /// body the head does not hold that is no sketch region. Where `charge`
-    /// is false, the table is that of the head and does not charge again.
     fn state(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1871,13 +2256,19 @@ impl StateDecoder<'_> {
         self.records(ctx, asm, origins.as_ref(), &kept)
     }
 
-    /// The id that the body `body` of a decoded graph takes in the model
-    /// blob.
     fn qualified(&self, body: &BodyId) -> Result<BodyId, CodecError> {
+        if self.prefix.is_empty() && self.blob.namespace.is_none() {
+            return Ok(body.clone());
+        }
         let id = match self.blob.namespace {
-            Some(namespace) => Brep::qualified_body(crate::ids::ID_FORMAT, namespace, body)?,
+            Some(namespace) => {
+                Brep::qualified_body(cadmpeg_f3d_native::ids::ID_FORMAT, namespace, body)?
+            }
             None => body.clone(),
         };
+        if self.prefix.is_empty() {
+            return Ok(id);
+        }
         BodyId::mint(
             id.as_str()
                 .replacen("f3d:", &format!("f3d:{}", self.prefix), 1),
@@ -1885,9 +2276,6 @@ impl StateDecoder<'_> {
         .map_err(CodecError::malformed)
     }
 
-    /// The B-rep graph of the record table `versions` maps to, with the row
-    /// of the last graph that each row is where the graph is decoded by
-    /// unit. Where `charge` is true, the table charges the work budget.
     fn brep(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1906,7 +2294,7 @@ impl StateDecoder<'_> {
         #[cfg(test)]
         let hashed = versions
             .iter()
-            .collect::<crate::history_records::fast_map::FastMap<i64, i64>>();
+            .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64>>();
         #[cfg(test)]
         let fresh = super::history_bodies::materialize_hashed_table(&hashed, self.archive);
         #[cfg(test)]
@@ -1946,10 +2334,6 @@ impl StateDecoder<'_> {
         }
     }
 
-    /// The graph of `table` decoded by unit from the units of the last
-    /// table, on a checkpoint of `ctx`, with its charges committed to
-    /// `ctx`; where that fails, refuses or does not fit `ctx`, the graph
-    /// decoded whole.
     fn by_unit(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1981,7 +2365,7 @@ impl StateDecoder<'_> {
                     header: Some(self.header),
                     carriers: &self.carriers,
                     stream: self.blob.stream,
-                    format: crate::ids::ID_FORMAT,
+                    format: cadmpeg_f3d_native::ids::ID_FORMAT,
                 },
                 self.unit_workers,
             )
@@ -2039,12 +2423,6 @@ impl StateDecoder<'_> {
         .map(|asm| (asm, None))
     }
 
-    /// The topology records of `asm` that its bodies `kept` reach, with the
-    /// ids of the model blob, as the model geometry admits them, and the
-    /// native records they leave undecoded. The records are patched from
-    /// those of the last decoded state where the patch fits the decode;
-    /// otherwise they are decoded fresh. The patched records may take the
-    /// records that the sink gave back.
     fn records(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2083,10 +2461,6 @@ impl StateDecoder<'_> {
         records
     }
 
-    /// The records of `asm` that `patch` gives on a checkpoint of `ctx`,
-    /// with their charges committed to `ctx`; none where the patch fails,
-    /// refuses or does not fit `ctx`, with the records that the sink gave
-    /// back as they were.
     fn patched(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2111,7 +2485,6 @@ impl StateDecoder<'_> {
         None
     }
 
-    /// The records of [`Self::records`], decoded fresh.
     fn fresh(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2123,13 +2496,13 @@ impl StateDecoder<'_> {
         let mut brep = Brep::from_asm(asm)?;
         brep.retain_bodies(ctx, kept)?;
         if let Some(namespace) = self.blob.namespace {
-            brep.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
+            brep.qualify_ids(ctx, cadmpeg_f3d_native::ids::ID_FORMAT, namespace)?;
         }
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
         let attributes = brep.asm.attributes.len();
         let mut notes = Vec::new();
-        let admitted = cadmpeg_asm::brep::transfer::transfer_state_geometry(
+        let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
             &mut scratch.geometry,
             &mut brep.asm,
@@ -2155,9 +2528,6 @@ impl StateDecoder<'_> {
         }
     }
 
-    /// Rewrites the ids of `records` to those of the document that the scope
-    /// reads: a member's `File` definition reads the records of the document
-    /// that places the member, whose ids carry the member's prefix.
     fn qualify(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2174,14 +2544,11 @@ impl StateDecoder<'_> {
     }
 }
 
-/// `id` with the identity prefix `prefix`, as the records of a state that a
-/// scope reads take it.
 fn prefixed(prefix: &str, id: &str) -> String {
     id.strip_prefix("f3d:")
         .map_or_else(|| id.to_owned(), |local| format!("f3d:{prefix}{local}"))
 }
 
-/// Gives `note` the identity prefix `prefix`.
 fn prefix_note(prefix: &str, note: &mut Note) {
     if prefix.is_empty() {
         return;
@@ -2193,8 +2560,6 @@ fn prefix_note(prefix: &str, note: &mut Note) {
     *id = prefixed(prefix, id);
 }
 
-/// Gives the ids of `records`, `unknowns` and `notes` the identity prefix
-/// `prefix`.
 fn prefix_records(
     ctx: &DecodeContext<'_>,
     prefix: &str,
@@ -2217,9 +2582,6 @@ fn prefix_records(
 
 #[cfg(test)]
 impl StateDecoder<'_> {
-    /// Decodes a table with `decode` as the model decode builds the graph
-    /// and as stored states are decoded, each on a checkpoint of `ctx`, and
-    /// asserts that both give the same result, charges and refusal.
     fn check_state<T: PartialEq + std::fmt::Debug>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2270,19 +2632,15 @@ impl StateDecoder<'_> {
     }
 }
 
-/// The state id of each `delta_state` of the history of `blob` and the
-/// native id of its record, read from the state headers. The key of a head
-/// that stores the identity `0` is [`UNNUMBERED_HEAD`].
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
-    let index =
-        crate::history_records::framing::HistoryHeaderIndex::read(blob.bytes, blob.width, 0)?;
+    let index = cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex::read(
+        blob.bytes, blob.width, 0,
+    )?;
     Some(ordered_states(&index.history(blob.stream)))
 }
 
-/// The native id of the record of each state of `history`, keyed as by
-/// [`state_ids`].
 pub(crate) fn ordered_states(
-    history: &crate::history_records::AsmHistory,
+    history: &cadmpeg_f3d_native::history_records::AsmHistory,
 ) -> BTreeMap<i64, String> {
     history
         .states()
@@ -2296,14 +2654,10 @@ pub(crate) fn ordered_states(
         .collect()
 }
 
-/// The slots whose revision a state of a walk does not fix: each slot that
-/// the board of a later state updates twice, and that no board between them
-/// changes, with the id of that later state.
 #[derive(Default)]
 struct Ambiguous(BTreeMap<i64, i64>);
 
 impl Ambiguous {
-    /// Adds the reversal of the board of `state`, the earliest state undone.
     fn undo(&mut self, state: &DeltaStateView<'_>) {
         let mut updated = BTreeSet::new();
         let mut twice = BTreeSet::new();
@@ -2327,14 +2681,11 @@ impl Ambiguous {
         }
     }
 
-    /// The first ambiguous slot, with the state that updates it twice.
     fn first(&self) -> Option<(i64, i64)> {
         self.0.iter().next().map(|(slot, by)| (*slot, *by))
     }
 }
 
-/// Whether buffering `predicted_full` non-compacted `StateRecords` across one
-/// parallel wave fits inside the wave's full-state memory budget.
 fn full_outcomes_fit(active_count: i64, predicted_full: usize) -> bool {
     const FULL_OUTCOME_BUDGET: usize = 256 << 20;
     let Ok(active_records) = usize::try_from(active_count) else {
@@ -2365,7 +2716,14 @@ fn parallel_wave_plan(
     let wave_width = active_records
         .and_then(|n| n.checked_mul(bytes_per_record))
         .map_or(1, |est_worker_bytes| {
-            let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
+            let wave_cap = if streaming_compact {
+                match active_records {
+                    Some(n) if n > 150_000 => 1,
+                    Some(n) if n > 80_000 => max_workers.min(2),
+                    Some(n) if n > 10_000 => max_workers.min(4),
+                    _ => max_workers,
+                }
+            } else if active_records.is_some_and(|n| n > 10_000) {
                 max_workers.min(8)
             } else {
                 max_workers
@@ -2411,16 +2769,24 @@ mod wave_plan_tests {
         assert_eq!(cmin10, Some(64));
 
         let (cw50, cmin50) = parallel_wave_plan(50_000, 16, true);
-        assert_eq!(cw50, 7);
-        assert_eq!(cmin50, Some(28));
+        assert_eq!(cw50, 4);
+        assert_eq!(cmin50, Some(16));
 
         let (cw100, cmin100) = parallel_wave_plan(100_000, 16, true);
-        assert_eq!(cw100, 3);
+        assert_eq!(cw100, 2);
         assert_eq!(cmin100, Some(12));
 
         let (cw200, cmin200) = parallel_wave_plan(200_000, 16, true);
         assert_eq!(cw200, 1);
         assert_eq!(cmin200, Some(12));
+
+        let (cw234, cmin234) = parallel_wave_plan(233_831, 16, true);
+        assert_eq!(cw234, 1);
+        assert_eq!(cmin234, Some(12));
+
+        let (cw299, cmin299) = parallel_wave_plan(299_000, 16, true);
+        assert_eq!(cw299, 1);
+        assert_eq!(cmin299, Some(12));
 
         assert!(full_outcomes_fit(10_000, 1));
         assert!(full_outcomes_fit(10_000, 8));
@@ -2584,5 +2950,234 @@ mod wave_plan_tests {
                 "depth refusal workers={w}"
             );
         }
+    }
+
+    #[test]
+    fn delta_patch_roundtrip_and_non_compactable_multi_worker_parity() {
+        use super::{apply_arena_delta, apply_delta_patch, apply_delta_patch_from_ref};
+        // Unit check for order-preserving arena delta (single replace, multi block, general path).
+        let mut old: Vec<i32> = (0..10).collect();
+        let mut removed = Vec::new();
+        apply_arena_delta(&mut old, &mut removed, &[2, 5], &[2, 5], vec![20, 50]);
+        assert_eq!(removed, vec![2, 5]);
+        assert_eq!(old, vec![0, 1, 20, 3, 4, 50, 6, 7, 8, 9]);
+
+        let mut old2: Vec<i32> = vec![10, 20, 30, 40, 50, 60, 70];
+        let mut removed2 = Vec::new();
+        apply_arena_delta(
+            &mut old2,
+            &mut removed2,
+            &[1, 2, 5],
+            &[0, 3, 5, 6],
+            vec![100, 200, 300, 400],
+        );
+        assert_eq!(removed2, vec![20, 30, 60]);
+        assert_eq!(old2, vec![100, 10, 40, 200, 50, 300, 400, 70]);
+
+        // General >8 block sweep path.
+        let mut old3: Vec<i32> = (0..40).collect();
+        let mut removed3 = Vec::new();
+        let there3: Vec<usize> = (0..20).map(|i| i * 2).collect();
+        let here3: Vec<usize> = (0..20).map(|i| i * 2 + 1).collect();
+        let rows3: Vec<i32> = (0..20).map(|i| 1000 + i).collect();
+        apply_arena_delta(&mut old3, &mut removed3, &there3, &here3, rows3);
+        assert_eq!(removed3, (0..20).map(|i| i * 2).collect::<Vec<_>>());
+        let expected3: Vec<i32> = (0..20).flat_map(|i| [i * 2 + 1, 1000 + i]).collect();
+        assert_eq!(old3, expected3);
+
+        // Full StateDeltaPatch round-trip with DeltaPatch-only sink (non-compactable).
+        #[allow(clippy::items_after_statements)]
+        type SinkStateEntry = (Want, Result<(usize, usize), String>);
+        #[allow(clippy::items_after_statements)]
+        #[derive(Default)]
+        struct DeltaOnlySink {
+            head: Option<cadmpeg_ir::document::Topology>,
+            prev: Option<(Want, StateRecords)>,
+            states: Vec<SinkStateEntry>,
+            full_after_first: usize,
+        }
+        impl Sink for DeltaOnlySink {
+            fn supports_delta_patch(&self) -> bool {
+                true
+            }
+            fn supports_compaction(&self) -> bool {
+                true
+            }
+            fn peek_previous(&self, prev_want: &Want) -> Option<&StateRecords> {
+                match &self.prev {
+                    Some((w, rec)) if w == prev_want => Some(rec),
+                    _ => None,
+                }
+            }
+            fn release(&mut self, _want: &Want) -> Option<StateRecords> {
+                self.prev.take().map(|(_, rec)| rec)
+            }
+            fn head(&mut self, records: cadmpeg_ir::document::Topology, sequence: u64) {
+                self.head = Some(records.clone());
+                self.prev = None;
+                let _ = sequence;
+            }
+            fn head_records(&mut self, records: StateRecords) {
+                self.head = Some(records.records.clone());
+                self.prev = None;
+            }
+            fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
+                if let Ok(rec) = &records {
+                    if !self.states.is_empty() && rec.prior.is_none() {
+                        self.full_after_first += 1;
+                    }
+                }
+                match records {
+                    Ok(rec) => {
+                        let summary = (rec.records.entity_count(), rec.records.bodies.len());
+                        self.prev = Some((want.clone(), rec));
+                        self.states.push((want.clone(), Ok(summary)));
+                    }
+                    Err(e) => {
+                        self.states.push((want.clone(), Err(e)));
+                    }
+                }
+            }
+        }
+
+        let scale = crate::test_support::history_stream::DesignScale {
+            states: 40,
+            bodies: 40,
+            faces_per_body: 2,
+            updates_per_state: 2,
+        };
+        let bytes = scale.history_smbh();
+        let blob = super::Blob {
+            bytes: &bytes,
+            stream: "history",
+            width: cadmpeg_asm::kernel_header::RefWidth::Eight,
+            namespace: None,
+            history_boundary: 0,
+        };
+        let ordered = super::state_ids(&blob).expect("state headers");
+        let wanted: BTreeSet<Want> = ordered
+            .keys()
+            .rev()
+            .skip(1)
+            .map(|&state| Want {
+                state,
+                consumed: BTreeSet::new(),
+            })
+            .collect();
+        let current = crate::test_support::with_decode_context(|ctx| {
+            let reader = StateReader::new(Tolerances::default(), super::MAX_STATE_WORK);
+            reader
+                .read_with_workers(
+                    ctx,
+                    &blob,
+                    &HeadBodies {
+                        prefix: "",
+                        current: &BTreeSet::new(),
+                        keys: &BTreeSet::new(),
+                        ordinal_keys: false,
+                        null_keys: false,
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &BTreeSet::new(),
+                    &mut DeltaOnlySink::default(),
+                    1,
+                )
+                .expect("no ceiling")
+                .expect("history read")
+                .head_unnamed
+        });
+        let run = |workers: usize, max_work: usize, max_recursion_depth: u64| {
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_recursion_depth = max_recursion_depth;
+            crate::test_support::with_decode_policy(&policy, |ctx| {
+                let reader = StateReader::new(Tolerances::default(), max_work);
+                let held = HeadBodies {
+                    prefix: "",
+                    current: &current,
+                    keys: &BTreeSet::new(),
+                    ordinal_keys: false,
+                    null_keys: false,
+                    unnamed: false,
+                    unconsumed: &BTreeSet::new(),
+                };
+                let mut sink = DeltaOnlySink::default();
+                reader
+                    .read_with_workers(ctx, &blob, &held, &wanted, &mut sink, workers)
+                    .expect("no ceiling")
+                    .expect("history read");
+                (sink.states, sink.full_after_first)
+            })
+        };
+        let default_depth = DecodePolicy::default().limits.max_recursion_depth;
+        let (s1, _) = run(1, super::MAX_STATE_WORK, default_depth);
+        for w in [2, 4, 8] {
+            let (sw, full_after_first) = run(w, super::MAX_STATE_WORK, default_depth);
+            assert_eq!(sw, s1, "delta patch parity workers={w}");
+            assert_eq!(
+                full_after_first, 0,
+                "expected 0 full outcomes buffered after item 0 for workers={w}"
+            );
+            assert_eq!(
+                run(w, 2_000, default_depth).0,
+                run(1, 2_000, default_depth).0,
+                "delta patch work limit workers={w}"
+            );
+            assert_eq!(
+                run(w, super::MAX_STATE_WORK, 18).0,
+                run(1, super::MAX_STATE_WORK, 18).0,
+                "delta patch depth refusal workers={w}"
+            );
+        }
+
+        // Verify apply_delta_patch_from_ref matches apply_delta_patch.
+        let mut base = StateRecords {
+            records: cadmpeg_ir::document::Topology::default(),
+            projected_ends: 0,
+            unknowns: Vec::new(),
+            notes: Vec::new(),
+            helix_axes_assumed: 0,
+            sequence: 7,
+            dirty: None,
+            prior: None,
+        };
+        let patch = super::StateDeltaPatch {
+            rows: cadmpeg_ir::document::Topology::default(),
+            expected_old_lens: [0; 15],
+            dirty: super::patch::Dirty {
+                prior: 7,
+                arenas: super::patch::DirtyArenas::default(),
+                revised_included: false,
+            },
+            projected_ends: 2,
+            unknowns: Vec::new(),
+            notes: Vec::new(),
+            helix_axes_assumed: 1,
+            sequence: 8,
+            count: 0,
+        };
+        let via_ref = apply_delta_patch_from_ref(
+            &base,
+            super::StateDeltaPatch {
+                rows: cadmpeg_ir::document::Topology::default(),
+                expected_old_lens: [0; 15],
+                dirty: super::patch::Dirty {
+                    prior: 7,
+                    arenas: super::patch::DirtyArenas::default(),
+                    revised_included: false,
+                },
+                projected_ends: 2,
+                unknowns: Vec::new(),
+                notes: Vec::new(),
+                helix_axes_assumed: 1,
+                sequence: 8,
+                count: 0,
+            },
+        )
+        .expect("from_ref");
+        apply_delta_patch(&mut base, patch).expect("in_place");
+        assert_eq!(via_ref.sequence, base.sequence);
+        assert_eq!(via_ref.projected_ends, base.projected_ends);
+        assert_eq!(via_ref.helix_axes_assumed, base.helix_axes_assumed);
     }
 }

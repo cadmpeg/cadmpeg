@@ -20,7 +20,6 @@ use super::{
     SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, PROFILE_NORMAL_PARALLEL_TOLERANCE,
 };
 
-/// The design extrude of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadExtrude,
     stating: &Stating<'_>,
@@ -34,7 +33,6 @@ pub(super) fn state(
     }
     let direction = stated_direction(&read.direction, read, stating, &mut dropped);
     let travel = travel_direction(read, stating);
-    // The second side runs against the direction.
     let against = travel.map(|travel| travel.scale(-1.0));
     let (span, first, second) = match &read.extent {
         ReadExtent::OneSided { side } => (
@@ -183,8 +181,6 @@ fn stated_direction(
     }
 }
 
-/// The normal of the profile: of its sketch where the whole profile is one, and
-/// else the one that the profile stores.
 fn profile_normal(read: &ReadExtrude, stating: &Stating<'_>) -> Option<UnitVector3> {
     let placed = match read.profile.whole() {
         ReadProfile::Sketch(id) => {
@@ -203,7 +199,6 @@ fn profile_normal(read: &ReadExtrude, stating: &Stating<'_>) -> Option<UnitVecto
     placed.or_else(|| read.profile_normal.and_then(UnitVector3::normalized))
 }
 
-/// The direction that the first side of the extrusion travels in.
 fn travel_direction(read: &ReadExtrude, stating: &Stating<'_>) -> Option<Vector3> {
     match &read.direction {
         ReadDirection::ProfileNormal => profile_normal(read, stating).map(Vector3::from),
@@ -214,10 +209,6 @@ fn travel_direction(read: &ReadExtrude, stating: &Stating<'_>) -> Option<Vector3
     }
 }
 
-/// The plane end `plane` moved by `offset` along `travel`, the direction of its
-/// side. `FreeCAD` moves the end along that direction, so the plane moves by the
-/// share of the offset along its normal. `offset` drives that distance only where
-/// the plane faces along or against the direction.
 fn offset_plane(
     mut plane: Construction<kinds::Plane>,
     offset: Length,
@@ -234,11 +225,9 @@ fn offset_plane(
             let normal = Vector3::from(value.normal);
             let cosine = normal.dot(travel);
             let facing = (cosine.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE;
-            // The distance of the `Offset` input is along the normal.
             let along = match (facing, cosine < 0.0) {
                 (true, false) => offset,
                 (true, true) => offset.negated(),
-                // An end cannot lie on a plane that holds the direction of its side.
                 (false, _) if cosine.abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE => return None,
                 (false, _) => Length::new(offset.get() * cosine)?,
             };

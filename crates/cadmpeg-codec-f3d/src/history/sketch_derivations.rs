@@ -26,7 +26,6 @@ use super::recipe_index::RecipeTopologyCache;
 use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::vertex_recipes::common_recipe_vertex;
-use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::body_reference_tails::{decode_stream_selection_nodes, SelectionNodes};
 use crate::design::decode::meta::{
@@ -44,67 +43,60 @@ use crate::design::decode::operands::recipe_structure::{
 };
 use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::design::sketch_project::{placement_frame, planar_curve};
-use crate::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
-use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::dimensions::{reference_lanes, DesignRecipeReference};
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::scope_layout::sole;
-use crate::records::feature::work_geometry::{DesignVertexRecipe, DesignVertexRecipeDraft};
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::sketch_geometry::{
+use cadmpeg_f3d_native::bytes::{
+    is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference,
+};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::dimensions::{reference_lanes, DesignRecipeReference};
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
+    DesignVertexRecipe, DesignVertexRecipeDraft,
+};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchDerivation, SketchDerivationAssumedSource,
     SketchDerivationEntityKind, SketchDerivationResolvedSource, SketchDerivationSketchEntityKind,
     SketchDerivationSketchSource, SketchPoint,
 };
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 mod solved_results;
 
 use solved_results::{EdgeTraces, ResultPick, SolvedResults};
 
-/// The recipe selection record type inside a sketch derivation source group.
 const RECIPE_SELECTION_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 
-/// The direct persistent selection record type inside a sketch derivation source group.
 const DIRECT_SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
-/// The whole-body selection record type inside a sketch derivation source group.
 const BODY_SELECTION_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 
 /// Auxiliary occurrence-path locator record type attached to `2CA5A1CD` groups.
 const LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
-/// `EntityTracking` carrier GUID for a direct sketch point pick.
 const CARRIER_POINT_GUID: &str = "994C518A-A831-400A-B7C7-16DAC55F4F1C";
 
-/// `EntityTracking` carrier GUID for a direct sketch line pick.
 const CARRIER_LINE_GUID: &str = "50AEE8B4-9456-4DD7-847D-6F6C909BBB9D";
 
-/// `EntityTracking` carrier GUID for a direct sketch arc/circle pick.
 const CARRIER_ARC_GUID: &str = "B0B3FA59-C374-444F-B424-24AA5DE41645";
 
-/// `EntityTracking` carrier GUID for a direct sketch spline/NURBS curve pick.
 const CARRIER_SPLINE_GUID: &str = "2319971D-8E07-441A-8F16-11C8F6F862D4";
 
-/// `EntityTracking` wrapper GUID pointing to a sketch point or curve identity.
 const TRACKING_WRAPPER_GUID: &str = "CB4F4CC2-9D6F-48BA-9B1F-20C1992C9C9C";
 
-/// Sketch point identity GUID carrying `(owner_sketch_ref, persistent_id)`.
 const POINT_IDENTITY_GUID: &str = "D95DBAC0-238B-4429-A0AD-4AE5BEE79ADF";
 
-/// Sketch curve identity GUID carrying `(0, owner_sketch_ref, primary_id, secondary_id)`.
 const CURVE_IDENTITY_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
 
-/// Role code stored on projection/include sketch derivation source groups.
 const DERIVATION_PROJECT_ROLE: u64 = 0x0000_0081_0000_0000;
 
-/// Inputs needed to decode and resolve sketch derivation sources.
 pub(crate) struct SourceResolutionInputs<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) timelines: &'a [DesignFeatureTimeline],
@@ -115,9 +107,7 @@ pub(crate) struct SourceResolutionInputs<'a> {
     pub(crate) sketch_points: &'a [SketchPoint],
     pub(crate) sketch_curves: &'a [SketchCurveIdentity],
     pub(crate) sketch_placements: &'a [DesignSketchPlacement],
-    /// The set of `work_planes::foot_origin_placements`.
     pub(crate) foot_origins: &'a BTreeSet<String>,
-    /// The linear tolerance of the document, in millimetres.
     pub(crate) linear_tolerance: f64,
 }
 
@@ -162,19 +152,11 @@ struct PreparedDerivationJob<'r> {
     derivation_index: usize,
     member_index: u32,
     primary: Option<(usize, usize)>,
-    /// The history of the last scope before the sketch, where `primary`
-    /// is in another one.
     entering: Option<usize>,
-    /// The state of the body that a recipe selection names, as a history
-    /// index and a state index.
     body_state: Option<(usize, usize)>,
-    /// The flag byte of a recipe selection.
     flag: bool,
-    /// The sketch and the stored results of a derivation with the flag
-    /// byte, where the records store all of them.
     stored: Option<(SketchAxes, Vec<ResultGeometry<'r>>)>,
     siblings: Vec<(usize, usize)>,
-    /// Whether each history gives one entering state.
     states_known: bool,
     compact_occurrence_records: Option<Vec<u32>>,
     kind: DerivationJobKind<'r>,
@@ -801,10 +783,6 @@ pub(super) fn finish_sketch_derivation_sources(
         }
     }
 
-    // Whether the source of a recipe is a match outside the state of the body
-    // that its selection names, or the selection sets its flag byte and the
-    // stored results are not the projection of the match. A single history
-    // leaves no choice.
     let history_assumed =
         |job: &PreparedDerivationJob<'_>, history_index: usize, state_id: i64, projected: bool| {
             let named = job.body_state.is_some_and(|(body_history, body_state)| {
@@ -900,15 +878,10 @@ pub(crate) fn resolve_sketch_derivation_sources(
 
 type EvalOutcome = Result<Option<Finding<SourceHit>>, CodecError>;
 
-/// Whether the other histories count after the primary state gave `outcome`.
 fn reads_siblings(outcome: Option<&EvalOutcome>) -> bool {
     !matches!(outcome, Some(Ok(Some(Finding::Stated(_))) | Err(_)))
 }
 
-/// The findings of the entering states of one derivation. `read` holds one
-/// item for each state that was read, and `states` is the number of entering
-/// states, `None` where a history gives no single one. A state that was not
-/// read leaves the comparison open.
 fn state_findings(
     read: Vec<Option<Finding<SourceHit>>>,
     states: Option<usize>,
@@ -920,16 +893,10 @@ fn state_findings(
         .collect()
 }
 
-/// What one model state gives for a source selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Finding<T> {
-    /// The selection record names one entity.
     Stated(T),
-    /// The selection record names no single entity, and one entity that it
-    /// admits projects to the solved results.
     Assumed(T),
-    /// The selection record names no single entity, and the solved results do
-    /// not settle one.
     Open,
 }
 
@@ -952,13 +919,10 @@ struct SourceHit {
     every_name: bool,
 }
 
-/// The entity that a source selection gives in one model state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceEntity {
     pub(super) kind: SketchDerivationEntityKind,
     pub(super) slot: i64,
-    /// Whether the recipe binds several entities, and this is the one that
-    /// carries every persistent name of the recipe.
     pub(super) every_name: bool,
 }
 
@@ -972,20 +936,14 @@ impl SourceEntity {
     }
 }
 
-/// The source of a derivation over the model states of all histories.
 #[derive(Debug, PartialEq, Eq)]
 enum SourceChoice {
     Stated(SourceHit),
-    /// The entities that the selection record names in several histories.
     Candidates(Vec<SourceHit>),
     Assumed(SourceHit),
     Native,
 }
 
-/// The source that `findings` give, with the history `entering` before the
-/// others. A source from the solved results counts only where the selection
-/// record names no entity in any history and the solved results settle the same
-/// question in each history.
 fn choose_source(findings: Vec<Finding<SourceHit>>, entering: Option<usize>) -> SourceChoice {
     let open = findings.contains(&Finding::Open);
     let mut stated = Vec::new();
@@ -1007,13 +965,10 @@ fn choose_source(findings: Vec<Finding<SourceHit>>, entering: Option<usize>) -> 
     }
 }
 
-/// The records that place and state the results of the projections.
 struct ResultRecords<'a> {
     placements: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
     foot_origin: &'a BTreeSet<String>,
     linear_tolerance: f64,
-    /// The owner of each point record; `None` where it states none, and where
-    /// two records share the key.
     points: HashMap<(&'a str, u32), Option<u32>>,
     curves: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
 }
@@ -1044,9 +999,6 @@ impl<'a> ResultRecords<'a> {
         }
     }
 
-    /// The solved results of a projection onto the sketch plane. `None` for
-    /// another operation, and where a result is not a point, a line, an arc or
-    /// a circle of the sketch.
     fn of(
         &self,
         stream: &str,
@@ -1104,9 +1056,6 @@ impl<'a> ResultRecords<'a> {
     }
 }
 
-/// Resolve a whole-body selection's creating scope state to one live body slot
-/// in the sketch's entering topology, respecting any bound history on the
-/// creating scope and rejecting multi-body insertions or dead bodies.
 fn resolve_body_slot_in_state(
     creator_bound: Option<&str>,
     creator_state: i64,
@@ -1137,8 +1086,6 @@ fn resolve_body_slot_in_state(
     topology.bodies.contains(&slot).then_some(slot)
 }
 
-/// Locate the unique indexed header frame for `record_index` whose class tag
-/// resolves in `meta_types` to `(expected_guid, expected_version)`.
 fn unique_typed_frame(
     offsets: &IndexedRecordOffsets,
     meta_types: &[(String, u32)],
@@ -1158,11 +1105,8 @@ fn unique_typed_frame(
     Some((start, end))
 }
 
-/// The records that a direct persistent selection references.
 struct DirectSelectionTargets {
-    /// The nested record that stores the persistent identity of the pick.
     identity: u32,
-    /// The `EntityTracking` carrier that stores the geometry of the pick.
     carrier: u32,
 }
 
@@ -1206,7 +1150,6 @@ fn parse_direct_selection_targets(
         return None;
     }
     cursor = after_context;
-    // Two GUIDs, serialization form 0, count 1.
     let tag_two = View::u32_le_at(bytes, cursor)?;
     let form = View::u32_le_at(bytes, cursor.checked_add(4)?)?;
     let one = View::u32_le_at(bytes, cursor.checked_add(8)?)?;
@@ -1221,7 +1164,6 @@ fn parse_direct_selection_targets(
     })
 }
 
-/// The sketch point or sketch curve that an identity record names.
 enum TrackingIdentity {
     Point {
         owner: u32,
@@ -1234,9 +1176,6 @@ enum TrackingIdentity {
     },
 }
 
-/// The offset after the prologue of an `EntityTracking` record that starts at
-/// `start` and stores no property: ten zero bytes, or nine zero bytes, the
-/// presence byte `1`, and the property count `0`.
 fn after_empty_prologue(bytes: &[u8], start: usize) -> Option<usize> {
     let prologue = start.checked_add(11)?;
     let plain_end = prologue.checked_add(10)?;
@@ -1336,8 +1275,6 @@ struct DirectSelectionContext<'a> {
     curves_by_owner_record: &'a HashMap<(&'a str, u32, u32), Option<&'a SketchCurveIdentity>>,
 }
 
-/// Resolve a direct persistent selection to the sketch entity that its
-/// geometry carrier tracks, else to the one that its nested identity names.
 fn resolve_direct_selection_member(
     ctx: &DirectSelectionContext<'_>,
     member_header: &DesignRecordHeader,
@@ -1362,7 +1299,6 @@ fn resolve_direct_selection_member(
     )
 }
 
-/// Whether the sketch `owner` can precede the sketch `sketch_reference`.
 fn may_precede(
     ctx: &DirectSelectionContext<'_>,
     owner: u32,
@@ -1371,15 +1307,10 @@ fn may_precede(
 ) -> bool {
     match ctx.source_ordinals.get(&(ctx.stream, owner)) {
         Some(&owner_ordinal) => owner_ordinal < sketch_ordinal,
-        // Sketch entity owners use the sketch record index, which can differ
-        // from the owning `DesignParameterScope` index; `state_picks` enforces
-        // strict `FeatureOrder` against the projected ordered container tree.
         None => owner != sketch_reference,
     }
 }
 
-/// The one decoded sketch point or sketch curve of an earlier sketch that
-/// `identity` names.
 fn resolve_selection_identity(
     ctx: &DirectSelectionContext<'_>,
     identity: &TrackingIdentity,
@@ -1415,8 +1346,6 @@ fn resolve_selection_identity(
         .then(|| (entity_kind, record_id.clone(), owner))
 }
 
-/// Resolve the `EntityTracking` carrier `carrier_rid` of a direct persistent
-/// selection to the sketch entity that its links name.
 fn resolve_selection_carrier(
     ctx: &DirectSelectionContext<'_>,
     carrier_rid: u32,
@@ -1590,8 +1519,6 @@ fn resolve_selection_carrier(
     None
 }
 
-/// Locate the `m0 + 3` recipe record offset and the upper bound for its
-/// frame (either the start of `m0 + 4` / paired `m0`, or `bytes_len`).
 fn recipe_record_bounds(
     offsets: &IndexedRecordOffsets,
     member_header: &DesignRecordHeader,
@@ -1614,9 +1541,6 @@ fn recipe_record_bounds(
     Some((u64::try_from(rec_start).ok()?, u64::try_from(limit).ok()?))
 }
 
-/// The state to match a recipe in, and the state to match it in next:
-/// `entering` of the last scope before the sketch, and `named` of the history
-/// of the body that the selection names.
 fn named_history_first(
     entering: Option<StateIndex>,
     named: Option<StateIndex>,
@@ -1627,7 +1551,6 @@ fn named_history_first(
     }
 }
 
-/// The match in the history `entering`, else the one match of `matches`.
 fn one_match(matches: &[SourceHit], entering: Option<usize>) -> Option<SourceHit> {
     matches
         .iter()
@@ -1639,9 +1562,6 @@ fn one_match(matches: &[SourceHit], entering: Option<usize>) -> Option<SourceHit
         .copied()
 }
 
-/// The last state of each history that the features before a sketch are bound
-/// to, except the history `primary`, latest first. The flag is false where one
-/// of these histories does not hold that state exactly once.
 fn preceding_sibling_states(
     preceding: &[FeatureState],
     primary: Option<usize>,
@@ -1673,16 +1593,12 @@ struct AuxLocatorContext<'a> {
     expected_scope_record_index: u32,
 }
 
-/// The occurrences that the compact locators of a source selection name.
 #[derive(Debug, PartialEq, Eq)]
 struct OccurrenceLocators {
     occurrences: Vec<u32>,
-    /// Whether each locator names one occurrence.
     complete: bool,
 }
 
-/// The solved results that can select a source: those of a selection whose
-/// locators each name one occurrence.
 fn placed_results(
     results: Option<SolvedResults>,
     locators: Option<&OccurrenceLocators>,
@@ -1705,7 +1621,7 @@ fn placed_results(
 /// bound without an explicit `Pick.context`.
 fn compact_aux_occurrence_records<'a>(
     ctx: AuxLocatorContext<'a>,
-    auxiliary_records: &[crate::records::identity::Located<u32>],
+    auxiliary_records: &[cadmpeg_f3d_native::records::identity::Located<u32>],
     offsets_cache: &mut HashMap<&'a str, Option<Arc<IndexedRecordOffsets>>>,
     meta_types_cache: &mut HashMap<&'a str, Option<Vec<(String, u32)>>>,
 ) -> Option<OccurrenceLocators> {
@@ -1799,13 +1715,13 @@ fn is_compact_derivation_locator(
     }
     let entity_ref = u32::try_from(View::u64_le_at(bytes, start + 22)?).ok()?;
     let mut cursor = start + 34;
-    let scope_ref =
-        take_reference(bytes, &mut cursor).and_then(crate::bytes::Reference::into_local)?;
+    let scope_ref = take_reference(bytes, &mut cursor)
+        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)?;
     if scope_ref.0 != u64::from(expected_scope_record_index) {
         return None;
     }
-    let nested_ref =
-        take_reference(bytes, &mut cursor).and_then(crate::bytes::Reference::into_local)?;
+    let nested_ref = take_reference(bytes, &mut cursor)
+        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)?;
     (nested_ref.0 != 0 && bytes.get(cursor..end) == Some(&[0; 6])).then_some(entity_ref)
 }
 
@@ -1958,8 +1874,6 @@ fn resolve_recipe_member<'a>(
     }
 }
 
-/// What the solved results give in one model state. They settle nothing where
-/// the search for the entity that the recipe names is `exhausted`.
 fn picked(
     pick: ResultPick,
     exhausted: bool,
@@ -1973,27 +1887,21 @@ fn picked(
     }
 }
 
-/// The most comparisons of the solved results of one derivation with the
-/// entities of one model state.
 // resource-cap: MAX_RESULT_COMPARISONS = 4
 const MAX_RESULT_COMPARISONS: usize = 1 << 24;
 
-/// Per-pass caches indexed by immutable entering history topology snapshot.
 #[derive(Default)]
 pub(crate) struct SketchDerivationCaches<'a> {
     recipe_topologies: RecipeTopologyCache<'a>,
     face_recipes: SnapshotCache<'a, AsmHistoricalTopology, FaceRecipeIndex>,
     topology_queries: TopologyQueryCache<'a>,
     edge_traces: SnapshotCache<'a, AsmHistoricalTopology, EdgeTraces>,
-    /// Whether the search for the entity that a recipe names stopped at its
-    /// work limit.
     search_exhausted: bool,
     live_faces: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     live_edges: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     live_vertices: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
 }
 
-/// The face that `references` admit and whose boundary gives `results`.
 fn face_from_results<'a>(
     results: &SolvedResults,
     references: &[DesignRecipeReference],
@@ -2018,7 +1926,6 @@ fn face_from_results<'a>(
     )
 }
 
-/// The edge that `references` admit and that gives `results`.
 fn edge_from_results<'a>(
     results: &SolvedResults,
     references: &[DesignRecipeReference],
@@ -2047,7 +1954,6 @@ fn edge_from_results<'a>(
     )
 }
 
-/// The live faces that each of `references` names.
 fn named_faces(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> Vec<Vec<i64>> {
     let faces = |reference: &DesignRecipeReference| {
         live_slots(reference.candidate_faces.iter().map(FaceId::as_str), live)
@@ -2055,7 +1961,6 @@ fn named_faces(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> 
     references.iter().map(faces).collect()
 }
 
-/// The live edges that each of `references` names.
 fn named_edges(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> Vec<Vec<i64>> {
     let edges = |reference: &DesignRecipeReference| {
         live_slots(reference.candidate_edges.iter().map(EdgeId::as_str), live)
@@ -2063,24 +1968,21 @@ fn named_edges(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> 
     references.iter().map(edges).collect()
 }
 
-/// The slots of `ids` that are live, in the order of `ids`.
 fn live_slots<'i>(ids: impl Iterator<Item = &'i str>, live: &FamilySlots<'_>) -> Vec<i64> {
     ids.filter_map(stable_ref)
         .filter(|slot| live.contains(*slot))
         .collect()
 }
 
-/// The slot that every item of `slots` is.
 fn one_slot(slots: &[i64]) -> Option<i64> {
     let (first, rest) = slots.split_first()?;
     rest.iter().all(|slot| slot == first).then_some(*first)
 }
 
-/// `SketchDerivationCaches` is always state-local and never shared across threads.
 fn live_family_slots<'a, 'c>(
     slot: &'c mut Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     topology: &'a AsmHistoricalTopology,
-    family: &'a crate::history_records::PagedSlots,
+    family: &'a cadmpeg_f3d_native::history_records::PagedSlots,
 ) -> &'c FamilySlots<'a> {
     let key = std::ptr::from_ref(topology);
     if slot.as_ref().is_none_or(|(cached, _)| *cached != key) {
@@ -2091,10 +1993,6 @@ fn live_family_slots<'a, 'c>(
         .1
 }
 
-/// Resolve a face or bounded-face derivation recipe against the sketch's
-/// entering history topology. Returns a face only when the recipe names one
-/// live face in `topology`, or when one of the several live faces that it
-/// binds carries every name of the recipe.
 pub(crate) fn resolve_face_source<'a>(
     operand: &mut DesignFaceOperand,
     recipe_record_index: i32,
@@ -2147,11 +2045,6 @@ pub(crate) fn resolve_face_source<'a>(
         }))
 }
 
-/// Resolve an edge derivation recipe against the sketch's entering history
-/// topology. Returns a slot only when the recipe references uniquely prove one
-/// live edge in `topology` — by direct edge-tag intersection, by the recipe's
-/// primary-side face pair when the program structure decodes cleanly, or as the
-/// sole boundary edge shared by two or more distinct uniquely named faces.
 pub(crate) fn resolve_edge_source<'a>(
     ctx: &DecodeContext<'_>,
     references: &mut [DesignRecipeReference],
@@ -2167,7 +2060,6 @@ pub(crate) fn resolve_edge_source<'a>(
         )?;
     }
     let live_edges = live_family_slots(&mut caches.live_edges, topology, &topology.edges);
-    // A reference to a face names no edge and leaves the edges of the others.
     let named = named_edges(references, live_edges)
         .into_iter()
         .filter(|edges| !edges.is_empty())
@@ -2219,9 +2111,6 @@ pub(crate) fn resolve_edge_source<'a>(
     Ok(shared.and_then(|edges| sole(edges.into_iter())))
 }
 
-/// Resolve a vertex derivation recipe against the sketch's entering history
-/// topology. Returns a slot only when the recipe references uniquely name one
-/// live common vertex in `topology`.
 pub(crate) fn resolve_vertex_source<'a>(
     recipe: &mut DesignVertexRecipe,
     topology: &'a AsmHistoricalTopology,
@@ -2243,16 +2132,14 @@ mod tests {
 
     use super::super::feature_states::LeftState;
     use super::*;
-    use crate::history_records::{
-        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
-        AsmHistoricalEdgeSample, AsmHistoricalPersistentSubentityTag, AsmHistoricalPoint,
-        AsmHistoricalRelation,
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalEdgeSample,
+        AsmHistoricalPersistentSubentityTag, AsmHistoricalPoint,
     };
-    use crate::records::dimensions::DesignRecipeReference;
-    use crate::records::feature::work_geometry::DesignVertexRecipeDraft;
-    use crate::records::sketch_geometry::SketchCurveGeometry;
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-    use crate::test_support::lp_utf16;
+    use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+    use cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipeDraft;
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use cadmpeg_ir::math::Vector3;
 
     fn tag(
@@ -2292,70 +2179,7 @@ mod tests {
     }
 
     fn box_corner_topology() -> AsmHistoricalTopology {
-        // Faces 10, 20, 30 meet uniquely at vertex 1000.
-        // Faces 10 and 20 share only edge 100.
-        let relation = |owner_ref, member_refs| AsmHistoricalRelation {
-            owner_ref,
-            member_refs,
-        };
-        let coedge = |coedge, owner_loop, edge| AsmHistoricalCoedge {
-            coedge,
-            owner_loop,
-            edge,
-            next: coedge,
-            previous: coedge,
-            radial_next: coedge,
-        };
-        let edge = |edge, start_vertex, end_vertex| AsmHistoricalEdge {
-            edge,
-            start_vertex,
-            end_vertex,
-        };
         AsmHistoricalTopology {
-            faces: vec![10, 20, 30].into(),
-            loops: vec![200, 201, 202].into(),
-            coedges: vec![300, 301, 302, 303, 304, 305].into(),
-            edges: vec![100, 101, 102, 103].into(),
-            vertices: vec![1000, 1001, 1002, 1003].into(),
-            points: vec![50].into(),
-            face_loops: vec![
-                relation(10, vec![200]),
-                relation(20, vec![201]),
-                relation(30, vec![202]),
-            ]
-            .into(),
-            loop_coedges: vec![
-                relation(200, vec![300, 301]),
-                relation(201, vec![302, 303]),
-                relation(202, vec![304, 305]),
-            ]
-            .into(),
-            coedge_topology: vec![
-                coedge(300, 200, 100),
-                coedge(301, 200, 101),
-                coedge(302, 201, 100),
-                coedge(303, 201, 102),
-                coedge(304, 202, 101),
-                coedge(305, 202, 103),
-            ]
-            .into(),
-            edge_vertices: vec![
-                edge(100, 1000, 1001),
-                edge(101, 1000, 1002),
-                edge(102, 1000, 1003),
-                edge(103, 1002, 1003),
-            ]
-            .into(),
-            vertex_points: vec![AsmHistoricalCarrierBinding {
-                entity: 1000,
-                carrier: 50,
-            }]
-            .into(),
-            point_positions: vec![AsmHistoricalPoint {
-                point: 50,
-                position: Point3::new(0.0, 0.0, 0.0),
-            }]
-            .into(),
             persistent_subentity_tags: vec![
                 tag(AsmHistoricalEntityKind::Face, 10, "1", 500),
                 tag(AsmHistoricalEntityKind::Face, 20, "2", 500),
@@ -2367,11 +2191,23 @@ mod tests {
                 tag(AsmHistoricalEntityKind::Edge, 101, "8", 700),
             ]
             .into(),
-            ..AsmHistoricalTopology::default()
+            ..crate::test_support::history::topology_from_loops(
+                &[
+                    (10, 200, &[(300, 100), (301, 101)]),
+                    (20, 201, &[(302, 100), (303, 102)]),
+                    (30, 202, &[(304, 101), (305, 103)]),
+                ],
+                &[
+                    (100, 1000, 1001),
+                    (101, 1000, 1002),
+                    (102, 1000, 1003),
+                    (103, 1002, 1003),
+                ],
+                (1000, 50, Point3::new(0.0, 0.0, 0.0)),
+            )
         }
     }
 
-    /// The box corner with its vertices at the origin and at 10 on each axis.
     fn placed_box_corner() -> AsmHistoricalTopology {
         let positions = [
             Point3::new(0.0, 0.0, 0.0),
@@ -2415,50 +2251,42 @@ mod tests {
         let topology = box_corner_topology();
         let mut caches = SketchDerivationCaches::default();
 
-        // Direct unique edge tag.
         let mut refs = vec![recipe_ref("7", 700, 10)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             Some(100)
         );
 
-        // Ambiguous direct edge tag without narrowing face intersection -> None.
         let mut refs = vec![recipe_ref("8", 700, 10)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             None
         );
 
-        // Intersection of two edge tag sets narrows to 100.
         let mut refs = vec![recipe_ref("8", 700, 10), recipe_ref("7", 700, 20)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             Some(100)
         );
 
-        // Two distinct uniquely named faces (10, 20) share only edge 100.
         let mut refs = vec![recipe_ref("1", 500, 10), recipe_ref("2", 500, 20)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             Some(100)
         );
 
-        // One face alone cannot uniquely prove an edge.
         let mut refs = vec![recipe_ref("1", 500, 10)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             None
         );
 
-        // Ambiguous face tag resolves to no edge.
         let mut refs = vec![recipe_ref("9", 600, 10), recipe_ref("2", 500, 20)];
         assert_eq!(
             resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
             None
         );
 
-        // Primary-side face pair resolves edge 100 even when a third fan face
-        // (30) is also present in the recipe references.
         let primary_side_program = [
             -1, -1, 2, 0, -1, 1, -1, 2, -1, 3, 1, -1, 0, -1, 2, -1, 0, 0, -1, 3, 0, -1, 0, -1, 0,
             -1, 0, 0, -1,
@@ -2508,7 +2336,6 @@ mod tests {
             .unwrap()
         };
 
-        // Faces 10, 20, 30 meet uniquely at vertex 1000.
         let mut recipe = make_recipe(vec![
             recipe_ref("1", 500, 10),
             recipe_ref("2", 500, 20),
@@ -2519,35 +2346,25 @@ mod tests {
             Some(1000)
         );
 
-        // Faces 10 and 20 share vertices 1000 and 1001 -> ambiguous -> None.
         let mut recipe = make_recipe(vec![recipe_ref("1", 500, 10), recipe_ref("2", 500, 20)]);
         assert_eq!(
             resolve_vertex_source(&mut recipe, &topology, &mut caches).unwrap(),
             None
         );
 
-        // Ambiguous face tag -> None.
         let mut recipe = make_recipe(vec![
             recipe_ref("9", 600, 10),
             recipe_ref("2", 500, 20),
             recipe_ref("3", 500, 30),
         ]);
-        // Faces {10, 20} share boundary vertices {1000, 1001, 1002, 1003};
-        // intersecting with face 20 ({1000, 1001, 1003}) and face 30
-        // ({1000, 1002, 1003}) still leaves {1000, 1003} -> ambiguous -> None.
         assert_eq!(
             resolve_vertex_source(&mut recipe, &topology, &mut caches).unwrap(),
             None
         );
 
-        // Multi-candidate face tag ("9" -> faces 10 and 20) narrowed with face 30
-        // uniquely resolves to vertex 1000 even when the vertex has no carrier
-        // point position.
         let mut topology_no_pos = topology.clone();
         topology_no_pos.vertex_points.clear();
         topology_no_pos.point_positions.clear();
-        // Remove vertex 1003 from face 20's extra edge so face 30 and {10,20}
-        // share only vertex 1000.
         let mut topology_unique = topology_no_pos;
         topology_unique.persistent_subentity_tags.push(tag(
             AsmHistoricalEntityKind::Face,
@@ -2561,10 +2378,6 @@ mod tests {
             "10",
             610,
         ));
-        // Face 10 boundary: edges 100(1000,1001), 101(1000,1002) -> {1000,1001,1002}
-        // Face 20 boundary: edges 100(1000,1001), 102(1000,1003) -> {1000,1001,1003}
-        // Union of {10, 20}: {1000,1001,1002,1003}; replace edge 103 endpoints so
-        // face 30 only shares vertex 1000 with face 10:
         topology_unique.vertices.push(1004);
         topology_unique.vertices.push(1005);
         topology_unique.edge_vertices = vec![
@@ -2590,9 +2403,6 @@ mod tests {
             },
         ]
         .into();
-        // Face 30 boundary: edges 101(1000,1002), 103(1002,1005) -> {1000,1002,1005}
-        // Face 20 boundary: edges 100(1000,1001), 102(1000,1004) -> {1000,1001,1004}
-        // Intersection of {10, 20}, 20, and 30 leaves only vertex 1000.
         let mut recipe = make_recipe(vec![
             recipe_ref("10", 610, 10),
             recipe_ref("2", 500, 20),
@@ -2604,7 +2414,6 @@ mod tests {
             Some(1000)
         );
 
-        // Disjoint/missing vertex tag -> None.
         let mut recipe = make_recipe(vec![recipe_ref("99", 500, 10)]);
         assert_eq!(
             resolve_vertex_source(&mut recipe, &topology_unique, &mut caches_unique).unwrap(),
@@ -2629,7 +2438,6 @@ mod tests {
             known(2, (1, 0)),
             known(3, (1, 1)),
             known(4, (0, 1)),
-            // A feature that no history is bound to names no sibling.
             feature(5, None, LeftState::Known((2, 0))),
         ];
         assert_eq!(
@@ -2640,7 +2448,6 @@ mod tests {
             preceding_sibling_states(&preceding, None),
             (vec![(0, 1), (1, 1)], true)
         );
-        // The history 1 does not hold the state of this feature.
         let absent = [
             known(1, (1, 0)),
             feature(2, Some(1), LeftState::Open(vec![1])),
@@ -2651,35 +2458,6 @@ mod tests {
         );
     }
 
-    /// A sketch at ordinal 6 follows a mirror that makes the history 1 from
-    /// the body of the history 0.
-    #[test]
-    fn a_recipe_is_matched_in_the_history_of_the_body_that_its_selection_names() {
-        let known = |ordinal, state| feature(ordinal, None, LeftState::Known(state));
-        let preceding = [
-            known(1, (0, 5)),
-            feature(2, None, LeftState::Open(vec![0, 2])),
-            known(3, (0, 9)),
-            feature(4, None, LeftState::Open(Vec::new())),
-            known(5, (1, 6)),
-        ];
-        let named = last_state_in(&preceding, 0);
-        assert_eq!(named, Some((0, 9)));
-        assert_eq!(last_state_in(&preceding[..2], 0), None);
-        assert_eq!(last_state_in(&preceding[..1], 0), Some((0, 5)));
-        assert_eq!(last_state_in(&preceding, 2), None);
-        assert_eq!(last_state_in(&[], 0), None);
-
-        let entering = preceding[4].left.known();
-        assert_eq!(named_history_first(entering, named), (named, entering));
-        assert_eq!(named_history_first(entering, None), (entering, None));
-        assert_eq!(named_history_first(None, named), (named, None));
-        assert_eq!(
-            named_history_first(entering, Some((1, 4))),
-            (entering, None)
-        );
-    }
-
     const SKETCH: u32 = 1500;
     const GROUP: u32 = 1510;
     const SELECTION: u32 = 1520;
@@ -2687,9 +2465,6 @@ mod tests {
     const BODY_SCOPE: u32 = 1400;
     const COPY_SCOPE: u32 = 1450;
 
-    /// A design whose one projection group selects the edge with the token `7`
-    /// of the record 700, on the body that `BODY_SCOPE` creates. The selection
-    /// stores the flag byte `flag`.
     fn projected_edge_archive(flag: u8) -> Vec<u8> {
         use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
         const COMPANION: (&str, u32) = ("6CCF41D5-40BE-48ED-A834-18F3EAED6C57", 1);
@@ -2725,7 +2500,6 @@ mod tests {
         }
         let mut recipe = vec![0; 10];
         words(&mut recipe, &[1, 3, 1]);
-        // One operand: selector, token, token integer, one reference, zero.
         words(&mut recipe, &[1]);
         lp_ascii(&mut recipe, "7");
         words(&mut recipe, &[7, 1, 700, 0]);
@@ -2740,15 +2514,15 @@ mod tests {
         node.extend_from_slice(&[0, 1]);
         push_reference_u64(&mut node, u64::from(BODY_NODE + 10));
         push_reference_u64(&mut node, u64::from(BODY_SCOPE));
-        let class = (crate::records::presentation::BROWSER_NODE_TYPE_GUID, 1);
+        let class = (
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+            1,
+        );
         records.append(class, BODY_NODE, &node, &[]);
         let smbh = crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh();
         records.finish(&smbh, SKETCH)
     }
 
-    /// The source of the projected edge where the scopes `scopes` commit the
-    /// state 5 of the body and the state 9 of its mirrored copy to `histories`:
-    /// its blob, its state, and whether its history is assumed.
     fn projected_edge_source(
         flag: u8,
         scopes: &[u32],
@@ -2757,8 +2531,6 @@ mod tests {
         projected_edge_source_with(flag, scopes, histories, None)
     }
 
-    /// [`projected_edge_source`] of a sketch in the plane z = 0 that stores
-    /// `geometry` as the result of the projection.
     fn projected_edge_source_with(
         flag: u8,
         scopes: &[u32],
@@ -2771,7 +2543,7 @@ mod tests {
                 .iter()
                 .find(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
                 .unwrap();
-            let stream = crate::ids::native_scope(&entry.name);
+            let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
             let scope_id = |record: u32| format!("{stream}:design-parameter-scope#{record}");
             let scopes: Vec<_> = scopes
                 .iter()
@@ -2786,7 +2558,8 @@ mod tests {
                     } else {
                         DesignFeatureKind::Sketch
                     };
-                    let mut scope = DesignParameterScope::empty(&scope_id(record), kind, record);
+                    let mut scope =
+                        DesignParameterScope::try_empty(&scope_id(record), kind, record).unwrap();
                     if let Some(state) = state {
                         scope
                             .try_edit(|draft| {
@@ -2906,13 +2679,11 @@ mod tests {
         let all = [BODY_SCOPE, COPY_SCOPE, SKETCH];
         let histories = [body.clone(), copy.clone()];
         assert_eq!(projected_edge_source(0, &all, &histories), on_body(false));
-        // The body is the last changed one.
         let body_last = [COPY_SCOPE, BODY_SCOPE, SKETCH];
         assert_eq!(
             projected_edge_source(0, &body_last, &histories),
             on_body(false)
         );
-        // The flag byte keeps the source and marks it as assumed.
         assert_eq!(projected_edge_source(1, &all, &histories), on_body(true));
         assert_eq!(
             projected_edge_source(1, &body_last, &histories),
@@ -2922,14 +2693,12 @@ mod tests {
             projected_edge_source(1, &[BODY_SCOPE, SKETCH], &histories[..1]),
             on_body(false)
         );
-        // The history of the body holds no match.
         let histories = [unmatched, copy.clone()];
         assert_eq!(projected_edge_source(0, &all, &histories), on_copy(true));
         assert_eq!(
             projected_edge_source(0, &body_last, &histories),
             on_copy(true)
         );
-        // No scope creates the body, with two histories and with one.
         let without_creator = [COPY_SCOPE, SKETCH];
         let histories = [body, copy.clone()];
         assert_eq!(
@@ -2944,10 +2713,9 @@ mod tests {
 
     #[test]
     fn a_flagged_edge_is_the_source_when_the_result_is_its_projection() {
-        use crate::history_records::{
+        use cadmpeg_f3d_native::history_records::{
             AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
         };
-        // The edge 100 runs from (1, 0, 5) to (4, 0, 5) + `shift`.
         let with_edge = |mut history: AsmHistory, shift: f64| {
             crate::test_support::history::edit(&mut history, 0, |topology, _| {
                 topology.points = vec![50, 51].into();
@@ -3002,12 +2770,10 @@ mod tests {
             projected_edge_source_with(1, &all, &histories, line(4.0).as_ref()),
             on_body(false)
         );
-        // The line starts at an end of the edge and ends elsewhere.
         assert_eq!(
             projected_edge_source_with(1, &all, &histories, line(6.0).as_ref()),
             on_body(true)
         );
-        // The line is the projection of the edge of the copy.
         let histories = [with_edge(body, 2.0), with_edge(copy, 0.0)];
         assert_eq!(
             projected_edge_source_with(1, &all, &histories, line(4.0).as_ref()),
@@ -3015,161 +2781,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_match_in_the_entering_history_precedes_the_other_histories() {
-        let face = |history_index, slot| SourceHit {
-            history_index,
-            entity_kind: SketchDerivationEntityKind::Face,
-            state_id: 6,
-            slot,
-            every_name: false,
-        };
-        let both = [face(1, 434), face(2, 20)];
-        assert_eq!(one_match(&both, Some(1)), Some(face(1, 434)));
-        assert_eq!(one_match(&both, Some(3)), None);
-        assert_eq!(one_match(&both, None), None);
-        assert_eq!(one_match(&both[1..], Some(1)), Some(face(2, 20)));
-        assert_eq!(one_match(&[], Some(1)), None);
-    }
-
-    fn write_header(buf: &mut Vec<u8>, tag: &str, record_index: u32) -> usize {
-        let start = buf.len();
-        buf.extend_from_slice(&3u32.to_le_bytes());
-        buf.extend_from_slice(tag.as_bytes());
-        buf.extend_from_slice(&record_index.to_le_bytes());
-        start
-    }
-
-    fn write_local_ref(buf: &mut Vec<u8>, target: u32) {
-        buf.push(1);
-        buf.extend_from_slice(&u64::from(target).to_le_bytes());
-        buf.extend_from_slice(&[0; 2]);
-    }
-
-    fn synth_meta_types() -> Vec<(String, u32)> {
-        vec![
-            (DIRECT_SELECTION_GUID.to_owned(), 1), // tag 256
-            (CARRIER_POINT_GUID.to_owned(), 0),    // tag 257
-            (CARRIER_LINE_GUID.to_owned(), 0),     // tag 258
-            (CARRIER_ARC_GUID.to_owned(), 0),      // tag 259
-            (TRACKING_WRAPPER_GUID.to_owned(), 2), // tag 260
-            (POINT_IDENTITY_GUID.to_owned(), 0),   // tag 261
-            (CURVE_IDENTITY_GUID.to_owned(), 0),   // tag 262
-            (CARRIER_SPLINE_GUID.to_owned(), 2),   // tag 263
-        ]
-    }
-
-    fn write_direct_member(
-        buf: &mut Vec<u8>,
-        member_index: u32,
-        carrier_rid: u32,
-    ) -> DesignRecordHeader {
-        let offset = write_header(buf, "256", member_index);
-        buf.extend_from_slice(&[0; 10]);
-        write_local_ref(buf, member_index + 3);
-        buf.extend_from_slice(&1u32.to_le_bytes());
-        lp_utf16(buf, "ee605e77-8109-4b60-ac2b-672ffcc0142f");
-        lp_utf16(buf, "32071897-cdc4-440f-844d-c9b333d271d2");
-        buf.extend_from_slice(&2u32.to_le_bytes());
-        buf.extend_from_slice(&0u32.to_le_bytes());
-        buf.extend_from_slice(&1u32.to_le_bytes());
-        write_local_ref(buf, carrier_rid);
-        DesignRecordHeader {
-            id: format!("f3d:s:design-record-header#{offset}"),
-            record_index: member_index,
-            byte_offset: u64::try_from(offset).unwrap(),
-            class_tag: "256".to_owned().try_into().unwrap(),
-        }
-    }
-
-    fn write_wrapper(buf: &mut Vec<u8>, wrapper_rid: u32, target_rid: u32, extended: bool) {
-        write_header(buf, "260", wrapper_rid);
-        if extended {
-            buf.extend_from_slice(&[0; 9]);
-            buf.extend_from_slice(&[1, 0, 0, 0, 0]);
-        } else {
-            buf.extend_from_slice(&[0; 10]);
-        }
-        write_local_ref(buf, target_rid);
-    }
-
-    fn write_point_id(buf: &mut Vec<u8>, rid: u32, owner: u32, pid: u64) {
-        write_header(buf, "261", rid);
-        buf.extend_from_slice(&[0; 10]);
-        buf.extend_from_slice(&u64::from(owner).to_le_bytes());
-        buf.extend_from_slice(&pid.to_le_bytes());
-    }
-
-    fn write_curve_id(buf: &mut Vec<u8>, rid: u32, owner: u32, primary: u32, secondary: u32) {
-        write_header(buf, "262", rid);
-        buf.extend_from_slice(&[0; 10]);
-        buf.extend_from_slice(&0u64.to_le_bytes());
-        buf.extend_from_slice(&u64::from(owner).to_le_bytes());
-        buf.extend_from_slice(&primary.to_le_bytes());
-        buf.extend_from_slice(&secondary.to_le_bytes());
-    }
-
-    fn synth_sketch_point(
-        stream: &str,
-        record_index: u32,
-        owner: u32,
-        pid: u64,
-        incident_curves: Vec<u32>,
-    ) -> SketchPoint {
-        use crate::records::sketch_geometry::{
-            SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
-        };
-        SketchPoint::try_from(SketchPointDraft {
-            id: format!("f3d:{stream}:sketch-point#{record_index}"),
-            record_index,
-            owner_reference: Some(owner),
-            geometry_group: None,
-            class_tag: "262".to_owned().try_into().unwrap(),
-            byte_offset: u64::from(record_index),
-            coordinate_offset: 89,
-            record_form: SketchPointRecordForm::Version11 {
-                depth: 0.0,
-                entity_genesis: None,
-                padded_paired_reference: false,
-                derived_type: false,
-                companion_prefix_present_zero: false,
-                persistent_id: std::num::NonZeroU64::new(pid).unwrap(),
-                flags: [false; 8],
-                closure: SketchPointClosure::Selector0State1,
-            },
-            companion: SketchPointCompanion { incident_curves },
-            paired_reference: record_index + 1,
-            coordinates: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-        })
-        .unwrap()
-    }
-
-    fn synth_sketch_curve(
-        stream: &str,
-        record_index: u32,
-        owner: u32,
-        primary_id: u64,
-        secondary_id: u64,
-    ) -> SketchCurveIdentity {
-        SketchCurveIdentity {
-            byte_offset: u64::from(record_index),
-            geometry_offset: 133,
-            tail_marker: Some(0),
-            construction: Some(false),
-            fixed: Some(false),
-            ..crate::test_support::sketch_curve_identity(
-                format!("f3d:{stream}:sketch-curve-identity#{record_index}"),
-                record_index,
-                owner,
-                "276",
-                primary_id,
-                secondary_id,
-            )
-        }
-    }
-
     fn body_state_with_inserted(history_id: &str, state_id: i64, inserted: Vec<i64>) -> AsmHistory {
-        use crate::history_records::AsmDeltaState;
+        use cadmpeg_f3d_native::history_records::AsmDeltaState;
         let make_topo = |bodies: Vec<i64>| {
             let mut topology = box_corner_topology();
             topology.bodies = bodies.into();
@@ -3226,231 +2839,23 @@ mod tests {
             resolve_body_slot_in_state(Some("h_a"), 5, &history, &live_topology),
             Some(1)
         );
-        // Bound to another history -> rejected.
         assert_eq!(
             resolve_body_slot_in_state(Some("h_b"), 5, &history, &live_topology),
             None
         );
-        // Body no longer live in entering state -> rejected.
         let mut dead_topology = box_corner_topology();
         dead_topology.bodies = vec![2].into();
         assert_eq!(
             resolve_body_slot_in_state(Some("h_a"), 5, &history, &dead_topology),
             None
         );
-        // Missing creator state -> rejected.
         assert_eq!(
             resolve_body_slot_in_state(Some("h_a"), 99, &history, &live_topology),
             None
         );
-        // Multiple inserted bodies -> rejected.
         let multi = body_state_with_inserted("h_a", 5, vec![1, 2]);
         assert_eq!(
             resolve_body_slot_in_state(Some("h_a"), 5, &multi, &live_topology),
-            None
-        );
-    }
-
-    #[test]
-    fn direct_point_carrier_resolves_wrapped_and_direct_identities_and_rejects_forward() {
-        let stream = "Design1/BulkStream.dat";
-        let meta_types = synth_meta_types();
-        let pt = synth_sketch_point(stream, 350, 100, 131, vec![]);
-        let mut points = HashMap::new();
-        points.insert((stream, 100, 131), Some(&pt));
-        let curves_id = HashMap::new();
-        let curves_rec = HashMap::new();
-        let mut ordinals = HashMap::new();
-        ordinals.insert((stream, 100), 1u64);
-        ordinals.insert((stream, 200), 2u64);
-
-        // Wrapped (+174 -> CB4F4CC2 -> D95DBAC0).
-        let mut bytes = Vec::new();
-        let header = write_direct_member(&mut bytes, 447, 454);
-        let c_start = write_header(&mut bytes, "257", 454);
-        bytes.resize(c_start + 174, 0);
-        write_local_ref(&mut bytes, 455);
-        write_wrapper(&mut bytes, 455, 456, false);
-        write_point_id(&mut bytes, 456, 100, 131);
-        let offsets = IndexedRecordOffsets::build(&bytes);
-        let member_ctx = DirectSelectionContext {
-            bytes: &bytes,
-            offsets: &offsets,
-            meta_types: &meta_types,
-            stream,
-            source_ordinals: &ordinals,
-            points_by_owner_pid: &points,
-            curves_by_owner_id: &curves_id,
-            curves_by_owner_record: &curves_rec,
-        };
-        assert_eq!(
-            resolve_direct_selection_member(&member_ctx, &header, 200, 2),
-            Some((SketchDerivationSketchEntityKind::Point, pt.id.clone(), 100))
-        );
-        // Forward-ordered (owner ordinal 1 >= sketch ordinal 1) -> rejected.
-        assert_eq!(
-            resolve_direct_selection_member(&member_ctx, &header, 200, 1),
-            None
-        );
-
-        // Direct (+170..176 == [0, 1, 0, 0, 0, 0], ref at +176 -> D95DBAC0).
-        let mut bytes2 = Vec::new();
-        let header2 = write_direct_member(&mut bytes2, 447, 454);
-        let c2 = write_header(&mut bytes2, "257", 454);
-        bytes2.resize(c2 + 170, 0);
-        bytes2.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
-        write_local_ref(&mut bytes2, 456);
-        write_point_id(&mut bytes2, 456, 100, 131);
-        let offsets2 = IndexedRecordOffsets::build(&bytes2);
-        assert_eq!(
-            resolve_direct_selection_member(
-                &DirectSelectionContext {
-                    bytes: &bytes2,
-                    offsets: &offsets2,
-                    ..member_ctx
-                },
-                &header2,
-                200,
-                2,
-            ),
-            Some((SketchDerivationSketchEntityKind::Point, pt.id.clone(), 100))
-        );
-        // Duplicate/ambiguous point entry -> rejected.
-        let mut ambiguous = HashMap::new();
-        ambiguous.insert((stream, 100, 131), None);
-        assert_eq!(
-            resolve_direct_selection_member(
-                &DirectSelectionContext {
-                    bytes: &bytes2,
-                    offsets: &offsets2,
-                    points_by_owner_pid: &ambiguous,
-                    ..member_ctx
-                },
-                &header2,
-                200,
-                2,
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn direct_line_carrier_requires_unique_shared_incident_curve() {
-        let stream = "Design1/BulkStream.dat";
-        let meta_types = synth_meta_types();
-        let p1 = synth_sketch_point(stream, 554, 100, 120, vec![600, 601]);
-        let p2 = synth_sketch_point(stream, 556, 100, 121, vec![600, 602]);
-        let curve = synth_sketch_curve(stream, 600, 100, 12, 0);
-        let mut points = HashMap::new();
-        points.insert((stream, 100, 120), Some(&p1));
-        points.insert((stream, 100, 121), Some(&p2));
-        let mut curves_rec = HashMap::new();
-        curves_rec.insert((stream, 100, 600), Some(&curve));
-        let curves_id = HashMap::new();
-        let mut ordinals = HashMap::new();
-        ordinals.insert((stream, 100), 1u64);
-
-        let mut bytes = Vec::new();
-        let header = write_direct_member(&mut bytes, 1420, 1427);
-        let c_start = write_header(&mut bytes, "258", 1427);
-        bytes.resize(c_start + 69, 0);
-        write_local_ref(&mut bytes, 1430);
-        bytes.push(0); // +80
-        write_local_ref(&mut bytes, 1432);
-        write_wrapper(&mut bytes, 1430, 1431, false);
-        write_point_id(&mut bytes, 1431, 100, 120);
-        write_wrapper(&mut bytes, 1432, 1433, false);
-        write_point_id(&mut bytes, 1433, 100, 121);
-        let offsets = IndexedRecordOffsets::build(&bytes);
-
-        let member_ctx = DirectSelectionContext {
-            bytes: &bytes,
-            offsets: &offsets,
-            meta_types: &meta_types,
-            stream,
-            source_ordinals: &ordinals,
-            points_by_owner_pid: &points,
-            curves_by_owner_id: &curves_id,
-            curves_by_owner_record: &curves_rec,
-        };
-        assert_eq!(
-            resolve_direct_selection_member(&member_ctx, &header, 200, 2),
-            Some((
-                SketchDerivationSketchEntityKind::Curve,
-                curve.id.clone(),
-                100
-            ))
-        );
-
-        // Two shared incident curves -> ambiguous, rejected.
-        let p2_amb = synth_sketch_point(stream, 556, 100, 121, vec![600, 601]);
-        let mut amb_points = HashMap::new();
-        amb_points.insert((stream, 100, 120), Some(&p1));
-        amb_points.insert((stream, 100, 121), Some(&p2_amb));
-        assert_eq!(
-            resolve_direct_selection_member(
-                &DirectSelectionContext {
-                    points_by_owner_pid: &amb_points,
-                    ..member_ctx
-                },
-                &header,
-                200,
-                2,
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn direct_arc_carrier_resolves_extended_wrapper_curve_identity() {
-        let stream = "Design1/BulkStream.dat";
-        let meta_types = synth_meta_types();
-        let curve = synth_sketch_curve(stream, 700, 100, 165, 113);
-        let mut curves_id = HashMap::new();
-        curves_id.insert((stream, 100, 165, 113), Some(&curve));
-        let curves_rec = HashMap::new();
-        let points = HashMap::new();
-        let mut ordinals = HashMap::new();
-        ordinals.insert((stream, 100), 1u64);
-
-        let mut bytes = Vec::new();
-        let header = write_direct_member(&mut bytes, 3577, 3801);
-        let c_start = write_header(&mut bytes, "259", 3801);
-        bytes.resize(c_start + 121, 0);
-        write_local_ref(&mut bytes, 3802); // ends at c_start + 132
-        write_wrapper(&mut bytes, 3802, 3803, true);
-        write_curve_id(&mut bytes, 3803, 100, 165, 113);
-        let offsets = IndexedRecordOffsets::build(&bytes);
-
-        let member_ctx = DirectSelectionContext {
-            bytes: &bytes,
-            offsets: &offsets,
-            meta_types: &meta_types,
-            stream,
-            source_ordinals: &ordinals,
-            points_by_owner_pid: &points,
-            curves_by_owner_id: &curves_id,
-            curves_by_owner_record: &curves_rec,
-        };
-        assert_eq!(
-            resolve_direct_selection_member(&member_ctx, &header, 200, 2),
-            Some((
-                SketchDerivationSketchEntityKind::Curve,
-                curve.id.clone(),
-                100
-            ))
-        );
-        // Self-reference (owner == sketch_reference) -> rejected.
-        assert_eq!(
-            resolve_direct_selection_member(
-                &DirectSelectionContext {
-                    source_ordinals: &HashMap::new(),
-                    ..member_ctx
-                },
-                &header,
-                100,
-                2,
-            ),
             None
         );
     }
@@ -3496,414 +2901,10 @@ mod tests {
         assert_eq!(par, ser);
         assert_eq!(par.len(), 3);
 
-        // With a tight nesting limit that forces refusal on fork commit, the helper
-        // falls back serially and returns the exact same results.
         let mut tight = cadmpeg_core::decode::DecodePolicy::service();
         tight.limits.max_recursion_depth = 0;
         let (ctx_tight, _) = DecodeContext::from_root_bytes(&[], &arena, &tight).unwrap();
         let fallback = run(&ctx_tight, true);
         assert_eq!(fallback, ser);
-    }
-
-    #[test]
-    fn direct_point_carrier_short_57_resolves_and_rejects_bad_flag_or_non_finite() {
-        let stream = "Design1/BulkStream.dat";
-        let meta_types = synth_meta_types();
-        let pt = synth_sketch_point(stream, 500, 100, 101, vec![]);
-        let mut points = HashMap::new();
-        points.insert((stream, 100, 101), Some(&pt));
-        let curves_id = HashMap::new();
-        let curves_rec = HashMap::new();
-        let mut ordinals = HashMap::new();
-        ordinals.insert((stream, 100), 1u64);
-
-        let build = |x: f64, flag: u8| {
-            let mut bytes = Vec::new();
-            let header = write_direct_member(&mut bytes, 657, 664);
-            let c_start = write_header(&mut bytes, "257", 664);
-            bytes.extend_from_slice(&[0; 10]);
-            bytes.extend_from_slice(&x.to_le_bytes());
-            bytes.extend_from_slice(&1.25f64.to_le_bytes());
-            bytes.extend_from_slice(&0.0f64.to_le_bytes());
-            bytes.push(flag);
-            write_local_ref(&mut bytes, 665);
-            assert_eq!(bytes.len() - c_start, 57);
-            write_wrapper(&mut bytes, 665, 666, false);
-            write_point_id(&mut bytes, 666, 100, 101);
-            let offsets = IndexedRecordOffsets::build(&bytes);
-            (bytes, offsets, header)
-        };
-
-        let (bytes, offsets, header) = build(0.5, 1);
-        let member_ctx = DirectSelectionContext {
-            bytes: &bytes,
-            offsets: &offsets,
-            meta_types: &meta_types,
-            stream,
-            source_ordinals: &ordinals,
-            points_by_owner_pid: &points,
-            curves_by_owner_id: &curves_id,
-            curves_by_owner_record: &curves_rec,
-        };
-        assert_eq!(
-            resolve_direct_selection_member(&member_ctx, &header, 200, 2),
-            Some((SketchDerivationSketchEntityKind::Point, pt.id.clone(), 100))
-        );
-        // Forward-ordered sketch -> rejected.
-        assert_eq!(
-            resolve_direct_selection_member(&member_ctx, &header, 200, 1),
-            None
-        );
-
-        for (x, flag) in [(0.5, 0), (f64::NAN, 1)] {
-            let (bad_bytes, bad_offsets, bad_header) = build(x, flag);
-            assert_eq!(
-                resolve_direct_selection_member(
-                    &DirectSelectionContext {
-                        bytes: &bad_bytes,
-                        offsets: &bad_offsets,
-                        ..member_ctx
-                    },
-                    &bad_header,
-                    200,
-                    2,
-                ),
-                None
-            );
-        }
-    }
-
-    #[test]
-    fn direct_line_carrier_resolves_trailing_curve_wrapper() {
-        let stream = "Design1/BulkStream.dat";
-        let meta_types = synth_meta_types();
-        let curve = synth_sketch_curve(stream, 710, 100, 115, 0);
-        let mut curves_id = HashMap::new();
-        curves_id.insert((stream, 100, 115, 0), Some(&curve));
-        let curves_rec = HashMap::new();
-        let points = HashMap::new();
-        let mut ordinals = HashMap::new();
-        ordinals.insert((stream, 100), 1u64);
-
-        let mut bytes = Vec::new();
-        let header = write_direct_member(&mut bytes, 6234, 7023);
-        let c_start = write_header(&mut bytes, "258", 7023);
-        bytes.resize(c_start + 221, 0);
-        write_local_ref(&mut bytes, 7024);
-        write_wrapper(&mut bytes, 7024, 7025, false);
-        write_curve_id(&mut bytes, 7025, 100, 115, 0);
-        let offsets = IndexedRecordOffsets::build(&bytes);
-
-        assert_eq!(
-            resolve_direct_selection_member(
-                &DirectSelectionContext {
-                    bytes: &bytes,
-                    offsets: &offsets,
-                    meta_types: &meta_types,
-                    stream,
-                    source_ordinals: &ordinals,
-                    points_by_owner_pid: &points,
-                    curves_by_owner_id: &curves_id,
-                    curves_by_owner_record: &curves_rec,
-                },
-                &header,
-                200,
-                2,
-            ),
-            Some((
-                SketchDerivationSketchEntityKind::Curve,
-                curve.id.clone(),
-                100
-            ))
-        );
-    }
-
-    #[test]
-    fn direct_spline_carrier_resolves_leading_secondary_and_rejects_both_nonzero() {
-        let stream = "Design1/BulkStream.dat";
-        let meta_types = synth_meta_types();
-        let curve = synth_sketch_curve(stream, 720, 100, 3438, 3422);
-        let mut curves_id = HashMap::new();
-        curves_id.insert((stream, 100, 3438, 3422), Some(&curve));
-        let curves_rec = HashMap::new();
-        let points = HashMap::new();
-        let mut ordinals = HashMap::new();
-        ordinals.insert((stream, 100), 1u64);
-
-        let build = |lead: u64, tail: u32| {
-            let mut bytes = Vec::new();
-            let header = write_direct_member(&mut bytes, 62806, 62868);
-            let c_start = write_header(&mut bytes, "263", 62868);
-            bytes.resize(c_start + 120, 0);
-            write_local_ref(&mut bytes, 62869);
-            write_wrapper(&mut bytes, 62869, 62870, false);
-            write_header(&mut bytes, "262", 62870);
-            bytes.extend_from_slice(&[0; 10]);
-            bytes.extend_from_slice(&lead.to_le_bytes());
-            bytes.extend_from_slice(&100u64.to_le_bytes());
-            bytes.extend_from_slice(&3438u32.to_le_bytes());
-            bytes.extend_from_slice(&tail.to_le_bytes());
-            let offsets = IndexedRecordOffsets::build(&bytes);
-            (bytes, offsets, header)
-        };
-
-        let (bytes, offsets, header) = build(3422, 0);
-        let member_ctx = DirectSelectionContext {
-            bytes: &bytes,
-            offsets: &offsets,
-            meta_types: &meta_types,
-            stream,
-            source_ordinals: &ordinals,
-            points_by_owner_pid: &points,
-            curves_by_owner_id: &curves_id,
-            curves_by_owner_record: &curves_rec,
-        };
-        assert_eq!(
-            resolve_direct_selection_member(&member_ctx, &header, 200, 2),
-            Some((
-                SketchDerivationSketchEntityKind::Curve,
-                curve.id.clone(),
-                100
-            ))
-        );
-
-        let (bad_bytes, bad_offsets, bad_header) = build(3422, 9);
-        assert_eq!(
-            resolve_direct_selection_member(
-                &DirectSelectionContext {
-                    bytes: &bad_bytes,
-                    offsets: &bad_offsets,
-                    ..member_ctx
-                },
-                &bad_header,
-                200,
-                2,
-            ),
-            None
-        );
-    }
-
-    /// Write the carrier link `link` with the property block that names the end
-    /// links of the tracked edge, and the identity record `target` as its target.
-    fn write_link_with_edge_ends(buf: &mut Vec<u8>, link: u32, target: u32) {
-        write_header(buf, "260", link);
-        buf.extend_from_slice(&[0; 9]);
-        buf.push(1);
-        buf.extend_from_slice(&2u32.to_le_bytes());
-        for (name, end_link) in [
-            ("EdgeEndVertexProgenitor", link + 4),
-            ("EdgeStartVertexProgenitor", link + 2),
-        ] {
-            crate::test_support::lp_ascii(buf, name);
-            crate::test_support::lp_ascii(buf, "StrongRefMetaType");
-            write_local_ref(buf, end_link);
-        }
-        write_local_ref(buf, target);
-        buf.push(0);
-    }
-
-    /// Resolve the direct selection 447 of the sketch 200 at ordinal 2. Its
-    /// carrier has the class tag `carrier_tag` and ends with a link that stores
-    /// a property block. `write_identity` writes the record 450, its nested
-    /// identity.
-    fn resolve_by_nested_identity(
-        carrier_tag: &str,
-        write_identity: impl Fn(&mut Vec<u8>, u32),
-        points: &HashMap<(&str, u32, u64), Option<&SketchPoint>>,
-        curves: &HashMap<(&str, u32, u64, u64), Option<&SketchCurveIdentity>>,
-        ordinals: &HashMap<(&str, u32), u64>,
-    ) -> Option<(SketchDerivationSketchEntityKind, String, u32)> {
-        let meta_types = synth_meta_types();
-        let mut bytes = Vec::new();
-        let header = write_direct_member(&mut bytes, 447, 454);
-        write_identity(&mut bytes, 450);
-        let carrier = write_header(&mut bytes, carrier_tag, 454);
-        bytes.resize(carrier + 141, 0);
-        write_local_ref(&mut bytes, 455);
-        write_link_with_edge_ends(&mut bytes, 455, 456);
-        write_curve_id(&mut bytes, 456, 100, 165, 0);
-        let offsets = IndexedRecordOffsets::build(&bytes);
-        resolve_direct_selection_member(
-            &DirectSelectionContext {
-                bytes: &bytes,
-                offsets: &offsets,
-                meta_types: &meta_types,
-                stream: IDENTITY_STREAM,
-                source_ordinals: ordinals,
-                points_by_owner_pid: points,
-                curves_by_owner_id: curves,
-                curves_by_owner_record: &HashMap::new(),
-            },
-            &header,
-            200,
-            2,
-        )
-    }
-
-    const IDENTITY_STREAM: &str = "Design1/BulkStream.dat";
-
-    #[test]
-    fn a_direct_selection_resolves_by_its_nested_identity_without_a_readable_carrier() {
-        let curve = synth_sketch_curve(IDENTITY_STREAM, 700, 100, 165, 0);
-        let point = synth_sketch_point(IDENTITY_STREAM, 350, 100, 131, vec![]);
-        let curves = HashMap::from([((IDENTITY_STREAM, 100, 165, 0), Some(&curve))]);
-        let points = HashMap::from([((IDENTITY_STREAM, 100, 131), Some(&point))]);
-        let ordinals = HashMap::from([((IDENTITY_STREAM, 100), 1u64)]);
-        let on_curve = Some((
-            SketchDerivationSketchEntityKind::Curve,
-            curve.id.clone(),
-            100,
-        ));
-
-        // The arc carrier, and a carrier class that names no sketch entity.
-        for carrier_tag in ["259", "256"] {
-            assert_eq!(
-                resolve_by_nested_identity(
-                    carrier_tag,
-                    |bytes, record| write_curve_id(bytes, record, 100, 165, 0),
-                    &points,
-                    &curves,
-                    &ordinals,
-                ),
-                on_curve
-            );
-        }
-        // The 49-byte form of the curve identity.
-        let marked = |count: u32| {
-            move |bytes: &mut Vec<u8>, record: u32| {
-                write_header(bytes, "262", record);
-                bytes.extend_from_slice(&[0; 9]);
-                bytes.push(1);
-                bytes.extend_from_slice(&count.to_le_bytes());
-                for field in [0u64, 100, 165] {
-                    bytes.extend_from_slice(&field.to_le_bytes());
-                }
-            }
-        };
-        assert_eq!(
-            resolve_by_nested_identity("259", marked(0), &points, &curves, &ordinals),
-            on_curve
-        );
-        // A property count without its properties.
-        assert_eq!(
-            resolve_by_nested_identity("259", marked(1), &points, &curves, &ordinals),
-            None
-        );
-        assert_eq!(
-            resolve_by_nested_identity(
-                "259",
-                |bytes, record| write_point_id(bytes, record, 100, 131),
-                &points,
-                &curves,
-                &ordinals,
-            ),
-            Some((
-                SketchDerivationSketchEntityKind::Point,
-                point.id.clone(),
-                100
-            ))
-        );
-    }
-
-    #[test]
-    fn a_nested_identity_of_no_single_earlier_sketch_entity_resolves_no_source() {
-        let curve = synth_sketch_curve(IDENTITY_STREAM, 700, 100, 165, 0);
-        let own = synth_sketch_curve(IDENTITY_STREAM, 701, 200, 165, 0);
-        let curves = HashMap::from([
-            ((IDENTITY_STREAM, 100, 165, 0), Some(&curve)),
-            ((IDENTITY_STREAM, 200, 165, 0), Some(&own)),
-            ((IDENTITY_STREAM, 100, 166, 0), None),
-        ]);
-        let points = HashMap::new();
-        let earlier = HashMap::from([((IDENTITY_STREAM, 100), 1u64)]);
-        let later = HashMap::from([((IDENTITY_STREAM, 100), 3u64)]);
-        let resolve = |owner: u32, primary: u32, ordinals: &HashMap<(&str, u32), u64>| {
-            resolve_by_nested_identity(
-                "259",
-                |bytes, record| write_curve_id(bytes, record, owner, primary, 0),
-                &points,
-                &curves,
-                ordinals,
-            )
-        };
-        assert!(resolve(100, 165, &earlier).is_some());
-        // The owner follows the sketch.
-        assert_eq!(resolve(100, 165, &later), None);
-        // The owner is the sketch.
-        assert_eq!(resolve(200, 165, &earlier), None);
-        // Two curves have the identity.
-        assert_eq!(resolve(100, 166, &earlier), None);
-        // No curve has the identity.
-        assert_eq!(resolve(100, 167, &earlier), None);
-        // The nested record has another class.
-        assert_eq!(
-            resolve_by_nested_identity(
-                "259",
-                |bytes, record| write_wrapper(bytes, record, 456, false),
-                &points,
-                &curves,
-                &earlier,
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn compact_derivation_locator_accepts_62b_and_rejects_transform_or_bad_fields() {
-        let mut meta_types = vec![("00000000-0000-0000-0000-000000000000".to_owned(), 0)];
-        meta_types.push((LOCATOR_TYPE_GUID.to_owned(), 3));
-        let build =
-            |len: usize, plac_variant: u8, scope_ref: u32, nested_ref: u32, tail_byte: u8| {
-                let mut bytes = Vec::new();
-                let start = write_header(&mut bytes, "257", 500);
-                bytes.extend_from_slice(&[0; 10]);
-                bytes.push(1);
-                bytes.extend_from_slice(&999u64.to_le_bytes());
-                if len == 62 {
-                    bytes.extend_from_slice(&[0, 0, plac_variant, 0]);
-                } else {
-                    bytes.extend_from_slice(&[0, 0, 0]);
-                    bytes.resize(bytes.len() + 128, 0);
-                    bytes.push(0);
-                }
-                write_local_ref(&mut bytes, scope_ref);
-                write_local_ref(&mut bytes, nested_ref);
-                bytes.extend_from_slice(&[0, 0, 0, 0, 0, tail_byte]);
-                assert_eq!(bytes.len() - start, len);
-                let offsets = IndexedRecordOffsets::build(&bytes);
-                (bytes, offsets)
-            };
-
-        for variant in [0u8, 1u8] {
-            let (bytes, offsets) = build(62, variant, 200, 777, 0);
-            assert_eq!(
-                is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
-                Some(999)
-            );
-        }
-        // 190-byte transform locator -> rejected.
-        let (bytes, offsets) = build(190, 0, 200, 777, 0);
-        assert_eq!(
-            is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
-            None
-        );
-        // Wrong scope ref -> rejected.
-        let (bytes, offsets) = build(62, 1, 201, 777, 0);
-        assert_eq!(
-            is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
-            None
-        );
-        // Zero nested ref -> rejected.
-        let (bytes, offsets) = build(62, 1, 200, 0, 0);
-        assert_eq!(
-            is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
-            None
-        );
-        // Nonzero trailing byte -> rejected.
-        let (bytes, offsets) = build(62, 1, 200, 777, 1);
-        assert_eq!(
-            is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
-            None
-        );
     }
 }

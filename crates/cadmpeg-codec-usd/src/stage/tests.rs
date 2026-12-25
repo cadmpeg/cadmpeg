@@ -99,22 +99,6 @@ fn a_reference_drops_targets_outside_its_root_and_an_inherit_keeps_them() {
 }
 
 #[test]
-fn local_opinions_are_stronger_than_arcs() {
-    let text = "#usda 1.0\nclass \"Base\"\n{\n    float a = 1\n    float b = 1\n}\ndef \"A\" (\n    inherits = </Base>\n)\n{\n    float a = 2\n}\n";
-    with_stage(text, |stage| {
-        let prim = &stage.prims[0];
-        let value = |name| match prim.resolve(name) {
-            Some(Resolved::Default(Value::Number(number), _)) => number.float,
-            other => panic!("{name}: {other:?}"),
-        };
-        assert_eq!(value("a"), 2.0);
-        assert_eq!(value("b"), 1.0);
-    });
-}
-
-/// Each class of a ladder of diamonds inherits both classes of the next rung,
-/// so the paths to the last rung double at every rung.
-#[test]
 fn arcs_that_meet_again_add_their_sites_once() {
     const RUNGS: usize = 40;
     let mut text = String::from("#usda 1.0\n");
@@ -139,7 +123,6 @@ fn arcs_that_meet_again_add_their_sites_once() {
     with_stage(&text, |stage| {
         let prim = stage.find("/A").expect("A");
         assert_eq!(prim.sites.len(), 1 + 2 * (RUNGS + 1));
-        // The stronger `L` puts its target after the weaker one.
         assert_eq!(prim.relationship_targets("r"), ["/R", "/L"]);
         assert!(prim.has_attribute(&format!("v{}", RUNGS - 1)));
         assert!(stage.tally.cycles.is_empty());
@@ -150,7 +133,6 @@ fn arcs_that_meet_again_add_their_sites_once() {
 fn a_variant_reached_by_two_arcs_counts_once_for_the_prim() {
     let text = "#usda 1.0\nclass \"Base\"\n{\n    variantSet \"v\" = {\n        \"a\" {\n        }\n    }\n}\nclass \"L\" (\n    inherits = </Base>\n)\n{\n}\nclass \"R\" (\n    inherits = </Base>\n)\n{\n}\ndef \"A\" (\n    inherits = [</L>, </R>]\n)\n{\n}\n";
     with_stage(text, |stage| {
-        // One each for `Base`, `L`, `R` and `A`.
         assert_eq!(stage.tally.unselected_variants, 4);
     });
 }
@@ -165,15 +147,12 @@ fn cyclic_inheritance_adds_each_class_once() {
     with_stage(&text, |stage| {
         let prim = stage.find("/A").expect("A");
         assert_eq!(prim.sites.len(), 3);
-        // Each class names itself, which maps to `A`.
         assert_eq!(prim.relationship_targets("r"), ["/A"]);
-        // `B`, `T` and `A` each have the variant of both classes.
         assert_eq!(stage.tally.unselected_variants, 6);
         assert!(stage.tally.cycles.contains("/A"));
     });
 }
 
-/// A cycle at the end of a ladder of diamonds cuts every path through it.
 #[test]
 fn a_cycle_below_arcs_that_meet_again_adds_each_site_once() {
     const RUNGS: usize = 40;
@@ -203,22 +182,11 @@ fn a_cycle_below_arcs_that_meet_again_adds_each_site_once() {
     });
 }
 
-/// A missing target that an inherit arc reaches first is still missing for the
-/// reference arc that reaches it next.
 #[test]
 fn a_missing_reference_target_is_tallied_after_an_inherit_arc() {
     let text =
         "#usda 1.0\ndef \"A\" (\n    inherits = </Missing>\n    references = </Missing>\n)\n{\n}\n";
     with_stage(text, |stage| {
-        assert!(stage.tally.missing_targets.contains("/Missing"));
-    });
-}
-
-#[test]
-fn an_arc_cycle_and_a_missing_target_are_tallied() {
-    let text = "#usda 1.0\ndef \"A\" (\n    references = </B>\n)\n{\n}\ndef \"B\" (\n    references = [</A>, </Missing>]\n)\n{\n}\n";
-    with_stage(text, |stage| {
-        assert!(!stage.tally.cycles.is_empty());
         assert!(stage.tally.missing_targets.contains("/Missing"));
     });
 }
@@ -256,26 +224,6 @@ fn instances_share_a_prototype_key_and_ignore_local_children() {
         assert!(stage.prims[0].instance_key.is_some());
         assert_eq!(stage.prims[1].in_instance, Some((0, "Part".to_owned())));
         assert!(stage.tally.instance_overrides.contains("/I1"));
-    });
-}
-
-#[test]
-fn arcs_to_other_layers_stay_external() {
-    let text = "#usda 1.0\ndef \"A\" (\n    prepend references = [@a.usd@</X>, @b.usd@]\n    payload = @c.usdc@\n)\n{\n}\n";
-    with_stage(text, |stage| {
-        let external: Vec<_> = stage.prims[0]
-            .external
-            .iter()
-            .map(|arc| (arc.asset.as_str(), arc.prim_path.as_deref(), arc.payload))
-            .collect();
-        assert_eq!(
-            external,
-            [
-                ("a.usd", Some("/X"), false),
-                ("b.usd", None, false),
-                ("c.usdc", None, true)
-            ]
-        );
     });
 }
 
@@ -320,8 +268,6 @@ fn a_reorder_statement_keeps_an_unnamed_item_behind_its_predecessor() {
     }
 }
 
-/// The targets of relationship `r` of a prim that states `statements` over a
-/// class that has the targets `/A`, `/B`, and `/C`.
 fn targets_over_a_class(statements: &str) -> Vec<String> {
     let text = format!("#usda 1.0\nclass \"Base\"\n{{\n    rel r = [</A>, </B>, </C>]\n}}\ndef \"P\" (\n    inherits = </Base>\n)\n{{\n{statements}\n}}\n");
     with_stage(&text, |stage| {

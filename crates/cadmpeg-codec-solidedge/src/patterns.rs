@@ -48,9 +48,10 @@ use crate::features::feature_id;
 use crate::features::feature_indices;
 use crate::features::function_name;
 use crate::features::function_span;
-use crate::features::part_groups::{mirror_group as mirror_group_of, MirrorGroup};
+use crate::features::part_groups::mirror_group as mirror_group_of;
 use crate::features::Kind;
 use crate::features::Listed;
+use crate::features::ListedIndex;
 use crate::features::GROUP_CLASS;
 use crate::layout::{
     arc_2d, dummy_fast_pattern_slots, fast_mirror_seed_list, fast_mirror_slots,
@@ -64,7 +65,6 @@ use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
 
 /// The function of the part that stores a pattern's profile (§8.1).
 const FAST_PATTERN_FUNCTION: &str = "JMFastPatternFunction";
-/// The function of a fast-mirror part.
 const FAST_MIRROR_FUNCTION: &str = "JMFastMirrorFunction";
 /// The function of a body-pattern part (§8.1).
 const BODY_PATTERN_FUNCTION: &str = "JMBodyPatternFunction";
@@ -79,13 +79,9 @@ const MIRROR_FUNCTION: &[u8] = b"JMMirrorCopyFunction\0";
 const SMART_PATTERN_FUNCTION: &[u8] = b"JMSmartPatternFunction\0";
 /// The counted function name of a user-defined multi-hole group (§8.3).
 const USER_DEFINED_PATTERN_FUNCTION: &[u8] = b"JMUserDefinedPatternFunction\0";
-/// The class of the pattern parameters.
 const PATTERN_2D_CLASS: &str = "CLSID_JPattern2d";
-/// The class of a profile object.
 const PROFILE_CLASS: &str = "CLSID_JProfile";
-/// The class of a 3D curve pattern driver.
 const PATTERN_3D_CURVE_CLASS: &str = "CLSID_JMPattern3dCurve";
-/// The classes of the sketch geometry a pattern references.
 const LINE_CLASS: &str = "CLSID_JLine2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
 /// Object offset of the word that precedes the mirror plane identifier for a
@@ -104,6 +100,7 @@ const FAST_SEED_STRIDE: usize = 20;
 
 #[derive(Clone, Copy)]
 struct CarrierSeedLayout {
+    name: &'static str,
     tag: usize,
     count: usize,
     mark: usize,
@@ -112,6 +109,7 @@ struct CarrierSeedLayout {
 }
 
 const FAST_MIRROR_SEED_LAYOUT: CarrierSeedLayout = CarrierSeedLayout {
+    name: "fast-mirror",
     tag: fast_mirror_seed_list::TAG,
     count: fast_mirror_seed_list::COUNT,
     mark: fast_mirror_seed_list::MARK,
@@ -120,6 +118,7 @@ const FAST_MIRROR_SEED_LAYOUT: CarrierSeedLayout = CarrierSeedLayout {
 };
 
 const FAST_PATTERN_SEED_LAYOUT: CarrierSeedLayout = CarrierSeedLayout {
+    name: "fast-pattern",
     tag: fast_pattern_seed_list::TAG,
     count: fast_pattern_seed_list::COUNT,
     mark: fast_pattern_seed_list::MARK,
@@ -141,7 +140,6 @@ const LIST_TERMINATOR: u32 = 0;
 /// Word between the seed identifiers and the result list in a smart pattern
 /// group (§8.3).
 const SMART_RESULTS_SEPARATOR: u32 = 1;
-/// The class of a mirror plane and of a limiting plane.
 pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 
 /// The class GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in stored byte
@@ -158,7 +156,6 @@ const FIRST_STEP_AFTER_GUID: usize = 34;
 const SECOND_STEP_AFTER_GUID: usize = 42;
 /// Bytes by which the parameters of the older pattern object come earlier (§8.1).
 const OLDER_PARAMETER_SHIFT: usize = 8;
-/// Tolerance in radians when comparing `count * step` against a full turn.
 const FULL_TURN_TOLERANCE: f64 = 1e-4;
 /// The pattern kinds (§8.1).
 const KIND_RECTANGULAR: u32 = 1;
@@ -167,10 +164,8 @@ const KIND_CIRCULAR: u32 = 2;
 /// The first two words of a reference triple (§8.1).
 const REFERENCE_TAG: u32 = 0x10;
 const REFERENCE_MARK: u32 = 0x8000_0000;
-/// Bytes of one word, and of one reference triple.
 const WORD: usize = 4;
 const TRIPLE: usize = 12;
-/// Bytes of one `f64`.
 const REAL: usize = 8;
 
 /// Operands of a listed `JMSmartPatternFunction` group (§8.3).
@@ -186,33 +181,6 @@ fn word(object: &Object<'_>, at: usize, what: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("the group object is too short for the {what}"))
 }
 
-/// First position and kind of each listed object for indexed seed lookups.
-struct ListedIndex<'a> {
-    positions: BTreeMap<u32, usize>,
-    kinds: BTreeMap<u32, &'a Kind>,
-}
-
-impl<'a> ListedIndex<'a> {
-    fn from_listed(listed: &'a [Listed]) -> Self {
-        let mut positions = BTreeMap::new();
-        let mut kinds = BTreeMap::new();
-        for (index, entry) in listed.iter().enumerate() {
-            positions.entry(entry.object).or_insert(index);
-            kinds.insert(entry.object, &entry.kind);
-        }
-        Self { positions, kinds }
-    }
-
-    /// Whether the list names `object` before it names `other`.
-    fn lists_before(&self, object: u32, other: u32) -> bool {
-        self.positions.get(&object).is_some_and(|at| {
-            self.positions
-                .get(&other)
-                .is_none_or(|other_at| at < other_at)
-        })
-    }
-}
-
 /// The identifier of a reference triple `(0x10, 0x80000000, id)` at `at`.
 fn reference_triple_id(bytes: &[u8], at: usize) -> Option<u32> {
     let mark = at.checked_add(WORD)?;
@@ -222,7 +190,6 @@ fn reference_triple_id(bytes: &[u8], at: usize) -> Option<u32> {
     .then(|| View::u32_le_at(bytes, id))?
 }
 
-/// The offset after a `u32`-counted NUL-terminated ASCII name at `at`.
 fn after_counted_name(bytes: &[u8], at: usize) -> Option<usize> {
     let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let start = at.checked_add(WORD)?;
@@ -230,7 +197,6 @@ fn after_counted_name(bytes: &[u8], at: usize) -> Option<usize> {
     (bytes.get(start..end)?.last() == Some(&0)).then_some(end)
 }
 
-/// Check the three header words at `at`.
 fn header_words_match(bytes: &[u8], at: usize, expected: [u32; 3]) -> bool {
     expected.iter().enumerate().all(|(index, &value)| {
         index
@@ -241,9 +207,6 @@ fn header_words_match(bytes: &[u8], at: usize, expected: [u32; 3]) -> bool {
     })
 }
 
-/// Advance past `count` counted names starting at `start`, checking the
-/// separator words after each entry. Entries before the last carry `[1, 1]`;
-/// the last carries `last_sep`.
 fn read_separator_names(
     bytes: &[u8],
     start: usize,
@@ -460,45 +423,6 @@ pub(crate) fn user_defined_hole_group_parts(
         .then_some(parts)
 }
 
-/// The feature `id` names, listed before the group object `group`.
-fn seed_of(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed: &ListedIndex<'_>,
-    group: u32,
-    id: u32,
-) -> Result<u32, String> {
-    let cutoff = listed.positions.get(&group).copied();
-    let readable = listed
-        .positions
-        .get(&id)
-        .is_some_and(|&pos| cutoff.is_none_or(|limit| pos < limit))
-        && !matches!(
-            listed.kinds.get(&id),
-            Some(Kind::Folder(_) | Kind::Unreadable)
-        );
-    if readable {
-        Ok(id)
-    } else {
-        let (_, class) = named(cluster, types, id, "seed")?;
-        Err(format!(
-            "the seed {id:#x} of class {class} is not a readable feature listed before the group"
-        ))
-    }
-}
-
-fn seeds(ids: &[u32]) -> Result<PatternSeeds, String> {
-    let features = input_selection(
-        ids.iter()
-            .map(|&id| PickTarget::FeatureResult(feature_id(id))),
-        "the seed selection is invalid",
-    )?;
-    Ok(PatternSeeds::Features {
-        features,
-        method: None,
-    })
-}
-
 fn pattern(seeds: PatternSeeds, layout: PatternLayout) -> FeatureOperation {
     FeatureOperation::Pattern(Box::new(Pattern {
         seeds,
@@ -514,8 +438,6 @@ fn finite_point(at: Vector3) -> Result<FinitePoint3, String> {
         .ok_or_else(|| "a stored point is not finite".to_owned())
 }
 
-/// The reference triples of a pattern object that name a curve of `class`, as
-/// the curve objects in stored order.
 fn referenced<'a>(
     cluster: &Cluster<'a>,
     types: &TypeTable,
@@ -541,7 +463,6 @@ fn referenced<'a>(
     found
 }
 
-/// The unit model-space direction from the profile point `from` to `to`.
 fn run_direction(
     frame: &FrameValue,
     from: [f64; 2],
@@ -561,7 +482,6 @@ fn run_direction(
     })
 }
 
-/// The profile coordinates stored at `at` and `at` + 8.
 fn pair(object: &Object<'_>, at: usize, what: &str) -> Result<[f64; 2], String> {
     let second = at
         .checked_add(REAL)
@@ -623,7 +543,6 @@ fn seed_offset(group: &Object<'_>, part: u32) -> usize {
     }
 }
 
-/// The profile frame and sole `CLSID_JPattern2d` member of profile `profile`.
 fn pattern_2d_of_profile<'a>(
     cluster: &Cluster<'a>,
     types: &TypeTable,
@@ -644,66 +563,54 @@ fn pattern_2d_of_profile<'a>(
     Ok((frame, object))
 }
 
-/// Resolve `raw_seeds` to readable timeline features strictly before `group`,
-/// preserving stored order and removing exact duplicates.
-fn resolve_ordered_seeds(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed: &ListedIndex<'_>,
-    group: u32,
-    raw_seeds: Vec<u32>,
+/// The seed identifiers that a carrier part states: its seed list, or without
+/// one the seed slot of the wrapper or of the group (§8.1).
+fn carrier_seeds(
+    group: &Object<'_>,
+    carrier: &CarrierPart<'_>,
+    layout: Option<CarrierSeedLayout>,
 ) -> Result<Vec<u32>, String> {
-    let mut seen = BTreeSet::new();
-    let mut ids = Vec::with_capacity(raw_seeds.len());
-    for raw in raw_seeds {
-        let id = seed_of(cluster, types, listed, group, raw)?;
-        if seen.insert(id) {
-            ids.push(id);
+    if let Some(layout) = layout {
+        match carrier_seed_list(&carrier.part, carrier.end, layout) {
+            CarrierSeedList::Seeds(list) => return Ok(list),
+            CarrierSeedList::Empty => {
+                return Err(format!("the {} carrier lists no seed feature", layout.name))
+            }
+            CarrierSeedList::Invalid => {
+                return Err(format!(
+                    "the {} carrier seed list does not read",
+                    layout.name
+                ))
+            }
+            CarrierSeedList::Absent => {}
         }
     }
-    Ok(ids)
+    let seed = match carrier.seed_override {
+        Some(seed) => seed,
+        None => word(group, seed_offset(group, carrier.part.id), "seed")?,
+    };
+    Ok(vec![seed])
 }
 
 /// The pattern of a group whose `JMFastPatternFunction` or
 /// `JMBodyPatternFunction` part is `part` (§8.1).
 fn read_pattern(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed: &ListedIndex<'_>,
+    seeds: &Seeds<'_, '_>,
     group: &Object<'_>,
-    part: &Object<'_>,
-    end: usize,
-    seed_override: Option<u32>,
+    carrier: &CarrierPart<'_>,
 ) -> Result<(FeatureOperation, Option<u8>), String> {
-    let seed_layout = (function_name(part).as_deref() == Some(FAST_PATTERN_FUNCTION))
-        .then_some(FAST_PATTERN_SEED_LAYOUT);
-    let raw_seeds = match seed_layout.map(|layout| carrier_seed_list(part, end, layout)) {
-        Some(CarrierSeedList::Empty) => {
-            return Err("the fast-pattern carrier lists no seed feature".to_owned());
-        }
-        Some(CarrierSeedList::Invalid) => {
-            return Err("the fast-pattern carrier seed list does not read".to_owned());
-        }
-        Some(CarrierSeedList::Seeds(list)) => list,
-        Some(CarrierSeedList::Absent) | None => {
-            let raw_seed = match seed_override {
-                Some(seed) => seed,
-                None => word(group, seed_offset(group, part.id), "seed")?,
-            };
-            vec![raw_seed]
-        }
-    };
-    let ids = resolve_ordered_seeds(cluster, types, listed, group.id, raw_seeds)?;
-    let profile = slot(part, end, PROFILE_AFTER_NAME_SHORT)?;
+    let Seeds { cluster, types, .. } = *seeds;
+    let layout = (carrier.function == FAST_PATTERN_FUNCTION).then_some(FAST_PATTERN_SEED_LAYOUT);
+    let stored = carrier_seeds(group, carrier, layout)?;
+    let seeds = seeds.selection(group.id, stored)?;
+    let profile = slot(&carrier.part, carrier.end, PROFILE_AFTER_NAME_SHORT)?;
     let (frame, object) = pattern_2d_of_profile(cluster, types, profile)?;
-    let seeds = seeds(&ids)?;
     let base = parameter_base(types, &object)?;
     let (layout, arc_direction) =
         sketch_layout_with_direction(cluster, types, &frame, &object, base)?;
     Ok((pattern(seeds, layout), arc_direction))
 }
 
-/// The total number of instances stated by a linear or circular layout.
 fn expected_instances(layout: &PatternLayout) -> Option<usize> {
     match layout {
         PatternLayout::Linear(linear) => {
@@ -735,13 +642,11 @@ fn expected_instances(layout: &PatternLayout) -> Option<usize> {
 /// The pattern of a listed `JMSmartPatternFunction` group whose driver at
 /// `name_end + 68` is a `CLSID_JProfile` with one `CLSID_JPattern2d` (§8.3).
 fn read_smart_pattern(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed: &ListedIndex<'_>,
+    seeds: &Seeds<'_, '_>,
     group: &Object<'_>,
     smart: &SmartPattern,
-    prior: &CopyIndex,
 ) -> Result<(FeatureOperation, Option<u8>), String> {
+    let Seeds { cluster, types, .. } = *seeds;
     let driver_id = slot(group, smart.name_end, smart_pattern_driver::DRIVER)
         .map_err(|reason| format!("smart pattern driver slot at name end + 68: {reason}"))?;
     let (_, class) = named(cluster, types, driver_id, "smart pattern driver")?;
@@ -764,8 +669,8 @@ fn read_smart_pattern(
             smart.occurrences
         ));
     }
-    let ids = resolve_seeds(cluster, types, listed, group.id, smart.seeds.clone(), prior)?;
-    Ok((pattern(seeds(&ids)?, layout), arc_direction))
+    let seeds = seeds.selection(group.id, smart.seeds.clone())?;
+    Ok((pattern(seeds, layout), arc_direction))
 }
 
 /// The offset `E` of the parameters of a part pattern's pattern-2d object: the
@@ -824,7 +729,6 @@ fn sketch_layout_with_direction(
             let [first, second, ..] = lines.as_slice() else {
                 return Err("a rectangular pattern references fewer than two lines".to_owned());
             };
-            // One row with no spacing has no second run.
             let second = if second_count == 1 && second_step == 0.0 {
                 None
             } else {
@@ -886,21 +790,6 @@ fn sketch_layout_with_direction(
     }
 }
 
-/// The seed count of a mirror group and the bytes of its seed list (§8.2).
-fn mirror_seed_count(group: &Object<'_>) -> Result<(usize, usize), String> {
-    let count = usize::try_from(word(group, mirror_group::SEED_COUNT, "seed count")?)
-        .map_err(|_| "the seed count does not fit".to_owned())?;
-    if count == 0 {
-        return Err("the mirror has no seed".to_owned());
-    }
-    let bytes = count
-        .checked_mul(WORD)
-        .ok_or_else(|| "a seed offset overflows".to_owned())?;
-    Ok((count, bytes))
-}
-
-/// Index of copy parts created by earlier listed mirror and smart-pattern
-/// groups, built incrementally in timeline order for `O(log n)` seed lookup.
 struct CopyIndex {
     owners: Vec<(u32, &'static str, BTreeSet<u32>)>,
     by_part: BTreeMap<u32, Option<usize>>,
@@ -932,73 +821,103 @@ impl CopyIndex {
     }
 }
 
-/// Resolve stored seed identifiers into listed feature identifiers before
-/// `group`. Copies made by an earlier mirror or smart pattern stand for that
-/// group when all of them are present in `stored` (§8.2, §8.3).
-fn resolve_seeds(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed: &ListedIndex<'_>,
-    group: u32,
-    stored: Vec<u32>,
-    prior: &CopyIndex,
-) -> Result<Vec<u32>, String> {
-    let distinct = stored.iter().copied().collect::<BTreeSet<_>>();
-    let mut ids = Vec::new();
-    let mut read = BTreeSet::new();
-    let mut stated = BTreeSet::new();
-    for id in stored.into_iter().filter(|&id| read.insert(id)) {
-        let copied = if listed.positions.contains_key(&id) {
-            None
-        } else {
-            prior.owner_of(id)
-        };
-        let seed = match copied {
-            Some((owner, _, copies)) if copies.is_subset(&distinct) => owner,
-            Some((owner, kind, copies)) => {
-                return Err(format!(
-                    "the seed {id:#x} is one of {} copies of the {kind} {owner:#x}, and the \
-                     others are not all seeds",
-                    copies.len()
-                ))
-            }
-            None => seed_of(cluster, types, listed, group, id)?,
-        };
-        if stated.insert(seed) {
-            ids.push(seed);
+/// What a stored seed identifier of a group is resolved against.
+struct Seeds<'a, 'b> {
+    cluster: &'a Cluster<'b>,
+    types: &'a TypeTable,
+    listed: &'a ListedIndex<'a>,
+    prior: CopyIndex,
+}
+
+impl Seeds<'_, '_> {
+    /// The seed features of `group` that the identifiers `stored` name, in
+    /// stored order without repeats. A folder stands for its members. Copies
+    /// made by an earlier mirror or smart pattern stand for that group when
+    /// all of them are present in `stored` (§8.2, §8.3).
+    fn resolve(&self, group: u32, stored: Vec<u32>) -> Result<Vec<u32>, String> {
+        let mut distinct = BTreeSet::new();
+        let mut members = Vec::with_capacity(stored.len());
+        for id in stored {
+            let named = match self.listed.kind(id) {
+                Some(Kind::Folder(Some(members))) if !members.is_empty() => members.as_slice(),
+                _ => &[id],
+            };
+            members.extend(named.iter().copied().filter(|&id| distinct.insert(id)));
         }
+        let mut ids = Vec::with_capacity(members.len());
+        let mut stated = BTreeSet::new();
+        for id in members {
+            let copied = if self.listed.contains(id) {
+                None
+            } else {
+                self.prior.owner_of(id)
+            };
+            let seed = match copied {
+                Some((owner, _, copies)) if copies.is_subset(&distinct) => owner,
+                Some((owner, kind, copies)) => {
+                    return Err(format!(
+                        "the seed {id:#x} is one of {} copies of the {kind} {owner:#x}, and the \
+                         others are not all seeds",
+                        copies.len()
+                    ))
+                }
+                None => self.listed_before(group, id)?,
+            };
+            if stated.insert(seed) {
+                ids.push(seed);
+            }
+        }
+        Ok(ids)
     }
-    Ok(ids)
+
+    /// The feature `id` names, listed before the group object `group`.
+    fn listed_before(&self, group: u32, id: u32) -> Result<u32, String> {
+        if self.listed.lists_before(id, group)
+            && !matches!(
+                self.listed.kind(id),
+                Some(Kind::Folder(_) | Kind::Unreadable)
+            )
+        {
+            return Ok(id);
+        }
+        let (_, class) = named(self.cluster, self.types, id, "seed")?;
+        Err(format!(
+            "the seed {id:#x} of class {class} is not a readable feature listed before the group"
+        ))
+    }
+
+    /// The seeds of the pattern `group` that the identifiers `stored` name.
+    fn selection(&self, group: u32, stored: Vec<u32>) -> Result<PatternSeeds, String> {
+        let features = input_selection(
+            self.resolve(group, stored)?
+                .into_iter()
+                .map(|id| PickTarget::FeatureResult(feature_id(id))),
+            "the seed selection is invalid",
+        )?;
+        Ok(PatternSeeds::Features {
+            features,
+            method: None,
+        })
+    }
 }
 
-/// The seed features of a mirror group, in stored order, and the offset of
-/// the plane identifier that follows them (§8.2). The copies that an earlier
-/// mirror or smart pattern made stand for that group when all of them are seeds.
-fn mirror_seeds(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed: &ListedIndex<'_>,
-    group: &Object<'_>,
-    prior: &CopyIndex,
-) -> Result<(Vec<u32>, usize), String> {
-    let (count, bytes) = mirror_seed_count(group)?;
-    let overflow = || "a seed offset overflows".to_owned();
-    let plane_at = MIRROR_PLANE_BASE.checked_add(bytes).ok_or_else(overflow)?;
-    let mut stored = Vec::new();
-    for index in 0..count {
-        let at = index
-            .checked_mul(WORD)
-            .and_then(|offset| offset.checked_add(mirror_group::FIRST_SEED))
-            .ok_or_else(overflow)?;
-        stored.push(word(group, at, "seed")?);
+/// The stored seed identifiers of a mirror group and the offset of the plane
+/// identifier that follows them (§8.2).
+fn mirror_seeds(group: &Object<'_>) -> Result<(Vec<u32>, usize), String> {
+    let count = usize::try_from(word(group, mirror_group::SEED_COUNT, "seed count")?)
+        .map_err(|_| "the seed count does not fit".to_owned())?;
+    if count == 0 {
+        return Err("the mirror has no seed".to_owned());
     }
-    let ids = resolve_seeds(cluster, types, listed, group.id, stored, prior)?;
-    Ok((ids, plane_at))
+    let plane_at = count
+        .checked_mul(WORD)
+        .and_then(|bytes| MIRROR_PLANE_BASE.checked_add(bytes))
+        .ok_or_else(|| "a seed offset overflows".to_owned())?;
+    let stored = read_u32_list(group.bytes, mirror_group::FIRST_SEED, count)
+        .ok_or_else(|| "the group object is too short for the seed".to_owned())?;
+    Ok((stored, plane_at))
 }
 
-/// The layout of the mirror `group` about the reference plane `plane`. A plane
-/// that the navigator lists before the group is the datum that the mirror
-/// follows.
 fn mirror_layout(
     listed: &ListedIndex<'_>,
     group: &Object<'_>,
@@ -1023,48 +942,32 @@ fn mirror_layout(
     }))
 }
 
-/// The mirror of a group (§8.2).
+/// The mirror of `group` that reads the seed identifiers `stored` and the
+/// reference plane object `plane` (§4.2, §8.2).
 fn read_mirror(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed: &ListedIndex<'_>,
+    seeds: &Seeds<'_, '_>,
     group: &Object<'_>,
-    prior: &CopyIndex,
+    stored: Vec<u32>,
+    plane: u32,
 ) -> Result<FeatureOperation, String> {
-    let (ids, plane_at) = mirror_seeds(cluster, types, listed, group, prior)?;
+    let seeds_read = seeds.selection(group.id, stored)?;
     let plane = named_of_class(
-        cluster,
-        types,
-        word(group, plane_at, "mirror plane")?,
+        seeds.cluster,
+        seeds.types,
+        plane,
         "mirror plane",
         PLANE_CLASS,
     )?;
-    let layout = mirror_layout(listed, group, &plane)?;
-    Ok(pattern(seeds(&ids)?, layout))
+    let layout = mirror_layout(seeds.listed, group, &plane)?;
+    Ok(pattern(seeds_read, layout))
 }
 
-/// The mirror of a group that stores its seeds and plane after its own
-/// function name (§4.2). A seed that is a folder stands for its members.
-fn read_own_mirror(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed: &ListedIndex<'_>,
-    group: &Object<'_>,
-    mirror: &MirrorGroup,
-) -> Result<FeatureOperation, String> {
-    let mut ids = Vec::new();
-    for &seed in &mirror.seeds {
-        let members = match listed.kinds.get(&seed) {
-            Some(Kind::Folder(Some(members))) => Some(members.as_slice()),
-            _ => None,
-        };
-        for &id in members.unwrap_or(&[seed]) {
-            ids.push(seed_of(cluster, types, listed, group.id, id)?);
-        }
-    }
-    let plane = named_of_class(cluster, types, mirror.plane, "mirror plane", PLANE_CLASS)?;
-    let layout = mirror_layout(listed, group, &plane)?;
-    Ok(pattern(seeds(&ids)?, layout))
+/// The mirror of a group that stores its seeds and plane at fixed offsets
+/// (§8.2).
+fn read_copy_mirror(seeds: &Seeds<'_, '_>, group: &Object<'_>) -> Result<FeatureOperation, String> {
+    let (stored, plane_at) = mirror_seeds(group)?;
+    let plane = word(group, plane_at, "mirror plane")?;
+    read_mirror(seeds, group, stored, plane)
 }
 
 struct CarrierPart<'a> {
@@ -1204,50 +1107,17 @@ fn carrier_seed_list(part: &Object<'_>, end: usize, layout: CarrierSeedLayout) -
     CarrierSeedList::Seeds(seeds)
 }
 
+/// The mirror of a group whose `JMFastMirrorFunction` part is `carrier`
+/// (§8.2).
 fn read_fast_mirror(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed: &ListedIndex<'_>,
+    seeds: &Seeds<'_, '_>,
     group: &Object<'_>,
-    part: &Object<'_>,
-    end: usize,
-    seed_override: Option<u32>,
+    carrier: &CarrierPart<'_>,
 ) -> Result<FeatureOperation, String> {
-    let ids = match carrier_seed_list(part, end, FAST_MIRROR_SEED_LAYOUT) {
-        CarrierSeedList::Empty => {
-            return Err("the fast-mirror carrier lists no seed feature".to_owned());
-        }
-        CarrierSeedList::Invalid => {
-            return Err("the fast-mirror carrier seed list does not read".to_owned());
-        }
-        CarrierSeedList::Seeds(list) => {
-            resolve_ordered_seeds(cluster, types, listed, group.id, list)?
-        }
-        CarrierSeedList::Absent => {
-            let seed = match seed_override {
-                Some(seed) => seed_of(cluster, types, listed, group.id, seed)?,
-                None => seed_of(
-                    cluster,
-                    types,
-                    listed,
-                    group.id,
-                    word(group, pattern_group::SEED, "seed slot at 337")?,
-                )
-                .map_err(|reason| format!("seed slot at 337: {reason}"))?,
-            };
-            vec![seed]
-        }
-    };
-    let plane_id = slot(part, end, fast_mirror_slots::PLANE)
+    let stored = carrier_seeds(group, carrier, Some(FAST_MIRROR_SEED_LAYOUT))?;
+    let plane = slot(&carrier.part, carrier.end, fast_mirror_slots::PLANE)
         .map_err(|reason| format!("plane slot at name end + 68: {reason}"))?;
-    let (plane, class) = named(cluster, types, plane_id, "plane slot at name end + 68")?;
-    if class != PLANE_CLASS {
-        return Err(format!(
-            "the plane slot at name end + 68 names class {class}"
-        ));
-    }
-    let layout = mirror_layout(listed, group, &plane)?;
-    Ok(pattern(seeds(&ids)?, layout))
+    read_mirror(seeds, group, stored, plane)
 }
 
 /// The copy-list identifier and `(seed, copy)` pairs of a
@@ -1356,19 +1226,16 @@ fn smart_pattern_instance_index(
     }
 }
 
-/// The structured face name of a seed referenced by a mirror or smart pattern
-/// copy, resolving nested copies recursively through `links`. Returns `None`
-/// for profiles, folders, and unlisted objects.
 fn pattern_seed_name(
     seed_id: u32,
     links: &ProducerLinks,
-    listed_kinds: &BTreeMap<u32, &Kind>,
+    listed: &ListedIndex<'_>,
     blend_features: &BTreeSet<cadmpeg_ir::design::ids::FeatureId>,
 ) -> Option<TopoName> {
     if let Some(link) = links.get(seed_id) {
         return Some(link.to_topo_name(blend_features));
     }
-    let kind = *listed_kinds.get(&seed_id)?;
+    let kind = listed.kind(seed_id)?;
     match kind {
         Kind::Function(_) | Kind::Construction(_) | Kind::Group => {
             let fid = feature_id(seed_id);
@@ -1395,12 +1262,10 @@ enum GroupLinkSource<'a> {
     },
 }
 
-/// Record non-timeline carrier and copy object links for `group` in
-/// `producer_links`.
 fn record_group_links(
     cluster: &Cluster<'_>,
     types: &TypeTable,
-    listed_kinds: &BTreeMap<u32, &Kind>,
+    listed: &ListedIndex<'_>,
     blend_features: &BTreeSet<cadmpeg_ir::design::ids::FeatureId>,
     group: &Object<'_>,
     source: GroupLinkSource<'_>,
@@ -1412,7 +1277,7 @@ fn record_group_links(
             carrier,
             is_mirror_op,
         } => {
-            if listed_kinds.contains_key(&carrier.part.id) {
+            if listed.contains(carrier.part.id) {
                 return;
             }
             let single_seed = (carrier.function == FAST_MIRROR_FUNCTION && is_mirror_op)
@@ -1430,7 +1295,7 @@ fn record_group_links(
                 })
                 .flatten();
             let link = match single_seed
-                .and_then(|id| pattern_seed_name(id, producer_links, listed_kinds, blend_features))
+                .and_then(|id| pattern_seed_name(id, producer_links, listed, blend_features))
             {
                 Some(of) => ProducerLink::Instance {
                     group: group_fid,
@@ -1453,12 +1318,12 @@ fn record_group_links(
                 };
                 let instance = smart_pattern_instance_index(operation, result_idx, arc_direction);
                 for (&seed_id, &copy_id) in smart.seeds.iter().zip(&parts) {
-                    if listed_kinds.contains_key(&copy_id) {
+                    if listed.contains(copy_id) {
                         continue;
                     }
                     let link = match (
                         instance.as_ref(),
-                        pattern_seed_name(seed_id, producer_links, listed_kinds, blend_features),
+                        pattern_seed_name(seed_id, producer_links, listed, blend_features),
                     ) {
                         (Some(instance), Some(of)) => ProducerLink::Instance {
                             group: group_fid.clone(),
@@ -1495,7 +1360,7 @@ fn record_group_links(
             });
             for (seed_id, copy_id) in entries {
                 let link = if is_mirror_op && paired_by_function {
-                    match pattern_seed_name(seed_id, producer_links, listed_kinds, blend_features) {
+                    match pattern_seed_name(seed_id, producer_links, listed, blend_features) {
                         Some(of) => ProducerLink::Instance {
                             group: group_fid.clone(),
                             instance: InstanceIndex(vec![1]),
@@ -1516,10 +1381,6 @@ fn record_group_links(
     }
 }
 
-/// State the operation of each pattern and mirror group that reads, and return
-/// non-timeline carrier and copy object links for face naming. A group that
-/// does not read keeps its unresolved operation and adds
-/// `feature.pattern-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1537,7 +1398,12 @@ pub(crate) fn project(
         .collect();
     let listed_ids: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
     let listed_index = ListedIndex::from_listed(listed);
-    let mut prior = CopyIndex::new();
+    let mut seeds = Seeds {
+        cluster,
+        types,
+        listed: &listed_index,
+        prior: CopyIndex::new(),
+    };
     let mut producer_links = ProducerLinks::default();
     for entry in listed.iter().filter(|entry| entry.kind == Kind::Group) {
         let Some(group) = cluster.object(entry.object) else {
@@ -1554,84 +1420,38 @@ pub(crate) fn project(
         let (read, what, wrapped_fast_mirror) = match group_function_part(cluster, types, &group) {
             Err(reason) => (Err(reason), "pattern wrapper", false),
             Ok(Some(carrier)) => {
-                let res = match carrier.function.as_str() {
-                    FAST_MIRROR_FUNCTION => (
-                        read_fast_mirror(
-                            cluster,
-                            types,
-                            &listed_index,
-                            &group,
-                            &carrier.part,
-                            carrier.end,
-                            carrier.seed_override,
-                        ),
+                let res = if carrier.function == FAST_MIRROR_FUNCTION {
+                    (
+                        read_fast_mirror(&seeds, &group, &carrier),
                         "fast mirror",
                         carrier.seed_override.is_some(),
-                    ),
-                    BODY_PATTERN_FUNCTION => {
-                        let op = match read_pattern(
-                            cluster,
-                            types,
-                            &listed_index,
-                            &group,
-                            &carrier.part,
-                            carrier.end,
-                            carrier.seed_override,
-                        ) {
-                            Ok((op, dir)) => {
-                                arc_direction = dir;
-                                Ok(op)
-                            }
-                            Err(reason) => Err(reason),
-                        };
-                        (op, "body pattern", false)
-                    }
-                    _ => {
-                        let op = match read_pattern(
-                            cluster,
-                            types,
-                            &listed_index,
-                            &group,
-                            &carrier.part,
-                            carrier.end,
-                            carrier.seed_override,
-                        ) {
-                            Ok((op, dir)) => {
-                                arc_direction = dir;
-                                Ok(op)
-                            }
-                            Err(reason) => Err(reason),
-                        };
-                        (op, "pattern", false)
-                    }
+                    )
+                } else {
+                    let what = if carrier.function == BODY_PATTERN_FUNCTION {
+                        "body pattern"
+                    } else {
+                        "pattern"
+                    };
+                    let read = read_pattern(&seeds, &group, &carrier);
+                    arc_direction = read.as_ref().ok().and_then(|&(_, direction)| direction);
+                    (read.map(|(operation, _)| operation), what, false)
                 };
                 carrier_for_link = Some(carrier);
                 res
             }
             Ok(None) => {
                 if let Some(mirror) = &own_mirror {
+                    let stored = mirror.seeds.clone();
                     (
-                        read_own_mirror(cluster, types, &listed_index, &group, mirror),
+                        read_mirror(&seeds, &group, stored, mirror.plane),
                         "mirror",
                         false,
                     )
                 } else if let Some(smart) = smart_pattern_operands(&group) {
-                    let res = match read_smart_pattern(
-                        cluster,
-                        types,
-                        &listed_index,
-                        &group,
-                        &smart,
-                        &prior,
-                    ) {
-                        Ok((op, dir)) => {
-                            arc_direction = dir;
-                            (Ok(op), dir)
-                        }
-                        Err(reason) => (Err(reason), None),
-                    };
-                    smart_for_link = Some((smart, res.1));
-                    (res.0, "smart pattern", false)
+                    let read = read_smart_pattern(&seeds, &group, &smart);
+                    arc_direction = read.as_ref().ok().and_then(|&(_, direction)| direction);
+                    smart_for_link = Some((smart, arc_direction));
+                    (read.map(|(operation, _)| operation), "smart pattern", false)
                 } else if let Some(holes) = user_defined_hole_group_parts(cluster, types, &group) {
                     (
                         Err(format!(
@@ -1645,11 +1465,7 @@ pub(crate) fn project(
                 } else {
                     mirror_entries = mirror_copy_entries(cluster, types, &listed_ids, &group)
                         .map(|(_, pairs)| pairs);
-                    (
-                        read_mirror(cluster, types, &listed_index, &group, &prior),
-                        "mirror",
-                        false,
-                    )
+                    (read_copy_mirror(&seeds, &group), "mirror", false)
                 }
             }
         };
@@ -1678,13 +1494,13 @@ pub(crate) fn project(
                 parts_by_result.push(Some(parts));
             }
             if all_valid && !copies.is_empty() {
-                prior.record(entry.object, "smart pattern", copies);
+                seeds.prior.record(entry.object, "smart pattern", copies);
             }
             Some(parts_by_result)
         } else {
             if let Some(entries) = mirror_entries.as_ref() {
                 let copies = entries.iter().map(|&(_, copy_id)| copy_id).collect();
-                prior.record(entry.object, "mirror", copies);
+                seeds.prior.record(entry.object, "mirror", copies);
             }
             None
         };
@@ -1755,7 +1571,7 @@ pub(crate) fn project(
             record_group_links(
                 cluster,
                 types,
-                &listed_index.kinds,
+                &listed_index,
                 &blend_features,
                 &group,
                 source,

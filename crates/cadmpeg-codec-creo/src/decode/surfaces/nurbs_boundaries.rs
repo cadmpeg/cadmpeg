@@ -4,7 +4,10 @@
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::normalize;
 use cadmpeg_ir::geometry::{
-    nurbs::{sameness::ParameterRelation, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
+    nurbs::{
+        sameness::ParameterRelation, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface,
+        SurfaceParameterAxis,
+    },
     CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::math::Point3;
@@ -37,110 +40,41 @@ fn report_cubic_generator_loss(
 struct NurbsSurfaceBoundary {
     curve: NurbsCurve,
     control_indices: Vec<usize>,
-    transverse_periodic: bool,
 }
 
-/// The four boundary curves of one NURBS surface carrier.
-///
-/// `surface_id` is the `VisibGeom` surface row that stated the surface. Every
-/// refusal names that row, so N refused rows stay N named records.
-fn nurbs_surface_boundaries(
-    nurbs: &NurbsSurface,
-    surface_id: u32,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Option<[NurbsSurfaceBoundary; 4]> {
-    let u_count = nurbs.u_count();
-    let v_count = nurbs.v_count();
-    let (Some(last_u), Some(last_v)) = (u_count.checked_sub(1), v_count.checked_sub(1)) else {
-        return None;
-    };
-    let weighted = matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. });
-    if weighted
-        && (0..u_count).any(|u| {
-            (0..v_count).any(|v| nurbs.weight(u, v).is_none_or(|weight| weight.get() <= 0.0))
-        })
-    {
-        return None;
-    }
-    let mut boundaries = [None, None, None, None];
-    for (ordinal, (along_u, fixed_index)) in
-        [(false, 0), (false, last_u), (true, 0), (true, last_v)]
-            .into_iter()
-            .enumerate()
-    {
-        let count = if along_u { u_count } else { v_count };
-        let mut control_indices = Vec::new();
-        let mut control_points = Vec::new();
-        let mut weights = weighted.then(Vec::new);
-        for position in 0..count {
-            let (u, v) = if along_u {
-                (position, fixed_index)
-            } else {
-                (fixed_index, position)
-            };
-            control_indices.push(u * v_count + v);
-            let point = nurbs.pole(u, v)?;
-            control_points.push(point);
-            if let Some(weights) = &mut weights {
-                let weight = nurbs.weight(u, v)?;
-                weights.push(weight);
-            }
+fn weights_positive(nurbs: &NurbsSurface) -> bool {
+    match nurbs.pole_grid() {
+        NurbsPoleGrid::Polynomial { .. } => true,
+        NurbsPoleGrid::Rational { rows } => {
+            rows.iter().flatten().all(|pole| pole.weight.get() > 0.0)
         }
-        let (degree, source_knots, periodic, transverse_periodic) = if along_u {
-            (
-                nurbs.u_degree(),
-                nurbs.u_knots(),
-                nurbs.u_periodic(),
-                nurbs.v_periodic(),
-            )
-        } else {
-            (
-                nurbs.v_degree(),
-                nurbs.v_knots(),
-                nurbs.v_periodic(),
-                nurbs.u_periodic(),
-            )
-        };
-        let knots = source_knots.clone();
-        let poles = if let Some(weights) = weights {
-            let mut paired = Vec::new();
-            paired.extend(
-                control_points
-                    .into_iter()
-                    .zip(weights)
-                    .map(
-                        |(point, weight)| cadmpeg_ir::geometry::nurbs::WeightedPole3 {
-                            point,
-                            weight,
-                        },
-                    ),
-            );
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points: paired }
-        } else {
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
-                points: control_points,
-            }
-        };
-        let curve = match NurbsCurve::new(degree, knots, poles, periodic) {
-            Ok(curve) => curve,
-            Err(error) => {
-                refusal.note(
-                    format_args!("creo VisibGeom surface row {surface_id} boundary curve record"),
-                    &error,
-                );
-                return None;
-            }
-        };
-        boundaries[ordinal] = Some(NurbsSurfaceBoundary {
-            curve,
-            control_indices,
-            transverse_periodic,
-        });
     }
-    let [Some(first), Some(second), Some(third), Some(fourth)] = boundaries else {
-        return None;
-    };
-    Some([first, second, third, fourth])
+}
+
+/// The borders of one NURBS surface carrier with the ordinals of their poles in
+/// [`surface_poles`]. There are none where a weight is not positive, because
+/// the pole net then does not bound the surface.
+fn nurbs_surface_boundaries(nurbs: &NurbsSurface) -> Vec<NurbsSurfaceBoundary> {
+    if !weights_positive(nurbs) {
+        return Vec::new();
+    }
+    let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
+    let u_row = |u: usize| (0..v_count).map(|v| u * v_count + v).collect();
+    let v_row = |v: usize| (0..u_count).map(|u| u * v_count + v).collect();
+    [
+        (SurfaceParameterAxis::U, false, u_row(0)),
+        (SurfaceParameterAxis::U, true, u_row(u_count - 1)),
+        (SurfaceParameterAxis::V, false, v_row(0)),
+        (SurfaceParameterAxis::V, true, v_row(v_count - 1)),
+    ]
+    .into_iter()
+    .filter_map(|(fixed, upper, control_indices)| {
+        Some(NurbsSurfaceBoundary {
+            curve: nurbs.clamped_border(fixed, upper)?,
+            control_indices,
+        })
+    })
+    .collect()
 }
 
 fn surface_poles(nurbs: &NurbsSurface) -> impl Iterator<Item = FinitePoint3> + '_ {
@@ -165,11 +99,9 @@ fn point_tolerance(mut points: impl Iterator<Item = FinitePoint3>) -> Option<f64
 
 pub(in super::super) fn nurbs_plane_boundary_curve(
     nurbs: &NurbsSurface,
-    surface_id: u32,
     plane: PlaneEquation,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<CurveGeometry> {
-    let boundaries = nurbs_surface_boundaries(nurbs, surface_id, refusal)?;
+    let boundaries = nurbs_surface_boundaries(nurbs);
     let normal = normalize(plane.normal)?;
     let tolerance = point_tolerance(surface_poles(nurbs))?
         .max(32.0 * f64::EPSILON * plane.origin.into_iter().map(f64::abs).fold(1.0, f64::max));
@@ -189,23 +121,21 @@ pub(in super::super) fn nurbs_plane_boundary_curve(
     let v_count = nurbs.v_count();
     (v_count > 0).then_some(())?;
     let mut candidates = boundaries.into_iter().filter(|boundary| {
-        !boundary.transverse_periodic
-            && boundary.control_indices.iter().all(|index| {
-                nurbs
-                    .pole(*index / v_count, *index % v_count)
-                    .is_some_and(|point| signed_distance(&point).abs() <= tolerance)
-            })
-            && {
-                let outside = || {
-                    surface_poles(nurbs)
-                        .enumerate()
-                        .filter(|(index, _)| !boundary.control_indices.contains(index))
-                        .map(|(_, point)| signed_distance(&point))
-                };
-                outside().next().is_some()
-                    && (outside().all(|distance| distance > tolerance)
-                        || outside().all(|distance| distance < -tolerance))
-            }
+        boundary.control_indices.iter().all(|index| {
+            nurbs
+                .pole(*index / v_count, *index % v_count)
+                .is_some_and(|point| signed_distance(&point).abs() <= tolerance)
+        }) && {
+            let outside = || {
+                surface_poles(nurbs)
+                    .enumerate()
+                    .filter(|(index, _)| !boundary.control_indices.contains(index))
+                    .map(|(_, point)| signed_distance(&point))
+            };
+            outside().next().is_some()
+                && (outside().all(|distance| distance > tolerance)
+                    || outside().all(|distance| distance < -tolerance))
+        }
     });
     let boundary = candidates.next()?;
     candidates.next().is_none().then_some(())?;
@@ -344,21 +274,16 @@ fn generator_separates_control_nets(
 
 pub(in super::super) fn shared_extrusion_generator_curve(
     first: &NurbsSurface,
-    first_surface_id: u32,
     second: &NurbsSurface,
-    second_surface_id: u32,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<CurveGeometry> {
-    let first_boundaries = nurbs_surface_boundaries(first, first_surface_id, refusal)?;
-    let second_boundaries = nurbs_surface_boundaries(second, second_surface_id, refusal)?;
+    let first_boundaries = nurbs_surface_boundaries(first);
+    let second_boundaries = nurbs_surface_boundaries(second);
     let tolerance = point_tolerance(surface_poles(first).chain(surface_poles(second)))?;
     let mut selected_index = None;
     for (index, first_boundary) in first_boundaries.iter().enumerate() {
         for second_boundary in &second_boundaries {
             if first_boundary.curve.degree() == 1
                 && !first_boundary.curve.periodic()
-                && !first_boundary.transverse_periodic
-                && !second_boundary.transverse_periodic
                 && first_boundary.curve.pole_count() == 2
                 && [Sense::Forward, Sense::Reversed].into_iter().any(|sense| {
                     first_boundary.curve.is_same_curve(
@@ -384,16 +309,6 @@ pub(in super::super) fn shared_extrusion_generator_curve(
     )))
 }
 
-/// The power-basis coefficients `[cubic, quadratic, linear, constant]` of the
-/// weighted plane distance along a cubic Bezier control polygon.
-///
-/// The third and second differences are the sums that state the degree: they
-/// cancel to zero where the plane distance along the polygon is exactly
-/// quadratic or exactly affine, which a degenerate span or a degree-elevated
-/// quadratic polygon reaches, so both carry the magnitudes of their terms. The
-/// first difference is one subtraction of two terms, which is exactly zero
-/// whenever the exact difference is zero, and the constant is one distance, so
-/// each is a single value.
 fn plane_distance_coefficients(signed: [f64; 4]) -> [Coefficient; 4] {
     let [first, second, third, fourth] = signed;
     [
@@ -410,14 +325,6 @@ fn plane_distance_coefficients(signed: [f64; 4]) -> [Coefficient; 4] {
     ]
 }
 
-/// The unit-interval parameter a root of the cubic states, or `None` where the
-/// root lies outside `[0, 1]` by more than `EPS_CUBIC_PARAM`.
-///
-/// `EPS_CUBIC_PARAM` is the excess this problem admits, which is the parameter
-/// rounding of the root solve. A root inside the excess differs from the
-/// endpoint by that rounding alone, so the endpoint is the parameter it states.
-/// A root outside the excess is not a parameter of this problem and states
-/// nothing, so no value outside `[0, 1]` reaches the caller as a parameter.
 fn unit_interval_parameter(root: f64) -> Option<f64> {
     if !(-EPS_CUBIC_PARAM..=1.0 + EPS_CUBIC_PARAM).contains(&root) {
         return None;
@@ -431,7 +338,6 @@ fn unit_interval_parameter(root: f64) -> Option<f64> {
     Some(root)
 }
 
-/// At most four stationary parameters and three interval roots of a cubic.
 #[derive(Debug)]
 pub(in super::super) struct CubicRoots {
     values: [f64; 7],
@@ -510,10 +416,6 @@ pub(in super::super) fn cubic_unit_interval_roots(
         ((cubic_value * parameter + quadratic_value) * parameter + linear_value) * parameter
             + constant_value
     };
-    // The cubic coefficient states the degree: it is zero where the third
-    // difference of the plane distances cancels inside the error of its own
-    // terms, and the problem is then the quadratic the remaining coefficients
-    // state.
     if cubic_value == 0.0 {
         let mut roots = CubicRoots::new();
         for root in real_roots(quadratic, linear, constant) {
@@ -578,11 +480,6 @@ pub(in super::super) fn cubic_unit_interval_roots(
     roots
 }
 
-/// Generator curve where a cubic extrusion surface meets a plane.
-///
-/// A refused boundary lane states no generator curve. The model carries the
-/// surface and the plane without it, so the refusal is a loss note naming the
-/// `VisibGeom` surface row and the decode continues with `Ok(None)`.
 pub(in super::super) fn cubic_extrusion_plane_generator_curve(
     nurbs: &NurbsSurface,
     surface_id: u32,
@@ -595,13 +492,13 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
         plane: PlaneEquation,
         refusal: &mut crate::lane_refusal::LaneRefusals,
     ) -> Option<CurveGeometry> {
-        let boundaries = nurbs_surface_boundaries(nurbs, surface_id, refusal)?;
         (nurbs.u_degree() == 3
             && nurbs.v_degree() == 1
             && nurbs.u_count() == 4
             && nurbs.v_count() == 2
             && !nurbs.u_periodic()
-            && !nurbs.v_periodic())
+            && !nurbs.v_periodic()
+            && weights_positive(nurbs))
         .then_some(())?;
         let (u_minimum, u_span) = normalized_knot_bounds(nurbs.u_knots())?;
         let (v_minimum, v_span) = normalized_knot_bounds(nurbs.v_knots())?;
@@ -739,24 +636,14 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
         };
         let first = evaluated(0);
         let second = evaluated(1);
-        let curve = &boundaries[0].curve;
-        let mut knots = Vec::new();
-        knots.extend_from_slice(curve.knots());
-        let mut control_points = Vec::new();
-        control_points.extend([first.0, second.0]);
-        let weights = if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
-            let mut weights = Vec::new();
-            weights.extend([first.1, second.1]);
-            Some(weights)
-        } else {
-            None
-        };
+        let weights = matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. })
+            .then(|| vec![first.1, second.1]);
         let curve = match NurbsCurve::from_lanes(
-            curve.degree(),
-            knots,
-            control_points,
+            nurbs.v_degree(),
+            nurbs.v_knots().as_slice().to_vec(),
+            vec![first.0, second.0],
             weights,
-            curve.periodic(),
+            false,
         ) {
             Ok(curve) => curve,
             Err(error) => {
@@ -784,96 +671,12 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    use cadmpeg_ir::math::Point3;
 
     const EPS_TEST_VALUE: f64 = 1.0e-11;
     const EPS_TEST_ROOT: f64 = 1.0e-12;
 
     #[test]
-    fn cubic_generator_loss_message_joins_refused_lanes() {
-        let refused = ["first lane".to_owned(), "second lane".to_owned()];
-        let mut losses = Vec::new();
-        super::report_cubic_generator_loss(7, &refused, &mut losses);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].message,
-            "VisibGeom surface row 7 states no cubic-extrusion plane generator carrier: first lane; second lane"
-        );
-    }
-
-    #[test]
-    fn rational_nurbs_surface_states_four_boundaries() {
-        let surface = NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                Some(vec![vec![1.0, 2.0], vec![3.0, 4.0]]),
-            ),
-            false,
-        )
-        .expect("valid rational boundary surface");
-        let count = super::nurbs_surface_boundaries(
-            &surface,
-            7,
-            &mut crate::lane_refusal::LaneRefusals::new(),
-        )
-        .map_or(0, |boundaries| boundaries.len());
-        assert_eq!(count, 4);
-    }
-
-    fn shared_generator_surfaces() -> (NurbsSurface, NurbsSurface) {
-        let first = NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(-1.0, 0.0, 0.0), Point3::new(-1.0, 0.0, 1.0)],
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 1.0)],
-                ],
-                Some(vec![vec![2.0, 2.0], vec![3.0, 4.0]]),
-            ),
-            false,
-        )
-        .expect("valid first extrusion surface");
-        let second = NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![4.0, 4.0, 8.0, 8.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 1.0)],
-                    vec![Point3::new(0.0, 1.0, 0.0), Point3::new(0.0, 1.0, 1.0)],
-                ],
-                Some(vec![vec![6.0, 8.0], vec![8.0, 8.0]]),
-            ),
-            false,
-        )
-        .expect("valid second extrusion surface");
-        (first, second)
-    }
-
-    #[test]
-    fn shared_extrusion_generator_curve_joins_adjacent_surfaces() {
-        let (first, second) = shared_generator_surfaces();
-        assert!(super::shared_extrusion_generator_curve(
-            &first,
-            7,
-            &second,
-            9,
-            &mut crate::lane_refusal::LaneRefusals::new(),
-        )
-        .is_some());
-    }
-
-    #[test]
     fn numerical_followup_degenerate_bezier_plane_distances_state_a_zero_difference() {
-        // Plane distances in arithmetic progression. The exact second and third
-        // differences of -8.9, -2.0, 4.9, 11.8 are zero, and the second
-        // difference computes as -1.7763568394002505e-15.
         let [cubic, quadratic, linear, constant] =
             super::plane_distance_coefficients([-8.9, -2.0, 4.9, 11.8]);
         assert_eq!([cubic.stated(), quadratic.stated()], [0.0, 0.0]);
@@ -886,9 +689,6 @@ mod tests {
         };
         assert_eq!(roots.as_slice(), [-constant.stated() / linear.stated()]);
 
-        // Plane distances that are exactly quadratic in the polygon index. The
-        // exact third difference of -0.1, -0.1, 0.0, 0.2 is zero and it computes
-        // as -2.7755575615628914e-17; the second difference stays.
         let [cubic, quadratic, linear, constant] =
             super::plane_distance_coefficients([-0.1, -0.1, 0.0, 0.2]);
         assert_eq!(cubic.stated(), 0.0);

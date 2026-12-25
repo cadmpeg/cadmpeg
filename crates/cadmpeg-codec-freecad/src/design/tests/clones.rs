@@ -15,7 +15,6 @@ const CAM: &[u8] = include_bytes!(concat!(
 
 const NOT_TRANSFERRED: &str = "feature.clone-not-transferred";
 
-/// The stored properties of a clone that a case changes.
 struct Stored<'a> {
     x: &'a str,
     scale: &'a str,
@@ -32,7 +31,6 @@ const MOVED: Stored<'static> = Stored {
     more: "",
 };
 
-/// The model of a clone of `Cut`, and the messages of its clone losses.
 fn decode(stored: &Stored<'_>) -> (CadIr, Vec<String>) {
     let Stored {
         x,
@@ -164,7 +162,6 @@ fn a_clone_that_is_not_its_source_moved_stays_native_with_the_cause() {
     }
 }
 
-/// The process states the clones of a CAM job.
 #[test]
 fn a_clone_with_a_path_resource_is_no_design_feature() {
     let (ir, messages) = decode(&Stored {
@@ -173,4 +170,72 @@ fn a_clone_with_a_path_resource_is_no_design_feature() {
     });
     assert!(messages.is_empty(), "{messages:?}");
     assert!(copy(&ir).is_none());
+}
+
+#[test]
+fn a_part_2d_object_python_clone_links_its_source() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object type="Part::Feature" name="Cut" id="1"/><Object type="Part::Part2DObjectPython" name="Copy" id="2"/></Objects>
+<ObjectData Count="2">
+<Object name="Cut"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Cut.Shape.brp"/></Property></Properties></Object>
+<Object name="Copy"><Properties Count="6">
+<Property name="Objects" type="App::PropertyLinkListGlobal"><LinkList count="1"><Link value="Cut"/></LinkList></Property>
+<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="100" Py="5" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+<Property name="Proxy" type="App::PropertyPythonObject"><Python value="IkNsb25lIg==" encoded="yes" module="draftobjects.clone" class="Clone"/></Property>
+<Property name="Scale" type="App::PropertyVector"><PropertyVector valueX="1" valueY="1" valueZ="1"/></Property>
+<Property name="Fuse" type="App::PropertyBool"><Bool value="false"/></Property>
+<Property name="Shape" type="Part::PropertyPartShape"><Part file="Clone001.Shape.brp"/></Property>
+</Properties></Object>
+</ObjectData></Document>"#;
+    let payloads = entry_payloads(CAM);
+    let entry = |name: &str| payloads[name].as_slice();
+    let decoded = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Cut.Shape.brp", entry("Cut.Shape.brp")),
+        ("Clone001.Shape.brp", entry("Clone001.Shape.brp")),
+    ])
+    .unwrap();
+    let ir = decoded.ir();
+    assert_valid_document(ir);
+    assert!(decoded.report().losses.iter().all(|loss| !matches!(
+        loss.code.local_code(),
+        "feature.clone-not-transferred" | "feature.native-kind-retained"
+    )));
+    assert!(link(ir).is_some());
+}
+
+#[test]
+fn a_clone_with_empty_objects_and_a_shape_projects_as_a_stored_snapshot() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Part2DObjectPython" name="Copy" id="1"/></Objects>
+<ObjectData Count="1">
+<Object name="Copy"><Properties Count="4">
+<Property name="Objects" type="App::PropertyLinkListGlobal"><LinkList count="0"/></Property>
+<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="100" Py="5" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+<Property name="Proxy" type="App::PropertyPythonObject"><Python value="IkNsb25lIg==" encoded="yes" module="draftobjects.clone" class="Clone"/></Property>
+<Property name="Shape" type="Part::PropertyPartShape"><Part file="Clone001.Shape.brp"/></Property>
+</Properties></Object>
+</ObjectData></Document>"#;
+    let payloads = entry_payloads(CAM);
+    let entry = |name: &str| payloads[name].as_slice();
+    let decoded = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Clone001.Shape.brp", entry("Clone001.Shape.brp")),
+    ])
+    .unwrap();
+    let ir = decoded.ir();
+    assert_valid_document(ir);
+    assert!(decoded.report().losses.iter().all(|loss| !matches!(
+        loss.code.local_code(),
+        "feature.clone-not-transferred"
+            | "feature.native-kind-retained"
+            | "feature.native-value-omitted"
+    )));
+    assert!(matches!(
+        &copy(ir).unwrap().definition.operation,
+        FeatureOperation::Stored {
+            origin: StoredOrigin::Base {},
+            ..
+        }
+    ));
 }

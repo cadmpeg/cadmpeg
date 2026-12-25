@@ -10,7 +10,6 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-/// Millimetre distance within which a decoded contact reaches its point.
 const EPS_CONTACT_MM: f64 = 1.0e-9;
 const CM_TO_MM: f64 = 10.0;
 
@@ -30,7 +29,6 @@ fn mm(point: Vector3) -> Point3 {
     Point3::new(point.x * CM_TO_MM, point.y * CM_TO_MM, point.z * CM_TO_MM)
 }
 
-/// An embedded analytic support in native centimetre fields.
 #[derive(Clone, Copy)]
 enum Support {
     Plane {
@@ -58,8 +56,6 @@ enum Support {
 }
 
 impl Support {
-    /// The embedded support tokens. A cone or sphere stores four absent
-    /// bounds; a plane stores them when `plane_bounds` is set.
     fn tokens(self, plane_bounds: bool) -> Vec<Token> {
         let mut out = Vec::new();
         let bounds = match self {
@@ -126,8 +122,6 @@ impl Support {
         out
     }
 
-    /// The native point at chart coordinates `(first, second)`, in
-    /// millimetres.
     fn native_point(self, native: Point2) -> Point3 {
         match self {
             Self::Plane {
@@ -180,7 +174,6 @@ impl Support {
     }
 }
 
-/// A degree-1 two-pole BS2 block over `[0, 1]`.
 fn linear_pcurve(ends: [Point2; 2]) -> Vec<Token> {
     let mut out = vec![
         Token::Ident("nubs".into()),
@@ -198,7 +191,6 @@ fn linear_pcurve(ends: [Point2; 2]) -> Vec<Token> {
     out
 }
 
-/// A degree-1 two-pole 3D curve block over `[0, 1]`.
 fn linear_curve() -> Vec<Token> {
     let mut out = vec![
         Token::Ident("nubs".into()),
@@ -218,8 +210,6 @@ fn linear_curve() -> Vec<Token> {
     out
 }
 
-/// Require the decoded support at each decoded pole to reach the native point
-/// of the matching native pole, and return those points.
 fn assert_contacts(
     surface: &SurfaceGeometry,
     pcurve: &PcurveNurbs,
@@ -249,7 +239,6 @@ fn decode_context<T>(use_context: impl FnOnce(&cadmpeg_core::decode::DecodeConte
     crate::test_support::with_service_context(&[], use_context).expect("empty test input fits")
 }
 
-/// A rolling-ball side on `support` with primary pcurve `ends`.
 fn rolling_ball_side_tokens(support: Support, ends: [Point2; 2]) -> Vec<Token> {
     let mut out = vec![Token::Str("blend_support_surface".into())];
     out.extend(support.tokens(true));
@@ -279,8 +268,6 @@ fn decode_rolling_ball_side(support: Support, ends: [Point2; 2]) -> (SurfaceGeom
 
 #[test]
 fn rolling_ball_contacts_lie_on_both_supports_and_on_the_ball() {
-    // A ball of radius 0.5 cm rolls along `c(v) = (0.5, 2v, 0.5)` between the
-    // plane z = 0 and the reverse_v plane x = 0, whose v runs along -z.
     let radius_cm = 0.5;
     let floor = Support::Plane {
         origin: [0.0; 3],

@@ -32,8 +32,6 @@ fn malformed(what: &str) -> CodecError {
     CodecError::malformed(format_args!("corrupt USDC layer: {what}"))
 }
 
-/// A number literal: integral values carry their exact integer, as their
-/// text form does.
 fn number(float: f64) -> Number {
     let integer = (float.is_finite() && float.fract() == 0.0)
         .then(|| cadmpeg_core::convert::truncate_f64_to_i64(float))
@@ -42,7 +40,6 @@ fn number(float: f64) -> Number {
     Number { float, integer }
 }
 
-/// The text form of the path of `node` under `parent`.
 fn join(parent: &str, element: &str, property: bool) -> String {
     if property {
         format!("{parent}.{element}")
@@ -55,7 +52,6 @@ fn join(parent: &str, element: &str, property: bool) -> String {
     }
 }
 
-/// The text form of every path of the table.
 fn path_strings(
     ctx: &DecodeContext<'_>,
     structure: &Structure<'_>,
@@ -110,13 +106,10 @@ fn path_strings(
     Ok(out)
 }
 
-/// One spec with its decoded fields.
 struct Node {
     spec_type: u32,
-    /// The last path element.
     element: String,
     fields: Vec<(String, Datum)>,
-    /// Child specs, in path-table order.
     children: Vec<usize>,
 }
 
@@ -127,7 +120,6 @@ impl Node {
     }
 }
 
-/// A token list field, or an empty list.
 fn names(datum: Option<Datum>) -> Vec<String> {
     match datum {
         Some(Datum::Tokens(names) | Datum::Strings(names)) => names,
@@ -141,7 +133,6 @@ struct Builder<'s, 'a> {
     unread: &'s mut BTreeSet<&'static str>,
 }
 
-/// The value text of a token or string value.
 fn text(datum: Datum) -> Option<String> {
     match datum {
         Datum::Value {
@@ -193,7 +184,6 @@ fn item_references(items: Vec<Item>) -> Vec<Reference> {
         .collect()
 }
 
-/// One metadata item per part of a list operation.
 fn list_items(
     key: &str,
     list: ListOpValue<Item>,
@@ -232,7 +222,6 @@ fn pairs(dictionary: Dictionary) -> Vec<(String, String)> {
 }
 
 impl Builder<'_, '_> {
-    /// The metadata items of field `key`.
     fn metadata(&mut self, key: &str, datum: Datum) -> Vec<MetaItem> {
         match (key, datum) {
             ("documentation", datum) => match text(datum) {
@@ -340,8 +329,6 @@ impl Builder<'_, '_> {
             .ok_or_else(|| malformed("a spec is reached twice"))
     }
 
-    /// The children of `node` that `accept` admits, in the order `order`
-    /// names them, then the rest in table order.
     fn ordered(&self, node: &Node, accept: impl Fn(&Node) -> bool, order: &[String]) -> Vec<usize> {
         let mut ranks = std::collections::HashMap::with_capacity(order.len());
         for (rank, name) in order.iter().enumerate() {
@@ -399,8 +386,6 @@ impl Builder<'_, '_> {
             let mut set = self.take(set)?;
             let set_name = variant_name(&set.element).to_owned();
             let variant_names = names(set.take("variantChildren"));
-            // A variant path is a child of the prim path, not of the variant
-            // set path.
             let in_set = |spec: &Node| {
                 spec.spec_type == VARIANT && variant_set_name(&spec.element) == set_name
             };
@@ -641,7 +626,6 @@ impl Builder<'_, '_> {
     }
 }
 
-/// The variant set a variant element `{set=var}` names.
 fn variant_set_name(element: &str) -> &str {
     element
         .strip_prefix('{')
@@ -649,8 +633,6 @@ fn variant_set_name(element: &str) -> &str {
         .map_or(element, |(set, _)| set)
 }
 
-/// The name a variant or variant-set element states: `var` of
-/// `{set=var}`, or `set` of `{set=}`.
 fn variant_name(element: &str) -> &str {
     let Some(inner) = element
         .strip_prefix('{')
@@ -665,8 +647,6 @@ fn variant_name(element: &str) -> &str {
     }
 }
 
-/// Builds the parsed layer of `structure`, and names the kinds of value it
-/// did not read.
 pub(super) fn build(
     ctx: &DecodeContext<'_>,
     structure: &Structure<'_>,
@@ -743,6 +723,3 @@ pub(super) fn build(
     };
     Ok((layer, unread))
 }
-
-#[cfg(test)]
-mod tests;

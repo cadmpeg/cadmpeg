@@ -93,7 +93,6 @@ pub(super) struct LoftSubdataTableWriteWire<'a, R> {
 impl<R: crate::structural_order::StructuralOrd> crate::structural_order::StructuralOrd
     for LoftSubdataTable<R>
 {
-    /// The order of the written form, `type_code` and then `rows`.
     fn structural_cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.type_code
             .structural_cmp(&other.type_code)

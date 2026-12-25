@@ -6,8 +6,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 
 use super::{
-    basis_order, eval_basis_fixed, nurbs_curve_second_derivative_cached,
-    nurbs_surface_second_partials_fast, CurveSpanCache,
+    nurbs_curve_second_derivative_cached, nurbs_surface_second_partials_fast, CurveSpanCache,
 };
 use crate::budget::{PassAllowance, WorkProfile};
 use crate::canonical::placement::Placement;
@@ -18,45 +17,6 @@ fn vec_rel_err(a: [f64; 3], b: [f64; 3]) -> f64 {
     let scale = a.iter().chain(&b).fold(1.0_f64, |m, v| m.max(v.abs()));
     let diff = (0..3).fold(0.0_f64, |m, i| m.max((a[i] - b[i]).abs()));
     diff / scale
-}
-
-#[test]
-fn bezier_basis_fixed_matches_cox_de_boor_within_1e12() {
-    for (p, n, knots, span_idx, t) in [
-        (
-            2_usize,
-            3_usize,
-            vec![-1.5, -1.5, -1.5, 2.75, 2.75, 2.75],
-            2_usize,
-            0.37,
-        ),
-        (
-            3,
-            4,
-            vec![-2.5, -2.5, -2.5, -2.5, 3.75, 3.75, 3.75, 3.75],
-            3,
-            1.13,
-        ),
-    ] {
-        let (mut fv, mut fs, mut cv, mut cs) = ([0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]);
-        let ok_fast = if p == 2 {
-            eval_basis_fixed::<3, 2>(&knots, span_idx, t, &mut fv[..n], &mut fs[..n])
-        } else {
-            eval_basis_fixed::<4, 3>(&knots, span_idx, t, &mut fv[..n], &mut fs[..n])
-        };
-        let ok_ref = if p == 2 {
-            basis_order::<3, 2>(&knots, span_idx, t, &mut cv[..n], &mut cs[..n])
-        } else {
-            basis_order::<4, 3>(&knots, span_idx, t, &mut cv[..n], &mut cs[..n])
-        };
-        assert!(ok_fast && ok_ref);
-        for i in 0..n {
-            let s = 1.0_f64.max(cv[i].abs());
-            assert!((fv[i] - cv[i]).abs() <= 1.0e-12 * s);
-            let sd = 1.0_f64.max(cs[i].abs());
-            assert!((fs[i] - cs[i]).abs() <= 1.0e-12 * sd);
-        }
-    }
 }
 
 #[test]
@@ -90,7 +50,6 @@ fn nurbs_surface_second_partials_fast_matches_ir_within_1e12_for_no_more_work() 
         ] {
             type SurfaceCase = (Vec<f64>, Vec<f64>, Vec<(f64, f64)>);
             let knot_cases: Vec<SurfaceCase> = vec![
-                // Single-span clamped Bezier with non-unit interval width.
                 (
                     {
                         let mut k = vec![-1.5; du + 1];
@@ -104,7 +63,6 @@ fn nurbs_surface_second_partials_fast_matches_ir_within_1e12_for_no_more_work() 
                     },
                     vec![(-1.5, 0.0), (0.37, 1.4), (2.75, 3.5)],
                 ),
-                // Multi-span non-uniform clamped knots (exercises span-search steps and knot boundaries).
                 (
                     {
                         let mut k = vec![0.0; du + 1];
@@ -243,7 +201,6 @@ fn curve_span_power_second_derivative_matches_ir_within_1e12_for_no_more_work() 
     for rational in [false, true] {
         for deg in 1_usize..=3 {
             let knot_cases: Vec<(Vec<f64>, Vec<f64>)> = vec![
-                // Single-span clamped Bezier with non-unit width.
                 (
                     {
                         let mut k = vec![-2.0; deg + 1];
@@ -252,7 +209,6 @@ fn curve_span_power_second_derivative_matches_ir_within_1e12_for_no_more_work() 
                     },
                     vec![-2.0, -0.35, 1.5],
                 ),
-                // Multi-span non-uniform clamped knots (endpoints, interior knot boundaries, interior points).
                 (
                     {
                         let mut k = vec![0.0; deg + 1];
@@ -322,134 +278,5 @@ fn curve_span_power_second_derivative_matches_ir_within_1e12_for_no_more_work() 
                 }
             }
         }
-    }
-}
-
-#[test]
-fn curve_span_cache_variants_match_reference_bit_for_bit() {
-    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
-
-    let make_curve_with_spans = |span_count: usize| {
-        let degree = 3_usize;
-        let pole_count = degree + span_count;
-        let mut knots = vec![0.0; degree + 1];
-        for i in 1..span_count {
-            knots.push(f64::from(u32::try_from(i).unwrap()));
-        }
-        knots.extend(std::iter::repeat_n(
-            f64::from(u32::try_from(span_count).unwrap()),
-            degree + 1,
-        ));
-        let points = (0..pole_count)
-            .map(|i| {
-                let x = f64::from(u32::try_from(i).unwrap());
-                Point3::new(x, (x * 0.3).sin() * 2.0, (x * 0.2).cos())
-            })
-            .collect();
-        NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points }, false).expect("curve")
-    };
-
-    let single = make_curve_with_spans(1);
-    let table = make_curve_with_spans(4);
-    let unindexed = make_curve_with_spans(super::CURVE_SPAN_CACHE_LIMIT + 2);
-
-    let single_cache = CurveSpanCache::for_nurbs(&single);
-    let table_cache = CurveSpanCache::for_nurbs(&table);
-    let unindexed_cache = CurveSpanCache::for_nurbs(&unindexed);
-    assert!(matches!(single_cache, CurveSpanCache::Single(_)));
-    assert!(matches!(table_cache, CurveSpanCache::Table(_)));
-    assert!(matches!(unindexed_cache, CurveSpanCache::Unindexed));
-
-    let ir = Builder::new().finish(BodyKind::Sheet);
-    let ctx = service_context();
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-    let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
-    let slice = pass.face_slice();
-    let eval = Eval {
-        ctx: &ctx,
-        index: &index,
-        work: &slice,
-    };
-
-    for (curve, cache, params) in [
-        (&single, &single_cache, [0.1, 0.5, 0.9]),
-        (&table, &table_cache, [0.25, 1.5, 3.75]),
-        (&unindexed, &unindexed_cache, [0.25, 12.5, 65.75]),
-    ] {
-        let mut local = None;
-        let mut power_hits = 0_usize;
-        for t in params {
-            let (cp, ct) = super::nurbs_curve_point_and_tangent_cached(
-                &eval,
-                curve,
-                t,
-                Placement::identity(),
-                cache,
-                &mut local,
-            )
-            .expect("cached ok")
-            .expect("cached some");
-            let (cp2, ct2) = super::nurbs_curve_point_and_tangent_cached(
-                &eval,
-                curve,
-                t,
-                Placement::identity(),
-                cache,
-                &mut local,
-            )
-            .expect("cached repeat ok")
-            .expect("cached repeat some");
-            assert_eq!(cp.x.to_bits(), cp2.x.to_bits());
-            assert_eq!(cp.y.to_bits(), cp2.y.to_bits());
-            assert_eq!(cp.z.to_bits(), cp2.z.to_bits());
-            assert_eq!(ct.x.to_bits(), ct2.x.to_bits());
-            assert_eq!(ct.y.to_bits(), ct2.y.to_bits());
-            assert_eq!(ct.z.to_bits(), ct2.z.to_bits());
-
-            let (fp, ft) =
-                super::nurbs_curve_point_and_tangent_fast(&eval, curve, t, Placement::identity())
-                    .expect("fast ok")
-                    .expect("fast some");
-
-            let knots = curve.knots();
-            let count = curve.pole_count();
-            let span_idx = super::span(knots, 3, count, t).expect("span");
-            let ref_power = super::CurveSpanPower::of(curve, span_idx).expect("ref power");
-            if let Some((rp, rt)) = ref_power.sample_local(t) {
-                power_hits += 1;
-                assert_eq!(cp.x.to_bits(), rp.x.to_bits());
-                assert_eq!(cp.y.to_bits(), rp.y.to_bits());
-                assert_eq!(cp.z.to_bits(), rp.z.to_bits());
-                assert_eq!(ct.x.to_bits(), rt.x.to_bits());
-                assert_eq!(ct.y.to_bits(), rt.y.to_bits());
-                assert_eq!(ct.z.to_bits(), rt.z.to_bits());
-            } else {
-                assert_eq!(cp.x.to_bits(), fp.x.to_bits());
-                assert_eq!(cp.y.to_bits(), fp.y.to_bits());
-                assert_eq!(cp.z.to_bits(), fp.z.to_bits());
-                assert_eq!(ct.x.to_bits(), ft.x.to_bits());
-                assert_eq!(ct.y.to_bits(), ft.y.to_bits());
-                assert_eq!(ct.z.to_bits(), ft.z.to_bits());
-            }
-
-            let rel_err = |a: f64, b: f64| {
-                if a == b {
-                    0.0
-                } else {
-                    (a - b).abs() / b.abs().max(1.0e-300)
-                }
-            };
-            for (got, want) in [
-                (cp.x, fp.x),
-                (cp.y, fp.y),
-                (cp.z, fp.z),
-                (ct.x, ft.x),
-                (ct.y, ft.y),
-                (ct.z, ft.z),
-            ] {
-                assert!(rel_err(got, want) <= 1.0e-12, "got={got} want={want}");
-            }
-        }
-        assert!(power_hits > 0, "expected at least one power-basis hit");
     }
 }

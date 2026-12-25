@@ -4,12 +4,12 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::dressup::{Bore, Hole, HolePositions, HoleShape};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_test_support::ids::mint;
 
 use super::hole_start::{hole_case_setup, hole_name_record, project_hole_positioned};
 use super::timeline_feature;
 use crate::test_support::hops::EdgeLane;
 
-/// The bore of `hole`.
 fn bore(hole: &Hole) -> &Bore {
     let HoleShape::Bore(bore) = &hole.shape else {
         panic!("expected bore")
@@ -17,10 +17,6 @@ fn bore(hole: &Hole) -> &Bore {
     bore
 }
 
-/// The first pick of the positions of `Hole1`, and whether its bore states a
-/// diameter, in a part whose history is `keywords`, whose features are
-/// `features` in history order, and whose position reference names the sketch
-/// `named`.
 fn positioned_hole(keywords: &str, features: &[&str], named: &str) -> (Option<PickTarget>, bool) {
     let classes: Vec<(&str, &str, u32)> = (10..)
         .zip(features)
@@ -72,7 +68,7 @@ fn positioned_hole(keywords: &str, features: &[&str], named: &str) -> (Option<Pi
 /// children, the one that carries no diameter holds them (`sldprt.md` §2).
 #[test]
 fn a_position_reference_to_the_profile_of_the_hole_names_its_profile() {
-    let sketch1 = PickTarget::Sketch(SketchId::mint("sldprt:model:sketch#test:Sketch1").unwrap());
+    let sketch1 = PickTarget::Sketch(mint::<SketchId>("sldprt:model:sketch#test:Sketch1"));
     let keywords = r#"<Keywords Name="Part">
         <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
         <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="12"/>

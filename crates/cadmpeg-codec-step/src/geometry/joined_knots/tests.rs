@@ -163,10 +163,6 @@ fn partial_join_normalization_preserves_the_other_full_join() {
     assert_eq!(points, [Ref(1), Ref(2), Ref(3), Ref(4), Ref(5)]);
 }
 
-/// The record of a surface of degree one by one with a full join at 1 between
-/// rows of poles, or `across` them. Row or column `i` lies at
-/// `x = stations[i].0` with the weight `stations[i].1`, and the surface has no
-/// weights where all are one.
 fn written_joins(stations: &[(f64, f64)], across: bool) -> String {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 

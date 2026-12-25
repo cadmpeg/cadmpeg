@@ -14,8 +14,6 @@ use crate::test_support::history_stream::DesignScale;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
 use crate::F3dCodec;
 
-/// The native operation of the one Combine scope of a corpus file and the
-/// decode loss codes.
 fn combine_operation(bytes: &[u8]) -> (Value, Vec<String>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -129,7 +127,6 @@ fn a_companion_consumes_the_tool_from_another_component() {
     let (operation, codes) = combine_operation(include_bytes!(
         "../../../../corpus/f3d/combine_cross_component.f3d"
     ));
-    // The blob of the consumed tool decodes and gives no current body.
     assert!(codes
         .iter()
         .any(|code| code == "design.history-only-body-omitted"));
@@ -147,8 +144,6 @@ fn a_companion_consumes_the_tool_from_another_component() {
 #[test]
 fn a_tool_of_another_component_is_valid_beside_a_document_that_keeps_its_history_rows() {
     let part = include_bytes!("../../../../corpus/f3d/combine_cross_component.f3d");
-    // Every body of this member is consumed: its body maps name none, and its
-    // BREP stream holds a history.
     let consumed = f3d_with_empty_model_maps(
         &DesignScale {
             states: 4,
@@ -183,7 +178,7 @@ fn a_tool_of_another_component_is_valid_beside_a_document_that_keeps_its_history
                 crate::history::projection_was_finalized(std::slice::from_ref(*history))
                     == finalized
             })
-            .map(|history| crate::ids::document_prefix(&history.id))
+            .map(|history| cadmpeg_f3d_native::ids::document_prefix(&history.id))
             .collect::<std::collections::BTreeSet<_>>()
     };
     let tool = native
@@ -191,7 +186,7 @@ fn a_tool_of_another_component_is_valid_beside_a_document_that_keeps_its_history
         .iter()
         .find(|operand| operand.component_body.is_some())
         .expect("a tool of another component");
-    let document = crate::ids::document_prefix(&tool.id);
+    let document = cadmpeg_f3d_native::ids::document_prefix(&tool.id);
     assert!(scope_of(true).contains(document));
     assert!(!scope_of(false).is_empty() && !scope_of(false).contains(document));
     let findings = crate::test_support::with_decode_context(|ctx| {

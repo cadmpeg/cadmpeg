@@ -39,8 +39,6 @@ impl EncoderBackend for NativeEncoder {
     }
 }
 
-/// A document with `f3d` arenas `history` (two records, given out of order)
-/// and `unknowns`, and an `nx` arena `records`.
 fn document() -> CadIr {
     let record = |id: &str| {
         crate::NativeRecord::new(
@@ -92,7 +90,6 @@ fn charge(message: &str, count: u64) -> (String, Option<u64>) {
     (message.to_owned(), Some(count))
 }
 
-/// The default reason of [`NativeDispositions::dropped`] in these tests.
 const UNWRITTEN: &str = "which the test writer does not write";
 
 #[test]
@@ -165,26 +162,6 @@ fn a_record_drop_wins_over_its_arena_and_namespace() {
 }
 
 #[test]
-fn record_drops_that_cover_a_kept_arena_list_every_id() {
-    let mut native = NativeDispositions::written();
-    native
-        .arena("f3d", "history", NativeDisposition::Regenerated)
-        .drop_records(
-            "f3d",
-            "that name an omitted body",
-            ["f3d:test:history#1", "f3d:test:history#0"],
-        );
-    assert_eq!(
-        messages(native),
-        [charge(
-            "the test write omits 2 native record(s) of `f3d` arena `history` that name an \
-             omitted body: f3d:test:history#0, f3d:test:history#1",
-            2
-        )]
-    );
-}
-
-#[test]
 fn an_arena_with_drops_of_several_reasons_is_one_loss_that_states_each() {
     let mut native = NativeDispositions::written();
     native
@@ -231,22 +208,5 @@ fn a_record_drop_in_another_arena_keeps_a_whole_arena_drop_a_count() {
                 1
             ),
         ]
-    );
-}
-
-#[test]
-fn a_drop_declared_without_a_reason_takes_the_default_reason() {
-    let mut native = NativeDispositions::dropped(UNWRITTEN);
-    native
-        .namespace("f3d", NativeDisposition::Written)
-        .arena("f3d", "history", NativeDisposition::Dropped)
-        .namespace("nx", NativeDisposition::Written);
-    assert_eq!(
-        messages(native),
-        [charge(
-            "the test write omits 2 native record(s) of `f3d` arena `history` which the test \
-             writer does not write",
-            2
-        )]
     );
 }

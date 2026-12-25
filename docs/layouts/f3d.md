@@ -761,6 +761,44 @@ Spec §3.1 · layout: byte offsets · size: 57 B
 | 35 | 11 | `angle_reference` | `bytes[11]` | little | spec | a marked reference to the first angle lane at offset 35 |
 | 46 | 11 | `opposite_angle_reference` | `bytes[11]` | little | spec | a marked reference to the second angle lane at offset 46 |
 
+## `draft_version_2_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 27 B
+
+Offsets apply without a property block. An empty property block moves each later field four bytes on.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/draft.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | stores nine zero bytes at offsets 11 through 19 |
+| 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 |
+| 21 | 1 | `flipped` | `u8` | little | spec | the flipped Boolean at offset 21 |
+| 22 | 1 | `tangent_chain` | `u8` | little | spec | the tangent-chain Boolean at offset 22 |
+| 23 | 4 | `mode` | `u32` | little | spec | the mode u32 at offset 23 |
+
+## `draft_version_4_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+Offsets apply without a property block. An empty property block moves each later field four bytes on.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/draft.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | stores nine zero bytes at offsets 11 through 19 |
+| 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 |
+| 21 | 1 | `zero_byte` | `u8` | little | spec | a zero byte at offset 21 · value `0` |
+| 22 | 4 | `constant_one` | `u32` | little | spec | u32 one at offset 22 · value `1` |
+| 26 | 2 | `zero_run_2` | `bytes[2]` | little | spec | two zero bytes at offsets 26 and 27 |
+| 28 | 1 | `tangent_chain` | `u8` | little | spec | the tangent-chain Boolean at offset 28 |
+| 29 | 4 | `mode` | `u32` | little | spec | the mode u32 at offset 29 |
+
 ## `shell_scope_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 21 B
@@ -914,6 +952,123 @@ Parsed by:
 | 37 | 20 | `zero_run_at_37` | `bytes[20]` | little | spec | Every byte that the form does not name is zero |
 | 57 | 11 | `radius_owner_reference` | `bytes[11]` | little | spec | `+57: Radius owner reference` |
 | 68 | 12 | `zero_run_at_68` | `bytes[12]` | little | spec | Every byte that the form does not name is zero |
+
+## `fillet_set_full_round`
+
+Spec §3.1 · layout: byte offsets · size: 77 B
+
+Offsets are relative to the set record indexed header; the frame ends at the indexed header of the group.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the indexed header of each record |
+| 11 | 40 | `zero_run_40` | `bytes[40]` | little | spec | Forty zero bytes follow its header |
+| 51 | 11 | `group_reference` | `bytes[11]` | little | spec | a marked reference to the group is at offset 51 |
+| 62 | 15 | `zero_run_15` | `bytes[15]` | little | spec | fifteen zero bytes at offset 62 end the record |
+
+## `full_round_group_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 36 B
+
+Offsets are relative to the primary indexed header of the record.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the indexed header of each record |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | its prologue is ten zero bytes |
+| 21 | 4 | `member_count` | `u32` | little | spec | `u32 1` at offset 21 · value `1` |
+| 25 | 11 | `member_reference` | `bytes[11]` | little | spec | the member reference at offset 25 |
+
+## `full_round_selection_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 200 B
+
+Offsets are relative to the primary indexed header of the record.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the indexed header of each record |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | \| 11 \| ten zero bytes \| |
+| 21 | 11 | `face_list_reference` | `bytes[11]` | little | spec | \| 21 \| marked reference to record `M + 9` \| |
+| 32 | 4 | `first_word` | `u32` | little | spec | \| 32 \| `u32 1` \| · value `1` |
+| 36 | 4 | `asset_length` | `u32` | little | spec | \| 36 \| `u32 36`, the code-unit count of the asset UUID \| · value `36` |
+| 40 | 72 | `asset_uuid` | `bytes[72]` | little | spec | \| 40 \| asset UUID in UTF-16LE \| |
+| 112 | 4 | `context_length` | `u32` | little | spec | \| 112 \| `u32 36`, the code-unit count of the context UUID \| · value `36` |
+| 116 | 72 | `context_uuid` | `bytes[72]` | little | spec | \| 116 \| context UUID in UTF-16LE \| |
+| 188 | 4 | `second_word` | `u32` | little | spec | \| 188 \| `u32 2` \| · value `2` |
+| 192 | 4 | `zero_word` | `u32` | little | spec | \| 192 \| `u32 0` \| · value `0` |
+| 196 | 4 | `identity_count` | `u32` | little | spec | \| 196 \| u32 count `K` \| |
+
+## `full_round_selection_tail`
+
+Spec §3.1 · layout: byte offsets · size: 82 B
+
+Offsets are relative to the end of the counted references of the selection. The paired indexed header follows this tail.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_word` | `u32` | little | spec | \| 0 \| `u32 1` that opens the tail \| · value `1` |
+| 4 | 11 | `open_reference` | `bytes[11]` | little | spec | \| 4 \| marked reference whose role is open \| |
+| 15 | 8 | `role_word` | `u64` | little | spec | \| 15 \| `u64 8` \| · value `8` |
+| 23 | 6 | `zero_run_6` | `bytes[6]` | little | spec | \| 23 \| six zero bytes \| |
+| 29 | 4 | `word` | `u32` | little | spec | \| 29 \| u32 word whose meaning is open \| |
+| 33 | 8 | `scalar` | `f64` | little | spec | \| 33 \| finite f64 whose meaning is open \| |
+| 41 | 4 | `word_repeat` | `u32` | little | spec | \| 41 \| the word of offset 29 again \| |
+| 45 | 11 | `second_record_reference` | `bytes[11]` | little | spec | \| 45 \| marked reference to record `M + 2` \| |
+| 56 | 3 | `flag_run` | `bytes[3]` | little | spec | \| 56 \| `01 00 00` \| · value `[1, 0, 0]` |
+| 59 | 11 | `first_record_reference` | `bytes[11]` | little | spec | \| 59 \| marked reference to record `M + 1` \| |
+| 70 | 1 | `zero_byte` | `u8` | little | spec | \| 70 \| zero byte \| · value `0` |
+| 71 | 11 | `scope_reference` | `bytes[11]` | little | spec | \| 71 \| marked reference to the Fillet scope \| |
+
+## `full_round_face_pick`
+
+Spec §3.1 · layout: byte offsets · size: 72 B
+
+Offsets are relative to the primary indexed header of the record.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the indexed header of each record |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | ten zero bytes, two finite f64 surface parameters at offset 21 |
+| 21 | 16 | `parameters` | `f64[2]` | little | spec | two finite f64 surface parameters at offset 21 |
+| 37 | 24 | `point` | `f64[3]` | little | spec | the picked model-space point as three finite f64 in centimetres at offset 37 |
+| 61 | 11 | `recipe_reference` | `bytes[11]` | little | spec | a marked reference at offset 61 to the bounded-face recipe record that precedes the pick |
+
+## `full_round_face_list`
+
+Spec §3.1 · layout: byte offsets · size: 67 B
+
+Offsets are relative to the primary indexed header of the record.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the indexed header of each record |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | ten zero bytes, `u8 1` at offset 21 |
+| 21 | 1 | `marker` | `u8` | little | spec | ten zero bytes, `u8 1` at offset 21 · value `1` |
+| 22 | 4 | `first_side_count` | `u32` | little | spec | three runs of `u32 1` and one marked reference · value `1` |
+| 26 | 11 | `first_side_reference` | `bytes[11]` | little | spec | The run at offset 22 names pick `M + 6` |
+| 37 | 4 | `second_side_count` | `u32` | little | spec | three runs of `u32 1` and one marked reference · value `1` |
+| 41 | 11 | `second_side_reference` | `bytes[11]` | little | spec | the run at offset 37 names pick `M + 8` |
+| 52 | 4 | `center_count` | `u32` | little | spec | three runs of `u32 1` and one marked reference · value `1` |
+| 56 | 11 | `center_reference` | `bytes[11]` | little | spec | the run at offset 52 names pick `M + 4` |
 
 ## `fillet_set_asymmetric`
 
@@ -6836,7 +6991,7 @@ Offsets are relative to the flags field of the 88-byte Thread companion tail, at
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
-- `crates/cadmpeg-codec-f3d/src/records/feature/scope.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/scope.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -9724,7 +9879,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | the indexed header and ten zero bytes |
 | 11 | 10 | `zero_run` | `bytes[10]` | little | spec | the indexed header and ten zero bytes |
-| 21 | 4 | `settings_count` | `u32` | little | spec | [u32 settings-reference count](../layouts/f3d.md) at offset 21 |
+| 21 | 4 | `settings_count` | `u32` | little | spec | [u32 settings-reference count](../../layouts/f3d.md) at offset 21 |
 
 ## `sheet_metal_rule_prefix`
 
@@ -10270,7 +10425,7 @@ Offsets are relative to the primary indexed header. The null GUID and common ref
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs`
-- `crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/emboss.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -10293,7 +10448,7 @@ Parsed by:
 
 Cross-checked against code:
 
-- `crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs` — Prefix-field order is Depth, auxiliary group, Horizontal Distance, Rotation Angle, target-face group, Vertical Distance, profile group. This table order selects the sole-member operand grammar.
+- `crates/cadmpeg-f3d-native/src/records/feature/emboss.rs` — Prefix-field order is Depth, auxiliary group, Horizontal Distance, Rotation Angle, target-face group, Vertical Distance, profile group. This table order selects the sole-member operand grammar.
 
 ## `emboss_scope_reference_table_prefix`
 
@@ -10303,7 +10458,7 @@ The operation prefix, null GUID, and separator precede the common reference coun
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs`
-- `crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/emboss.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -10365,40 +10520,6 @@ Parsed by:
 | 22 | 11 | `angle_owner` | `bytes[11]` | little | spec | Marked references to the total-angle owner and the axis record start at offsets 22 and 33. |
 | 33 | 11 | `axis` | `bytes[11]` | little | spec | Marked references to the total-angle owner and the axis record start at offsets 22 and 33. |
 
-## `circular_pattern_payload_distribution`
-
-Spec §Assembly operands · layout: byte offsets · size: 25 B
-
-Offsets are relative to the byte after the counted reference run.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `zero_run` | `bytes[8]` | little | spec | The circular distribution block comes next |
-| 8 | 4 | `compute_option` | `u32` | little | spec | The circular distribution block comes next |
-| 12 | 4 | `seed_kind` | `u32` | little | spec | The circular distribution block comes next |
-| 16 | 4 | `sentinel` | `u32` | little | spec | The circular distribution block comes next |
-| 20 | 1 | `fixed_one` | `u8` | little | spec | The circular distribution block comes next · value `1` |
-| 21 | 4 | `entry_count` | `u32` | little | spec | A u32 entry count, that many sixteen-byte entries, a u32 instance count equal to the pattern count |
-
-## `circular_pattern_older_payload_distribution`
-
-Spec §Assembly operands · layout: byte offsets · size: 13 B
-
-Offsets are relative to the byte after the counted reference run.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `compute_option` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel |
-| 4 | 4 | `seed_kind` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel |
-| 8 | 1 | `fixed_one` | `u8` | little | spec | the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel · value `1` |
-| 9 | 4 | `entry_count` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel |
-
 ## `rectangular_pattern_payload_prefix`
 
 Spec §Assembly operands · layout: byte offsets · size: 133 B
@@ -10429,7 +10550,7 @@ Parsed by:
 
 Spec §Assembly operands · layout: byte offsets · size: 29 B
 
-Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later.
+Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later. The block of a circular pattern payload starts directly after the prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
@@ -11353,7 +11474,7 @@ Spec §3.1 · layout: byte offsets · size: 126 B
 A Body-container owner record that a Body container names.
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs`
+- `crates/cadmpeg-f3d-native/src/records/body_ownership/roster.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -11379,7 +11500,7 @@ Spec §3.1 · layout: byte offsets · size: 50 B
 The owner references and the component-definition reference follow.
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs`
+- `crates/cadmpeg-f3d-native/src/records/body_ownership/roster.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -11433,7 +11554,7 @@ Spec §3.1 · layout: byte offsets · size: 61 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs`
-- `crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/emboss.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -11451,7 +11572,7 @@ Spec §3.1 · layout: byte offsets · size: 65 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs`
-- `crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/emboss.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -11469,7 +11590,7 @@ Spec §3.1 · layout: byte offsets · size: 16 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs`
-- `crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/emboss.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -11481,7 +11602,7 @@ Spec §3.1 · layout: byte offsets · size: 158 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs`
-- `crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/emboss.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -12605,7 +12726,7 @@ Unstated regions:
 
 Cross-checked against code:
 
-- `crates/cadmpeg-codec-f3d/src/records/configuration.rs` — The reader admits a table id and a row id of 1 to 256 UTF-16 code units after the prefix; the writer fits both ids to the same width.
+- `crates/cadmpeg-f3d-native/src/records/configuration.rs` — The reader admits a table id and a row id of 1 to 256 UTF-16 code units after the prefix; the writer fits both ids to the same width.
 
 ## `snapshot_body_map_plain_prefix`
 
@@ -12665,8 +12786,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 24 | `first_point` | `f64[3]` | little | spec | it [begins with two xyz f64 points](../layouts/f3d.md) |
-| 24 | 24 | `second_point` | `f64[3]` | little | spec | it [begins with two xyz f64 points](../layouts/f3d.md) |
+| 0 | 24 | `first_point` | `f64[3]` | little | spec | it [begins with two xyz f64 points](../../layouts/f3d.md) |
+| 24 | 24 | `second_point` | `f64[3]` | little | spec | it [begins with two xyz f64 points](../../layouts/f3d.md) |
 
 ## `dimension_annotation_absent_metadata`
 
@@ -12688,7 +12809,7 @@ Spec §3.1 · layout: byte offsets · size: 57 B
 Starts immediately after the annotation operand run. The two LP-ASCII fields include their u32 lengths.
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/records/dimensions.rs`
+- `crates/cadmpeg-f3d-native/src/records/dimensions.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -13668,6 +13789,52 @@ Unstated regions:
 - `11..20` (9 B): Nine zero bytes follow the indexed header.
 - `21..25` (4 B): Four zero bytes follow the extension flag.
 - `34..36` (2 B): Two zero segment flags follow the prologue record index.
+
+## `component_pattern_prefix`
+
+Spec §Assembly operands · layout: byte offsets · size: 26 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Eleven zero bytes follow the indexed header |
+| 22 | 4 | `step_count` | `u32` | little | spec | the u32 step count is at offset 22 |
+
+Unstated regions:
+
+- `11..22` (11 B): Eleven zero bytes follow the indexed header.
+
+## `component_pattern_prefix_flagged`
+
+Spec §Assembly operands · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | nine zero bytes follow the header |
+| 20 | 1 | `extension_flag` | `u8` | little | spec | `u8 1` is at offset 20 and five zero bytes follow it · value `1` |
+| 26 | 4 | `step_count` | `u32` | little | spec | the u32 step count is at offset 26 |
+
+Unstated regions:
+
+- `11..20` (9 B): Nine zero bytes follow the indexed header.
+- `21..26` (5 B): Five zero bytes follow the extension flag.
+
+## `component_pattern_copy_entry`
+
+Spec §Assembly operands · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `key` | `u64` | little | spec | stores the u64 instance key at offset 0 |
+| 8 | 4 | `pair_count` | `u32` | little | spec | a u32 pair count at offset 8 |
 
 ## `derived_instance_source_entry_prefix`
 
@@ -14776,7 +14943,7 @@ Offsets are relative to the indexed header with compact local references. Null a
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
-- `crates/cadmpeg-codec-f3d/src/records/feature/sheet_metal/edge.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/sheet_metal/edge.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -14805,7 +14972,7 @@ Offsets are relative to the indexed header with compact local references. An inl
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
-- `crates/cadmpeg-codec-f3d/src/records/feature/sheet_metal/edge.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/sheet_metal/edge.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -14857,7 +15024,7 @@ Spec §3.1 · layout: byte offsets · size: not stated
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/contour.rs`
-- `crates/cadmpeg-codec-f3d/src/records/feature/sheet_metal/contour.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/sheet_metal/contour.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -15412,16 +15579,32 @@ Offsets are relative to the end of the relation run. The `M` dimension-frame ref
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 15 B
 
-Offsets are relative to the end of the dimension-frame run. The `X` references follow. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
+The form with the identity marker `1`. Offsets are relative to the end of the dimension-frame run. The `X` references follow. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `zero_byte` | `u8` | little | spec | Then follow a zero byte, a u32 `0` or `1`, the u32 sketch word · value `0` |
 | 1 | 4 | `word` | `u32` | little | spec | Then follow a zero byte, a u32 `0` or `1`, the u32 sketch word |
 | 5 | 4 | `sketch_word` | `u32` | little | spec | The sketch word is `6` or `7` in the `EntityGenesis` form |
-| 9 | 1 | `flag` | `u8` | little | spec | a u8 `0` or `1`, `u8 1`, the u32 count `X` |
-| 10 | 1 | `marker` | `u8` | little | spec | a u8 `0` or `1`, `u8 1`, the u32 count `X` · value `1` |
-| 11 | 4 | `x_count` | `u32` | little | spec | a u8 `0` or `1`, `u8 1`, the u32 count `X` |
+| 9 | 1 | `flag` | `u8` | little | spec | a u8 `0` or `1`, the component placement, the u32 count `X` |
+| 10 | 1 | `marker` | `u8` | little | spec | Marker `u8 1` states the identity · value `1` |
+| 11 | 4 | `x_count` | `u32` | little | spec | a u8 `0` or `1`, the component placement, the u32 count `X` |
+
+## `sketch_item_container_placed_words`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 143 B
+
+The form with the identity marker `0`. Offsets are relative to the end of the dimension-frame run. The `X` references follow. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `zero_byte` | `u8` | little | spec | Then follow a zero byte, a u32 `0` or `1`, the u32 sketch word · value `0` |
+| 1 | 4 | `word` | `u32` | little | spec | Then follow a zero byte, a u32 `0` or `1`, the u32 sketch word |
+| 5 | 4 | `sketch_word` | `u32` | little | spec | The sketch word is `6` or `7` in the `EntityGenesis` form |
+| 9 | 1 | `flag` | `u8` | little | spec | a u8 `0` or `1`, the component placement, the u32 count `X` |
+| 10 | 1 | `identity_marker` | `u8` | little | spec | Marker `u8 0` is followed by the row-major 4×4 f64 matrix · value `0` |
+| 11 | 128 | `component_placement` | `f64[16]` | little | spec | Marker `u8 0` is followed by the row-major 4×4 f64 matrix |
+| 139 | 4 | `x_count` | `u32` | little | spec | a u8 `0` or `1`, the component placement, the u32 count `X` |
 
 ## `sketch_item_container_close_null`
 
@@ -18112,6 +18295,41 @@ Parsed by:
 | 218 | 11 | `index_plus_one_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
 | 229 | 1 | `scope_separator` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
 | 230 | 11 | `scope_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+
+## `circular_pattern_typed_linked_axis_record`
+
+Spec §Assembly operands · layout: byte offsets · size: 495 B
+
+The paired header starts at offset 495.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 21 | 4 | `selection_kind` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. · value `8` |
+| 25 | 24 | `origin` | `f64[3]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 49 | 24 | `displacement` | `f64[3]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 93 | 4 | `selection_count` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 97 | 51 | `selection_reference` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 148 | 51 | `selection_link_one` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 199 | 51 | `selection_link_two` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 250 | 4 | `auxiliary_count` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 254 | 51 | `auxiliary_reference` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 305 | 8 | `role` | `u64` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 313 | 10 | `zero_run_after_role` | `bytes[10]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 323 | 4 | `opaque_index` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 327 | 8 | `opaque_scalar` | `f64` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 335 | 4 | `opaque_index_repeat` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 339 | 51 | `index_plus_two_reference` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 390 | 2 | `separator_zero_run` | `bytes[2]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 392 | 51 | `index_plus_one_reference` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 443 | 1 | `scope_separator` | `u8` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 444 | 51 | `scope_reference` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
 
 ## `assembly_ownerless_as_built_scope`
 

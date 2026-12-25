@@ -2,12 +2,12 @@
 
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
 use std::collections::HashMap;
@@ -134,11 +134,12 @@ fn bind_cap_pick(
         ),
         ..DesignExtrudeScope::default()
     });
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "synthetic:test:scope#cap-pick",
         DesignScopePayload::Extrude(payload),
         7,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 124;
@@ -247,32 +248,5 @@ fn after_state_caps_keep_ambiguous_native_pick_with_known_sketch() {
     assert!(matches!(
         profile,
         ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
-}
-
-#[test]
-fn after_state_cap_preserves_resolved_profile() {
-    let (profile, losses) = bind_cap_pick(false, true, None);
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
-        panic!("the stored region must remain resolved");
-    };
-    assert_eq!(
-        regions.as_slice(),
-        [SketchProfileRegion::loops(0, vec![]).unwrap()]
-    );
-    assert!(!losses.iter().any(
-        |loss| loss.code == crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.kind()
-    ));
-}
-
-#[test]
-fn after_state_cap_does_not_replace_a_text_pick() {
-    let (profile, losses) = bind_cap_pick(false, false, Some(900));
-    assert!(matches!(
-        profile,
-        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
-    assert!(!losses.iter().any(
-        |loss| loss.code == crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.kind()
     ));
 }

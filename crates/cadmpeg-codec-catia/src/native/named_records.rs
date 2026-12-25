@@ -17,7 +17,6 @@ use super::paired_records::PairedRecords;
 use super::properties::Properties;
 use super::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaObjectRecord};
 
-/// The paired records of every object graph that has a catalog.
 pub(crate) struct NamedRecords<'a> {
     records: Vec<NamedRecord<'a>>,
     graphs: Vec<NamedGraph<'a>>,
@@ -27,20 +26,18 @@ pub(crate) struct NamedRecords<'a> {
 
 pub(crate) struct NamedGraph<'a> {
     pub(crate) id: &'a str,
+    pub(crate) byte_offset: u64,
     pub(crate) catalog: &'a CatiaCatalog,
-    /// Whether the graph restates a legacy run.
     pub(crate) legacy: bool,
     records: Range<usize>,
 }
 
 impl NamedGraph<'_> {
-    /// Whether the catalog has the entry `name`.
     pub(crate) fn names(&self, name: &str) -> bool {
         self.catalog.entries.iter().any(|entry| entry.value == name)
     }
 }
 
-/// One paired record.
 pub(crate) struct NamedRecord<'a> {
     pub(crate) entity: &'a CatiaEntityRecord,
     pub(crate) object: &'a CatiaObjectRecord,
@@ -97,6 +94,7 @@ impl<'a> NamedRecords<'a> {
             }
             graphs.push(NamedGraph {
                 id: &graph.id,
+                byte_offset: graph.byte_offset,
                 catalog,
                 legacy: graph.legacy_run.is_some(),
                 records: start..records.len(),
@@ -118,12 +116,10 @@ impl<'a> NamedRecords<'a> {
         }
     }
 
-    /// The graphs in stored order.
     pub(crate) fn graphs(&self) -> &[NamedGraph<'a>] {
         &self.graphs
     }
 
-    /// The records of `graph` in stored order.
     pub(crate) fn records(&self, graph: &NamedGraph<'a>) -> &[NamedRecord<'a>] {
         &self.records[graph.records.clone()]
     }
@@ -134,18 +130,14 @@ impl<'a> NamedRecords<'a> {
             .map(|at| &self.records[*at])
     }
 
-    /// The record whose object record is `id`.
     pub(crate) fn of_object(&self, id: &str) -> Option<&NamedRecord<'a>> {
         self.objects.get(id).map(|at| &self.records[*at])
     }
 
-    /// The record that field `name` of `record` selects.
     pub(crate) fn target(&self, record: &NamedRecord<'_>, name: &str) -> Option<&NamedRecord<'a>> {
         self.record(&record.entity.object_graph, record.fields().entity(name)?)
     }
 
-    /// The record of each entity that the `_FtrList` list of `record` names,
-    /// in stored order.
     pub(crate) fn members(
         &self,
         ctx: &DecodeContext<'_>,
@@ -176,12 +168,10 @@ impl<'a> NamedRecord<'a> {
             .get_or_init(|| NamedFields::read(self.source, self.object, self.catalog))
     }
 
-    /// The value in the suffix of the entity record.
     pub(crate) fn value(&self) -> Option<ValueSuffix<'a>> {
         ValueSuffix::read(self.entity, self.catalog)
     }
 
-    /// The name of the definition prefix's second field.
     pub(crate) fn second_name(&self) -> Option<String> {
         compact_second_name(self.entity.definition_prefix(), self.catalog)
     }
@@ -190,13 +180,10 @@ impl<'a> NamedRecord<'a> {
         alias(self.entity, self.catalog)
     }
 
-    /// The user's name of a relation or a parameter set.
     pub(crate) fn relation_alias(&self) -> Option<&'a str> {
         stated_text(self.properties(), "CkeAliasName")
     }
 
-    /// Whether the record is a value that repeats a parameter of another
-    /// document.
     pub(crate) fn repeats_parameter(&self) -> bool {
         self.fields().contains("RefRefLink")
     }
@@ -211,7 +198,6 @@ impl<'a> NamedRecord<'a> {
     }
 }
 
-/// The catalog of each object graph, by graph identity.
 pub(crate) fn graph_catalogs<'a>(
     catalogs: &'a [CatiaCatalog],
     object_graphs: &'a [CatiaObjectGraph],

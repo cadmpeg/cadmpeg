@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride};
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -31,15 +32,12 @@ use super::alternatives::{self, Held};
 use super::Configurations;
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::DesignRead;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 
-/// What the lane of a configuration states.
 pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) configuration: ConfigurationId,
     pub(in crate::design_v11) features: Vec<Feature>,
-    /// The records whose feature-input objects the lane holds.
     pub(in crate::design_v11) held: HashSet<String>,
-    /// The records that the lane holds with an alternative that is not read.
     pub(in crate::design_v11) unread: HashSet<String>,
 }
 
@@ -53,11 +51,6 @@ impl Stated {
     }
 }
 
-/// States in the datums of `features` what `stated`, the features as each
-/// configuration's lane states them, hold, and in `configurations` the
-/// definitions that they hold of features. Returns the note of the features
-/// whose own definition is not stated. `current` holds the features as the
-/// active lane states them and the solid settles them.
 pub(in crate::design_v11) fn project(
     configurations: &mut Configurations,
     features: &mut [Feature],
@@ -81,7 +74,7 @@ pub(in crate::design_v11) fn project(
     for (own, feature) in current.iter().zip(&*features) {
         let unread = base.is_some_and(|base| base.holds_unread(feature));
         if let (Some(active), true) = (active, unread || !same(own, feature)) {
-            unstated.push(&format!("{} in {}", own.id.as_str(), active.as_str()));
+            unstated.push(format!("{} in {}", own.id.as_str(), active.as_str()));
         }
     }
     for record in &mut configurations.records {
@@ -91,7 +84,7 @@ pub(in crate::design_v11) fn project(
         let mut named = HashSet::new();
         let mut differs = |feature: &FeatureId| {
             if named.insert(feature.clone()) {
-                unstated.push(&format!("{} in {}", feature.as_str(), record.id.as_str()));
+                unstated.push(format!("{} in {}", feature.as_str(), record.id.as_str()));
             }
         };
         let lane = of(&record.id);
@@ -175,7 +168,6 @@ pub(in crate::design_v11) fn project(
     })
 }
 
-/// The selected inputs that a configuration's own object states.
 fn restate_selected_inputs(definition: &mut FeatureDefinition, own: &FeatureDefinition) {
     match (&mut definition.operation, &own.operation) {
         (FeatureOperation::Combine(base), FeatureOperation::Combine(own)) => {
@@ -191,7 +183,6 @@ fn restate_selected_inputs(definition: &mut FeatureDefinition, own: &FeatureDefi
     }
 }
 
-/// Restate a configuration's profile when both lanes identify different sources.
 fn restate_profile(
     definition: &mut FeatureDefinition,
     own: &FeatureDefinition,
@@ -233,8 +224,6 @@ fn restate_profile(
     }
 }
 
-/// Whether `own` is a revolve whose turn is not known to be full in
-/// `configuration`.
 fn partial(
     own: &FeatureDefinition,
     configuration: &DesignConfiguration,
@@ -266,13 +255,10 @@ fn partial(
     !full_turn(angle.and_then(PositiveAngle::new))
 }
 
-/// The planar and the spatial sketch that `node` owns.
 fn sketches(node: &Node) -> (Option<(&SketchId, bool)>, Option<&SpatialSketchId>) {
     (node.owned_sketch(), node.spatial_sketch())
 }
 
-/// Whether `a` and `b` state one definition, whatever values their
-/// constructions have in configurations.
 fn same(a: &Feature, b: &Feature) -> bool {
     let plain = |feature: &Feature| {
         let mut definition = feature.definition.clone();

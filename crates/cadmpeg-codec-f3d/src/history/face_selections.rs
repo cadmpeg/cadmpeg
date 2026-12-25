@@ -2,11 +2,11 @@
 //! Feature face selections, entity face groups, and hole face selections.
 
 use super::binding_histories::history_state_indexes;
-use crate::history_records::states::{
+use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope, history_state_pair,
     scope_state_pair,
 };
-use crate::history_records::{AsmDeltaState, AsmHistory};
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -17,11 +17,8 @@ pub(super) struct FaceSelectionState {
     pub(super) previous: usize,
 }
 
-/// The state pairs of every history that holds the state pair of an unbound
-/// scope, when more than one does. A scope bound to a history has its state
-/// from `scope_selection_state` instead.
 pub(super) fn unbound_selection_candidates(
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
 ) -> Vec<FaceSelectionState> {
@@ -61,10 +58,8 @@ pub(super) fn unbound_selection_candidates(
     }
 }
 
-/// The state pair of an extrusion, whose states a chain of transitions can
-/// connect.
 pub(super) fn extrude_selection_state(
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
 ) -> Option<FaceSelectionState> {
@@ -75,15 +70,13 @@ pub(super) fn extrude_selection_state(
         |history, (state, previous)| {
             history
                 .interval(state, previous)
-                .is_some_and(|interval| interval.len() > 0)
+                .is_some_and(|interval| !interval.is_empty())
         },
     )
 }
 
-/// The state pair of a scope. `spans` accepts a state that does not follow
-/// its preceding state in one transition.
 pub(super) fn scope_selection_state(
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
     spans: impl Fn(&AsmHistory, (&AsmDeltaState, i64)) -> bool,

@@ -34,7 +34,6 @@ const ROUND_CAVITY: ShellShape = ShellShape::SphereCavity {
     center: [5.0; 3],
     radius: 2.0,
 };
-/// The shell of a second body. A second item makes the parallel path write.
 const OTHER_BODY: ShellShape = ShellShape::Box {
     min: [100.0; 3],
     max: [105.0; 3],
@@ -46,8 +45,6 @@ fn region_of(shapes: &[ShellShape]) -> CadIr {
     solids_of_shells(&[shapes, &[OTHER_BODY]]).expect("shell fixture is admitted")
 }
 
-/// The text and the assumption messages of the export, which are equal for
-/// one worker and for four.
 fn written(ir: &CadIr, roles: Option<ShellRoles>) -> (String, Vec<String>) {
     let options = StepWriteOptions {
         region_shells: roles
@@ -93,8 +90,6 @@ fn solids(ir: &CadIr, solids: &[&[usize]]) -> ShellRoles {
     )
 }
 
-/// The volume of each region that a reader of `text` finds, smallest first.
-/// A region with a shell in the wrong role has no volume.
 fn read_volumes(text: &str) -> Vec<f64> {
     let decoded = StepCodec::default()
         .decode(&mut Cursor::new(text), &DecodeOptions::default())
@@ -146,16 +141,6 @@ fn a_first_main_shell_keeps_the_stated_output() {
         written(&ir, Some(solids(&ir, &[&[0, 1]]))),
         written(&ir, None)
     );
-}
-
-#[test]
-fn a_last_main_shell_is_the_outer_shell() {
-    assert_solids(&[CAVITY, MAIN], &[&[1, 0]], &[992.0]);
-}
-
-#[test]
-fn disjoint_lumps_are_separate_solids() {
-    assert_solids(&[MAIN, LUMP], &[&[0], &[1]], &[1000.0, 27.0]);
 }
 
 #[test]

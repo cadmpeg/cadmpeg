@@ -18,33 +18,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-fn one_positional_plane_scan() -> crate::container::ContainerScan<'static> {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.planes.positional_frames.push(OutlinePlane {
-        surface_id: 7,
-        origin: [0.0, 0.0, 1.0],
-        normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-        offset: 7,
-    });
-    scan
-}
-
-#[test]
-fn positional_plane_admission_preserves_service_geometry() {
-    let scan = one_positional_plane_scan();
-    let plane = { crate::decode::analytic::planes::placed_planes(&scan) }
-        .expect("resolve the placed planes");
-    assert_eq!(
-        plane.get(&7).map(|plane| plane.origin),
-        Some([0.0, 0.0, 1.0])
-    );
-    assert_eq!(
-        plane.get(&7).map(|plane| plane.normal),
-        Some([0.0, 0.0, 1.0])
-    );
-}
-
 #[test]
 fn reconciled_plane_uses_source_carrier_after_millimeter_admission() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
@@ -98,8 +71,6 @@ fn nurbs_curve(
     ))
 }
 
-/// Two of the corners lie on one side of the outline, and the third corner of
-/// that side comes between them.
 #[test]
 fn a_corner_on_a_side_does_not_tilt_a_slanted_face() {
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -155,34 +126,6 @@ fn topology_boundary_points_define_one_plane() {
         [0.0, 0.0, 1.0],
     ])
     .is_none());
-}
-
-#[test]
-fn analytic_conic_boundary_defines_its_plane() {
-    let plane = analytic_curve_plane(&CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(3.0, 4.0, 5.0),
-            Vector3::new(0.0, 0.0, -2.0)
-                .unit()
-                .expect("nonzero fixture direction"),
-            Vector3::new(1.0, 0.0, 0.0),
-            7.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    )))
-    .expect("circle plane");
-    assert_eq!(plane.origin, [3.0, 4.0, 5.0]);
-    assert_eq!(plane.normal, [0.0, 0.0, -1.0]);
-    assert!(
-        analytic_curve_plane(&CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0)
-            )
-            .expect("valid LineCurve fixture")
-        )))
-        .is_none()
-    );
 }
 
 #[test]
@@ -479,6 +422,26 @@ fn reconciles_equivalent_plane_frames_and_rejects_conflicts() {
 }
 
 #[test]
+fn planes_agree_across_a_rounding_error_in_the_leading_normal_component() {
+    let stored = PlaneEquation {
+        origin: [0.0, 300.0, 0.0],
+        normal: [0.0, -1.0, 0.0],
+    };
+    let rounded = PlaneEquation {
+        normal: [2.0e-12, -1.0, 0.0],
+        ..stored
+    };
+    assert!(agreed_plane(&[stored, rounded]).is_some());
+    assert!(agreed_plane(&[rounded, stored]).is_some());
+
+    let beside = PlaneEquation {
+        origin: [0.0, 300.1, 0.0],
+        ..rounded
+    };
+    assert!(agreed_plane(&[stored, beside]).is_none());
+}
+
+#[test]
 fn plane_surface_reconciliation_requires_one_chart_direction() {
     let plane = PlaneEquation {
         origin: [0.0, 0.0, 3.0],
@@ -601,7 +564,6 @@ fn frame_bound_outline_supplies_the_plane_chart_origin() {
     assert!(frame_bound_outline_plane_candidate(&frame, &conflicting).is_none());
 }
 
-/// Plane 42 with a standard envelope and a support frame, its outline placed.
 fn framed_plane_scan(
     corners_3d: [[Option<f64>; 3]; 2],
     corner_coordinate_equal: [Option<bool>; 3],

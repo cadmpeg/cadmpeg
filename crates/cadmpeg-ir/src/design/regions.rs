@@ -36,42 +36,23 @@ pub mod nesting;
 
 pub use faces::{Face, FaceUse, Faces, WholeLoop};
 
-/// A mapping, or the reason it is refused.
 type Projected<T> = Result<T, &'static str>;
 
 /// The least distance in millimetres at which a point is off a curve: one
 /// kernel linear tolerance.
 pub const EPS_CUT_MM: f64 = 1.0e-5;
-/// Sine of the angle between two lines below which they have no single
-/// crossing. Their overlap is found by the ends of the lines.
 const EPS_PARALLEL_SINE: f64 = 1.0e-12;
-/// Smallest area, in square millimetres, of a ring with an orientation.
 const EPS_RING_AREA_MM2: f64 = 1.0e-10;
-/// Most non-construction curves of one sketch that a trimmed region is cut
-/// against. The cut work of one sketch, built once per decode, is at most the
-/// square of this number.
 // resource-cap: MAX_SKETCH_CURVES = 4
 const MAX_SKETCH_CURVES: usize = 2048;
-/// Most Bezier pieces that the crossings of the splines and ellipses of one
-/// sketch are searched through. Each curve has an equal part of them, so that
-/// its cuts do not depend on which curves are cut before it.
 // resource-cap: MAX_CROSSING_WORK = 4
 const MAX_CROSSING_WORK: usize = 1 << 25;
 const UNREAD_CURVE: &str = "the sketch holds a curve whose crossings are not read";
 
-/// Which distances in a sketch, in millimetres, count as none.
 #[derive(Debug, Clone, Copy)]
 struct Nearness {
-    /// Between a point and a curve for the point to lie on it.
     cut: f64,
-    /// Between two points on one curve for them to be the same point: a cut
-    /// point and an end of the curve, two cut points, and the end of a stored
-    /// interval and the cut point or curve end it is matched to. A stored end
-    /// is a wire vertex within one tolerance of the curve, and a cut point is
-    /// within one tolerance of the same crossing.
     end: f64,
-    /// Between the end of one boundary use and the start of the next in a
-    /// ring: two matched ends and one cut point.
     gap: f64,
 }
 
@@ -128,7 +109,6 @@ pub struct TrimmedUse<'a> {
     pub reversed: bool,
 }
 
-/// One non-construction curve in sketch millimetres.
 #[derive(Debug, Clone)]
 enum Curve {
     Line {
@@ -155,7 +135,6 @@ enum Curve {
         start: f64,
         sweep: f64,
     },
-    /// Full ellipse.
     Ellipse {
         center: Point2,
         major: [f64; 2],
@@ -164,7 +143,6 @@ enum Curve {
     Spline(Arc<PlanarSpans>),
 }
 
-/// An axis-aligned box in sketch millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Bounds {
     low: Point2,
@@ -194,7 +172,6 @@ impl Bounds {
         }
     }
 
-    /// Whether the boxes share a point once each is grown by `grow`.
     fn meets(self, other: Self, grow: f64) -> bool {
         self.low.u - grow <= other.high.u + grow
             && other.low.u - grow <= self.high.u + grow
@@ -205,19 +182,11 @@ impl Bounds {
 
 enum Kind {
     Curve(Curve),
-    /// An isolated point bounds no region and cuts no curve.
     Point,
-    /// A line no longer than the tolerance, by its ends. It bounds no region.
-    /// Its ends cut a curve and join in an outline as the ends of any other
-    /// curve do.
     Short([Point2; 2]),
-    /// A curve that is not read as a [`Curve`], by a box that holds it where
-    /// one is known.
     Unread(Option<Bounds>),
 }
 
-/// The box of the poles of a spline. A spline of positive weight lies in their
-/// hull.
 fn spline_bounds(curve: &PcurveNurbs) -> Option<Bounds> {
     let weights = curve.pole_rows();
     (0..weights.count())
@@ -226,25 +195,19 @@ fn spline_bounds(curve: &PcurveNurbs) -> Option<Bounds> {
         .flatten()
 }
 
-/// Two curves that cross twice and stay within the tolerance of each other
-/// between the crossings. They make one cut, and a stored interval that ends
-/// at a crossing ends at that cut.
 #[derive(Debug, Clone, Copy)]
 struct Touch {
-    /// The cut.
     at: Point2,
     crossings: [Point2; 2],
 }
 
 impl Touch {
-    /// Whether `point` of one of the curves lies between the crossings.
     fn holds(&self, point: Point2, near: Nearness) -> bool {
         let [first, second] = self.crossings.map(|crossing| distance(self.at, crossing));
         distance(self.at, point) <= first.max(second) + near.end
     }
 }
 
-/// The points where the carriers of two curves meet.
 #[derive(Debug, Clone, Copy)]
 struct Met {
     points: [Option<Point2>; 2],
@@ -261,8 +224,6 @@ impl Met {
         }
     }
 
-    /// One cut at `at` for curves within the tolerance of each other between
-    /// `crossings`.
     fn touching(at: Point2, crossings: [Point2; 2]) -> Self {
         Self {
             points: [Some(at), None],
@@ -271,7 +232,6 @@ impl Met {
     }
 }
 
-/// Where the other curves of a sketch meet one curve.
 #[derive(Debug, Default)]
 struct Nodes {
     points: Vec<Point2>,
@@ -356,18 +316,15 @@ impl Curve {
         }
     }
 
-    /// A box that holds the curve.
     fn bounds(&self) -> Bounds {
         match *self {
             Self::Line { start, end } => Bounds {
                 low: Point2::new(start.u.min(end.u), start.v.min(end.v)),
                 high: Point2::new(start.u.max(end.u), start.v.max(end.v)),
             },
-            // The box of the whole circle holds every arc of it.
             Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
                 Bounds::about(center, radius, radius)
             }
-            // The box of the whole ellipse holds every bounded part of it.
             Self::EllipticalArc {
                 center,
                 major: [cos, sin],
@@ -394,7 +351,6 @@ impl Curve {
         matches!(self, Self::Circle { .. } | Self::Ellipse { .. })
     }
 
-    /// Whether an interval of `span` radians is one whole turn of a conic.
     fn full_turn(&self, span: f64, near: Nearness) -> bool {
         match self {
             Self::Arc { radius, .. } | Self::Circle { radius, .. } => {
@@ -407,7 +363,6 @@ impl Curve {
         }
     }
 
-    /// Linear separation in millimetres between two parameters.
     fn arc_gap(&self, first: f64, second: f64) -> f64 {
         let delta = (second - first).abs();
         match self {
@@ -428,9 +383,6 @@ impl Curve {
         }
     }
 
-    /// The parameter interval of the whole curve in its stored direction: a
-    /// line from 0 to 1, an arc, circle, or ellipse by angle, and a spline by
-    /// its knots.
     fn domain(&self) -> [f64; 2] {
         match self {
             Self::Line { .. } => [0.0, 1.0],
@@ -466,15 +418,11 @@ impl Curve {
         }
     }
 
-    /// The ends of an open curve.
     fn ends(&self) -> Option<[Point2; 2]> {
         let [low, high] = self.domain();
         (!self.closed()).then(|| [self.point_at(low), self.point_at(high)])
     }
 
-    /// The parameter of a point on the curve, or none where the point is off
-    /// it. A spline has none here: it can pass one point at several
-    /// parameters.
     fn parameter(&self, point: Point2, near: Nearness) -> Option<f64> {
         match *self {
             Self::Line { start, end } => {
@@ -499,8 +447,6 @@ impl Curve {
                 on_circle(point, center, radius, near)?;
                 let slack = near.cut / radius;
                 let offset = angle_about(point, center, start);
-                // A point a hair below the start angle wraps to just under a
-                // full turn.
                 let offset = if offset > TAU - slack { 0.0 } else { offset };
                 (offset <= sweep + slack).then(|| start + offset.min(sweep))
             }
@@ -555,9 +501,6 @@ impl Curve {
         }
     }
 
-    /// Adds to `found` the points of `other` where it meets the carrier of
-    /// the curve, and returns whether they are all known. Curves that run
-    /// along each other meet at no point.
     fn meet(&self, other: &Self, near: Nearness, work: &mut usize, found: &mut Nodes) -> bool {
         let met = match (self, other) {
             (
@@ -670,8 +613,6 @@ impl Curve {
         true
     }
 
-    /// The points where the curve meets `other`, by their Bezier pieces. `None`
-    /// where they are not all found.
     fn meet_along_spans(
         &self,
         other: &Self,
@@ -705,8 +646,6 @@ impl Curve {
         }
     }
 
-    /// The parameters at which `nodes` that lie on the curve divide it.
-    /// `None` where they are not all found.
     fn parameters_of(&self, nodes: &[Point2], near: Nearness) -> Option<Vec<f64>> {
         if let Self::Spline(spans) = self {
             let mut parameters = spans.split_parameters(spans.domain(), nodes, near.cut)?;
@@ -722,10 +661,6 @@ impl Curve {
         )
     }
 
-    /// Twice the signed area under the traversal from `from` to `to`, as the
-    /// integral of `u dv - v du` with `u` and `v` measured from `about`. In
-    /// the sum over a ring that closes within a tolerance, a point of the ring
-    /// keeps the gaps from counting by their distance from the origin.
     fn doubled_area(&self, from: f64, to: f64, about: Point2) -> f64 {
         let offset = |at: Point2| Point2::new(at.u - about.u, at.v - about.v);
         match *self {
@@ -848,8 +783,6 @@ fn line_ellipse(
         if norm == 0.0 {
             return Met::touching(at_line(foot), crossings);
         }
-        // Project the parallel-tangent point on the ellipse onto the line in
-        // sketch millimetres so both curves keep the same contact tolerance.
         let px = major_r * (fx / norm);
         let py = minor_r * (fy / norm);
         let tangent_point = Point2::new(
@@ -888,36 +821,24 @@ fn circle_circle(first: Point2, radius: f64, second: Point2, other: f64, near: N
     Met::at(crossings)
 }
 
-/// What the entities of a sketch are for cutting.
 #[derive(Debug)]
 enum Slot {
-    /// A non-construction curve, by position in the curve list.
     Curve(usize),
     Construction,
     Point,
-    /// A non-construction line no longer than the tolerance.
     Short,
-    /// A non-construction curve that is not read.
     Unread,
 }
 
-/// Where the curves of a sketch cut one of them.
 #[derive(Debug)]
 struct Cuts {
-    /// The parameters at which the curves that are read cut it, in ascending
-    /// order, without duplicates and without its own ends.
     read: Vec<f64>,
-    /// Whether a curve that is not read may cut it too: its box is not clear
-    /// of the curve's box.
     near_unread: bool,
-    /// Whether the crossings with a curve that is read are not all found.
     lost: bool,
-    /// Where the curve and another make one cut of two crossings.
     touches: Vec<Touch>,
 }
 
 impl Cuts {
-    /// Whether one touch of `curve` holds the points at both parameters.
     fn touch_holds(&self, curve: &Curve, parameters: [f64; 2], near: Nearness) -> bool {
         let points = parameters.map(|parameter| curve.point_at(parameter));
         self.touches
@@ -933,17 +854,12 @@ pub struct Arrangement {
     sketch: SketchId,
     near: Nearness,
     curves: Vec<Curve>,
-    /// The boxes of the non-construction curves that are not read.
     unread: Vec<Option<Bounds>>,
-    /// The ends of the non-construction lines no longer than the tolerance.
     short: Vec<[Point2; 2]>,
-    /// The entity of each curve.
     entities: Vec<SketchEntityId>,
     slots: BTreeMap<SketchEntityId, Slot>,
-    /// The cuts of each curve, found when the curve is first used.
     cuts: Vec<OnceLock<Cuts>>,
     intervals: Vec<(usize, Bounds, f64)>,
-    /// The faces, found when they are first asked for.
     faces: OnceLock<Projected<Faces>>,
 }
 
@@ -1002,28 +918,20 @@ impl Arrangements {
     }
 }
 
-/// One piece of a curve, or the whole curve, covered by a stored interval.
 #[derive(Debug, Clone, PartialEq)]
 struct Covered {
     fragment: Option<Fragment>,
-    /// Parameters in ascending order; the end of a circle piece may exceed
-    /// one turn.
     from: f64,
     to: f64,
 }
 
-/// An interval of one curve that a ring runs without a turn or a change of
-/// curve.
 struct Run {
     curve: usize,
-    /// Parameters in ascending order.
     interval: [f64; 2],
     reversed: bool,
 }
 
 impl Run {
-    /// Extends the run by the one that follows it, whose parameters are
-    /// `turns` lower.
     fn run_on(&mut self, after: &Self, turns: f64) {
         if self.reversed {
             self.interval[0] = after.interval[0] + turns;
@@ -1033,11 +941,9 @@ impl Run {
     }
 }
 
-/// One boundary use of a ring in traversal order.
 struct Step {
     curve: usize,
     fragment: Option<Fragment>,
-    /// Parameters of the traversal start and end.
     from: f64,
     to: f64,
 }
@@ -1126,8 +1032,6 @@ impl Arrangement {
         })
     }
 
-    /// The parameters at which the sketch cuts one curve, where every curve
-    /// that may cut it is read.
     fn cuts(&self, index: usize) -> Projected<&[f64]> {
         let cuts = self.known_cuts(index);
         if cuts.near_unread || cuts.lost {
@@ -1185,8 +1089,6 @@ impl Arrangement {
                 cuts.push(parameter);
             }
         }
-        // A closed curve cut at its parameter 0 may also hold a parameter just
-        // below one turn.
         if curve.closed()
             && cuts.len() > 1
             && curve.arc_gap(cuts[cuts.len() - 1], cuts[0] + TAU) <= end
@@ -1204,8 +1106,6 @@ impl Arrangement {
         }
     }
 
-    /// The pieces into which the curves that are read cut one curve, in the
-    /// piece order of the format.
     fn pieces(&self, index: usize) -> Projected<Vec<Covered>> {
         let curve = &self.curves[index];
         let cuts = self.known_cuts(index).read.as_slice();
@@ -1225,9 +1125,6 @@ impl Arrangement {
             .collect())
     }
 
-    /// The pieces of one curve that a stored interval covers, in ascending
-    /// parameter order. An interval between two crossings that make one cut
-    /// covers none.
     fn cover(&self, index: usize, [low, high]: [f64; 2]) -> Projected<Vec<Covered>> {
         let curve = &self.curves[index];
         self.cuts(index)?;
@@ -1275,9 +1172,6 @@ impl Arrangement {
         Ok(pieces[start..end].to_vec())
     }
 
-    /// The curve of a boundary entity, by position in the curve list. A curve
-    /// with a crossing that is not found has no known pieces, as one that is
-    /// not read.
     fn slot(&self, entity: &SketchEntityId) -> Projected<usize> {
         match self.slots.get(entity) {
             Some(Slot::Curve(index)) if !self.known_cuts(*index).lost => Ok(*index),
@@ -1289,9 +1183,6 @@ impl Arrangement {
         }
     }
 
-    /// The uses of `ring` in its order, where consecutive uses that run on
-    /// along one curve are one. A use of a closed curve can pass its
-    /// parameter 0, and then ends above one turn.
     fn joined<'a, U>(&self, ring: &'a [U]) -> Projected<Vec<Run>>
     where
         &'a U: Into<TrimmedUse<'a>>,
@@ -1338,7 +1229,6 @@ impl Arrangement {
         Ok(runs)
     }
 
-    /// The start and the end of a run in its own direction.
     fn stored_ends(&self, run: &Run) -> [Point2; 2] {
         let [low, high] = run
             .interval
@@ -1375,8 +1265,6 @@ impl Arrangement {
                 });
             }
         }
-        // The stored ends meet before they are matched to cuts, each within one
-        // tolerance of its cut.
         for (run, next) in runs.iter().zip(runs.iter().cycle().skip(1)) {
             let [_, end] = self.stored_ends(run);
             let [start, _] = self.stored_ends(next);
@@ -1459,7 +1347,6 @@ impl Arrangement {
     }
 }
 
-/// Whether one more curve may join a sketch that holds `held`.
 fn admit(held: usize) -> Projected<()> {
     if held >= MAX_SKETCH_CURVES {
         return Err("the sketch holds more curves than a trimmed profile is cut against");
@@ -1467,8 +1354,6 @@ fn admit(held: usize) -> Projected<()> {
     Ok(())
 }
 
-/// The pieces of a closed curve (circle or ellipse) that a stored interval
-/// covers.
 fn cover_closed(
     curve: &Curve,
     found: &Cuts,
@@ -1484,10 +1369,7 @@ fn cover_closed(
     if curve.full_turn(span, near) {
         return Ok(vec![turn(low)]);
     }
-    // The cut angles in `[0, TAU)`, in ascending order.
     let cuts = found.read.as_slice();
-    // The pieces of an interval from the cut `at` to itself: the whole curve,
-    // or none between two crossings that make the cut.
     let from_cut_to_itself = |at: f64| {
         (span <= TAU && found.touch_holds(curve, [low, high], near))
             .then(|| (span > PI).then(|| turn(at)).into_iter().collect())
@@ -1497,7 +1379,6 @@ fn cover_closed(
     if let [] | [_] = cuts {
         return from_cut_to_itself(cuts.first().copied().unwrap_or(low)).ok_or(unmatched);
     }
-    // Millimetres along the curve between two angles, the short way round.
     let around = |left: f64, right: f64| {
         let gap = (left - right).rem_euclid(TAU);
         let gap = gap.min(TAU - gap);
@@ -1529,8 +1410,6 @@ fn cover_closed(
     if pieces == 0 {
         return from_cut_to_itself(cuts[first]).ok_or(unmatched);
     }
-    // The pieces run at most once past the last cut, so `at` is below twice
-    // the cut count.
     let unrolled = |at: usize| cuts[at % count] + if at >= count { TAU } else { 0.0 };
     let covered_span = unrolled(first + pieces) - unrolled(first);
     let slack = near.end.max(first_gap + last_gap);

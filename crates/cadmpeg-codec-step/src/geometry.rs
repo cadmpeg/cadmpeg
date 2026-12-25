@@ -10,13 +10,12 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::geometry::{
     analytic::{unsigned::UnsignedChart, ConeSurface},
-    nurbs::{
-        arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
-    },
+    nurbs::{arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface},
     pcurve::PcurveGeometry,
-    placement, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    placement,
+    revolved::RevolvedForm,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::{Transform, Transform2};
@@ -25,12 +24,9 @@ use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint2, UnitVector3};
 use self::parabola::WrittenParabola;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
-/// The largest deviation from a similarity of a transform that an operator
-/// states. An error `e` in the length of an axis is a deviation of `2e`.
 const EPS_OPERATOR_SIMILARITY: f64 = 2.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E12: f64 = 1.0e-12;
-/// The largest relative deviation from the frame that a placement record gives.
 const EPS_CONIC_FRAME: f64 = 1.0e-9;
 
 pub(crate) fn surface_is_supported(surface: &SolvedSurfaceGeometry) -> bool {
@@ -48,12 +44,6 @@ pub(crate) fn surface_is_supported(surface: &SolvedSurfaceGeometry) -> bool {
         }
 }
 
-/// Whether a STEP surface record holds `cone`. `conical_surface` holds a
-/// semi-angle in `(0, pi/2)`, and a negative one by reversing the axis; a
-/// semi-angle 0 cone is a cylinder over its origin section
-/// ([`zero_angle_cone`]), which a zero section radius makes a line. The
-/// written angle is [`ConeSurface::principal_half_angle`]; one of magnitude
-/// `pi/2` has no record.
 fn cone_is_writable(cone: &ConeSurface) -> bool {
     let angle = cone.principal_half_angle();
     if angle == 0.0 {
@@ -72,16 +62,10 @@ fn valid_nurbs_surface(n: &NurbsSurface) -> bool {
     }
 }
 
-/// Whether `cone` is an elliptical cone: a section with two different radii
-/// that widens or narrows along its axis.
 pub(crate) fn is_elliptical_cone(cone: &ConeSurface) -> bool {
     cone.ratio().get() != 1.0 && cone.principal_half_angle() != 0.0
 }
 
-/// `surface` itself when it is an elliptical cone under no placement.
-///
-/// A placed cone states its heights in the outer frame, which the written
-/// basis does not hold, so a placed chain keeps the circular reduction.
 pub(crate) fn unplaced_elliptical_cone(surface: &SolvedSurfaceGeometry) -> Option<&ConeSurface> {
     match surface {
         SolvedSurfaceGeometry::Cone(cone) if is_elliptical_cone(cone) => Some(cone),
@@ -89,57 +73,18 @@ pub(crate) fn unplaced_elliptical_cone(surface: &SolvedSurfaceGeometry) -> Optio
     }
 }
 
-/// The stretch of an elliptical cone that a net writes: its two heights over
-/// the axis and the section angle its closed direction starts at.
 pub(crate) struct ConeNetExtent {
-    /// The lowest and highest height over the axis, in the cone's own frame.
     pub(crate) heights: [f64; 2],
-    /// The section angle of the net's first pole, in radians.
     pub(crate) start: f64,
 }
 
-/// The rational B-spline surface that is exactly `cone` over `extent` as a
-/// point set. Its `v` parameter is the height over the axis, as the cone's
-/// chart states, but its `u` parameter runs over four quarter arcs and is
-/// not the section angle, so the pcurves a face stores in the cone's chart
-/// are not written for it.
-///
-/// The cross-section at a height is the section ellipse scaled about the axis
-/// by `(radius + v tan(angle)) / radius`, which is affine in `v`, so the
-/// homogeneous poles of a degree-1 net in `v` are exact. The closed `u`
-/// direction is four quarter arcs of that ellipse with the weights of a
-/// conic: 1 at the arc ends and `1/sqrt(2)` at the corner poles between them.
-///
-/// The net exists only where the section radius keeps one sign: a face that
-/// reaches the apex is a band end there, and a band that crosses the apex has
-/// no normal of one sense.
 pub(crate) fn elliptical_cone_net(
     cone: &ConeSurface,
     extent: &ConeNetExtent,
 ) -> Option<NurbsSurface> {
-    /// A section radius within rounding of zero states the apex, not a side.
     const APEX_RADIUS_ROUNDING: f64 = 1.0e-9;
-    let [low, high] = extent.heights;
-    if !low.is_finite() || !high.is_finite() || low >= high || !extent.start.is_finite() {
-        return None;
-    }
-    let origin = cone.origin().get();
-    let radius = cone.radius().get();
-    let ratio = cone.ratio().get();
-    // The stored half-angle is an angle; a section radius grows by its
-    // tangent with the height.
-    let slope = cone.half_angle().get().portable_tan();
-    if !slope.is_finite() {
-        return None;
-    }
-    let axis = *cone.frame().axis().as_raw();
-    let reference = *cone.frame().reference().as_raw();
-    let transverse = axis.cross(reference);
-    let section_radius = |height: f64| slope.mul_add(height, radius);
-    let low_radius = section_radius(low);
-    let high_radius = section_radius(high);
-    // A section radius within rounding of zero states the apex and keeps no
-    // side; only two ends of strictly opposite signs cross it.
+    let form = RevolvedForm::from(cone);
+    let [low_radius, high_radius] = extent.heights.map(|height| form.radius_at(height));
     let side = |radius: f64| {
         i32::from(radius > APEX_RADIUS_ROUNDING) - i32::from(radius < -APEX_RADIUS_ROUNDING)
     };
@@ -150,47 +95,20 @@ pub(crate) fn elliptical_cone_net(
     }
     let turn = [extent.start, extent.start + TAU];
     let turn = RationalArc::circular(turn, turn)?;
-    let sections = extent.heights.map(|height| {
-        let radius = section_radius(height);
-        let center = origin.translated(axis, height);
-        (
-            [center.x, center.y, center.z],
-            <[f64; 3]>::from(reference.scale(radius)),
-            <[f64; 3]>::from(transverse.scale(ratio * radius)),
-        )
-    });
-    let rows = turn
-        .poles()
-        .map(|pole| {
-            sections
-                .map(|(center, x, y)| WeightedPole3 {
-                    point: Point3::from(pole.on(center, x, y)),
-                    weight: pole.weight,
-                })
-                .to_vec()
-        })
-        .collect();
-    NurbsSurface::new(
-        NurbsSurfaceAxis::new(2, turn.knots(), true),
-        // One degree-1 span needs both end knots twice.
-        NurbsSurfaceAxis::new(1, vec![low, low, high, high], false),
-        NurbsPoleGrid::Rational { rows },
-        // The band lies on the negative side when either end states it.
-        low_side + high_side < 0,
-    )
-    .ok()
+    let normal_reversed = low_side + high_side < 0;
+    let patch = form
+        .patch(turn, true, extent.heights, normal_reversed)
+        .ok()?;
+    Some(patch.surface)
 }
 
 pub(crate) fn curve_is_supported(curve: &CurveGeometry) -> bool {
-    // A composite carrier is emitted from its child graph by the exporter, so it
-    // is supported only in the outermost position.
     matches!(
         curve,
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
     ) || curve.solved().is_some_and(leaf_curve_is_supported)
 }
 
-/// The parameter interval `[knots[degree], knots[count]]` of a B-spline axis.
 pub(crate) fn knot_domain(degree: u32, knots: &[f64], count: usize) -> Option<[f64; 2]> {
     let degree = usize::try_from(degree).ok()?;
     let start = *knots.get(degree)?;
@@ -215,7 +133,6 @@ fn leaf_curve_is_supported(curve: &SolvedCurveGeometry) -> bool {
         }
 }
 
-/// Emit or reuse a `CARTESIAN_POINT`.
 pub(crate) fn point(e: &mut impl StepEmit, p: Point3) -> Ref {
     e.coordinates(false, &[p.x, p.y, p.z])
 }
@@ -230,7 +147,6 @@ fn direction2(e: &mut impl StepEmit, v: Point2) -> Option<Ref> {
     Some(e.coordinates(true, &[unit.x, unit.y]))
 }
 
-/// Emit an `AXIS2_PLACEMENT_2D`. With no x axis it states none.
 pub(crate) fn placement2(e: &mut impl StepEmit, origin: Point2, x_axis: Option<Point2>) -> Ref {
     let origin = point2(e, origin);
     let x_axis = x_axis
@@ -289,22 +205,11 @@ fn transformation_operator_2d(e: &mut impl StepEmit, transform: Transform2) -> O
     }))
 }
 
-/// Whether the record of a conic with the axes `x` and `y` has its points at
-/// the same parameters. The record states `x` alone, by its direction, and `y`
-/// is a quarter turn counterclockwise from it.
 fn is_step_frame(x: &FinitePoint2, y: &FinitePoint2) -> bool {
     let gap = (y.u + x.v).hypot(y.v - x.u);
     gap <= EPS_CONIC_FRAME && (x.u.hypot(x.v) - 1.0).abs() <= EPS_CONIC_FRAME
 }
 
-/// Emit a two-dimensional curve for use inside a `PCURVE` representation.
-///
-/// `Transformed`, `Trimmed` and `Offset` each hold their basis inline in a
-/// `Box`, and each constructor refuses a chain past
-/// [`MAX_GEOMETRY_NESTING`](cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING)
-/// carriers over one leaf, so the recursion here is bounded by the carrier.
-/// Each nesting arm emits its own record after the basis record it references,
-/// so the chain is written from the leaf outwards.
 pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option<Ref> {
     Some(match geometry {
         PcurveGeometry::Line(line_pcurve) => {
@@ -499,9 +404,6 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
     })
 }
 
-/// `range`, an interval of the parameter of `geometry`, in the parameter of the
-/// record that [`pcurve`] writes for it, and whether that record runs the
-/// other way.
 fn written_range(geometry: &PcurveGeometry, range: [f64; 2]) -> ([f64; 2], bool) {
     match geometry {
         PcurveGeometry::Parabola(parabola) => {
@@ -527,17 +429,10 @@ fn written_range(geometry: &PcurveGeometry, range: [f64; 2]) -> ([f64; 2], bool)
     }
 }
 
-/// Whether the STEP record of `geometry` runs against increasing parameters of
-/// `geometry`. The side of an `OFFSET_CURVE_2D` follows the direction of the
-/// record of its basis.
 pub(crate) fn pcurve_record_runs_back(geometry: &PcurveGeometry) -> bool {
     written_range(geometry, [0.0; 2]).1
 }
 
-/// Whether `geometry` is a conic that no conic record states at the same
-/// parameters: one with another frame than the record gives, such as a circle
-/// that runs clockwise, one with skew axes, or one under a placement that is no
-/// proper rigid motion.
 pub(crate) fn is_conic_without_record(geometry: &PcurveGeometry) -> bool {
     match geometry {
         PcurveGeometry::Circle(circle) => !is_step_frame(circle.x_axis(), circle.y_axis()),
@@ -550,7 +445,6 @@ pub(crate) fn is_conic_without_record(geometry: &PcurveGeometry) -> bool {
         }
         PcurveGeometry::Harmonic(_) | PcurveGeometry::Hyperbolic(_) => true,
         PcurveGeometry::Trimmed(trimmed) => match trimmed.basis() {
-            // The trims of the record state its parameters.
             PcurveGeometry::Parabola(parabola) => WrittenParabola::of(parabola).is_none(),
             basis => is_conic_without_record(basis),
         },
@@ -569,7 +463,6 @@ pub(crate) fn is_conic_without_record(geometry: &PcurveGeometry) -> bool {
     }
 }
 
-/// Whether `geometry` is a conic below its trims and placements.
 fn is_conic(geometry: &PcurveGeometry) -> bool {
     match geometry {
         PcurveGeometry::Trimmed(trimmed) => is_conic(trimmed.basis()),
@@ -589,8 +482,6 @@ fn is_conic(geometry: &PcurveGeometry) -> bool {
     }
 }
 
-/// Emit a pcurve in the parameters of the record [`surface`] writes, without
-/// changing the curve's own parameter or sense.
 pub(crate) fn pcurve_in_chart(
     e: &mut impl StepEmit,
     chart: UnsignedChart,
@@ -610,17 +501,12 @@ pub(crate) fn pcurve_in_chart(
     }))
 }
 
-/// Emit or reuse a unit-length `DIRECTION` from an admitted nonzero vector.
 pub(crate) fn direction(e: &mut impl StepEmit, v: DirectionAboveEpsilon) -> Ref {
     let normalized = v.normalized();
     let u = normalized.as_raw();
     e.coordinates(true, &[u.x, u.y, u.z])
 }
 
-/// Emit an `AXIS2_PLACEMENT_3D` with the given origin, local +Z axis, and local
-/// +X reference direction.
-///
-/// STEP projects the reference direction onto the plane normal to the axis.
 pub(crate) fn placement(
     e: &mut impl StepEmit,
     origin: Point3,
@@ -640,13 +526,10 @@ pub(crate) fn placement(
     })
 }
 
-/// Whether `transform` is a similarity, the only transform a
-/// `CARTESIAN_TRANSFORMATION_OPERATOR_3D` states.
 pub(crate) fn states_similarity(transform: &Transform) -> bool {
     operator_axes(transform).is_some()
 }
 
-/// The axis directions and the scale of the operator that states `transform`.
 fn operator_axes(transform: &Transform) -> Option<([DirectionAboveEpsilon; 3], PositiveReal)> {
     let scale = transform.similarity(EPS_OPERATOR_SIMILARITY)?.scale;
     let [Some(x), Some(y), Some(z)] = transform
@@ -658,10 +541,6 @@ fn operator_axes(transform: &Transform) -> Option<([DirectionAboveEpsilon; 3], P
     Some(([x, y, z], scale))
 }
 
-/// Emit a `CARTESIAN_TRANSFORMATION_OPERATOR_3D`, which states three axis
-/// directions, an origin and one scale: a similarity. Any other transform,
-/// including one with a zero column, has no operator, and nothing is
-/// emitted for it.
 pub(crate) fn transformation_operator(e: &mut impl StepEmit, transform: Transform) -> Option<Ref> {
     if !e.supports_operator_3d() {
         return None;
@@ -688,11 +567,6 @@ pub(crate) fn transformation_operator(e: &mut impl StepEmit, transform: Transfor
     )
 }
 
-/// Emit an analytic or NURBS surface carrier.
-///
-/// A placed carrier is written in its own placed record when
-/// [`SolvedSurfaceGeometry::flattened`] can place it, and otherwise as
-/// `SURFACE_REPLICA` records over its basis.
 pub(crate) fn surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref> {
     if let Some(flattened) = g.flattened() {
         return basis_surface(e, &flattened);
@@ -701,9 +575,6 @@ pub(crate) fn surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Optio
     emit_replicas(e, reference, g.placements(), "SURFACE_REPLICA")
 }
 
-/// Wraps `reference` in one `replica` record for each placement, from the basis
-/// outwards, so each record references the one written for the placement inside
-/// it.
 fn emit_replicas<'a>(
     e: &mut impl StepEmit,
     mut reference: Ref,
@@ -806,22 +677,12 @@ fn basis_surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref
             })
         }
         SolvedSurfaceGeometry::Nurbs(n) => nurbs_surface(e, n)?,
-        // These carrier families have no direct STEP representation; callers
-        // report the omitted carrier instead of fabricating a placeholder.
-        // The caller passes the carrier under every placement, so `Transformed`
-        // does not reach this function.
         SolvedSurfaceGeometry::Transformed(_)
         | SolvedSurfaceGeometry::Polygonal(_)
         | SolvedSurfaceGeometry::Unknown { .. } => return None,
     })
 }
 
-/// Emit a cone of semi-angle 0, which `conical_surface` cannot hold.
-///
-/// The cone is a cylinder over its origin section, in the same `(u, v)` chart:
-/// a circular section is a `CYLINDRICAL_SURFACE`, and an elliptical one the
-/// `SURFACE_OF_LINEAR_EXTRUSION` of its `ELLIPSE` along the unit axis vector.
-/// [`cone_is_writable`] holds: both section radii are positive.
 fn zero_angle_cone(e: &mut impl StepEmit, cone: &ConeSurface) -> Ref {
     let origin = cone.origin().get();
     let axis = *cone.frame().axis();
@@ -860,11 +721,6 @@ fn zero_angle_cone(e: &mut impl StepEmit, cone: &ConeSurface) -> Ref {
     })
 }
 
-/// Emit an analytic or NURBS 3D curve carrier.
-///
-/// A placed carrier is written in its own placed record when
-/// [`SolvedCurveGeometry::flattened`] can place it, and otherwise as
-/// `CURVE_REPLICA` records over its basis.
 pub(crate) fn curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Ref> {
     if let Some(flattened) = g.flattened() {
         return basis_curve(e, &flattened);
@@ -873,14 +729,12 @@ pub(crate) fn curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Re
     emit_replicas(e, reference, g.placements(), "CURVE_REPLICA")
 }
 
-/// Emit a curve carrier that is not placed.
 fn basis_curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Ref> {
     Some(match g {
         SolvedCurveGeometry::Line(line_curve) => {
             let origin = line_curve.origin().get();
             let d = line_curve.direction();
             let p = point(e, origin);
-            // A LINE's VECTOR carries the direction; unit magnitude is conventional.
             let dir = direction(e, d.into());
             let vec = e.emit_entity("VECTOR", |out| {
                 out.push_str("'',");
@@ -975,17 +829,12 @@ fn basis_curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Ref> {
                 push_refs(out, &points);
             })
         }
-        // `placed_curve` ends the walk at the first carrier that is not a
-        // placement, so `Transformed` does not reach this function. A composite
-        // carrier is emitted from its child graph by the exporter, and an
-        // unknown carrier has no STEP record.
         SolvedCurveGeometry::Transformed(_)
         | SolvedCurveGeometry::Composite { .. }
         | SolvedCurveGeometry::Unknown { .. } => return None,
     })
 }
 
-/// Convert a repeated knot vector into ordered values and multiplicities.
 fn compress_knots(knots: &[f64]) -> (Vec<f64>, Vec<usize>) {
     let mut runs: Vec<(f64, usize)> = Vec::new();
     for &k in knots {

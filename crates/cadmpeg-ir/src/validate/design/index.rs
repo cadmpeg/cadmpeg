@@ -21,20 +21,15 @@ use crate::design::selection::{Anchor, NativeOwner, OccurrencePath, PickTarget, 
 use crate::ids::ProductDefinitionId;
 use cadmpeg_core::graph::keyed_cycles;
 
-use super::names::mentioned_features;
 use super::records::{entering_at, DesignRecords, MemberKey, PositionKey};
 use super::{Held, Holder};
 
-/// A state whose dependencies a rule reads.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum StateAt<'a> {
-    /// The state entering a feature of an ordered container.
     Entering(&'a str),
-    /// The state at a position.
     Position(&'a Position),
 }
 
-/// Cache key for [`DesignIndex::state_features`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum StateKey<'a> {
     Entering(&'a str),
@@ -50,21 +45,15 @@ impl<'a> StateKey<'a> {
     }
 }
 
-/// The design records by identity, container membership, and dependencies.
 pub(in crate::validate) struct DesignIndex<'a> {
     pub(super) records: Arc<DesignRecords<'a>>,
-    /// The container holding each member, and the member's index in an
-    /// ordered container's list.
     places: BTreeMap<MemberKey<'a>, (&'a Container, usize)>,
     by_scope: OnceCell<HashMap<&'a str, Vec<&'a str>>>,
     pub(super) sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Planar>>,
     pub(super) spatial_sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Spatial>>,
     pub(super) publications: BTreeSet<&'a str>,
-    /// The features each feature's references name.
     dependencies: BTreeMap<&'a str, BTreeSet<&'a str>>,
-    /// Memoized [`Self::state_features`] results, keyed by state.
     state_cache: RefCell<HashMap<StateKey<'a>, Option<Rc<HashSet<&'a str>>>>>,
-    /// Memoized [`Self::current_features`] results, keyed by scope id.
     current_cache: RefCell<HashMap<&'a str, Option<Rc<HashSet<&'a str>>>>>,
 }
 
@@ -104,8 +93,6 @@ impl<'a> DesignIndex<'a> {
         }
     }
 
-    /// Records the references of every feature: the features its held
-    /// records pick, and the features the names they pick by mention.
     pub(super) fn add_dependencies(&mut self, held: &[Held<'a>]) {
         self.state_cache.borrow_mut().clear();
         self.current_cache.borrow_mut().clear();
@@ -141,11 +128,7 @@ impl<'a> DesignIndex<'a> {
                         }
                     }
                     if let PickTarget::Entity(name) = &pick.target {
-                        found.extend(
-                            mentioned_features(name)
-                                .into_iter()
-                                .map(crate::design::ids::FeatureId::as_str),
-                        );
+                        found.extend(name.features().map(crate::design::ids::FeatureId::as_str));
                     }
                 }
             }
@@ -153,19 +136,15 @@ impl<'a> DesignIndex<'a> {
         }
     }
 
-    /// Each set of features that depend on each other in a cycle.
     pub(super) fn dependency_cycles(&self) -> Vec<Vec<&'a str>> {
         let graph = self.dependencies.iter();
         keyed_cycles(graph.map(|(&feature, needed)| (feature, needed.iter().copied()))).sets
     }
 
-    /// The container holding a member and the member's index.
     pub(super) fn place(&self, key: MemberKey<'_>) -> Option<(&'a Container, usize)> {
         self.places.get(&key).copied()
     }
 
-    /// Whether the member's container is ordered, or does not state whether
-    /// it is.
     pub(super) fn in_ordered(&self, key: MemberKey<'_>) -> bool {
         match self.place(key) {
             Some((container, _)) => !matches!(container, Container::Unordered { .. }),
@@ -173,8 +152,6 @@ impl<'a> DesignIndex<'a> {
         }
     }
 
-    /// The definition of the scope a member belongs to, through its
-    /// container chain.
     pub(super) fn scope_of(&self, key: MemberKey<'a>) -> Option<&'a ProductDefinitionId> {
         let scope = self.records.scope_of(key)?;
         self.records
@@ -193,7 +170,6 @@ impl<'a> DesignIndex<'a> {
             .or_else(|| self.scope_of(MemberKey::Feature(feature)))
     }
 
-    /// The feature a pick target depends on.
     pub(super) fn target_feature(&self, target: &'a PickTarget) -> Option<&'a str> {
         if let Some(sketch) = self.target_sketch(target) {
             return self.sketch_owner(sketch);
@@ -223,7 +199,6 @@ impl<'a> DesignIndex<'a> {
         }
     }
 
-    /// The sketch, planar or spatial, that a pick target is or lies in.
     fn target_sketch(&self, target: &'a PickTarget) -> Option<&'a str> {
         match target {
             PickTarget::Sketch(sketch)
@@ -273,9 +248,6 @@ impl<'a> DesignIndex<'a> {
             })
     }
 
-    /// The features of a state that a selection of `feature` is pinned to,
-    /// where the state's container is none of the containers that hold the
-    /// feature. A state of one of those is in the feature's own order.
     fn pinned_features(&self, feature: &str, position: &'a Position) -> HashSet<&'a str> {
         let container = match position {
             Position::Start(container) | Position::After(Member::Container(container)) => {
@@ -317,7 +289,6 @@ impl<'a> DesignIndex<'a> {
         self.listed_features(at).map(|found| self.closure(found))
     }
 
-    /// The features at or before a state in its container chain.
     fn listed_features(&self, at: StateAt<'a>) -> Option<HashSet<&'a str>> {
         let mut found = HashSet::new();
         let (container, upto) = match at {
@@ -361,8 +332,6 @@ impl<'a> DesignIndex<'a> {
         Some(entering_at(id.as_str(), members.get(..index)?))
     }
 
-    /// The features the current geometry of a scope depends on: the union
-    /// over its current states, or `None` where it lists none.
     pub(super) fn current_features(&self, scope: &'a str) -> Option<Rc<HashSet<&'a str>>> {
         if let Some(cached) = self.current_cache.borrow().get(scope) {
             return cached.clone();
@@ -390,9 +359,6 @@ impl<'a> DesignIndex<'a> {
         Some(found)
     }
 
-    /// Adds the members before `upto` of an ordered container, and of every
-    /// ordered container above it, before the member that holds it. `None`
-    /// where one of them states no order.
     fn add_chain(
         &self,
         mut container: &'a Container,
@@ -432,10 +398,6 @@ impl<'a> DesignIndex<'a> {
         }
     }
 
-    /// Adds every feature of a container's tree, up to each ordered
-    /// container's rollback position: every member where it is unstated,
-    /// which reads every member as before it (part 10). `None` where a
-    /// container of the tree states no order.
     fn add_subtree(&self, container: &'a Container, found: &mut HashSet<&'a str>) -> Option<()> {
         let mut stack = vec![container];
         let mut seen = HashSet::new();
@@ -474,7 +436,6 @@ impl<'a> DesignIndex<'a> {
         Some(())
     }
 
-    /// The features `start` holds and every feature they depend on.
     fn closure(&self, start: HashSet<&'a str>) -> HashSet<&'a str> {
         let mut found = start;
         let mut stack: Vec<&'a str> = found.iter().copied().collect();
@@ -496,7 +457,6 @@ impl<'a> DesignIndex<'a> {
         Some(self.closure(HashSet::from([feature])))
     }
 
-    /// The prototype definitions the occurrences of a path place.
     pub(super) fn path_prototypes(&self, path: &OccurrencePath) -> Vec<&'a str> {
         path.0
             .iter()
@@ -507,7 +467,6 @@ impl<'a> DesignIndex<'a> {
             .collect()
     }
 
-    /// Every feature of the scope of a definition.
     pub(super) fn scope_features(&self, definition: &str) -> Vec<&'a str> {
         self.by_scope
             .get_or_init(|| {
@@ -527,8 +486,6 @@ impl<'a> DesignIndex<'a> {
             .unwrap_or_default()
     }
 
-    /// Whether `from` depends on `on` through references, directly or
-    /// transitively.
     pub(super) fn depends_on(&self, from: &str, on: &str) -> bool {
         let direct: HashSet<&'a str> = self
             .dependencies
@@ -540,7 +497,6 @@ impl<'a> DesignIndex<'a> {
         self.closure(direct).contains(on)
     }
 
-    /// Whether a feature's operation is the given family's.
     pub(super) fn operation(&self, feature: &str) -> Option<&'a FeatureOperation> {
         self.records
             .features

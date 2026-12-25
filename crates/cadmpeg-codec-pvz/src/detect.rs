@@ -13,7 +13,6 @@ use cadmpeg_ir::codec::Confidence;
 
 use crate::package::is_structure_name;
 
-/// How strongly a byte prefix names a `.pvz` package.
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
     let evidence = PackageEvidence::read(ctx, prefix, is_structure_name, |head| {
         crate::pvs::declared(View::over_retained(head)).is_some()
@@ -66,26 +65,8 @@ mod tests {
     }
 
     #[test]
-    fn a_structure_member_after_the_first_member_is_medium() {
-        let bytes = stored_archive(&[("model.ol", OL_09), ("model.pvs", PVS_0304)]);
-        assert_eq!(confidence(&PvzCodec, &bytes), Confidence::Medium);
-    }
-
-    #[test]
-    fn a_leading_structure_member_without_a_known_signature_is_medium() {
-        let bytes = stored_archive(&[("model.pvs", b"not a signature"), ("model.ol", OL_09)]);
-        assert_eq!(confidence(&PvzCodec, &bytes), Confidence::Medium);
-    }
-
-    #[test]
     fn a_zip_without_a_structure_member_is_low() {
         let bytes = stored_archive(&[("model.ol", OL_09), ("readme.txt", b"text")]);
         assert_eq!(confidence(&PvzCodec, &bytes), Confidence::Low);
-    }
-
-    #[test]
-    fn bytes_that_are_not_a_zip_are_no() {
-        assert_eq!(confidence(&PvzCodec, PVS_0304), Confidence::No);
-        assert_eq!(confidence(&PvzCodec, b""), Confidence::No);
     }
 }

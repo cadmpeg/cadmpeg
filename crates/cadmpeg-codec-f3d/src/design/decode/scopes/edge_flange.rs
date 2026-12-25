@@ -1,5 +1,4 @@
 use super::shared_frames::zeros;
-use crate::bytes::{take_reference, Reference};
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::edge_flange_full_edge_wrapper as full_layout;
 use crate::layout::edge_flange_reference_groups_short as short_groups;
@@ -11,21 +10,21 @@ use crate::layout::edge_flange_reference_side_wide as wide_side;
 use crate::layout::edge_flange_two_offset_wrapper as wrapper_layout;
 use crate::layout::edge_flange_v7_prefix as v7_prefix;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::{
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{take_reference, Reference};
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::sheet_metal::edge::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::edge::{
     DesignEdgeFlangeScope, DesignReferenceEdgeFlange, DesignReferenceFlangeEdge,
     DesignReferenceFlangeResult,
 };
-use crate::records::identity::Located;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::scalar::PositiveReal;
 
 const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const EDGE_WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
-/// The zero u32 that extension byte `1` inserts before the miter flag.
 const EXTENSION_LEN: usize = 4;
 
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
@@ -222,8 +221,6 @@ fn candidate<'a>(
     })
 }
 
-/// The width of `edge` as its wrapper record states it: the complete edge, or
-/// two boundaries with their offsets.
 fn edge_wrapper(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -270,7 +267,6 @@ fn edge_wrapper(
             if full_edge && bounds.into_iter().any(Option::is_some) {
                 return None;
             }
-            // Two zero bytes, or `1` and two zero bytes.
             let padding = match view.u8()? {
                 0 => 1,
                 1 => 2,
@@ -408,6 +404,3 @@ pub(super) fn bind(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

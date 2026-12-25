@@ -52,8 +52,6 @@ pub(crate) enum Property {
     },
 }
 
-/// Decodes a mirror operand whose body after the content header is a tail of
-/// `len` bytes. A record with another length is not this operand.
 fn parse_tail(
     source: cadmpeg_core::decode::View<'_>,
     version: u8,
@@ -119,20 +117,16 @@ pub(crate) struct MirrorIndex<'a> {
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
     transforms: HashMap<(&'a str, u32), Option<&'a PmDcTransform>>,
     planes: HashMap<(&'a str, u32), Option<&'a PmDcWorkPlane>>,
-    /// Sheet-metal parent records (flange, contour flange, face) by ordinal.
     parents: HashMap<(&'a str, u32), Option<&'a super::sheet_metal::flange::Flange>>,
     generated_nodes: Option<(&'a [super::PmDcFeature], &'a [PmDcFeatureLabel])>,
-    /// Label class by segment token and owner ordinal.
     label_classes: HashMap<(&'a str, u32), Option<ClassId>>,
 }
 
 struct ResolvedMirror {
     operation: Operation,
-    /// `None` where every seed is a fillet, whose reflection names no body.
     result: Option<MirrorResult>,
 }
 
-/// The collection or map that names the result bodies, and those bodies.
 struct MirrorResult {
     native: String,
     bodies: Vec<NonBlankString>,
@@ -191,8 +185,6 @@ impl<'a> MirrorIndex<'a> {
         }
     }
 
-    /// Sheet-metal parent records that a Mirror seed may name in place of the
-    /// plate, bend, and corner records that they list.
     pub(crate) fn with_sheet_metal_parents(
         mut self,
         parents: impl Iterator<Item = &'a super::sheet_metal::flange::Flange>,
@@ -210,8 +202,6 @@ impl<'a> MirrorIndex<'a> {
         self
     }
 
-    /// Record ordinals of the seeds that the participant `ordinal` names: the
-    /// ordered children of a sheet-metal parent, otherwise the record itself.
     #[cfg(test)]
     pub(crate) fn seed_ordinals(&self, token: &str, ordinal: u32) -> Vec<u32> {
         match self.parents.get(&(token, ordinal)) {
@@ -246,8 +236,6 @@ impl<'a> MirrorIndex<'a> {
         self.label_classes.get(&(token, ordinal)) == Some(&Some(super::FILLET_CLASS_ID))
     }
 
-    /// Source of a body-mode mirror: the surface-body wrappers that the
-    /// object collection lists, grouped under the collection record.
     fn body_operand(
         &self,
         token: &str,
@@ -550,8 +538,6 @@ impl<'a> MirrorIndex<'a> {
         })
     }
 
-    /// The ordered seeds of a feature-mode mirror: each participant, or the
-    /// children of a sheet-metal parent in its place.
     fn feature_seeds(
         &self,
         source: &PmDcPatternFeature,
@@ -616,8 +602,6 @@ impl<'a> MirrorIndex<'a> {
         }
     }
 
-    /// The result bodies of the mirror, or `None` inside where the mirror
-    /// names none.
     pub(crate) fn project(
         &self,
         ctx: &DecodeContext<'_>,
@@ -716,7 +700,6 @@ pub(crate) fn is_mirror_record(source: &PmDcPatternFeature) -> bool {
         == crate::record_identity::RecordTypeId::from_bytes(super::MIRROR_FEATURE_TYPE)
 }
 
-/// Records the mirrors name through `references`, by segment token and ordinal.
 fn mirror_records<'a, I: IntoIterator<Item = PmDcReference>>(
     patterns: &'a [PmDcPatternFeature],
     references: impl Fn(&'a PmDcPatternFeature) -> I,
@@ -839,14 +822,12 @@ pub(super) fn admit_operands(
     Ok(())
 }
 
-/// Participant records of the mirrors, by segment token and ordinal.
 fn participant_references(patterns: &[PmDcPatternFeature]) -> HashSet<(&str, u32)> {
     mirror_records(patterns, |source| {
         source.participants.references().iter().copied()
     })
 }
 
-/// Slot-12 plane records of the mirrors, by segment token and ordinal.
 fn plane_operands(patterns: &[PmDcPatternFeature]) -> HashSet<(&str, u32)> {
     mirror_records(patterns, |source| source.property_slots.get(12).copied())
 }

@@ -10,22 +10,19 @@ use cadmpeg_core::CodecError;
 
 use super::component_bodies::supported_container;
 use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames};
-use crate::bytes::{lp_utf16_bounded, take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::metastream::MetaStream;
-use crate::records::body_ownership::COMPONENT_GUID;
-use crate::records::mesh::DesignRelaxedGuidText;
-use crate::records::recipes::{DesignComponentBodyContext, DesignComponentNamingSpace};
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::recipes::{
+    DesignComponentBodyContext, DesignComponentNamingSpace,
+};
 
-/// Type of the entity that a component definition record names directly before
-/// the context GUID of its body-selection records.
 const BODY_CONTEXT_TYPE_GUID: &str = "F9CB8717-EB86-47F2-AAA7-39E142C57A09";
-/// Byte widths of a same-segment reference without and with an inline type.
 const LOCAL_REFERENCE_LENS: [usize; 2] = [11, TYPED_LOCAL_REFERENCE_LEN];
 const GUID_CODE_UNITS: usize = 36;
 
-/// State on each naming space the body context that its component definition
-/// record stores.
 pub(crate) fn attach_body_contexts(
     scan: &ContainerScan<'_>,
     spaces: &mut [DesignComponentNamingSpace],
@@ -51,7 +48,7 @@ pub(crate) fn attach_body_contexts(
         }
         let components = entities(COMPONENT_GUID);
         let bytes = scan.entry_bytes(&entry.name)?;
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let mut containers = BTreeMap::new();
         let mut definitions = Vec::new();
         for frame in scan_design_primary_frames(scan, &entry.name, &meta)? {
@@ -74,7 +71,7 @@ pub(crate) fn attach_body_contexts(
             let extent = u64_from_index(start)..u64_from_index(end);
             for space in spaces.iter_mut().filter(|space| {
                 extent.contains(&space.byte_offset)
-                    && crate::ids::native_stream(&space.id) == Some(stream.as_str())
+                    && cadmpeg_f3d_native::ids::native_stream(&space.id) == Some(stream.as_str())
             }) {
                 space.body_context = Some(DesignComponentBodyContext {
                     uuid: uuid.clone(),
@@ -92,8 +89,6 @@ pub(crate) fn attach_body_contexts(
     Ok(())
 }
 
-/// The BREP basenames of each component: those of the body maps that name a
-/// Body container of the component.
 fn component_blobs(
     bytes: &[u8],
     meta: &MetaStream,
@@ -108,15 +103,12 @@ fn component_blobs(
     Ok(blobs)
 }
 
-/// The component definition that the last reference of a Body container names.
 fn terminal_component(record: &[u8], components: &HashSet<u64>) -> Option<u64> {
     LOCAL_REFERENCE_LENS
         .into_iter()
         .find_map(|len| reference_before(record, record.len(), len, COMPONENT_GUID, components))
 }
 
-/// The GUID, and its offset, that directly follows a reference to one of
-/// `anchors` in the record, when the record stores exactly one.
 fn body_context(record: &[u8], anchors: &HashSet<u64>) -> Option<(DesignRelaxedGuidText, usize)> {
     let mut found = memchr::memmem::find_iter(record, &[36, 0, 0, 0]).filter_map(|at| {
         LOCAL_REFERENCE_LENS
@@ -129,8 +121,6 @@ fn body_context(record: &[u8], anchors: &HashSet<u64>) -> Option<(DesignRelaxedG
     found.next().is_none().then_some(context)
 }
 
-/// The target of the same-segment reference in the `len` bytes before `end`,
-/// when it is one of `targets` and states no inline type but `type_guid`.
 fn reference_before(
     record: &[u8],
     end: usize,

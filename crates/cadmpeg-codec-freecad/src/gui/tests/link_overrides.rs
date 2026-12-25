@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A link's own material holds over what the linked object states.
 
-use super::list_counts::recipe;
 use super::*;
+use crate::test_support::recipe;
 use crate::test_support::test_archive::rewrite_entry;
 use cadmpeg_ir::appearance::{AppearanceBinding, AppearancePrecedence, AppearanceTarget};
 use cadmpeg_ir::topology::Color;
@@ -11,7 +11,6 @@ const OVERRIDE_LOSS: &str = "appearance.link-override-not-transferred";
 const SWITCH_ON: &str = r#"<Property name="OverrideMaterial" type="App::PropertyBool" status="1">
                     <Bool value="true"/>"#;
 
-/// Decodes the recipe after `edit` of its GUI document.
 fn decode_edited(edit: impl Fn(&str) -> String) -> DecodeResult {
     let source = rewrite_entry(&recipe("1.1.4-A10a"), "GuiDocument.xml", |bytes| {
         edit(std::str::from_utf8(bytes).unwrap()).into_bytes()
@@ -32,13 +31,7 @@ fn occurrence_bindings(decoded: &DecodeResult) -> Vec<&AppearanceBinding> {
 }
 
 fn override_losses(decoded: &DecodeResult) -> Vec<&str> {
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == OVERRIDE_LOSS)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&decoded.report().losses, OVERRIDE_LOSS)
 }
 
 #[test]
@@ -109,7 +102,6 @@ fn the_transparency_of_a_link_material_gives_its_opacity() {
     assert_eq!(appearance.base_color.map(Color::a), Some(0.75));
 }
 
-/// Decodes `objects` with one overriding view provider for `name`.
 fn decode_override(objects: &str, data: &str, name: &str) -> DecodeResult {
     let document = format!(
         r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="Part::Feature" name="Original"/>{objects}</Objects><ObjectData Count="2"><Object name="Original"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="shape"/></Property></Properties></Object>{data}</ObjectData></Document>"#

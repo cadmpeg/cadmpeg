@@ -31,20 +31,14 @@ impl<N> Cycles<N> {
     }
 }
 
-/// The order number of a node whose set is complete.
 const COMPLETE: usize = usize::MAX;
 
-/// A node on the path of the walk.
 struct Visit<T> {
     node: usize,
     targets: T,
-    /// The lowest order number that the walk from here reached.
     lowest: usize,
-    /// The number of nodes in incomplete sets before this one.
     below: usize,
-    /// Whether an edge of the node leads to itself.
     to_itself: bool,
-    /// Whether an edge path from the node leads to a complete cycle.
     to_cycle: bool,
 }
 
@@ -55,7 +49,6 @@ pub fn cycles<T: IntoIterator<Item = usize>>(
     count: usize,
     mut targets: impl FnMut(usize) -> T,
 ) -> Cycles<usize> {
-    // Order numbers start at 1; 0 marks a node that the walk did not reach.
     let mut order: Vec<usize> = std::iter::repeat_n(0, count).collect();
     let mut to_cycle = Vec::new();
     let mut reached = 0;
@@ -340,10 +333,7 @@ pub enum Refusal {
 /// and a later edge to the node does not walk its edges again.
 #[derive(Debug)]
 pub struct Descent<K> {
-    /// The nodes from the root to the node where the walk stands, each with
-    /// the number of edges that the walk passed.
     path: Vec<(K, usize)>,
-    /// The nodes that the walk reached, and whether each is on the path.
     reached: HashMap<K, bool>,
     limit: u64,
 }

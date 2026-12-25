@@ -26,82 +26,47 @@ use crate::report::check::{Check, Finding};
 use crate::validate::nested_finding;
 use crate::validate::topology::nested;
 
-/// The rules of one topology on the resolved states of one validation pass.
 pub(super) struct StateRules<'c, 'd> {
     ctx: &'c DecodeContext<'d>,
     document: NativeView<'c>,
 }
 
-/// The findings of the rules on the records a change reaches, in the base
-/// and in the state.
 struct Compared {
     inherited: Vec<Finding>,
     found: Vec<Finding>,
 }
 
 impl Compared {
-    /// The rules on `region`: builds only the state topology first and
-    /// materializes the base topology only if the state reports findings.
-    fn of_region(
-        ctx: &DecodeContext<'_>,
-        document: NativeView<'_>,
-        region: &RegionRecords<'_>,
-        caches: bool,
-        schedule: Option<cadmpeg_core::parallelism::Schedule>,
-    ) -> Result<Self, CodecError> {
-        let rules = nested::NestRules::All { caches };
-        let found = nested::check_with_schedule(
-            ctx,
-            document,
-            region.state_topology(),
-            None,
-            rules,
-            schedule,
-        )?;
-        let inherited = if found.is_empty() {
-            Vec::new()
-        } else {
-            nested::check_with_schedule(
-                ctx,
-                document,
-                region.base_topology(),
-                None,
-                rules,
-                schedule,
-            )?
-        };
-        Ok(Self { inherited, found })
-    }
-
-    /// The rules on `base` and on `now`. With `caches`, the state's status
-    /// is `Current` and its procedural curves are compared with their solved
-    /// carriers (Caches, K2).
+    /// The rules on `now`, and on `base` only where the state has findings,
+    /// so a clean state never builds its base. With `caches`, the state's
+    /// status is `Current` and its procedural curves are compared with their
+    /// solved carriers (Caches, K2).
     fn of(
         ctx: &DecodeContext<'_>,
         document: NativeView<'_>,
-        (base, now): (Topology, Topology),
+        base: impl FnOnce() -> Topology,
+        now: Topology,
         caches: bool,
         schedule: Option<cadmpeg_core::parallelism::Schedule>,
     ) -> Result<Self, CodecError> {
         let rules = nested::NestRules::All { caches };
-        let found = nested::check_with_schedule(ctx, document, now, None, rules, schedule)?;
+        let check =
+            |topology| nested::check_with_schedule(ctx, document, topology, None, rules, schedule);
+        let found = check(now)?;
         let inherited = if found.is_empty() {
             Vec::new()
         } else {
-            nested::check_with_schedule(ctx, document, base, None, rules, schedule)?
+            check(base())?
         };
         Ok(Self { inherited, found })
     }
 
-    /// Whether a rule stopped at its work limit in either state.
     fn limited(&self) -> bool {
         self.inherited.iter().chain(&self.found).any(|finding| {
             finding.rule == crate::rule_name!("eval.model-carrier-evaluations-reached-local-work")
         })
     }
 
-    /// Reports against `holder` each finding of the state that the base does
-    /// not have.
     fn report(self, holder: &str, findings: &mut Vec<Finding>) {
         let inherited: HashSet<&Finding> = self.inherited.iter().collect();
         findings.extend(
@@ -113,7 +78,6 @@ impl Compared {
     }
 }
 
-/// The region of one record, sent to a worker.
 struct Job<'a> {
     sent: usize,
     at: usize,
@@ -122,8 +86,6 @@ struct Job<'a> {
     region: RegionRecords<'a>,
 }
 
-/// What a worker read of one job, with the context operations it made:
-/// none where the rules stopped at their work limit, failed, or panicked.
 struct Done {
     sent: usize,
     at: usize,
@@ -143,10 +105,11 @@ fn run_job(
         ..cadmpeg_core::parallelism::Schedule::default()
     };
     let compared = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        Compared::of_region(
+        Compared::of(
             &ctx,
             document,
-            &job.region,
+            || job.region.base_topology(),
+            job.region.state_topology(),
             job.caches,
             Some(serial_schedule),
         )
@@ -241,24 +204,14 @@ struct WorkerQueue<'q, 'a> {
     inline_done: Vec<Done>,
 }
 
-/// Where a walk sends the change of each record it checks.
 pub(super) struct Checks<'s, 'c, 'd, 'a> {
     rules: &'s StateRules<'c, 'd>,
-    /// The workers' queue; none when the rules run on the calling thread.
     queue: Option<WorkerQueue<'s, 'a>>,
     sent: usize,
-    /// The findings of each record, by its index.
     found: &'s mut [Vec<Finding>],
 }
 
 impl<'a> Checks<'_, '_, '_, 'a> {
-    /// Checks the rules on `state` against the record `at`, which `holder`
-    /// names, where `applied` is what its delta changed. The rules read the
-    /// records that the change reaches through references, in the base and in
-    /// the state; where a rule reports that it stopped at its work limit, they
-    /// read both states whole. With `caches`, the state's status is `Current`
-    /// and its procedural curves are compared with their solved carriers
-    /// (Caches, K2).
     pub(super) fn check(
         &mut self,
         at: usize,
@@ -277,16 +230,17 @@ impl<'a> Checks<'_, '_, '_, 'a> {
                 workers: 1,
                 ..cadmpeg_core::parallelism::Schedule::default()
             };
-            let mut compared = Compared::of_region(
+            let mut compared = Compared::of(
                 rules.ctx,
                 rules.document,
-                &region,
+                || region.base_topology(),
+                region.state_topology(),
                 caches,
                 Some(serial_schedule),
             )?;
             if compared.limited() {
-                let whole = state.whole_topologies(applied);
-                compared = Compared::of(rules.ctx, rules.document, whole, caches, None)?;
+                let (base, now) = state.whole_topologies(applied);
+                compared = Compared::of(rules.ctx, rules.document, || base, now, caches, None)?;
             }
             compared.report(holder, &mut self.found[at]);
             return Ok(());
@@ -313,12 +267,6 @@ impl<'c, 'd> StateRules<'c, 'd> {
         Self { ctx, document }
     }
 
-    /// Runs `walk`, which sends each record it checks to [`Checks::check`],
-    /// and returns what `walk` returns. The findings of the rules on each
-    /// record go to `found`, by the record's index. Up to `workers` threads
-    /// run the rules; with fewer than two, or where the pass on workers stops
-    /// at a work limit or fails, `walk` runs again with the rules on the
-    /// calling thread.
     pub(super) fn run<'a, T>(
         &self,
         workers: usize,
@@ -342,8 +290,6 @@ impl<'c, 'd> StateRules<'c, 'd> {
         walk(&mut checks)
     }
 
-    /// [`Self::run`] with the rules on `workers - 1` threads beside the walk;
-    /// none where the pass must run on the calling thread.
     fn on_workers<'a, T>(
         &self,
         workers: usize,

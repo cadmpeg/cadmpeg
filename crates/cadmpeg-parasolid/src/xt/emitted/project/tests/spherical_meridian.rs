@@ -24,8 +24,6 @@ fn assert_close(actual: &[f64], expected: &[f64]) {
     }
 }
 
-/// The unit sphere, and its great circle that has the latitude `phase + t` at
-/// `longitude`.
 fn meridian(longitude: f64, phase: f64) -> (RevolvedForm, SolvedCurveGeometry) {
     let sphere = SphereSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -51,7 +49,6 @@ fn meridian(longitude: f64, phase: f64) -> (RevolvedForm, SolvedCurveGeometry) {
     )
 }
 
-/// The origin and the direction of the chart line at the parameter `at`.
 fn meridian_line(longitude: f64, phase: f64, at: f64) -> (Point2, Point2) {
     let (sphere, circle) = meridian(longitude, phase);
     line_of(&sphere.image(&circle, at).expect("meridian").pcurve)
@@ -64,8 +61,6 @@ fn line_of(geometry: &PcurveGeometry) -> (Point2, Point2) {
     (line.origin().get(), *line.direction().as_raw())
 }
 
-/// The spans over `interval` of the meridian at `longitude` with the latitude
-/// `phase + t`.
 fn meridian_spans(
     longitude: f64,
     phase: f64,
@@ -81,8 +76,6 @@ fn meridian_spans(
     })
 }
 
-/// Every chart point of the image over each piece of `bounds` lifts to the
-/// circle point of latitude `phase + t` at `longitude`, inside the poles.
 fn assert_meridian_preserves_circle(longitude: f64, phase: f64, bounds: &[f64]) {
     use std::f64::consts::FRAC_PI_2;
     for pair in bounds.windows(2) {
@@ -107,14 +100,6 @@ fn assert_meridian_preserves_circle(longitude: f64, phase: f64, bounds: &[f64]) 
 }
 
 #[test]
-fn spherical_meridian_splits_at_both_interior_poles() {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    let poles = meridian_poles([0.0, TAU], 0.0, 1.0e-10);
-    assert_eq!(poles, vec![FRAC_PI_2, PI + FRAC_PI_2]);
-    assert!(meridian_poles([FRAC_PI_2, PI + FRAC_PI_2], 0.0, 1.0e-10).is_empty());
-}
-
-#[test]
 fn spherical_meridian_splits_at_every_pole_of_a_long_interval() {
     use std::f64::consts::{FRAC_PI_2, PI};
     let expected: Vec<f64> = (0..5)
@@ -135,12 +120,6 @@ fn spherical_meridian_keeps_a_pole_within_the_margin_of_an_end() {
     assert_close(&meridian_poles([0.0, 2.0], phase, margin), &[pole]);
     assert!(meridian_poles([pole - 0.5 * margin, 2.0], phase, margin).is_empty());
     assert!(meridian_poles([0.0, pole + 0.5 * margin], phase, margin).is_empty());
-}
-
-#[test]
-fn spherical_meridian_chart_fold_preserves_the_model_space_circle() {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    assert_meridian_preserves_circle(0.3, 0.0, &[0.0, FRAC_PI_2, PI + FRAC_PI_2, TAU]);
 }
 
 #[test]

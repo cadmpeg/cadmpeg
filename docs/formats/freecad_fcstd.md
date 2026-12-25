@@ -591,6 +591,14 @@ no link. A short prefix, wrong reserved id, duplicate current link match, or any
 count/direct-child mismatch is malformed. Constraints address entity, endpoint, and center loci
 independently of cached coordinates.
 
+A `LinkSubList` child with no matching `ExternalGeo` entry still carries an external geometry
+link. When the linked object is in the same coordinate container and stores a decoded `Shape`, the
+decoder projects the selected `VertexN` or analytic `EdgeN` (straight line, circle, or circular arc
+whose plane is parallel to the sketch plane) orthogonally onto the sketch plane as the entity's
+solved planar curve. A line perpendicular to the sketch plane projects to a point. A subelement
+whose shape is absent, in another coordinate container, or not of these analytic kinds leaves the
+solved curve absent.
+
 A `Construction` child with a `value` other than `0` marks construction geometry. FreeCAD 0.21 writes no
 `Construction` child. There the `geometryModeFlags` of the `Sketcher::SketchGeometryExtension` states it:
 the attribute is a bit set written most significant bit first, and the second bit from the end is set for
@@ -726,10 +734,30 @@ the feature keeps the stored value and emits `feature.operand-not-transferred` w
 its expression, and the parameter.
 
 A formula can name, or an expression can bind, a stored value that has no parameter of its own.
-CADIR decision: an `App::PropertyBool` of an object that the design reads as a feature, a clone
-included, a `Base` component of its `Placement` or `AttachmentOffset`, and a `Rotation` component of
-its `AttachmentOffset` then becomes a parameter. Its expression is the binding, or the stored value
-where nothing binds it.
+CADIR decision: an `App::PropertyBool` of an object that the design reads as a feature (a Body
+member or a clone included), a dynamic scalar property (`App::PropertyLength`,
+`App::PropertyDistance`, `App::PropertyAngle`, `App::PropertyArea`, `App::PropertyVolume`,
+`App::PropertyFloat`, `App::PropertyFloatConstraint`, `App::PropertyPrecision`,
+`App::PropertyInteger`, `App::PropertyIntegerConstraint`, `App::PropertyPercent`, or
+`App::PropertyString`) of such an object, a bound `App::PropertyString` of such an object, an
+`x`, `y`, or `z` component of its `App::PropertyVectorDistance`, `App::PropertyPosition`, or
+`App::PropertyVector`, a `Base` component of its `Placement` or `AttachmentOffset`, and a
+`Rotation` component of its `AttachmentOffset` then becomes a parameter. Bound dynamic scalar
+properties of a legacy `Draft` `_Array` (`Part::FeaturePython`, `Proxy` `module="Draft"`,
+`class="_Array"`) project as scope-level parameters (`owner` unset, named `<Object>.<Property>`).
+Its expression is the binding, or the stored value where nothing binds it. A dynamic Boolean
+property is a user parameter rather than an unread operation flag. An enumeration property's
+`.String` attribute has kind `Text` in formula kind inference.
+
+An `App::VarSet` object holds user parameters as dynamic properties (`group` attribute present).
+Each dynamic scalar property of an `App::VarSet` (`App::PropertyLength`, `App::PropertyDistance`,
+`App::PropertyAngle`, `App::PropertyArea`, `App::PropertyVolume`, `App::PropertyFloat`,
+`App::PropertyFloatConstraint`, `App::PropertyPrecision`, `App::PropertyInteger`,
+`App::PropertyIntegerConstraint`, `App::PropertyPercent`, `App::PropertyBool`, or
+`App::PropertyString`) projects as a scope-level design parameter (`owner` unset, named
+`<Object>.<Property>`) in its stored unit, holding its `ExpressionEngine` binding when bound or
+its stored value otherwise. Formulas in feature properties, spreadsheet cells, and `App::VarSet`
+expressions resolve `VarSet.<Property>` and `<<Label>>.<Property>` to that parameter.
 
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
@@ -915,6 +943,13 @@ Where the frame does not agree, or a reference is of another kind, the support i
 role. The loss `feature.operand-not-transferred`, or `design.sketch-support-unread` for a sketch,
 gives the reason. A decode without stored states reads no shape of an earlier feature and has the same
 result. Open item EX-4065B lists what no stored file shows.
+
+For `ObjectXY`, `ObjectXZ`, and `ObjectYZ`, an identity-placed origin entity (such as an origin
+axis) or an identity-placed Body member shares its container's origin frame. On a coordinate-system
+datum (`PartDesign::CoordinateSystem`), `ObjectXY` against such a reference states a `Whole`
+`Coincident` input on that container's principal `Frame` (guarded against duplicate zero-offset
+principal restatements in one container); `ObjectXZ` and `ObjectYZ` on a sketch or with attachment
+post-steps state the container's principal `XzPlane` and `YzPlane`.
 
 ### Sheet-metal walls
 
@@ -1151,18 +1186,20 @@ folded feature. Its stored shape is the evaluation of its state and is no part o
 The decoder states the flat pattern only where the stored shape agrees (Rule H1), within `1e-6` mm.
 The fixed face is planar, and each of its vertices that is on no curved face is a vertex of the flat
 shape; the vertices on a bend line go when the flat state joins the planes. Each vertex of the flat
-shape lies in the plane of the fixed face or at one depth from it. At each bend that starts at
-the fixed face, that depth is the thickness, and each vertex of the wall beyond the bend that is on
-no curved face is in the flat shape: a vertex at height `d` above the end of the bend is at
-`a (r + KFactor t) + d` from the start line, with its position along the line kept. A bend further
-from the fixed face is not compared.
+shape lies in the plane of the fixed face or at one depth from it. The decoder follows each chain of
+bends from the fixed face. At each bend, that depth is the thickness, and each vertex of the wall
+beyond the bend that is on no curved face is in the flat shape: a vertex at height `d` above the end
+of the bend is at `a (r + KFactor t) + d` from the start line of the bend in the flat state, with its
+position along the line kept. A wall between two bends can have no such vertex; the walls beyond it
+are compared. `sheet-chains.FCStd` has two strips with two such bends in a row. With `KFactor` 0.44,
+`r` 1 and `t` 2, straight lengths of 50, 10 and 20 mm give a flat length of 85.9061942 mm.
 
 Each other flat pattern stays a native member of its Body with blocking loss
 `feature.sheet-metal-flat-pattern-not-transferred`, which names the object and the reason:
 `GenerateBendCuts` is set; `MaterialSheet` is not `_manual`; `KFactorStandard` is not `ansi`; no Body
 holds it, it is the `Tip`, or it unfolds no feature of its Body; another feature of its Body names it
 in `BaseFeature` or `baseObject`, so it is a step of the folded history; a surface other than a plane
-or a cylinder joins the fixed face; or the shape does not agree.
+or a cylinder joins the fixed face; a bend of a chain is not read; or the shape does not agree.
 
 ## 9. Product structure
 
@@ -1714,9 +1751,11 @@ properties are read has a sheet metal operation, or `feature.sheet-metal-not-tra
 The sheet-metal wall, corner relief, and flat pattern are the exceptions: §8 gives their neutral
 operations. A flat pattern that the decoder states is not a member of its Body.
 
-A Draft clone is a `Part::FeaturePython` whose Proxy is class `Clone` of module `draftobjects.clone`.
+A Draft clone is a `Part::FeaturePython` or `Part::Part2DObjectPython` whose Proxy is class `Clone`
+of module `draftobjects.clone`.
 `Objects` links the objects it copies, `Scale` is a factor for each axis, and `Shape` holds the
-shape of the one source with the clone's `Placement` in place of the source's. A clone with a
+shape of the one source with the clone's `Placement` in place of the source's. A clone whose
+`Objects` list is empty and that stores a `Shape` projects as a `Stored` feature. A clone with a
 `PathResource` is a resource of a CAM job (§11, CAM objects) and no design feature. Any other clone
 is a stored feature with a link to its source; the transform of the link is the clone's placement
 after the inverse of the source's. The decoder states the link only where `Objects` links one
@@ -1775,7 +1814,8 @@ stored shape makes no such sketch, for example of a closed Draft B-spline, which
 object keeps its native kind and `design.draft-outline-unstated` names the condition.
 
 A `Part::FeaturePython` or a `Part::Part2DObjectPython` that stores a `Shape`, and whose Proxy
-module is in the package `draftobjects`, is a feature outside a Body also where the decoder does not
+module is in the package `draftobjects`, or a `Part::FeaturePython` with a stored `Shape` whose
+Proxy module starts with `Arch`, is a feature outside a Body also where the decoder does not
 read its class. It has a native operation with the options
 `fcstd:Proxy.class` and `fcstd:Proxy.module` and its scalar properties, its shape is its result, and
 the decoder charges `feature.native-kind-retained`. An operation that links the object picks that
@@ -1817,13 +1857,16 @@ full-snapshot matching leaves unpaired is the face or edge of the body's shape w
 and the same vertex positions, where each shape has only one. The `AddSubShape` of `Pad`, `Pocket`, `Revolution`, `Groove`,
 `Hole`, and every `Additive` and `Subtractive` feature holds the feature's tool body, an
 evaluation of its own; a document that names the tool shape by the feature's effect stores it as
-`AddShape` or `SubShape`. Every other intermediate shape (a sketch's or a datum's shape, a binder's
-copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in the side
-entry of its shape property. An appearance binding that the GUI document states on a body, face,
+`AddShape` or `SubShape`. A `PartDesign::CoordinateSystem` datum has no neutral topology (§6.2)
+and stores boundless display planes; its display `Shape` stays in its native property and side
+entry without decoding topology or charging boundary losses. Every other intermediate shape (a
+sketch's or another datum's shape inside a Body, a binder's copy, a suppressed member's shape, a
+dress-up's or a pattern's `AddSubShape`) stays in the side entry of its shape property. An appearance
+binding that the GUI document states on a body, face,
 edge, or vertex of a shape held as a state names that record in the state: the target carries the
-state's `StateRef` and the record's id in that state. A binding on any other intermediate record
-stays in the GUI document, and the decoder charges `appearance.state-not-transferred` with the
-count. A decode below `DecodeDepth::Design` keeps the current geometry
+state's `StateRef` and the record's id in that state, and so does a triangulation of the shape. A
+binding on any other intermediate record stays in the GUI document and a triangulation of it in the
+side entry, and the decoder charges `appearance.state-not-transferred` with the count. A decode below `DecodeDepth::Design` keeps the current geometry
 only: it neither parses the payload of an intermediate shape that no product definition lists
 nor builds topology or an appearance asset for it, and reports the appearance state of those
 shapes as not transferred. A
@@ -1859,7 +1902,7 @@ A link can also select a line by number. The files `sketch_axis_*.FCStd`, `edge_
 - `EdgeN` is edge `N` of the stored `Shape` of the linked object, counted from one. On a straight edge, the axis points along the direction of the stored curve, whatever the orientation of the edge. An edge of a sketch is the drawn sketch line that it lies on.
 - On a circle edge, the axis of a polar pattern goes through the centre of the circle along its stored normal. The layout states it as the `AxisOf` the edge; the axis on a straight edge or a sketch line is `Coincident` with it.
 
-The decoder reads an edge only from an object that comes before the feature in the design order and has the same container; a link to the Body itself names a later state. A circle edge of a sketch, a circle edge in another property than the `Axis` of a polar pattern, and a `MirrorPlane` that selects an edge are not read. A revolution, a groove, or a helix that stores `Base` and `Axis` keeps them as its axis, and names the selected line only where the stored axis lies on it. The pull direction of a draft is read from a selected line in the same way, which is not established (AX-01 in the [open items](freecad_fcstd-open-items.md)); it charges `feature.axis-line-assumed`.
+The decoder reads an edge only from an object that comes before the feature in the design order and has the same container; a link to the Body itself names a later state. A circle edge of a sketch, a circle edge in another property than the `Axis` of a polar pattern, and a `MirrorPlane` that selects an edge are not read. A revolution, a groove, or a helix that stores `Base` and `Axis` keeps them as its axis, and names the selected line only where the stored axis lies on it. The `PullDirection` of a `PartDesign::Draft` reads a selected straight `EdgeN` or sketch `AxisN` by the same line rule.
 
 A selector that names no line is not read, and the selection keeps its stored name. A linear pattern then charges `feature.operand-not-transferred` for the pattern direction; a mirrored feature and a revolution charge the same code for the axis line selection. A polar pattern stays native.
 
@@ -2354,7 +2397,8 @@ An object with a shape can store `ShapeMaterial`, a `Materials::PropertyMaterial
 application properties. It is not the `ShapeMaterial` of the view provider. Its value is only the
 `uuid` of a material; the document stores no name, density, or other value of that material. The UUID
 is the physical-material token of each shape appearance of the same object, the colors of its single
-faces included. The faces of a Body that show the materials of its `Tip` have the token of the Body,
+faces included. On a native feature whose `ShapeMaterial` stores no image or image path, the UUID is
+also stated as native option `fcstd:ShapeMaterial`. The faces of a Body that show the materials of its `Tip` have the token of the Body,
 not that of the `Tip`. The UUID in a material list belongs to the visual material and can be empty
 while the object names a material.
 
@@ -2947,7 +2991,8 @@ The neutral primitive placement maps the primitive feature frame into the docume
 `Placement` carries the resolved object frame. In attached modes this value includes the support
 frame and attachment-local `AttachmentOffset`. The offset is not multiplied into this frame again.
 The design operation is typed in each mode. The feature arena admits the persisted resolved frame at
-`MapMode` indices 0, 1, and 5; other indices retain its operation natively and emit
+`MapMode` indices 0, 1, 2, 3, 4, and 5 (`Deactivated`, `Translate`, `ObjectXY`, `ObjectXZ`,
+`ObjectYZ`, and `FlatFace`); other indices retain its operation natively and emit
 `feature.primitive-placement-unresolved`. The native attachment record retains the support links,
 mode, placement and offset as distinct fields. The frame of each coordinate-system group that holds
 the object in turn premultiplies the member frame. A placement path requires finite rigid
@@ -2987,7 +3032,10 @@ Design dispatch uses exact runtime names. `PartDesign::Pad`, `PartDesign::Pocket
 `Part::Extrusion` are extrusions; `PartDesign::Revolution`, `PartDesign::Groove`, and
 `Part::Revolution` are revolutions; `PartDesign::Body` is a body container; and
 `Spreadsheet::Sheet` is a spreadsheet. Substrings and vendor-qualified variants do not select
-these families.
+these families. A `PartDesign::Pad` or `PartDesign::Pocket` whose `Profile` names a whole
+`Part::Part2DObject` or `Part::Part2DObjectPython` feature derives its extrusion normal from that
+profile's `Placement` Z axis. A `Part::Compound` or `Part::Compound2` whose `Links` property is
+absent or empty and that stores a `Shape` projects as a `Stored` feature.
 
 Named design values use the exact runtime type and one direct value root owned by the property.
 `App::PropertyBool` uses `Bool`; `App::PropertyEnumeration`, `App::PropertyInteger`,
@@ -3621,6 +3669,8 @@ rule, and the decoder reads past it:
 - `fcstd/metadata.persistence-side-entry-unresolved`: a property names an optional side entry that
   the archive directory does not list. A side entry that the decoder gives up records no such loss;
   its give-up states the loss.
+- `fcstd/container.directory-recovered`: the ZIP central directory does not read. The decoder reads
+  the members from their local headers.
 - `fcstd/element-map.string-reference-dangling`: a shape's `HasherIndex` names no document string
   table, or a mapped name names a persistent string id that its string table does not hold (§7).
 
@@ -3648,17 +3698,24 @@ lines or circles, consistent construction geometry, and supported planar constra
 (excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
 solid `NewBody` pads or single-resolved-target `Cut` pockets. Where the design history is
-outside these admission limits and the document has bodies, topology synthesis writes the
-bodies, and `fcstd/writer.history-omitted` states that the file holds no history and why. An
-edited input with a retained archive graph does not take this fallback.
+outside these admission limits, topology synthesis writes the bodies and the product
+structure, and `fcstd/writer.history-omitted` states that the file holds no history and why.
+An edited input with a retained archive graph does not take this fallback.
 `export:evaluation.stale` names each stale or failed current state whose bodies are
-written. The write is refused where topology synthesis can write no body, and where the
-history is malformed, also when it is outside the admission limits: a repeated identity or
-container member, or a member, owner, sketch or parameter that a record names and the document
-does not hold. For a
+written. Topology synthesis leaves out each face whose surface, boundary, or edge curve
+has no B-rep text form, each wire edge, free vertex, and subdivision cage of a shell, and
+each body of which no face remains. `fcstd/writer.record-omitted` names the record and the
+reason. The region of an omitted face is written as a compound of shells, not as a solid;
+`export:face.partial` and `export:solid.partial` name partial topology, which is written in
+the same form. A document written with no body charges `export:output.empty`. The write is
+refused where the history is malformed, also when it is outside the admission limits: a
+repeated identity or container member, or a member, owner, sketch or parameter that a record
+names and the document does not hold. For a
 single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
-`fcstd/writer.plane-assumed`. Omitted metadata fields in the represented design arenas
+`fcstd/writer.plane-assumed`. An infinite sketch line becomes a construction line segment
+of 100 mm about its stated point, and `fcstd/writer.line-length-assumed` names it.
+Omitted metadata fields in the represented design arenas
 (`scopes`, `containers`, `spreadsheets`, `parameters`, `features`, `sketches`,
 `sketch_entities`, and `sketch_constraints`) are reported with
 `fcstd/writer.record-omitted`; unrepresented arenas are reported through the export

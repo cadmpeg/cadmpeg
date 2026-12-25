@@ -10,13 +10,13 @@ use super::parasolid::nurbs_sketch_body;
 use super::parasolid::parasolid_with_body;
 use super::parasolid::triangle_body;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
 };
 
-/// The feature-input lane `id` with no configuration, payload or records.
 pub(crate) fn bare_lane(id: &str) -> FeatureInputLane {
     FeatureInputLane {
         id: id.into(),
@@ -36,7 +36,6 @@ pub(crate) fn bare_lane(id: &str) -> FeatureInputLane {
     }
 }
 
-/// The history `history` that holds `features` and states nothing else.
 pub(crate) fn history(features: Vec<Feature>) -> FeatureHistory {
     FeatureHistory {
         id: "history".into(),
@@ -48,8 +47,6 @@ pub(crate) fn history(features: Vec<Feature>) -> FeatureHistory {
     }
 }
 
-/// The record `id` of the history `history`, a `Feature` element named after
-/// its identity that states no source id, class, parameter or content.
 pub(crate) fn bare_feature(id: &str) -> Feature {
     Feature {
         id: id.into(),
@@ -70,7 +67,6 @@ pub(crate) fn bare_feature(id: &str) -> Feature {
     }
 }
 
-/// A bare record whose source id and ordinal are both `source`.
 pub(crate) fn classed_feature(id: &str, source: u32, class: Option<&str>) -> Feature {
     Feature {
         source_id: FeatureSource::from_value(source),
@@ -91,15 +87,12 @@ pub(crate) fn sldprt_with_keyword_classes(
     ))
 }
 
-/// A triangle body with the keyword history `keywords`.
 pub(crate) fn sldprt_with_keywords(keywords: &[u8]) -> Vec<u8> {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source
 }
 
-/// `source` with the keyword history `keywords` and a lane that declares
-/// `classes`.
 pub(crate) fn with_history(
     mut source: Vec<u8>,
     keywords: &[u8],
@@ -112,45 +105,6 @@ pub(crate) fn with_history(
         &resolved_feature_classes_with_ids(classes),
     ));
     source
-}
-
-pub(crate) fn revolution_axis_reference(
-    source: u32,
-    handle_count: usize,
-    padding: usize,
-    values: &[f64],
-    trailing_zeros: usize,
-    declared_boundary: bool,
-) -> Vec<u8> {
-    assert!((2..=3).contains(&handle_count));
-    assert!([0, 4, 8].contains(&padding));
-    let mut payload = vec![0; 32];
-    payload.extend_from_slice(&source.to_le_bytes());
-    payload.extend_from_slice(&1_u32.to_le_bytes());
-    payload.extend_from_slice(&0x8001_u16.to_le_bytes());
-    payload.extend_from_slice(&0_u16.to_le_bytes());
-    payload.extend_from_slice(&[0xff; 4]);
-    payload.extend_from_slice(&[0; 16]);
-    for _ in 0..handle_count {
-        payload.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-    }
-    payload.extend_from_slice(&0_u32.to_le_bytes());
-    payload.extend_from_slice(&1_u32.to_le_bytes());
-    payload.resize(payload.len() + padding, 0);
-    for value in values {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    payload.resize(payload.len() + trailing_zeros, 0);
-    if declared_boundary {
-        payload.extend_from_slice(&resolved_feature_classes_with_ids(&[(
-            "moProfileFeature_c",
-            "Sketch2",
-            2,
-        )]));
-    } else {
-        payload.extend_from_slice(&0x8002_u16.to_le_bytes());
-    }
-    payload
 }
 
 pub(crate) fn sldprt_with_body_and_history(body: &[u8]) -> Vec<u8> {
@@ -202,15 +156,9 @@ pub(crate) fn resolved_feature_objects(entries: &[(&str, &str, u32, u16)]) -> Ve
         payload.extend(resolved_feature_classes_with_ids(&[(
             class, name, object_id,
         )]));
-        payload.extend_from_slice(&[0; 4]);
-        payload.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-        payload.extend_from_slice(&[0; 12]);
+        push_fields(&mut payload, "00*4 ff fe ff 00 00*12");
         payload.extend_from_slice(&flag.to_le_bytes());
-        payload.extend_from_slice(&[0; 6]);
-        payload.extend_from_slice(&[0; 35]);
-        payload.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-        payload.extend_from_slice(&[0x00, 0xff, 0xff, 0x00, 0x00]);
-        payload.extend_from_slice(&[0; 64]);
+        push_fields(&mut payload, "00*6 00*35 ff fe ff 00 00 ff ff 00 00 00*64");
     }
     payload
 }
@@ -267,12 +215,11 @@ pub(crate) fn resolved_features_payload_with_names_relation_and_scalar(
                 0x00, 0x00, 0xff, 0xfe, 0xff, 0x00, 0x00, 0x00,
             ]);
             payload.extend_from_slice(&scalar_value.to_le_bytes());
-            payload.extend_from_slice(&[
-                0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02,
-                0x00, 0x00,
-            ]);
-            payload.extend_from_slice(&[0; 5]);
+            push_fields(
+                &mut payload,
+                "00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 \
+                     00 00 02 00 00 00*5",
+            );
             for index in [0u16, 2] {
                 payload.extend_from_slice(&[0xd6, 0x80]);
                 payload.extend_from_slice(&index.to_le_bytes());
@@ -284,27 +231,18 @@ pub(crate) fn resolved_features_payload_with_names_relation_and_scalar(
     for (ordinal, code) in codes.iter().enumerate() {
         payload.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
         let mut record = [0u8; 87];
-        // o+5..13: shared-geometry header (eight 0xff bytes).
         record[..8].fill(0xff);
-        // o+13..17: -1.0f32 geometry sentinel.
         record[8..12].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-        // o+17..21: native sketch-entity type code.
         record[12..16].copy_from_slice(&code.to_le_bytes());
-        // o+21..27: profile-curve locus descriptor.
         record[16..22].copy_from_slice(&[0x00, 0x00, 0x04, 0x00, 0x02, 0x00]);
-        // o+27..29: profile-curve role.
         record[22..24].copy_from_slice(&1u16.to_le_bytes());
-        // o+31..39: -1.0f32 sentinel followed by the marker state descriptor.
         record[26..34].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-        // o+48..56: state value.
         record[43..51].copy_from_slice(
             &(cadmpeg_core::convert::f64_from_index(ordinal).expect("ordinal is exact") + 1.0)
                 .to_le_bytes(),
         );
-        // o+70..80: local-link sentinel (zero selector padding, -1.0f64 marker).
         record[65..67].copy_from_slice(&[0, 0]);
         record[67..75].copy_from_slice(&(-1.0f64).to_le_bytes());
-        // o+88..92: trailing local id.
         record[83..87].copy_from_slice(
             &u32::try_from(ordinal + 1)
                 .expect("ordinal fits u32")
@@ -325,8 +263,6 @@ pub(crate) fn sldprt_with_body_and_resolved_features(body: &[u8], codes: &[u32])
     file
 }
 
-/// `body` with a resolved-features block of `payload` and then one Parasolid
-/// stream per (description, sketch body) of `streams`.
 fn sldprt_with_feature_streams(
     body: &[u8],
     mut payload: Vec<u8>,
@@ -348,8 +284,6 @@ fn sldprt_with_feature_streams(
     file
 }
 
-/// `body` with the compact relation `payload`, whose operand tags become
-/// `operand_tags` in turn, and a triangle sketch.
 fn sldprt_with_compact_relation_payload(
     body: &[u8],
     mut payload: Vec<u8>,
@@ -435,10 +369,10 @@ pub(crate) fn sldprt_with_tagged_compact_relation_scalar(
 pub(crate) fn sldprt_with_compressed_nested_sketch_profile(body: &[u8]) -> Vec<u8> {
     let mut file = sldprt_with_body(body);
     let mut payload = resolved_features_payload(&[0, 1, 1, 1]);
-    payload.extend_from_slice(&[
-        0x23, 0x1d, 0xd5, 0x71, 0xda, 0x81, 0x48, 0xa2, 0xa8, 0x58, 0x98, 0xb2, 0x1b, 0x89, 0xef,
-        0x99, 0, 0, 0, 0,
-    ]);
+    push_fields(
+        &mut payload,
+        "23 1d d5 71 da 81 48 a2 a8 58 98 b2 1b 89 ef 99 00 00 00 00",
+    );
     payload.extend(zlib(&parasolid_with_body(
         "feature input compressed sketch",
         super::parasolid::BODY_SCHEMA,
@@ -479,8 +413,6 @@ pub(crate) fn sldprt_with_nested_elliptical_sketch(body: &[u8]) -> Vec<u8> {
     )
 }
 
-/// `body` with one nested triangle sketch per entry of `names`, each stream
-/// described by its name.
 pub(crate) fn sldprt_with_named_nested_sketches(body: &[u8], names: &[&str]) -> Vec<u8> {
     let triangle = triangle_body();
     sldprt_with_feature_streams(
@@ -504,7 +436,6 @@ pub(crate) fn sldprt_with_nested_nurbs_sketches(body: &[u8]) -> Vec<u8> {
     )
 }
 
-/// The id of the history record of `native` whose name is `name`.
 pub(crate) fn record_id(native: &crate::native::SldprtNative, name: &str) -> String {
     native.feature_histories[0]
         .features
@@ -515,8 +446,6 @@ pub(crate) fn record_id(native: &crate::native::SldprtNative, name: &str) -> Str
         .clone()
 }
 
-/// The face selection `ordinal` of a lane: the face whose component path is
-/// `path`, which `owner` produced and `consumer` selects.
 pub(crate) fn component_face(
     consumer: &str,
     owner: String,
@@ -545,9 +474,6 @@ pub(crate) fn component_face(
     }
 }
 
-/// A nine-scalar temporary-axis reference to the axis along `direction`
-/// through `origin`, in metres. `compact` names its child by the compact
-/// form; the other form declares the child class.
 pub(crate) fn authored_temporary_axis(
     origin: [f64; 3],
     direction: [f64; 3],

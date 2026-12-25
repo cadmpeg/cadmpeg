@@ -173,7 +173,6 @@ impl ShellArenas<'_> {
     }
 }
 
-/// Lists after each shell of `listed` the shells that `later` holds for it.
 fn list_after(listed: &mut Vec<ShellId>, later: &mut FastMap<ShellId, Vec<ShellId>>) {
     if !listed.iter().any(|shell| later.contains_key(shell)) {
         return;

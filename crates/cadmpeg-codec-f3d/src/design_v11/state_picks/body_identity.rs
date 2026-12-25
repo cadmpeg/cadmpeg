@@ -9,29 +9,24 @@ use cadmpeg_ir::ids::BodyId;
 
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::history::brep_source::{historical_brep_source, is_history_of_blob};
-use crate::ids::{document_prefix, native_stream};
-use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
-use crate::records::feature::body_ops::DesignCopyPasteBodiesOperation;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_layout::sole;
-use crate::records::sketch_links::current_persistent_design_links;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
+use cadmpeg_f3d_native::records::feature::body_ops::DesignCopyPasteBodiesOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::sketch_links::current_persistent_design_links;
 
 use super::super::records::{BodySlotIndex, Records};
 use super::{entity_matches_slot, EntityPool, LiveState};
 
 pub(super) type Bodies = BTreeMap<(String, u32), Option<StoredBody>>;
 
-/// The body that one body-map pair names.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum StoredBody {
-    /// A body of the current model or of a history head.
     Held(BodyId),
-    /// The body of a history-only pair that no read history head holds.
     Unread { blob: String, key: u64 },
 }
 
-/// The bodies of a history head that the current model omits, by blob name and
-/// body key.
 pub(super) type HeadConsumed = BTreeMap<(String, u64), BodyId>;
 
 pub(super) fn collect(
@@ -93,7 +88,7 @@ pub(super) fn collect(
         let Some(selector) = design.selector else {
             continue;
         };
-        if recipe.kind != crate::records::recipes::ConstructionRecipeKind::Body {
+        if recipe.kind != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body {
             continue;
         }
         let candidates = current.linked(stream, &design.id.value, i64::from(selector.value));
@@ -128,12 +123,9 @@ pub(super) fn collect(
 
 pub(super) type Creators = BTreeMap<(String, u32), Creator>;
 
-/// The feature that makes the body of a body operand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Creator {
     pub(super) feature: FeatureId,
-    /// Whether the one body that the feature inserts is the body of the
-    /// body-map pair, and not only a body of the same history.
     pub(super) confirmed: bool,
 }
 
@@ -211,11 +203,11 @@ pub(super) fn creators(
         let Some((history, index)) = held else {
             continue;
         };
-        if crate::ids::document_prefix(&history.id) != crate::ids::document_prefix(&tail.tail_id) {
+        if cadmpeg_f3d_native::ids::document_prefix(&history.id)
+            != cadmpeg_f3d_native::ids::document_prefix(&tail.tail_id)
+        {
             continue;
         }
-        // The one inserted body is the body of the pair only in the history of
-        // the BREP blob that the pair names.
         if matches!(body, StoredBody::Unread { blob, .. }
             if !is_history_of_blob(&history.id, blob))
         {
@@ -228,7 +220,7 @@ pub(super) fn creators(
         let confirmed = matches!(body, StoredBody::Held(body)
         if entity_matches_slot(
             body.as_str(),
-            crate::ids::document_prefix(&history.id),
+            cadmpeg_f3d_native::ids::document_prefix(&history.id),
             source,
             *inserted,
         )) && records.design_body_bindings.iter().any(|pair| {
@@ -247,12 +239,8 @@ pub(super) fn creators(
     result
 }
 
-/// The bodies that the source suffixes of each body paste name, by scope id.
 pub(super) type CopySources<'a> = BTreeMap<&'a str, BTreeMap<u64, BodyId>>;
 
-/// A suffix names the one body that every body-map pair of the suffix in the
-/// Design stream of the paste names. A body that another suffix of the stream
-/// also names is no source.
 pub(super) fn copy_sources<'a>(
     records: &'a Records,
     head_consumed: &HeadConsumed,
@@ -319,7 +307,6 @@ pub(super) fn copy_sources<'a>(
     sources
 }
 
-/// The source body suffixes that a body paste stores.
 fn source_suffixes(scope: &DesignParameterScope) -> BTreeSet<u64> {
     let relation = scope
         .copy_paste_bodies_operation()
@@ -338,12 +325,8 @@ fn source_suffixes(scope: &DesignParameterScope) -> BTreeSet<u64> {
     relation.chain(owned).chain(moved).collect()
 }
 
-/// The current model bodies, and the bodies that a later item consumes, by the
-/// stored identities that name them.
 struct StoredBodies<'a> {
-    /// Bodies by Design stream and body-map entity.
     by_entity: BTreeMap<(&'a str, u64), BTreeSet<StoredBody>>,
-    /// Bodies by the Design id and reference of their highest-ordinal link.
     by_link: BTreeMap<(&'a str, i64), Vec<&'a BodyId>>,
     in_stream: BTreeSet<(&'a str, &'a BodyId)>,
 }

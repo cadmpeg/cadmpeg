@@ -32,17 +32,13 @@ use super::surface::{ReadFace, ReadRuled};
 use super::unfold::ReadUnfold;
 use crate::loss::FreecadLossCode;
 
-/// The operation of one design object, with its operands in their roles.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ReadOperation {
-    /// An object whose operation is not read, and its scalar properties.
     Native(BTreeMap<NonBlankString, String>),
     Sketch(SketchId),
     Spreadsheet,
     Body(ReadBody),
-    /// An object whose only content is its shape.
     Stored,
-    /// The copy of a feature of another body.
     FeatureBase(FeatureId),
     Import(ReadImport),
     Refine(ReadSelection),
@@ -58,16 +54,13 @@ pub(crate) enum ReadOperation {
     Hole(ReadHole),
     Fillet(ReadFillet),
     Chamfer(ReadChamfer),
-    /// A fillet whose edges differ in radius.
     SizedFillet(ReadEdgeSizes),
-    /// A chamfer whose edges differ in size.
     SizedChamfer(ReadEdgeSizes),
     Thickness(ReadThickness),
     Draft(ReadDraft),
     Combine(ReadCombine),
     Compound(ReadSelection),
     Binder(ReadBinder),
-    /// A `Draft` clone.
     Clone(ReadClone),
     Pattern(ReadPattern),
     Mirror(ReadMirror),
@@ -79,19 +72,14 @@ pub(crate) enum ReadOperation {
     Helix(ReadHelix),
     Section(ReadSection),
     Projection(ReadProjection),
-    /// A sheet-metal wall.
     BendWall(ReadBendWall),
     BaseWall(ReadBaseWall),
     Fold(ReadFold),
-    /// A relief at a corner of two sheet-metal bends.
     CornerRelief(ReadCornerRelief),
-    /// The flat pattern of a sheet-metal part.
     Unfold(ReadUnfold),
 }
 
 impl ReadOperation {
-    /// The edges of each chamfer whose two sizes differ, and where the side of
-    /// the first size goes.
     pub(super) fn uneven_edges(&mut self) -> Vec<(&ReadEdges, &mut Option<Vec<bool>>)> {
         match self {
             Self::Chamfer(read) if !matches!(read.size, ReadChamferSize::Distance(_)) => {
@@ -107,7 +95,6 @@ impl ReadOperation {
         }
     }
 
-    /// The scalar properties of an object whose operation is not read or stays native.
     pub(super) fn native_parameters(&self) -> Option<&BTreeMap<NonBlankString, String>> {
         match self {
             Self::Native(parameters) => Some(parameters),
@@ -121,8 +108,6 @@ impl ReadOperation {
         }
     }
 
-    /// The loss code, the name, and the reason of a sheet-metal object that
-    /// stays native.
     pub(super) fn refusal(&self) -> Option<(FreecadLossCode, &'static str, &'static str)> {
         Some(match self {
             Self::BendWall(read) => (
@@ -144,8 +129,6 @@ impl ReadOperation {
         })
     }
 
-    /// The feature whose result a flat pattern unfolds. `None` for each other
-    /// operation.
     pub(super) fn unfolded(&self) -> Option<&FeatureId> {
         match self {
             Self::Unfold(read) => read.flat.as_ref().ok()?.folded(),
@@ -153,7 +136,6 @@ impl ReadOperation {
         }
     }
 
-    /// The selections that the current model can hold.
     pub(super) fn selections(&mut self) -> Vec<Resolvable<'_>> {
         match self {
             Self::Fillet(read) => vec![Resolvable::Edges(&mut read.edges)],
@@ -177,7 +159,6 @@ impl ReadOperation {
         }
     }
 
-    /// Whether the operation removes material from the body it changes.
     pub(super) fn removes(&self) -> bool {
         let boolean = match self {
             Self::Extrude(read) => Some(read.boolean),

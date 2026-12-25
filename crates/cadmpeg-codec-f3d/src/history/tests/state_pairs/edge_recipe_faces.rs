@@ -2,13 +2,13 @@
 //! Scope history binding through the faces of a scope's edge recipes.
 
 use crate::history::scope_histories::bind_scope_histories;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology};
 #[test]
 fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
-    use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-    use crate::records::sketch_links::PersistentSubentityTag;
-    use crate::records::topology::edge_identity::DesignEdgeOperand;
+    use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+    use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
     use cadmpeg_ir::attributes::AttributeTarget;
     use cadmpeg_ir::ids::FaceId;
 
@@ -46,11 +46,12 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
     };
     let histories = [history("first"), history("second")];
     let stream = "f3d:Design/BulkStream.dat";
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#100"),
-        crate::records::feature::scope::DesignFeatureKind::Chamfer,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Chamfer,
         100,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(9);
@@ -65,7 +66,7 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
         kind: ConstructionRecipeKind::Edge,
         design: None,
         recipe_index: 0,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 40,
             offset: 0,
         }),
@@ -122,7 +123,6 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
         tag(2, "f3d:brep/second.smbh/brep:entity#7"),
     ];
     assert_eq!(bind(&second)[&scope.id], histories[1].id);
-    // A face outside the current model counts where no current face does.
     let mut past = tag(2, "f3d:brep/first.smbh/brep:entity#7");
     past.set_past();
     assert_eq!(
@@ -130,7 +130,6 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
         histories[1].id
     );
     assert_eq!(bind(&[past])[&scope.id], histories[0].id);
-    // Faces of two blobs, or faces with no blob, select no history.
     let mixed = [
         tag(1, "f3d:brep/second.smbh/brep:entity#4"),
         tag(2, "f3d:brep/first.smbh/brep:entity#7"),
@@ -139,8 +138,6 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
     let unqualified = [tag(1, "f3d:brep:entity#4")];
     assert!(!bind(&unqualified).contains_key(&scope.id));
     assert!(!bind(&[]).contains_key(&scope.id));
-    // A face whose attribute holds a nonzero discriminator selects a history
-    // where the recipe has no other face, and disputes none.
     let mut discriminated = tag(2, "f3d:brep/first.smbh/brep:entity#7");
     discriminated.discriminator = 0x0400_0200;
     let [plain, _] = second;

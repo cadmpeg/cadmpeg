@@ -10,8 +10,8 @@ use crate::design::decode::operands::recipe_structure::{
     edge_recipe_entries, recipe_delimiter, recipe_ordinal_tag,
 };
 use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
-use crate::records::topology::edge_recipe::DesignTopologyRecipeSide;
-use crate::records::topology::face::{
+use cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide;
+use cadmpeg_f3d_native::records::topology::face::{
     prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
 
@@ -23,41 +23,34 @@ struct MixedLanes {
     edges: Vec<BTreeSet<i64>>,
 }
 
-/// One boundary-edge side clause parsed with its explicit edge back-reference ordinals.
 #[derive(Clone)]
 struct MixedSide {
     face_ordinals: Vec<i32>,
     edge_ordinals: Vec<i32>,
 }
 
-/// One boundary-edge node inside a counted bounded-face recipe. The tag
-/// after a face ordinal is `-1`, `0` or `1`. The `-1` after the side count or a
-/// side can also be `0`.
 #[derive(Clone)]
 enum MixedNode {
-    /// `[-1, -1, 2, f0, -1, f1, -1, side_count, -1, sides...]`
     Pair {
         structure: DesignFaceRecipeStructure,
         side_edges: Vec<Vec<i32>>,
     },
-    /// `[edge_ord, -1, 2, f0, -1, f1, -1, side_count, -1, sides...]`
     EdgePair {
         edge_ordinal: i32,
         structure: DesignFaceRecipeStructure,
         side_edges: Vec<Vec<i32>>,
     },
-    /// `[edge_ord, -1, 1, f0, -1, side_count, -1, sides...]`
     EdgeFace {
         edge_ordinal: i32,
         face_ordinal: i32,
         sides: Vec<MixedSide>,
     },
-    /// `[edge_ord, -1, 0, 0, -1]`
-    EdgeOnly { edge_ordinal: i32 },
+    EdgeOnly {
+        edge_ordinal: i32,
+    },
 }
 
 impl MixedNode {
-    /// The prefix operand that names the boundary edge itself.
     fn edge_ordinal(&self) -> Option<i32> {
         match self {
             Self::Pair { .. } => None,
@@ -69,7 +62,9 @@ impl MixedNode {
 }
 
 pub(super) fn has_mixed_counted_recipe(operand: &DesignFaceOperand) -> bool {
-    if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace {
+    if operand.recipe_kind
+        != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
+    {
         return false;
     }
     let Some(FaceRecipeProgramKind::Counted { header_value }) =
@@ -97,8 +92,6 @@ pub(super) fn has_mixed_counted_recipe(operand: &DesignFaceOperand) -> bool {
     ) || matches!(tail, [-1, -1, 2, ..])
 }
 
-/// Parse a side's explicit edge back-reference prefix:
-/// `[0]` or `[count, e_0, -1, 0, 0, -1, e_1, -1, 0, 0, -1, ...]`.
 fn parse_side_edge_prefix(prefix: &[i32]) -> Option<Vec<i32>> {
     if prefix == [0] {
         return Some(Vec::new());
@@ -384,9 +377,6 @@ fn vertex_has_distinct_edges(
     has_distinct_edges(&choices, budget)
 }
 
-/// Ordered face fan around an open vertex whose incident corners form a single
-/// simple path from one boundary edge (incidence 1) to another (incidence 1),
-/// with every other incident edge shared by exactly 2 corners.
 fn open_fan(index: &FaceRecipeIndex, vertex: i64) -> Option<Vec<i64>> {
     let corners = index.corners.get(&vertex)?;
     if corners.is_empty() || !index.corners_cover_vertex_edges(vertex, corners) {
@@ -488,9 +478,6 @@ fn vertex_matches_mixed_side(
     ))
 }
 
-/// Whether `ordinals` name the faces around `vertex`, an end of the open
-/// `edge`: in a closed fan from `first_face`, else in an open row of faces,
-/// else in a walk past an edge with four face uses.
 fn end_faces_match(
     index: &FaceRecipeIndex,
     edge: i64,
@@ -508,8 +495,6 @@ fn end_faces_match(
     }
 }
 
-/// Whether the endpoint clauses of `structure` hold at the ends of `edge`,
-/// whose faces it names, and the edges of `side_edges` meet there.
 fn pair_node_matches(
     index: &FaceRecipeIndex,
     structure: &DesignFaceRecipeStructure,
@@ -543,7 +528,6 @@ fn pair_node_matches(
     })
 }
 
-/// Whether `node` names `edge` and the faces that it bounds in `face`.
 fn mixed_node_incident_matches(
     index: &FaceRecipeIndex,
     face: i64,
@@ -568,8 +552,6 @@ fn mixed_node_incident_matches(
         }
 }
 
-/// Whether the endpoint clauses of `node` hold at the ends of `edge`, which
-/// `node` names.
 fn mixed_node_matches(
     index: &FaceRecipeIndex,
     face: i64,
@@ -601,8 +583,6 @@ fn mixed_node_matches(
     }
 }
 
-/// Resolve a counted bounded-face recipe that mixes face-pair nodes with
-/// explicit edge-reference boundary nodes.
 pub(super) fn resolve_mixed_boundary_program(
     index: &FaceRecipeIndex,
     operand: &DesignFaceOperand,

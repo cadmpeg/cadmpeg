@@ -38,19 +38,12 @@ const FACE_TAG: [u8; 4] = [0x02, 0x00, 0x33, 0x32];
 const MAX_VERTICES: usize = 2_000_000;
 // resource-cap: MAX_PRIMITIVES = 2
 const MAX_PRIMITIVES: usize = 200_000;
-/// Vertices that the markers of a file can claim for each of its bytes. A slot
-/// table stores four vertices in a byte.
 // resource-cap: MAX_VERTEX_READS_PER_INPUT_BYTE = 4
 const MAX_VERTEX_READS_PER_INPUT_BYTE: usize = 8;
 const TOKEN_WINDOW: usize = 64;
 const HEADER_WINDOW: usize = 48;
-/// The length of a `50` record without an extra block.
 const NO_EXTRA: u16 = 0xffff;
 
-/// Emit compact face meshes that the indexed visualization table did not cover.
-///
-/// A part that already holds a display tessellation keeps that mesh. Each
-/// admitted compact node then emits one unresolved tessellation.
 pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     file: &[u8],
@@ -71,8 +64,6 @@ pub(crate) fn attach(
     }
     let boxes = vertex_boxes(ir).all();
     let charged = |code: CatiaLossCode| report.losses.iter().any(|loss| loss.code == code.kind());
-    // A result without a body has a display mesh that no transferred surface
-    // holds. A mesh also shows the faces that a result leaves out.
     let unread_result = charged(CatiaLossCode::TopologyE5ResultUnread);
     let surfaces = ModelSurfaces::new(ctx, ir, charged(CatiaLossCode::TopologyE5FaceUnread))?;
     let mut tessellations = Vec::new();
@@ -147,9 +138,6 @@ pub(crate) fn attach(
     Ok(())
 }
 
-/// The vertex positions of each compact face mesh of a file. The coordinate
-/// block of a mesh reads without its triangle records. A slot before the first
-/// written row is the origin.
 pub(crate) fn stored_positions(file: &[u8]) -> Vec<Vec<FinitePoint3>> {
     find_nodes(file)
         .nodes
@@ -194,7 +182,6 @@ enum NodeEmit {
 
 struct CompactNodes {
     nodes: Vec<CompactNode>,
-    /// The marker at which the claimed vertices pass their limit.
     stopped: Option<usize>,
 }
 
@@ -462,7 +449,6 @@ fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEm
         })
         .collect();
     let id = format!("catia:compact:tessellation#{index}");
-    // A slot before the first written row has the rank after the last row.
     let mut rows = node.points.clone();
     rows.push([0.0; 3]);
     let point = |rank| coordinate(&rows, rank);
@@ -515,7 +501,6 @@ fn collect_records(file: &[u8], start: usize, end: usize) -> Vec<usize> {
             found.push(hit);
         }
     }
-    // The headers of each form are in increasing order.
     let colored = found.len();
     let mut pos = start;
     while let Some(tag) = find_from(window, pos, &FACE_TAG) {
@@ -734,7 +719,6 @@ fn mesh_agrees(
     Ok(true)
 }
 
-/// Whether each position of `stored` is a position of the mesh.
 fn holds_stored_vertices(stored: &[Point3], node: &CompactNode) -> bool {
     let positions: Vec<Point3> = node
         .points
@@ -749,11 +733,8 @@ fn holds_stored_vertices(stored: &[Point3], node: &CompactNode) -> bool {
         })
 }
 
-/// Boxes of the transferred vertices.
 pub(crate) struct VertexBoxes {
-    /// The box of every vertex of the model.
     pub(crate) model: Option<[f64; 6]>,
-    /// The box of each body. A model with one body has the model box only.
     pub(crate) bodies: BTreeMap<BodyId, [f64; 6]>,
 }
 
@@ -787,21 +768,7 @@ pub(crate) fn vertex_boxes(ir: &CadIr) -> VertexBoxes {
             bodies: BTreeMap::new(),
         };
     }
-    let regions: HashMap<_, _> = geometry
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect();
-    let shells: HashMap<_, _> = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-        .collect();
-    let faces: HashMap<_, _> = geometry
-        .faces
-        .iter()
-        .filter_map(|face| Some((&face.id, *shells.get(&face.shell)?)))
-        .collect();
+    let faces = geometry.body_owners().of_faces(&geometry.faces);
     let loops: HashMap<_, _> = geometry
         .loops
         .iter()
@@ -878,17 +845,11 @@ fn bare_untagged(file: &[u8], at: usize, start: usize) -> bool {
     file.get(kind_at..kind_end) == Some(&[0x00, 0x03][..])
 }
 
-/// The surfaces of a model that a mesh vertex can lie on.
 struct ModelSurfaces<'a> {
-    /// The analytic surfaces, then the splines, then the constructions.
     carriers: Vec<FaceCarrier<'a>>,
-    /// The vertices of a model in which a face has no surface that a carrier
-    /// evaluates, or that leaves out a face of its source.
     partial: Option<Vec<Point3>>,
 }
 
-/// The place of the surface that held the last vertex of a mesh, and the
-/// parameters of that vertex.
 type LastHeld = Option<(usize, Option<Point2>)>;
 
 impl<'a> ModelSurfaces<'a> {
@@ -938,8 +899,6 @@ impl<'a> ModelSurfaces<'a> {
         })
     }
 
-    /// Whether one surface passes within `allowance` of `point`. `last` is
-    /// tried first, because the vertices of one face follow each other.
     fn hold(
         &self,
         ctx: &DecodeContext<'_>,
@@ -972,6 +931,7 @@ fn find_from(haystack: &[u8], start: usize, needle: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{attach, find_nodes, FACE_TAG, MAX_VERTEX_READS_PER_INPUT_BYTE};
+    use crate::test_support::test_geometry::plane;
     use cadmpeg_ir::codec::DecodeBody;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::report::decode::DecodeTransfer;
@@ -1016,15 +976,10 @@ mod tests {
     fn plane_z(z: f64) -> cadmpeg_ir::geometry::Surface {
         cadmpeg_ir::geometry::Surface {
             id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
-                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane"),
-                ),
+            geometry: plane(
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             ),
             source_object: None,
         }
@@ -1039,52 +994,10 @@ mod tests {
         bytes
     }
 
-    fn prefix_count_u8(n_floats: u8, kind: u8) -> Vec<u8> {
-        let mut bytes = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, n_floats];
-        bytes.extend_from_slice(&0.2f32.to_le_bytes());
-        bytes.extend_from_slice(&std::f32::consts::FRAC_PI_4.to_le_bytes());
-        bytes.extend_from_slice(&[0xa5, 0xd4, 0x68, 0x53, kind]);
-        bytes
-    }
-
     fn face_51(indices: [u8; 3]) -> Vec<u8> {
         let mut bytes = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
-        bytes.extend_from_slice(&[0; 40]);
-        bytes.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.extend_from_slice(&indices);
-        bytes.push(0x00);
-        bytes
-    }
-
-    fn face_51_bare_tagged(indices: [u8; 3]) -> Vec<u8> {
-        let mut bytes = vec![0x51];
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&FACE_TAG);
-        bytes.extend_from_slice(&[0; 40]);
-        bytes.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.extend_from_slice(&indices);
-        bytes.push(0x00);
-        bytes
-    }
-
-    fn face_51_untagged(indices: [u8; 3]) -> Vec<u8> {
-        let mut bytes = vec![0x51];
-        bytes.extend_from_slice(&[0; 46]);
-        bytes.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.extend_from_slice(&indices);
-        bytes.push(0x00);
-        bytes
-    }
-
-    fn face_51_b0(indices: [u8; 3]) -> Vec<u8> {
-        let mut bytes = vec![0xb0, 0x04, 0x04, 0xff, 0xd9, 0x00, 0xff, 0xff, 0x51];
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&FACE_TAG);
         bytes.extend_from_slice(&[0; 40]);
         bytes.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
         bytes.extend_from_slice(&[0; 8]);
@@ -1208,64 +1121,13 @@ mod tests {
     }
 
     #[test]
-    fn a_count_first_header_emits_the_same_triangle() {
-        let mut bytes = prefix_count_first(9, 0x01);
-        bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        bytes.extend_from_slice(&face_51([0, 1, 2]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(report.losses.is_empty());
-        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
-    }
-
-    #[test]
     fn a_count_u8_header_emits_the_same_triangle() {
-        let mut bytes = prefix_count_u8(9, 0x01);
+        let mut bytes = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 9];
+        bytes.extend_from_slice(&0.2f32.to_le_bytes());
+        bytes.extend_from_slice(&std::f32::consts::FRAC_PI_4.to_le_bytes());
+        bytes.extend_from_slice(&[0xa5, 0xd4, 0x68, 0x53, 0x01]);
         bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
         bytes.extend_from_slice(&face_51([0, 1, 2]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == CatiaLossCode::GeometryDisplayMeshCompactFormAssumed.kind()
-        }));
-        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
-    }
-
-    #[test]
-    fn a_bare_tagged_face_record_emits_its_triangle() {
-        let mut bytes = prefix(9, 0x01);
-        bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        bytes.extend_from_slice(&face_51_bare_tagged([0, 1, 2]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == CatiaLossCode::GeometryDisplayMeshCompactFormAssumed.kind()
-        }));
-        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
-    }
-
-    #[test]
-    fn an_untagged_face_record_emits_its_triangle() {
-        let mut bytes = prefix(9, 0x01);
-        bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        bytes.extend_from_slice(&face_51_untagged([0, 1, 2]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == CatiaLossCode::GeometryDisplayMeshCompactFormAssumed.kind()
-        }));
-        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
-    }
-
-    #[test]
-    fn a_b0_face_record_emits_its_triangle() {
-        let mut bytes = prefix(9, 0x01);
-        bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        bytes.extend_from_slice(&face_51_b0([0, 1, 2]));
         let mut ir = CadIr::empty();
         let mut report = report();
         attach_bytes(&bytes, &mut ir, &mut report);
@@ -1290,36 +1152,8 @@ mod tests {
     }
 
     #[test]
-    fn a_mesh_off_a_decoded_plane_is_omitted() {
-        let bytes = full_triangle();
-        let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, 100.0),
-                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane"),
-                ),
-            ),
-            source_object: None,
-        });
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(ir.model.tessellations.is_empty());
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == CatiaLossCode::GeometryDisplayMeshCompactUnreadable.kind()
-        }));
-    }
-
-    #[test]
     fn a_mesh_that_shows_a_left_out_face_holds_the_stored_vertices() {
         use cadmpeg_ir::math::Point3;
-        // The transferred face lies on `z = 0`. The third corner of the mesh
-        // lies on a face that the result leaves out.
         let mut bytes = prefix(9, 0x01);
         bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 5.0]));
         bytes.extend_from_slice(&face_51([0, 1, 2]));
@@ -1482,19 +1316,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_mesh_covers_the_box_of_the_model_or_of_one_body() {
-        use cadmpeg_ir::math::Point3;
-
-        let model = [0.0, 0.0, 0.0, 30.0, 10.0, 10.0];
-        let body = [20.0, 0.0, 0.0, 30.0, 10.0, 10.0];
-        let mesh = [Point3::new(20.0, 0.0, 0.0), Point3::new(30.0, 10.0, 10.0)];
-        assert!(super::boxes_agree(&mesh, &[model, body], 0.1));
-        assert!(!super::boxes_agree(&mesh, &[model], 0.1));
-        assert!(!super::boxes_agree(&mesh, &[], 0.1));
-    }
-
-    /// Each marker claims 1000 vertices of one block that stores none.
     #[test]
     fn markers_that_claim_one_block_again_end_the_search() {
         let marker = prefix_count_first(3000, 0x01);

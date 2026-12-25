@@ -7,15 +7,8 @@ use crate::loss::SldprtLossCode;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 
-/// Relative tolerance within which a parameter's millimetres are a scalar's
-/// metres.
 const EPS_VALUE: f64 = 1.0e-9;
 
-/// In each part the decoder's parameter of the sketch dimension `D1` gives a
-/// length kind and no stored value, and the sketch feature holds a length
-/// scalar under `D1` that the display shows: the dimension's value is that
-/// scalar's metres in millimetres, and no note names the display's rounded
-/// number or an unread class.
 #[test]
 fn a_displayed_length_takes_the_length_scalar_under_its_name() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/");

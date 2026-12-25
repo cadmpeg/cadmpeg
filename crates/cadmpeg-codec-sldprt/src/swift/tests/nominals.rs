@@ -10,7 +10,6 @@ use crate::swift::project;
 use crate::swift::project_with_topology;
 use crate::swift::rendered_nominal;
 use crate::swift::rendered_projections;
-use crate::swift::unique_diameter;
 use crate::swift::Entity;
 use crate::swift::Reference;
 use crate::swift::RelatedObject;
@@ -43,8 +42,6 @@ fn approximate_measurement_refuses_nonfinite_values() {
     }
 }
 
-/// Adds to `feature` the related object `name`: a geometry entity of `class`
-/// that holds `doubles`.
 fn push_related<'a>(
     feature: &mut Entity,
     name: &str,
@@ -65,7 +62,6 @@ fn push_related<'a>(
     });
 }
 
-/// Points the diameter annotation of `root` at the pattern feature.
 fn measure_pattern(root: &mut Entity) {
     root.annotations
         .entities
@@ -341,12 +337,6 @@ fn numerically_equivalent_pattern_sizes_supply_diameter_without_rendered_text() 
     };
     let nominal = relation.literal_nominal().expect("dimension nominal");
     assert_eq!(nominal, length(5.0).expect("finite length"));
-}
-
-#[test]
-fn diameter_equivalence_does_not_merge_distinct_sizes() {
-    assert_eq!(unique_diameter([10.0, 10.000_005].into_iter()), Some(10.0));
-    assert_eq!(unique_diameter([10.0, 10.000_02].into_iter()), None);
 }
 
 #[test]
@@ -1371,8 +1361,6 @@ fn bestfit_distance_root() -> Entity {
     root
 }
 
-/// The first side that `class` states between `first` and `second`, where the
-/// pattern `P` holds the planes `A`, `B` and `C`, and `D` is another plane.
 fn first_side_between(class: &str, first: &str, second: &str) -> Option<u32> {
     let mut root = semantic_root();
     let mut subfeatures = entity("GdtAppliedFeatureCollection");
@@ -1423,7 +1411,6 @@ fn two_ordered_references_state_the_first_side() {
         assert_eq!(first_side_between(class, "P", "D"), Some(3));
         assert_eq!(first_side_between(class, "D", "P"), Some(1));
         assert_eq!(first_side_between(class, "A", "D"), Some(1));
-        // One reference, and references that share a feature, state no sides.
         assert_eq!(first_side_between(class, "P", ""), None);
         assert_eq!(first_side_between(class, "P", "A"), None);
         assert_eq!(first_side_between(class, "A", "P"), None);

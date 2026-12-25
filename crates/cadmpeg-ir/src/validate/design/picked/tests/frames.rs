@@ -34,8 +34,6 @@ fn unit(x: f64, y: f64, z: f64) -> UnitVector3 {
     UnitVector3::new(Vector3::new(x, y, z)).unwrap()
 }
 
-/// The frame at `origin` with the x and y axes of the definition and the z
-/// axis (0, 0, `z`).
 fn frame(origin: [f64; 3], z: f64) -> FrameValue {
     FrameValue {
         origin: FinitePoint3::new(Point3::new(origin[0], origin[1], origin[2])).unwrap(),
@@ -45,8 +43,6 @@ fn frame(origin: [f64; 3], z: f64) -> FrameValue {
     }
 }
 
-/// Makes the features build the part, places the timeline by `resolved`,
-/// and places the cube's body by the shift `by`.
 fn contained(ir: &mut CadIr, resolved: Option<FrameValue>, by: [f64; 3]) {
     let part = ir.design.scopes[0].definition.clone();
     for feature in &mut ir.design.features {
@@ -92,8 +88,6 @@ fn a_circle_outline_center_in_a_placed_container_is_read_in_the_definition_s_fra
 fn a_stiffening_rib_point_in_a_placed_container_is_read_in_the_definition_s_frame() {
     let mut ir = fixture::document();
     curve_bottom(&mut ir);
-    // The shift carries the cylinder's axis to (12, 5) and (10, 5, 3) to
-    // (17, 5, 3), 5 from it.
     contained(&mut ir, Some(frame([7.0, 0.0, 0.0], 1.0)), [7.0, 0.0, 0.0]);
     with(&mut ir, |ir| rib(ir, 10.0));
     assert!(ruled(&ir, PLACEMENT).is_empty());
@@ -116,7 +110,6 @@ fn a_point_under_an_unknown_or_improper_container_placement_is_not_judged() {
     assert!(ruled(&ir, CENTER).is_empty());
 }
 
-/// A point stated `Coincident` with `vertex`, resolved at `at`.
 fn on_vertex(vertex: EntityRef, at: Point3) -> Construction<kinds::Point> {
     Construction {
         inputs: vec![ConstructionInput {
@@ -136,10 +129,6 @@ fn on_vertex(vertex: EntityRef, at: Point3) -> Construction<kinds::Point> {
     }
 }
 
-/// The findings of the entry-plane rule and of the construction cache rule
-/// for a hole centered on a point `Coincident` with a bottom vertex.
-/// `position` maps the vertex's stored position into the features' frame,
-/// and the point lies `rise` above it.
 fn both(ir: &mut CadIr, position: impl Fn(Point3) -> Point3, rise: f64) -> [usize; 2] {
     let vertex = ir.geometry.edges[bottom_edges(ir)[0]]
         .start()
@@ -168,7 +157,6 @@ fn one_point_passes_or_fails_the_entry_plane_and_cache_rules_alike() {
     assert_eq!(both(&mut ir, turned, 1.0), [1, 1]);
 }
 
-/// A container placement resolved at `origin`.
 fn placement(origin: [f64; 3]) -> Box<Construction<kinds::Frame>> {
     Box::new(Construction {
         inputs: Vec::new(),
@@ -180,8 +168,6 @@ fn placement(origin: [f64; 3]) -> Box<Construction<kinds::Frame>> {
     })
 }
 
-/// Moves the extrude into an ordered `Body` container of the timeline,
-/// placed by `inner`.
 fn nest(ir: &mut CadIr, inner: Option<Box<Construction<kinds::Frame>>>) {
     let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
         panic!("the fixture's timeline is ordered");
@@ -275,9 +261,6 @@ fn a_container_of_a_definition_that_an_occurrence_places_reads_the_definition_s_
     assert_eq!(ruled(&ir, CENTER).len(), 1);
 }
 
-/// A point stated `Coincident` with the definition's origin, resolved at
-/// height `active` and, in configuration `large`, at height `large`. `context`
-/// names the definition where it is another one.
 fn on_origin(active: f64, large: f64, context: Option<PickContext>) -> Construction<kinds::Point> {
     let origin = Picked {
         target: PickTarget::Principal {
@@ -316,9 +299,6 @@ fn on_origin(active: f64, large: f64, context: Option<PickContext>) -> Construct
     }
 }
 
-/// The cache rule's findings for a hole centered on the definition's
-/// origin, stated at height `value` in configuration `large`, with the
-/// timeline placed by a rise of 100 and, in `large`, by a rise of `rise`.
 fn misses_in_large(rise: f64, value: f64) -> usize {
     let mut ir = fixture::document();
     contained(

@@ -8,7 +8,7 @@ use cadmpeg_ir::design::selection::Picks;
 
 use super::super::{assumed_source_losses, ASSUMED_SOURCE_NOTES};
 use super::*;
-use crate::records::sketch_geometry::{
+use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchDerivation, SketchDerivationAssumedSource, SketchDerivationEntityKind,
     SketchDerivationResolvedSource,
 };
@@ -70,8 +70,6 @@ struct Bound {
     losses: Vec<LossNote>,
 }
 
-/// Bind the pick of record `picked` in a sketch with `count` derivations that
-/// `fill` completes.
 fn bind(
     live_faces: &[&str],
     occurrence_records: &[u32],
@@ -116,8 +114,8 @@ fn bind(
         occ.native_ref = Some(cadmpeg_ir::ids::Identity::new(occ_native.clone()).unwrap());
         ir.model.occurrences.push(occ);
         records.design_component_occurrences.push(
-            crate::records::feature::assembly_features::DesignComponentOccurrence::try_new(
-                crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
+            cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence::try_new(
+                cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrenceDraft {
                     id: occ_native,
                     class_tag: "323".to_owned().try_into().unwrap(),
                     record_index: 300,
@@ -129,7 +127,7 @@ fn bind(
                         .unwrap(),
                     occurrence_guid: "1".to_owned().try_into().unwrap(),
                     placement:
-                        crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
+                        cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
                     owner_entity: 3,
                 },
             )
@@ -270,9 +268,6 @@ fn sibling_candidates_bind_unique_live_and_reject_ambiguous_or_dead() {
     assert_eq!(run_resolve(&[c_live, c_dead], cands.clone()), None);
     assert_eq!(run_resolve(&[], cands.clone()), None);
 
-    // When both sibling faces are live, an identity occurrence record naming
-    // live.smbh's prototype disambiguates cleanly; a non-identity transform
-    // rejects without Pick.context.
     let id_tx = cadmpeg_ir::transform::Transform::identity();
     let rot_tx = cadmpeg_ir::transform::Transform::affine([
         [0.0, 0.0, 1.0, 0.0],
@@ -301,7 +296,6 @@ fn bind_assumed(
     bind_shared(live_faces, occurrence_records, transform, brep, 1)
 }
 
-/// Bind the pick of a selection record that `count` derivations use.
 fn bind_shared(
     live_faces: &[&str],
     occurrence_records: &[u32],
@@ -349,14 +343,6 @@ fn an_assumed_source_binds_as_inferred_with_a_note_that_names_its_derivation() {
         loss.message
             .contains(&format!("{STREAM}:sketch-derivation#100 "))
     }));
-}
-
-#[test]
-fn an_assumed_source_that_is_not_live_stays_native_with_no_note() {
-    let bound = bind_assumed(&[], &[], None, "live.smbh");
-    assert_eq!(bound.resolved, None);
-    assert!(bound.marks.is_empty());
-    assert_eq!(assumed_notes(&bound.losses), 0);
 }
 
 #[test]

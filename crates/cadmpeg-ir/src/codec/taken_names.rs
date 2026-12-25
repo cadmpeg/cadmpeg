@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 pub struct TakenNames {
     held: HashSet<String>,
     kept: HashSet<String>,
-    /// Per base of [`Self::number`], the least number that it has not tried.
     next: HashMap<String, u64>,
 }
 

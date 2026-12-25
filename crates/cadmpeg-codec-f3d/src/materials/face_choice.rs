@@ -7,34 +7,23 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::Color;
 
 use super::{EntryOwner, FaceAppearanceAssignment};
-use crate::records::references::DesignVisualToken;
+use cadmpeg_f3d_native::records::references::DesignVisualToken;
 
-/// The entries that a [`FaceChoice`] rests on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChoiceOrigin {
-    /// Every entry with the GUID of the face.
     Stated,
-    /// The entries in the record of the body of the face, beside others.
     OwnBody,
-    /// Entries of other records, or some of several that differ in the record of
-    /// the body of the face. Other entries also hold when the own one states no
-    /// colour and its visual token selects no decoded appearance.
     Assumed,
 }
 
-/// What a face shows, of the entries with its GUID.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FaceChoice<'a> {
-    /// `None` when the entries name different appearances.
     pub(crate) visual_guid: Option<&'a DesignVisualToken>,
     pub(crate) color: Option<Color>,
-    /// The entries store different colours, and none is stated.
     pub(crate) colors_differ: bool,
     pub(crate) origin: ChoiceOrigin,
 }
 
-/// Whether two visual tokens are equal without regard to letter case and
-/// `shown` gives one asset for both.
 fn agree<'a>(
     left: &DesignVisualToken,
     right: &DesignVisualToken,
@@ -45,7 +34,6 @@ fn agree<'a>(
 }
 
 impl<'a> FaceChoice<'a> {
-    /// What all of `entries` state together.
     fn of(
         entries: &[&'a FaceAppearanceAssignment],
         origin: ChoiceOrigin,
@@ -67,13 +55,6 @@ impl<'a> FaceChoice<'a> {
         }
     }
 
-    /// Choose for a face of `body` from the `entries` with its GUID.
-    ///
-    /// Entries that differ yield to those in the record of `body`, which give
-    /// both the appearance and the colour. When these name no appearance,
-    /// or one without an asset and no colour, the entries of the common form
-    /// hold, and without one all entries. `shown`
-    /// gives the asset of a visual token.
     pub(crate) fn for_face(
         entries: &[&'a FaceAppearanceAssignment],
         body: Option<&BodyId>,
@@ -130,7 +111,6 @@ impl<'a> FaceChoice<'a> {
         {
             return rest;
         }
-        // The appearance can have no colour that the entry defers to.
         let needs_color =
             own.colors_differ || asset.is_none_or(|appearance| appearance.base_color.is_none());
         let color = rest.color.filter(|_| {

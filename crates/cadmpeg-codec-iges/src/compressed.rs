@@ -147,8 +147,6 @@ fn split_lines(source: &[u8]) -> Result<Vec<&[u8]>, CodecError> {
     Ok(lines)
 }
 
-/// Delimiter declarations contain one counted byte each. Read only those two
-/// fields; optional Global suffix framing belongs to the Global resolver.
 fn compressed_delimiters(cards: &[&[u8]]) -> Result<(u8, u8), CodecError> {
     if cards.iter().any(|card| card.len() != CARD_WIDTH) {
         return Err(malformed("Start and Global records must be 80 columns"));
@@ -541,13 +539,9 @@ fn parse_data_entity(
     ))
 }
 
-/// A Data record that restates the Directory sequence of an earlier one.
-/// The earlier record is the entity; this one is read and not stated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RepeatedDataRecord {
-    /// The odd Directory sequence the record restates.
     pub(crate) sequence: u32,
-    /// The record's byte span in the Compressed ASCII source.
     pub(crate) span: std::ops::Range<usize>,
 }
 
@@ -589,16 +583,10 @@ impl RepeatedDataRecord {
     }
 }
 
-/// Expand one Compressed ASCII source into the fixed-card input consumed by
-/// the IGES section, Directory, and Parameter parsers.
 pub(crate) fn normalize(source: &[u8]) -> Result<Vec<u8>, CodecError> {
     expand(source).map(|(normalized, _)| normalized)
 }
 
-/// Expand one Compressed ASCII source as [`normalize`] does, and list each
-/// Data record that restates an earlier Directory sequence. The first record
-/// of a sequence is the entity; a later one is left out of the expansion, and
-/// the field values its specifiers set stay in force for the records after it.
 pub(crate) fn expand(source: &[u8]) -> Result<(Vec<u8>, Vec<RepeatedDataRecord>), CodecError> {
     let lines = split_lines(source)?;
     let span_of = |first: usize, next: usize| {

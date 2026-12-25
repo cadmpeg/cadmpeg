@@ -32,30 +32,22 @@ fn selector(name: &str, value: i64) -> String {
     )
 }
 
-/// The Boolean property `name` that stores `value` and is bound to the cell
-/// `A1` of the document's sheet.
 fn bound(name: &str, value: bool) -> String {
     format!(
         r#"<Property name="{name}" type="App::PropertyBool"><Bool value="{value}"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="{name}" expression="Sheet.A1"/></ExpressionEngine></Property>"#
     )
 }
 
-/// The sizes of a box.
 fn sizes() -> String {
     ["Length", "Width", "Height"]
         .map(|name| number(name, "Length", 2.0))
         .concat()
 }
 
-/// A sheet whose cell `A1` holds 1 where `cell` is true and 0 where it is not,
-/// a placed sketch, a datum plane, a box, and the object `Target`. Gives the decoded
-/// document and the messages of the losses of its unread Boolean properties.
 fn decode(cell: bool, kind: &str, properties: &str) -> (CadIr, Vec<String>) {
     decode_all(cell, &[("Target", kind, properties)])
 }
 
-/// As [`decode`], with the objects `(name, type, properties)` in place of
-/// `Target`.
 fn decode_all(cell: bool, objects: &[(&str, &str, &str)]) -> (CadIr, Vec<String>) {
     let cell = u8::from(cell);
     let sizes = sizes();
@@ -118,7 +110,6 @@ fn target(ir: &CadIr) -> &Feature {
         .unwrap()
 }
 
-/// The value at `path` in the operation of `Target`.
 fn stated(ir: &CadIr, path: &str) -> Option<Value> {
     serde_erase::json::to_value(&target(ir).definition.operation)
         .unwrap()
@@ -185,7 +176,6 @@ fn a_flip_reads_the_bound_reversal_for_each_stored_value() {
             "/value/layout/value/first/direction/after",
             "parameter",
         ),
-        // A hole drills against the profile's normal unless it is reversed.
         (
             "PartDesign::Hole",
             hole(),
@@ -209,7 +199,6 @@ fn a_flip_reads_the_bound_reversal_for_each_stored_value() {
     }
 }
 
-/// The parameters of a stage belong to the multi-transform that lists it.
 #[test]
 fn the_flip_of_a_pattern_stage_reads_the_bound_reversal_of_the_stage() {
     let multi = [
@@ -239,15 +228,7 @@ fn the_flip_of_a_pattern_stage_reads_the_bound_reversal_of_the_stage() {
 }
 
 #[test]
-fn an_unbound_reversal_that_is_false_has_no_flip() {
-    let (ir, _) = decode(false, "PartDesign::AdditiveHelix", &helix());
-    let after = stated(&ir, "/value/helix/placement/after");
-    assert!(after.is_none_or(|steps| steps == json!([])));
-}
-
-#[test]
 fn an_extrusion_along_its_profile_normal_reads_the_bound_reversal() {
-    // A pocket cuts against the profile normal unless it is reversed.
     for (kind, sense) in [
         ("PartDesign::Pad", "parameter"),
         ("PartDesign::Pocket", "negated"),

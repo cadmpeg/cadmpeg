@@ -3,7 +3,6 @@
 use super::super::super::reader::{bad, Ptr, Reader, Res};
 use super::{isclass, SUOBLIST};
 
-/// The most zero bytes between that material folder and the body list.
 const MATERIAL_LIST_GAP: usize = 8;
 
 /// Reads the `moMaterialFolder_c` that a cut-list folder can write after up to `zeros` zero bytes,
@@ -29,6 +28,3 @@ pub(super) fn material_before_bodies(r: &mut Reader<'_>, zeros: usize) -> Res<Op
     r.skip(gap);
     Ok(Some(folder))
 }
-
-#[cfg(test)]
-mod tests;

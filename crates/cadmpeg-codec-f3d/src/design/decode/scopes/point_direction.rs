@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::parameter_scope::payload_prologue;
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
-use crate::bytes::finite_reals_at;
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::utf16::Utf16View;
-use crate::bytes::Reference;
-use crate::bytes::{take_reference, take_reference_lossless};
 use crate::design::assembly::RigidGroupLocatorLayout;
 use crate::layout::{
     assembly_locator_prefix_three as prefix_three, assembly_locator_prefix_two as prefix_two,
@@ -13,14 +8,21 @@ use crate::layout::{
 };
 use crate::loss::F3dLossCode;
 use crate::metastream::next_indexed_record_offset;
-use crate::records::feature::direction_frame::{DesignDirectionFrame, DesignDirectionLocator};
-use crate::records::feature::hole::DesignHoleTangentPoint;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_geometry::PointDirectionVersion;
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::finite_reals_at;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
+use cadmpeg_f3d_native::bytes::Reference;
+use cadmpeg_f3d_native::bytes::{take_reference, take_reference_lossless};
+use cadmpeg_f3d_native::records::feature::direction_frame::{
+    DesignDirectionFrame, DesignDirectionLocator,
+};
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleTangentPoint;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::PointDirectionVersion;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -39,7 +41,6 @@ pub(in crate::design::decode) struct PointDirectionCarrier<'a> {
     pub(super) direction_at: usize,
     pub(super) point_parameters: Option<[FiniteReal; 2]>,
     pub(super) point_parameters_at: usize,
-    /// Bytes between the complete input run and the end of the carrier.
     pub(super) tail_length: usize,
     pub(super) reference_type: Option<u32>,
     pub(super) reference_type_at: usize,
@@ -47,7 +48,6 @@ pub(in crate::design::decode) struct PointDirectionCarrier<'a> {
     pub(super) input_count: Option<Located<u32>>,
     pub(super) inputs: Vec<Located<Reference<&'a str, Utf16View<'a>>>>,
     pub(in crate::design::decode) inputs_complete: bool,
-    /// The two nullable references after a complete input run.
     frame_references: Option<[Option<u32>; 2]>,
 }
 
@@ -64,9 +64,6 @@ impl PointDirectionCarrier<'_> {
         })
     }
 
-    /// The frame of the position and vector of this carrier of type version
-    /// `version`. `locate` gives the header offset and the registered type of a
-    /// record.
     pub(super) fn frame<'t>(
         &self,
         bytes: &[u8],
@@ -108,8 +105,6 @@ impl PointDirectionCarrier<'_> {
     }
 }
 
-/// What an operand-path locator states of its component: the pose in the root
-/// component, or none where a wide locator names no operation table.
 struct LocatorFrame {
     pose: Option<SketchPlacementMatrix>,
     /// The locator is not a wide version-5 locator, or it stores a pose without
@@ -160,7 +155,6 @@ fn locator_at(
     })
 }
 
-/// The two nullable local references at `cursor`.
 fn frame_references(bytes: &[u8], mut cursor: usize) -> Option<[Option<u32>; 2]> {
     let mut next = || {
         let reference = take_reference(bytes, &mut cursor)?;

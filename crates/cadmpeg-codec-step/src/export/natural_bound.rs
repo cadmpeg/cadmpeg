@@ -17,29 +17,21 @@ use cadmpeg_ir::math::{Point2, Point3};
 use crate::geometry;
 use crate::writer::{push_ref, push_refs, Ref, StepEmit};
 
-/// The four sides of a surface domain and the loop they make, with the sides
-/// and corners in the order of [`NaturalBoundary`].
 #[derive(Clone)]
 pub(super) struct NaturalBound {
     pub(super) boundary: NaturalBoundary,
     pub(super) corners: [Point3; 4],
-    /// Each side on its free parameter.
     pub(super) sides: [SolvedCurveGeometry; 4],
-    /// `[[u0, u1], [v0, v1]]`.
     pub(super) domain: [[f64; 2]; 2],
 }
 
-/// The isolines at the ends of the knot domains of a NURBS surface.
 pub(super) struct PatchSides {
     domain: [[f64; 2]; 2],
     curves: [NurbsCurve; 4],
-    /// Whether sides 0 and 2, and sides 1 and 3, are one curve.
     same: [bool; 2],
 }
 
 impl PatchSides {
-    /// The sides of `nurbs`, where opposite sides are one curve within
-    /// `tolerance`. The reason states why there are none.
     pub(super) fn of(
         admission: EvaluationAdmission<'_, '_>,
         nurbs: &NurbsSurface,
@@ -77,12 +69,10 @@ impl PatchSides {
         }))
     }
 
-    /// Whether sides 0 and 2, and sides 1 and 3, are one curve.
     pub(super) const fn same(&self) -> [bool; 2] {
         self.same
     }
 
-    /// The point that `side` is within `tolerance`.
     pub(super) fn pole(&self, side: usize, tolerance: f64) -> Option<Point3> {
         let poles = || self.curves[side].weighted_poles().map(|(pole, _)| pole);
         poles()
@@ -90,8 +80,6 @@ impl PatchSides {
             .filter(|_| side_extent(poles()).is_some_and(|extent| extent <= tolerance))
     }
 
-    /// The loop along the sides, with each side within `tolerance` of a point
-    /// taken as that point. The reason states why there is none.
     pub(super) fn bound(
         self,
         admission: EvaluationAdmission<'_, '_>,
@@ -134,7 +122,6 @@ impl PatchSides {
     }
 }
 
-/// Write `bound` as a `FACE_OUTER_BOUND` on `surface`.
 pub(super) fn emit_natural_bound(
     e: &mut impl StepEmit,
     bound: &NaturalBound,

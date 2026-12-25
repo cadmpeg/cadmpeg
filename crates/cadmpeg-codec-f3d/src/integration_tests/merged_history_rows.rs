@@ -7,7 +7,6 @@ use crate::test_support::body_map_fixture::f3d_with_empty_model_maps;
 use crate::test_support::history_stream::DesignScale;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
 
-/// The operands that validation binds to the ASM histories again.
 const MESSAGES: [&str; 5] = [
     "Fusion Design edge operand has an invalid scope or recipe frame",
     "Fusion Design edge identity operand has an invalid fixed frame",
@@ -16,8 +15,6 @@ const MESSAGES: [&str; 5] = [
     "Fusion native namespace does not match the expected arena shape",
 ];
 
-/// Decode `part` beside a member whose bodies are all consumed: its body maps
-/// name none, and its BREP stream holds a history.
 fn assert_operands_valid(part: &[u8]) {
     let consumed = f3d_with_empty_model_maps(
         &DesignScale {

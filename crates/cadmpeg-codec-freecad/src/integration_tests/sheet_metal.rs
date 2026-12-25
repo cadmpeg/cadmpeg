@@ -2,7 +2,6 @@
 //! Base walls and folds of CC0 recipe sheets.
 
 use std::io::Cursor;
-use std::path::Path;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -16,18 +15,11 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions, DecodeResult};
 
-use crate::test_support::of_object;
 use crate::test_support::test_archive::{assert_valid_document, rewrite_entry};
+use crate::test_support::{of_object, recipe};
 use crate::FcstdCodec;
 
 const NOT_TRANSFERRED: &str = "feature.sheet-metal-not-transferred";
-
-fn recipe(file: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    std::fs::read(path).expect("CC0 recipe")
-}
 
 fn decode(bytes: Vec<u8>) -> DecodeResult {
     FcstdCodec
@@ -50,7 +42,6 @@ fn sheet_metal<'a>(ir: &'a CadIr, object: &str) -> &'a SheetMetal {
     }
 }
 
-/// The value of the parameter `name` that `dimension` binds to.
 fn bound<T: std::fmt::Debug>(ir: &CadIr, dimension: &Dimension<T>, name: &str) -> f64 {
     let Dimension::Parameter(id) = dimension else {
         panic!("{name} is {dimension:?}")
@@ -71,8 +62,6 @@ fn bound<T: std::fmt::Debug>(ir: &CadIr, dimension: &Dimension<T>, name: &str) -
     }
 }
 
-/// `bytes` with the last property `name` of the document set from `from` to
-/// `to`.
 fn with_property(bytes: &[u8], name: &str, from: &str, to: &str) -> Vec<u8> {
     rewrite_entry(bytes, "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -87,8 +76,6 @@ fn with_property(bytes: &[u8], name: &str, from: &str, to: &str) -> Vec<u8> {
     })
 }
 
-/// `bytes` with the K-factor of the first object that stores one, the wall,
-/// changed.
 fn with_wall_factor(bytes: &[u8]) -> Vec<u8> {
     rewrite_entry(bytes, "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -126,9 +113,6 @@ fn assert_native_with_loss(result: &DecodeResult, object: &str, cause: &str) {
     assert_valid_document(result.ir());
 }
 
-/// The sketch runs 50 mm and then turns left by 30 mm. The stored solid lies
-/// outside the turn and has a bend cylinder of radius 1 one millimetre from
-/// the profile.
 #[test]
 fn a_base_wall_is_a_contour_flange() {
     for file in ["0.21.2-S08a", "1.1.4-S08a"] {
@@ -179,11 +163,6 @@ fn a_base_wall_is_a_contour_flange() {
     }
 }
 
-/// The line lies on the top of a flat sheet, 57 mm from the end that stays
-/// flat in the stored solid, and the far part is turned up beyond it. The two
-/// files store opposite values of `invertbend` with one solid. The K-factor of
-/// the wall before the fold is changed here, so that wall stays native and the
-/// fold folds back no bend of it.
 #[test]
 fn a_fold_is_a_bend_along_its_line() {
     for file in ["0.21.2-S12a", "1.1.4-S12a"] {

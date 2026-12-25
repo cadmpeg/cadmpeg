@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind named cylinder primitives to their solved placement operands.
 
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::primitives::DesignCylinderConstruction;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
-use crate::records::identity::Located;
-use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::primitives::DesignCylinderConstruction;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 struct SolvedFrame {
     frame: Located<SketchPlacementMatrix>,
-    /// The placement stores a nonzero inferred-axis byte.
     inferred_axis: bool,
 }
 

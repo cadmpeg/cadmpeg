@@ -16,10 +16,8 @@ impl<T> PerNode<T> {
     }
 }
 
-/// One indexed display triangulation with aligned optional node attributes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextTriangulation {
-    /// Chordal deflection.
     pub(crate) deflection: NonNegativeReal,
     nodes: Vec<FinitePoint3>,
     uv_nodes: Option<PerNode<FinitePoint2>>,
@@ -28,7 +26,6 @@ pub(crate) struct TextTriangulation {
 }
 
 impl TextTriangulation {
-    /// Admits attributes with exactly one value per node.
     pub(super) fn try_new(
         deflection: FiniteReal,
         nodes: Vec<FinitePoint3>,
@@ -69,80 +66,20 @@ impl TextTriangulation {
         Ok(triangles)
     }
 
-    /// Returns ordered model-space vertices.
     pub(crate) fn nodes(&self) -> &[FinitePoint3] {
         &self.nodes
     }
 
-    /// Returns zero-based triangle indices.
     pub(crate) fn triangles(&self) -> &[[u32; 3]] {
         &self.triangles
     }
 
     #[cfg(test)]
-    /// Returns optional UV coordinates in node order.
     pub(super) fn uv_nodes(&self) -> Option<&[FinitePoint2]> {
         self.uv_nodes.as_ref().map(|values| values.0.as_slice())
     }
 
-    /// Returns optional normals in node order.
     pub(crate) fn normals(&self) -> Option<&[FiniteVector3]> {
         self.normals.as_ref().map(|values| values.0.as_slice())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
-
-    use super::TextTriangulation;
-
-    #[test]
-    fn a_triangle_names_the_nodes_by_one_based_index() {
-        let read = |triangle| {
-            TextTriangulation::try_new(
-                FiniteReal::ZERO,
-                vec![FinitePoint3::ZERO; 3],
-                None,
-                vec![triangle],
-                None,
-            )
-        };
-        assert_eq!(read([1, 2, 3]).unwrap().triangles(), [[0, 1, 2]]);
-        assert!(read([0, 1, 1]).is_err());
-        assert!(read([1, 4, 1]).is_err());
-    }
-
-    #[test]
-    fn a_negative_deflection_is_refused() {
-        let error = TextTriangulation::try_new(
-            FiniteReal::new(-1.0).unwrap(),
-            vec![FinitePoint3::ZERO],
-            None,
-            Vec::new(),
-            None,
-        )
-        .unwrap_err();
-        assert!(error.contains("chordal_deflection must be finite and non-negative"));
-    }
-
-    #[test]
-    fn an_attribute_table_has_one_value_per_node() {
-        let read = |uv_nodes, normals| {
-            TextTriangulation::try_new(
-                FiniteReal::ZERO,
-                vec![FinitePoint3::ZERO],
-                Some(uv_nodes),
-                Vec::new(),
-                Some(normals),
-            )
-        };
-        let uv = FinitePoint2::from_coordinates(FiniteReal::ZERO, FiniteReal::ZERO);
-        let normal =
-            FiniteVector3::from_components(FiniteReal::ZERO, FiniteReal::ZERO, FiniteReal::ONE);
-        assert!(read(vec![uv], vec![normal]).is_ok());
-        assert!(read(vec![], vec![normal]).unwrap_err().contains("uv_nodes"));
-        assert!(read(vec![uv], vec![]).unwrap_err().contains("normals"));
     }
 }

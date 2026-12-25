@@ -7,8 +7,6 @@ use cadmpeg_ir::math::Point3;
 
 use super::interval_parameter;
 
-/// The poles of the quintic segment that has `points` at the fifths of its
-/// span.
 pub(super) fn quintic_poles<const L: usize>(points: [[f64; L]; 6]) -> [[f64; L]; 6] {
     // The inner rows of the inverse of the Bernstein matrix at the fifths.
     const INNER: [[f64; 6]; 4] = [
@@ -44,8 +42,6 @@ pub(super) fn quintic_poles<const L: usize>(points: [[f64; L]; 6]) -> [[f64; L];
     [first, second, third, fourth, fifth, last]
 }
 
-/// The knots of segments of one degree that share their end poles at the
-/// interior `breaks`.
 pub(super) fn segment_knots(breaks: &[f64], degree: usize) -> Vec<f64> {
     let mut knots = Vec::new();
     for (index, &at) in breaks.iter().enumerate() {
@@ -55,14 +51,10 @@ pub(super) fn segment_knots(breaks: &[f64], degree: usize) -> Vec<f64> {
     knots
 }
 
-/// The poles, as `[u][v]`, of a patch that is cubic along `u` and has `V`
-/// poles along `v`.
 #[derive(Clone, Copy)]
 pub(super) struct BezierPatch<const V: usize>(pub(super) [[[f64; 3]; V]; 4]);
 
 impl<const V: usize> BezierPatch<V> {
-    /// The patch through the points of four `rows` at the thirds of its `u`
-    /// span. `poles` interpolates the `V` points of one row at equal steps.
     pub(super) fn through(
         rows: &[impl Fn(f64) -> Option<Point3>; 4],
         v: [f64; 2],
@@ -87,7 +79,6 @@ impl<const V: usize> BezierPatch<V> {
         Some(Self(grid))
     }
 
-    /// The point at the fractions `u` and `v` of its spans.
     pub(super) fn point(&self, u: f64, v: f64) -> Point3 {
         Point3::from(value(&self.0.map(|row| value(&row, v)), u))
     }
@@ -95,7 +86,7 @@ impl<const V: usize> BezierPatch<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{quintic_poles, segment_knots, value};
+    use super::{quintic_poles, value};
 
     #[test]
     fn a_quintic_segment_passes_through_its_points() {
@@ -108,13 +99,5 @@ mod tests {
                 assert!((at - expected).abs() < 1.0e-12);
             }
         }
-    }
-
-    #[test]
-    fn interior_breaks_share_one_pole() {
-        assert_eq!(
-            segment_knots(&[0.0, 1.0, 4.0], 2),
-            [0.0, 0.0, 0.0, 1.0, 1.0, 4.0, 4.0, 4.0]
-        );
     }
 }

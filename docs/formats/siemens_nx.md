@@ -63,7 +63,9 @@ invalidate the stream atomically.
 has a nonempty `Name` and a `Default` value of `YES` or `NO`. At most one child
 is default, and child names are unique. Child order is configuration order. The canonical arrangements and
 part-attribute paths each occur at most once; a repeated path rejects that typed
-XML table atomically.
+XML table atomically. An arrangement table that breaks one of these rules is
+given up as an `arrangements` part (§10). A table without an `Arrangement` child
+states no arrangement.
 
 A unique part-owned `NX_Arrangement` string attribute names the active
 configuration when its value equals the unique `Default="YES"` arrangement
@@ -474,8 +476,8 @@ Each `metadata` and `prototype` is `04 record_len:u8`, followed by
 `record_len - 2` non-control UTF-8 bytes and a zero terminator; `record_len`
 counts its own length byte, the string bytes, and the terminator. The first
 metadata value is nonempty. Its text does not identify a component.
-`lane_state_count` is at least 2. The `occurrence_lane_form` and each
-`occurrence_lane_flag` are `00` or `01`; the base lane state is one flag `00`.
+`lane_state_count` is at least 2. No minimum for `reference_count` is known.
+The `occurrence_lane_form` and each `occurrence_lane_flag` are `00` or `01`; the base lane state is one flag `00`.
 Each `occurrence_marker` is `31`, `39`, or `3a`; the marker and its source
 offset are retained with the corresponding occurrence. The form, flag, and
 marker bytes delimit the occurrence lane but do not assign hierarchy,
@@ -1167,6 +1169,23 @@ or feature-suppression meaning to a row.
 
 A `SKETCH` operation carries one ordered counted-reference field beginning `01 00, nonempty:u8`. When `nonempty` is one, `declared_count:u8` follows and is nonzero, followed by `declared_count - 1` contiguous indices. When `nonempty` is zero, the declared count is zero and no leading indices follow. The field then contains `00 00`, one terminal index, and `01 00 00 00`. Each index uses a canonical width marker: `f0, value:u8` represents `0..255`, while `f1, value:u16 BE` represents `256..65535`. Each reference retains the exact two- or three-byte index token and its width-marker offset. The indices address offset-only OM data blocks; resolution is retained only when one indexed store contains the addressed block.
 
+Cross-section projection from `feature_history` into the `model` OM section uses two framing structures:
+
+- **Extended `feature_history` external-object link table.** At the end of a `feature_history` OM section (immediately before the 16-byte section trailer ending in `c0 d1 f1 ed`), a contiguous sequence of rows `05, section_kind:u8, object_id, introduced, modified, 4e` maps each zero-based `f0`/`f1` feature reference index to `(section_kind, object_id)`. `section_kind` is `1..15`; `object_id` uses 1..4-byte variable encoding (`00..7f`, `80..9f lo`, `a0..bf b1 b2`, `c0..df b1 b2 b3`); `introduced` and `modified` use compact `u15` (`00..7f` or `80..fe lo`).
+- **`model` OM section indexed object table.** Inside a framed `OM` section (`ff ff ff ff 00 00 00 00, payload_len:u32 BE, "OM"`), object byte offsets are measured from `section_start + 15`. The table begins with `00 00 00 00`, followed by `count + 1` or `count + 2` monotone little-endian `u32` byte offsets (`offs[0..count]` delimiting each object `[offs[i], offs[i+1])`), followed by `count:u32 LE` and `object_ids[count]:u32 LE`.
+
+Inside `model`-section objects:
+
+- **Self-delimiting OM scalars** encode exact one-byte constants `00`/`80` (`±0.0`), `01`/`81` (`±1.0`), `02`/`82` (`±2.0`), `03`/`83` (`±0.5`), and `04`/`84` (`±0.25`); eight-byte shifted binary64 values with lead byte `20..3f` or `a0..bf` (`raw[0] = b0 + 0x10`, big-endian IEEE-754 binary64 multiplied by `0.25`); and four-byte truncated binary64 values with lead byte `40..5f` or `c0..df` (`raw[0] = b0 - 0x10`, low four bytes zero, multiplied by `0.25`). Non-finite values are rejected.
+- **Intra-section object references** at object index `self_idx` encode `ff` as null, `01..7f` as relative index `self_idx + (b0 - 0x40)`, `80..8f lo` as `((b0 - 0x80) << 8) | lo`, `90 hi lo` as `(hi << 8) | lo`, and `a0..af hi lo` as `((b0 - 0xa0) << 16) | (hi << 8) | lo`.
+- **`UGS::MATRIX`** contains `00 38 01, (03|07), refcount:compact_u15` (optionally preceded by an object-header prefix) followed by six OM scalars `(ux, uy, uz, vx, vy, vz)` with `w = u × v`, admitted only when `u` and `v` are unit-length and mutually orthogonal.
+- **Model sketch objects.** A `SKETCH` operation's terminal reference resolves through the external-object link table to a `UGS::SKETCH_tol_csys` object carrying an optional compact ASCII name (`03, len:u8, text[len-2], 00`) and a reference `cc 01 0a 01, model_ref` to `UGS::SKETCH_new_sketch`. The `UGS::SKETCH_new_sketch` object stores its plane basis at `e0 40 01 00 61, model_ref` (`UGS::MATRIX`), its 3D origin at `2d fb 7c df d9 d7 bd bb` followed by three OM scalars, its excluded reference-entity list at `cc 01 15 e1 01, count:compact_u15, model_ref[count-1]`, and its geometry-entity list at `e0 1c 01 16 a1 01, count:compact_u15, model_ref[count-1]`. Non-reference geometry entities carry an embedded `<tag> 01 (03|04|07) 01 c0 ... (80 86 | 7d) <layer:compact_u15>` body: `tag = 03` (`POINT`, flags `00 (01|03)`, three 3D scalars), `tag = 04` (`Line`, flags `00 (01|03) 00`, six 3D endpoint scalars), and `tag = 06` (`ARC`, flags `00 (01|03) 00`, six scalars `(cx, cy, cz, radius, start_angle, end_angle)` plus a trailing `UGS::MATRIX` reference whose local frame transforms `(cx, cy, cz)` and `(start_angle, end_angle)` into 3D). Entities are projected onto the sketch plane as `Free` planar curves (`SketchOrigin::Stored`) only when they lie on the sketch plane within tolerance, have positive length or radius, and (for arcs) have a normal parallel to the sketch normal; arcs whose local normal opposes the sketch normal reverse their projected start and end angles so the neutral arc remains counterclockwise, and full `2π` sweeps emit `Circle`.
+- **Model datum geometry.** Resolved datum geometry is projected onto neutral `Datum` constructions while keeping construction inputs `Unread`:
+  - `DATUM_CSYS` slots 2, 3, and 4 resolve to three `DatumAxis` objects (`cc 04 00 20 01 07`, six OM scalars `(start, end)`, `80 c4`, with `origin = start` and `direction = normalize(end - start)`) verified to share an origin and form a right-handed orthonormal `FrameValue`.
+  - `DATUM_PLANE` (reference immediately preceding `<byte> c0 1f ff (ff|fd) 01 00 00`) and `EXTRACT_DATUM_PLANE` (reference at payload offset 27 between the 26-byte prefix and `01 00 00 ff ff ff ff ff` suffix) resolve to a `DatumPlane` object (`cc 04 00 20 01 (13|07)`, six OM scalars `(origin, normal)`, not followed by `80 c4`) plus its stored `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) providing an orthonormal in-plane `x_axis` (`PlaneValue`).
+  - `DATUM_AXIS` and `EXTRACT_DATUM_AXIS` resolve via the same payload reference positions to `DatumAxis` (`AxisValue`).
+  - `POINT` (reference at payload offset 7 after `<control:u8> 00 00 01 00 00 00` and before `00 ff*9`) resolves to a `UGS::POINT` object (`FinitePoint3`).
+
 A complete sketch construction-input record requires exactly one joined sketch operation record, a consistent declared count, contiguous reference ordinals, exactly `max(declared_count-1, 0)` leading member references, one final terminal reference, and unique data-block resolution for every reference. It retains the leading member lane and separated terminal reference as distinct ordered fields. Any missing, duplicated, inconsistent, noncontiguous, multiply terminal, or unresolved field is rejected atomically.
 
 The logical sketch construction payload is the bytewise concatenation of the resolved leading member blocks followed by the resolved terminal block. Block boundaries do not delimit values or named-record boundaries. The payload retains its exact concatenated byte length and hash, ordered source-block identities, each block's payload offset and byte length, and each block's absolute source offset.
@@ -1243,7 +1262,8 @@ surviving segment body bindings only when their participant body sets are
 pairwise disjoint. When the operation selects one offset store, the primary
 body retains its exact local data-block identity. Every tool also retains its
 exact local data-block identity when the target and ordered tool indices are
-distinct. Mixed or ambiguous segment/offset namespaces retain both complete
+distinct and every tool addresses a distinct block in that store. Otherwise the
+tools retain the complete ordered native object-index selection. Mixed or ambiguous segment/offset namespaces retain both complete
 native selections atomically. The body clauses do not assign which side is
 retained, so the neutral retained side is unresolved.
 
@@ -2550,6 +2570,8 @@ A topology record that depends on a given-up record is dropped alongside it and 
 
 When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message.
 
+When the arrangement table breaks a rule of its grammar, the decoder gives up each `/Root/part/arrangements` entry as an `arrangements` part in stream `nx:container` at its file offset, named by its entry path. The document then states no arrangement.
+
 When the native object model fails to attach, the decoder gives up the container as one `object-model` part in stream `nx:container` spanning offset `0` to the end of the container bytes, while preserving decoded geometry and topology. The loss message retains the error text, and every native, retained, and document record created before attachment failed is dropped with the part.
 
 ### Given-up part causes and strict floors
@@ -2567,5 +2589,6 @@ Each given-up part produces one entry with the cause listed below:
 | `parasolid-unframed` | A span past a primary framing stop not covered by any decoded record. | `record.undecoded` |
 | `om-entry` | An indexed object-model entry whose section search stops at its work bound. | `record.undecoded` |
 | `object-model` | The container, when the native object model fails to attach. | `record.undecoded` |
+| `arrangements` | A `/Root/part/arrangements` entry whose table breaks a rule of its grammar. | `record.unreadable` |
 
 The NX codes with a strict floor are `body.resolution-invalid` and `container.noncanonical`. Each carries the floor Warning (CADIR §3.2).

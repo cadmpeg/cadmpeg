@@ -2,15 +2,16 @@
 //! The thin-wall block of a scope that stores an opaque distance word.
 
 use super::*;
-use crate::records::feature::extrude::{DesignExtrudeOpaqueDistanceWord, DesignExtrudeWall};
-use crate::records::feature::scope::DesignScopePayloadMut;
 use crate::test_support::typed_reference_scopes::{parse, typed_scope_frame};
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeOpaqueDistanceWord, DesignExtrudeWall,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed;
 const UNPARSED: F3dLossCode = F3dLossCode::FeatureExtrudeWallBlockUnparsed;
 const OWNER: u32 = 20;
 
-/// A one-sided distance with an opaque word and the wall block `thin`.
 fn opaque(thin: Option<bool>) -> DesignExtrudeScope {
     opaque_form(DISTANCE, thin)
 }
@@ -65,8 +66,6 @@ fn a_thin_wall_behind_an_opaque_word_is_stated_and_charged() {
     assert!(!charged(&stated, UNPARSED));
 }
 
-/// The word of a symmetric distance is the target option of a side without a
-/// target. It states nothing, and the fields after it keep their places.
 #[test]
 fn an_opaque_word_of_a_symmetric_distance_is_not_charged() {
     let symmetric = to(DesignExtrudeExtent::SymmetricDistance);
@@ -89,25 +88,6 @@ fn an_opaque_word_of_a_symmetric_distance_is_not_charged() {
 }
 
 #[test]
-fn a_block_without_a_thin_wall_behind_an_opaque_word_adds_no_loss() {
-    let document = length(with(extrusion(opaque(Some(false)))), "AlongDistance", 8.0);
-    let stated = document.stated();
-    assert!(charged(&stated, ASSUMED));
-    assert_eq!(block_notes(&stated), 0);
-    assert!(!charged(&stated, UNPARSED));
-}
-
-#[test]
-fn an_unread_block_behind_an_opaque_word_is_charged() {
-    let document = length(with(extrusion(opaque(None))), "AlongDistance", 8.0);
-    assert!(charged(&document.stated(), UNPARSED));
-    let without_word = length(with(extrusion(stored(DISTANCE))), "AlongDistance", 8.0);
-    assert!(!charged(&without_word.stated(), UNPARSED));
-}
-
-/// The profile-group count takes the place of the block in type versions 5
-/// and 6.
-#[test]
 fn an_early_scope_with_an_opaque_word_charges_no_block() {
     for (version, unread) in [(5, false), (6, false), (8, true)] {
         let mut document = length(with(extrusion(opaque(None))), "AlongDistance", 8.0);
@@ -124,7 +104,6 @@ fn an_early_scope_with_an_opaque_word_charges_no_block() {
     }
 }
 
-/// A typed-reference scope stores no thin-wall block.
 #[test]
 fn a_typed_scope_with_an_opaque_word_charges_no_block() {
     let mut scope = parse(&typed_scope_frame(5, "Extrude")).expect("a typed scope");

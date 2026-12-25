@@ -13,13 +13,10 @@ pub const LINEAR_RESOLUTION_MM: f64 = 1.0e-5;
 #[derive(Debug, Clone)]
 /// One exact curve carrier and its record extent.
 pub struct CurveCarrier {
-    /// Field value.
     pub(crate) geometry: CurveGeometry,
-    /// Field value.
     pub(crate) parameter_range: Option<cadmpeg_ir::units::FiniteVector<2>>,
 }
 
-/// The polyline point at `parameter` between the stored nodes.
 fn chart_point(nodes: &[(f64, Point3)], parameter: f64) -> Option<Point3> {
     let segment = nodes
         .windows(2)
@@ -41,7 +38,6 @@ fn chart_point(nodes: &[(f64, Point3)], parameter: f64) -> Option<Point3> {
 #[derive(Clone)]
 /// Ordered supports and optional UV lanes for the model-space chart curve.
 pub struct IntersectionSupportData {
-    /// Field value.
     pub(crate) supports: [u32; 2],
     /// `None` when the chart's chordal error is null.
     pub(crate) fit_tolerance_mm: Option<f64>,
@@ -76,7 +72,6 @@ impl IntersectionCarrier {
             .collect::<Vec<_>>();
         let (&(low, seam), &(high, last)) = (nodes.first()?, nodes.last()?);
         let tolerance = self.support_data.fit_tolerance_mm?;
-        // A stored point within model resolution of the chart lies on it.
         let admission = tolerance.max(LINEAR_RESOLUTION_MM);
         let ascending = parameters[0] < parameters[1];
         let ([from, mut to], [from_point, mut to_point]) = if ascending {
@@ -110,7 +105,6 @@ impl IntersectionCarrier {
         if !on_chart && !crosses_seam {
             return None;
         }
-        // A ring wrapper ends at the seam.
         if on_chart && ring {
             to = high;
             to_point = seam;
@@ -124,7 +118,6 @@ impl IntersectionCarrier {
         let mut sub_poles = vec![from_point];
         let mut turns = first_turn;
         while turns <= last_turn {
-            // The last node of one turn is the first node of the next.
             for &(knot, pole) in nodes.iter().skip(usize::from(turns > first_turn)) {
                 let at = knot + turns * period;
                 if (crosses_seam || (knot > low && knot < high))
@@ -163,16 +156,12 @@ impl IntersectionCarrier {
 #[derive(Clone)]
 /// One validated intersection curve and its solved chart.
 pub struct IntersectionCarrier {
-    /// Field value.
     pub(crate) carrier: CurveCarrier,
-    /// Field value.
     pub(crate) support_data: IntersectionSupportData,
 }
 
-/// What an `SP_CURVE`'s pcurve is evaluated on.
 #[derive(Clone, Copy)]
 pub(crate) enum Support<'a> {
-    /// A surface carrier; the pcurve is in the IR's parameters of it.
     Surface(&'a SurfaceGeometry),
 }
 

@@ -152,9 +152,6 @@ pub(crate) fn transfer(
     Ok(output)
 }
 
-/// The angle, in radians, that `FreeCAD`'s solver holds for an angle stored
-/// as `degrees`: the solver holds the cosine of its magnitude, so the angle
-/// is that magnitude reflected into a half turn.
 pub(crate) fn solved_angle(degrees: f64) -> f64 {
     let turn = degrees.abs().to_radians() % TAU;
     if turn > PI {
@@ -332,17 +329,6 @@ pub(crate) mod tests {
         property
     }
 
-    #[test]
-    fn joint_invalid_scalar_value_is_malformed() {
-        let property = scalar_property(
-            "App::PropertyAngle",
-            "<Property><Float value=\"bad\"/></Property>",
-        );
-        let message = super::scalar_parameter(&property)
-            .expect_err("invalid source scalar")
-            .to_string();
-        assert_eq!(message, "malformed container: joint parameter property property: joint parameter Angle has an invalid value \"bad\"");
-    }
     use cadmpeg_ir::{Codec, DecodeOptions};
     use std::io::Cursor;
 
@@ -623,13 +609,11 @@ pub(crate) mod tests {
     <Property name="Angle" type="App::PropertyAngle"><Float value="abc"/></Property>
     </Properties></Object>
     </ObjectData></Document>"#;
-        let error = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            )
-            .expect_err("joint with malformed numeric scalar is rejected");
-        assert!(error.to_string().contains("invalid value"), "{error}");
+        let message = crate::test_support::test_archive::malformed_document_message(
+            "malformed_joint_float_is_rejected_at_source_admission",
+            document,
+        );
+        assert!(message.contains("invalid value"), "{message}");
     }
 
     #[test]

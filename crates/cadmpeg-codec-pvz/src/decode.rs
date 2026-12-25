@@ -15,7 +15,7 @@ use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, StreamHandle};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, EntityRewrite, SourceMeta, Topology};
+use cadmpeg_ir::document::{CadIr, SourceMeta, Topology};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::report::decode::DecodeTransfer;
@@ -28,9 +28,7 @@ use crate::ol::PackageResidue;
 use crate::package::Package;
 use crate::pvs::Structure;
 
-/// Source attribute naming the structure member.
 const ATTRIBUTE_STRUCTURE_MEMBER: &str = "structure_member";
-/// Most occurrences one package decodes to.
 // resource-cap: MAX_OCCURRENCES = 4
 pub(crate) const MAX_OCCURRENCES: usize = 100_000;
 
@@ -104,8 +102,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     })
 }
 
-/// Gives up the geometry member `name`, keeping its stored bytes, linked to
-/// the first product definition that names it.
 fn give_up_member(
     ctx: &DecodeContext<'_>,
     package: &Package<'_>,
@@ -126,15 +122,12 @@ fn give_up_member(
     ctx.give_up_part(part, Cause::Unreadable, error)
 }
 
-/// One expanded geometry member and its name in the package.
 #[derive(Clone, Copy)]
 struct MemberView<'n, 'm> {
     name: &'n str,
     view: View<'m>,
 }
 
-/// Decodes the product structure and the geometry members it names.
-/// Returns whether any geometry was transferred.
 fn decode_model(
     ctx: &DecodeContext<'_>,
     package: &Package<'_>,
@@ -317,7 +310,8 @@ fn exact_geometry(
     })?;
     match emitted {
         Ok(bodies) => {
-            ir.geometry.extend_rewritten(geometry, &mut Unchanged)?;
+            // The identities are scoped by geometry member.
+            ir.geometry.append(geometry);
             annotations.append(builder.build())?;
             losses.extend(notes);
             Ok(bodies)
@@ -341,22 +335,6 @@ fn exact_geometry(
     }
 }
 
-/// Moves the records of one stream's model into the package model as they
-/// are: their identities are already scoped by geometry member.
-struct Unchanged;
-
-impl EntityRewrite for Unchanged {
-    type Error = CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, CodecError> {
-        Ok(entity)
-    }
-}
-
-/// The names, quoted and comma-separated.
 fn quoted(names: &[&str]) -> String {
     names
         .iter()

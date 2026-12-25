@@ -10,29 +10,18 @@ use super::evaluation::{Evaluation, StateBase, StateContent};
 use super::read;
 use crate::process::state::{ProcessBase, ProcessContent, ProcessState};
 
-/// What a state of one arena rests on.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum StateLink {
-    /// The state holds no content, and has depth zero.
     Unstored,
-    /// The state's base is the state of the arena at this index.
     Within(usize),
-    /// The state's base lies outside the arena and has this depth.
     Below(u64),
 }
 
-/// The chain of bases of one state.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Chain {
-    /// The number of states with content on the chain, this one included and
-    /// each counted once.
     pub(crate) depth: u64,
-    /// The last state of the arena on the chain. Where the chain returns to
-    /// itself, the first state of the cycle that it reaches.
     pub(crate) last: usize,
-    /// The state of the arena that this one rests on.
     pub(crate) base: Option<usize>,
-    /// Whether the chain returns to itself.
     pub(crate) returns: bool,
 }
 
@@ -43,18 +32,14 @@ enum Mark {
     Walked(Chain),
 }
 
-/// The chains of the states of one arena, each state visited once.
 #[derive(Debug)]
 pub(crate) struct ChainWalk(Vec<Mark>);
 
 impl ChainWalk {
-    /// The chains of the arena `states`.
     pub(crate) fn new<T>(states: &[T]) -> Self {
         Self(vec![Mark::Unvisited; states.len()])
     }
 
-    /// The chain of the state at `start`. `link` states what a state rests
-    /// on, and is asked once for each state.
     pub(crate) fn chain(
         &mut self,
         start: usize,
@@ -111,17 +96,13 @@ impl ChainWalk {
     }
 }
 
-/// What a walk of state bases does at a chain that returns to itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Cycles {
-    /// Refuses the chain.
     Refuse,
     /// Ends the chain there (§2.5, Resource ceilings); part 10 reports it.
     End,
 }
 
-/// The chain of each state of one arena, by id. Of two states with one id,
-/// the first is the one that a base names.
 #[derive(Debug)]
 pub(crate) struct ArenaChains<'a> {
     by_id: BTreeMap<&'a str, usize>,
@@ -150,7 +131,6 @@ impl<'a> ArenaChains<'a> {
         Self { by_id, chains }
     }
 
-    /// The chains of `evaluations`.
     pub(crate) fn of_evaluations(evaluations: &'a [Evaluation]) -> Self {
         Self::new(
             evaluations,
@@ -166,9 +146,6 @@ impl<'a> ArenaChains<'a> {
         )
     }
 
-    /// The chains of `states`, each of which continues through the chain of
-    /// the evaluation of `evaluations` that a `ProcessBase::Design` base
-    /// names.
     pub(crate) fn of_process_states(
         states: &'a [ProcessState],
         evaluations: &ArenaChains<'_>,
@@ -199,9 +176,6 @@ impl<'a> ArenaChains<'a> {
         )
     }
 
-    /// Refuses a chain deeper than the ceiling of the read
-    /// ([`read::within_state_chain`]), and one that returns to itself where
-    /// `cycles` refuses it. `kind` names a state of the arena.
     pub(crate) fn admit(&self, kind: &str, cycles: Cycles) -> Result<(), String> {
         for (_, chain) in &self.chains {
             read::within_state_chain(chain.depth)?;
@@ -215,7 +189,6 @@ impl<'a> ArenaChains<'a> {
         Ok(())
     }
 
-    /// The refusal of the deepest chain past the caller's ceiling `limit`.
     pub(crate) fn refusal(&self, limit: u64) -> Option<ResourceLimit> {
         let deepest = self.chains.iter().map(|(_, chain)| chain.depth).max()?;
         let additional = deepest
@@ -224,7 +197,6 @@ impl<'a> ArenaChains<'a> {
         Some(refusal(limit, additional))
     }
 
-    /// Whether the state `id` is its own ancestor.
     pub(crate) fn is_own_ancestor(&self, id: &str) -> bool {
         self.by_id.get(id).is_some_and(|&at| {
             let (_, chain) = &self.chains[at];
@@ -232,7 +204,6 @@ impl<'a> ArenaChains<'a> {
         })
     }
 
-    /// The states that are their own ancestors, in order of their ids.
     pub(crate) fn own_ancestors(&self) -> impl Iterator<Item = &'a str> + '_ {
         self.by_id
             .keys()

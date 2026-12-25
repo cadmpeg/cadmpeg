@@ -13,8 +13,6 @@ use super::refusal::{Cause, Control, Reading, Refusal};
 use super::{features, id, rows, text, topology, Mapping, Report, Session};
 use crate::error::Error;
 
-/// A derived mapping failure. A local failure keeps the feature native; a fatal
-/// failure is a caller resource refusal and stops the decode.
 pub(super) enum Failure {
     Local(String),
     MissingStudio(String),
@@ -48,23 +46,16 @@ impl From<CodecError> for Failure {
     }
 }
 
-/// The Onshape feature types that insert the bodies of another Part Studio.
 const DERIVED_TYPE: &str = "importDerived";
 const LEGACY_DERIVED_TYPE: &str = "derived";
-/// The Onshape feature type of a Boolean.
 pub(super) const BOOLEAN_TYPE: &str = "booleanBodies";
 
 #[derive(Debug, Clone)]
 pub(super) struct CapturedBody {
-    /// Host native body id (`id("body", native)`) recorded in `History.results`.
     pub(super) host_native: String,
-    /// Native body id of the body in the host Part Studio (e.g. `JHD`).
     pub(super) host_native_key: String,
-    /// Rescoped neutral body id of this body in the retained referenced studio.
     pub(super) ref_body_id: cadmpeg_ir::ids::BodyId,
-    /// Rescoped structured topo name of the referenced body, when available.
     pub(super) ref_topo_name: Option<cadmpeg_ir::design::names::TopoName>,
-    /// Native name of the referenced body, when available or derived from the referenced studio.
     pub(super) ref_native_name: Option<cadmpeg_ir::design::names::NativeName>,
 }
 
@@ -86,9 +77,6 @@ pub(super) fn is_derived(feature: &Value) -> bool {
     )
 }
 
-/// The pinned document, version and element of the `partStudio` reference parameter.
-/// It is a structured REST reference, never an evaluated `FeatureScript` query or a
-/// guessed URL.
 pub(super) fn reference(feature: &Value) -> Mapping<(&str, &str, &str)> {
     let mut found = None;
     for parameter in rows(feature, "parameters")? {
@@ -116,7 +104,6 @@ pub(super) fn reference(feature: &Value) -> Mapping<(&str, &str, &str)> {
     })
 }
 
-/// A namespace pins an element and its evaluated microversion, not a document version.
 pub(super) fn namespace(parameter: &Value) -> Mapping<(&str, &str)> {
     let raw = text(parameter, "namespace")?;
     let (element, microversion) = raw
@@ -185,7 +172,6 @@ pub(super) fn frozen_insert(
     Ok((snapshot, results, text(parameter, "namespace")?.to_owned()))
 }
 
-/// A boolean parameter at the value its feature specification gives as default.
 fn at_default_flag(parameter: &Value, key: &str, default: bool) -> Mapping<()> {
     if parameter.get("value").and_then(Value::as_bool) == Some(default) {
         Ok(())
@@ -194,7 +180,6 @@ fn at_default_flag(parameter: &Value, key: &str, default: bool) -> Mapping<()> {
     }
 }
 
-/// A quantity parameter at the value its feature specification gives as default.
 fn at_default_quantity(parameter: &Value, key: &str, default: f64) -> Mapping<()> {
     if parameter.get("value").and_then(Value::as_f64) == Some(default) {
         Ok(())
@@ -205,7 +190,6 @@ fn at_default_quantity(parameter: &Value, key: &str, default: f64) -> Mapping<()
     }
 }
 
-/// A query parameter with no stored query.
 fn empty_query(parameter: &Value, key: &str) -> Mapping<()> {
     match parameter.get("queries") {
         None => Ok(()),
@@ -214,8 +198,6 @@ fn empty_query(parameter: &Value, key: &str) -> Mapping<()> {
     }
 }
 
-/// Validate the `partStudio` reference parameter and collect the part identities of its
-/// `partQuery`. An empty `partQuery` selects the whole referenced studio.
 fn part_studio<'a>(parameter: &'a Value, selected: &mut BTreeSet<&'a str>) -> Mapping<()> {
     if !parameter
         .get("btType")
@@ -286,7 +268,6 @@ fn part_query<'a>(parameter: &'a Value, selected: &mut BTreeSet<&'a str>) -> Map
     Ok(())
 }
 
-/// Whether the build function `parameter` names no function.
 pub(super) fn empty_build_function(parameter: &Value) -> bool {
     let empty = |name| {
         parameter
@@ -301,10 +282,6 @@ pub(super) fn empty_build_function(parameter: &Value) -> bool {
             .is_none_or(str::is_empty)
 }
 
-/// Validate every parameter of an `importDerived` feature against its feature
-/// specification and return the part identities its `partQuery` selects. A parameter
-/// that is absent has its default. A parameter at a non-default value places or
-/// configures the insert and keeps the feature native.
 fn selected_parts(feature: &Value) -> Mapping<BTreeSet<&str>> {
     let mut selected = BTreeSet::new();
     for parameter in rows(feature, "parameters")? {
@@ -340,8 +317,6 @@ fn selected_parts(feature: &Value) -> Mapping<BTreeSet<&str>> {
     Ok(selected)
 }
 
-/// Read the referenced studio of a derived feature. Returns the decoded
-/// studio, its pinned identity, and host-to-reference body correspondences.
 pub(super) fn map(
     session: &mut Session<'_, '_>,
     feature: &Value,
@@ -450,8 +425,6 @@ pub(super) fn map(
         super::microversion(manifest, key, text(document, "microversion")?)?;
     }
     let selected = selected_parts(feature)?;
-    // The checks that need only the host rollback states and the final parts of the
-    // referenced studio run before the referenced studio is read.
     let (before, after) = inputs.solid_parts_across(ordinal)?;
     if before.iter().any(|(id, name)| after.get(id) != Some(name)) {
         return Err("the derived feature changes an existing body; only an unchanged-placement Part Studio insert is supported yet".into());
@@ -480,8 +453,6 @@ pub(super) fn map(
         source_features,
         &mut scratch,
     );
-    // The final parts snapshot is needed only for a part subset and for a sole unnamed
-    // solid; its failure is raised there.
     let source_parts = source_inputs
         .solid_parts(source_features.len())
         .map_err(|reason| {
@@ -523,15 +494,13 @@ pub(super) fn map(
         .geometry
         .bodies
         .iter()
-        .filter(|body| super::assembly::id_qualifier(body.id.as_str()).is_none())
+        .filter(|body| cadmpeg_ir::ids::component::key(body.id.as_str()).is_none())
         .collect();
     if made.len() != source_bodies.len() {
         return Err(
             "the derived bodies cannot be matched to the whole referenced Part Studio".into(),
         );
     }
-    // A STEP export can omit its sole solid's name. The name of the sole solid in the
-    // final rollback state then names the body.
     let sole_name = match source_bodies.as_slice() {
         [body] if body.name.as_ref().is_none_or(|name| name.trim().is_empty()) => {
             let parts = source_parts.as_ref().map_err(Clone::clone)?;
@@ -636,7 +605,6 @@ pub(super) struct BooleanInputs<'a> {
     pub tools: Vec<BooleanBody<'a>>,
 }
 
-/// The operands of the Boolean `feature`.
 pub(super) fn boolean_inputs<'a>(
     feature: &'a Value,
     ordinal: usize,
@@ -680,15 +648,12 @@ fn read_boolean<'a>(
             return Err(format!("Boolean parameter {key} is not supported yet"));
         }
     }
-    // The enumeration is exactly UNION, SUBTRACTION and INTERSECTION; UNION is its default.
     let operation = match features::value(feature, "operationType") {
         None | Some("UNION") => "UNION",
         Some("SUBTRACTION") => "SUBTRACTION",
         Some("INTERSECTION") => "INTERSECTION",
         Some(_) => return Err("this Boolean operation is not supported yet".into()),
     };
-    // The offset family is visible only for SUBTRACTION, and only `offset` set to true
-    // makes the rest operative. A hidden stale value is ignored.
     if operation == "SUBTRACTION"
         && features::parameter(feature, "offset")
             .ok()
@@ -765,8 +730,6 @@ fn read_boolean<'a>(
     })
 }
 
-/// A Boolean whose operands are bodies made by earlier features of a studio with a
-/// derived insert. The operands name the stored result topology of their producers.
 pub(super) fn boolean(
     feature: &Value,
     ordinal: usize,

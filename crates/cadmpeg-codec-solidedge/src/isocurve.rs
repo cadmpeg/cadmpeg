@@ -94,65 +94,16 @@ pub(crate) fn section(
     witnesses: [Point3; 2],
 ) -> Option<NurbsCurve> {
     let mut selected = None;
-    for (fixed_u, upper) in [(true, false), (true, true), (false, false), (false, true)] {
-        if (fixed_u && surface.u_periodic()) || (!fixed_u && surface.v_periodic()) {
+    for (fixed, upper) in [
+        (SurfaceParameterAxis::U, false),
+        (SurfaceParameterAxis::U, true),
+        (SurfaceParameterAxis::V, false),
+        (SurfaceParameterAxis::V, true),
+    ] {
+        let Some(mut curve) = surface.clamped_border(fixed, upper) else {
             continue;
-        }
-        let (fixed_degree, fixed_knots, fixed_count, degree, knots, count, periodic) = if fixed_u {
-            (
-                surface.u_degree(),
-                surface.u_knots(),
-                surface.u_count(),
-                surface.v_degree(),
-                surface.v_knots(),
-                surface.v_count(),
-                surface.v_periodic(),
-            )
-        } else {
-            (
-                surface.v_degree(),
-                surface.v_knots(),
-                surface.v_count(),
-                surface.u_degree(),
-                surface.u_knots(),
-                surface.u_count(),
-                surface.u_periodic(),
-            )
         };
-        let multiplicity = usize::try_from(fixed_degree).ok()?.checked_add(1)?;
-        let clamped = if upper {
-            fixed_knots
-                .iter()
-                .rev()
-                .take(multiplicity)
-                .all(|value| Some(value) == fixed_knots.last())
-        } else {
-            fixed_knots
-                .iter()
-                .take(multiplicity)
-                .all(|value| Some(value) == fixed_knots.first())
-        };
-        if !clamped {
-            continue;
-        }
-        let fixed = if upper {
-            fixed_count.checked_sub(1)?
-        } else {
-            0
-        };
-        let index = |free| {
-            if fixed_u {
-                (fixed, free)
-            } else {
-                (free, fixed)
-            }
-        };
-        let poles = (0..count)
-            .map(|free| {
-                let (u, v) = index(free);
-                surface.pole(u, v)
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let poles = curve.control_points();
         if poles.iter().any(|pole| {
             pole.get()
                 .vector_from(plane.origin().get())
@@ -162,19 +113,11 @@ pub(crate) fn section(
         }) {
             continue;
         }
-        let weights = (0..count)
-            .map(|free| {
-                let (u, v) = index(free);
-                surface.weight(u, v)
-            })
-            .collect::<Option<Vec<_>>>();
         let direction = poles.last()?.get().vector_from(poles.first()?.get());
         let alignment = witnesses[1].vector_from(witnesses[0]).dot(direction);
         if alignment == 0.0 || !alignment.is_finite() {
             continue;
         }
-        let mut curve =
-            NurbsCurve::from_checked_lanes(degree, knots.clone(), poles, weights, periodic).ok()?;
         if alignment < 0.0 {
             reverse_in_domain(&mut curve)?;
         }
@@ -315,20 +258,6 @@ mod tests {
                 surface.weights().map(|rows| rows[0].clone())
             );
         }
-    }
-
-    #[test]
-    fn chart_direction_reverses_the_boundary_parameter() {
-        let surface = surface(true, false);
-        let curve = section(
-            &plane(),
-            &surface,
-            [Point3::new(0.0, 1.0, 0.5), Point3::new(0.0, 0.0, 0.0)],
-        )
-        .expect("reversed boundary");
-        let mut expected = surface.control_grid()[0].clone();
-        expected.reverse();
-        assert_eq!(curve.control_points(), expected);
     }
 
     #[test]

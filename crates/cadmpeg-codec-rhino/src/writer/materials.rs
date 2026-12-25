@@ -24,7 +24,6 @@ const CLASS_USERDATA_VERSION: u8 = 0x22;
 const ON_UNSET_COLOR: [u8; 4] = [255, 255, 255, 255];
 const PBR_UNSET_F32: f32 = -1.234_321e38;
 
-/// Resolved object-level presentation attributes to write into `ON_3dmObjectAttributes`.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct ObjectStyle {
     pub(super) material_index: Option<i32>,
@@ -33,7 +32,6 @@ pub(super) struct ObjectStyle {
     pub(super) idef_member: bool,
 }
 
-/// Resolved Brep face style: per-face color and per-face material channel.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct FaceStyle {
     pub(super) color: Option<Color>,
@@ -74,14 +72,11 @@ struct PbrSpec {
     alpha: f64,
 }
 
-/// Planned materials, object/face styles, and applied-binding tracker.
 pub(super) struct MaterialPlan<'a> {
     display: DisplayIndex<'a>,
     materials: Vec<MaterialSpec>,
     appearance_to_index: HashMap<&'a str, usize>,
-    /// The bindings whose appearance a written object or face shows.
     applied_bindings: BTreeSet<&'a AppearanceBindingId>,
-    /// The bindings that no 3DM object can hold, each with the reason.
     omitted_bindings: Vec<(&'a AppearanceBindingId, String)>,
     reduced_appearances: Vec<(String, String)>,
     pub(super) cut_names: Vec<String>,
@@ -149,13 +144,10 @@ impl<'a> MaterialPlan<'a> {
         })
     }
 
-    /// Whether `point` has an appearance of its own.
     pub(super) fn binds_point(&self, point: &cadmpeg_ir::ids::PointId) -> bool {
         !self.display.bindings(point).is_empty()
     }
 
-    /// The first binding on `id`, noted as applied, and the material of its
-    /// appearance.
     fn apply_binding(
         &mut self,
         id: &impl AsRef<Identity>,
@@ -166,9 +158,6 @@ impl<'a> MaterialPlan<'a> {
         Some((binding, material.copied()))
     }
 
-    /// The style of the object that shows the record `id`, which `owner` owns
-    /// and which states `own_visible` itself. A 3DM object holds one flag, so
-    /// every gate that hides the record clears it.
     pub(super) fn object_style(
         &mut self,
         id: &impl AsRef<Identity>,
@@ -255,9 +244,6 @@ impl<'a> MaterialPlan<'a> {
                 })
                 .collect::<Result<Vec<([u8; 16], i32)>, CodecError>>()?;
 
-            // Reuse existing parent material only if it has no conflicting channels yet;
-            // otherwise create a dedicated parent material for this Brep so other objects
-            // sharing the base material do not inherit unrelated face channels.
             let parent_idx = match style.material_index {
                 Some(idx) => {
                     let pos = usize::try_from(idx)
@@ -370,7 +356,6 @@ impl<'a> MaterialPlan<'a> {
     }
 }
 
-/// Encodes per-face colors into the `ON_BrepFaceArray` minor-2 tail.
 pub(super) fn encode_face_colors(
     faces: &[&Face],
     face_styles: &HashMap<String, FaceStyle>,
@@ -545,10 +530,10 @@ pub(super) fn model_component_attributes(
 ) -> Result<Vec<u8>, CodecError> {
     let mut payload = 1_i32.to_le_bytes().to_vec();
     payload.extend(0_i32.to_le_bytes());
-    payload.push(0); // serial status: absent
-    payload.push(1); // uuid status: present
+    payload.push(0);
+    payload.push(1);
     payload.extend(id);
-    payload.push(0); // component type status: absent
+    payload.push(0);
     if let Some(index) = index {
         payload.push(1);
         payload.extend(index.to_le_bytes());
@@ -586,21 +571,21 @@ fn encode_material_record(
         direct_tail.extend(uuid);
         direct_tail.extend(channel.to_le_bytes());
     }
-    direct_tail.extend([0_u8, 0]); // shareable, disable_lighting
-    direct_tail.push(0); // fresnel_reflections
+    direct_tail.extend([0_u8, 0]);
+    direct_tail.push(0);
     direct_tail.extend(0.0_f64.to_le_bytes());
     direct_tail.extend(0.0_f64.to_le_bytes());
     direct_tail.extend(mat.index_of_refraction.to_le_bytes());
-    direct_tail.extend([0_u8; 16]); // rdk_instance_uuid
-    direct_tail.push(0); // diffuse_texture_alpha_transparency
+    direct_tail.extend([0_u8; 16]);
+    direct_tail.push(0);
 
-    let mut common = [0_u8; 16].to_vec(); // plugin_uuid
-    common.extend([0_u8, 0, 0, 0]); // ambient
-    common.extend(mat.diffuse); // diffuse
-    common.extend([0_u8, 0, 0, 0]); // emission
-    common.extend([255_u8, 255, 255, 0]); // specular
-    common.extend([255_u8, 255, 255, 0]); // reflection
-    common.extend([255_u8, 255, 255, 0]); // transparent
+    let mut common = [0_u8; 16].to_vec();
+    common.extend([0_u8, 0, 0, 0]);
+    common.extend(mat.diffuse);
+    common.extend([0_u8, 0, 0, 0]);
+    common.extend([255_u8, 255, 255, 0]);
+    common.extend([255_u8, 255, 255, 0]);
+    common.extend([255_u8, 255, 255, 0]);
     common.extend(mat.index_of_refraction.to_le_bytes());
     common.extend(mat.reflectivity.to_le_bytes());
     common.extend(mat.shine.to_le_bytes());
@@ -666,12 +651,12 @@ fn encode_pbr_userdata(
     for component in pbr.base_color {
         inner.extend(component.to_le_bytes());
     }
-    inner.extend(0_i32.to_le_bytes()); // brdf: GGX
+    inner.extend(0_i32.to_le_bytes());
     inner.extend(pbr.subsurface.to_le_bytes());
     for component in [1.0_f32, 1.0, 1.0, 1.0] {
         inner.extend(component.to_le_bytes());
     }
-    inner.extend(0.0_f64.to_le_bytes()); // subsurface_scattering_radius
+    inner.extend(0.0_f64.to_le_bytes());
     inner.extend(pbr.metallic.to_le_bytes());
     inner.extend(pbr.specular.to_le_bytes());
     inner.extend(pbr.specular_tint.to_le_bytes());
@@ -697,13 +682,13 @@ fn encode_pbr_userdata(
     let mut header_body = Vec::new();
     header_body.extend(pbr_uuid);
     header_body.extend(pbr_uuid);
-    header_body.extend(1_i32.to_le_bytes()); // copy_count
+    header_body.extend(1_i32.to_le_bytes());
     for index in 0..16 {
         let value: f64 = if index % 5 == 0 { 1.0 } else { 0.0 };
         header_body.extend(value.to_le_bytes());
     }
     header_body.extend(app_uuid);
-    header_body.push(0); // last_saved_as_goo
+    header_body.push(0);
     let archive_i32 = i32::try_from(archive_version.value()).unwrap_or(80);
     header_body.extend(archive_i32.to_le_bytes());
     let writer_i32 = i32::try_from(super::OPENNURBS_WRITER_VERSION).unwrap_or(0);

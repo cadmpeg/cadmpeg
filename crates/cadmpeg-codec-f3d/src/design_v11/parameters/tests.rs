@@ -184,8 +184,6 @@ fn fusion_arithmetic_never_guesses_between_repeated_names() {
         ParameterDefinition::Expression(Expression::Source { unplaced, .. }) if unplaced.len() == 2));
 }
 
-/// The parameters of a joint origin with no timeline item belong to its
-/// joint without a position, and one loss names those that the design states.
 #[test]
 fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
     use super::OwnerPlace;
@@ -302,9 +300,6 @@ fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
     }
 }
 
-/// An expression that names a parameter which the design omits keeps the name
-/// as source text and refers to no parameter, for each host and as if the name
-/// had bound to nothing. It refers to the parameter that the design states.
 #[test]
 fn an_expression_refers_to_no_parameter_that_the_design_omits() {
     use crate::design::parameters::{Host, Owner};
@@ -370,9 +365,6 @@ fn an_expression_refers_to_no_parameter_that_the_design_omits() {
     }
 }
 
-/// A parameter whose owner is a Thread with no timeline item belongs to the
-/// Hole that the Thread names, without a position; the Hole's own parameters
-/// keep theirs, and a Thread with a timeline item keeps its parameters.
 #[test]
 fn a_hole_thread_parameter_takes_no_place_in_the_list_of_its_hole() {
     use super::OwnerPlace;
@@ -494,13 +486,11 @@ fn a_hole_thread_parameter_takes_no_place_in_the_list_of_its_hole() {
     );
 }
 
-/// The feature of a timeline item without a parameter scope owns each
-/// parameter whose owner record the item names.
 #[test]
 fn a_parameter_owner_that_an_unscoped_item_names_belongs_to_the_feature_of_the_item() {
     use super::OwnerPlace;
     use crate::design::parameters::Owner;
-    use crate::records::entity_header::DesignTimelineItemTail;
+    use cadmpeg_f3d_native::records::entity_header::DesignTimelineItemTail;
     const ITEM: &str = "f3d:model:feature#item:215";
     let stated = [
         Parameter {
@@ -527,7 +517,7 @@ fn a_parameter_owner_that_an_unscoped_item_names_belongs_to_the_feature_of_the_i
     let timeline = crate::design_v11::tests::timeline(STREAM, 0, &[215])
         .with_item_tails(vec![DesignTimelineItemTail {
             record_index: 215,
-            flags: crate::records::feature::scope::DesignScopeTailFlags {
+            flags: cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags {
                 suppression: [false; 2],
                 unevaluated: false,
                 wide_state: None,
@@ -577,8 +567,6 @@ fn a_parameter_owner_that_an_unscoped_item_names_belongs_to_the_feature_of_the_i
     assert!(loss.message.ends_with(owned[1].id.as_str()));
 }
 
-/// The feature that holds a sketch owns the parameter of a dimension whose
-/// owner record has no scope and whose frame names the sketch.
 #[test]
 fn a_dimension_owner_without_a_scope_belongs_to_the_feature_of_its_sketch() {
     use super::OwnerPlace;
@@ -634,7 +622,6 @@ fn a_dimension_owner_without_a_scope_belongs_to_the_feature_of_its_sketch() {
     let of_sketch = Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
         feature,
     ));
-    // The owner without a scope stores no local ordinal.
     assert_eq!(
         projected
             .iter()

@@ -15,9 +15,6 @@ use crate::FcstdCodec;
 const REVERSED: &str = "fcstd:design:parameter#Pad:Reversed";
 const OFFSET: &str = "fcstd:design:parameter#Plane:AttachmentOffset.Base.z";
 
-/// A reversed pad with the label `Rib`, a datum plane 3 mm above the sketch
-/// that it is attached to, and a box whose length stores `stored` and is bound
-/// to `formula`.
 fn decode(stored: f64, formula: &str) -> DecodeResult {
     let document = format!(
         r#"<Document SchemaVersion="4" FileVersion="1">
@@ -66,7 +63,6 @@ fn is_charged(decoded: &DecodeResult, code: FreecadLossCode) -> bool {
     decoded.report().losses.iter().any(|loss| loss.code == code)
 }
 
-/// The operation of object `name`, as text.
 fn operation(ir: &CadIr, name: &str) -> String {
     let feature = ir
         .design
@@ -79,7 +75,6 @@ fn operation(ir: &CadIr, name: &str) -> String {
         .to_string()
 }
 
-/// The expression of the box's length, which reads the parameter `id`.
 fn assert_reads(decoded: &DecodeResult, id: &str) {
     let length = parameter(decoded.ir(), "fcstd:design:parameter#Box:Length").unwrap();
     let wire = serde_erase::json::to_value(&length.definition).unwrap();
@@ -102,7 +97,6 @@ fn a_formula_reads_a_boolean_that_no_expression_binds() {
         let wire = serde_erase::json::to_value(&flag.definition).unwrap();
         assert_eq!(wire["value"]["value"]["text"], "true", "{wire}");
         assert_reads(&decoded, REVERSED);
-        // The pad reads the same parameter.
         assert!(operation(decoded.ir(), "Pad").contains(REVERSED));
     }
 }
@@ -157,4 +151,102 @@ fn a_bound_flag_of_a_clone_has_a_parameter() {
         &decoded,
         FreecadLossCode::ParameterBindingUnheld
     ));
+}
+
+#[test]
+fn bound_body_member_vector_string_and_area_properties_project_as_parameters() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="5">
+ <Object name="Sheet" type="Spreadsheet::Sheet"/>
+ <Object name="Body" type="PartDesign::Body"/>
+ <Object name="Sprocket" type="Part::Part2DObjectPython"/>
+ <Object name="Extrude" type="Part::Extrusion"/>
+ <Object name="Sketch" type="Sketcher::SketchObject"/>
+</Objects>
+<ObjectData Count="5">
+ <Object name="Sheet"><Properties Count="1">
+  <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="4">
+   <Cell address="A1" content="12" alias="z"/>
+   <Cell address="B1" content="15.875 mm" alias="P"/>
+   <Cell address="C1" content="'Plan"/>
+   <Cell address="D1" content="=Extrude.Area"/>
+  </Cells></Property>
+ </Properties></Object>
+ <Object name="Body"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Sprocket"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Sprocket"/></Property>
+ </Properties></Object>
+ <Object name="Sprocket"><Properties Count="4">
+  <Property name="NumberOfTeeth" type="App::PropertyInteger" group="Sprocket" doc="" attr="0" ro="0" hide="0"><Integer value="12"/></Property>
+  <Property name="Pitch" type="App::PropertyLength" group="Sprocket" doc="" attr="0" ro="0" hide="0"><Float value="15.875"/></Property>
+  <Property name="Label" type="App::PropertyString"><String value="Plan"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="3">
+   <Expression path="NumberOfTeeth" expression="Sheet.z"/>
+   <Expression path="Pitch" expression="Sheet.P"/>
+   <Expression path="Label" expression="Sheet.C1"/>
+  </ExpressionEngine></Property>
+ </Properties></Object>
+ <Object name="Sketch"><Properties Count="1">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Extrude"><Properties Count="6">
+  <Property name="Base" type="App::PropertyLink"><Link value="Sketch"/></Property>
+  <Property name="Dir" type="App::PropertyVector"><PropertyVector valueX="10" valueY="0" valueZ="0"/></Property>
+  <Property name="ExtraTranslation" type="App::PropertyVectorDistance" group="Alignment" doc="" attr="0" ro="0" hide="0"><PropertyVector valueX="15.875" valueY="0" valueZ="0"/></Property>
+  <Property name="Area" type="App::PropertyArea" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="250"/></Property>
+  <Property name="Volume" type="App::PropertyVolume" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="1000"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="5">
+   <Expression path="Dir.x" expression="10"/>
+   <Expression path=".ExtraTranslation.x" expression="Sheet.P"/>
+   <Expression path=".ExtraTranslation.y" expression="0 mm"/>
+   <Expression path=".ExtraTranslation.z" expression="0 mm"/>
+   <Expression path="Volume" expression="250 mm^2 * 4 mm"/>
+  </ExpressionEngine></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_valid_document(decoded.ir());
+    assert!(
+        !is_charged(&decoded, FreecadLossCode::ParameterBindingUnheld),
+        "{:?}",
+        decoded.report().losses
+    );
+    assert!(
+        !is_charged(&decoded, FreecadLossCode::ParameterDependencyDropped),
+        "{:?}",
+        decoded.report().losses
+    );
+    assert_eq!(
+        parameter(
+            decoded.ir(),
+            "fcstd:design:parameter#Sprocket:NumberOfTeeth"
+        )
+        .and_then(|p| p.value.clone()),
+        Some(ParameterValue::Integer(12))
+    );
+    assert_eq!(
+        parameter(decoded.ir(), "fcstd:design:parameter#Sprocket:Label")
+            .and_then(|p| p.value.clone()),
+        Some(ParameterValue::Text("Plan".to_owned()))
+    );
+    for id in [
+        "fcstd:design:parameter#Extrude:Dir.x",
+        "fcstd:design:parameter#Extrude:ExtraTranslation.x",
+        "fcstd:design:parameter#Extrude:ExtraTranslation.y",
+        "fcstd:design:parameter#Extrude:ExtraTranslation.z",
+    ] {
+        let param = parameter(decoded.ir(), id).expect(id);
+        assert_eq!(
+            param.position, None,
+            "{id} should not claim a list position"
+        );
+    }
+    assert!(parameter(decoded.ir(), "fcstd:design:parameter#Extrude:Area").is_some());
+    assert!(parameter(decoded.ir(), "fcstd:design:parameter#Extrude:Volume").is_some());
+    assert!(parameter(decoded.ir(), "fcstd:design:parameter#Extrude:Label").is_none());
 }

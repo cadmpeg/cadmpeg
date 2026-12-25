@@ -152,8 +152,6 @@ pub(crate) fn surface_reference(property: &PmDcFeatureProperty) -> Option<PmDcRe
     }
 }
 
-/// Whether `link` selects the active carrier record from the surface-body
-/// wrapper `wrapper`, apart from the link's state byte.
 fn carrier_selection(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -172,10 +170,6 @@ fn carrier_selection(
         && link.body.record_ordinal() == Some(carrier_ordinal)
 }
 
-/// Whether `link` selects the active carrier record from the Base result
-/// wrapper `wrapper`. The body key then names a body of that carrier.
-/// State 0 marks a body of the final solid. A link in any other state does
-/// not select a history body.
 fn carrier_link(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -185,7 +179,6 @@ fn carrier_link(
     carrier_selection(wrapper, link, carrier_token, carrier_ordinal) && link.state == 0
 }
 
-/// Bodies of the final model that carry the key of `link`.
 pub(super) fn keyed_bodies<'a>(
     link: &PmDcKernelEntityLink,
     carrier_token: &str,
@@ -199,18 +192,10 @@ pub(super) fn keyed_bodies<'a>(
     })
 }
 
-/// Body key of the result that `link` selects.
 pub(crate) fn result_key(link: &PmDcKernelEntityLink) -> i64 {
     i64::from(link.entity_id)
 }
 
-/// The unique current body whose ASM key equals `link`'s entity identifier.
-///
-/// The link selects the active carrier. State 0 names a body of the final
-/// solid. State 3 names a stored body outside that solid when the key is
-/// present. Any other state names no current body. A state-3 link with no
-/// current key is not a history body: [`history_candidate`] still requires
-/// state 0.
 pub(crate) fn current_body<'a>(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -226,9 +211,6 @@ pub(crate) fn current_body<'a>(
     one(keyed_bodies(link, carrier_token, carrier_ordinal, keys))
 }
 
-/// Whether the result of a Base feature can only be a body of a history
-/// state: the link selects the active carrier record and no body of the final
-/// model has its key.
 pub(crate) fn history_candidate(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -242,20 +224,13 @@ pub(crate) fn history_candidate(
             .is_none()
 }
 
-/// What the history state of a Base feature shows of its result body.
 enum StateBody {
-    /// The state holds the result body, and the state before it does not.
     Held,
-    /// No state introduces the key.
     Absent,
-    /// The state does not decode, or does not hold a body with the key.
     Failed,
-    /// A limit gave up the state of the result body.
     Bounded(StateLimit),
 }
 
-/// Read the state that first lists `source_index` for the result key of
-/// `link` (spec section 13.4).
 fn state_body(
     ctx: &DecodeContext<'_>,
     states: Option<&dyn ResultStates>,
@@ -312,13 +287,9 @@ enum SourceBody {
     Bounded(cadmpeg_core::decode::ResourceLimit),
 }
 
-/// Body keys from one inspection of a kernel carrier.
 enum CarrierBodies {
-    /// `asm_body_key` of every body the inspection emitted, including repeats.
     Keys(Vec<u64>),
-    /// The carrier has no header, or the inspection does not decode.
     Absent,
-    /// The inspection reached a resource limit.
     Bounded(cadmpeg_core::decode::ResourceLimit),
 }
 
@@ -394,7 +365,6 @@ fn source_body<'doc>(
     )
 }
 
-/// Whether `entity_id` is the only body key of `bodies`.
 fn entity_from_bodies(bodies: &CarrierBodies, entity_id: u32) -> SourceBody {
     match bodies {
         CarrierBodies::Keys(keys) => {
@@ -410,10 +380,6 @@ fn entity_from_bodies(bodies: &CarrierBodies, entity_id: u32) -> SourceBody {
     }
 }
 
-/// The body keys of `carrier`, inspected once for this segment record.
-///
-/// A source check names one entity. The inspection reads the whole carrier,
-/// so later entities of the same record reuse it.
 fn cached_carrier_entity<'a>(
     ctx: &DecodeContext<'_>,
     carrier: &ActiveCarrier<'_>,
@@ -465,27 +431,19 @@ pub(crate) struct Projection {
         cadmpeg_ir::design::options::NativeOptions,
     >,
     pub(crate) losses: Vec<LossNote>,
-    /// Derived features whose stored result body names one external reference.
     pub(crate) resolved_derived: usize,
 }
 
-/// Records that the Base projection reads.
 #[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
     pub(crate) document: &'a RseInventory<'a>,
     pub(crate) inventory: &'a FeatureInventory,
     pub(crate) design: &'a DesignInventory,
     pub(crate) transforms: &'a [crate::sketch::PmDcTransform],
-    /// Body keys of the final model.
     pub(crate) keys: &'a [BodyNativeKey],
-    /// Bodies of the final model.
     pub(crate) bodies: &'a [cadmpeg_ir::topology::Body],
-    /// The history nodes of the part.
     pub(crate) nodes: &'a [Node],
-    /// Views of history states, for a result that the final model no longer
-    /// holds.
     pub(crate) states: Option<&'a dyn ResultStates>,
-    /// Admitted external-reference entries, in table order.
     pub(crate) external_references: &'a [crate::native::ufrx::ExternalReferenceRecord],
 }
 

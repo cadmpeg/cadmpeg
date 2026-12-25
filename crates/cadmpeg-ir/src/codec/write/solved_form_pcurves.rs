@@ -106,23 +106,16 @@ pub fn undrawn_message(format: &str, undrawn: &[PcurveId]) -> Option<String> {
     )
 }
 
-/// The map from the parameters of a surface to those of the record that a writer
-/// writes for it.
 struct RecordChart {
-    /// The map to the parameters of the solved form that the record is or is over.
     form: ArcChart,
-    /// The map from there to the parameters of the record.
     record: ArcChart,
 }
 
 impl RecordChart {
-    /// The record parameters of the point with the parameters `[u, v]`.
     fn point(&self, [u, v]: [f64; 2]) -> Point2 {
         self.record.point(self.form.point(Point2::new(u, v)))
     }
 
-    /// The chart of the record of a subset over the record with this chart. A
-    /// record of a subset runs from zero, as the subset does.
     fn of_subset(self, intervals: [[[f64; 2]; 2]; 2]) -> Self {
         let [[runs_u, states_u], [runs_v, states_v]] = intervals;
         let ends = |[u, v]: [[f64; 2]; 2]| [[u[0], v[0]], [u[1], v[1]]];
@@ -154,7 +147,6 @@ impl RecordChart {
     }
 }
 
-/// The surfaces of a model and how a writer writes them.
 struct WrittenSurfaces<'ir, F> {
     surfaces: HashMap<&'ir SurfaceId, &'ir Surface>,
     constructions: HashMap<&'ir ProceduralSurfaceId, &'ir ProceduralSurface>,
@@ -171,8 +163,6 @@ impl<'ir, F: Fn(&Surface, &ProceduralSurfaceDefinition) -> bool> WrittenSurfaces
         Some((surface, construction))
     }
 
-    /// The chart of the record of `surface`, through at most `depth` surfaces.
-    /// `None` where the record has the parameters of the surface.
     fn chart(&self, surface: &SurfaceId, depth: usize) -> Option<RecordChart> {
         let depth = depth.checked_sub(1)?;
         let (surface, construction) = self.constructed(surface)?;
@@ -194,8 +184,6 @@ impl<'ir, F: Fn(&Surface, &ProceduralSurfaceDefinition) -> bool> WrittenSurfaces
         }
     }
 
-    /// The map from the parameters of `construction` to those of the solved
-    /// form of `geometry`, through at most `depth` more surfaces.
     fn form_chart(
         &self,
         geometry: &SurfaceGeometry,
@@ -234,8 +222,6 @@ impl<'ir, F: Fn(&Surface, &ProceduralSurfaceDefinition) -> bool> WrittenSurfaces
         }
     }
 
-    /// The subsets over a record with other parameters than its surface, in the
-    /// parameters of that record.
     fn subsets(&self) -> Vec<(ProceduralSurfaceId, SubsetSurfaceConstruction)> {
         let over_record = |surface: &Surface| {
             let (_, construction) = self.constructed(&surface.id)?;

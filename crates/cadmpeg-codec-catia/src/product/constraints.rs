@@ -14,43 +14,34 @@ use super::graph::Graph;
 use super::paths::{Instances, Owners, Step, Way};
 use super::structure::{stated, Component, DocumentLink, Instance, Structure};
 use crate::families::named_carrier::NamedCarrier;
-use crate::layout::constraint_type_name as type_name;
 use crate::native::named_records::NamedRecord;
 use crate::object_graph::persistent_identity;
 use crate::wire::stored_identity::StoredIdentity;
 
-/// The class of a constraint that relates two elements or fixes one.
 const CONSTRAINT: &str = "ConstraintASM";
-/// The class of a constraint that keeps its components together.
 const TOGETHER: &str = "AsmBloc";
-/// The class of the record that joins a constraint to its connectors.
 const CONNECTION: &str = "CONNECTION";
-/// The families of a relation between components. The connection of an
-/// assembly feature has families of other names.
 const FAMILIES: [&str; 3] = [REFERENCE, RELATED, "_Children"];
 const REFERENCE: &str = "_Reference";
 const RELATED: &str = "_Related";
-/// The family list of a connection.
 pub(super) const FAMILY_LIST: &str = "_ToConnectorsFamily";
-/// The connector list of a family.
 const CONNECTOR_LIST: &str = "_ToConnectors";
-/// The document that defines the constraint types.
 const TYPE_DOCUMENT: [u8; 16] = [
     0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x0b, 0x35, 0xdc, 0x49, 0xea, 0x00, 0x00, 0x00, 0x01,
 ];
+/// The prefix of the prefixed names that state assembly constraint types.
+const TYPE_PREFIX: [u8; 12] = [
+    0x80, 0x94, 0x19, 0xd2, 0x00, 0x00, 0x42, 0x8a, 0x37, 0x80, 0xbb, 0x56,
+];
 
-/// The constraints of the definitions of one structure.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Constraints {
     pub(super) stated: Vec<Constraint>,
-    /// Stored constraints that `stated` leaves out.
     pub(super) unread: u64,
-    /// Connections that hold the inputs of an assembly feature.
     pub(super) feature_inputs: u64,
 }
 
 impl Constraints {
-    /// The ways of more than one instance to a flexible component.
     pub(super) fn nested_flexible(&self) -> HashSet<Vec<Step>> {
         self.stated
             .iter()
@@ -68,7 +59,6 @@ impl Constraints {
         })
     }
 
-    /// The elements whose stored geometry is `geometry`.
     pub(super) fn elements(&self, of: impl Fn(&Geometry) -> bool) -> usize {
         self.pairs()
             .flat_map(|pair| &pair.elements)
@@ -80,10 +70,7 @@ impl Constraints {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Constraint {
     pub(super) entity_id: u32,
-    /// The definition whose components the constraint relates.
     pub(super) definition: u32,
-    /// The instance whose flexible component repeats the constraint for this
-    /// place. Empty for a constraint of the definition itself.
     pub(super) within: Vec<Step>,
     pub(super) name: Option<String>,
     activity: Attribute,
@@ -91,7 +78,6 @@ pub(super) struct Constraint {
 }
 
 impl Constraint {
-    /// Only the stored number zero makes a constraint inactive.
     pub(super) fn is_active(&self) -> bool {
         self.activity.is_active()
     }
@@ -105,13 +91,10 @@ impl Constraint {
     }
 }
 
-/// An integer that a field of a constraint record names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Attribute {
-    /// The record has no such field.
     Absent,
     Integer(i32),
-    /// The field names no integer that this decode reads.
     Unread,
 }
 
@@ -131,29 +114,20 @@ impl Attribute {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Relation {
     Pair(Box<Pair>),
-    /// The instance is fixed in space.
     Fix(u32),
-    /// A fix that grounds no component of the definition: it is not active, or
-    /// its component is inside another component or lost.
     Held {
         path: Vec<Step>,
-        /// The stored reference number.
         reference: Attribute,
     },
-    /// The instances move as one.
     Together(Vec<Vec<Step>>),
 }
 
-/// A relation between a reference element and a related element.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Pair {
     pub(super) kind: PairKind,
     pub(super) elements: [Element; 2],
-    /// The stored orientation number.
     pub(super) orientation: Attribute,
-    /// The stored mode number.
     pub(super) mode: Attribute,
-    /// The stored type number, where the relation of the type is assumed.
     pub(super) assumed_type: Option<u16>,
 }
 
@@ -161,54 +135,37 @@ pub(super) struct Pair {
 pub(super) enum PairKind {
     Coincidence,
     Contact,
-    /// The surfaces touch along a line or at a point.
     Tangency,
-    /// In millimetres.
     Offset(f64),
-    /// In degrees.
     Angle(f64),
     Parallelism,
     Perpendicularity,
 }
 
-/// One element of a [`Pair`].
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Element {
-    /// The component that has the element. Empty where the constraint has lost
-    /// its element.
     pub(super) path: Vec<Step>,
     pub(super) name: Option<ElementName>,
-    /// A point on the element in the coordinates of the component.
     pub(super) point: Option<FinitePoint3>,
     pub(super) geometry: Geometry,
 }
 
-/// What names an element in the document of its component.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ElementName {
-    /// The stored identity of the element.
     Identity(Vec<u8>),
-    /// The entity identity of the connector on the element.
     Connector(u32),
-    /// The entity identity of the connector in the document of the product.
     OwnConnector(u32),
-    /// The name of a publication.
     Publication(NonBlankString),
 }
 
-/// The geometry that the product stores for an element.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Geometry {
     Read {
         carrier: NamedCarrier,
-        /// The outward normal is opposite to the normal of `carrier`.
         reversed: bool,
     },
-    /// A plane without its side.
     Unsided(NamedCarrier),
-    /// Geometry that this decode does not read.
     Unread,
-    /// The product stores none.
     Unstated,
 }
 
@@ -228,18 +185,15 @@ impl Element {
         matches!(self.carrier(), Some(NamedCarrier::Line { .. }))
     }
 
-    /// Whether the element can be a plane.
     pub(super) fn may_be_plane(&self) -> bool {
         self.is_plane() || self.geometry == Geometry::Unstated
     }
 }
 
-/// The constraint type that a constraint record names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConstraintType {
     Offset,
     Coincidence,
-    /// Between curved faces.
     SurfaceContact,
     Contact,
     PointContact,
@@ -271,18 +225,18 @@ impl ConstraintType {
                 _ => None,
             };
         }
-        let name: &[u8; type_name::LEN] = identity.name()?.try_into().ok()?;
-        match name.strip_prefix(&type_name::PREFIX_VALUE)? {
-            [0xce, 0x21] => Some(Self::Offset),
-            [0xd3, 0xd6] => Some(Self::Coincidence),
-            [0xd7, 0xcf] => Some(Self::SurfaceContact),
-            [0xda, 0x02] => Some(Self::Contact),
-            [0xfc, 0x88] => Some(Self::Fix),
+        let (prefix, number) = identity.prefixed_name()?;
+        (prefix == TYPE_PREFIX).then_some(())?;
+        match number {
+            0x0004_ce21 => Some(Self::Offset),
+            0x0004_d3d6 => Some(Self::Coincidence),
+            0x0004_d7cf => Some(Self::SurfaceContact),
+            0x0004_da02 => Some(Self::Contact),
+            0x0004_fc88 => Some(Self::Fix),
             _ => None,
         }
     }
 
-    /// The number of a type whose relation is assumed.
     fn assumed(self) -> Option<u16> {
         match self {
             Self::SurfaceContact => Some(6),
@@ -294,8 +248,6 @@ impl ConstraintType {
     }
 }
 
-/// The constraints that the connections of the product graph name in the other
-/// graphs.
 pub(super) fn read(
     data: &[u8],
     instances: &Instances<'_, '_, '_>,
@@ -356,7 +308,6 @@ pub(super) fn read(
     Ok(constraints)
 }
 
-/// A constraint record and the graph that stores it.
 #[derive(Clone, Copy)]
 struct Stored<'r, 'a> {
     product: Graph<'r, 'a>,
@@ -365,7 +316,6 @@ struct Stored<'r, 'a> {
 }
 
 impl Stored<'_, '_> {
-    /// The integer of the value record that field `name` selects.
     fn integer(self, name: &str) -> Attribute {
         let fields = self.record.fields();
         if !fields.contains(name) && fields.is_complete() {
@@ -385,7 +335,6 @@ impl Stored<'_, '_> {
             .map_or(Attribute::Unread, Attribute::Integer)
     }
 
-    /// The real that the only item of the `values` list stores.
     fn value(self) -> Option<f64> {
         let [entity_id] = self.record.fields().list("values")? else {
             return None;
@@ -394,24 +343,18 @@ impl Stored<'_, '_> {
     }
 }
 
-/// `None` in the result of a reading marks a connection that this decode does
-/// not read.
 struct Reader<'i, 'c, 'r, 'a> {
     product: Graph<'r, 'a>,
     instances: &'i Instances<'c, 'r, 'a>,
-    /// The graphs that store constraint records.
     relations: Vec<Graph<'r, 'a>>,
     links: Links,
-    /// The instances of each definition by name.
     named_instances: HashMap<(u32, &'i str), Option<&'i Instance>>,
     proxies: Proxies,
 }
 
-/// The place that owns a connection.
 #[derive(Debug, Clone)]
 struct Scope {
     definition: u32,
-    /// The represented instance. Empty for the definition itself.
     within: Vec<Step>,
 }
 
@@ -453,7 +396,6 @@ impl<'r, 'a> Reader<'_, '_, 'r, 'a> {
         }))
     }
 
-    /// The place that owns `connection`, and its constraint record.
     fn stated(
         &self,
         connection: &'r NamedRecord<'a>,
@@ -489,8 +431,6 @@ impl<'r, 'a> Reader<'_, '_, 'r, 'a> {
         })
     }
 
-    /// Whether `connection` names no constraint and one of its families is not
-    /// a family of a constraint.
     fn is_feature_input(&self, connection: &'r NamedRecord<'a>) -> bool {
         let fields = connection.fields();
         fields.is_complete()
@@ -502,8 +442,6 @@ impl<'r, 'a> Reader<'_, '_, 'r, 'a> {
             })
     }
 
-    /// The records that the connector families of `connection` list, by the
-    /// name of the family.
     fn families(
         &self,
         connection: &'r NamedRecord<'a>,
@@ -545,11 +483,6 @@ impl<'r, 'a> Reader<'_, '_, 'r, 'a> {
         Ok(related_elements(stored, kind, [first, second]))
     }
 
-    /// The element of `family`: the one on its only connector, the publication
-    /// that it names in place of a connector, or no element.
-    ///
-    /// A connector of a flexible component can stand for a connector of the
-    /// document, whose family links the proxy.
     fn element(
         &self,
         scope: &Scope,
@@ -630,9 +563,6 @@ impl<'r, 'a> Reader<'_, '_, 'r, 'a> {
         Ok(Some(element))
     }
 
-    /// The component and the publication that `name` states: the names of the
-    /// instances from the definition and the name of the publication, with `!`
-    /// between them.
     fn publication(
         &self,
         scope: &Scope,
@@ -723,8 +653,6 @@ impl<'r, 'a> Reader<'_, '_, 'r, 'a> {
         Ok((members.len() > 1).then_some(members))
     }
 
-    /// The instances from the definition of `scope` to the component that
-    /// lists `connector`.
     fn path(&self, scope: &Scope, connector: u32) -> Result<Option<Vec<Step>>, CodecError> {
         let Some(instance) = self.links.connectors.of_member(connector) else {
             return Ok(None);
@@ -740,7 +668,6 @@ impl<'r, 'a> Reader<'_, '_, 'r, 'a> {
     }
 }
 
-/// The connectors that `family` lists. A family without the list has none.
 fn connectors<'f>(family: &'f NamedRecord<'_>) -> Option<&'f [u32]> {
     let fields = family.fields();
     fields.list(CONNECTOR_LIST).or_else(|| {
@@ -749,8 +676,6 @@ fn connectors<'f>(family: &'f NamedRecord<'_>) -> Option<&'f [u32]> {
     })
 }
 
-/// The instances of each definition by name. A name of two instances has
-/// `None`.
 fn named_instances(structure: &Structure) -> HashMap<(u32, &str), Option<&Instance>> {
     cadmpeg_core::decode::unique_index(structure.definitions.iter().flat_map(|definition| {
         definition.instances.iter().filter_map(|instance| {
@@ -760,7 +685,6 @@ fn named_instances(structure: &Structure) -> HashMap<(u32, &str), Option<&Instan
     }))
 }
 
-/// The relation of type `kind` between two elements.
 fn related_elements(
     stored: Stored<'_, '_>,
     kind: ConstraintType,
@@ -800,14 +724,10 @@ fn related_elements(
     })
 }
 
-/// The property of a connector family that names its proxies.
 const PROXIES: &str = "_ToProxies";
-/// The property of a connector family that names published elements.
 const PUBLICATIONS: &str = "_ToPublicNames";
 
-/// The proxy that a connector family links.
 enum ProxyLink {
-    /// The family links none, or an entity of another document.
     Unstated,
     Entity(u32),
     Unread,
@@ -831,23 +751,16 @@ fn proxy_link(family: &NamedRecord<'_>) -> ProxyLink {
     }
 }
 
-/// What a geometry record represents.
 #[derive(Debug, Clone, Copy)]
 enum Represented {
     Definition(u32),
-    /// An instance whose flexible component has connections for this place.
     Instance(u32),
 }
 
-/// The records that own connections and connectors.
 struct Links {
-    /// By geometry record.
     represented: HashMap<u32, Represented>,
-    /// The geometry record that lists each connection.
     geometry: Owners,
-    /// The instance that lists each connector.
     connectors: Owners,
-    /// The family that lists each connector.
     families: Owners,
 }
 
@@ -892,7 +805,6 @@ impl Links {
     }
 }
 
-/// The field of a definition or an instance that lists its geometry records.
 const REPRESENTED: &str = "_RepresentedBy";
 
 #[cfg(test)]

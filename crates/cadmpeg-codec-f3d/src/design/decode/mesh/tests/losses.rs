@@ -114,7 +114,7 @@ fn stream_and_face_group_emitters_name_each_retained_record() {
     assert!(notes(mesh_face_group_losses(&features)).is_empty());
     let body = features[0].body_at_mut(0).unwrap();
     body.split_streams
-        .push(crate::records::mesh::DesignMeshSplitStream {
+        .push(cadmpeg_f3d_native::records::mesh::DesignMeshSplitStream {
             name: "v".into(),
             descriptor: cadmpeg_ir::native::bytes::NativeBytes::new(vec![0x84]),
             component_flag: true,
@@ -126,19 +126,15 @@ fn stream_and_face_group_emitters_name_each_retained_record() {
             "mesh body 104 stream v reads a payload flagged Z: true as unflagged f32 components; the native record retains the flag"
         )
     );
-    let group = |key, unused| crate::records::mesh::DesignMeshFaceGroup {
+    let group = |key, unused| cadmpeg_f3d_native::records::mesh::DesignMeshFaceGroup {
         key,
         guid: "d46db2ae-2a8b-4624-b83c-bcb6cbce247f".into(),
         unused,
     };
-    for (declared_count, unused, charged) in [
-        // Registry field 9 does not count the groups.
-        (1, false, false),
-        (2, false, true),
-        (1, true, true),
-    ] {
+    for (declared_count, unused, charged) in [(1, false, false), (2, false, true), (1, true, true)]
+    {
         let body = features[0].body_at_mut(0).unwrap();
-        body.face_group_metadata = Some(crate::records::mesh::DesignMeshFaceGroups {
+        body.face_group_metadata = Some(cadmpeg_f3d_native::records::mesh::DesignMeshFaceGroups {
             declared_count,
             entries: vec![group(0, false), group(1, unused)],
         });

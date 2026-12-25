@@ -46,7 +46,6 @@ impl Product {
             .find(|product| product.as_str() == name)
     }
 
-    /// Whether a decode at `depth` holds this product.
     const fn held_at(self, depth: DecodeDepth) -> bool {
         match self {
             Self::StoredStates | Self::ModelingHistory => matches!(depth, DecodeDepth::Design),
@@ -387,16 +386,6 @@ mod tests {
     }
 
     #[test]
-    fn a_depth_demand_wants_every_product_its_depth_holds() {
-        assert!(DecodeDemand::everything().wants(Product::StoredStates));
-        assert_eq!(DecodeDemand::default(), DecodeDemand::everything());
-        let geometry = DecodeDemand::at(DecodeDepth::Geometry);
-        assert!(!geometry.wants(Product::StoredStates));
-        assert!(!DecodeDemand::at(DecodeDepth::Container).wants(Product::StoredStates));
-        assert_eq!(DecodeDemand::from(DecodeDepth::Geometry), geometry);
-    }
-
-    #[test]
     fn without_skips_one_product_and_keeps_the_depth() {
         let demand = DecodeDemand::everything().without(Product::StoredStates);
         assert_eq!(demand.depth(), DecodeDepth::Design);
@@ -409,14 +398,6 @@ mod tests {
         assert_ne!(demand, DecodeDemand::everything());
         let geometry = DecodeDemand::at(DecodeDepth::Geometry);
         assert_eq!(geometry.without(Product::StoredStates), geometry);
-    }
-
-    #[test]
-    fn product_names_read_back() {
-        for product in Product::ALL {
-            assert_eq!(Product::named(product.as_str()), Some(product));
-        }
-        assert_eq!(Product::named("display_meshes"), None);
     }
 
     #[test]

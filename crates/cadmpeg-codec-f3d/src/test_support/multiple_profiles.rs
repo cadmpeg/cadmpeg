@@ -2,13 +2,13 @@
 
 use std::io::{Cursor, Write};
 
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::{
+use crate::test_support::{indexed_header, lp_utf16};
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::{
     DesignEntityHeader, DesignEntityRegistration, SketchHeaderReferences, DESIGN_MODULE_SKETCH,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::test_support::{indexed_header, lp_utf16};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 pub(crate) fn fixture(
     count: u32,
@@ -73,8 +73,6 @@ pub(crate) fn fixture_with_curve_region_operands(
     })
 }
 
-/// One sketch-profile operand whose region selection holds one exterior ring
-/// of the curves `primaries`, each with the incidence words `operands`.
 pub(crate) fn fixture_with_member_ring(
     primaries: &[u64],
     operands: [u32; 3],
@@ -93,8 +91,6 @@ pub(crate) fn fixture_with_member_ring(
     })
 }
 
-/// Sketch-profile operands whose same-index paired headers are each followed
-/// by the records that `nested` writes for operand record index `N`.
 pub(crate) fn fixture_with_nested_records(
     count: u32,
     flags: Option<([u8; 2], usize)>,
@@ -135,8 +131,6 @@ pub(crate) fn fixture_with_nested_records(
             tail[82] = 1;
             tail[83..87].copy_from_slice(&1u32.to_le_bytes());
             if tail_length == 82 {
-                // The 83-byte tail's fields with the later references one
-                // byte earlier.
                 let mut short = [0; 82];
                 short[0] = 1;
                 short[16..20].copy_from_slice(&0x41u32.to_le_bytes());
@@ -183,11 +177,12 @@ pub(crate) fn fixture_with_nested_records(
             .unwrap(),
         });
     }
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#1"),
         DesignFeatureKind::Extrude,
         1,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members =
@@ -205,20 +200,14 @@ pub(crate) fn fixture_with_nested_records(
     (zip.finish().unwrap().into_inner(), scope, headers, entities)
 }
 
-/// The records of the region selection of operand `record` with one member of
-/// kind 0 that has `member_len` bytes.
 pub(crate) fn kind_zero_selection(bytes: &mut Vec<u8>, record: u32, member_len: usize) {
     region_selection(bytes, record, &[(&[(5, 0)], true)], [0, 1, 1]);
-    // The member, its exterior byte, the count of the atomic regions and the
-    // companion header end the records.
     let member = bytes.len() - 11 - 4 - 1 - 40;
     assert_eq!(bytes[member], 3);
     bytes[member] = 0;
     bytes.drain(member + member_len..member + 40);
 }
 
-/// The records of the region selection of operand `record`: one region with a
-/// loop of one curve for each of `loops`.
 pub(crate) fn region_selection(
     bytes: &mut Vec<u8>,
     record: u32,

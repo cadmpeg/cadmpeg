@@ -33,7 +33,6 @@ impl Definition {
     pub fn declaration(&self) -> Range<usize> {
         self.declaration.clone()
     }
-    /// Effective field list of the node type.
     pub(crate) fn plan(&self) -> &SchemaPlan {
         &self.plan
     }
@@ -184,21 +183,17 @@ struct Header {
     maximum: u16,
 }
 
-/// One parsed Deltas transmit-header reading.
 enum HeaderRead {
     /// The header names base 13006 and is valid.
     Accepted(Header),
-    /// The header names a numeric base other than 13006.
     UnestablishedBase {
         base: u32,
         body_offset: usize,
         embedded: bool,
     },
-    /// The header is incomplete or invalid.
     Stopped(StopReason),
 }
 
-/// The description, schema token, and embedded flag of one Deltas header.
 fn header_fields<'a>(view: &mut View<'a>) -> Option<(&'a str, &'a str, bool)> {
     let length = usize::try_from(view.u32_be()?).ok()?;
     let description = std::str::from_utf8(view.take(length)?).ok()?;
@@ -496,8 +491,6 @@ impl<'s> DeltasRecords<'s> {
             DeltasEnd::Stopped { offset, .. } => offset..self.source.len(),
         }
     }
-    /// The numeric schema base other than `13006`, when the header stopped on
-    /// the base.
     #[must_use]
     pub(crate) fn unestablished_base(&self) -> Option<UnestablishedBase> {
         self.unestablished_base

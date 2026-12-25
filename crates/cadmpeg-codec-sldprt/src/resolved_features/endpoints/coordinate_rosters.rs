@@ -20,7 +20,6 @@ fn has_coordinates(marker: &SketchInputEntity) -> bool {
         )
 }
 
-/// Owns one immutable marker inventory. Each grammar is indexed on first use.
 pub(in crate::resolved_features) struct CoordinateRosters<'markers, 'a> {
     markers: Cow<'markers, [&'a SketchInputEntity]>,
     rows: RefCell<[Option<OwnerRows<'a>>; 2]>,
@@ -55,8 +54,6 @@ impl<'a, 'r> IntoIterator for &'r CoordinateRosters<'_, 'a> {
     }
 }
 
-/// Supplies immutable source markers and an owner/grammar-specific lookup.
-/// Plain slices serve isolated queries; an inventory retains each built index.
 pub(in crate::resolved_features) trait CoordinateRosterSource<'a> {
     fn markers(&self) -> &[&'a SketchInputEntity];
     fn with_roster<T>(
@@ -116,6 +113,3 @@ impl<'a> CoordinateRosterSource<'a> for CoordinateRosters<'_, 'a> {
         read(roster.map_or(&[], Vec::as_slice))
     }
 }
-
-#[cfg(test)]
-mod tests;

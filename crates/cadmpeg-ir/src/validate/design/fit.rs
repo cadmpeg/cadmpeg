@@ -25,10 +25,8 @@ use crate::report::check::Ruled;
 
 use super::constructions::{datum_element, DatumFeature};
 use super::index::DesignIndex;
-use super::names::derived_kinds;
 use super::sketch_shape::EntityShape;
 
-/// Checks the kinds that an input of `relation` references.
 pub(super) fn check_input(
     index: &DesignIndex<'_>,
     relation: &Relation,
@@ -180,7 +178,7 @@ fn pick_fits(index: &DesignIndex<'_>, relation: &Relation, pick: &Picked) -> boo
     }
     match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.is_empty()
                 || kinds.iter().any(|kind| match kind {
                     NameKind::Body => true,
@@ -257,19 +255,16 @@ fn sketch_entity_kind(shape: EntityShape) -> Option<TargetKind> {
     })
 }
 
-/// Whether `resolved` holds only entities `admits` takes, where it is stated.
 fn resolved_admits(pick: &Picked, admits: fn(&EntityRef) -> bool) -> bool {
     pick.resolved
         .as_ref()
         .is_none_or(|resolved| resolved.iter().all(admits))
 }
 
-/// Whether a pick may pick a point: a vertex, a sketch point, a points datum
-/// or its point, an origin, or a target whose kind is not stated.
 fn may_be_point(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     let target = match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.is_empty() || kinds.contains(&NameKind::Vertex) || kinds.contains(&NameKind::Body)
         }
         PickTarget::SketchEntity(entity) => index
@@ -308,8 +303,6 @@ fn may_be_point(index: &DesignIndex<'_>, pick: &Picked) -> bool {
         })
 }
 
-/// Whether a pick may pick a straight edge: an edge or curve, a straight
-/// sketch entity, an axis, or a target whose kind is not stated.
 pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     let axis = |entity: &PrincipalEntity| {
         matches!(
@@ -319,7 +312,7 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
     };
     let target = match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.is_empty()
                 || kinds.contains(&NameKind::Edge)
                 || kinds.contains(&NameKind::Curve)
@@ -364,7 +357,6 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
         })
 }
 
-/// Whether a solved carrier is a conic, which is never straight.
 pub(super) const fn curved(carrier: &SolvedCurveGeometry) -> bool {
     matches!(
         carrier,

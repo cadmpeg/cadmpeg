@@ -2,25 +2,20 @@
 //! The history states that the features of a Design stream leave, in authored
 //! order.
 
-use crate::history_records::states::StateLookup;
-use crate::history_records::AsmHistory;
-use crate::ids::native_stream;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::history_records::states::StateLookup;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
 mod tests;
 
-/// A state of a history: the history index and the state index.
 pub(super) type StateIndex = (usize, usize);
 
-/// The state that a feature leaves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum LeftState {
-    /// The state in the history that the feature is bound to, else in the one
-    /// history that holds its state id.
     Known(StateIndex),
-    /// A state in one of these histories.
     Open(Vec<usize>),
 }
 
@@ -33,16 +28,13 @@ impl LeftState {
     }
 }
 
-/// A feature that stores a history state id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FeatureState {
     pub(super) ordinal: u64,
-    /// The history that the feature is bound to.
     pub(super) bound: Option<usize>,
     pub(super) left: LeftState,
 }
 
-/// The states that the features leave, by stream and in authored order.
 pub(super) struct FeatureStates<'a> {
     positions: &'a HashMap<(&'a str, u32), u64>,
     lookup: StateLookup<'a>,
@@ -51,8 +43,6 @@ pub(super) struct FeatureStates<'a> {
 }
 
 impl<'a> FeatureStates<'a> {
-    /// `positions` are the authored positions of `scopes`, and
-    /// `scope_histories` the histories that they are bound to.
     pub(super) fn new(
         scopes: &'a [DesignParameterScope],
         positions: &'a HashMap<(&'a str, u32), u64>,
@@ -91,7 +81,6 @@ impl<'a> FeatureStates<'a> {
         states
     }
 
-    /// The history that `scope` is bound to, and the state that it leaves.
     fn left(&self, scope: &DesignParameterScope) -> Option<(Option<usize>, LeftState)> {
         let id = scope.history_state_id()?;
         let binding = self.scope_histories.get(&scope.id);
@@ -108,13 +97,10 @@ impl<'a> FeatureStates<'a> {
         Some((bound, left))
     }
 
-    /// The known state that `scope` leaves, also where the scope has no
-    /// authored position.
     pub(super) fn known(&self, scope: &DesignParameterScope) -> Option<StateIndex> {
         self.left(scope)?.1.known()
     }
 
-    /// The features before `scope`, in authored order.
     pub(super) fn before(&self, scope: &DesignParameterScope) -> &[FeatureState] {
         let features = native_stream(&scope.id).and_then(|stream| {
             let ordinal = *self.positions.get(&(stream, scope.record_index))?;
@@ -126,8 +112,6 @@ impl<'a> FeatureStates<'a> {
     }
 }
 
-/// The last known state of each history that `features`, in authored order,
-/// leave. The latest state comes first.
 pub(super) fn last_states(features: &[FeatureState]) -> Vec<StateIndex> {
     let mut histories = HashSet::new();
     let known = features
@@ -139,8 +123,6 @@ pub(super) fn last_states(features: &[FeatureState]) -> Vec<StateIndex> {
         .collect()
 }
 
-/// The state of `history` that `features`, in authored order, leave last. None
-/// where a later feature can leave another state of the history.
 pub(super) fn last_state_in(features: &[FeatureState], history: usize) -> Option<StateIndex> {
     features
         .iter()

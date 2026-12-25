@@ -118,7 +118,6 @@ step_tallies! {
 
 pub(crate) mod target;
 
-/// A STEP instance name such as `#42`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Ref(pub u64);
 
@@ -128,29 +127,18 @@ impl std::fmt::Display for Ref {
     }
 }
 
-/// The text [`Emitter::real`] writes for a non-finite number. No Part 21
-/// token holds a NUL character (strings write control characters as `\X\`
-/// escapes), so a line that contains it holds a value Part 21 cannot state.
 pub(super) const NON_FINITE: &str = "\0";
 
-/// A DATA instance [`Emitter::drop_non_finite`] left out of the section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DroppedInstance {
-    /// The instance name the instance would have had.
     pub(crate) name: Ref,
-    /// Its entity-count key.
     pub(crate) tally: &'static str,
-    /// The document record it was written for ([`Emitter::write_for`]).
     pub(crate) record: Option<Rc<str>>,
 }
 
-/// A point in the emission that [`Emitter::take_non_finite_since`] reads
-/// back from.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NonFiniteMark {
-    /// The length of [`Emitter::non_finite`] at the mark.
     pub(crate) non_finite: usize,
-    /// The number of instances emitted before the mark.
     pub(crate) line: usize,
 }
 
@@ -160,7 +148,6 @@ pub(super) struct CoordinateKey {
     pub(super) bits: [u64; 3],
 }
 
-/// Sink for Part 21 DATA instances.
 pub(crate) trait StepEmit {
     fn operator_2d_entity(&self) -> &'static str;
     fn supports_operator_3d(&self) -> bool;
@@ -321,7 +308,6 @@ pub(crate) fn checked_ref_u32(value: u64, overflow: &mut bool) -> u32 {
     }
 }
 
-/// Output byte sink for STEP serialization.
 pub(crate) trait StepByteSink: std::io::Write {
     fn reserve_hint(&mut self, _bytes: usize) {}
     fn write_shared(&mut self, chunk: std::sync::Arc<Vec<u8>>) -> std::io::Result<()> {
@@ -352,28 +338,21 @@ const PARALLEL_FORMAT_MIN_LINES: usize = 4096;
 const FORMAT_CHUNK_MAX_LINES: usize = 16_384;
 const FORMAT_CHUNK_MIN_LINES: usize = 1024;
 
-/// Accumulates DATA instances in allocation order and counts their entity types.
 pub(crate) struct Emitter {
     schema: StepSchema,
-    /// Each emitted instance, with its entity-count key; a dropped one is
-    /// `None`.
     lines: Vec<Line>,
     arena: String,
     deferred_chunks: Vec<DeferredChunk>,
     coordinates: HashTable<(u64, CoordinateKey, Ref)>,
     last_coordinate: Option<(Ref, CoordinateKey)>,
-    /// Run-length encoded document records for emitted instances.
     record_runs: Vec<(usize, Option<Rc<str>>)>,
-    /// The record [`Self::write_for`] names for the instances emitted next.
     record: Option<Rc<str>>,
     record_dirty: bool,
     tallies: [usize; N_TALLIES],
     overflow_names: Vec<&'static str>,
     overflow_counts: HashMap<&'static str, usize, FastBuildHasher>,
     span_overflow: bool,
-    /// Hash and instance name for each interned leaf.
     interned: HashTable<(u64, Ref)>,
-    /// The buffer an [`Self::emit_interned`] key is written into.
     key: String,
     /// Whether any instance holding a non-finite number has been emitted.
     non_finite_written: bool,
@@ -381,10 +360,7 @@ pub(crate) struct Emitter {
     /// in emission order, with whether a [`Self::take_non_finite_since`]
     /// caller answered for it.
     non_finite: Vec<(usize, bool)>,
-    /// The index ranges in `lines` of the instances emitted for a carrier
-    /// that a [`Self::take_non_finite_since`] caller discarded.
     discarded: Vec<std::ops::Range<usize>>,
-    /// The shared 2D parametric representation context for pcurves.
     pcurve_context: Option<Ref>,
 }
 
@@ -434,8 +410,6 @@ impl Emitter {
         if est_lines > self.lines.capacity() {
             self.lines.reserve(est_lines - self.lines.len());
         }
-        // In parallel deferred mode B-rep entities live in `deferred_chunks`,
-        // not `arena`, so avoid pre-allocating up to 512 MiB of unused memory.
         let est_arena = if deferred_parallel {
             64 * 1024
         } else {
@@ -595,19 +569,12 @@ impl Emitter {
         !matches!(self.schema, StepSchema::Ap203Edition1)
     }
 
-    /// Format `v` as a Part 21 real literal.
-    ///
-    /// A Part 21 real states a finite number only. For a non-finite `v` this
-    /// returns a marker, and the instance whose parameters hold it is left
-    /// out of the section with every instance that references it
-    /// ([`Self::drop_non_finite`]).
     pub(crate) fn real(v: f64) -> String {
         let mut text = String::new();
         Self::push_real(&mut text, v);
         text
     }
 
-    /// Append [`Self::real`] of `v` to `out`.
     pub(crate) fn push_real(out: &mut String, v: f64) {
         if !push_part21_real(out, v) {
             out.push_str(NON_FINITE);
@@ -615,8 +582,6 @@ impl Emitter {
         }
     }
 
-    /// Names `record` as the document record the instances emitted next are
-    /// written for, until the next call.
     pub(crate) fn write_for(&mut self, record: Option<&str>) {
         if self.record.as_deref() != record {
             self.record = record.map(Rc::from);
@@ -624,7 +589,6 @@ impl Emitter {
         }
     }
 
-    /// A mark for [`Self::take_non_finite_since`].
     pub(crate) fn non_finite_mark(&self) -> NonFiniteMark {
         NonFiniteMark {
             non_finite: self.non_finite.len(),
@@ -632,13 +596,6 @@ impl Emitter {
         }
     }
 
-    /// Whether an instance emitted since `mark` holds a non-finite number
-    /// that no nested caller answered for. Every such instance is answered
-    /// for from now on, so an enclosing caller does not answer for it again.
-    ///
-    /// A caller that gets `true` discards what it emitted since `mark`:
-    /// [`Self::drop_non_finite`] leaves out each of those instances that no
-    /// instance in the section references.
     pub(crate) fn take_non_finite_since(&mut self, mark: NonFiniteMark) -> bool {
         let mut fresh = false;
         for (_, answered) in self.non_finite.iter_mut().skip(mark.non_finite) {
@@ -651,7 +608,6 @@ impl Emitter {
         fresh
     }
 
-    /// Write the body between the instance name and its terminator.
     pub(crate) fn emit_with(&mut self, tally: &'static str, body: impl FnOnce(&mut String)) -> Ref {
         self.emit_with_checked(tally, None, true, body)
     }
@@ -794,7 +750,6 @@ impl Emitter {
         self.emit_with(tally, |out| out.push_str(body))
     }
 
-    /// A missing third coordinate cannot collide with a finite coordinate.
     pub(crate) fn coordinates(&mut self, direction: bool, values: &[f64]) -> Ref {
         let tally = if direction {
             "DIRECTION"
@@ -831,8 +786,6 @@ impl Emitter {
         reference
     }
 
-    /// Emit a value-like leaf or reuse an identical encoded instance. A leaf
-    /// that holds a non-finite number is emitted each time and never reused.
     pub(crate) fn emit_interned(&mut self, type_: &'static str, params: &str) -> Ref {
         if NON_FINITE_EVER.load(Ordering::Relaxed) && params.as_bytes().contains(&0) {
             return self.emit_with_checked(type_, Some(true), true, |out| {
@@ -921,11 +874,6 @@ impl StepEmit for Emitter {
 }
 
 impl Emitter {
-    /// The instance `reference` with the representation item name `name`,
-    /// or `None` when its name is not the unset `''`. An interned instance
-    /// that an instance after it can use keeps its name and the named one is
-    /// a copy; the last instance emitted is named in place and is no longer
-    /// interned.
     fn ensure_inline(&mut self, index: usize) -> Option<(Range<usize>, &'static str)> {
         let entry = self.lines.get(index)?;
         let id = cadmpeg_core::decode::u64_from_index(index) + 1;
@@ -1033,8 +981,6 @@ impl Emitter {
             }
             format!("{entity}({}{rest}", string(name))
         };
-        // An interned instance is `tally(parameters)` under the key that
-        // `emit_interned` gave it.
         let interned = body
             .strip_prefix(tally)
             .and_then(|rest| rest.strip_prefix('('))
@@ -1084,12 +1030,10 @@ impl Emitter {
         Some(reference)
     }
 
-    /// The number of instances emitted so far.
     pub(crate) fn instance_count(&self) -> usize {
         self.lines.len()
     }
 
-    /// Whether the section holds the instance `reference`.
     pub(crate) fn holds(&self, reference: Ref) -> bool {
         usize::try_from(reference.0)
             .ok()
@@ -1098,8 +1042,6 @@ impl Emitter {
             .is_some_and(LineEntry::is_some)
     }
 
-    /// Whether the section holds an instance emitted after the first
-    /// `count`.
     pub(crate) fn holds_after(&self, count: usize) -> bool {
         self.lines.iter().skip(count).any(LineEntry::is_some)
     }
@@ -1133,7 +1075,6 @@ impl Emitter {
         }
         self.materialize_all_deferred();
         let all = self.non_finite.iter().map(|(index, _)| *index);
-        // A separate reporting cascade is needed only for mixed seeds.
         let report_all = self.non_finite.iter().all(|(_, answered)| !*answered);
         let reported = (!report_all && self.non_finite.iter().any(|(_, answered)| !*answered))
             .then(|| {
@@ -1178,10 +1119,6 @@ impl Emitter {
         out
     }
 
-    /// Leaves out each instance in a discarded range that no instance left
-    /// in the section references. An instance references only instances
-    /// emitted before it, so one pass from the last instance back sees every
-    /// reference to an instance before it reaches that instance.
     fn prune_discarded(&mut self) {
         if self.discarded.is_empty() {
             return;
@@ -1207,8 +1144,6 @@ impl Emitter {
         }
     }
 
-    /// Leaves the instance at `index` out of the section and its entity
-    /// count, and returns its entity-count key.
     fn remove(&mut self, index: usize) -> Option<&'static str> {
         let entry = self.lines.get_mut(index)?;
         let tally_id = entry.tally_id()?;
@@ -1218,8 +1153,6 @@ impl Emitter {
         Some(tally)
     }
 
-    /// Write adjacent live lines in one call, preserving allocation order
-    /// across omissions and replacements appended to the arena.
     #[cfg(test)]
     pub(crate) fn write_data(
         self,
@@ -1228,8 +1161,6 @@ impl Emitter {
         self.write_data_with_workers(1, &mut out)
     }
 
-    /// Write all live DATA lines, formatting deferred entity chunks in
-    /// parallel across `workers` before streaming sequentially to `out`.
     pub(crate) fn write_data_with_workers(
         self,
         workers: usize,
@@ -1249,7 +1180,6 @@ impl Emitter {
             overflow_names,
             ..
         } = self;
-        // Release emitter tables only needed during build before formatting output.
         drop(coordinates);
         drop(interned);
         drop(record_runs);
@@ -1322,8 +1252,6 @@ impl Emitter {
     }
 
     #[cfg(test)]
-    /// Consume the emitter and return one encoded DATA instance per element,
-    /// without the instances [`Self::drop_non_finite`] leaves out.
     pub(crate) fn into_lines(mut self) -> Vec<String> {
         self.drop_non_finite();
         self.materialize_all_deferred();
@@ -1423,23 +1351,11 @@ fn format_line_slice(
     }
 }
 
-/// What leaving the instances at some seeds out of the section does to the
-/// instances emitted after them.
 struct Cascade {
-    /// The seeds and every instance that needs one, directly or through
-    /// other such instances.
     dropped: BTreeSet<usize>,
-    /// The instances that list a dropped instance as a member of a set and
-    /// keep another member, with the text that leaves it out.
     kept: BTreeMap<usize, String>,
 }
 
-/// The instances that need `seeds`. An instance whose type [`lists_members`]
-/// stays in the section without them while each list keeps a member; any
-/// other instance that references one needs it.
-///
-/// An instance references only instances emitted before it, so one pass in
-/// emission order finds them all.
 fn cascade(
     arena: &str,
     lines: &[Line],
@@ -1484,10 +1400,6 @@ fn cascade(
     Cascade { dropped, kept }
 }
 
-/// Whether instances of the entity type `tally` list the members of a set
-/// that holds without any one of them: the items of a representation, the
-/// elements of a geometric set, and the items a layer or an invisibility
-/// assigns.
 fn lists_members(tally: &str) -> bool {
     (tally.ends_with("_REPRESENTATION") && !tally.ends_with("DEFINITION_REPRESENTATION"))
         || matches!(
@@ -1502,16 +1414,11 @@ fn lists_members(tally: &str) -> bool {
         )
 }
 
-/// The DATA line `line` with each reference to a `dropped` instance taken
-/// out of the aggregate that lists it, or `None` when a parameter outside an
-/// aggregate references one or an aggregate loses its last member.
 fn without_members(line: &str, dropped: &BTreeSet<usize>) -> Option<String> {
     let (name, parameters) = line.split_once('=')?;
     let mut out = String::with_capacity(line.len());
     out.push_str(name);
     out.push('=');
-    // The position in `out` of each open parenthesis, with whether a member
-    // left its aggregate.
     let mut open: Vec<(usize, bool)> = Vec::new();
     let mut quoted = false;
     let mut characters = parameters.char_indices().peekable();
@@ -1546,8 +1453,6 @@ fn without_members(line: &str, dropped: &BTreeSet<usize>) -> Option<String> {
                     out.push(character);
                     continue;
                 }
-                // The entity's own parameter list is the first parenthesis;
-                // an aggregate parameter is nested in it.
                 if open.len() < 2 {
                     return None;
                 }
@@ -1568,8 +1473,6 @@ fn without_members(line: &str, dropped: &BTreeSet<usize>) -> Option<String> {
     Some(out)
 }
 
-/// The line index of each instance name `#n` that the parameters of the
-/// DATA line `line` reference, outside its string literals.
 fn instance_references(line: &str) -> Vec<usize> {
     let parameters = line.split_once('=').map_or("", |(_, rest)| rest);
     let mut quoted = false;
@@ -1600,7 +1503,6 @@ fn instance_references(line: &str) -> Vec<usize> {
     out
 }
 
-/// The key under which [`Emitter::emit_interned`] holds an instance.
 fn push_intern_key(key: &mut String, type_: &str, params: &str) {
     key.push_str(type_);
     key.push('|');
@@ -1645,7 +1547,6 @@ pub(super) fn push_part21_real(out: &mut String, v: f64) -> bool {
     }
     let start = out.len();
     if write!(out, "{v}").is_err() {
-        // Writing to a `String` cannot fail.
         out.truncate(start);
         return false;
     }
@@ -1655,15 +1556,10 @@ pub(super) fn push_part21_real(out: &mut String, v: f64) -> bool {
     true
 }
 
-/// Encode a Rust string as a Part 21 single-quoted string literal.
-///
-/// Apostrophes are doubled. Non-ASCII and control characters use
-/// `\X2\..\X0\` or `\X4\..\X0\` hexadecimal notation, keeping the encoded file 7-bit.
 pub(crate) fn string(s: &str) -> String {
     format!("'{}'", cadmpeg_ir::part21::strings::encode(s))
 }
 
-/// Join instance references into a Part 21 aggregate such as `(#1,#2,#3)`.
 pub(crate) fn refs(items: &[Ref]) -> String {
     let mut out = String::new();
     push_refs(&mut out, items);

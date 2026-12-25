@@ -12,9 +12,10 @@ ASCII case.
 
 The root storage CLSID is `0002c52b-0000-0000-c000-000000000046`. The CLSID is
 written in the canonical GUID form; the directory stores its first three fields
-little-endian. The root storage contains the streams `Brep Data`,
-`Shape Data`, and `Document Data`. A compound file with this CLSID and these
-three streams is an IronCAD scene.
+little-endian. The root storage contains the streams `Shape Data` and
+`Document Data`, together with `Brep Data` or `Shape Contents`. A compound file
+with this CLSID and these streams is an IronCAD scene. Legacy scenes without
+`Brep Data` store their ACIS bodies inside `Shape Data`.
 
 ### 1.2 Stream map
 
@@ -147,17 +148,21 @@ blocks.
 | Offset | Size | Field | Meaning |
 |---|---|---|---|
 | 0 | 4 | `magic` | `0x3de3de00`. |
-| 4 | 4 | `block_size` | `0x40000`. The inflated size of each block. |
+| 4 | 4 | `block_size` | `0x40000` or `0x10000`. The inflated size of each block. |
 | 8 | 8 | `payload_length` | Number of payload bytes at the start of the inflated blocks. |
 | 16 | 4 | `compressed_length` | Number of zlib bytes of the first block. |
 
 The frame holds `⌈payload_length / block_size⌉` blocks, and at least one. The
 first block is the `compressed_length` zlib bytes at offset 20. Each later
 block is a little-endian `u32` compressed length followed by that many zlib
-bytes. The blocks fill the stream exactly, and each block inflates to exactly
-`block_size` bytes. The inflated blocks, in stored order, form one buffer. Its
-first `payload_length` bytes are the payload, and the remaining bytes are
-zero.
+bytes. Each block inflates to exactly `block_size` bytes. The inflated blocks,
+in stored order, form one buffer. Its first `payload_length` bytes are the
+payload, and the remaining bytes are zero.
+
+In a legacy `0x10000`-block frame, the stream may end cleanly at a block
+boundary after at least one block with fewer inflated bytes than
+`payload_length`. The decoder inflates every present block and returns the
+available prefix up to `payload_length`.
 
 ## 3. Kernel record tree
 
@@ -221,6 +226,23 @@ header product string names `IronCAD`. Lengths are centimetres (`asm.md` §4). F
 states the axis of [`asm-open-items.md`](asm-open-items.md) GC-49 and reports
 `ironcad/geometry.helix-axis-assumed` with the count.
 
+### 3.3 Legacy ACIS SAT records
+
+In a legacy scene whose `Brep Data` stream uses `0x10000`-block framing, the
+payload is a flat sequence of little-endian `u32`-length-prefixed records rather
+than a `u64`-length node tree. A 4-byte record holds an empty placeholder word.
+Each kernel record opens with three little-endian `u32` words `(1, 1, count)`
+followed by `count` consecutive ACIS SAT text streams, each prefixed by its
+little-endian `u32` byte length. Active part result offsets come from
+`Shape Data` items referenced by `Shape Contents` (§6.1); records before the
+last active part result that are not active part results are retained as feature
+shapes with `ironcad/body.feature-shape-retained`. Stale bytes written past the
+active scene records are ignored.
+
+In a legacy scene without `Brep Data` (`Shape Contents` version `0x88`), each
+part's `kind = 0x0c` item in `Shape Data` embeds one `[u32(1), u32(1), u32
+length]`-prefixed ACIS SAT text stream directly inside the item span.
+
 ## 4. Units
 
 The `Document Data` stream stores the scene path, then four unit entries in
@@ -233,6 +255,16 @@ unit. A scene in millimetres stores `0.001`, `Millimeters`, and `mm`, then
 `π/180`, `Degrees`, and `deg`, then the second length entry, then `1.0` and
 `Kilograms`. A scene in inches stores `0.0254` and `Inches` in the first length
 entry. Parasolid kernel lengths are in metres.
+
+Legacy `Document Data` streams open with a little-endian `u32` version word
+`0x11` or `0x14` followed by a 44-byte header, then four consecutive unit
+entries starting at offset 48. Each entry stores an `f64` scale followed by
+three `<u8 length><ASCII bytes>` strings (name, abbreviation, and optional
+precision string, which may have length `0`). Version `0x14` stores length
+scales in SI metres per unit (`0.001` for `Millimeters`, `0.0254` for
+`Inches`). Version `0x11` stores length scales in centimetres per unit (`0.1`
+for `Millimeters`), matching the centimetre internal unit of its SAT body
+transforms and `Shape Data` placements.
 
 ## 5. Scene records
 
@@ -278,6 +310,10 @@ before its name: twelve zero bytes, the `u32` `1`, and the identifiers of the
 scene object whose body the copy places and of its ancestors, from the root
 down, each greater than `1`, then a `u32` `0` or `1`. The copy lies in the
 assembly that holds that scene object.
+
+Without a readable scene object, the decoder binds by rank: the part records,
+without the copy records, bind to the part result records in stored order. A
+part result record whose body does not decode keeps its rank.
 
 The property set holds named properties. A property is the bytes `f4 ff`, a
 `u32` name length in bytes, the NUL-terminated little-endian UTF-16 name, a
@@ -381,6 +417,37 @@ kernel data each add an empty node, and their `end` is the end of that node.
 The `end` of an assembly is the end of its assembly node, which is also the
 end of its last member. The `end` of a feature lies inside the child node of
 the pair of its part, or is the end of that child node.
+
+### 6.1 Legacy scene objects and placements
+
+Legacy scenes store an unframed `Public Access` tree opening with a `u16` tag
+`0xfffb` (version `0x14`) or `0xfffd` (version `0x11`). Each node stores its
+`u32` object identifier, a zero-terminated list of `u32` copy-path identifiers,
+a `has_children` word, and a `has_props` word; a branch node lists its `u32`
+child count, its recursive children, a counted list of class property blocks
+(`[16-byte GUID][u8 flag][u32 length][bytes]`), and a 17-byte (`0xfffb`) or
+16-byte (`0xfffd`) trailer. The children of the root node (`id = 0`) identify
+the active top-level parts of the scene; trailing bytes after the root node are
+stale records from an earlier save.
+
+Legacy `Shape Contents` streams open with a `u32` version word `0x88` (unframed,
+version `0x11`) or `0x9c` / `0x9d` (`0x10000`-framed, version `0x14`). Each
+object carries a first list of 24-byte items ending in `kind = 0`, followed by
+its `u32` identifier, a `<u8 length><ASCII>` name, a `u32` `0`, and a second
+list of 24-byte items ending in `kind = 0`. Each 24-byte item stores `u16 kind`,
+`u16 flags`, `u32` `1`, two `u32` header words, and a `u64` byte offset into
+`Shape Data`. For a part object, first-list item `kind = 0x0c` locates the part
+B-rep descriptor in `Shape Data` (a `(1, 1, offset)` triple pointing into
+`Brep Data` in version `0x14`, or an embedded `(1, 1, length)` SAT stream in
+version `0x11`), and second-list item `kind = 0x04` locates the placement
+parameter block in `Shape Data`.
+
+A legacy `kind = 0x04` placement parameter block opens with 24 header bytes
+(`flags`, marker, `4`, `6`, `0`, `count`) and `count` parameter slots. Slots
+`1`, `2`, and `3` store the translation `(x, y, z)` in internal length units
+(metres in version `0x14`, centimetres in version `0x11`). Slots `4`, `5`, and
+`6` store the rotation axis `(ax, ay, az)` and slot `7` stores the right-handed
+rotation angle in radians. Unset slots carry flag `0x1000` and default to `0`.
 
 ## 7. Given-up parts and strict floors
 

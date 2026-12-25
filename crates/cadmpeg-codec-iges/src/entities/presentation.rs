@@ -51,8 +51,6 @@ fn presentation_note(entry: &DirectoryEntry, reason: &str) -> cadmpeg_ir::report
     )
 }
 
-/// Pushes the loss of a presentation definition that the projection gives
-/// up for `cause`.
 fn push_presentation_loss(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     entry: &DirectoryEntry,
@@ -62,9 +60,6 @@ fn push_presentation_loss(
     super::give_up(losses, entry, cause, presentation_note(entry, reason));
 }
 
-/// Pushes a presentation loss that gives up no record: a display attribute
-/// of an entity whose record the projection keeps, or the finding of a pass
-/// that only validates a definition whose native record the document keeps.
 fn push_retained_presentation_loss(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     entry: &DirectoryEntry,
@@ -161,12 +156,10 @@ fn directory_line_weight_is_semantic(entry: &DirectoryEntry, global_table: Globa
     !(matches!(global_table, GlobalTable::V4_0) && matches!(entry.entity_type, 124 | 314 | 406))
 }
 
-/// The appearances that the colors of the file have given the model.
 #[derive(Default)]
 struct Colors(HashSet<AppearanceId>);
 
 impl Colors {
-    /// States the appearance `id` of `color` where the model has none yet.
     fn state(
         &mut self,
         model: &mut Model,
@@ -251,12 +244,9 @@ fn text_font_definition(
     (cursor == parameter_end).then_some(TextFontDefinition { supersedes })
 }
 
-/// What the passes before the presentation pass state.
 #[derive(Clone, Copy)]
 pub(super) struct Earlier<'a> {
-    /// The Directory sequence of each projected record.
     pub(super) sequences: &'a super::geometry::SourceSequences,
-    /// The entities those passes admitted.
     pub(super) admitted: &'a BTreeSet<u32>,
 }
 
@@ -498,10 +488,10 @@ pub(super) fn project(
                 continue;
             }
         };
-        let directory_valid = entry.status.subordinate() == Some(Subordinate::Independent)
-            && entry.status.use_flag(global.global_table()) == Some(UseFlag::Definition)
-            && entry.color.is_none_or(|color| matches!(color, 0..=8));
-        if !directory_valid {
+        let (Some(subordinate), Some(use_flag)) = (
+            entry.status.subordinate(),
+            entry.status.use_flag(global.global_table()),
+        ) else {
             push_presentation_loss(
                 &mut losses,
                 entry,
@@ -509,6 +499,26 @@ pub(super) fn project(
                 "color definition Directory fields are invalid",
             );
             continue;
+        };
+        if !entry.color.is_none_or(|color| matches!(color, 0..=8)) {
+            push_presentation_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                "color definition Directory fields are invalid",
+            );
+            continue;
+        }
+        if subordinate != Subordinate::Independent || use_flag != UseFlag::Definition {
+            push_attributed_loss(
+                &mut losses,
+                entry,
+                IgesLossCode::DirectoryMetadataNoncanonical,
+                format_args!(
+                    "Directory D{} Type 314 status is not independent definition; color retained",
+                    entry.sequence
+                ),
+            );
         }
         let color = Color::new(red / 100.0, green / 100.0, blue / 100.0, 1.0);
         let Some(color) = color else {

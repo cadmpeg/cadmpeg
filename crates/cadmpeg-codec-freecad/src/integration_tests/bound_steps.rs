@@ -33,10 +33,7 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
 }
 
 fn recipe(file: &str) -> DecodeResult {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    decode(std::fs::read(path).expect("CC0 recipe"))
+    decode(crate::test_support::recipe(file))
 }
 
 fn parameter<'a>(ir: &'a CadIr, key: &str) -> &'a DesignParameter {
@@ -55,7 +52,6 @@ fn assert_number(parameter: &DesignParameter, expected: f64) {
     assert!((value.get() - expected).abs() < EPS, "{parameter:?}");
 }
 
-/// The parameters that the neutral expression of `parameter` names.
 fn references(parameter: &DesignParameter) -> Vec<String> {
     let wire = cadmpeg_core::serde_erase::json::to_value(&parameter.definition).unwrap();
     assert_eq!(wire["value"]["kind"], "neutral", "{wire}");
@@ -68,17 +64,9 @@ fn references(parameter: &DesignParameter) -> Vec<String> {
 }
 
 fn messages(result: &DecodeResult, code: FreecadLossCode) -> Vec<&str> {
-    let code = code.note("").code;
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|note| note.code == code)
-        .map(|note| note.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.note("").code)
 }
 
-/// No loss names a component of an attachment offset.
 fn assert_offsets_held(result: &DecodeResult) {
     for note in &result.report().losses {
         assert!(!note.message.contains("AttachmentOffset"), "{note:?}");
@@ -95,7 +83,6 @@ fn operation<'a>(ir: &'a CadIr, object: &str) -> &'a FeatureOperation {
         .operation
 }
 
-/// The offset steps of the datum plane `object`.
 fn plane_steps<'a>(ir: &'a CadIr, object: &str) -> &'a [PostStep] {
     let FeatureOperation::Datum(datum) = operation(ir, object) else {
         panic!("{object}: datum")
@@ -106,8 +93,6 @@ fn plane_steps<'a>(ir: &'a CadIr, object: &str) -> &'a [PostStep] {
     &plane.after
 }
 
-/// The distance of the translation of `steps` along `axis`: the parameter it
-/// names, or its number.
 fn translation(steps: &[PostStep], axis: FrameAxis) -> Result<&ParameterId, f64> {
     let distance = steps
         .iter()
@@ -126,8 +111,6 @@ fn translation(steps: &[PostStep], axis: FrameAxis) -> Result<&ParameterId, f64>
     }
 }
 
-/// F16d binds the Y offset of its datum plane to half a sketch dimension and
-/// stores a turn of 30 degrees about X that no expression binds.
 #[test]
 fn a_bound_offset_of_a_datum_plane_names_its_parameter() {
     let result = recipe("1.1.4-F16d");
@@ -159,8 +142,6 @@ fn a_bound_offset_of_a_datum_plane_names_its_parameter() {
     assert_offsets_held(&result);
 }
 
-/// F13b binds the height, pitch, and hand of a coil and the turn of its
-/// section to spreadsheet cells.
 #[test]
 fn a_coil_names_the_parameters_of_its_height_pitch_and_hand() {
     let result = recipe("1.1.4-F13b");
@@ -216,7 +197,6 @@ fn a_coil_names_the_parameters_of_its_height_pitch_and_hand() {
     assert_offsets_held(&result);
 }
 
-/// A plane is offset by half a sketch dimension, which a cell sets.
 #[test]
 fn a_bound_offset_follows_a_sketch_dimension_to_a_cell() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -253,8 +233,6 @@ fn a_bound_offset_follows_a_sketch_dimension_to_a_cell() {
     assert_offsets_held(&result);
 }
 
-/// Asserts that the operation of `object` holds the option `key` of its field
-/// `options` as the parameter `id`.
 fn assert_option_names(ir: &CadIr, object: &str, [options, key]: [&str; 2], id: &ParameterId) {
     let wire = cadmpeg_core::serde_erase::json::to_value(operation(ir, object)).unwrap();
     let option = &wire["value"][options][key];
@@ -263,8 +241,6 @@ fn assert_option_names(ir: &CadIr, object: &str, [options, key]: [&str; 2], id: 
     assert_eq!(option["value"]["value"], id.as_str(), "{wire}");
 }
 
-/// The segment length of a Part helix is a number of turns, and the tolerance
-/// of a coil is a plain number.
 #[test]
 fn a_bound_helix_setting_is_a_plain_number_that_the_operation_names() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -312,7 +288,6 @@ fn a_bound_helix_setting_is_a_plain_number_that_the_operation_names() {
     assert!(messages(&result, FreecadLossCode::ParameterBindingUnheld).is_empty());
 }
 
-/// A setting that no expression binds has no parameter.
 #[test]
 fn a_literal_helix_tolerance_has_no_parameter() {
     let result = recipe("1.1.4-F13b");
@@ -327,7 +302,6 @@ fn a_literal_helix_tolerance_has_no_parameter() {
     );
 }
 
-/// The rotation about the axis `x`, `y`, `z` by `angle`.
 fn rotation([x, y, z]: [f64; 3], angle: f64) -> Transform {
     let length = (x * x + y * y + z * z).sqrt();
     let (sine, cosine) = (angle / 2.0).portable_sin_cos();
@@ -337,9 +311,6 @@ fn rotation([x, y, z]: [f64; 3], angle: f64) -> Transform {
         .transform()
 }
 
-/// `FreeCAD` stores the bound angle as it is, about the axis the offset had
-/// before. The steps of each plane, with the value of the parameter that they
-/// name, give the rotation about that axis.
 #[test]
 fn a_bound_offset_angle_turns_about_each_stored_axis() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -404,8 +375,6 @@ fn a_bound_offset_angle_turns_about_each_stored_axis() {
     assert_offsets_held(&result);
 }
 
-/// Each offset of 30 degrees here stores its rotation as a quaternion alone,
-/// which does not give the axis that a bound angle turns about.
 #[test]
 fn a_bound_offset_angle_without_a_stored_axis_is_charged() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

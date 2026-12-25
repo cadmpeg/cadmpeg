@@ -4,33 +4,23 @@
 
 use cadmpeg_core::decode::View;
 
-use crate::bytes::property_block::PropertyBlock;
-use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::layout::component_aggregate_head as head;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, Reference};
 
-/// Type versions whose head stores an LP-UTF16 text after the property block.
 const TEXT_VERSIONS: std::ops::RangeInclusive<u32> = 20..=21;
-/// The value after the switch byte of the head.
 const SCALE: f32 = 1.0;
 
-/// Reference slots between the head of the aggregate and its property groups.
 const REFERENCE_SLOTS: usize = 8;
-/// Width of the persistent-identity counter that follows the groups.
 const COUNTER_LEN: usize = 8;
 
-/// The built-in properties that a component aggregate stores.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ComponentProperties {
     pub(crate) part_number: Option<String>,
     pub(crate) description: Option<String>,
-    /// The set name and the name of each property of a named property set,
-    /// or of a name other than the two built-in ones.
     pub(crate) unassigned: Vec<(String, String)>,
 }
 
-/// The property groups of the aggregate of type version `version` whose record
-/// is `frame`. `None` where the record does not hold the stated head, slots,
-/// groups and counter, or where one built-in property occurs twice.
 pub(super) fn component_properties(frame: &[u8], version: u32) -> Option<ComponentProperties> {
     let mut at = after_head(frame, version)?;
     for _ in 0..REFERENCE_SLOTS {
@@ -61,7 +51,6 @@ pub(super) fn component_properties(frame: &[u8], version: u32) -> Option<Compone
     (frame.len().checked_sub(at)? >= COUNTER_LEN).then_some(out)
 }
 
-/// The offset of the first reference slot.
 fn after_head(frame: &[u8], version: u32) -> Option<usize> {
     if frame.get(head::ZERO..head::ZERO + head::ZERO_VALUE.len()) != Some(&head::ZERO_VALUE[..]) {
         return None;

@@ -19,36 +19,22 @@ use crate::document::Topology;
 use crate::index::identities::{FlatStrMap, IdentitySet};
 use crate::index::{FastBuildHasher, ModelIndex};
 
-/// The records whose references one fork reads.
 const BLOCK: usize = 4096;
 
 pub(in crate::validate::design::resolved) struct RefGraph<'a> {
-    /// The record ids, in id order.
     records: Vec<&'a str>,
-    /// The ids that records reference and no record holds.
     others: Vec<Box<str>>,
     index: FlatStrMap<'a, u32>,
-    /// The first slot of each `Topology`, by its address.
     starts: HashMap<usize, u32, FastBuildHasher>,
-    /// The record of each slot, and the index of its id.
     located: Vec<Located<'a>>,
     own: Vec<u32>,
-    /// The ids each slot references, in the order the record names them:
-    /// `targets[ends[slot - 1]..ends[slot]]`.
     ends: Vec<u32>,
     targets: Vec<u32>,
-    /// The slots that reference each id, once per reference, in slot order:
-    /// `referrers[referrer_ends[id - 1]..referrer_ends[id]]`.
     referrer_ends: Vec<u32>,
     referrers: Vec<u32>,
-    /// Whether a reference to each id leaves a state that does not hold it:
-    /// the id is a record of a `Topology` of the document or no record of
-    /// it. Empty without the document's identities.
     leaves: Vec<bool>,
 }
 
-/// The references one fork read, with the ids that no record holds by their
-/// order of first reference in the block, numbered from the record count.
 struct Block {
     ends: Vec<u32>,
     targets: Vec<u32>,
@@ -61,9 +47,6 @@ fn index_u32(value: usize) -> Result<u32, CodecError> {
 }
 
 impl<'a> RefGraph<'a> {
-    /// The graph of the records of `topologies`. With `ids`, a reference to
-    /// an id leaves a state that does not hold it where the id is a record
-    /// of `topologies` or no identity of `ids`.
     pub(in crate::validate::design::resolved) fn new(
         ctx: &DecodeContext<'_>,
         topologies: impl IntoIterator<Item = &'a Topology>,
@@ -196,22 +179,18 @@ impl<'a> RefGraph<'a> {
         })
     }
 
-    /// The number of distinct record ids.
     pub(in crate::validate::design::resolved) fn record_count(&self) -> usize {
         self.records.len()
     }
 
-    /// The number of ids.
     pub(in crate::validate::design::resolved) fn len(&self) -> usize {
         self.records.len() + self.others.len()
     }
 
-    /// The index of the record id `id`.
     pub(in crate::validate::design::resolved) fn id(&self, id: &str) -> Option<u32> {
         self.index.get(id).copied()
     }
 
-    /// The id of index `id`.
     pub(in crate::validate::design::resolved) fn name(&self, id: u32) -> &str {
         let at = index_from_u32(id);
         match at.checked_sub(self.records.len()) {
@@ -220,12 +199,10 @@ impl<'a> RefGraph<'a> {
         }
     }
 
-    /// The record id of index `id`, where `id` indexes a record id.
     pub(in crate::validate::design::resolved) fn record_name(&self, id: u32) -> Option<&'a str> {
         self.records.get(index_from_u32(id)).copied()
     }
 
-    /// The slot of the first record of `topology`.
     pub(in crate::validate::design::resolved) fn first_slot(
         &self,
         topology: &Topology,
@@ -235,24 +212,20 @@ impl<'a> RefGraph<'a> {
             .copied()
     }
 
-    /// The record of `slot`.
     pub(in crate::validate::design::resolved) fn located(&self, slot: u32) -> Located<'a> {
         self.located[index_from_u32(slot)]
     }
 
-    /// The index of the id of the record of `slot`.
     pub(in crate::validate::design::resolved) fn own(&self, slot: u32) -> u32 {
         self.own[index_from_u32(slot)]
     }
 
-    /// The ids that the record of `slot` references, in its order.
     pub(in crate::validate::design::resolved) fn targets(&self, slot: u32) -> &[u32] {
         let at = index_from_u32(slot);
         let start = if at == 0 { 0 } else { self.ends[at - 1] };
         &self.targets[index_from_u32(start)..index_from_u32(self.ends[at])]
     }
 
-    /// The slots that reference `id`, once per reference.
     pub(in crate::validate::design::resolved) fn referrers(&self, id: u32) -> &[u32] {
         let at = index_from_u32(id);
         let start = if at == 0 {
@@ -263,49 +236,12 @@ impl<'a> RefGraph<'a> {
         &self.referrers[index_from_u32(start)..index_from_u32(self.referrer_ends[at])]
     }
 
-    /// Whether a reference to `id` leaves a state that does not hold it.
     pub(in crate::validate::design::resolved) fn leaves(&self, id: u32) -> bool {
         self.leaves
             .get(index_from_u32(id))
             .copied()
             .unwrap_or(false)
     }
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_parallel_sort_dedup_strs(
-    records: &mut Vec<&str>,
-    workers: usize,
-) {
-    parallel_sort_dedup_strs(records, workers);
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_parallel_map_own(
-    names: &[&str],
-    index: &FlatStrMap<'_, u32>,
-    workers: usize,
-) -> Vec<u32> {
-    parallel_map_own(names, index, workers)
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_merge_dedup_strs<'a>(
-    left: &[&'a str],
-    right: &[&'a str],
-) -> Vec<&'a str> {
-    merge_dedup_strs(left, right)
-}
-
-#[cfg(test)]
-pub(in crate::validate::design::resolved) fn test_build_csr_referrers(
-    slot_count: usize,
-    num_ids: usize,
-    ends: &[u32],
-    targets: &[u32],
-    workers: usize,
-) -> Result<(Vec<u32>, Vec<u32>), CodecError> {
-    build_csr_referrers(slot_count, num_ids, ends, targets, workers)
 }
 
 fn parallel_sort_dedup_strs<'a>(records: &mut Vec<&'a str>, workers: usize) {
@@ -394,8 +330,6 @@ fn parallel_map_own(names: &[&str], index: &FlatStrMap<'_, u32>, workers: usize)
     own
 }
 
-/// Build CSR `referrers` in exact ascending `(slot, target_pos)` order.
-/// Uses parallel range bucketing + disjoint slice scatter (zero atomics).
 fn build_csr_referrers(
     slot_count: usize,
     num_ids: usize,
@@ -521,14 +455,10 @@ fn build_csr_referrers(
     Ok((referrer_ends, referrers))
 }
 
-/// The ids of one page of [`Slots`].
 const PAGE: usize = 256;
 
-/// The slot of the record of each id that a state holds. A page of ids is
-/// stored only while the state holds a record of one of them.
 #[derive(Clone, Default)]
 pub(super) struct Slots {
-    /// Each id's slot plus one, zero for none.
     pages: Vec<Option<Box<[u32; PAGE]>>>,
 }
 
@@ -539,7 +469,6 @@ impl Slots {
         page[at % PAGE].checked_sub(1)
     }
 
-    /// Makes `slot` the record of `id` and returns the slot it replaces.
     pub(super) fn set(&mut self, id: u32, slot: Option<u32>) -> Option<u32> {
         let at = index_from_u32(id);
         let (page, entry) = (at / PAGE, at % PAGE);
@@ -558,7 +487,6 @@ impl Slots {
         std::mem::replace(&mut page[entry], stored).checked_sub(1)
     }
 
-    /// The ids and slots of the records, in id order.
     pub(super) fn iter(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.pages
             .iter()
@@ -579,11 +507,9 @@ impl Slots {
 }
 
 thread_local! {
-    /// Cleared bit sets that [`Marks`] reuse.
     static SPARE: RefCell<Vec<Vec<u64>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A set of indices below a bound, cleared on drop for reuse.
 pub(super) struct Marks {
     words: Vec<u64>,
     touched: Vec<u32>,
@@ -601,7 +527,6 @@ impl Marks {
         }
     }
 
-    /// Adds `id`; whether it was absent.
     pub(in crate::validate::design::resolved) fn insert(&mut self, id: u32) -> bool {
         let (word, bit) = (index_from_u32(id / 64), 1_u64 << (id % 64));
         let Some(slot) = self.words.get_mut(word) else {
@@ -617,7 +542,6 @@ impl Marks {
         true
     }
 
-    /// The indices of the set, in increasing order.
     pub(in crate::validate::design::resolved) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         let mut touched = self.touched.clone();
         touched.sort_unstable();

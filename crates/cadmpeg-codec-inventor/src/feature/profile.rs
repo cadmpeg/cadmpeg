@@ -21,6 +21,7 @@ use cadmpeg_ir::math::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::EdgeCarrier;
 
 use super::maps::{BoundaryPiece, ProfileRead, RegionRead};
@@ -33,50 +34,37 @@ use crate::rse::{RseInventory, SegmentKind};
 use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch};
 use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityKind};
 
-/// ASM attribute chain that names a profile wire edge after its sketch curve.
 const NAMING_ATTRIBUTE: &str =
     "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib";
-/// Topology value of a naming attribute on an edge.
 const NAMED_EDGE: i64 = 2;
 const CUSTOM_NAMING_ATTRIBUTE: &str = "ATTRIB_CUSTOM-attrib";
 const CUSTOM_NAMING_FAMILY: &str = "INV_NMX_GEN_TAG";
-/// Entity type of an entity-style link that names a sketch curve.
 const CURVE_LINK_ENTITY_TYPE: u32 = 2;
-/// Entity type of an entity-style link that names a sketch block instance.
 const BLOCK_INSTANCE_LINK_ENTITY_TYPE: u32 = 0x0800_0000;
-/// Offset from a block instance's base associative id to the first id of the
-/// geometry it places.
 const BLOCK_CURVE_FIRST_ID_OFFSET: i64 = 1;
-/// Largest distance, in millimetres, between a profile wire vertex and the
-/// sketch-curve end or plane it lies on: one kernel linear tolerance.
 pub(crate) const EPS_PROFILE_WIRE_POINT_MM: f64 = 1.0e-5;
 
-/// The sketch curve that a profile wire edge is generated from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::feature) struct EdgeName {
     pub(in crate::feature) naming_type: i64,
     pub(in crate::feature) associative_id: i64,
 }
 
-/// One edge of a profile wire, in model-space millimetres.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::feature) struct ProfileEdge {
     pub(in crate::feature) name: Option<EdgeName>,
     pub(in crate::feature) start: Point3,
     pub(in crate::feature) end: Point3,
-    /// The carrier point at the middle of the edge's parameter interval.
     pub(in crate::feature) middle: Option<Point3>,
     pub(in crate::feature) spline: Option<Box<(NurbsCurve, [f64; 2])>>,
 }
 
-/// One profile boundary loop, keyed by its ASM body key.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::feature) struct ProfileWire {
     pub(in crate::feature) key: u64,
     pub(in crate::feature) edges: Vec<ProfileEdge>,
 }
 
-/// The boundary loops of one `PmDc` kernel-body record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ProfileBody {
     pub(in crate::feature) segment_token: IdentityKey,
@@ -84,18 +72,12 @@ pub(crate) struct ProfileBody {
     pub(in crate::feature) wires: Vec<ProfileWire>,
 }
 
-/// Decode a `PmDc` kernel-body record and keep its keyed wire bodies.
-/// The profile bodies of a document's `PmDc` kernel-body records.
 pub(crate) struct ProfileBodies {
     pub(crate) bodies: Vec<ProfileBody>,
-    /// Unreadable kernel-body records. Their profile selections stay native.
     pub(crate) undecoded: usize,
     pub(crate) bounded: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// Decode the profile bodies that extrusion profiles resolve through. Only
-/// design projection uses them, so a record that does not decode is counted
-/// and skipped; a session resource refusal still ends the decode.
 pub(crate) fn decode_profile_bodies(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
@@ -247,25 +229,11 @@ fn profile_wires(
                 ));
         }
     }
-    let region_bodies = brep
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), region.body.as_str()))
-        .collect::<HashMap<_, _>>();
-    let shell_bodies = brep
-        .shells
-        .iter()
-        .filter_map(|shell| {
-            Some((
-                shell.id.as_str(),
-                *region_bodies.get(shell.region.as_str())?,
-            ))
-        })
-        .collect::<HashMap<_, _>>();
+    let owners = BodyOwners::new(&brep.regions, &brep.shells);
     let keys = brep
         .body_native_keys
         .iter()
-        .filter_map(|key| Some((key.body.as_str(), key.asm_body_key?)))
+        .filter_map(|key| Some((&key.body, key.asm_body_key?)))
         .collect::<HashMap<_, _>>();
     let edges = brep
         .edges
@@ -274,10 +242,7 @@ fn profile_wires(
         .collect::<HashMap<_, _>>();
     let mut rings = Vec::new();
     for wire in &brep.wire_topologies {
-        let Some(key) = shell_bodies
-            .get(wire.shell.as_str())
-            .and_then(|body| keys.get(body))
-        else {
+        let Some(key) = owners.of_shell(&wire.shell).and_then(|body| keys.get(body)) else {
             continue;
         };
         rings.push((*key, wire.members.edges().iter().collect::<Vec<_>>()));
@@ -295,7 +260,7 @@ fn profile_wires(
     for loop_ in &brep.loops {
         let Some(key) = faces
             .get(loop_.face.as_str())
-            .and_then(|face| shell_bodies.get(face.shell.as_str()))
+            .and_then(|face| owners.of_face(face))
             .and_then(|body| keys.get(body))
         else {
             continue;
@@ -391,7 +356,6 @@ fn profile_edge_name(
     }
 }
 
-/// The naming-type and associative-id integers of an edge naming attribute.
 fn edge_name(attribute: &str, values: &[Option<AttributeValue>]) -> Option<EdgeName> {
     let [_, _, _, _, _, rest @ ..] = values else {
         return None;
@@ -420,26 +384,21 @@ fn edge_name(attribute: &str, values: &[Option<AttributeValue>]) -> Option<EdgeN
     }
 }
 
-/// A region whose rings are loops of the sketch profile table, by index.
 #[derive(Debug, Clone, PartialEq)]
 struct LoopRegion {
     outer: u32,
     holes: Vec<u32>,
 }
 
-/// Joins that resolve profile selections in one document.
 #[derive(Default)]
 pub(super) struct ProfileIndex<'a> {
     bodies: HashMap<(&'a str, u32), Option<&'a ProfileBody>>,
     kernel_links: HashMap<(&'a str, u32), &'a PmDcKernelEntityLink>,
-    /// Neutral curve entity id by segment, sketch ordinal, and associative
-    /// id; `None` when the id names more than one curve.
     curves: HashMap<(&'a str, u32, i64), Option<String>>,
     selected_curves: HashMap<(&'a str, u32), Option<(u32, String)>>,
     by_id: HashMap<&'a str, &'a ReadEntity>,
     incomplete_sketches: HashMap<(&'a str, u32), Vec<Option<LoopCurve>>>,
     non_curves: std::collections::HashSet<String>,
-    /// Loops that resolved selections append to sketch profile tables.
     added: RefCell<HashMap<String, Vec<Vec<CurveUse>>>>,
 }
 
@@ -528,8 +487,6 @@ impl<'a> ProfileIndex<'a> {
                     crate::sketch::entity_id(entity).map(|id| id.as_str().to_owned()),
                 ),
                 (BLOCK_INSTANCE_LINK_ENTITY_TYPE, PmDcSketchEntityKind::BlockInstance { .. }) => {
-                    // A block instance names the curves it places with ids
-                    // of its own, which no entity-style link stores.
                     let definition = crate::sketch::block_definition_curves_ordered(
                         entity,
                         raw_entities,
@@ -660,16 +617,12 @@ impl<'a> ProfileIndex<'a> {
         }
     }
 
-    /// The loops that resolved selections appended to the sketch profile
-    /// tables, so a caller that resolves selections outside the admitted
-    /// operand flow can restore them and leave no side effect.
     pub(in crate::feature) fn added_loops(
         &self,
     ) -> HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>> {
         self.added.borrow().clone()
     }
 
-    /// Restore the appended loops that `added_loops` returned.
     pub(in crate::feature) fn restore_added_loops(
         &self,
         added: HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>>,
@@ -711,14 +664,6 @@ impl<'a> ProfileIndex<'a> {
         })
     }
 
-    /// The regions that the profile selections of one extrusion select.
-    ///
-    /// `links` holds the ordinal of each selection's entity link, in source
-    /// selection order. Each selection resolves to one closed ring of pieces
-    /// of curves of `sketch`. When every ring runs along whole curves, the
-    /// regions use loops of the sketch profile table, and a loop that the
-    /// table lacks is appended to it. Otherwise the regions state their
-    /// trimmed boundary rings.
     pub(super) fn regions(
         &self,
         token: &str,
@@ -729,14 +674,6 @@ impl<'a> ProfileIndex<'a> {
         self.select(token, sketch_ordinal, sketch, links, None, false)
     }
 
-    /// The regions of the material that the profile selections of one
-    /// extrusion, revolve, or plate bound.
-    ///
-    /// A sketch loop that no selection selects and that lies in the selected
-    /// material is covered by it. The regions then run over the faces of the
-    /// sketch loop arrangement: the exterior face, with each loop directly in
-    /// it as a hole, and one face for each unselected loop. The regions list
-    /// the selected rings alone when those faces are not exact.
     pub(super) fn material(
         &self,
         token: &str,
@@ -747,12 +684,6 @@ impl<'a> ProfileIndex<'a> {
         self.select(token, sketch_ordinal, sketch, links, None, true)
     }
 
-    /// The material regions of selections that state which of them are
-    /// inner loops. `inner[selection]` is true for a selection that is an
-    /// inner loop of the region selection before it, and false for a
-    /// selection that starts a region. A region selection whose ring lies
-    /// inside another region selection's ring is a face of its own, and the
-    /// ring is a hole of the enclosing region.
     pub(super) fn material_marked(
         &self,
         token: &str,
@@ -805,8 +736,6 @@ impl<'a> ProfileIndex<'a> {
                 .get(&(token, link.body.index().checked_sub(1)?))
                 .copied()
                 .flatten()?;
-            // A selection can run through several wire loops of one body,
-            // such as the outer boundary and the holes of a plate face.
             let known = rings.len();
             for wire in body
                 .wires
@@ -897,7 +826,6 @@ impl<'a> ProfileIndex<'a> {
         })
     }
 
-    /// Whole-curve rings as regions over loops of the sketch profile table.
     fn loop_regions(
         &self,
         sketch: &ReadSketch,
@@ -947,8 +875,6 @@ impl<'a> ProfileIndex<'a> {
         let mut inner = Vec::new();
         for (index, is_inner) in ring_loops.into_iter().zip(ring_inner) {
             if let Some(at) = loops.iter().position(|loop_| *loop_ == index) {
-                // One loop selected both as the inner loop of a region and as
-                // a region of its own is one region.
                 if marks.is_none() || inner[at] == is_inner {
                     return None;
                 }
@@ -1000,8 +926,6 @@ impl<'a> ProfileIndex<'a> {
         Some(read)
     }
 
-    /// The pieces of sketch curves a wire runs along, as one closed ring in
-    /// wire order.
     fn ring(
         &self,
         token: &str,
@@ -1028,8 +952,6 @@ impl<'a> ProfileIndex<'a> {
             named.push((entity, edge));
         }
         let &(first, _) = named.first()?;
-        // A full circle bounds a ring by itself; it can run through more
-        // than one edge, and only the edge ends need to lie on it.
         if let Some(curve @ LoopCurve::Circle { center, radius }) = LoopCurve::new(first, false) {
             if named.iter().all(|(entity, _)| entity.id == first.id) {
                 for (_, edge) in &named {
@@ -1130,7 +1052,6 @@ fn closed_spline_matches(
         })
 }
 
-/// Rings that use parts of curves as regions with trimmed boundary rings.
 fn trimmed_regions(sketch: &ReadSketch, rings: &[Vec<Piece<'_>>]) -> Option<ProfileRead> {
     let geometry = rings
         .iter()
@@ -1158,16 +1079,11 @@ fn trimmed_regions(sketch: &ReadSketch, rings: &[Vec<Piece<'_>>]) -> Option<Prof
     })
 }
 
-/// The selection that a ring comes from, and whether that selection is an
-/// inner loop.
 struct RingMark {
     selection: usize,
     inner: bool,
 }
 
-/// Whether each ring is an inner loop. A ring of an inner-loop selection is
-/// one. A ring of a region selection is one when an odd number of the other
-/// rings of that selection contain it.
 fn inner_rings(nesting: &Nesting, marks: &[RingMark]) -> Vec<bool> {
     marks
         .iter()
@@ -1183,12 +1099,6 @@ fn inner_rings(nesting: &Nesting, marks: &[RingMark]) -> Vec<bool> {
         .collect()
 }
 
-/// Selected rings nested by their selection marks. A ring that `inner` marks
-/// is a hole of the innermost ring that contains it, and that ring is a
-/// region ring. A ring that `inner` does not mark is a region of its own and
-/// is also a hole of the innermost ring that contains it. Each result pairs a
-/// region ring with its holes, in source order. A marked ring without a
-/// region ring as its innermost container has no result.
 fn nest_marked(nesting: &Nesting, inner: &[bool]) -> Option<Vec<(usize, Vec<usize>)>> {
     let (holes, regions): (Vec<_>, Vec<_>) = (0..inner.len()).partition(|ring| inner[*ring]);
     holes
@@ -1202,12 +1112,8 @@ fn nest_marked(nesting: &Nesting, inner: &[bool]) -> Option<Vec<(usize, Vec<usiz
         })
 }
 
-/// Which ring lies inside which other. Rings that cross have no containment,
-/// and the result is unspecified for them.
 fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
     Nesting::try_new(rings.len(), |outer, inner| {
-        // A ring that shares a boundary with another is tested at a point of
-        // its own boundary off the other ring.
         rings[inner]
             .iter()
             .map(|curve| curve.middle())
@@ -1218,20 +1124,13 @@ fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
     .ok()
 }
 
-/// The part of one sketch curve that one wire edge runs along.
 #[derive(Clone, Copy)]
 struct Piece<'a> {
     entity: &'a ReadEntity,
-    /// The whole curve in its stored direction.
     curve: LoopCurve,
-    /// Ascending parameters of the piece on the curve: a normalized line
-    /// parameter or an angle.
     range: [f64; 2],
-    /// Whether the piece is the whole curve.
     whole: bool,
-    /// The piece ends in traversal order.
     ends: [Point2; 2],
-    /// Whether traversal runs from the upper parameter to the lower one.
     reversed: bool,
 }
 
@@ -1274,8 +1173,6 @@ impl<'a> Piece<'a> {
                     on_circle(point, center, radius)?;
                     let offset = ((point.v - center.v).atan2(point.u - center.u) - start_angle)
                         .rem_euclid(TAU);
-                    // An end within the tolerance below the start angle
-                    // wraps to just under a full turn.
                     let offset = if offset > TAU - tolerance {
                         0.0
                     } else {
@@ -1303,8 +1200,6 @@ impl<'a> Piece<'a> {
                 if distance(start, end) <= EPS_PROFILE_WIRE_POINT_MM {
                     ([0.0, TAU], true)
                 } else {
-                    // Two ends split a circle into two arcs; the edge middle
-                    // lies on the one the edge runs along.
                     let middle = frame.uv(edge.middle?)?;
                     on_circle(middle, center, radius)?;
                     let (first, last) = (at(start), at(end));
@@ -1332,7 +1227,6 @@ impl<'a> Piece<'a> {
         })
     }
 
-    /// The piece as an oriented loop curve.
     fn loop_curve(&self) -> LoopCurve {
         match self.curve {
             LoopCurve::Line { .. } => LoopCurve::Line {
@@ -1371,7 +1265,6 @@ impl<'a> Piece<'a> {
         })
     }
 
-    /// The point of this piece's curve at a parameter.
     fn point_at(&self, parameter: f64) -> Point2 {
         match self.curve {
             LoopCurve::Line { start, end } => Point2::new(
@@ -1383,8 +1276,6 @@ impl<'a> Piece<'a> {
     }
 }
 
-/// Orient a ring's pieces so that each one ends where the next one starts
-/// and the last ends where the first starts.
 fn orient(pieces: &mut [Piece<'_>]) -> Option<()> {
     let count = pieces.len();
     if count < 2 {
@@ -1397,9 +1288,6 @@ fn orient(pieces: &mut [Piece<'_>]) -> Option<()> {
     }
     for piece in pieces.iter_mut() {
         let [low, high] = piece.range;
-        // A traversal start at the upper end runs the piece backwards. The
-        // ends are compared as points: an angle a hair below the lower end
-        // would read as nearly a full turn above it.
         let start = piece.ends[0];
         piece.reversed =
             distance(start, piece.point_at(high)) < distance(start, piece.point_at(low));
@@ -1425,8 +1313,6 @@ fn polar_point(curve: LoopCurve, angle: f64) -> Point2 {
     }
 }
 
-/// The curves of a closed loop as an oriented chain that starts along the
-/// first curve.
 fn chain(curves: &[&ReadEntity]) -> Option<Vec<CurveUse>> {
     let use_ = |entity: &ReadEntity, reversed| CurveUse {
         entity: entity.id.clone(),
@@ -1469,8 +1355,6 @@ fn chain(curves: &[&ReadEntity]) -> Option<Vec<CurveUse>> {
     )
 }
 
-/// Whether `curves`, in this order, form one open path: each curve shares an
-/// end with the next, and the two free ends differ.
 fn open_chain(curves: &[&ReadEntity]) -> bool {
     curves
         .iter()
@@ -1479,9 +1363,6 @@ fn open_chain(curves: &[&ReadEntity]) -> bool {
         .is_some_and(|ends| runs(&ends, near).any(|run| !closes(&run, near)))
 }
 
-/// The ends of `curves` in the direction of travel, where each curve starts at
-/// the end of the one before it: from the start of the first curve, then from
-/// its end.
 fn runs<P: Copy>(
     curves: &[[P; 2]],
     near: fn(P, P) -> bool,
@@ -1506,7 +1387,6 @@ fn runs<P: Copy>(
     })
 }
 
-/// Whether a run ends where it starts.
 fn closes<P: Copy>(run: &[[P; 2]], near: fn(P, P) -> bool) -> bool {
     run.first()
         .zip(run.last())
@@ -1517,7 +1397,6 @@ fn near(left: Point2, right: Point2) -> bool {
     distance(left, right) <= EPS_PROFILE_WIRE_POINT_MM
 }
 
-/// The model-space frame of a resolved sketch placement.
 struct SketchFrame {
     origin: Point3,
     normal: Vector3,
@@ -1538,7 +1417,6 @@ impl SketchFrame {
         }
     }
 
-    /// The model point at sketch coordinates `uv`.
     fn point(&self, uv: Point2) -> Point3 {
         Point3::new(
             self.origin.x + uv.u * self.u_axis.x + uv.v * self.v_axis.x,
@@ -1547,7 +1425,6 @@ impl SketchFrame {
         )
     }
 
-    /// Sketch coordinates of a model point that lies in the sketch plane.
     fn uv(&self, point: Point3) -> Option<Point2> {
         let offset = Vector3::new(
             point.x - self.origin.x,
@@ -1559,15 +1436,12 @@ impl SketchFrame {
     }
 }
 
-/// One oriented curve of a profile loop in sketch millimetres.
 #[derive(Debug, Clone, Copy)]
 enum LoopCurve {
     Line {
         start: Point2,
         end: Point2,
     },
-    /// Counterclockwise from `start_angle` through `sweep`, negated when the
-    /// loop runs the arc backwards.
     Arc {
         center: Point2,
         radius: PositiveLength,
@@ -1629,7 +1503,6 @@ impl LoopCurve {
         })
     }
 
-    /// The curve as a bounded segment; a circle runs one turn from angle zero.
     fn segment(self) -> PlanarSegment {
         match self {
             Self::Line { start, end } => PlanarSegment::Line { start, end },
@@ -1657,7 +1530,6 @@ impl LoopCurve {
         self.segment().ends().into()
     }
 
-    /// The point halfway along the curve.
     fn middle(self) -> Point2 {
         match self {
             Self::Line { start, end } => {
@@ -1673,7 +1545,6 @@ impl LoopCurve {
         }
     }
 
-    /// Whether `point` lies on the curve.
     fn touches(self, point: Point2) -> bool {
         self.segment().distance(point) <= EPS_PROFILE_WIRE_POINT_MM
     }
@@ -1690,7 +1561,6 @@ fn distance(left: Point2, right: Point2) -> f64 {
     (left.u - right.u).hypot(left.v - right.v)
 }
 
-/// Whether a closed loop winds around a point off the loop.
 fn encloses(curves: &[LoopCurve], point: Point2) -> bool {
     loop_winding(point, curves.iter().map(|curve| curve.segment())) != 0
 }

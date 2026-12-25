@@ -231,9 +231,9 @@ the record grammar does not identify one construction.
 
 **Known.** `asm.md` §6.3 `rot_spl_sur` gives the profile curve, axis, and solved surface. In an `int_int_cur` whose support is such a surface, the support pcurve stores the conic angle of the profile `ellipse` as U and the right-handed revolution angle about the stored axis direction as V. The solved surface uses rational quadratic arcs whose knots are the same angles; between knots its parameter is not the angle. With an oblate profile `ellipse`, the support pcurve evaluated on the solved surface misses the intcurve end points by distances such as 0.065 mm and 0.104 mm, and by less than `1e-8` mm when the same parameters are evaluated on the exact revolution or mapped through the half-angle relation of each rational arc.
 
-**Need.** The support contract and the pcurve evaluation require the exact construction. The decoder can state the exact revolution with a conic directrix, but a direct procedural carrier cannot keep the solved surface and its fit tolerance, and a procedural carrier with a solved cache evaluates on the cache.
+**Need.** The decoder states the exact revolution, with the circle or ellipse in its stored angle as the directrix, beside the solved surface. A support pcurve keeps the parameters of the construction, but a procedural carrier with a solved cache evaluates on the cache. A writer that states only the solved surface maps the pcurves of a revolution into the cache parameters. A `sum_spl_sur` with an `ellipse` operand has the same difference, and no writer maps its pcurves.
 
-**Conflict.** `cad-ir.md` reads `cache_fit_tolerance` as the deviation between the construction and its solved carrier at the same parameters. These solved surfaces agree with the construction in position, not in parameters. The model needs a decision: retain such a cache without evaluation precedence, map pcurves into the cache parameters, or keep the support pcurve out of the contract.
+**Conflict.** `cad-ir.md` reads `cache_fit_tolerance` as the deviation between the construction and its solved carrier at the same parameters. These solved surfaces agree with the construction in position, not in parameters, so the stored tolerance does not bound the deviation that this text defines. The model needs a decision: retain such a cache without evaluation precedence, or define the tolerance as a distance in position.
 
 ### GC-41. Origin of the `helix_int_cur` apex term
 
@@ -245,11 +245,11 @@ the record grammar does not identify one construction.
 
 ### GC-42. Profile angle of a `helix_spl_circ`
 
-**Question.** Which point of the profile circle does a profile parameter `u` select, and what does the angle stored before the path control?
+**Question.** What does the angle stored before the path of a `helix_spl_circ` control, and does the profile angle keep its origin when that angle, the apex factor, or the path start is not zero, or when the path runs downward?
 
-**Known.** `asm.md` §6.3 `helix_spl_circ` gives the swept circle. The stored angle is `0`, `π`, or `-π`. The map `u ↦ C(t)+r·(-cos(u+a)·ρ̂(t)+sin(u+a)·n)`, with `a` the stored angle and `ρ̂(t)` the unit vector of `ρ(t)`, puts the pcurves of helix and spline edges on their edges. It puts some pcurves of circular cap edges a quarter or half turn away from their edges. On coil faces with `a=0`, a zero apex factor, and a path interval starting at `t=0`, every trim pcurve endpoint, including the `u=±π` ends of the circular cap-edge pcurves, maps onto its edge vertex, and `u=±π` gives the outer seam helix at distance `|major|+r` from the axis.
+**Known.** `asm.md` §6.3 `helix_spl_circ` gives the chart `S(u,t)` for a stored angle of zero, a positive radius, a zero apex factor, and an interval `[0,b]` with `b≥0` for both path intervals, on right-handed and left-handed paths. The stored angle is `0`, `π`, or `-π`. The map `u ↦ C(t)+r·(-cos(u+a)·ρ̂(t)+sin(u+a)·n)`, with `a` the stored angle, puts the pcurves of helix and spline edges on their edges. Outside the conditions of the chart it puts some pcurves of circular cap edges a quarter or half turn away from their edges.
 
-**Need.** A writer that emits pcurves on this surface needs the map. A rule that also holds for the cap-edge pcurves settles it.
+**Need.** A surface with a stored angle of `π` or `-π`, one with a path that starts at a nonzero angle or runs downward, and one with a nonzero apex factor, each with the other two values zero and with its cap-edge pcurves and edges, separate the three effects. A negative radius needs the same evidence.
 
 ### GC-43. Tangential and apex terms of a `helix_spl_line` profile
 
@@ -562,7 +562,7 @@ projection.
 
 **Question.** What do the extension integer of the extended entity prefix and the `body` integer before the first lump encode (`asm.md` §2.4 "A record whose fields 1 and 2")?
 
-**Known.** The extension integer is `-1` in each record that carries the extended prefix. A `transform` record stores the attribute reference and the entity-id integer, then its matrix. The `body` integer is `0`. The decoder removes both integers before it reads the §5.2 fields, retains the kernel record, and charges `ironcad.body.extensions-retained`.
+**Known.** The extension integer is `-1` in each record that carries the extended prefix. A `transform` record stores the attribute reference and the entity-id integer, then its matrix. The `body` integer is `0`. The decoder removes both integers before it reads the §5.2 fields. An integer with another value charges one loss for the stream (`ironcad.body.extensions-retained`, `source.record-extensions-unprojected` of the `sat` and `alibre` codecs); IronCAD then retains the kernel record, and a bare ACIS file its complete stream.
 
 **Need.** Save a body with a pattern, a body with several lumps, and a body after a boolean operation. Compare the extension integers and the `body` integer.
 

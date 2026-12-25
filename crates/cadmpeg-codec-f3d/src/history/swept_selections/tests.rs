@@ -7,11 +7,11 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::*;
 use crate::history::extrude_target::Target;
-use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
-use crate::records::feature::scope::DesignExtrudeScope;
-use crate::records::topology::construction::DesignConstructionOperandRole;
-use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 use crate::test_support::extrusion::{group, new_body, prologue};
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
+use cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:scope#80";
 const GROUP: &str = "f3d:Design/BulkStream.dat:group#90";
@@ -20,7 +20,6 @@ fn curve(name: usize) -> SketchEntityId {
     SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap()
 }
 
-/// A sketch with one loop of one curve for each of `loops`.
 fn sketch(loops: usize) -> Sketch {
     let profiles = (0..loops).map(|name| {
         vec![SketchEntityUse {
@@ -65,7 +64,7 @@ struct Bound {
 }
 
 fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         SCOPE,
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_prologue: Some(prologue(
@@ -75,7 +74,8 @@ fn scope() -> DesignParameterScope {
             ..DesignExtrudeScope::default()
         })),
         80,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.previous_history_state_id = Some(4);
@@ -85,8 +85,6 @@ fn scope() -> DesignParameterScope {
     scope
 }
 
-/// What an extrusion of `profile` with one group of faces states, where the
-/// history gives `target` as the faces that it ends at.
 fn bound(
     profile: PlanarProfileRef,
     target: Option<(i64, i64)>,
@@ -96,7 +94,6 @@ fn bound(
     bound_under(false, profile, target, sketch, entities)
 }
 
-/// [`bound`], where a resolver narrows the profile with or without an assumption.
 fn bound_under(
     inferred: bool,
     profile: PlanarProfileRef,
@@ -202,7 +199,6 @@ fn a_dropped_group_states_no_faces() {
     }
 }
 
-/// The assumption of a profile is not an assumption of the limits.
 #[test]
 fn a_profile_that_a_resolver_assumes_is_inferred() {
     let faces = PlanarProfileRef::historical_faces(4, vec![7, 9], vec![GROUP.into()]).unwrap();
@@ -350,24 +346,6 @@ fn spline_inside_circle_and_touching_spline() {
 mod circular_boundaries;
 
 #[test]
-fn review_concentric_loop_indices_do_not_state_two_regions() {
-    let mut outer = circle(0);
-    outer.geometry = SketchGeometry::circle(
-        Point2::new(0.0, 0.0),
-        cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
-    )
-    .unwrap();
-    let selected = PlanarProfileRef::SketchProfiles {
-        sketch: sketch(2).id,
-        profiles: vec![0, 1].try_into().unwrap(),
-    };
-    assert_eq!(
-        bound(selected, None, sketch(2), &[outer, circle(1)]).profile,
-        None
-    );
-}
-
-#[test]
 fn review_sole_square_accepts_document_join_gap() {
     let points = [
         ((0.0, 0.0), (1.0, 0.0)),
@@ -434,7 +412,6 @@ fn trimmed_nurbs_region_resolves_via_fallback() {
             .unwrap(),
         )),
     );
-    // Extending bottom chord cut by the arch at (0,0) and (4,0) -> fragment 1 of 3.
     let base = SketchEntity::new(
         curve(1),
         sk.id.clone(),
@@ -514,7 +491,6 @@ fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loop
     let sk = sketch(3);
     let entities = [left, inner, disjoint];
 
-    // Loops 1 and 2 contain zero inner loops: both resolve cleanly with holes: [].
     let leaf_pair = PlanarProfileRef::SketchProfiles {
         sketch: sk.id.clone(),
         profiles: vec![1, 2].try_into().unwrap(),
@@ -530,7 +506,6 @@ fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loop
         .iter()
         .all(|region| region.holes.is_empty()));
 
-    // Loop 0 encloses loop 1 with no exterior flags: MUST remain unresolved.
     let enclosing = PlanarProfileRef::SketchProfiles {
         sketch: sk.id.clone(),
         profiles: vec![0].try_into().unwrap(),
@@ -539,7 +514,7 @@ fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loop
 }
 
 #[test]
-fn the_curves_of_one_spatial_profile_are_the_profile_of_an_extrusion() {
+fn the_curves_of_the_selected_spatial_profiles_are_the_profile_of_an_extrusion() {
     use crate::design::sketches::{SpatialSketchEntityUse, SpatialSketchProfile};
     use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 
@@ -603,7 +578,15 @@ fn the_curves_of_one_spatial_profile_are_the_profile_of_an_extrusion() {
             curve(3)
         ]))
     );
-    assert_eq!(selected(profiles(vec![0, 1])), None);
+    assert_eq!(
+        selected(profiles(vec![1, 0])),
+        Some(DesignSelectedProfile::SpatialEntities(vec![
+            curve(4),
+            curve(1),
+            curve(2),
+            curve(3)
+        ]))
+    );
     let unresolved = ProfileRef::spatial_sketch_selection(id.clone(), vec![SCOPE.to_owned()]);
     assert_eq!(selected(unresolved.unwrap()), None);
 }

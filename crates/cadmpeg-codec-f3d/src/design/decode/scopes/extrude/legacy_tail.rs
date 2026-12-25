@@ -9,15 +9,12 @@ use super::{extrude_distance_tail, member_slots_end};
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::layout::current_extrude_non_target_extent_pair as extent_pair;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeDistanceTail, DesignExtrudeExtent, DesignExtrudePrologue,
 };
 
-/// The places of the measurement word after the first-side extent: with an
-/// absent and with a present side-two taper slot.
 const MEASUREMENTS: [usize; 2] = last_words(MARKED_REFERENCE_LEN);
 
-/// The travel direction of the distance extents whose tail is read.
 fn direction(extent: Option<DesignExtrudeExtent>) -> Option<u32> {
     match extent? {
         DesignExtrudeExtent::OneSidedDistance => Some(ONE_SIDED),
@@ -26,9 +23,6 @@ fn direction(extent: Option<DesignExtrudeExtent>) -> Option<u32> {
     }
 }
 
-/// `prologue` with the distance tail that its scope stores, when it states a
-/// symmetric distance with a legacy shifted layout, or a one-sided distance
-/// with an opaque word in its target-option field.
 pub(super) fn with_distance_tail(
     mut prologue: DesignExtrudePrologue,
     bytes: &[u8],
@@ -93,8 +87,6 @@ fn read_tail(
     )
 }
 
-/// Whether the distance tail of `prologue` stands where
-/// [`with_distance_tail`] reads it, before the scope reference count.
 pub(crate) fn distance_tail_admitted(
     prologue: DesignExtrudePrologue,
     reference_count_offset: u64,
@@ -119,6 +111,3 @@ pub(crate) fn distance_tail_admitted(
             .checked_add(4)
             .is_some_and(|end| end <= reference_count_offset)
 }
-
-#[cfg(test)]
-mod tests;

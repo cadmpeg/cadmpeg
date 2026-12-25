@@ -28,6 +28,7 @@ use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use crate::ids::{LoopId, SurfaceId, VertexId};
 use crate::index::{ModelIndex, StandardIndex};
+use crate::math::minimum;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::topology::{Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, Sense};
@@ -140,8 +141,6 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         self.index.surfaces(surface.as_str(), StandardIndex)
     }
 
-    /// The distance within which a point lies at a vertex of `edge`, whose
-    /// vertices have the tolerances `vertices`.
     fn allowance(&self, edge: &Edge, vertices: [Option<f64>; 2]) -> f64 {
         edge.tolerance
             .map(crate::scalar::PositiveLength::get)
@@ -371,7 +370,6 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         Ok(Some(EndMisses::new([first, second], [start, end])))
     }
 
-    /// The edge curve point at the middle of the stated edge interval.
     fn edge_middle(&self, edge: &Edge) -> Result<Option<Point3>, ResourceLimit> {
         if !matches!(edge.carrier, EdgeCarrier::Bounded(..)) {
             return Ok(None);
@@ -379,8 +377,6 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         self.edge_point(edge, 0.5)
     }
 
-    /// The edge curve point at `fraction` of the edge interval, which is one
-    /// traversal of the curve for a closed edge that states none.
     fn edge_point(&self, edge: &Edge, fraction: f64) -> Result<Option<Point3>, ResourceLimit> {
         let Some(curve) = edge
             .curve()
@@ -410,7 +406,6 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         self.index.vertex_position(id.as_str()).copied()
     }
 
-    /// The surface point of the pcurve at `parameter`.
     fn surface_point(
         &self,
         surface: &Surface,
@@ -435,9 +430,6 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         .map(crate::units::FinitePoint3::get))
     }
 
-    /// The pcurve parameter of the surface parameters of `point`. A line takes
-    /// the period lift of those parameters nearest the line, over the angular
-    /// surface parameters.
     fn vertex_parameter(
         &self,
         surface: &SurfaceGeometry,
@@ -562,50 +554,17 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
                 .surface_point(surface, geometry, parameter)?
                 .map_or(f64::INFINITY, |at| Point3::distance(at, point)))
         };
-        let samples = f64::from(LINE_VERTEX_SAMPLES);
-        let sample = |index: u16| span[0] + (span[1] - span[0]) * f64::from(index) / samples;
-        let mut nearest: Option<(u16, f64)> = None;
-        for index in 0..=LINE_VERTEX_SAMPLES {
-            let at = distance(sample(index))?;
-            if at.is_finite() && nearest.is_none_or(|(_, best)| at < best) {
-                nearest = Some((index, at));
-            }
-        }
-        let Some((index, _)) = nearest else {
-            return Ok(None);
-        };
-        let mut low = sample(index.checked_sub(1).unwrap_or(index));
-        let mut high = sample(
-            index
-                .checked_add(1)
-                .filter(|next| *next <= LINE_VERTEX_SAMPLES)
-                .unwrap_or(index),
-        );
-        let mut inner = [
-            high - GOLDEN_SECTION_RATIO * (high - low),
-            low + GOLDEN_SECTION_RATIO * (high - low),
-        ];
-        let mut at = [distance(inner[0])?, distance(inner[1])?];
-        for _ in 0..LINE_VERTEX_REFINEMENTS {
-            if at[0] <= at[1] {
-                high = inner[1];
-                inner[1] = inner[0];
-                at[1] = at[0];
-                inner[0] = high - GOLDEN_SECTION_RATIO * (high - low);
-                at[0] = distance(inner[0])?;
-            } else {
-                low = inner[0];
-                inner[0] = inner[1];
-                at[0] = at[1];
-                inner[1] = low + GOLDEN_SECTION_RATIO * (high - low);
-                at[1] = distance(inner[1])?;
-            }
-        }
-        Ok(Some(0.5 * (low + high)))
+        let nearest = minimum::sampled(
+            span,
+            LINE_VERTEX_SAMPLES,
+            LINE_VERTEX_REFINEMENTS,
+            f64::NEG_INFINITY,
+            distance,
+        )?;
+        Ok(nearest.map(|nearest| nearest.parameter))
     }
 }
 
-/// `along_edge`, a sense along the edge of `coedge`, as a sense along the coedge.
 fn along_coedge(along_edge: Sense, coedge: &Coedge) -> Sense {
     match along_edge {
         Sense::Forward => coedge.sense,
@@ -613,7 +572,6 @@ fn along_coedge(along_edge: Sense, coedge: &Coedge) -> Sense {
     }
 }
 
-/// The surface that `pcurve` states for itself.
 fn support(pcurve: &Pcurve) -> Option<&SurfaceId> {
     match &pcurve.metadata {
         PcurveMetadata::General { form } => form.support_surface.as_ref(),
@@ -621,25 +579,18 @@ fn support(pcurve: &Pcurve) -> Option<&SurfaceId> {
     }
 }
 
-/// The fit tolerance of `pcurve`, zero where it states none.
 fn fit_tolerance(pcurve: &Pcurve) -> f64 {
     pcurve
         .fit_tolerance()
         .map_or(0.0, crate::geometry::legacy_cache::FitTolerance::get)
 }
 
-/// The equal steps at which a closed curve, or each curve of a closed chain, is
-/// sampled for the sense in which it turns.
 const CLOSED_CURVE_STEPS: u8 = 8;
 
-/// The fractions of a curve before each of its [`CLOSED_CURVE_STEPS`].
 fn closed_curve_fractions() -> impl Iterator<Item = f64> {
     (0..CLOSED_CURVE_STEPS).map(|step| f64::from(step) / f64::from(CLOSED_CURVE_STEPS))
 }
 
-/// Twice the vector area of the polygon through `points` of a closed curve. It
-/// keeps its direction where the traversal starts at another point of the curve.
-/// `None` where a point has no value.
 fn doubled_area(
     points: impl Iterator<Item = Result<Option<Point3>, ResourceLimit>>,
 ) -> Result<Option<Vector3>, ResourceLimit> {
@@ -657,21 +608,10 @@ fn doubled_area(
     Ok(Some(area))
 }
 
-/// The equal steps over which a line pcurve inside the knot rectangle of a
-/// B-spline surface is sampled for the parameter nearest a vertex.
-const LINE_VERTEX_SAMPLES: u16 = 64;
+const LINE_VERTEX_SAMPLES: u32 = 64;
 
-/// The golden-section steps that refine the line parameter nearest a vertex
-/// between the neighbours of the nearest sample.
-const LINE_VERTEX_REFINEMENTS: u16 = 96;
+const LINE_VERTEX_REFINEMENTS: u32 = 96;
 
-/// The ratio by which one golden-section step shrinks its bracket.
-const GOLDEN_SECTION_RATIO: f64 = 0.618_033_988_749_894_8;
-
-/// Whether each surface parameter of `surface` is an angle, which repeats
-/// with period 2π. A plane and a B-spline surface take lengths and knot
-/// parameters; a cylinder and a cone take an angle and a length; a sphere and
-/// a torus take two angles.
 fn angular_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
     match surface.solved() {
         Some(SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_)) => [true, false],
@@ -680,15 +620,10 @@ fn angular_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
     }
 }
 
-/// The parameter-space distance from a line pcurve within which the unlifted
-/// vertex parameters lie on the line.
 const EPS_LINE_PARAMETER_ACROSS: f64 = 1.0e-9;
 
-/// The angular period lifts a line pcurve's vertex parameters may take; the
-/// unlifted parameters come first.
 const PERIOD_LIFTS: [f64; 3] = [0.0, -TAU, TAU];
 
-/// The interval over which a spline or a trimmed pcurve has points.
 pub(super) fn finite_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let domain = match geometry {
         PcurveGeometry::Nurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
@@ -709,7 +644,6 @@ pub(super) fn finite_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     Some(domain.endpoints())
 }
 
-/// The interval in ascending order, when it is finite and nonempty.
 fn ascending([first, second]: [f64; 2]) -> Option<[f64; 2]> {
     (first.is_finite() && second.is_finite() && first != second)
         .then(|| [first.min(second), first.max(second)])

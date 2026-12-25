@@ -17,8 +17,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{CanonicalText, Expression, ExpressionDialect, Neutral, Node};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ops::sketch::SketchRelation;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, SketchRelation};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -48,17 +48,10 @@ const NM_TAG_NONE: u32 = 0;
 const NM_TAG_GROUP: u32 = 1;
 const NM_TAG_FEATURE: u32 = 2;
 const NM_TAG_FEATURE_SUB: u32 = 3;
-/// System `Name Manager object` groups omitted from design parameters:
-/// physical properties (3), weld-bead properties (5), mass/inertia properties
-/// (7), and material thermal/mechanical properties (8).
 const NM_SYSTEM_GROUPS: [u32; 4] = [3, 5, 7, 8];
 const NM_SHEET_METAL_GROUP: u32 = 4;
 
-/// `Double Value Object` flag marking a shadow copy mirroring a grouped system
-/// variable when listed with `tag == 0`.
 const DVO_FLAG_SHADOW: u16 = 0x0100;
-/// `Double Value Object` flag marking a numeric sheet-metal quantity rather
-/// than an internal option code.
 const DVO_FLAG_SHEET_NUMERIC: u16 = 0x0200;
 
 const JDIM_MARKER: [u8; 2] = [0x01, 0x00];
@@ -94,10 +87,8 @@ const MAX_ASSOC_TEXT_UNITS: usize = 4096;
 // resource-cap: MAX_JDIM_STR_UNITS = 1
 const MAX_JDIM_STR_UNITS: usize = 128;
 
-/// The tolerance within which two stored numbers are one value.
 const SAME_VALUE_TOLERANCE: f64 = 1e-9;
 
-/// Ownership tag of a `Name Manager object` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum OwnerTag {
     None,
@@ -106,7 +97,6 @@ enum OwnerTag {
     FeatureSub { refs: Vec<u32> },
 }
 
-/// One row of the `Name Manager object` variable table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NameEntry {
     object_id: u32,
@@ -114,7 +104,6 @@ struct NameEntry {
     owner: OwnerTag,
 }
 
-/// One parsed `Assoc subsystem Standard Relation implementation` formula.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RelationFormula {
     output: u32,
@@ -122,7 +111,6 @@ struct RelationFormula {
     text: String,
 }
 
-/// The value of a variable object, in the canonical unit of its quantity.
 #[derive(Debug, Clone)]
 struct ReadValue {
     kind: Option<ValueKind>,
@@ -130,8 +118,6 @@ struct ReadValue {
     comment: Option<String>,
 }
 
-/// Emitted parameter metadata used by formula translation and feature-slot
-/// linking.
 pub(super) struct BoundParam {
     pub(super) id: ParameterId,
     pub(super) kind: Option<ValueKind>,
@@ -146,14 +132,12 @@ impl BoundParam {
         }
     }
 
-    /// Whether the parameter holds the stored value `stored` of `quantity`.
     fn holds(&self, stored: f64, quantity: Quantity) -> bool {
         self.kind == Some(ValueKind::Quantity(quantity))
             && self.value.is_some_and(|value| same_value(stored, value))
     }
 }
 
-/// A variable entry retained for projection into `ir.design.parameters`.
 struct KeptEntry {
     ordinal: u32,
     entry: NameEntry,
@@ -161,12 +145,6 @@ struct KeptEntry {
     read: Option<ReadValue>,
 }
 
-/// Projects named document variables, feature/sketch dimensions, and formula
-/// relations from `cluster` into `ir.design.parameters`.
-///
-/// If the space map, type table, or cluster header fails to parse, returns
-/// `Ok(())` without emitting a duplicate loss (`feature.storage-unread`
-/// already reports unreadable cluster storage).
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
@@ -194,12 +172,14 @@ pub(crate) fn project(
         }
     };
     let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
-    let kept = filter_entries(ctx, cluster, types, entries, losses);
     let existing_features = features_in_scope(ir, definition);
+    let scope_sketches = sketch_profiles_in_scope(ir, &existing_features);
+    let diameters = sketch_diameters(ir, &scope_sketches);
+    let kept = filter_entries(ctx, cluster, types, entries, &diameters, losses);
     if kept.is_empty() {
         if !formulas.is_empty() || !external_links.is_empty() {
             link_sketch_dimensions(
-                &existing_features,
+                &scope_sketches,
                 &BTreeMap::new(),
                 &BTreeMap::new(),
                 &formulas,
@@ -296,7 +276,7 @@ pub(crate) fn project(
         ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
         links::link_feature_inputs(cluster, types, &existing_features, &by_oid, ir, losses);
         link_sketch_dimensions(
-            &existing_features,
+            &scope_sketches,
             &dim_links,
             &by_oid,
             &formulas,
@@ -343,14 +323,12 @@ fn feature_owner(
         .then_some(ParameterOwner::Feature(id))
 }
 
-/// Applies the inclusion filter separating user variables and feature/sketch
-/// dimensions from system-computed properties, shadow copies, enum codes, and
-/// unnamed internal constants.
 fn filter_entries(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     entries: Vec<NameEntry>,
+    diameters: &BTreeMap<u32, f64>,
     losses: &mut Vec<LossNote>,
 ) -> Vec<KeptEntry> {
     let mut seen_names = BTreeSet::new();
@@ -441,7 +419,7 @@ fn filter_entries(
         let read = if is_double {
             read_double_value(object.bytes)
         } else {
-            read_dimension_value(ctx, object.bytes)
+            read_dimension_value(ctx, object.bytes, diameters.get(&entry.object_id))
         };
         if read.is_none() {
             losses.push(SolidEdgeLossCode::ParameterValueUnread.note(format!(
@@ -481,12 +459,24 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     })
 }
 
-fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadValue> {
+/// The value of a `CLSID_JDim` object. The header value of a diameter can be
+/// the radius, so without a trailing value the object has the `diameter` in
+/// millimetres that its sketch dimension agrees on with the circle, and only
+/// without that one its header value.
+fn read_dimension_value(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    diameter: Option<&f64>,
+) -> Option<ReadValue> {
     let kind_byte = *bytes.get(jdim_kind_header::KIND)?;
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
     let raw = match kind_byte {
-        4 | 5 => tail.as_ref().map(|(value, _)| *value).or(primary)?,
+        4 | 5 => tail
+            .as_ref()
+            .map(|(value, _)| *value)
+            .or_else(|| diameter.map(|diameter| diameter / MM_PER_M))
+            .or(primary)?,
         _ => primary.or_else(|| tail.as_ref().map(|(value, _)| *value))?,
     };
     if !raw.is_finite() {
@@ -889,7 +879,6 @@ fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Relatio
     })
 }
 
-/// The unit in which the literal of a stored value is written.
 fn literal_unit(quantity: Quantity, def_units: Option<&UnitSystem>) -> Option<Unit> {
     const MASS: Quantity = Quantity::of(0, 1, 0, 0);
     const VOLUME: Quantity = Quantity::of(3, 0, 0, 0);
@@ -951,8 +940,6 @@ fn build_formula_expression(
     Expression::source(dialect.clone(), &formula.text, placed, [])
 }
 
-/// The input port, from 0, that `text` names as `$n` at its start, with the
-/// length of the name.
 fn port_name(text: &str) -> Option<(usize, usize)> {
     let digits = text.strip_prefix('$')?;
     let end = digits
@@ -964,7 +951,6 @@ fn port_name(text: &str) -> Option<(usize, usize)> {
     ))
 }
 
-/// The parameters that `text` names as input ports, each with its byte range.
 fn placed_references(
     text: &str,
     inputs: &[u32],
@@ -979,9 +965,6 @@ fn placed_references(
         .collect()
 }
 
-/// The tree of `text` as arithmetic of numbers and input ports, where its
-/// operands and its result have the quantities that a value of `kind` takes.
-/// A number has no unit.
 fn arithmetic(
     text: &str,
     inputs: &[u32],
@@ -1022,7 +1005,6 @@ fn arithmetic(
 
 mod links;
 
-/// The input port, from 0, that a formula of one port name states.
 fn single_port(text: &str) -> Option<usize> {
     let body = text.strip_prefix("0E")?.trim();
     let name = body.strip_prefix('=').unwrap_or(body).trim();
@@ -1030,8 +1012,6 @@ fn single_port(text: &str) -> Option<usize> {
     (length == name.len()).then_some(port)
 }
 
-/// Whether two stored numbers are one value: within a relative tolerance
-/// above a magnitude of 1, and within the same absolute one below it.
 fn same_value(left: f64, right: f64) -> bool {
     (left - right).abs() <= SAME_VALUE_TOLERANCE * left.abs().max(right.abs()).max(1.0)
 }
@@ -1056,29 +1036,11 @@ fn apply_formula_to_dim<T>(
     }
 }
 
-/// Binds each sketch dimension constraint whose member object identifier
-/// matches a named `CLSID_JDim` parameter in the same scope when its literal
-/// quantity and value agree.
-///
-/// For an emitted literal sketch dimension whose member object is not in the
-/// `Name Manager object`, binds a direct `0E$1` reference to a kept parameter
-/// when quantity and value agree; reports
-/// other formulas and `0M` external links with one grouped
-/// `parameters.expression-unread` loss per kind.
-fn link_sketch_dimensions(
+fn sketch_profiles_in_scope(
+    ir: &CadIr,
     scope_features: &BTreeSet<FeatureId>,
-    dim_links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,
-    by_oid: &BTreeMap<u32, BoundParam>,
-    formulas: &BTreeMap<u32, RelationFormula>,
-    external_links: &BTreeMap<u32, u32>,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) {
-    if dim_links.is_empty() && formulas.is_empty() && external_links.is_empty() {
-        return;
-    }
-    let scope_sketches: BTreeMap<_, BTreeSet<u32>> = ir
-        .design
+) -> BTreeMap<SketchId, BTreeSet<u32>> {
+    ir.design
         .sketches
         .iter()
         .filter(|sketch| scope_features.contains(&sketch.owner))
@@ -1089,7 +1051,54 @@ fn link_sketch_dimensions(
             )
         })
         .filter(|(_, profiles): &(_, BTreeSet<u32>)| !profiles.is_empty())
-        .collect();
+        .collect()
+}
+
+fn constraint_member(
+    constraint: &SketchConstraint<Planar>,
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+) -> Option<u32> {
+    let profiles = scope_sketches.get(&constraint.sketch)?;
+    let (_, key) = constraint.id.as_str().rsplit_once('#')?;
+    let (profile, member) = key.split_once('-')?;
+    let (profile, member) = (profile.parse::<u32>().ok()?, member.parse::<u32>().ok()?);
+    (profiles.contains(&profile) && constraint.id == constraint_id(profile, member))
+        .then_some(member)
+}
+
+fn sketch_diameters(
+    ir: &CadIr,
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+) -> BTreeMap<u32, f64> {
+    ir.design
+        .sketch_constraints
+        .iter()
+        .filter_map(|constraint| {
+            let SketchRelation::Radial {
+                measure: RadialMeasure::Diameter,
+                value: Dimension::Literal(value),
+                ..
+            } = &constraint.relation
+            else {
+                return None;
+            };
+            Some((constraint_member(constraint, scope_sketches)?, value.get()))
+        })
+        .collect()
+}
+
+fn link_sketch_dimensions(
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+    dim_links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,
+    by_oid: &BTreeMap<u32, BoundParam>,
+    formulas: &BTreeMap<u32, RelationFormula>,
+    external_links: &BTreeMap<u32, u32>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    if dim_links.is_empty() && formulas.is_empty() && external_links.is_empty() {
+        return;
+    }
     if scope_sketches.is_empty() {
         return;
     }
@@ -1099,22 +1108,9 @@ fn link_sketch_dimensions(
         if constraint.name.is_some() {
             continue;
         }
-        let Some(profiles) = scope_sketches.get(&constraint.sketch) else {
+        let Some(member) = constraint_member(constraint, scope_sketches) else {
             continue;
         };
-        let Some((_, key)) = constraint.id.as_str().rsplit_once('#') else {
-            continue;
-        };
-        let Some((profile_s, member_s)) = key.split_once('-') else {
-            continue;
-        };
-        let (Ok(id_profile), Ok(member)) = (profile_s.parse::<u32>(), member_s.parse::<u32>())
-        else {
-            continue;
-        };
-        if !profiles.contains(&id_profile) || constraint.id != constraint_id(id_profile, member) {
-            continue;
-        }
         if let Some((param_id, qty, param_val)) = dim_links.get(&member) {
             match (&mut constraint.relation, *qty) {
                 (

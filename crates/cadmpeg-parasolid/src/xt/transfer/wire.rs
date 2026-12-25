@@ -30,84 +30,51 @@ use crate::xt::project::{
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{Graph, Node};
 
-/// One resolved wire vertex of a transferable wireframe edge.
 pub(crate) struct WireVertexFact {
-    /// Vertex identity.
     pub(crate) vertex: VertexId,
-    /// Position carrier identity.
     pub(crate) point: PointId,
-    /// Model-space position in millimetres.
     pub(crate) position: FinitePoint3,
-    /// Geometric tolerance in millimetres.
     pub(crate) tolerance: Option<f64>,
-    /// Source offset of the VERTEX record.
     pub(crate) offset: usize,
 }
 
-/// The vertices of one wireframe edge.
 pub(crate) enum WireEnds {
-    /// The stored start and end vertices along the curve.
     Stored([WireVertexFact; 2]),
-    /// No stored vertex: the edge is a whole closed curve that starts here.
     Ring(FinitePoint3),
 }
 
-/// One resolved wireframe edge.
 pub(crate) struct WireEdgeFact {
-    /// Edge identity.
     pub(crate) edge: EdgeId,
-    /// Stream-local EDGE identity.
     pub(crate) edge_xmt: u32,
-    /// Emitted curve carrier of the edge and, on a ring edge, its range.
     pub(crate) carrier: EdgeCarrier,
-    /// Vertices of the edge.
     pub(crate) ends: WireEnds,
-    /// Geometric tolerance in millimetres.
     pub(crate) tolerance: Option<f64>,
-    /// Source offset of the EDGE record.
     pub(crate) offset: usize,
 }
 
-/// One resolved wire shell.
 pub(crate) struct WireShellFact {
-    /// Shell identity.
     pub(crate) shell: ShellId,
-    /// Stream-local shell identity.
     pub(crate) shell_xmt: u32,
-    /// Owning region identity.
     pub(crate) region: Option<RegionId>,
-    /// Source offset of the SHELL record.
     pub(crate) offset: usize,
-    /// Transferable wireframe edges.
     pub(crate) edges: Vec<WireEdgeFact>,
-    /// Transferable free vertices.
     pub(crate) vertices: Vec<WireVertexFact>,
 }
 
-/// One resolved wire body.
 pub(crate) struct WireBodyFact {
-    /// Body identity.
     pub(crate) body: BodyId,
-    /// Source offset of the BODY record.
     pub(crate) offset: usize,
-    /// Transferable wire shells.
     pub(crate) shells: Vec<WireShellFact>,
 }
 
-/// The curves a wireframe edge can name.
 #[derive(Default)]
 struct WireCurves {
-    /// The curve carrier of each emitted curve record.
     carriers: BTreeMap<u32, (CurveId, CurveGeometry)>,
-    /// Curve records outside the graph whose sense is negative.
     reversed: BTreeSet<u32>,
-    /// The basis curve and the limits of each `TRIMMED_CURVE`.
     trims: BTreeMap<u32, (u32, [f64; 2])>,
 }
 
 impl WireCurves {
-    /// The carrier that curve record `xmt` leads to, and the limits of the
-    /// first `TRIMMED_CURVE` on the way.
     fn carrier(&self, mut xmt: u32) -> Option<(&CurveId, &CurveGeometry, Option<[f64; 2]>)> {
         let mut limits = None;
         let mut seen = BTreeSet::new();
@@ -123,21 +90,14 @@ impl WireCurves {
     }
 }
 
-/// The wire topology one transmit stream states.
 pub(crate) struct StreamWire {
-    /// Global ordinal of the stream.
     pub(crate) ordinal: usize,
-    /// Bodies with at least one transferable wire shell.
     pub(crate) bodies: Vec<WireBodyFact>,
-    /// Wire bodies with no transferable shell.
     pub(crate) dropped_bodies: usize,
-    /// Wireframe edges with no resolvable endpoint or point.
     pub(crate) dropped_edges: usize,
-    /// Free vertices with no resolvable point.
     pub(crate) dropped_vertices: usize,
 }
 
-/// Resolves the wire topology one transmit stream states.
 pub(crate) fn stream_wire(
     ctx: &DecodeContext<'_>,
     parsed: &ParsedStreams<'_>,
@@ -307,12 +267,6 @@ pub(crate) fn stream_wire(
     }))
 }
 
-/// Resolves one wireframe edge, its curve and its vertices.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a limit stops the evaluation of a ring edge's
-/// curve.
 fn resolve_wire_edge(
     ctx: &DecodeContext<'_>,
     graph: &Graph,
@@ -397,8 +351,6 @@ fn whole_curve(
     Ok(start.map(|start| (carrier, start)))
 }
 
-/// Resolves the stored vertices that the EDGE of FIN `fin_xmt` runs between
-/// along its curve of sense `sense`.
 fn stored_wire_ends(
     graph: &Graph,
     scope: &XtIdScope,
@@ -420,7 +372,6 @@ fn stored_wire_ends(
     ])
 }
 
-/// Resolves one wireframe-edge endpoint vertex and its position point.
 fn resolve_wire_vertex(
     graph: &Graph,
     scope: &XtIdScope,
@@ -444,8 +395,6 @@ fn resolve_wire_vertex(
     })
 }
 
-/// Adds one wire vertex and its position carrier, each unless its identity
-/// already exists.
 fn attach_wire_vertex(
     ir: &mut CadIr,
     annotations: &mut cadmpeg_ir::AnnotationBuilder,
@@ -474,16 +423,11 @@ fn attach_wire_vertex(
     }
 }
 
-/// One Parasolid tolerance in model millimetres, or none when it is absent.
 fn tolerance_millimetres(tolerance: f64) -> Option<f64> {
     (tolerance.is_finite() && tolerance > 0.0 && tolerance != MISSING_TOLERANCE)
         .then_some(tolerance * 1000.0)
 }
 
-/// Emits the wire topology of every decoded stream.
-///
-/// Each wire carries the stream handle its annotations name. A stream that
-/// drops wire material yields one [`XtLoss::WireTopologyNotTransferred`].
 pub(crate) fn attach_wire_topology(
     ir: &mut CadIr,
     annotations: &mut cadmpeg_ir::AnnotationBuilder,

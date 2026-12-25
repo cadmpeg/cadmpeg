@@ -36,26 +36,17 @@ use std::collections::BTreeMap;
 
 use crate::loss::IronCadLossCode;
 
-/// Identity format of the entities that the transmit decode mints.
 const BUILDER_FORMAT: &str = "ironcad:";
 
-/// The B-rep arenas, attributes, loss texts, and given-up parts of one decoded
-/// transmit.
 #[derive(Debug, Default)]
 pub(crate) struct TransmitGeometry {
-    /// Bodies, topology, and carriers in millimetres.
     pub(crate) geometry: Topology,
-    /// Records that retain the transmit bytes of untyped carriers.
     pub(crate) unknowns: Vec<UnknownRecord>,
-    /// The attributes of the bodies and of their topology.
     pub(crate) attributes: Vec<SourceAttribute>,
-    /// The code and the text of the loss of each withheld or assumed record.
     pub(crate) losses: Vec<(IronCadLossCode, String)>,
-    /// The parts of the transmit the decode gives up.
     pub(crate) given_up: Vec<GivenUpPart>,
 }
 
-/// The identity profile of a decoded transmit: one `ironcad:brep` scope.
 struct TransmitIdentity;
 
 impl XtIdentityProfile for TransmitIdentity {
@@ -77,11 +68,9 @@ impl XtIdentityProfile for TransmitIdentity {
     }
 }
 
-/// The identity and annotation profiles of a decoded transmit.
 const PROFILES: XtProfiles<'static> =
     XtProfiles::new(&TransmitIdentity, &ParasolidAnnotationProfile);
 
-/// Decodes the bodies of one native binary Parasolid record.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     bytes: View<'_>,
@@ -228,9 +217,6 @@ fn transmit(
     })
 }
 
-/// The projection policy of the boundary completion: the shared policy, with
-/// the host-composed keys of the derived seams, pcurves and closed-edge
-/// points.
 struct CompletionPolicy(ParasolidProjectionPolicy<'static>);
 
 impl EmittedProjectionHost for CompletionPolicy {
@@ -262,7 +248,6 @@ impl EmittedProjectionHost for CompletionPolicy {
     }
 }
 
-/// Charges each derived entity against the decode budget.
 struct Admission<'a, 'ctx>(&'a DecodeContext<'ctx>);
 
 impl cadmpeg_parasolid::xt::emitted::project::EdgeAdmission for Admission<'_, '_> {
@@ -272,7 +257,6 @@ impl cadmpeg_parasolid::xt::emitted::project::EdgeAdmission for Admission<'_, '_
     }
 }
 
-/// What the boundary completion of a transmit approximated or refused.
 fn completion_messages(
     completion: cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion,
 ) -> Vec<String> {
@@ -307,17 +291,11 @@ fn completion_messages(
     messages
 }
 
-/// The host state of one transmit decode.
 struct TransmitHost {
-    /// Provenance stream of the decoded entities.
     name: StreamName,
-    /// Entity count already charged against the decode budget.
     admitted_entities: u64,
-    /// Whether an unknown record already retains the transmit bytes.
     retained: bool,
-    /// The attribute records of the transmit, until they attach.
     attributes: Vec<StreamAttributes>,
-    /// The attribute records and fields that do not resolve.
     unresolved: Vec<AttributeUnresolved>,
 }
 
@@ -381,10 +359,6 @@ impl XtHostHooks for TransmitHost {
         Ok(())
     }
 
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
-    }
-
     fn retain_stream_data(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -409,8 +383,6 @@ impl XtHostHooks for TransmitHost {
     }
 }
 
-/// Moves every identity of `decoded` into the `ironcad` namespace, under
-/// `namespace` when the scene holds more than one part result.
 pub(crate) fn qualify(
     ctx: &DecodeContext<'_>,
     decoded: TransmitGeometry,
@@ -452,8 +424,6 @@ pub(crate) fn qualify(
     })
 }
 
-/// The identity prefix that replaces the builder's format, under `namespace`
-/// when the scene holds more than one part result.
 pub(crate) fn identity_prefix(namespace: Option<&str>) -> String {
     match namespace {
         Some(namespace) => format!("ironcad:brep/{namespace}/"),
@@ -461,7 +431,6 @@ pub(crate) fn identity_prefix(namespace: Option<&str>) -> String {
     }
 }
 
-/// `message` with each builder identity prefix replaced by `prefix`.
 pub(crate) fn rewrite_message(message: &str, prefix: &str) -> String {
     message.replace(BUILDER_FORMAT, prefix)
 }
