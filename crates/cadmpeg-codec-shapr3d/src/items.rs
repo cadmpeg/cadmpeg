@@ -52,6 +52,7 @@ pub(crate) struct BodyItem {
     pub(crate) visible: Option<bool>,
     pub(crate) color: Option<MaterialColor>,
     pub(crate) material_instance_id: Option<i64>,
+    pub(crate) import_body_id: Option<i64>,
     pub(crate) folder_id: Option<String>,
     /// Unbaked column-major 4x4 transform in meters (`IDENTITY_MAT4` when baked or unchanged).
     pub(crate) unbaked_transform: [f64; 16],
@@ -290,6 +291,7 @@ fn read_history_metadata(
             continue;
         };
         let mut item = BodyItem {
+            import_body_id: inst.import_body_id,
             unbaked_transform: if inst.placement_baked {
                 IDENTITY_MAT4
             } else {
@@ -348,10 +350,11 @@ fn read_legacy_shapes(
     let has_hidden = schema.has_column("Hidden");
     let has_group = schema.has_column("ShapeGroupID");
 
+    let mut index = 0_usize;
     let outcome = db.scan_table("Shapes", |row| {
-        let Some(shape_id) = row.get_text("ShapeID") else {
-            return Ok(());
-        };
+        let shape_id = crate::bodies::shape_key(&row, index);
+        checked_inc(&mut index)?;
+        let raw_shape_id = row.get_text("ShapeID");
         let name = if has_name {
             row.get_text("ShapeName").filter(|s| !s.is_empty())
         } else {
@@ -362,13 +365,21 @@ fn read_legacy_shapes(
         } else {
             None
         };
-        let folder_id = folder_by_solid.get(&shape_id).cloned().or_else(|| {
-            if has_group {
-                row.get_text("ShapeGroupID").filter(|s| !s.is_empty())
-            } else {
-                None
-            }
-        });
+        let folder_id = folder_by_solid
+            .get(&shape_id)
+            .cloned()
+            .or_else(|| {
+                raw_shape_id
+                    .as_deref()
+                    .and_then(|raw| folder_by_solid.get(raw).cloned())
+            })
+            .or_else(|| {
+                if has_group {
+                    row.get_text("ShapeGroupID").filter(|s| !s.is_empty())
+                } else {
+                    None
+                }
+            });
         if name.is_none() {
             checked_inc(&mut items.unnamed_bodies)?;
         }
@@ -379,6 +390,7 @@ fn read_legacy_shapes(
                 visible,
                 color: None,
                 material_instance_id: None,
+                import_body_id: None,
                 folder_id,
                 unbaked_transform: IDENTITY_MAT4,
             },
@@ -694,7 +706,10 @@ pub(crate) fn apply_to_ir(
             }
         }
 
-        if let Some(import_body_id) = source.import_body_id {
+        if let Some(import_body_id) = source
+            .import_body_id
+            .or_else(|| resolved.and_then(|item| item.import_body_id))
+        {
             for (face_id, maybe_face_ident) in &source.faces {
                 let Some(face_ident) = maybe_face_ident else {
                     continue;
@@ -756,8 +771,22 @@ pub(crate) fn apply_to_ir(
         });
     }
 
-    // Ensure root product definition exists whenever bodies or layers are emitted.
-    if !ir.geometry.bodies.is_empty() || !ir.model.presentation_layers.is_empty() {
+    // Attach display units onto the existing root product definition when present.
+    if let Some(existing_root) = ir.model.product_definitions.first_mut() {
+        if let Some(unit) = items.units {
+            existing_root.units = Some(UnitSystem {
+                length: unit.symbol,
+                angle: None,
+                mass: None,
+                time: None,
+            });
+            losses.push(Shapr3dLossCode::DocumentUnitsAssumed.note(format!(
+                "WorkspaceKey.UnitKey {} was mapped to `{}` from grid-density correlation without paired-save verification",
+                unit.unit_key,
+                unit.symbol.name()
+            )));
+        }
+    } else if !ir.geometry.bodies.is_empty() || !ir.model.presentation_layers.is_empty() {
         let root_id = cadmpeg_ir::ids::ProductDefinitionId::from(Identity::compose(
             &cadmpeg_ir::identity_namespace!("shapr3d", "document", "root"),
             0,

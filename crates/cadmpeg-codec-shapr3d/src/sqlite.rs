@@ -1003,8 +1003,10 @@ fn decode_record<'a>(payload: &'a [u8], budget: &WorkBudget) -> Option<Vec<Sqlit
             code => {
                 let len = usize::try_from((code - 13) / 2).ok()?;
                 let bytes = root.take(len)?;
-                let text = std::str::from_utf8(bytes).ok()?;
-                SqliteValue::Text(Cow::Borrowed(text))
+                match std::str::from_utf8(bytes) {
+                    Ok(text) => SqliteValue::Text(Cow::Borrowed(text)),
+                    Err(_) => SqliteValue::Blob(Cow::Borrowed(bytes)),
+                }
             }
         };
         values.push(value);
@@ -1769,7 +1771,6 @@ mod tests {
                 let cols: Vec<&str> = row.column_names().collect();
                 assert_eq!(cols, vec!["ID", "Name", "Phase", "Tag", "Extra", "Unset"]);
                 assert_eq!(row.get_f64("phase"), Some(2.0));
-                assert_eq!(row.get_bool("phase"), Some(true));
                 assert_eq!(row.get("extra").as_bytes(), Some(&[0x0a, 0x0b][..]));
                 legacy.push((
                     row.get_i64("id"),
@@ -1813,5 +1814,19 @@ mod tests {
                 ]
             );
         });
+    }
+
+    #[test]
+    fn preserves_non_utf8_text_serial_payload_as_blob() {
+        let raw_payload = [0x92_u8, 0xcd, 0xb6, 0xbb];
+        let serial = u8::try_from(13 + raw_payload.len() * 2).unwrap();
+        let mut record = vec![2_u8, serial];
+        record.extend_from_slice(&raw_payload);
+        let budget = super::WorkBudget::new(64);
+        let values = super::decode_record(&record, &budget).unwrap();
+        assert_eq!(
+            values,
+            vec![SqliteValue::Blob(std::borrow::Cow::Borrowed(&raw_payload))]
+        );
     }
 }

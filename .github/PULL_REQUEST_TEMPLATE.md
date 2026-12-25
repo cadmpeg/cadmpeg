@@ -6,9 +6,17 @@
 
 ## Breaking change
 
-<!-- Leave empty unless users must change a command, a script, or a stored file.
-     Then write one line per change for cadmpeg users.
-     The release notes list each line under Compatibility. -->
+<!-- Default: leave this section empty. A better or different decode of the same
+     source file is not a breaking change. Neither is a change to loss codes,
+     messages, native records, or optional fields. Describe those in the Summary.
+
+     Add a line only if something that worked in the last release now fails or
+     misleads until the user acts: a changed command or flag, a removed or renamed
+     CADIR or JSON field, a saved file that must be written again, or a public Rust
+     API that no longer compiles. If you cannot name an action, add no line.
+
+     Write one line per action, at most 5. The release notes publish each line:
+     - <what changed since the last release>. Action: <what the user must do>. -->
 
 ## Checklist
 

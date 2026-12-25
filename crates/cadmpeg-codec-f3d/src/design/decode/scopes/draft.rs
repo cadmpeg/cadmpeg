@@ -4,9 +4,6 @@
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::MARKED_REFERENCE_LEN;
-use crate::bytes::{
-    local_reference_target, typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN,
-};
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -19,6 +16,9 @@ use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::{
+    local_reference_target, typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN,
+};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftFlags;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftOperation;
