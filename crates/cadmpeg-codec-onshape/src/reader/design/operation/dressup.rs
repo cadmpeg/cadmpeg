@@ -15,10 +15,10 @@ use cadmpeg_ir::design::options::{
     Hand, NativeOption, NativeOptions, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picked};
-use cadmpeg_ir::scalar::{Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength};
 
 use super::picks::{self, Mapping};
-use super::{bound, signed, Context};
+use super::{bound, positive_length, Context};
 use crate::reader::design::Source;
 use crate::reader::expression;
 use crate::reader::features;
@@ -152,15 +152,7 @@ pub(super) fn fillet(
             "entities names no edges",
         ));
     }
-    let length = |key, role| {
-        signed(
-            source,
-            key,
-            context.owned(source, role),
-            || source.quantity_value(key, PositiveLength::new),
-            false,
-        )
-    };
+    let length = |key, role| positive_length(source, context, key, role);
     if source.peek_flag("isVariable") == Ok(true) {
         if source
             .peek_tag("blendControlType")
@@ -469,15 +461,7 @@ pub(super) fn chamfer(
     source: &Source<'_>,
     context: &Context<'_, '_>,
 ) -> Reading<(FeatureOperation, bool)> {
-    let length = |key, role| {
-        signed(
-            source,
-            key,
-            context.owned(source, role),
-            || source.quantity_value(key, PositiveLength::new),
-            false,
-        )
-    };
+    let length = |key, role| positive_length(source, context, key, role);
     let size = match source.tag("chamferType") {
         None | Some("EQUAL_OFFSETS") => {
             source.usage.account(&[
@@ -747,15 +731,7 @@ pub(super) fn hole(
         _ => return Err("startStyle does not name a supported hole start".into()),
     };
     let owned = |role| context.owned(source, role);
-    let length = |key, role| {
-        signed(
-            source,
-            key,
-            owned(role),
-            || source.quantity_value(key, PositiveLength::new),
-            false,
-        )
-    };
+    let length = |key, role| positive_length(source, context, key, role);
     let style = source.tag("style");
     if style != Some("C_BORE") {
         source.usage.account(&["cBoreDiameter", "cBoreDepth"]);
@@ -837,7 +813,7 @@ pub(super) fn hole(
             (
                 Limit::Amount(bound(
                     owned("Depth"),
-                    source.quantity("holeDepth", Length::new)?,
+                    source.quantity("holeDepth", PositiveLength::new)?.into(),
                 )),
                 Some(bottom),
             )
@@ -981,15 +957,7 @@ fn standard(
                 Hand::Right
             });
             let owned = |role| context.owned(source, role);
-            let length = |key, role| {
-                signed(
-                    source,
-                    key,
-                    owned(role),
-                    || source.quantity_value(key, PositiveLength::new),
-                    false,
-                )
-            };
+            let length = |key, role| positive_length(source, context, key, role);
             option(options, "thread_cosmetic", NativeOption::Bool(cosmetic))?;
             let pitch = get("pitch")
                 .and_then(features::pitch_mm)

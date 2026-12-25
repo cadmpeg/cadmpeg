@@ -25,7 +25,7 @@ use cadmpeg_ir::design::options::{
     Targets, ThinWall,
 };
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
@@ -692,6 +692,21 @@ fn signed<Q>(
     };
     source.usage.account(&[key]);
     Ok(dimension)
+}
+
+/// The size `key`, bound to the parameter of `role` where the feature owns one. A value of zero or
+/// less is refused in both cases. An expression without a value keeps its parameter.
+fn positive_length(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+    key: &'static str,
+    role: &str,
+) -> Reading<Dimension<PositiveLength>> {
+    let literal = || source.quantity_value(key, PositiveLength::new);
+    if source.quantities.contains_key(key) {
+        literal()?;
+    }
+    signed(source, key, context.owned(source, role), literal, false)
 }
 
 /// The length `key`, against its direction where `reverse` is set.

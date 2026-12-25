@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Rows that the stored options of a feature leave without an effect.
+//! Rows that the stored options of a feature leave without an effect, and sizes out of range.
 use crate::loss::OnshapeLossCode;
 use crate::test_support::{fixture, projection, review};
 use cadmpeg_core::json;
@@ -46,6 +46,14 @@ fn evaluated(result: &DecodeResult) -> Vec<&str> {
 fn a_variable_in_a_row_without_effect_names_no_loss() {
     for (name, feature, rows) in [
         (
+            "plate-fillet",
+            "Plate",
+            vec![
+                json!({"parameterId":"hasDraft","value":false}),
+                json!({"parameterId":"draftAngle","expression":"#a","value":0.17}),
+            ],
+        ),
+        (
             "hole-forms",
             "Counterbore",
             vec![json!({"parameterId":"tipAngle","expression":"#a","value":0.17})],
@@ -54,14 +62,6 @@ fn a_variable_in_a_row_without_effect_names_no_loss() {
             "hole-forms",
             "Tapped",
             vec![json!({"parameterId":"cBoreDepth","expression":"#v","value":0.001})],
-        ),
-        (
-            "plate-fillet",
-            "Plate",
-            vec![
-                json!({"parameterId":"hasDraft","value":false}),
-                json!({"parameterId":"draftAngle","expression":"#a","value":0.17}),
-            ],
         ),
     ] {
         let result = with_rows(name, feature, &rows);
@@ -152,4 +152,51 @@ fn an_unused_empty_part_selection_does_not_refuse_a_face_removal_shell() {
         .iter()
         .any(|loss| OnshapeLossCode::ShellNotSupported.matches(loss)));
     review::validate(result);
+}
+
+/// Whether the operation of `feature` is refused over the value of `key`.
+fn refused(result: &DecodeResult, feature: &str, key: &str) -> bool {
+    let subject = format!("subject: {feature}");
+    result.report().losses.iter().any(|loss| {
+        OnshapeLossCode::DesignOperationUnresolved.matches(loss)
+            && loss.message.contains(key)
+            && loss.message.ends_with(&subject)
+    })
+}
+
+#[test]
+fn a_blind_hole_without_a_positive_depth_is_refused() {
+    for expression in ["-5 mm", "0 mm", "-5 * #v"] {
+        let result = with_rows(
+            "hole-forms",
+            "Tapped",
+            &[json!({"parameterId":"holeDepth","expression":expression})],
+        );
+        assert!(
+            refused(&result, "Tapped", "holeDepth"),
+            "{expression}: {:?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
+fn a_size_that_a_variable_drives_to_zero_or_less_is_refused() {
+    for (name, feature, key) in [
+        ("plate-fillet", "Corner round", "radius"),
+        ("hole-forms", "Tapped", "tappedDepth"),
+    ] {
+        for expression in ["0 * #v", "-2 * #v"] {
+            let result = with_rows(
+                name,
+                feature,
+                &[json!({"parameterId":key,"expression":expression})],
+            );
+            assert!(
+                refused(&result, feature, key),
+                "{key} {expression}: {:?}",
+                result.report().losses
+            );
+        }
+    }
 }
