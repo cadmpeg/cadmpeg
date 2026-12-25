@@ -18,6 +18,8 @@ use crate::test_support::test_feature_tree::{
 };
 use crate::test_support::test_parameters::text;
 
+mod holes;
+mod profile_outlines;
 mod withheld_sketches;
 
 pub(super) const PLANE: u8 = 4;
@@ -124,7 +126,7 @@ pub(super) fn integer(entity_id: u8, name: &'static str, value: u8) -> NamedEnti
         .stores(Stored::Integer(value))
 }
 
-fn kind(entity_id: u8, class: &'static str, value: u8) -> NamedEntity {
+pub(super) fn kind(entity_id: u8, class: &'static str, value: u8) -> NamedEntity {
     NamedEntity::new(entity_id, class).stores(Stored::Integer(value))
 }
 
@@ -169,7 +171,7 @@ fn pad_operands(end: [NamedEntity; 3]) -> Vec<NamedEntity> {
     records
 }
 
-fn body(ir: &CadIr) -> (Vec<(&'static str, u32)>, Option<Rollback>) {
+pub(super) fn body(ir: &CadIr) -> (Vec<(&'static str, u32)>, Option<Rollback>) {
     let Container::Ordered {
         members, rollback, ..
     } = container(ir, "catia:", 3)
@@ -217,19 +219,35 @@ fn a_pad_sweeps_its_sketch_between_its_limits() {
 #[test]
 fn a_limit_kind_selects_the_end_of_a_pad() {
     for (stored, end, code) in [
-        (2, "next", CatiaLossCode::DesignLimitKindAssumed),
-        (3, "last", CatiaLossCode::DesignLimitKindAssumed),
-        (6, "last", CatiaLossCode::DesignLimitKindAssumed),
-        (4, "to_plane", CatiaLossCode::DesignLimitKindAssumed),
-        (5, "to_plane", CatiaLossCode::DesignLimitKindAssumed),
-        (7, "native", CatiaLossCode::DesignLimitUnread),
+        (2, "next", None),
+        (3, "last", None),
+        (6, "next", None),
+        (4, "to_plane", None),
+        (5, "to_plane", None),
+        (7, "native", Some(CatiaLossCode::DesignLimitUnread)),
     ] {
         let mut end_limit = limit(10, 12.5, stored);
         end_limit[0] = end_limit[0].clone().one("Init", PLANE);
         let result = user(pad(), pad_operands(end_limit));
-        let limit = operation(result.ir(), USER)["span"]["end"].clone();
+        let op = operation(result.ir(), USER);
+        let limit = op["span"]["end"].clone();
         assert_eq!(limit["kind"], end, "kind {stored}");
-        assert!(has_loss(&result, code, ""), "kind {stored}");
+        let options = &op["native_options"];
+        assert!(options["catia:StartLimitType"].is_null(), "kind {stored}");
+        if stored == 6 {
+            assert_eq!(options["catia:EndLimitType"]["value"]["value"], 6);
+        } else {
+            assert!(options["catia:EndLimitType"].is_null(), "kind {stored}");
+        }
+        assert!(
+            !has_loss(&result, CatiaLossCode::DesignLimitKindAssumed, ""),
+            "kind {stored}"
+        );
+        assert_eq!(
+            has_loss(&result, CatiaLossCode::DesignLimitUnread, ""),
+            code.is_some(),
+            "kind {stored}"
+        );
         match end {
             "to_plane" => assert_eq!(built(&limit["value"]), at("current", &["datum 4"])),
             "native" => assert_eq!(limit["value"], "PrismLimitType 7"),
@@ -835,7 +853,7 @@ fn a_hole_states_its_points_its_depth_and_its_recess() {
         CatiaLossCode::DesignLimitKindAssumed,
         ""
     ));
-    assert!(has_loss(
+    assert!(!has_loss(
         &result,
         CatiaLossCode::DesignHoleRecessAssumed,
         ""
@@ -878,7 +896,7 @@ fn a_countersink_states_the_values_of_its_mode() {
         assert_eq!(held, stated, "mode {mode:?}");
         assert_eq!(
             has_loss(&result, CatiaLossCode::DesignHoleRecessAssumed, ""),
-            !matches!(mode, Some(0 | 2)),
+            !matches!(mode, Some(0..=2)),
             "mode {mode:?}"
         );
     }
@@ -951,6 +969,25 @@ fn a_thread_states_its_size_and_its_length() {
             ""
         ));
     }
+}
+
+#[test]
+fn a_thread_of_an_unread_sense_keeps_its_settled_start() {
+    let result = user(
+        NamedEntity::new(USER, "Thread")
+            .one("FaceLimit", 11)
+            .property("SensThread", Property::Integer(1)),
+        vec![NamedEntity::new(11, "FeatureRSUR")],
+    );
+    let thread = operation(result.ir(), USER);
+    assert!(thread["spec"]["hand"].is_null());
+    assert_eq!(picks(&thread["start"]), input(&["native"]));
+    assert!(thread["native_options"]["catia:SensThread"].is_object());
+    assert!(!has_loss(
+        &result,
+        CatiaLossCode::DesignThreadReadingAssumed,
+        ""
+    ));
 }
 
 #[test]
@@ -1048,7 +1085,7 @@ fn a_hole_states_a_counterdrill_and_a_taper() {
     assert!(neck["depth"].is_null());
 
     let (_, shape, losses) = hole(NamedEntity::new(15, "HoleTaperedType").one("Angle", 18));
-    assert_eq!(losses, [true, false]);
+    assert_eq!(losses, [false, false]);
     assert_eq!(shape["head"]["kind"], "plain");
     assert_eq!(shape["taper"]["kind"], "literal");
     let taper = shape["taper"]["value"].as_f64().expect("an angle");

@@ -80,15 +80,18 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DI-22. Sketch constraints
 
-**Question.** What are the operand and value fields of each dimensional and non-dimensional sketch constraint?
+**Question.** What are the operand and value fields of each remaining dimensional and non-dimensional sketch constraint?
 
-**Known.** `catia.md` §7.3 states the named fields of a compact `ConstraintDYS` payload, the owner of the record, its operands and value, and the relations of types 33 through 38, 40, 42, 44, 45, 46, and 49 through 51. A compact type 33 record with a circle operand stores the distance to an edge of the circle: the distance to the center is the value plus or minus the radius. The fields `CstAttr_Crv1Param` and `CstAttr_Crv2Param` of that record select a `Real` value each: the parameter of the measured point on the first and on the second curve. The parameter tells the side, but a neutral distance has no place for it, so the constraint stays native. An `ftype` name can have the bytes `02 10 AC 96 17 E5 00 00 00 DB 38 3B E9 D3 00 00 00 14`. The operands of that type are two lines or a point and a line, and its value equals the distance of the operands. The difference between that type and type 33 is unknown. A compact payload can also hold `mode` and `Activity` fields. A record that holds one of these fields can agree with the stored geometry.
+**Known.** `catia.md` §7.3 states the named fields of a compact `ConstraintDYS` payload, both stored-identity forms of `ftype` (the entity name and the `09 DC 64 11 00 00 01 1E 35 DC 47 A9` prefixed name whose number is three greater than the constraint type), the owner of the record, its operands and value, the `mode_integer` property (`1` for driving and `2` for driven), the `CstAttr_Orientation` and `CstAttr_Side` sector attributes of type 38, the `CstAttr_Crv1Param` and `CstAttr_Crv2Param` edge-parameter attributes of type 33 with circular operands, and the relations of types 32 through 38, 40, 42, 44, 45, 46, and 49 through 53. A compact payload can also hold `mode` and `Activity` fields and an `activity_boolean` property.
 
 **Need.** We must identify:
 
-- The relations of compact types 52, 53, and 90, of the type name above, and of a compact record that has no `ftype` field.
-- The relations of constraints with an ellipse, spline, or imported three-dimensional operand that is no point, line, or circle.
-- The values of the `mode` and `Activity` fields that state a driving, driven, active, or inactive constraint.
+- The relations of compact type 90, of types 34 `(ellipse, ellipse)`, 35 `(circle, ellipse)`, 40 and 42 `(ellipse, line)`, and 45 `(ellipse, ellipse, line)`, and of a compact record that has no `ftype` field.
+- The constraint types of three prefixed names of `ConstraintDYS.ftype` outside the standard sequence: document `09 DC 64 11 00 00 01 1E 35 DC 47 A1 00 00 00 01` with prefix `AC 96 17 E5 00 00 00 DB 38 3B E9 D3` and number `20` (with two `elts` operands, `values`, and `CstAttr_Dimension`); document `B9 7F 45 76 00 00 1B B0 4E CA 68 E1 00 00 00 03` with prefix `B9 7F 45 76 00 00 09 C4 4E CA 6C 37` and number `517`; and document `B9 7F 45 76 00 00 1B B0 4E CA 68 E1 00 00 00 03` with prefix `9D F1 C8 A2 00 00 2C E8 58 6C D1 AF` and number `49`. The operands of the first are two lines or a point and a line, and its value equals the distance of the operands; the difference from type 33 is unknown.
+- The relations of constraints with a spline or imported three-dimensional operand that is no point, line, circle, or ellipse, and the role of `CstAttr_Crv1Param` and `CstAttr_Crv2Param` on type 36.
+- A neutral representation for the side of a circle in a type 33 distance (the format stores `CstAttr_Crv1Param` and `CstAttr_Crv2Param`, and the neutral distance relation has no side field).
+- A second native statement (such as a differential save pair) confirming that type 32 locks its operand, so `design.sketch-fixed-assumed` can clear.
+- The values of the `mode` and `Activity` fields and the `activity_boolean` property that state an active or inactive constraint (note that `Activity` stores `0` and `activity_boolean` stores `1`, unlike the `Boolean` convention in `catia.md` §7.3).
 
 Each assignment requires exact source identities and independently calibrated values.
 
@@ -99,12 +102,11 @@ Each assignment requires exact source identities and independently calibrated va
 **Known.** `catia.md` §7.3.3 gives the operands of each compact feature class by field name. These operands stay unread:
 
 - The variants of a `GSMSweep`, a `GSMCircle`, a `GSMTranslate`, a `GSMRotate`, and a `GSMFillet` that §7.3.3 does not name.
-- The contours of a profile sketch that a `Pad`, `Pocket`, `Shaft`, `Groove`, `Rib`, `Slot`, or `Stiffener` uses. Its `Profile` record lists only the sketch and no contour. Where §7.3.3 does not prove that the feature uses each contour, the decoder reports `design.profile-contours-assumed`.
-- The activity of a feature. The properties `Activity` and `NewActivity` do not agree with the stored result.
+- The activity of a feature. `NewActivity` does not agree with the stored result. On a solid feature where `Activity` selects a `Boolean` record with value false and `ResultOUT` is `FD <self> ResultIN`, the feature passes its input through and the decoder states `Feature.suppressed` as true with `design.suppression-assumed`. `ResultOUT` pass-through without a false `Activity` record also occurs on sheet-metal holes whose bore remains in the solid, and a false `Activity` record without pass-through does not remove the feature.
 
 The `ResultIN` field of a feature selects a member that the same body lists before it. An operation-named field class of a separator-form record does not establish a feature.
 
-**Need.** One saved part with one feature of each unnamed variant, one inactive feature, and one sketch of two contours used by a `Pad` of one contour and a `Pad` of both contours. Compare the named fields and the properties of each record.
+**Need.** One saved part with one feature of each unnamed variant and one inactive feature of a class other than `Pad` from a different design and release. Compare the named fields and the properties of each record.
 
 ### DI-28. Camera, capture, and annotation relations
 
@@ -154,14 +156,6 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** Saves of one part that differ in one control: a part with one user feature instance in its main body, then the same part with a second instance of the same template. Compare the segments of each `UdfFeature` payload with the entity token of each `Assemble` record whose tool is that instance's body.
 
-### DI-4565. Limit kinds of compact features
-
-**Question.** Which limit does each `PrismLimitType` value other than zero and one state, and which limit does each `HoleLimitType` value other than zero and one state?
-
-**Known.** `catia.md` §7.3.3 reads the `PrismLimitType` values 3 and 6 as the last material, and the values 4 and 5 as the element that `Init` selects. The solid of a feature with the value 3 or 6 can have no material beyond the wall. The two values can state two different limits, such as up to the last face and through all, and the reading does not separate them. The same is true of the values 4 and 5. The value 2 is read as the next face, because its `Init` selects the solid that enters the feature. It reads the `HoleLimitType` values in the same way. A limit record with one of these values also stores a depth, which is a result, does not follow a change of the part, and can be larger or smaller than the current hole. The decoder charges `design.limit-kind-assumed`, and `design.limit-unread` for each other value.
-
-**Need.** One saved part with six pads and six holes that use each limit of the feature dialog. Compare the stored value with the limit of each feature.
-
 ### DI-4565A. Senses of compact feature operands
 
 **Question.** Which sense do the turn of a revolve, the angle of a rotation, the distance of a translation, the angle of a draft, the directions of a pattern, and the sides of a wall thickness have?
@@ -172,11 +166,11 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 ### DI-4565B. Values of a hole recess
 
-**Question.** Which value gives the diameter of a counterbore? Does the `Mode` one of a `HoleCounterSunkType` record state the depth and the diameter of the cone? At which end of a tapered hole is the bore `Diameter`? Which other classes can the record of a recess have?
+**Question.** Which values does a `HoleCounterDrilledType` record store across designs and releases? Which other classes can the record of a recess have?
 
-**Known.** `catia.md` §7.3.3 gives the values. The `Depth` of a `HoleCounterBoredType` record agrees with the stored solid. Its `Diameter` can agree with the counterbore of the stored solid or be different from it. The `Mode` zero of a countersink states the depth and the angle, and two states the diameter and the angle, and both agree with the cone of the stored solid. The reading of one follows from these two. The cylinder and the cone of a `HoleCounterDrilledType` record agree with the stored solid. The cone of a `HoleTaperedType` record agrees with the stored solid in its angle and its sense. The bore `Diameter` can be at the start or at the bottom of the cone. The decoder transfers these values, and the two values of a countersink that its mode names. It charges `design.hole-recess-assumed`, except for a countersink of the mode zero or two, and `design.hole-recess-unread` for a recess of another class.
+**Known.** `catia.md` §7.3.3 gives the values. A `HoleCounterBoredType` record's `Diameter` and `Depth`, a `HoleTaperedType` record's included `Angle` with bore `Diameter` at the bottom, and countersink modes zero, one, and two transfer without `design.hole-recess-assumed`. A `HoleCounterDrilledType` record is not settled across designs and releases. A `HoleCounterDrilledType` record, and a `HoleCounterSunkType` record without `Mode` or with another value of `Mode`, charge `design.hole-recess-assumed`. A recess of another class charges `design.hole-recess-unread`.
 
-**Need.** One saved part with one counterbored hole, one countersunk hole of each countersink mode, one counterdrilled hole, and one tapered hole with its diameter at each end, then a second save with a larger counterbore diameter. Compare the values with the two solids.
+**Need.** Saved parts from several designs and releases with a counterdrilled hole. Compare the stored values with the section sketch and the solid.
 
 ### DI-4565C. Units of area, volume, mass, and density values
 
@@ -196,11 +190,11 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 ### DI-4565E. Name nodes without a reading
 
-**Question.** What do these nodes of a name mean: the letter `T`, an integer key of a feature without a stored result, a numbered key of a feature other than a pad, a pocket, or a pattern, the key of a `UserPattern`, and the null identity in the first group of a record tree? Do the assumed forms of `catia.md` §7.7 have the elements that the table gives? Which child of a node with several children generates the entity? Which element of a sketch does a node of the sketch without a key, and with a child, name?
+**Question.** What do these nodes of a name mean: a `T` node with more than one child, the keys `1` and `2` of a sheet-metal feature other than `CATSmd_Wall`, a `T` node whose child `E` already carries a key, an integer key of a feature without a stored result, a numbered key of a feature other than a pad, a pocket, a wall, or a pattern, the key of a `UserPattern`, and the null identity in the first group of a record tree? Do the assumed forms of `catia.md` §7.7 have the elements that the table gives? Which child of a node with several children generates the entity? Which element of a sketch does a node of the sketch without a key name when its child is a set with more than one element or a `2DDatum`?
 
-**Known.** `catia.md` §7.7 gives the nodes that the decoder reads. A numbered key without a known role transfers with the role `catia:key:<number>`. A name with an assumed form, or with a part left out, transfers and charges `design.name-form-assumed`. A pattern whose seed is not its first instance has no reading, because the origin of its step numbers is not settled. The decoder keeps the native name for the other nodes and charges `design.names-unstated`.
+**Known.** `catia.md` §7.7 gives the nodes that the decoder reads. A `T` node wraps a `CATSHM_FeatForTopoStorage` node with keys `0`, `1`, or `2` and consumes no `_SpecList` entry. On `CATSmd_Wall`, key `1` selects the profile-plane face and key `2` selects the offset face regardless of `Wall_MaterialDir`; on other sheet-metal features, keys `1` and `2` stay `catia:key:1` and `catia:key:2`. An empty-key sketch node with one projected, intersected, or offset set child resolves to the unique decoded element of that set. A numbered key without a known role transfers with the role `catia:key:<number>`. A name with an assumed form, or with a part left out, transfers and charges `design.name-form-assumed`. A pattern whose seed is not its first instance has no reading, because the origin of its step numbers is not settled. The decoder keeps the native name for the other nodes and charges `design.names-unstated`.
 
-**Need.** One saved part with a rib along a path of two lines, a pad of a sketch with two projected edges, a user pattern of three points, a rectangular pattern whose seed is its second instance, and a shell. Compare the naming report with the faces of the solid.
+**Need.** One saved part with a rib along a path of two lines, a pad of a sketch with two projected edges, a wall on an edge, a bend, a flange, a user pattern of three points, a rectangular pattern whose seed is its second instance, and a shell. Compare the naming report with the faces of the solid.
 
 ### DI-4565F. Definitions of datums and lines
 
@@ -244,19 +238,19 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 ### DI-4565K. Geometry of a stored result
 
-**Question.** Which record holds the geometry of a `GSMMonoDim`, a `GSMZeroDim`, or a `Solid` record that a later feature changes? Which record joins a solid to a `Solid` record where no naming report lists its faces?
+**Question.** Which record holds the geometry of a `GSMMonoDim`, a `GSMZeroDim`, or a `Solid` record that a later feature changes? Which record joins a solid to a `Solid` record where no naming report lists its faces? What do the integers after the first in a tuple key of integers of a `GSMBiDim` or `GSMMonoDim` report member identify?
 
-**Known.** `catia.md` §7.7 joins a body to its result by the tags of its faces. The naming report has a result for each stored result, also for a curve and a point, and the members of that result have kernel tags. The tags of a curve and of a point name no transferred body. A solid that later features change is stored only in its last state. The decoder charges `design.stored-result-unlinked` for a stored result without a body, and `design.stored-result-assumed` where the count of solids alone gives the body.
+**Known.** `catia.md` §7.7 joins a body to its result by the tags of its faces. The naming report has a result for each stored result, also for a curve and a point, and the members of that result have kernel tags. The tags of a curve and of a point name no transferred body; wire bodies carry `cgm-edge-support:` and `cgm-vertex:` tags and are not joined. In `GSMBiDim` and `GSMMonoDim` results, tuple keys appear on edges and vertices rather than faces; the second integer does not consistently match an internal integer-keyed face of the same result, so the decoder does not retain the tuple values or emit a neutral edge name. A solid that later features change is stored only in its last state. The decoder charges `design.stored-result-unlinked` for a stored result without a body, and `design.stored-result-assumed` where the count of solids alone gives the body.
 
-**Need.** One saved part with an isolated curve, an isolated point, and an imported solid that a pocket changes, then a second save with the pocket deleted. Compare the tags of the report with the records of the geometry streams.
+**Need.** One saved part with an isolated curve, an isolated point, a multi-face imported surface body whose border edges are split, and an imported solid that a pocket changes, then a second save with the pocket deleted. Compare the tags and tuple keys of the report with the records of the geometry streams.
 
-### DI-4565L. Sense and first face of a thread
+### DI-4565L. Sense of a thread
 
-**Question.** Which sense does each value of the property `SensThread` state, and which end of the cylinder does `FaceLimit` select?
+**Question.** Which sense does each nonzero value of the property `SensThread` state?
 
-**Known.** `catia.md` §7.3.3 gives the diameters, the pitch, and the depth. The decoder reads the value zero as a right-hand thread, and the face of `FaceLimit` as the face where the thread starts. It keeps another value as an option. A thread has no stored faces, so the solid verifies neither. The decoder charges `design.thread-reading-assumed`.
+**Known.** `catia.md` §7.3.3 gives the diameters, the pitch, the depth, and the start face `FaceLimit`. The decoder reads the value zero as a right-hand thread and keeps any other value as an option. No left-hand thread is verified against stored values, so the decoder charges `design.thread-reading-assumed`.
 
-**Need.** One saved part with one right-hand and one left-hand thread, each shorter than its cylinder, then a second save with the direction of each thread reversed. Compare the values and the selected faces.
+**Need.** One saved part with one right-hand and one left-hand thread, each shorter than its cylinder. Compare the values of `SensThread`.
 
 ### DI-4565M. Mode numbers and values of sheet-metal features
 

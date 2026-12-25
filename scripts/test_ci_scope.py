@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check that CI selection retains dependents and conservatively handles inputs."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -127,11 +128,14 @@ class ScopeTests(unittest.TestCase):
                       body)
 
     def test_one_codec_splits_the_stable_tests(self):
-        for codec in ('f3d', 'sldprt', 'creo', 'solidcraft'):
+        scope = select(ROOT, ['crates/cadmpeg-codec-f3d/src/lib.rs'])
+        self.assertEqual(scope['codec_scope'], ['f3d'])
+        self.assertEqual(scope['test_shards'], ['codec', 'CLI'])
+        for codec in ('sldprt', 'creo', 'solidcraft'):
             with self.subTest(codec=codec):
                 scope = select(ROOT, [f'crates/cadmpeg-codec-{codec}/src/lib.rs'])
                 self.assertEqual(scope['codec_scope'], [codec])
-                self.assertEqual(scope['test_shards'], ['codec', 'CLI'])
+                self.assertEqual(scope['test_shards'], ['workspace'])
         for paths in (['crates/cadmpeg-codec-step/src/lib.rs'],
                       ['crates/cadmpeg-codec-f3d/src/lib.rs', 'crates/cadmpeg-codec-creo/src/lib.rs'],
                       ['crates/cadmpeg-codec-f3d/src/lib.rs', 'crates/cadmpeg/src/main.rs'],
@@ -139,6 +143,66 @@ class ScopeTests(unittest.TestCase):
                       ['.github/workflows/ci.yml']):
             with self.subTest(paths=paths):
                 self.assertEqual(select(ROOT, paths)['test_shards'], ['workspace'])
+
+    def test_layout_tables_fold_into_test_shards_for_rust_prs(self):
+        shards_body, _ = ci_job('test-shards')
+        features_body, features_if = ci_job('features')
+        self.assertIn(
+            "(needs.changes.outputs.layout == 'true' && needs.changes.outputs.rust != 'true')",
+            features_if,
+        )
+        self.assertIn(
+            "      - name: Layout tables\n"
+            "        if: needs.changes.outputs.layout == 'true' && needs.changes.outputs.rust != 'true'\n"
+            "        run: cargo test -q -p cadmpeg-layout-tables",
+            features_body,
+        )
+        self.assertIn(
+            "      - name: Layout tables\n"
+            "        if: needs.changes.outputs.layout == 'true' && matrix.shard != 'codec'\n"
+            "        run: cargo test -q -p cadmpeg-layout-tables",
+            shards_body,
+        )
+        for paths, expected_shards in (
+            (['crates/cadmpeg-codec-f3d/src/lib.rs'], ['codec', 'CLI']),
+            (['crates/cadmpeg-codec-sldprt/src/lib.rs'], ['workspace']),
+            (['crates/cadmpeg-codec-f3d/src/lib.rs', 'crates/cadmpeg-codec-creo/src/lib.rs'], ['workspace']),
+        ):
+            with self.subTest(paths=paths):
+                scope = select(ROOT, paths)
+                self.assertTrue(scope['rust'])
+                self.assertFalse(scope['full'])
+                self.assertTrue(scope['layout'])
+                self.assertEqual(scope['test_shards'], expected_shards)
+                self.assertTrue(any(shard != 'codec' for shard in scope['test_shards']))
+        toml_only = select(ROOT, ['docs/layouts/iges.toml'])
+        self.assertFalse(toml_only['rust'])
+        self.assertFalse(toml_only['full'])
+        self.assertTrue(toml_only['layout'])
+
+    def test_crate_save_key_step_guards_single_codec_scope(self):
+        shards_body, _ = ci_job('test-shards')
+        expected = (
+            "        if: github.event_name == 'pull_request' && needs.changes.outputs.full != 'true'"
+            " && startsWith(needs.changes.outputs.codec_scope, '[\"')"
+            " && !contains(needs.changes.outputs.codec_scope, ',')\n"
+        )
+        self.assertIn(expected, shards_body)
+        for codecs, wanted in (
+            ([], False),
+            (['f3d'], True),
+            (['sldprt'], True),
+            (['f3d', 'sldprt'], False),
+            (['creo', 'f3d'], False),
+        ):
+            raw = json.dumps(codecs, separators=(',', ':'))
+            with self.subTest(codec_scope=raw):
+                self.assertEqual(raw.startswith('["') and ',' not in raw, wanted)
+
+    def test_freecad_interop_skips_draft_prs(self):
+        workflow = (ROOT / '.github/workflows/freecad-interop.yml').read_text()
+        self.assertIn('    types: [opened, synchronize, reopened, ready_for_review]\n', workflow)
+        self.assertIn('    if: github.event.pull_request.draft != true\n', workflow)
 
     def test_cargo_command_preserves_arguments(self):
         self.assertEqual(command(['test', '--doc'], ['cadmpeg-core', 'cadmpeg-ir']),
