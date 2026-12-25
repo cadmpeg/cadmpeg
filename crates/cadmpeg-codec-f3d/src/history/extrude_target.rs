@@ -14,8 +14,10 @@ use super::extrude_face_offset::along_face;
 use super::face_operand_history::OwnNameFace;
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::output_chain::OutputChain;
+use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
+use crate::design::profiles::ProfileRef;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
@@ -26,6 +28,8 @@ use crate::records::topology::{
 
 pub(crate) struct Inputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
+    /// The two places of each group that selects in another occurrence.
+    pub(crate) places: &'a HashMap<String, LimitPlaces>,
     pub(crate) operands: &'a mut [DesignFaceOperand],
     /// The faces that the recipes of operands name, not charged yet.
     pub(crate) own_names: &'a mut Vec<OwnNameFace>,
@@ -88,6 +92,9 @@ fn reconciled(
     else {
         return Ok(None);
     };
+    if other_component::is_elsewhere(native, input.places) {
+        return Ok(None);
+    }
     let Some(state) = super::face_selections::extrude_selection_state(
         scope,
         input.scope_histories,
@@ -197,11 +204,7 @@ fn reconciled(
         .collect();
     let preceding: BTreeSet<_> = prior.iter().copied().filter(admitted).collect();
     let tolerances = (input.linear_tolerance, input.angular_tolerance);
-    let sketch = profile
-        .planar()
-        .and_then(|planar| planar.sketch())
-        .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
-        .map(|sketch| sketch.frame);
+    let sketch = profile_frame(profile, sketches);
     let (selected, contradicting, capped_candidate) = sketch
         .and_then(|SketchFrame { origin, normal, .. }| {
             let sweep = normal.get().scale(travel.sign()?).unit()?;
@@ -222,11 +225,7 @@ fn reconciled(
                 .iter()
                 .copied()
                 .filter(|cap| {
-                    start.is_some_and(|start| {
-                        (cap.normal.dot(sweep).abs() - 1.0).abs() <= input.angular_tolerance
-                            && cap.origin.vector_from(start).dot(sweep).abs()
-                                > input.linear_tolerance
-                    })
+                    start.is_some_and(|start| crosses_travel(cap, start, sweep, tolerances))
                 })
                 .collect();
             let retained_caps = if terminal_caps.is_empty() {
@@ -398,6 +397,25 @@ pub(super) fn share_plane(
     })
 }
 
+/// The frame of the sketch that `profile` lies in.
+fn profile_frame(profile: &ProfileRef, sketches: &[Sketch]) -> Option<SketchFrame> {
+    let id = profile.planar()?.sketch()?;
+    let sketch = sketches.iter().find(|sketch| sketch.id == *id)?;
+    Some(sketch.frame)
+}
+
+/// Whether `cap` lies across the unit direction `sweep` and away from the
+/// plane through `start`.
+fn crosses_travel(
+    cap: &AsmHistoricalPlane,
+    start: Point3,
+    sweep: Vector3,
+    (linear, angular): (f64, f64),
+) -> bool {
+    (cap.normal.dot(sweep).abs() - 1.0).abs() <= angular
+        && cap.origin.vector_from(start).dot(sweep).abs() > linear
+}
+
 /// The transitions from the preceding state to the result state, in order: the
 /// result transition alone when it follows the preceding state, otherwise every
 /// transition of the complete chain.
@@ -507,5 +525,6 @@ fn select_target(
     matching.next().is_none().then_some(selected)
 }
 
+pub(crate) mod other_component;
 #[cfg(test)]
 mod tests;

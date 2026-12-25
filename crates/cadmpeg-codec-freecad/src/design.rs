@@ -71,11 +71,12 @@ mod binder;
 mod body;
 pub(crate) mod cell_content;
 mod chamfer_side;
-pub(crate) mod clone;
+mod clone;
 mod combine;
 mod corner_relief;
 mod curve;
 mod datum;
+pub(crate) mod draft;
 mod dressup;
 mod edge_sizes;
 mod extrude;
@@ -4920,7 +4921,7 @@ fn is_spreadsheet(kind: &str) -> bool {
 }
 
 /// Whether the design reads `object` as a feature by itself: by its class, or
-/// as a clone.
+/// as an object that `Draft` made.
 fn is_feature_object(
     object: &ObjectRecord,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -4928,7 +4929,7 @@ fn is_feature_object(
     is_design_object(&object.type_name)
         || properties_by_owner
             .get(object.id().as_str())
-            .is_some_and(|owned| clone::is_clone(object, owned))
+            .is_some_and(|owned| draft::is_feature(object, owned))
 }
 
 pub(crate) fn is_design_object(kind: &str) -> bool {
