@@ -3,7 +3,7 @@
 //! body without faces, but each of its curves is an entity of its own.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -11,7 +11,7 @@ use cadmpeg_ir::codec::write::without_faces_and_bodies;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{CurveId, PointId};
+use cadmpeg_ir::ids::{CurveId, PointId, VertexId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
@@ -22,9 +22,9 @@ use cadmpeg_ir::CadIr;
 use super::records::TopologyIndex;
 use super::{
     close_point_with_tolerance, closed_edge_full_period, complete_regions, complete_shells,
-    degrade, edge_span, edge_topology_tolerance, finite_or_refusal, flatten_curve,
-    is_decoder_free_geometry_body, ownership, point_position, same_range, solved_curve,
-    vertex_point_id,
+    curve_reference_span, degrade, edge_span, edge_topology_tolerance, finite_or_refusal,
+    flatten_curve, is_decoder_free_geometry_body, ownership, point_position, same_range,
+    solved_curve, vertex_point_id,
 };
 use crate::loss::IgesLossCode;
 
@@ -39,6 +39,8 @@ struct FreeRecords<'ir> {
     curves: Vec<Curve>,
     /// The curves that a composite among `curves` lists, at any depth.
     constituents: Vec<&'ir Curve>,
+    /// The range over which a composite runs each of them that is no composite.
+    ranges: BTreeMap<CurveId, IncreasingParameterInterval>,
     /// The points of the vertices that bound no edge.
     points: Vec<&'ir Point>,
 }
@@ -88,6 +90,7 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
             continue;
         };
         let mut edges = 0_usize;
+        let mut written = 0_usize;
         for member in members {
             match member {
                 ShellMember::WireEdge { id } => {
@@ -95,8 +98,13 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
                     let Some(edge) = index.edges.get(id.as_str()).copied() else {
                         continue;
                     };
-                    match trimmed_carrier(ctx, &index, edge) {
+                    let carrier = trimmed_carrier(ctx, &index, edge).and_then(|curve| {
+                        collect_constituents(ctx, &index, &curve, &mut free)?;
+                        Ok(curve)
+                    });
+                    match carrier {
                         Ok(mut curve) => {
+                            written += 1;
                             // A dependent source entity is not free, but the
                             // curve of this edge is.
                             if source
@@ -105,7 +113,6 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
                             {
                                 curve.source_object = None;
                             }
-                            collect_constituents(&index, &curve, &mut free.constituents);
                             free.curves.push(curve);
                         }
                         Err(error) if degrade::ends_the_write(&error) => return Err(error),
@@ -126,9 +133,9 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
             }
         }
         losses.push(IgesLossCode::WriterWireBodyUnjoined.note(format!(
-            "IGES defines no body without faces: each of the {edges} edge(s) of wire body {} \
-             becomes an independent curve, and the file does not state which curves meet or \
-             belong together",
+            "IGES defines no body without faces: {written} of the {edges} edge(s) of wire body \
+             {} are written, each as an independent curve, and the file does not state which \
+             curves meet or belong together",
             body.id
         )));
         losses.extend(presentation_losses(body));
@@ -139,8 +146,8 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
     }
     let mut document = ir.clone();
     document.geometry = without_bodies(ir, &restated)?;
-    losses.extend(removed_constructions(&ir.geometry, &document.geometry));
     let kept = state(&mut document, free)?;
+    losses.extend(removed_constructions(&ir.geometry, &document.geometry));
     Ok(Restated {
         document: Cow::Owned(document),
         kept,
@@ -148,8 +155,9 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
     })
 }
 
-/// The loss of the constructions and surfaces that `before` holds and `after`,
-/// without the wire bodies, no longer does.
+/// The loss of the constructions, curves, and surfaces that `before` holds and
+/// `after`, with the wire bodies restated, no longer does. A curve of an edge
+/// that has no free curve is charged with the edge.
 fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote> {
     fn gone<'a>(
         before: impl Iterator<Item = &'a str>,
@@ -162,14 +170,28 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
         before.procedural_curves.iter().map(|row| row.id.as_str()),
         after.procedural_curves.iter().map(|row| row.id.as_str()),
     );
+    let on_edges = before
+        .edges
+        .iter()
+        .filter_map(Edge::curve)
+        .collect::<BTreeSet<_>>();
+    let supports = gone(
+        before
+            .curves
+            .iter()
+            .filter(|row| !on_edges.contains(&row.id))
+            .map(|row| row.id.as_str()),
+        after.curves.iter().map(|row| row.id.as_str()),
+    );
     let surfaces = gone(
         before.surfaces.iter().map(|row| row.id.as_str()),
         after.surfaces.iter().map(|row| row.id.as_str()),
     );
-    (curves != 0 || surfaces != 0).then(|| {
+    (curves != 0 || supports != 0 || surfaces != 0).then(|| {
         IgesLossCode::ProceduralReduced.note(format!(
-            "{curves} procedural curve definition(s) of wire bodies, and {surfaces} surface(s) \
-             that only these use, were not written: an edge states the solved form of its curve"
+            "{curves} procedural curve definition(s) of wire bodies, and {supports} curve(s) and \
+             {surfaces} surface(s) that nothing else uses, were not written: an edge states the \
+             solved form of its curve"
         ))
     })
 }
@@ -190,6 +212,9 @@ fn without_bodies(ir: &CadIr, restated: &BTreeSet<&str>) -> Result<Topology, Cod
 fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir ShellMember>> {
     let mut members = Vec::new();
     let mut edges = BTreeSet::new();
+    let placed = |vertex: &VertexId| {
+        vertex_point_id(index, vertex).is_ok_and(|point| index.points.contains_key(point.as_str()))
+    };
     let regions = complete_regions(index.ir, &body.id).ok()?;
     if regions.is_empty() {
         return None;
@@ -209,12 +234,12 @@ fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir Shel
                 let stated = match member {
                     ShellMember::WireEdge { id } => {
                         edges.insert(id)
-                            && index.edges.get(id.as_str()).is_some_and(|edge| {
-                                edge.vertices()
-                                    .all(|vertex| vertex_point_id(index, vertex).is_ok())
-                            })
+                            && index
+                                .edges
+                                .get(id.as_str())
+                                .is_some_and(|edge| edge.vertices().all(placed))
                     }
-                    ShellMember::FreeVertex { id } => vertex_point_id(index, id).is_ok(),
+                    ShellMember::FreeVertex { id } => placed(id),
                     ShellMember::Subd { .. } => false,
                 };
                 if !stated {
@@ -301,23 +326,44 @@ fn trimmed_carrier(
     Ok(trimmed)
 }
 
-/// Adds the curves that `curve` lists as a composite, at any depth.
+/// Adds to `free` the curves that `curve` lists as a composite, at any depth,
+/// each with the range over which the composite runs it. An edge on such a
+/// curve states that range, and leaves with its body.
 fn collect_constituents<'ir>(
+    ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'ir>,
     curve: &Curve,
-    constituents: &mut Vec<&'ir Curve>,
-) {
+    free: &mut FreeRecords<'ir>,
+) -> Result<(), CodecError> {
     let mut found = BTreeSet::new();
+    let mut constituents = Vec::new();
+    let mut ranges = BTreeMap::new();
     let mut pending = listed(curve);
     while let Some(id) = pending.pop() {
         if !found.insert(id.clone()) {
             continue;
         }
-        if let Some(child) = index.curves.get(id.as_str()).copied() {
-            pending.extend(listed(child));
-            constituents.push(child);
+        let Some(child) = index.curves.get(id.as_str()).copied() else {
+            continue;
+        };
+        constituents.push(child);
+        let further = listed(child);
+        if further.is_empty() {
+            let geometry = flatten_curve(solved_curve(child)?)?;
+            let range = curve_reference_span(ctx, index.ir, &id, &geometry)?.range;
+            let range =
+                IncreasingParameterInterval::from_finite_endpoints(range).ok_or_else(|| {
+                    CodecError::malformed(format_args!(
+                        "IGES composite child curve {id} requires a finite non-zero parameter span"
+                    ))
+                })?;
+            ranges.insert(id, range);
         }
+        pending.extend(further);
     }
+    free.constituents.append(&mut constituents);
+    free.ranges.append(&mut ranges);
+    Ok(())
 }
 
 /// The curves that `curve` lists as a composite.
@@ -376,6 +422,13 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
                 .map_err(CodecError::malformed)?;
         }
         geometry.curves.push(curve);
+    }
+    for curve in &mut geometry.curves {
+        if let Some(range) = free.ranges.get(&curve.id) {
+            if !on_edges.contains(&curve.id) {
+                curve.parameter_range = Some(*range);
+            }
+        }
     }
     let mut points = geometry
         .points

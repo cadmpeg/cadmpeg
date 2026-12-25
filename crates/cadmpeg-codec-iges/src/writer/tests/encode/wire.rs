@@ -267,6 +267,104 @@ fn a_composite_edge_of_a_wire_body_is_written_once_with_its_constituents() {
     }
 }
 
+/// An edge of the body trims a constituent of the composite. The composite
+/// keeps that trim, although the edge leaves with the body.
+#[test]
+fn a_composite_edge_of_a_wire_body_keeps_the_trim_of_its_constituent() {
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut decoded = reversed_composite_with_shared_vertex();
+    let (start, middle, end) = {
+        let mut ir = decoded.ir_mut();
+        let geometry = &mut ir.geometry;
+        geometry.bodies[0].name = Some("Owned wire".into());
+        let child = geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id.as_str() == "iges:model:curve#D3")
+            .expect("the constituent");
+        let [low, high] = child.parameter_range.expect("a range").endpoints();
+        let half = low + (high - low) / 2.0;
+        let [middle, end] = [half, high].map(|parameter| {
+            cadmpeg_ir::eval::decode::curve_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &child.geometry,
+                parameter,
+            )
+            .expect("a point of the line")
+        });
+        for curve in &mut geometry.curves {
+            if let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
+                &mut curve.geometry
+            {
+                segments[1].same_sense = true;
+            }
+        }
+        // The edge on the constituent ends at its middle, and so does the
+        // edge on the composite.
+        let child_edge = geometry
+            .edges
+            .iter_mut()
+            .find(|edge| edge.id.as_str() == "test:model:edge#child")
+            .expect("the edge on the constituent");
+        child_edge.carrier =
+            EdgeCarrier::new(child_edge.curve().cloned(), Some([low, half])).expect("a carrier");
+        let vertex = child_edge.ends.as_ref().expect("the ends").end.clone();
+        let composite_edge = geometry
+            .edges
+            .iter_mut()
+            .find(|edge| {
+                edge.curve()
+                    .is_some_and(|curve| curve.as_str() == "iges:model:curve#D5")
+            })
+            .expect("the edge on the composite");
+        let range = composite_edge.param_range().map(|range| {
+            let [first, last] = range.get();
+            [first, last - (high - half)]
+        });
+        composite_edge.carrier =
+            EdgeCarrier::new(composite_edge.curve().cloned(), range).expect("a carrier");
+        let ends = composite_edge.ends.as_mut().expect("the ends");
+        ends.end = vertex.clone();
+        let start = ends.start.clone();
+        let point = |vertex: &cadmpeg_ir::ids::VertexId| {
+            let row = geometry.vertices.iter().find(|row| row.id == *vertex);
+            row.expect("the vertex").point.clone()
+        };
+        let (start, moved) = (point(&start), point(&vertex));
+        for row in &mut geometry.points {
+            if row.id == moved {
+                *row = cadmpeg_ir::topology::Point::new(moved.clone(), middle, None);
+            }
+        }
+        let start = geometry.points.iter().find(|row| row.id == start);
+        let start = start.expect("the point").position();
+        (start, middle, end)
+    };
+    let near = |left: [f64; 3], right: cadmpeg_ir::units::FinitePoint3| {
+        let right = right.get();
+        left.iter()
+            .zip([right.x, right.y, right.z])
+            .all(|(left, right)| (left - right).abs() <= 1.0e-9)
+    };
+    for version in [IgesVersion::V4_0, IgesVersion::V5_3] {
+        let generated = crate::writer::tests::synthesize(decoded.ir(), version).expect("synthesis");
+        assert_eq!(generated.counts.get("102_composite_curve"), Some(&1));
+        let read = decode(generated.bytes);
+        let segments = loose_segments(read.ir());
+        assert!(
+            segments
+                .iter()
+                .any(|[from, to]| near(*from, start) && near(*to, middle)),
+            "{version:?} {segments:?}"
+        );
+        assert!(
+            !segments.iter().flatten().any(|at| near(*at, end)),
+            "{version:?} {segments:?}"
+        );
+    }
+}
+
 #[test]
 fn a_constructed_curve_of_a_wire_body_is_written_in_its_solved_form_with_a_loss() {
     use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
@@ -553,7 +651,11 @@ fn a_wire_body_beside_a_solid_is_written_as_trimmed_curves_in_its_place() {
         expected.sort_by(|left, right| left.partial_cmp(right).expect("finite positions"));
         for version in [IgesVersion::V5_0, IgesVersion::V5_3] {
             let plan = plan_at(version, &ir, None).unwrap();
-            assert_charged(&plan, "iges/writer.wire-body-unjoined", "3 edge(s)");
+            assert_charged(
+                &plan,
+                "iges/writer.wire-body-unjoined",
+                "2 of the 3 edge(s)",
+            );
             assert_charged(
                 &plan,
                 "iges/writer.free-geometry-omitted",
