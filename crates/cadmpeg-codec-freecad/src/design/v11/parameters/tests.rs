@@ -1162,3 +1162,136 @@ fn a_spreadsheet_path_through_a_local_link_takes_the_stored_property_kind() {
         missing
     ));
 }
+
+#[test]
+fn varset_dynamic_scalar_properties_project_as_scope_parameters_and_bind_formulas() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object name="VarSet" type="App::VarSet"/>
+ <Object name="VarSet001" type="App::VarSet"/>
+ <Object name="Box" type="Part::Box"/>
+ <Object name="Sheet" type="Spreadsheet::Sheet"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="VarSet"><Properties Count="8">
+  <Property name="Label" type="App::PropertyString"><String value="Params"/></Property>
+  <Property name="Width" type="App::PropertyLength" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="25"/></Property>
+  <Property name="Offset" type="App::PropertyDistance" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="5"/></Property>
+  <Property name="Slope" type="App::PropertyAngle" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="30"/></Property>
+  <Property name="Count" type="App::PropertyInteger" group="Base" doc="" attr="0" ro="0" hide="0"><Integer value="4"/></Property>
+  <Property name="Scale" type="App::PropertyFloat" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="1.5"/></Property>
+  <Property name="Enabled" type="App::PropertyBool" group="Base" doc="" attr="0" ro="0" hide="0"><Bool value="true"/></Property>
+  <Property name="Title" type="App::PropertyString" group="Base" doc="" attr="0" ro="0" hide="0"><String value="Cabinet"/></Property>
+ </Properties></Object>
+ <Object name="VarSet001"><Properties Count="1">
+  <Property name="Width" type="App::PropertyLength" group="Extra" doc="" attr="0" ro="0" hide="0"><Float value="10"/></Property>
+ </Properties></Object>
+ <Object name="Box"><Properties Count="4">
+  <Property name="Length" type="App::PropertyLength"><Float value="30"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="40"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="3">
+   <Expression path="Length" expression="VarSet.Width + VarSet.Offset"/>
+   <Expression path="Width" expression="VarSet001.Width"/>
+   <Expression path="Height" expression="&lt;&lt;Params&gt;&gt;.Width * 1 + VarSet.Count * 1 mm + 11 mm"/>
+  </ExpressionEngine></Property>
+ </Properties></Object>
+ <Object name="Sheet"><Properties Count="1"><Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="2">
+  <Cell address="A1" content="=VarSet.Width * VarSet.Scale"/>
+  <Cell address="A2" content="=VarSet.Enabled"/>
+ </Cells></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let (ir, losses) = decode_with_losses(document);
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "parameter.dependency-dropped"),
+        "{losses:?}"
+    );
+    let width = parameter(&ir, "fcstd:design:parameter#VarSet:Width");
+    assert_eq!(width.owner, None);
+    assert_eq!(
+        width
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("VarSet.Width")
+    );
+    let width2 = parameter(&ir, "fcstd:design:parameter#VarSet001:Width");
+    assert_eq!(width2.owner, None);
+    assert_eq!(
+        width2
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("VarSet001.Width")
+    );
+    let title = parameter(&ir, "fcstd:design:parameter#VarSet:Title");
+    assert_eq!(title.kind, Some(ValueKind::Text));
+    assert_eq!(
+        title.value,
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Text(
+            "Cabinet".to_owned()
+        ))
+    );
+    let box_len = parameter(&ir, "fcstd:design:parameter#Box:Length");
+    assert_eq!(
+        neutral(box_len),
+        (
+            "$0 + $1".to_owned(),
+            vec![
+                "fcstd:design:parameter#VarSet:Width".to_owned(),
+                "fcstd:design:parameter#VarSet:Offset".to_owned(),
+            ]
+        )
+    );
+}
+
+#[test]
+fn feature_dynamic_scalar_properties_bind_formulas_without_unread_flag_loss() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object name="Prop" type="Part::Feature"/>
+ <Object name="Box" type="Part::Box"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Prop"><Properties Count="3">
+  <Property name="BaseWidth" type="App::PropertyLength" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="120"/></Property>
+  <Property name="Extra" type="App::PropertyDistance" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="5"/></Property>
+  <Property name="ShowHandles" type="App::PropertyBool" group="Handles" doc="" attr="0" ro="0" hide="0"><Bool value="true"/></Property>
+ </Properties></Object>
+ <Object name="Box"><Properties Count="4">
+  <Property name="Length" type="App::PropertyLength"><Float value="125"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="2">
+   <Expression path="Length" expression="Prop.BaseWidth + Prop.Extra"/>
+   <Expression path="Width" expression="Prop.ShowHandles ? 10 mm : 5 mm"/>
+  </ExpressionEngine></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let (ir, losses) = decode_with_losses(document);
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "parameter.dependency-dropped"),
+        "{losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "feature.operand-not-transferred"),
+        "{losses:?}"
+    );
+    let box_len = parameter(&ir, "fcstd:design:parameter#Box:Length");
+    assert_eq!(
+        neutral(box_len),
+        (
+            "$0 + $1".to_owned(),
+            vec![
+                "fcstd:design:parameter#Prop:BaseWidth".to_owned(),
+                "fcstd:design:parameter#Prop:Extra".to_owned(),
+            ]
+        )
+    );
+}

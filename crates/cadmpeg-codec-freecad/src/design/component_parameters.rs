@@ -7,14 +7,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::cell_content::formula::{self, Reference};
 use super::cell_content::{self, CellContent};
 use super::names::Names;
 use super::stored::{StoredParameter, StoredValue};
 use super::{design_identity_text, feature_id, is_feature_object, property};
-use crate::native::{ObjectRecord, PropertyRecord};
+use crate::native::{ObjectRecord, PropertyBody, PropertyRecord};
 
 /// The value of a property, or of one component of it.
 struct Component<'a> {
@@ -25,20 +25,28 @@ struct Component<'a> {
 }
 
 /// The component of the properties `owned` that `path` names, from the
-/// property on: an `App::PropertyBool`, `Base.x`, `.y`, and `.z` of
-/// `Placement` and `AttachmentOffset` as lengths, and `Rotation.Yaw`,
-/// `.Pitch`, `.Roll`, and `.Angle` of `AttachmentOffset` as angles. `FreeCAD`
-/// evaluates a rotation expression in degrees and stores the axis and angle of
-/// the rotation (`PropertyGeo.cpp`).
+/// property on: an `App::PropertyBool`, a dynamic scalar property, `Base.x`,
+/// `.y`, and `.z` of `Placement` and `AttachmentOffset` as lengths, and
+/// `Rotation.Yaw`, `.Pitch`, `.Roll`, and `.Angle` of `AttachmentOffset` as
+/// angles. `FreeCAD` evaluates a rotation expression in degrees and stores the
+/// axis and angle of the rotation (`PropertyGeo.cpp`).
 fn component<'a>(owned: &[&'a PropertyRecord], path: &[&str]) -> Option<Component<'a>> {
     let source = property(owned, path.first()?)?;
     let matrix = || Some(crate::placement::placement_matrix_unreported(source)?.rows());
+    let dynamic = matches!(
+        source.body,
+        PropertyBody::Persisted {
+            dynamic: Some(_),
+            ..
+        }
+    );
     let (value, text) = match path {
         [_] if source.type_name == "App::PropertyBool" => {
             let value = source.sole_flag()?;
             let text = if value { "True" } else { "False" };
             (StoredValue::Boolean(value), text.to_owned())
         }
+        [_] if dynamic => dynamic_component(source)?,
         ["Placement" | "AttachmentOffset", "Base", axis] => {
             let row = ["x", "y", "z"].iter().position(|name| name == axis)?;
             let value = Length::new(matrix()?[row][3])?;
@@ -65,6 +73,37 @@ fn component<'a>(owned: &[&'a PropertyRecord], path: &[&str]) -> Option<Componen
         value,
         text,
     })
+}
+
+fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue, String)> {
+    match source.type_name.as_str() {
+        "App::PropertyLength" | "App::PropertyDistance" => {
+            let text = crate::facts::attribute(source, "Float")?;
+            let value = Length::new(text.parse().ok()?)?;
+            Some((StoredValue::Length(value), text.to_owned()))
+        }
+        "App::PropertyAngle" => {
+            let text = crate::facts::attribute(source, "Float")?;
+            let degrees: f64 = text.parse().ok()?;
+            let value = Angle::new(degrees.to_radians())?;
+            Some((StoredValue::Angle(value), text.to_owned()))
+        }
+        "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
+            let text = crate::facts::attribute(source, "Float")?;
+            let value = FiniteReal::new(text.parse().ok()?)?;
+            Some((StoredValue::Real(value), text.to_owned()))
+        }
+        "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
+            let text = crate::facts::attribute(source, "Integer")?;
+            let value = text.parse::<i64>().ok()?;
+            Some((StoredValue::Integer(value), text.to_owned()))
+        }
+        "App::PropertyString" => {
+            let text = crate::facts::attribute(source, "String")?;
+            Some((StoredValue::String(text.to_owned()), text.to_owned()))
+        }
+        _ => None,
+    }
 }
 
 /// The path of a component below its object, with the `ExpressionEngine`

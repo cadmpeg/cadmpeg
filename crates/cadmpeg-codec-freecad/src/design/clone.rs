@@ -43,11 +43,14 @@ const NO_SHAPE: &str = "its shape or that of its source is not decoded";
 const NO_MATCH: &str = "its stored shape is not that of its source at its placement";
 
 /// Whether `object` is a `Draft` clone outside a CAM job: a
-/// `Part::FeaturePython` whose `Proxy` names the class. A clone with a
-/// `PathResource` is a resource of a job, which the process states.
+/// `Part::FeaturePython` or `Part::Part2DObjectPython` whose `Proxy` names the
+/// class. A clone with a `PathResource` is a resource of a job, which the
+/// process states.
 pub(super) fn is_clone(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    object.type_name == "Part::FeaturePython"
-        && property(properties, "PathResource").is_none()
+    matches!(
+        object.type_name.as_str(),
+        "Part::FeaturePython" | "Part::Part2DObjectPython"
+    ) && property(properties, "PathResource").is_none()
         && property(properties, "Proxy")
             .is_some_and(|proxy| proxy.is_python_class("draftobjects.clone", "Clone"))
 }

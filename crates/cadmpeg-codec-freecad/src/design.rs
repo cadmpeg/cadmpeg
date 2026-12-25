@@ -80,6 +80,7 @@ mod datum;
 pub(crate) mod draft;
 mod dressup;
 mod edge_sizes;
+mod external_projection;
 mod extrude;
 mod feature;
 mod first_feature;
@@ -274,6 +275,8 @@ pub(crate) fn transfer(
         &parent_map,
         (&feature_ordinals, &in_cycle),
     );
+    let external_shapes =
+        external_projection::ExternalShapes::new(ir, properties, payloads, topology, &parent_map);
     let reference_graph = DesignReferenceGraph {
         objects: &by_id,
         properties_by_owner: &properties_by_owner,
@@ -334,7 +337,14 @@ pub(crate) fn transfer(
             append_spreadsheet(ctx, &mut reads, &mut sheets, object, &owned)?;
             Some(ReadOperation::Spreadsheet)
         } else if is_sketch(&object.type_name) {
-            let decoded = parse_sketch(ctx, object, &owned, &mut losses, &mut sketch_losses)?;
+            let decoded = parse_sketch(
+                ctx,
+                object,
+                &owned,
+                &external_shapes,
+                &mut losses,
+                &mut sketch_losses,
+            )?;
             let sketch_id = decoded.stored.id.clone();
             sketch_ids.insert(object.id().as_str(), sketch_id.clone());
             reads.extend(decoded.parameters);
@@ -481,6 +491,7 @@ pub(crate) fn transfer(
         &mut features,
     );
     clone::settle(&ir.geometry, &mut features);
+    append_varset_parameters(ctx, &mut reads, objects, &properties_by_owner)?;
     component_parameters::append(&mut reads, objects, &properties_by_owner, &names)?;
     let read = FileParameters {
         parameters: reads,
@@ -577,12 +588,20 @@ fn read_operation(
     } = *sources;
     let (id, kind) = (object.id().as_str(), object.type_name.as_str());
     Ok(match kind {
-        _ if clone::is_clone(object, owned) => Some(Read::Clone(clone::read(
-            ctx,
-            owned,
-            links,
-            references.properties_by_owner,
-        )?)),
+        _ if clone::is_clone(object, owned) => {
+            if property(owned, "Objects").is_some_and(|objects| objects.links().is_empty())
+                && property(owned, "Shape").is_some()
+            {
+                Some(Read::Stored)
+            } else {
+                Some(Read::Clone(clone::read(
+                    ctx,
+                    owned,
+                    links,
+                    references.properties_by_owner,
+                )?))
+            }
+        }
         _ if bend_wall::is_bend_wall(object, owned) => {
             Some(Read::BendWall(bend_wall::read(ctx, owned, links)?))
         }
@@ -665,7 +684,9 @@ fn read_operation(
             shape_copy::read_offset(ctx, kind, owned, links)?.map(Read::Offset)
         }
         "Part::Mirroring" => shape_copy::read_mirror(ctx, owned, links)?.map(Read::Mirror),
-        "Part::Compound" | "Part::Compound2" if property(owned, "Links").is_none() => {
+        "Part::Compound" | "Part::Compound2"
+            if property(owned, "Links").is_none_or(|links| links.links().is_empty()) =>
+        {
             property(owned, "Shape").map(|_| Read::Stored)
         }
         "Part::Compound" | "Part::Compound2" => {
@@ -1545,6 +1566,136 @@ fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> boo
             .is_some_and(|proxy| proxy.is_python_class("Path.Base.PropertyBag", "PropertyBag"))
 }
 
+/// Appends one scope-level parameter (`owner: None`) for each dynamic scalar
+/// property of every `App::VarSet` object.
+fn append_varset_parameters(
+    ctx: &DecodeContext<'_>,
+    reads: &mut Vec<StoredParameter>,
+    objects: &[ObjectRecord],
+    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+) -> Result<(), CodecError> {
+    for object in objects
+        .iter()
+        .filter(|object| object.type_name == "App::VarSet")
+    {
+        let owned = properties_by_owner
+            .get(object.id().as_str())
+            .map_or(&[][..], Vec::as_slice);
+        for property in owned.iter().copied().filter(|property| {
+            matches!(
+                property.body,
+                PropertyBody::Persisted {
+                    dynamic: Some(_),
+                    ..
+                }
+            )
+        }) {
+            let Some((value, fallback_text)) = dynamic_scalar_value(ctx, property)? else {
+                continue;
+            };
+            let (engine, expression) = match expression_binding(owned, &property.name) {
+                Some((engine, expression)) => (Some(engine), expression),
+                None => (None, fallback_text),
+            };
+            let mut retained = BTreeMap::new();
+            if let Some(native_ref) = engine {
+                retained.insert(
+                    cadmpeg_core::nonblank_literal!("expression_native_ref"),
+                    native_ref,
+                );
+            }
+            reads.push(StoredParameter {
+                id: ParameterId::mint(design_identity_text(
+                    "parameter",
+                    object,
+                    format_args!(
+                        ":{}",
+                        cadmpeg_ir::ids::IdentityKey::encode_segment(&property.name)
+                    ),
+                ))
+                .map_err(CodecError::malformed)?,
+                owner: None,
+                position: u32::try_from(property.order).map_err(|_| {
+                    CodecError::malformed(format_args!(
+                        "FreeCAD ordinal {} exceeds u32",
+                        property.order
+                    ))
+                })?,
+                name: property.name.clone(),
+                expression,
+                value: Some(value),
+                properties: retained,
+                native_ref: Some(property.id.clone()),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Reads a scalar value and its source literal text from a dynamic property.
+pub(super) fn dynamic_scalar_value(
+    ctx: &DecodeContext<'_>,
+    property: &PropertyRecord,
+) -> Result<Option<(StoredValue, String)>, CodecError> {
+    match property.type_name.as_str() {
+        "App::PropertyLength" | "App::PropertyDistance" => {
+            let Some(value) = scalar_value(ctx, property)? else {
+                return Ok(None);
+            };
+            let text = scalar_text(ctx, property, str::to_owned)?
+                .unwrap_or_else(|| format!("{}", value.get()));
+            Ok(Some((
+                StoredValue::Length(Length::from_assigned_real(value)),
+                text,
+            )))
+        }
+        "App::PropertyAngle" => {
+            let Some(value) = scalar_value(ctx, property)? else {
+                return Ok(None);
+            };
+            let Some(angle) = Angle::new(value.get().to_radians()) else {
+                return Ok(None);
+            };
+            let text = scalar_text(ctx, property, str::to_owned)?
+                .unwrap_or_else(|| format!("{}", value.get()));
+            Ok(Some((StoredValue::Angle(angle), text)))
+        }
+        "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
+            let Some(value) = scalar_value(ctx, property)? else {
+                return Ok(None);
+            };
+            let text = scalar_text(ctx, property, str::to_owned)?
+                .unwrap_or_else(|| format!("{}", value.get()));
+            Ok(Some((StoredValue::Real(value), text)))
+        }
+        "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
+            let Some(Ok(integer)) = scalar_text(ctx, property, str::parse::<i64>)? else {
+                return Ok(None);
+            };
+            let text =
+                scalar_text(ctx, property, str::to_owned)?.unwrap_or_else(|| integer.to_string());
+            Ok(Some((StoredValue::Integer(integer), text)))
+        }
+        "App::PropertyBool" => {
+            let Some(flag) = property.sole_flag() else {
+                return Ok(None);
+            };
+            let text = if flag { "True" } else { "False" };
+            Ok(Some((StoredValue::Boolean(flag), text.to_owned())))
+        }
+        "App::PropertyString" => {
+            let Some(text) = crate::facts::attribute(property, "String") else {
+                return Ok(None);
+            };
+            Ok(Some((
+                StoredValue::String(text.to_owned()),
+                text.to_owned(),
+            )))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Whether a class stores its `Angle` in degrees in a property that states no
 /// unit.
 pub(crate) fn has_real_angle(kind: &str) -> bool {
@@ -1928,11 +2079,13 @@ fn parse_sketch(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
+    external_shapes: &external_projection::ExternalShapes<'_>,
     losses: &mut Vec<LossNote>,
     native: &mut SketchLosses,
 ) -> Result<SketchTransfer, CodecError> {
     let id = SketchId::mint(design_identity_text("sketch", object, format_args!("")))
         .map_err(CodecError::malformed)?;
+    let frame = sketch_frame(properties).as_ref().and_then(stated_frame);
     let mut read_entities = Vec::new();
     let mut externals = BTreeMap::new();
     let mut matched_references = BTreeSet::new();
@@ -2040,12 +2193,25 @@ fn parse_sketch(
                     link_property: None,
                 },
             );
-            read_entities.push(ReadEntity {
-                id: entity_id,
-                geometry: ReadGeometry::External,
-                construction: true,
-                native_ref: Some(references.id.clone()),
-                planar: None,
+            let projected = frame.as_ref().and_then(|sketch_frame| {
+                external_shapes.project(
+                    object.id().as_str(),
+                    sketch_frame,
+                    target_object,
+                    reference.subelements(),
+                )
+            });
+            read_entities.push(match projected {
+                Some(curve) => {
+                    ReadEntity::curve(entity_id, curve, true, Some(references.id.clone()))
+                }
+                None => ReadEntity {
+                    id: entity_id,
+                    geometry: ReadGeometry::External,
+                    construction: true,
+                    native_ref: Some(references.id.clone()),
+                    planar: None,
+                },
             });
         }
     }
@@ -2103,13 +2269,12 @@ fn parse_sketch(
         parameters,
     } = parse_constraints(ctx, object, properties, &index, losses)?;
     note_native_records(&index, &constraints, native);
-    let frame = sketch_frame(properties);
     Ok(SketchTransfer {
         stored: StoredSketch {
             id,
             feature: feature_id(object)?,
             native_ref: Some(object.id().to_owned()),
-            frame: frame.as_ref().and_then(stated_frame),
+            frame,
             entities: read_entities,
             constraints,
         },

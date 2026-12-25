@@ -434,6 +434,19 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
                 .attributes
                 .get("value")?,
         ),
+        "Materials::PropertyMaterial" => {
+            let value = property.sole_value("PropertyMaterial")?;
+            let has_image = ["image", "imagePath"].iter().any(|name| {
+                value
+                    .attributes
+                    .get(*name)
+                    .is_some_and(|text| !text.is_empty())
+            });
+            if has_image {
+                return None;
+            }
+            Some(NativeOption::text(value.attributes.get("uuid")?.as_str()))
+        }
         "App::PropertyStringList" => items("String", "value", &|text: &str| {
             Some(NativeOption::text(text))
         }),
