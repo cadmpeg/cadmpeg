@@ -85,7 +85,7 @@ fn composite_index_admits_added_entity_nodes_and_identity_keys() {
     })
     .unwrap();
     let mut index = CompositeIndex::default();
-    index.add_edge(&staged, 0, None);
+    index.add_edge(&staged.curve.id, 0, staged.ends(), None);
     assert_eq!(index.curve_positions.len(), 1);
     assert_eq!(index.edges[&staged.curve.id].len(), 1);
     assert_eq!(index.vertex_points.len(), 2);

@@ -5,6 +5,7 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::codec::write::parameter_line::ParameterLine;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -207,10 +208,12 @@ pub(super) fn trim(
         Trace::Line(Line {
             coedge: coedge_id.clone(),
             sense: Sense::Forward,
-            from: 0.0,
-            to: travel.abs(),
-            start: Point2::new(arrival.u, height),
-            rate: Point2::new(-travel.signum(), 0.0),
+            image: ParameterLine::new(
+                [0.0, travel.abs()],
+                0.0,
+                Point2::new(arrival.u, height),
+                Point2::new(-travel.signum(), 0.0),
+            ),
         }),
     );
     let Some(chain) = chained(index.ir(), form, traced) else {

@@ -35,7 +35,7 @@ use crate::nurbs::proc_surface::{
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance};
+use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_to_domain};
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, BlendRadiusLaw, BlendSupport, RollingBallConstruction,
     RollingBallRadiusSelector, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
@@ -5636,25 +5636,15 @@ pub fn clamp_to_knot_domain(
     interval: cadmpeg_ir::topology::ParameterInterval,
     curve: &NurbsCurve,
 ) -> cadmpeg_ir::topology::ParameterInterval {
-    let Some([lower, upper]) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-    else {
+    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve) else {
         return interval;
     };
-    let near = |value: f64, knot: f64| {
-        (value - knot).abs() <= EPS_TOLERANT_COEDGE_KNOT_END * knot.abs().max(1.0)
-    };
+    let [below, above] = domain
+        .endpoints()
+        .map(|knot| EPS_TOLERANT_COEDGE_KNOT_END * knot.abs().max(1.0));
     let [start, end] = interval.endpoints();
-    let start = if start < lower && near(start, lower) {
-        lower
-    } else {
-        start
-    };
-    let end = if end > upper && near(end, upper) {
-        upper
-    } else {
-        end
-    };
+    let start = snap_to_domain(start, domain, [below, 0.0]);
+    let end = snap_to_domain(end, domain, [0.0, above]);
     cadmpeg_ir::units::FiniteVector::new([start, end])
         .and_then(|endpoints| {
             cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(endpoints).ok()

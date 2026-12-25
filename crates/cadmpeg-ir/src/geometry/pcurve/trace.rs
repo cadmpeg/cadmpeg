@@ -7,7 +7,9 @@
 //! surface and the search for the parameters of a middle.
 
 use super::PcurveNurbs;
-use crate::math::Point2;
+use crate::math::solve::least_squares_step;
+use crate::math::{Point2, Vector3};
+use crate::units::FiniteVector3;
 
 /// Fractions of a span at which it is compared with its curve. An error of
 /// odd shape vanishes at the middle and shows at the quarters.
@@ -23,6 +25,16 @@ pub struct TraceNode {
     /// The derivative of `uv` by `t`, absent where it has no stable value, as
     /// at a pole. The spans beside such a node are straight.
     pub tangent: Option<Point2>,
+}
+
+/// The derivative of the surface parameters of a curve on a surface with the
+/// partial derivatives `du` and `dv`, where the curve has the derivative
+/// `along`: the step whose image comes closest to `along`. `None` where the
+/// partial derivatives give no tangent plane, as at a pole.
+#[must_use]
+pub fn parameter_rate([du, dv]: [Vector3; 2], along: Vector3) -> Option<Point2> {
+    let (u, v) = least_squares_step(FiniteVector3::new(du)?, FiniteVector3::new(dv)?, along)?;
+    Some(Point2::new(u.get(), v.get()))
 }
 
 /// The cubic between two neighbouring nodes.

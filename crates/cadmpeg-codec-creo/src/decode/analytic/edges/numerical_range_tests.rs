@@ -3,7 +3,6 @@
 use super::*;
 
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
-const POINT_FIT_TOLERANCE: f64 = 1e-9;
 use cadmpeg_ir::math::Point3;
 
 #[test]
@@ -30,16 +29,10 @@ fn numerical_0922_inverse_keeps_both_branches() {
             false,
         )
         .expect("valid folded degree-one curve");
-        let g = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(n.clone()));
-        let result = degree_one_nurbs_point_parameter(
-            &evaluation_ctx,
-            &g,
-            &n,
-            [0., 0., 0.],
-            [0., d],
-            POINT_FIT_TOLERANCE,
-        )
-        .expect("compute the degree one NURBS point parameter");
+        let g = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(n));
+        let result =
+            nonperiodic_nurbs_edge_parameters(&evaluation_ctx, &g, [[0., 0., 0.], [1., 0., 0.]])
+                .expect("compute the parameters of the edge");
         println!("Creo folded segment domain {d:e}: {result:?}");
         assert_eq!(result, None);
     }
@@ -88,13 +81,9 @@ fn numerical_audit_full_edge_survives_small_knot_domain() {
             .expect("valid degree-one carrier"),
         ));
         assert_eq!(
-            nonperiodic_nurbs_edge_parameter_range(
-                &evaluation_ctx,
-                &c,
-                [[0., 0., 0.], [1., 0., 0.]]
-            )
-            .expect("find the nonperiodic NURBS edge parameter range"),
-            Some([0., d])
+            nonperiodic_nurbs_edge_parameters(&evaluation_ctx, &c, [[0., 0., 0.], [1., 0., 0.]])
+                .expect("find the nonperiodic NURBS edge parameter range"),
+            Some([0., d].map(|end| FiniteReal::new(end).expect("finite domain")))
         );
     }
 }
