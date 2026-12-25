@@ -276,7 +276,7 @@ authoring_app = "FreeCAD"
 authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_sheet_chains_fixture.py"
 license = "CC0-1.0"
-sha256 = "7ae9be33da60e7f75a4bde2237646fc89a89fa8f766bbd612e8fe553248b9d61"
+sha256 = "2640f15701a56ab80cd8bc652ba7b87a5551137092628e7344ce9a1328262d28"
 notes = "Two original sheet-metal strips, 12 mm wide and 2 mm thick, each with two bends of 90 degrees in a row and a flat pattern. The second bend of one turns back, and that of the other turns on. The generator prints each length and volume next to its value by hand."
 
 [[file]]
