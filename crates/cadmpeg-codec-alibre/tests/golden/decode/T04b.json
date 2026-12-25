@@ -2365,7 +2365,31 @@
                       "alibre:topology-signature:#1"
                     ],
                     "picks": {
-                      "kind": "unread"
+                      "kind": "named",
+                      "value": [
+                        {
+                          "native": {
+                            "codec": "alibre",
+                            "value": {
+                              "kind": "text",
+                              "value": "#5"
+                            }
+                          },
+                          "target": {
+                            "kind": "entity",
+                            "value": {
+                              "kind": "generated",
+                              "value": {
+                                "feature": "alibre:step:feature#312",
+                                "kind": "face",
+                                "role": {
+                                  "kind": "end"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
                     }
                   }
                 },
@@ -2426,7 +2450,31 @@
                       "alibre:topology-signature:#1"
                     ],
                     "picks": {
-                      "kind": "unread"
+                      "kind": "named",
+                      "value": [
+                        {
+                          "native": {
+                            "codec": "alibre",
+                            "value": {
+                              "kind": "text",
+                              "value": "#5"
+                            }
+                          },
+                          "target": {
+                            "kind": "entity",
+                            "value": {
+                              "kind": "generated",
+                              "value": {
+                                "feature": "alibre:step:feature#312",
+                                "kind": "face",
+                                "role": {
+                                  "kind": "end"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
                     }
                   }
                 },
@@ -8810,8 +8858,11 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "T04b",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "D652AE28-F14D-4917-8352-106009BF1D32"
+            },
             "kind": "file"
           },
           "units": {
@@ -9406,9 +9457,17 @@
     "source": {
       "attributes": {
         "acis_save_format_version": "3300",
+        "creation_author": "default user",
+        "creation_time": "30 Nov 2026 21:24:57 GMT",
         "kernel_family": "acis",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "30 Nov 2026 21:24:57 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "30 Nov 2026 21:24:57 GMT",
+        "minor_version_number": "1",
         "product_family": "Alibre, Inc",
-        "product_version": "ACIS 33.0.1 NT"
+        "product_version": "ACIS 33.0.1 NT",
+        "step_file_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
         "dialects": {
@@ -9482,18 +9541,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.dimension-annotation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -9536,30 +9583,6 @@
           }
         },
         "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.face-selection-unresolved",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "sketch Sketch4 lies on the face that topology signature #1 names, which a later feature split into 2 faces of the body",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.face-selection-unresolved",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "sketch Sketch6 lies on the face that topology signature #1 names, which a later feature split into 2 faces of the body",
         "severity": "warning"
       }
     ],
@@ -11334,7 +11357,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "a34720bd17aab7b1012ff8ef1920fc05cb01142307416d2b2218b79ed6e455ba",
+    "content_digest": "04cbee5807f44635b1624c48840c0f61ae03405e12bf74a789948bdc24156cbe",
     "decode_digest": "ad0a80884e56ced3ebd492d31337393331fb6229070b8a41d5f68aaa40a16c77",
     "file_digests": {},
     "retained_records": {},

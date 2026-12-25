@@ -7,7 +7,7 @@
 //! states `Unresolved` where its typed form needs an operand that has no
 //! unread form.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -17,36 +17,46 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, OperationFamily, StoredOrigin};
-use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{ParameterId, SketchId};
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::{DeleteFaces, Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
-    BlendControls, Chamfer, ChamferSet, Draft, DraftSet, FaceSide, Fillet, FilletSection,
-    FilletSet, Offset, OffsetResult, OffsetSet, ShellFeature, Thicken, Thread, ThreadSpec,
+    BlendControls, Chamfer, ChamferSet, ChamferSize, Draft, DraftAngle, DraftSet, FaceSide, Fillet,
+    FilletSection, FilletSet, FilletSize, Offset, OffsetResult, OffsetSet, ShellFeature, Thicken,
+    Thread, ThreadSpec,
 };
-use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
+use cadmpeg_ir::design::ops::shared::{Limit, MirrorLayout, PatternLayout, RadialDimension, Span};
 use cadmpeg_ir::design::ops::sketch::TextContent;
 use cadmpeg_ir::design::ops::surface::{
     BridgeEnd, CombineOperand, CurveDefinition, CurveFeature, Extend, Patch, PatchBounds,
     PatchEdge, TextCurve,
 };
-use cadmpeg_ir::design::ops::swept::{Extrude, Primitive, PrimitiveShape, Rib};
-use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput, Targets,
-    Thickness, WallSide,
+use cadmpeg_ir::design::ops::swept::{
+    Extrude, ExtrudeDirection, Primitive, PrimitiveShape, Revolve, Rib, SectionShape, SpineLimits,
+    Sweep, SweepControls, SweepSection,
 };
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput,
+    SymmetricMeasure, Targets, Thickness, WallSide,
+};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length, PositiveLength, SlopeAngle};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
 
 use crate::native::expression_parameter_id;
 use crate::native::operation::{
-    Block, DatumKind, Definition, Extrude as ExtrudeRecord, ExtrudeForm, FaceOperand, Operation,
-    PrimitiveMode, Sphere, SymbolicThread, ThickenSide, WaveSource,
+    Block, ChamferRecord, Cylinder, DatumKind, Definition, DraftRecord, Extrude as ExtrudeRecord,
+    ExtrudeForm, FaceOperand, Operation, PrimitiveMode, Revolve as RevolveRecord, Sphere,
+    Sweep as SweepRecord, SymbolicThread, ThickenSide, WaveSource,
+};
+use crate::om::feature_constructions::{
+    FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimit, ResolvedExtrudeLimits,
 };
 
 mod body;
@@ -87,13 +97,102 @@ impl Stated {
     }
 }
 
+pub(super) struct ParameterIndex<'a> {
+    lengths: BTreeSet<&'a ParameterId>,
+    by_name: BTreeMap<&'a str, Option<&'a DesignParameter>>,
+}
+
+impl<'a> ParameterIndex<'a> {
+    pub(super) fn new(parameters: &'a [DesignParameter]) -> Self {
+        let mut lengths = BTreeSet::new();
+        let mut by_name = BTreeMap::<&'a str, Option<&'a DesignParameter>>::new();
+        for parameter in parameters {
+            if parameter.kind == Some(ValueKind::Quantity(Quantity::LENGTH)) {
+                lengths.insert(&parameter.id);
+            }
+            if let Some(name) = parameter.name.as_ref().map(NonBlankString::as_str) {
+                by_name
+                    .entry(name)
+                    .and_modify(|existing| *existing = None)
+                    .or_insert(Some(parameter));
+            }
+        }
+        Self { lengths, by_name }
+    }
+
+    fn unique(&self, name: &str, quantity: Quantity) -> Option<&'a DesignParameter> {
+        let param = (*self.by_name.get(name)?)?;
+        (param.kind == Some(ValueKind::Quantity(quantity))).then_some(param)
+    }
+
+    fn cached_number(param: &DesignParameter) -> Option<f64> {
+        match param.value {
+            Some(ParameterValue::Number(value)) => Some(value.get()),
+            _ => None,
+        }
+    }
+
+    fn length_dim(&self, name: &str, negated: bool) -> Option<Dimension<Length>> {
+        let param = self.unique(name, Quantity::LENGTH)?;
+        Some(if negated {
+            Dimension::Negated(param.id.clone())
+        } else {
+            Dimension::Parameter(param.id.clone())
+        })
+    }
+
+    fn nonzero_length_dim(&self, name: &str) -> Option<Dimension<Length>> {
+        let param = self.unique(name, Quantity::LENGTH)?;
+        if Self::cached_number(param).is_some_and(|v| v == 0.0) {
+            return None;
+        }
+        Some(Dimension::Parameter(param.id.clone()))
+    }
+
+    fn positive_length_dim(&self, name: &str) -> Option<Dimension<PositiveLength>> {
+        let param = self.unique(name, Quantity::LENGTH)?;
+        if Self::cached_number(param).is_some_and(|v| v <= 0.0) {
+            return None;
+        }
+        Some(Dimension::Parameter(param.id.clone()))
+    }
+
+    fn angle_dim(&self, name: &str, negated: bool) -> Option<Dimension<Angle>> {
+        let param = self.unique(name, Quantity::ANGLE)?;
+        Some(if negated {
+            Dimension::Negated(param.id.clone())
+        } else {
+            Dimension::Parameter(param.id.clone())
+        })
+    }
+
+    fn interior_angle_dim(&self, name: &str) -> Option<Dimension<InteriorAngle>> {
+        let param = self.unique(name, Quantity::ANGLE)?;
+        if Self::cached_number(param).is_some_and(|v| v <= 0.0 || v >= std::f64::consts::PI) {
+            return None;
+        }
+        Some(Dimension::Parameter(param.id.clone()))
+    }
+
+    fn slope_angle_dim(&self, name: &str) -> Option<Dimension<SlopeAngle>> {
+        let param = self.unique(name, Quantity::ANGLE)?;
+        if Self::cached_number(param)
+            .is_some_and(|v| v.abs() >= std::f64::consts::FRAC_PI_2 || v == 0.0)
+        {
+            return None;
+        }
+        Some(Dimension::Parameter(param.id.clone()))
+    }
+}
+
 pub(super) fn state(
     operation: &Operation,
-    lengths: &BTreeSet<&ParameterId>,
+    parameters: &ParameterIndex<'_>,
+    emitted_sketches: &BTreeSet<SketchId>,
     tolerances: &Tolerances,
 ) -> Result<Stated, CodecError> {
     Ok(match &operation.definition {
-        Definition::Block(value) => block(value, operation, lengths, tolerances),
+        Definition::Block(value) => block(value, operation, &parameters.lengths, tolerances),
         Definition::Sphere(value) => Stated::read(sphere(*value)),
         Definition::UnreadSphere { mode } => primitive(
             PrimitiveShape::Sphere {
@@ -103,14 +202,7 @@ pub(super) fn state(
             },
             *mode,
         ),
-        Definition::Cylinder { mode } => primitive(
-            PrimitiveShape::Cylinder {
-                radius: None,
-                height: None,
-                angle: None,
-            },
-            *mode,
-        ),
+        Definition::Cylinder(value) => cylinder(value, operation, parameters),
         Definition::Cone { mode } => primitive(
             PrimitiveShape::Cone {
                 radii: [None, None],
@@ -137,7 +229,7 @@ pub(super) fn state(
         }
         Definition::LinkedFace(source) => linked_face(source.as_ref(), operation),
         Definition::Sew { bodies } => Stated::partly_read(body::knit(bodies)),
-        Definition::Extrude(value) => Stated::partly_read(extrude(value)),
+        Definition::Extrude(value) => extrude(value, operation, parameters, emitted_sketches),
         Definition::Thicken {
             faces,
             thickness,
@@ -184,12 +276,29 @@ pub(super) fn state(
         Definition::Sketch(sketch) => {
             Stated::partly_read(FeatureOperation::Sketch(sketch.id.clone()))
         }
-        Definition::EdgeBlend => fillet(FilletSet::Edges {
-            edges: unread(),
-            section: fillet_section(),
-            spine: None,
-            hold: [None, None],
-        }),
+        Definition::EdgeBlend(value) => {
+            let mut bound = BTreeSet::new();
+            let size = value
+                .radius_expression
+                .as_deref()
+                .and_then(|name| parameters.positive_length_dim(name))
+                .map(|dim| {
+                    mark_dim_bound(&mut bound, operation, &dim);
+                    FilletSize::Radius(dim)
+                });
+            let mut stated = fillet(FilletSet::Edges {
+                edges: unread(),
+                section: FilletSection {
+                    size,
+                    profile: None,
+                    weight: None,
+                },
+                spine: None,
+                hold: [None, None],
+            });
+            stated.bound = bound;
+            stated
+        }
         Definition::FaceBlend => fillet(FilletSet::Faces {
             first: FaceSide {
                 faces: unread(),
@@ -275,19 +384,7 @@ pub(super) fn state(
         Definition::Loft | Definition::CurveMesh | Definition::FreeformSurface => {
             unresolved(OperationFamily::Loft)
         }
-        Definition::Draft => Stated::partly_read(FeatureOperation::Draft(Box::new(Draft {
-            sets: vec![DraftSet {
-                faces: Some(unread()),
-                fixed: None,
-                angle: None,
-            }],
-            pull: None,
-            neutral: None,
-            parting: None,
-            steps: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))),
+        Definition::Draft(value) => draft(value, operation, parameters),
         Definition::FillHole => Stated::partly_read(FeatureOperation::Patch(Box::new(Patch {
             bounds: PatchBounds::Loops {
                 outer: vec![PatchEdge {
@@ -325,14 +422,14 @@ pub(super) fn state(
                 source_settings: NativeOptions::new(),
             })))
         }
-        Definition::MirrorFeature => {
+        Definition::MirrorFeature(value) => {
             Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern {
                 seeds: PatternSeeds::Features {
                     features: unread(),
                     method: None,
                 },
                 layout: PatternLayout::Mirror(MirrorLayout {
-                    plane: unread_construction(),
+                    plane: resolved_construction(value.plane.clone()),
                     stitch_tolerance: None,
                 }),
                 instances: PatternInstances::Implicit(Vec::new()),
@@ -355,16 +452,32 @@ pub(super) fn state(
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         }))),
-        Definition::Shell => Stated::partly_read(FeatureOperation::Shell(Box::new(ShellFeature {
-            bodies: None,
-            removed: unread(),
-            thickness: None,
-            faces: Vec::new(),
-            join: None,
-            face_meeting: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))),
+        Definition::Shell(value) => {
+            let mut bound = BTreeSet::new();
+            let thickness = value
+                .thickness_expression
+                .as_deref()
+                .and_then(|name| parameters.positive_length_dim(name))
+                .map(|thickness| {
+                    mark_dim_bound(&mut bound, operation, &thickness);
+                    Thickness::OneSide {
+                        value: Some(thickness),
+                        side: None,
+                    }
+                });
+            let mut stated = Stated::partly_read(FeatureOperation::Shell(Box::new(ShellFeature {
+                bodies: None,
+                removed: unread(),
+                thickness,
+                faces: Vec::new(),
+                join: None,
+                face_meeting: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })));
+            stated.bound = bound;
+            stated
+        }
         Definition::ExtendSheet => {
             Stated::partly_read(FeatureOperation::Extend(Box::new(Extend {
                 edges: unread(),
@@ -375,21 +488,12 @@ pub(super) fn state(
                 source_settings: NativeOptions::new(),
             })))
         }
-        Definition::Chamfer => Stated::partly_read(FeatureOperation::Chamfer(Box::new(Chamfer {
-            sets: vec![ChamferSet {
-                edges: unread(),
-                size: None,
-                reference: None,
-                flip: None,
-                measure: None,
-            }],
-            controls: BlendControls::default(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))),
+        Definition::Chamfer(value) => chamfer(value, operation, parameters),
         Definition::Pattern => unresolved(OperationFamily::Pattern),
-        Definition::Revolve => unresolved(OperationFamily::Revolve),
-        Definition::Sweep => unresolved(OperationFamily::Sweep),
+        Definition::Revolve(value) => {
+            revolve(value, operation, parameters, emitted_sketches, tolerances)
+        }
+        Definition::Sweep(value) => sweep(value, operation, parameters),
         Definition::RuledSurface => unresolved(OperationFamily::ImplicitSweep),
         Definition::BoundedPlane => unresolved(OperationFamily::Patch),
         Definition::Hole(value) => Stated::partly_read(hole::state(value)),
@@ -598,20 +702,162 @@ fn sphere(value: Sphere) -> FeatureOperation {
     }))
 }
 
-fn extrude(value: &ExtrudeRecord) -> FeatureOperation {
-    FeatureOperation::Extrude(Box::new(Extrude {
+fn feature_boolean(mode: FeatureBooleanMode) -> Boolean {
+    match mode {
+        FeatureBooleanMode::Create => Boolean::NewBody,
+        FeatureBooleanMode::Unite => Boolean::Apply {
+            op: BooleanOp::Join,
+            targets: Some(Targets::Selected(unread())),
+        },
+        FeatureBooleanMode::Subtract => Boolean::Apply {
+            op: BooleanOp::Cut,
+            targets: Some(Targets::Selected(unread())),
+        },
+        FeatureBooleanMode::Intersect => Boolean::Apply {
+            op: BooleanOp::Intersect,
+            targets: Some(Targets::Selected(unread())),
+        },
+    }
+}
+
+fn mark_dim_bound<Q>(bound: &mut BTreeSet<String>, operation: &Operation, dim: &Dimension<Q>) {
+    let id = match dim {
+        Dimension::Parameter(id) | Dimension::Negated(id) => id,
+        Dimension::Literal(_) => return,
+    };
+    bound.extend(
+        operation
+            .uses
+            .iter()
+            .filter(|parameter_use| {
+                expression_parameter_id(&parameter_use.expression).as_ref() == Some(id)
+            })
+            .map(|parameter_use| parameter_use.id.clone()),
+    );
+}
+
+fn cylinder(value: &Cylinder, operation: &Operation, parameters: &ParameterIndex<'_>) -> Stated {
+    let mut bound = BTreeSet::new();
+    let radius = value
+        .diameter_expression
+        .as_deref()
+        .and_then(|name| parameters.positive_length_dim(name))
+        .map(|dim| {
+            mark_dim_bound(&mut bound, operation, &dim);
+            RadialDimension::Diameter(dim)
+        });
+    let height = value
+        .height_expression
+        .as_deref()
+        .and_then(|name| parameters.positive_length_dim(name))
+        .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
+    let placement = value.origin.zip(value.axis).map(|(origin, axis)| {
+        let origin_c = resolved_construction::<kinds::Point>(Some(origin));
+        let axis_c = resolved_construction::<kinds::Direction>(Some(axis));
+        Construction::new(
+            vec![
+                input(
+                    Some(InputRole {
+                        subject: Subject::Origin,
+                        relation: Relation::Coincident,
+                    }),
+                    InputReference::Built(Box::new(AnyConstruction::Point(origin_c))),
+                ),
+                input(
+                    Some(InputRole {
+                        subject: Subject::Whole,
+                        relation: Relation::Parallel,
+                    }),
+                    InputReference::Built(Box::new(AnyConstruction::Direction(axis_c))),
+                ),
+            ],
+            None,
+        )
+    });
+    let mut stated = Stated::partly_read(FeatureOperation::Primitive(Box::new(Primitive {
+        shape: PrimitiveShape::Cylinder {
+            radius,
+            height,
+            angle: None,
+        },
+        placement,
+        output: SolidOutput {
+            body: None,
+            boolean: boolean(value.mode),
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })));
+    stated.bound = bound;
+    stated
+}
+
+fn extrude(
+    value: &ExtrudeRecord,
+    operation: &Operation,
+    parameters: &ParameterIndex<'_>,
+    emitted_sketches: &BTreeSet<SketchId>,
+) -> Stated {
+    let mut bound = BTreeSet::new();
+    let native = value
+        .profile
+        .clone()
+        .and_then(|profile| vec![profile].try_into().ok());
+    let picks = value
+        .sketch
+        .as_ref()
+        .filter(|sketch| emitted_sketches.contains(*sketch))
+        .map_or(Picks::Unread, |sketch| {
+            Picks::Named(Members::one(Picked::new(PickTarget::Sketch(
+                sketch.clone(),
+            ))))
+        });
+    let direction = value.direction.map(|dir| ExtrudeDirection::Along {
+        direction: Box::new(resolved_construction(Some(dir))),
+        lengths_along_normal: None,
+    });
+    let span = value.limits.as_ref().and_then(|limits| match limits {
+        ResolvedExtrudeLimits::Between { start, end } => {
+            let start = match start {
+                ResolvedExtrudeLimit::Distance(name) => {
+                    let dim = parameters.length_dim(name, true)?;
+                    mark_dim_bound(&mut bound, operation, &dim);
+                    Limit::Amount(dim)
+                }
+                ResolvedExtrudeLimit::ThroughAll => Limit::ThroughAll,
+                ResolvedExtrudeLimit::Next => Limit::Next,
+            };
+            let end = match end {
+                ResolvedExtrudeLimit::Distance(name) => {
+                    let dim = parameters.length_dim(name, false)?;
+                    mark_dim_bound(&mut bound, operation, &dim);
+                    Limit::Amount(dim)
+                }
+                ResolvedExtrudeLimit::ThroughAll => Limit::ThroughAll,
+                ResolvedExtrudeLimit::Next => Limit::Next,
+            };
+            Some(Span::between(start, end))
+        }
+        ResolvedExtrudeLimits::SymmetricTotal(total_expression) => {
+            let amount = parameters.nonzero_length_dim(total_expression)?;
+            mark_dim_bound(&mut bound, operation, &amount);
+            Some(Span::symmetric(amount, SymmetricMeasure::Total))
+        }
+    });
+    let boolean = value
+        .boolean
+        .map(feature_boolean)
+        .or_else(|| value.new_body.then_some(Boolean::NewBody));
+    let mut stated = Stated::partly_read(FeatureOperation::Extrude(Box::new(Extrude {
         profile: Selection {
             at: Anchor::Input,
-            picks: Picks::Unread,
-            native: value
-                .profile
-                .clone()
-                .and_then(|profile| vec![profile].try_into().ok()),
+            picks,
+            native,
         },
         loops: None,
-        direction: None,
+        direction,
         origin: None,
-        span: None,
+        span,
         draft: None,
         fit: None,
         outside: None,
@@ -621,11 +867,216 @@ fn extrude(value: &ExtrudeRecord) -> FeatureOperation {
                 ExtrudeForm::Solid => BodyForm::Solid,
                 ExtrudeForm::Sheet => BodyForm::Sheet,
             }),
-            boolean: value.new_body.then_some(Boolean::NewBody),
+            boolean,
         },
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-    }))
+    })));
+    stated.bound = bound;
+    stated
+}
+
+fn revolve(
+    value: &RevolveRecord,
+    operation: &Operation,
+    parameters: &ParameterIndex<'_>,
+    emitted_sketches: &BTreeSet<SketchId>,
+    tolerances: &Tolerances,
+) -> Stated {
+    let sketch_pick = value
+        .sketch
+        .as_ref()
+        .filter(|sketch| emitted_sketches.contains(*sketch))
+        .map(|sketch| {
+            Picks::Named(Members::one(Picked::new(PickTarget::Sketch(
+                sketch.clone(),
+            ))))
+        });
+    if sketch_pick.is_none()
+        && value.axis.is_none()
+        && !(value.start_angle_expression.is_some() && value.end_angle_expression.is_some())
+    {
+        return unresolved(OperationFamily::Revolve);
+    }
+    let mut bound = BTreeSet::new();
+    let picks = sketch_pick.unwrap_or(Picks::Unread);
+    let span = value
+        .start_angle_expression
+        .as_deref()
+        .zip(value.end_angle_expression.as_deref())
+        .and_then(|(start_name, end_name)| {
+            let start_param = parameters.unique(start_name, Quantity::ANGLE)?;
+            let end_param = parameters.unique(end_name, Quantity::ANGLE)?;
+            if let (Some(s), Some(e)) = (
+                ParameterIndex::cached_number(start_param),
+                ParameterIndex::cached_number(end_param),
+            ) {
+                if (e - s).abs() - std::f64::consts::TAU > tolerances.angular.get() {
+                    return None;
+                }
+            }
+            let start = parameters.angle_dim(start_name, true)?;
+            let end = parameters.angle_dim(end_name, false)?;
+            mark_dim_bound(&mut bound, operation, &start);
+            mark_dim_bound(&mut bound, operation, &end);
+            Some(Span::between(Limit::Amount(start), Limit::Amount(end)))
+        });
+    let mut stated = Stated::partly_read(FeatureOperation::Revolve(Box::new(Revolve {
+        profile: Selection {
+            at: Anchor::Input,
+            picks,
+            native: None,
+        },
+        loops: None,
+        axis: value
+            .axis
+            .as_ref()
+            .map(|axis| resolved_construction(Some(axis.clone()))),
+        span,
+        fit: None,
+        output: SolidOutput {
+            body: None,
+            boolean: value.boolean.map(feature_boolean),
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })));
+    stated.bound = bound;
+    stated
+}
+
+fn sweep(value: &SweepRecord, operation: &Operation, parameters: &ParameterIndex<'_>) -> Stated {
+    let Some(tube) = &value.tube else {
+        return unresolved(OperationFamily::Sweep);
+    };
+    let mut bound = BTreeSet::new();
+    let outer_param = parameters.unique(&tube.outer_diameter_expression, Quantity::LENGTH);
+    let diameter = parameters
+        .positive_length_dim(&tube.outer_diameter_expression)
+        .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
+    let inner_diameter = tube
+        .inner_diameter_expression
+        .as_deref()
+        .and_then(|inner_name| {
+            let inner_param = parameters.unique(inner_name, Quantity::LENGTH)?;
+            let inner_val = ParameterIndex::cached_number(inner_param)?;
+            let outer_val = outer_param.and_then(ParameterIndex::cached_number)?;
+            if inner_val <= 0.0 || inner_val >= outer_val {
+                return None;
+            }
+            parameters.positive_length_dim(inner_name)
+        })
+        .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
+    let mut stated = Stated::partly_read(FeatureOperation::Sweep(Box::new(Sweep {
+        section: SweepSection::Generated {
+            shape: SectionShape::Circle {
+                diameter,
+                inner_diameter,
+            },
+            turn: None,
+        },
+        path: unread(),
+        controls: SweepControls {
+            orientation: None,
+            twist: None,
+            scaling: None,
+        },
+        guides: Vec::new(),
+        extent: None,
+        placement: None,
+        limits: SpineLimits {
+            start: None,
+            end: None,
+        },
+        transition: None,
+        output: SolidOutput {
+            body: None,
+            boolean: value.boolean.map(feature_boolean),
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })));
+    stated.bound = bound;
+    stated
+}
+
+fn chamfer(
+    value: &ChamferRecord,
+    operation: &Operation,
+    parameters: &ParameterIndex<'_>,
+) -> Stated {
+    let mut bound = BTreeSet::new();
+    let size = value.size.as_ref().and_then(|size| match size {
+        ResolvedChamfer::Symmetric(name) => {
+            let dim = parameters.positive_length_dim(name)?;
+            mark_dim_bound(&mut bound, operation, &dim);
+            Some(ChamferSize::Distance(dim))
+        }
+        ResolvedChamfer::Asymmetric { first, second } => {
+            let first = parameters
+                .positive_length_dim(first)
+                .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
+            let second = parameters
+                .positive_length_dim(second)
+                .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
+            (first.is_some() || second.is_some())
+                .then_some(ChamferSize::Distances { first, second })
+        }
+        ResolvedChamfer::OffsetAndAngle { distance, angle } => {
+            let distance = parameters
+                .positive_length_dim(distance)
+                .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
+            let angle = parameters
+                .interior_angle_dim(angle)
+                .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
+            (distance.is_some() || angle.is_some())
+                .then_some(ChamferSize::DistanceAngle { distance, angle })
+        }
+    });
+    let mut stated = Stated::partly_read(FeatureOperation::Chamfer(Box::new(Chamfer {
+        sets: vec![ChamferSet {
+            edges: unread(),
+            size,
+            reference: None,
+            flip: None,
+            measure: None,
+        }],
+        controls: BlendControls::default(),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })));
+    stated.bound = bound;
+    stated
+}
+
+fn draft(value: &DraftRecord, operation: &Operation, parameters: &ParameterIndex<'_>) -> Stated {
+    let mut bound = BTreeSet::new();
+    let angle = value
+        .angle_expression
+        .as_deref()
+        .and_then(|name| parameters.slope_angle_dim(name))
+        .map(|dim| {
+            mark_dim_bound(&mut bound, operation, &dim);
+            DraftAngle::One(dim)
+        });
+    let mut stated = Stated::partly_read(FeatureOperation::Draft(Box::new(Draft {
+        sets: vec![DraftSet {
+            faces: Some(unread()),
+            fixed: None,
+            angle,
+        }],
+        pull: value.pull.map(|dir| resolved_construction(Some(dir))),
+        neutral: value
+            .neutral
+            .as_ref()
+            .map(|plane| resolved_construction(Some(plane.clone()))),
+        parting: None,
+        steps: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })));
+    stated.bound = bound;
+    stated
 }
 
 fn wall(value: PositiveLength, side: Option<ThickenSide>) -> Thickness {
