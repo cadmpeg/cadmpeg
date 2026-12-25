@@ -2658,7 +2658,10 @@ the model point `Position`, and the second at `BasePosition` plus `TextPosition`
 where its line starts. An annotation whose parents lead to no drawing record states no placement.
 
 `X` and `Y` are sheet millimetres from the origin of what the annotation lies on, with these
-exceptions. A balloon's `X` and `Y`, and a leader's, are multiplied by the view's scale, and a
+exceptions. The scale and the rotation of a view do not
+apply to what lies on it: in `techdraw-distances.FCStd` a note at (10, 7) is drawn 10 mm right of and
+7 mm above the centre of a view at scale 2, and of one at scale 0.5 turned by 30 degrees. A balloon's
+`X` and `Y`, and a leader's, are multiplied by the view's scale, and a
 leader's are also turned by the view's rotation. A weld symbol's are from its leader's attach
 point from FreeCAD 1.0 on, and are unused before. They are the position of the centre of a note, a
 symbol, a picture, a balloon, or a dimension's text, which is the presentation's `anchor`. What lies
@@ -3505,11 +3508,14 @@ have additional controls.
 ### Exact saved reference measurements
 
 An exact reference measurement has `MeasureType=1` (projected) without a custom
-enumeration list, and local `References2D` entries that all target one `DrawViewPart` with stored false `Perspective`. Horizontal
-and vertical distance require zero Rotation. Distance, radius, diameter, and
-the admitted right angle are rotation invariant. Each saved shape has one root
-edge with identity location, no degeneration, and one located-at-zero 3D curve
-representation with its trim interval. The reference subelement count equals
+enumeration list, and local `References2D` entries that all target one `DrawViewPart` with stored false `Perspective`. Distance, radius, diameter, and
+the admitted right angle do not depend on the view's Rotation. Horizontal and vertical distance are
+along the axes of the sheet, so the saved vector is turned by Rotation first. Each saved shape has one
+root. For an `Edge` reference it is an edge with no degeneration and one located-at-zero 3D curve
+representation with its trim interval, and for a `Vertex` reference a vertex. The location of the root
+applies to the saved coordinates: in a turned view, `techdraw-distances.FCStd` saves an edge in the
+turned frame with the location that turns it back. The root of a radius, a diameter, or an angle must
+have the identity location. The reference subelement count equals
 the saved curve count.
 
 The current source projection consists of trimmed lines and full circles
@@ -3521,11 +3527,23 @@ planar or axial cylinders whose axes are parallel to Direction. Other surfaces
 need silhouette bounds. The unrotated projected bounds give the view centre,
 with Y negated for the cache frame. Source line endpoints are stored edge vertex
 positions. Each saved line's endpoints, or circle's centre and radius, equals a
-current projected source primitive exactly. A cache that disagrees with that
+current projected source primitive exactly. Each saved vertex is an end of a projected line or the
+centre of a projected circle. A cache that disagrees with that
 source does not establish a current measurement.
 
 One planar line gives distance, absolute X distance, or absolute Y distance
-from its trimmed endpoints. One planar circle gives radius or twice radius.
+from its trimmed endpoints. A distance with two references measures between two points:
+
+- two vertices are the points;
+- a vertex and an edge give the vertex and its foot on the unbounded line of the edge, also where the
+  foot is outside the edge;
+- two edges give their nearest points, each within its edge. Two edges that touch have distance zero.
+
+`DistanceX` and `DistanceY` are the parts of the same connection along the sheet's axes. The points are
+in the order of the references. `techdraw-distances.FCStd` has each case in an upright and in a turned
+view. Two edges that cross are outside this form.
+
+One planar circle gives radius or twice radius.
 Two perpendicular planar line directions with a positive first-cross-second
 component in the saved XY frame give a 90-degree angle. The value is the dimension's nominal, a
 derived field.
@@ -3533,7 +3551,9 @@ derived field.
 Saved reference coordinates are centred and unscaled, with Y down. They are the view frame with y
 turned over, and the presentation's `anchors` are in that frame: a line's trimmed endpoints, the
 centre of a radius and its positive reference-axis point, and the opposite points of a diameter on
-that axis. Circular anchors require the full-circle interval `[0,2*pi]`. Angles have no point
+that axis. A distance with two references has the two points it measures between. It has no anchors
+where the points are one, or where other points of the two edges are as near, as between parallel edges
+that face each other. Circular anchors require the full-circle interval `[0,2*pi]`. Angles have no point
 anchors. A presentation that is on no view states no anchors. These are reference points, not
 dimension-line endpoints.
 
