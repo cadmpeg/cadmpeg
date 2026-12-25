@@ -27,6 +27,7 @@ use crate::test_support::zip_fixture::with_scan;
 mod class_287_form;
 mod comment_field;
 mod compact_null_owner;
+mod count_forms;
 mod expression_flags;
 mod header_flag;
 mod registered_tail;

@@ -251,3 +251,56 @@ fn a_settings_record_that_disagrees_with_its_mirror_states_no_combine_setting() 
     let (bytes, _) = mirror_with_settings(false, 2, PLANE_GROUP);
     assert_eq!(combine(&bytes, MIRROR_SETTINGS_TYPE), None);
 }
+
+/// A plane selection whose identity record holds no identity, and the frame
+/// record that its reference names.
+fn selection_with_frame(marker: u8, second_axis: [f64; 3]) -> (Vec<u8>, DesignRecordHeader, usize) {
+    const FRAME: u32 = 90;
+    let (mut bytes, header, ..) = compact_reference_fixture();
+    let paired = bytes.windows(7).position(|at| at == b"\x03\0\0\x00259");
+    bytes.truncate(paired.unwrap());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    marked(&mut bytes, FRAME);
+    bytes.extend_from_slice(&[0; 8]);
+    indexed_header(&mut bytes, *b"259", header.record_index);
+    let frame = indexed_header(&mut bytes, *b"260", FRAME);
+    bytes.extend_from_slice(&[0; 11]);
+    for vector in [[1.5, -2.0, 0.25], [0.0, 1.0, 0.0], second_axis] {
+        for value in vector {
+            bytes.extend_from_slice(&f64::to_le_bytes(value));
+        }
+    }
+    bytes.push(marker);
+    marked(&mut bytes, FRAME + 1);
+    indexed_header(&mut bytes, *b"261", FRAME + 1);
+    (bytes, header, frame)
+}
+
+#[test]
+fn a_plane_selection_names_the_record_of_its_frame() {
+    use crate::design::decode::operands::entity_selections::selection_plane_frame;
+    use crate::records::feature::mirror::PLANE_FRAME_TYPE;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let read = |(bytes, header, _): &(Vec<u8>, DesignRecordHeader, usize), version: u32| {
+        let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
+        let types = crate::design::decode::meta::StreamTypes::from_iter([(
+            90,
+            (PLANE_FRAME_TYPE.0, version),
+        )]);
+        selection_plane_frame(bytes, &records, header, &types)
+    };
+    let stored = selection_with_frame(1, [0.0, 0.0, 1.0]);
+    let frame = read(&stored, PLANE_FRAME_TYPE.1).expect("plane frame");
+    assert_eq!(frame.record_index, 90);
+    assert_eq!(frame.origin_offset, u64_from_index(stored.2 + 22));
+    assert_eq!(frame.origin.get(), Point3::new(1.5, -2.0, 0.25));
+    assert_eq!(
+        frame.normal().map(Vector3::from),
+        Some(Vector3::new(1.0, 0.0, 0.0))
+    );
+    assert_eq!(read(&stored, PLANE_FRAME_TYPE.1 + 1), None);
+    let axes = selection_with_frame(1, [0.0, 0.6, 0.8]);
+    assert_eq!(read(&axes, PLANE_FRAME_TYPE.1), None);
+    let marker = selection_with_frame(0, [0.0, 0.0, 1.0]);
+    assert_eq!(read(&marker, PLANE_FRAME_TYPE.1), None);
+}

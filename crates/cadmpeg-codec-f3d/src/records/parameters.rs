@@ -1117,6 +1117,7 @@ impl DesignParameterOwner {
                 wire.variant
             ),
             (99 | 103, Some(40), None)
+                | (99, Some(40), Some(0..=1))
                 | (100, Some(41), None)
                 | (107, Some(44), None)
                 | (100 | 101, Some(41), Some(0..=1))
@@ -1132,6 +1133,7 @@ impl DesignParameterOwner {
                 wire.variant
             ),
             (299 | 303, Some(80), None)
+                | (299, Some(80), Some(0..=1))
                 | (300, Some(81), None)
                 | (307, Some(84), None)
                 | (300 | 301, Some(81), Some(0..=1))

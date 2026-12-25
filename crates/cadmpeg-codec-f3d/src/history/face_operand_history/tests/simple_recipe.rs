@@ -14,7 +14,7 @@ use crate::loss::F3dLossCode;
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::direct_face::DesignOffsetFacesOperation;
 use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use crate::records::identity::Located;
 use crate::records::recipes::ConstructionRecipeKind;
@@ -30,14 +30,18 @@ use cadmpeg_ir::scalar::FiniteReal;
 /// record index of the recipe.
 const SHARED: i32 = 7;
 
-/// The faces that a simple face recipe of a feature of `kind` selects when the
+/// The faces that a simple face recipe of a feature of kind `feature` selects when the
 /// operation deletes `deleted` and changes face 101. The one operand of the
 /// recipe carries the shared name, and the own name of `own`.
-fn simple_recipe_faces(
-    kind: DesignFeatureKind,
+fn simple_recipe_faces<P>(
+    feature: P,
     deleted: &[i64],
     own: Option<i64>,
-) -> (Vec<i64>, Vec<LossKind>) {
+) -> (Vec<i64>, Vec<LossKind>)
+where
+    P: TryInto<DesignScopePayload>,
+    P::Error: std::fmt::Debug,
+{
     let tag = |face: i64, token: String, reference: i64| AsmHistoricalPersistentSubentityTag {
         entity_kind: AsmHistoricalEntityKind::Face,
         entity_ref: face,
@@ -101,6 +105,7 @@ fn simple_recipe_faces(
 
     let reference = |token: &str, number: i64| DesignRecipeReference {
         operand_offset: Some(1),
+        token_offset: u64::try_from(number).unwrap(),
         ..unlocated_recipe_reference(1, token, number, &[])
     };
     let mut operand = face_operand_21(1, &[0, -1]);
@@ -114,7 +119,7 @@ fn simple_recipe_faces(
             .push(reference(&format!("own{face}"), 3));
     }
     let recipe_id = operand.recipe_id.clone();
-    let scope = DesignParameterScope::empty("f3d:test:scope#10", kind, 10);
+    let scope = DesignParameterScope::empty("f3d:test:scope#10", feature, 10);
     let histories = Vec::new();
     let held = crate::history_records::HeldTopologies::new(&histories);
     let mut withdrawals = Withdrawals::default();
@@ -158,6 +163,25 @@ fn a_delete_face_selects_the_deleted_faces_before_the_faces_that_carry_every_nam
     assert_eq!(case(&[100], Some(101)), (vec![100], dropped()));
     assert_eq!(case(&[100, 103], Some(101)), (vec![100, 103], dropped()));
     assert_eq!(case(&[102], None), (vec![], vec![]));
+}
+
+/// f3d.md: the plane of a Mirror is that of the face that repeats every name of
+/// the recipe in full, where one does.
+#[test]
+fn the_plane_of_a_mirror_selects_the_faces_that_repeat_every_name() {
+    let case = |own| {
+        let construction = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "count": 2, "count_record_index": 11, "count_offset": 0,
+            "seed_group_record_index": 19, "plane_group_record_index": 20,
+            "plane_selection_record_index": 21
+        }))
+        .unwrap();
+        simple_recipe_faces(DesignScopePayload::Mirror(Some(construction)), &[], own)
+    };
+    assert_eq!(case(Some(101)), (vec![101], vec![]));
+    assert_eq!(case(None), (vec![100, 101, 103], vec![]));
+    // No face that carries the shared name repeats the second one.
+    assert_eq!(case(Some(102)), (vec![100, 101, 103], vec![]));
 }
 
 #[test]
