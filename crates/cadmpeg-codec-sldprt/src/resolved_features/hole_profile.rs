@@ -2,9 +2,9 @@
 
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
 
+use crate::design_read::parameters::DimensionDisplay;
 use crate::history::literals::{
-    parse_angle_rad, parse_bounded_angle_rad, parse_dimension_display_length,
-    parse_positive_dimension_length_mm, strip_diameter_modifier, strip_radius_modifier,
+    dimension_display, parse_angle_rad, parse_bounded_angle_rad, parse_positive_dimension_length_mm,
 };
 use crate::records::{Feature, FeatureContent};
 
@@ -159,11 +159,7 @@ pub(crate) fn hole_sketch_construction(profile: &Feature) -> Option<HoleProfile>
 }
 
 pub(crate) fn display_length(_: &str, text: &str) -> Option<PositiveLength> {
-    if strip_diameter_modifier(text).is_some() {
-        parse_dimension_display_length(text).and_then(|value| PositiveLength::try_from(value).ok())
-    } else {
-        parse_positive_dimension_length_mm(text)
-    }
+    parse_positive_dimension_length_mm(text)
 }
 
 /// The kind of value that a dimension of a hole profile shows.
@@ -251,7 +247,8 @@ impl<'a> ProfileSizes<'a> {
     ) -> Option<()> {
         let name = Some(name);
         let read = || length(name?, text).map(|value| Shown { name, value });
-        let (kind, new) = if strip_diameter_modifier(text).is_some() {
+        let mark = dimension_display(text);
+        let (kind, new) = if mark == Some(DimensionDisplay::Diameter) {
             let new = add_size(&mut self.diameters, read()?, SAME_LENGTH_MM)?;
             (SizeKind::Diameter, new)
         } else if let Some(value) = parse_bounded_angle_rad(text) {
@@ -261,7 +258,7 @@ impl<'a> ProfileSizes<'a> {
         } else if let Some(angle) = parse_angle_rad(text) {
             self.flat_bottom |= (angle.get() - std::f64::consts::PI).abs() <= SAME_ANGLE_RAD;
             return Some(());
-        } else if strip_radius_modifier(text).is_some() {
+        } else if mark == Some(DimensionDisplay::Radius) {
             return Some(());
         } else {
             let Some(shown) = read() else {

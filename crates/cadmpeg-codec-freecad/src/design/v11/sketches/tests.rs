@@ -1892,13 +1892,8 @@ fn a_deactivated_or_named_internal_alignment_is_a_native_relation() {
 
 #[test]
 fn a_distance_of_a_point_and_a_line_is_aligned() {
-    let document = BODY_SKETCH
-        .replace(r#"<ConstraintList count="7">"#, r#"<ConstraintList count="8">"#)
-        .replace(
-            "</ConstraintList>",
-            r#"<Constrain Name="" Type="6" First="2" FirstPos="3" Second="0" SecondPos="0" Value="5"/></ConstraintList>"#,
-        );
-    let ir = decode(&document);
+    let distance = r#"<Constrain Name="" Type="6" First="2" FirstPos="3" Second="0" SecondPos="0" Value="5"/>"#;
+    let ir = decode(&with_constraint(&[], distance));
     assert_eq!(
         *relations(&ir)[7],
         SketchRelation::Distance {

@@ -485,7 +485,8 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
 
 /// The value of a `CLSID_JDim` object. The header value of a diameter can be
 /// the radius, so without a trailing value the object has the `diameter` in
-/// millimetres that its sketch dimension agrees on with the circle.
+/// millimetres that its sketch dimension agrees on with the circle, and only
+/// without that one its header value.
 fn read_dimension_value(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -495,10 +496,11 @@ fn read_dimension_value(
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
     let raw = match kind_byte {
-        4 | 5 => match &tail {
-            Some((value, _)) => *value,
-            None => *diameter? / MM_PER_M,
-        },
+        4 | 5 => tail
+            .as_ref()
+            .map(|(value, _)| *value)
+            .or_else(|| diameter.map(|diameter| diameter / MM_PER_M))
+            .or(primary)?,
         _ => primary.or_else(|| tail.as_ref().map(|(value, _)| *value))?,
     };
     if !raw.is_finite() {

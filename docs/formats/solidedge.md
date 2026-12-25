@@ -4967,8 +4967,9 @@ value, the §7.1 header value is authoritative, except for kinds `4` and `5`.
 Their trailing value is the diameter, and their header value is the radius or
 the diameter (§5.5). Without a trailing value, the variable has the diameter
 that the sketch dimension of the same object states, where the header value
-agrees with its circle. Otherwise its value is unread and charges
-`parameters.value-unread`.
+agrees with its circle. Without such a dimension, the decoder takes the header
+value as the diameter. No field that tells a radius from a diameter there is
+known.
 
 ### 17.3 Relation formulas
 

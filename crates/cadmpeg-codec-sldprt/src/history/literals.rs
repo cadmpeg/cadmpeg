@@ -64,18 +64,15 @@ pub(crate) fn parse_positive_length_mm(value: &str) -> Option<PositiveLength> {
     parse_length_mm(value).and_then(|value| PositiveLength::try_from(value).ok())
 }
 
-pub(crate) fn parse_positive_dimension_length_mm(value: &str) -> Option<PositiveLength> {
-    parse_positive_length_mm(value).or_else(|| {
-        value
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .and_then(PositiveLength::new)
-    })
+/// The positive length that the text of a dimension shows. A number without a
+/// unit is in millimetres.
+pub(crate) fn parse_positive_dimension_length_mm(text: &str) -> Option<PositiveLength> {
+    parse_dimension_display_length(text).and_then(|value| PositiveLength::try_from(value).ok())
 }
 
-pub(crate) fn parse_dimension_length_mm(value: &str) -> Option<Length> {
-    parse_length_mm(value).or_else(|| value.trim().parse::<f64>().ok().and_then(Length::new))
+/// The length that `number` states, in millimetres where it has no unit.
+fn number_length_mm(number: &str) -> Option<Length> {
+    parse_length_mm(number).or_else(|| number.trim().parse::<f64>().ok().and_then(Length::new))
 }
 
 pub(crate) fn format_length_mm(value: Length) -> String {
@@ -209,11 +206,13 @@ pub(crate) fn parse_parameter_literal(expression: &str) -> Option<ParameterValue
 pub(crate) fn dimension_display(expression: &str) -> Option<DimensionDisplay> {
     let text = DimensionText::of(expression);
     text.mark
-        .filter(|_| text.tagged || parse_dimension_length_mm(text.number).is_some())
+        .filter(|_| text.tagged || number_length_mm(text.number).is_some())
 }
 
+/// The length that the text of a dimension shows. A number without a unit is
+/// in millimetres.
 pub(crate) fn parse_dimension_display_length(expression: &str) -> Option<Length> {
-    parse_dimension_length_mm(DimensionText::of(expression).number)
+    number_length_mm(DimensionText::of(expression).number)
 }
 
 /// The parts of the text that a dimension shows, such as
@@ -240,7 +239,7 @@ impl<'a> DimensionText<'a> {
             .or_else(|| signed(['R', 'r'], Radius))
             .unwrap_or((None, false, text));
         let number = strip_dimension_comment(number.trim());
-        let number = if parse_dimension_length_mm(number).is_some() {
+        let number = if number_length_mm(number).is_some() {
             number
         } else {
             strip_dimension_fit(number).unwrap_or(number)
@@ -323,20 +322,12 @@ fn strip_dimension_count(expression: &str) -> &str {
     }
 }
 
-fn strip_dimension_fit(value: &str) -> Option<&str> {
-    let fit_start = value
-        .char_indices()
-        .find_map(|(offset, character)| character.is_ascii_alphabetic().then_some(offset))?;
-    let (nominal, fit) = value.split_at(fit_start);
-    let grade_start = fit
-        .char_indices()
-        .find_map(|(offset, character)| character.is_ascii_digit().then_some(offset))?;
-    let (position, grade) = fit.split_at(grade_start);
-    (!nominal.is_empty()
-        && !position.is_empty()
-        && position.bytes().all(|byte| byte.is_ascii_alphabetic())
-        && grade.bytes().all(|byte| byte.is_ascii_digit()))
-    .then_some(nominal)
+/// The text before a fit such as `H7`, letters and a grade at its end.
+fn strip_dimension_fit(text: &str) -> Option<&str> {
+    let position = text.trim_end_matches(|character: char| character.is_ascii_digit());
+    let nominal = position.trim_end_matches(|character: char| character.is_ascii_alphabetic());
+    (position.len() < text.len() && nominal.len() < position.len() && !nominal.is_empty())
+        .then(|| nominal.trim_end())
 }
 
 pub(crate) fn strip_diameter_modifier(expression: &str) -> Option<&str> {
@@ -434,6 +425,7 @@ mod dimension_text_tests {
         assert_eq!(number("&lt;MOD-DIAM&gt;12"), Some(12.0));
         assert_eq!(number("4X <MOD-DIAM>6"), Some(6.0));
         assert_eq!(number("<MOD-DIAM>10H7"), Some(10.0));
+        assert_eq!(number("<MOD-DIAM>10 H7"), Some(10.0));
         assert_eq!(number("1e3"), Some(1000.0));
         assert_eq!(number("12.5mm"), None);
         assert_eq!(number("<MOD-DIAM>12.7mm"), None);
@@ -446,6 +438,7 @@ mod dimension_text_tests {
         for (text, mark, number, length) in [
             ("4X <MOD-DIAM>10H7 (REF)", Some(Diameter), "10", Some(10.0)),
             ("<MOD-RHO>2mm", Some(Radius), "2mm", Some(2.0)),
+            ("<MOD-DIAM>12.7mm H7", Some(Diameter), "12.7mm", Some(12.7)),
             ("\u{2300}5mil", Some(Diameter), "5mil", Some(0.127)),
             ("R5 (REF)", Some(Radius), "5", Some(5.0)),
             ("0.005km", None, "0.005km", Some(5000.0)),

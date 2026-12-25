@@ -1956,13 +1956,10 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     let mut losses = Vec::new();
     project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
     ctx.finish_session().unwrap();
-    // The header value of `LooseDiam` is a radius or a diameter, and no circle
-    // decides which.
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}");
-    };
-    assert_eq!(loss.code.local_code(), "parameters.value-unread");
-    assert_eq!(param_named(&ir, "LooseDiam").value, None);
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    let loose = param_named(&ir, "LooseDiam").value.as_ref();
+    let header = cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap();
+    assert_eq!(loose, Some(&ParameterValue::Number(header)));
     let len_param = param_named(&ir, "SketchLen");
     let diam_param = param_named(&ir, "SketchDiam");
     let header_param = param_named(&ir, "HeaderDiam");
