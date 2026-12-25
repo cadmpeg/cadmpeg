@@ -3434,8 +3434,11 @@ An exact reference measurement has `MeasureType=1` (projected) without a custom
 enumeration list, and local `References2D` entries that all target one `DrawViewPart` with stored false `Perspective`. Distance, radius, diameter, and
 the admitted right angle do not depend on the view's Rotation. Horizontal and vertical distance are
 along the axes of the sheet, so the saved vector is turned by Rotation first. Each saved shape has one
-root with identity location. For an `Edge` reference it is an edge with no degeneration and one
-located-at-zero 3D curve representation with its trim interval, and for a `Vertex` reference a vertex. The reference subelement count equals
+root. For an `Edge` reference it is an edge with no degeneration and one located-at-zero 3D curve
+representation with its trim interval, and for a `Vertex` reference a vertex. The location of the root
+applies to the saved coordinates: in a turned view, `techdraw-distances.FCStd` saves an edge in the
+turned frame with the location that turns it back. The root of a radius, a diameter, or an angle must
+have the identity location. The reference subelement count equals
 the saved curve count.
 
 The current source projection consists of trimmed lines and full circles
