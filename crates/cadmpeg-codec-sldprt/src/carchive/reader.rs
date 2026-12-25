@@ -635,7 +635,14 @@ pub(crate) enum WalkedEntity {
     Beside(Vec<WalkedFaceHop>),
     Vertex(Vec<Vec<u32>>),
     Body(Option<Vec<u32>>),
-    SketchPoint { sketch: u32, held: Option<[f64; 3]> },
+    /// A point of the sketch whose feature has the number `sketch`, its position in the list of
+    /// the sketch's points, and the model position, in metres, that the reference stores after its
+    /// handle block.
+    SketchPoint {
+        sketch: u32,
+        slot: Option<u16>,
+        held: Option<[f64; 3]>,
+    },
     Sketch(u32),
 }
 
@@ -2344,10 +2351,13 @@ impl<'b> Reader<'b> {
         }
     }
 
-    pub(crate) fn note_sketch_point(&mut self, feature: u32) {
+    /// Keep that the sketch entity component being read names the point at `slot` of the sketch
+    /// `feature`.
+    pub(crate) fn note_sketch_point(&mut self, feature: u32, slot: Option<u16>) {
         if let Some(&(_, at)) = self.open.last() {
             let point = WalkedEntity::SketchPoint {
                 sketch: feature,
+                slot,
                 held: None,
             };
             self.entities.insert(at, Some(point));

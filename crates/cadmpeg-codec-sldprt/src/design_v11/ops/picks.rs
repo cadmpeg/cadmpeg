@@ -18,6 +18,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
     PathStep, PickContext, PickTarget, Picked, Picks, Selection, StepRef,
 };
+use cadmpeg_ir::ids::Identity;
 
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
@@ -235,8 +236,8 @@ impl<'a> Reader<'a> {
         point_m: Option<[f64; 3]>,
     ) -> Option<Picked> {
         match entity {
-            WalkedEntity::SketchPoint { sketch, held } => {
-                self.sketch_point(*sketch, point_m.or(*held)?)
+            WalkedEntity::SketchPoint { sketch, slot, held } => {
+                self.sketch_point(*sketch, *slot, point_m.or(*held)?)
             }
             _ => self.entity(entity),
         }
@@ -281,11 +282,14 @@ impl<'a> Reader<'a> {
         Some(Picked::new(PickTarget::SketchEntity(line.id.clone())))
     }
 
-    fn sketch_point(&self, source: u32, point_m: [f64; 3]) -> Option<Picked> {
+    /// Where several points lie there, the one that `slot`, the position of its
+    /// record in the list of the sketch, allows: the scan of the lane can leave
+    /// records of the list out, and adds none.
+    fn sketch_point(&self, source: u32, slot: Option<u16>, point_m: [f64; 3]) -> Option<Picked> {
         let context = self.context;
         let placed = self.placed_sketch(source)?;
         let at = placed.at(point_m)?;
-        let mut points = context.entities.iter().filter(|entity| {
+        let points = context.entities.iter().filter(|entity| {
             &entity.sketch == placed.sketch
                 && matches!(
                     &entity.definition,
@@ -293,7 +297,19 @@ impl<'a> Reader<'a> {
                         if (point.get().u - at[0]).hypot(point.get().v - at[1]) <= EPS_SKETCH_POINT
                 )
         });
-        let point = points.next().filter(|_| points.next().is_none())?;
+        let points = points.collect::<Vec<_>>();
+        let point = match points[..] {
+            [point] => point,
+            _ => {
+                let (record, _) = self.preceding(source)?;
+                let records = context.read.sketch_records(record);
+                let places = points.iter().map(|point| {
+                    let native = point.native_ref.as_ref().map(Identity::as_str);
+                    records.iter().position(|record| Some(*record) == native)
+                });
+                points[in_slot(places, slot?)?]
+            }
+        };
         Some(Picked::new(PickTarget::SketchEntity(point.id.clone())))
     }
 
@@ -616,6 +632,18 @@ pub(super) fn named<O: MemberOrder>(
     Some(Picks::Named(Members::new(distinct).ok()?))
 }
 
+/// The index of the one of `places` that the handle `slot` allows. A place is that
+/// of a point record among the records that the scan of the lane read, and the slot
+/// that in the list of the sketch: the scan can leave records of the list out, and
+/// adds none, so a record stands at its slot or before it.
+fn in_slot(places: impl Iterator<Item = Option<usize>>, slot: u16) -> Option<usize> {
+    let allowed = places.enumerate().filter(|(_, place)| {
+        let place = place.as_ref();
+        place.is_some_and(|place| *place <= usize::from(slot))
+    });
+    crate::sole::sole(allowed).map(|(index, _)| index)
+}
+
 fn distinct_edges<'e, 's>(edges: &'e [Stored<'s>]) -> Vec<&'e Stored<'s>> {
     let mut seen = BTreeSet::new();
     edges
@@ -737,5 +765,18 @@ mod tests {
         assert_eq!(bounded_edge(&[vec![1]], name), None);
         assert_eq!(bounded_edge(&[vec![1], vec![2], vec![3]], name), None);
         assert_eq!(bounded_edge(&[vec![1], vec![]], name), None);
+    }
+
+    /// Two points at one place stand at the records 11 and 22 of the scan, which
+    /// left one record before them out.
+    #[test]
+    fn a_handle_takes_the_point_that_stands_at_its_slot_or_before_it() {
+        let taken = |slot| in_slot([Some(11), Some(22)].into_iter(), slot);
+        assert_eq!(taken(12), Some(0));
+        assert_eq!(taken(11), Some(0));
+        // Both records can be the one at 23, and none the one at 10.
+        assert_eq!(taken(23), None);
+        assert_eq!(taken(10), None);
+        assert_eq!(in_slot([None, Some(3)].into_iter(), 4), Some(1));
     }
 }

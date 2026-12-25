@@ -5591,13 +5591,11 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let id = r.u32()?;
     let stamp = r.u32()?;
     let handle = r.ptr(None)?;
-    match (handle.class(), handle.value()) {
-        (Some("sgPointHandle"), _) => r.note_sketch_point(id),
-        (Some("sgLineHandle"), Some(slot)) => {
-            if let Some(slot) = slot.as_int().and_then(|slot| u16::try_from(slot).ok()) {
-                r.note_sketch_line(id, slot);
-            }
-        }
+    let slot = handle.value().and_then(V::as_int);
+    let slot = slot.and_then(|slot| u16::try_from(slot).ok());
+    match (handle.class(), slot) {
+        (Some("sgPointHandle"), slot) => r.note_sketch_point(id, slot),
+        (Some("sgLineHandle"), Some(slot)) => r.note_sketch_line(id, slot),
         _ => {}
     }
     if r.st.sk.handle_units() {

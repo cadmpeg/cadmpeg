@@ -283,6 +283,20 @@ impl Read<'_> {
         guides.collect()
     }
 
+    /// The point and curve records of the sketch `record` that its lane holds, in
+    /// stream order.
+    pub(in crate::design_v11) fn sketch_records(&self, record: &records::Feature) -> Vec<&str> {
+        let own = |marker: &&records::SketchInputEntity| {
+            marker.feature_ref.as_deref() == Some(record.id.as_str())
+        };
+        let lane = self.lane(|lane| lane.sketch_entities.iter().any(|marker| own(&marker)));
+        let markers = lane.into_iter().flat_map(|lane| &lane.sketch_entities);
+        markers
+            .filter(own)
+            .map(records::SketchInputEntity::id)
+            .collect()
+    }
+
     pub(in crate::design_v11) fn thread(
         &self,
         record: &records::Feature,
