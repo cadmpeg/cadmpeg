@@ -349,6 +349,12 @@ pub(super) fn validate_parameter_scopes(
                 .is_none_or(|operation| operation.valid_for_scope(scope))
             && scope
                 .refold_operation()
+                .is_none_or(|operation| operation.valid_for_scope(scope))
+            && scope
+                .rip_operation()
+                .is_none_or(|operation| operation.valid_for_scope(scope))
+            && scope
+                .corner_closure_operation()
                 .is_none_or(|operation| operation.valid_for_scope(scope));
         let base_flange_link = match scope.base_flange_operation() {
             None => true,

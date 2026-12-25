@@ -102,6 +102,8 @@ pub(super) struct Out {
     /// The holes whose start face the one face of the stored body that holds
     /// every point of a 3D position sketch supplies.
     point_starts: Vec<FeatureId>,
+    /// The holes that store body identifiers beside the bodies that they name.
+    hole_body_ids: Vec<FeatureId>,
     /// The holes whose own faces in the stored solid pass through some but
     /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
@@ -187,6 +189,15 @@ impl Out {
                  one planar face of the stored body that holds every point of that sketch supplies \
                  the start"
             )));
+        }
+        for feature in &self.hole_body_ids {
+            notes.push(
+                SldprtLossCode::DesignHoleBodyIdentifiersNative.note(format!(
+                "{feature}: the object names the bodies that the hole cuts, and these are stated; \
+                 the feature-local body identifiers after them are kept as the native text of the \
+                 selection, and the bodies that they name are unread"
+            )),
+            );
         }
         for feature in &self.hole_positions {
             notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(

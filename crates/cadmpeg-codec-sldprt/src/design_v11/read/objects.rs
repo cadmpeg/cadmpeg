@@ -34,6 +34,9 @@ use crate::resolved_features::terminations::{
 
 pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) hole_bodies: HashMap<String, Vec<u32>>,
+    /// The bodies that the scope of each hole names, each by the list of a
+    /// face of it, where every lane that holds the hole names the same.
+    pub(in crate::design_v11) hole_targets: HashMap<String, Vec<Vec<u32>>>,
     /// The translation of each body move.
     pub(in crate::design_v11) body_moves: BTreeMap<String, [Length; 3]>,
     pub(in crate::design_v11) combines: HashMap<String, CombineSelection>,
@@ -184,6 +187,7 @@ impl<'a> Objects<'a> {
             })
             .collect();
         let mut hole_bodies = HashMap::new();
+        let mut hole_targets = HashMap::new();
         for record in histories.iter().flat_map(|history| &history.features) {
             if classify(record) != Some(FeatureClass::Hole) {
                 continue;
@@ -191,12 +195,20 @@ impl<'a> Objects<'a> {
             let Some(object) = record.source_value() else {
                 continue;
             };
-            let mut scopes = lanes
-                .iter()
-                .filter(|lane| {
+            let holders = || {
+                lanes.iter().filter(|lane| {
                     crate::resolved_features::scalars::feature_object_name(record, lane).is_some()
                 })
-                .map(|lane| witnessed.exact_profiles.hole_scope(&lane.id, object));
+            };
+            let exact = witnessed.exact_profiles;
+            let mut targets = holders().map(|lane| exact.hole_target(&lane.id, object));
+            if let Some(Some(bodies)) = targets.next() {
+                if targets.all(|target| target.as_ref() == Some(&bodies)) {
+                    let bodies = bodies.into_iter().cloned().collect::<Vec<_>>();
+                    hole_targets.insert(record.id.clone(), bodies);
+                }
+            }
+            let mut scopes = holders().map(|lane| exact.hole_scope(&lane.id, object));
             let Some(Some(ids)) = scopes.next() else {
                 continue;
             };
@@ -208,6 +220,7 @@ impl<'a> Objects<'a> {
         revolutions.add_walked_axes(histories, lanes, witnessed.exact_profiles);
         Ok(Self {
             hole_bodies,
+            hole_targets,
             body_moves: move_body_translations(histories, lanes),
             combines: combine_selections(histories, lanes).0,
             drafts: draft_operands_of(histories, lanes)?,

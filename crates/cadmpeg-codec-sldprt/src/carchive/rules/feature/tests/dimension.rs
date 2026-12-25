@@ -43,6 +43,17 @@ fn a_display_dimension_from_11000_writes_109_bytes_before_its_string() {
 }
 
 #[test]
+fn a_display_dimension_without_a_handle_value_shows_no_length() {
+    let bytes = display_dimension(109);
+    let (result, _) = read_object(&bytes, Some(11000), |r| {
+        displaydim(r)?;
+        assert_eq!(r.displayed, [(0, None)]);
+        Ok(crate::carchive::reader::V::None)
+    });
+    assert!(result.is_ok());
+}
+
+#[test]
 fn a_display_dimension_below_7000_writes_79_bytes_before_its_string() {
     for version in [4700, 5000, 6000] {
         let bytes = display_dimension(79);
