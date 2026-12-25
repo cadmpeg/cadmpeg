@@ -1004,9 +1004,15 @@ impl Shared {
 /// The boxes `[0, 1]² × [0, 1]` and `[1, 2]² × [0, 1]` in one shell. They
 /// touch along the line `x = y = 1`, one edge that four faces use.
 pub(crate) fn cuboids_sharing_an_edge() -> CadIr {
+    cuboids_in_one_shell(&[([0.0; 3], [1.0; 3]), ([1.0, 1.0, 0.0], [2.0, 2.0, 1.0])])
+}
+
+/// The boxes from `min` to `max` in one shell; equal corners share a vertex
+/// and equal lines an edge. Each face has its own surface.
+pub(crate) fn cuboids_in_one_shell(boxes: &[([f64; 3], [f64; 3])]) -> CadIr {
     let mut builder = Builder::new();
     let mut shared = Shared::default();
-    for (min, max) in [([0.0; 3], [1.0; 3]), ([1.0, 1.0, 0.0], [2.0, 2.0, 1.0])] {
+    for &(min, max) in boxes {
         add_cuboid(
             &mut builder,
             &mut shared,

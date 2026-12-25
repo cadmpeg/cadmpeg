@@ -408,10 +408,45 @@ impl Closure<'_> {
     }
 }
 
+/// The edges with several uses in one sense that bound a face the shell states
+/// twice: two faces on one surface with the same edges in the same senses.
+fn repeated_face_edges<'ir>(
+    owners: &Owners<'_, 'ir>,
+    uses: &BTreeMap<&'ir str, (usize, usize)>,
+    mut boundaries: Vec<(Vec<(&'ir str, bool)>, &'ir str)>,
+) -> BTreeSet<&'ir str> {
+    let several = |edge: &str| {
+        uses.get(edge)
+            .is_some_and(|(forward, reversed)| *forward > 1 || *reversed > 1)
+    };
+    boundaries.retain(|(boundary, _)| boundary.iter().any(|(edge, _)| several(edge)));
+    boundaries.sort_unstable();
+    let same_surface = |a: &str, b: &str| {
+        a == b
+            || matches!(
+                (owners.surface(a), owners.surface(b)),
+                (Some(a), Some(b)) if a.geometry == b.geometry
+            )
+    };
+    boundaries
+        .chunk_by(|(a, _), (b, _)| a == b)
+        .filter(|faces| {
+            faces.iter().enumerate().any(|(index, (_, surface))| {
+                faces[index + 1..]
+                    .iter()
+                    .any(|(_, other)| same_surface(surface, other))
+            })
+        })
+        .flat_map(|faces| faces[0].0.iter().map(|(edge, _)| *edge))
+        .filter(|edge| several(edge))
+        .collect()
+}
+
 /// The closure of a shell: every edge its coedges use, except degenerate
 /// edges, is used by as many of them in each sense, and no face's region
 /// reaches a natural domain edge. A solid that touches itself along an edge
-/// uses it twice in each sense.
+/// uses it twice in each sense; a shell that states a face twice does so too,
+/// and its edges stay open.
 pub(crate) fn closure<'ir>(
     owners: &Owners<'_, 'ir>,
     faces: &FastMap<&'ir str, FaceResult<'_>>,
@@ -419,6 +454,7 @@ pub(crate) fn closure<'ir>(
     shell: &Shell,
 ) -> Closure<'ir> {
     let mut uses: BTreeMap<&'ir str, (usize, usize)> = BTreeMap::new();
+    let mut boundaries = Vec::new();
     let mut natural_edge_faces = Vec::new();
     for face in owners.stated_shell_faces(&shell.id) {
         if faces
@@ -427,6 +463,7 @@ pub(crate) fn closure<'ir>(
         {
             natural_edge_faces.push(face.id.as_str().to_owned());
         }
+        let mut boundary = Vec::new();
         for loop_id in face.loops.stated() {
             let Some(face_loop) = owners.loop_(loop_id.as_str()) else {
                 continue;
@@ -435,6 +472,7 @@ pub(crate) fn closure<'ir>(
                 let Some(coedge) = owners.coedge(coedge.as_str()) else {
                     continue;
                 };
+                boundary.push((coedge.edge.as_str(), coedge.sense == Sense::Forward));
                 let entry = uses.entry(coedge.edge.as_str()).or_insert((0, 0));
                 match coedge.sense {
                     Sense::Forward => entry.0 += 1,
@@ -442,12 +480,15 @@ pub(crate) fn closure<'ir>(
                 }
             }
         }
+        boundary.sort_unstable();
+        boundaries.push((boundary, face.surface.as_str()));
     }
+    let repeated = repeated_face_edges(owners, &uses, boundaries);
     let open = uses
         .iter()
         .filter(|(edge, (forward, reversed))| {
             let degenerate = edges.get(*edge).is_some_and(|geometry| geometry.degenerate);
-            !degenerate && forward != reversed
+            !degenerate && (forward != reversed || repeated.contains(*edge))
         })
         .map(|(edge, _)| *edge)
         .collect();

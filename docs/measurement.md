@@ -324,7 +324,7 @@ With `--instances`, measurement enumerates every active, non-suppressed instance
 
 ## Shells, volume, centroid, and mass properties
 
-A shell is closed when every non-degenerate edge has as many forward as reversed coedge uses (seam coedges count as two; an edge along which a solid touches itself has two of each) and no face reaches a natural domain edge (`whole_surface`, `domain_exterior`, or indicator-1 `declared_orientation`). Open shells list up to 16 open edges, total open edge count, and `natural_edge_faces`. Whole NURBS faces are closed when each axis is periodic, joins clamped opposite edges, or collapses to poles. A face on a closed mesh reaches no natural domain edge.
+A shell is closed when every non-degenerate edge has as many forward as reversed coedge uses (seam coedges count as two; an edge along which a solid touches itself has two of each). The edges with several uses in one sense that bound a face the shell states twice (one surface, the same edges in the same senses) are open. In a closed shell no face reaches a natural domain edge (`whole_surface`, `domain_exterior`, or indicator-1 `declared_orientation`). Open shells list up to 16 open edges, total open edge count, and `natural_edge_faces`. Whole NURBS faces are closed when each axis is periodic, joins clamped opposite edges, or collapses to poles. A face on a closed mesh reaches no natural domain edge.
 
 Face fluxes (`N = S_u x S_v`, `d = P - P_ref`, with `P_ref` at the body edge/vertex box center or else at the center of the faces' whole carriers, including polygonal carrier vertices) compute:
 

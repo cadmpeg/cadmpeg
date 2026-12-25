@@ -8,8 +8,8 @@ use crate::reason::{Category, UnavailableReason};
 use crate::report::BodyMeasures;
 use crate::select::Selection;
 use crate::test_support::builders::{
-    assert_measured, cuboids_sharing_an_edge, measure, plate_with_hole, Builder,
-    TEST_ABSOLUTE_FLOOR,
+    assert_measured, cuboids_in_one_shell, cuboids_sharing_an_edge, measure, plate_with_hole,
+    Builder, TEST_ABSOLUTE_FLOOR,
 };
 use crate::value::{Quantity, Reading};
 
@@ -159,6 +159,32 @@ fn a_solid_that_touches_itself_along_an_edge_is_closed() {
         panic!("the volume is unavailable");
     };
     assert_eq!(volume.reason(), UnavailableReason::VolumeShellOpen);
+}
+
+#[test]
+fn a_box_stated_twice_in_one_shell_stays_open() {
+    let twice = cuboids_in_one_shell(&[([0.0; 3], [1.0; 3]); 2]);
+    // The second six faces on the surfaces of the first six, not on equal ones.
+    let mut one_surface = twice.clone();
+    let surfaces: Vec<_> = twice
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.surface.clone())
+        .collect();
+    for (face, surface) in one_surface.geometry.faces[6..].iter_mut().zip(surfaces) {
+        face.surface = surface;
+    }
+    for boxes in [twice, one_surface] {
+        let report = measure(&boxes, &Selection::default());
+        let body = only_body(&report);
+        assert!(!*body.shells()[0].closed());
+        assert_eq!(*body.shells()[0].open_edge_count(), 12);
+        let Quantity::Unavailable(volume) = body.volume().as_ref().expect("volume") else {
+            panic!("the volume is unavailable");
+        };
+        assert_eq!(volume.reason(), UnavailableReason::VolumeShellOpen);
+    }
 }
 
 #[test]
