@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The `Image Data` stream (`ironcad.md` §1.6).
+
+use cadmpeg_container::compound::CompoundSnapshot;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::CadIr;
+
+use crate::{container, frame};
+
+pub(crate) const IMAGE_DATA: &str = "Image Data";
+
+const VERSION_LEGACY_V2: u16 = 2;
+const VERSION_LEGACY_V3: u16 = 3;
+const VERSION_MODERN_V5: u16 = 5;
+
+const RGB_CHANNELS: u32 = 3;
+const BMP_HEADER_LEN: usize = 54;
+
+// resource-cap: MAX_IMAGE_DIM = 1
+const MAX_IMAGE_DIM: u32 = 16_384;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RawImage<'a> {
+    pub(crate) path: String,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pixels: &'a [u8],
+}
+
+/// Decodes an optional `Image Data` stream into embedded `image/bmp` assets on
+/// `ir`. Empty image tables (`version` 2, 3, or 5 with no entries) admit
+/// cleanly without loss; populated legacy RGB entries convert losslessly to
+/// 24-bit Windows bitmaps under the remaining retained-byte and entity budgets.
+pub(crate) fn project(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    container::spare_stream(ctx, snapshot, IMAGE_DATA, losses, |stream| {
+        let payload = if frame::is_framed(stream.window()) {
+            match ctx.run_part(|| frame::payload(ctx, stream))? {
+                Ok(decoded) if decoded.trailing == 0 => decoded.payload,
+                Ok(_) => return Ok(Err("the framed stream holds trailing bytes".to_owned())),
+                Err(error) => return Ok(Err(format!("the frame does not read ({error})"))),
+            }
+        } else {
+            stream
+        };
+        let images = match parse(payload) {
+            Ok(images) => images,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        if images.is_empty() {
+            return Ok(Ok(()));
+        }
+        let mut total_bytes = 0_u64;
+        let mut bmp_sizes = Vec::with_capacity(images.len());
+        for image in &images {
+            let Some(size) = bmp_size(image.width, image.height) else {
+                return Ok(Err("an image bitmap size overflows".to_owned()));
+            };
+            let Some(next) = total_bytes.checked_add(u64_from_index(size)) else {
+                return Ok(Err("the total image byte length overflows".to_owned()));
+            };
+            total_bytes = next;
+            bmp_sizes.push(size);
+        }
+        if let Err(limit) = ctx.admit_optional(
+            total_bytes,
+            u64_from_index(images.len()),
+            "admit IronCAD image assets",
+        ) {
+            return Ok(Err(container::unheld(&limit, "the image assets")));
+        }
+        for (index, (image, size)) in images.iter().zip(bmp_sizes).enumerate() {
+            let bytes = encode_bmp24(ctx, image.width, image.height, image.pixels, size)?;
+            ir.model
+                .assets
+                .push(build_asset(index, &image.path, bytes)?);
+        }
+        Ok(Ok(()))
+    })?;
+    Ok(())
+}
+
+pub(crate) fn parse(payload: View<'_>) -> Result<Vec<RawImage<'_>>, String> {
+    let mut cursor = payload;
+    let Ok(version) = cursor.req_u16_le() else {
+        return Err("the stream is shorter than its 2-byte version header".to_owned());
+    };
+    if !matches!(
+        version,
+        VERSION_LEGACY_V2 | VERSION_LEGACY_V3 | VERSION_MODERN_V5
+    ) {
+        return Err(format!("image table version {version} is not recognized"));
+    }
+    if cursor.unread().is_empty() {
+        return Ok(Vec::new());
+    }
+    if version == VERSION_MODERN_V5 {
+        return Err("populated version 5 image tables are not decoded".to_owned());
+    }
+    let mut images = Vec::new();
+    while !cursor.unread().is_empty() {
+        let Ok(name_len) = cursor.req_u8() else {
+            return Err("an image entry is truncated before its path length".to_owned());
+        };
+        if name_len == 0 {
+            return Err("an image entry states an empty path".to_owned());
+        }
+        let Ok(name_raw) = cursor.req_take(usize::from(name_len)) else {
+            return Err("an image entry path exceeds the stream".to_owned());
+        };
+        if !name_raw
+            .iter()
+            .all(|byte| byte.is_ascii() && !byte.is_ascii_control())
+        {
+            return Err("an image entry path is not printable ASCII".to_owned());
+        }
+        let Ok(path) = std::str::from_utf8(name_raw) else {
+            return Err("an image entry path is not UTF-8".to_owned());
+        };
+        let Ok(width) = cursor.req_u32_le() else {
+            return Err("an image entry is truncated in its header".to_owned());
+        };
+        let Ok(height) = cursor.req_u32_le() else {
+            return Err("an image entry is truncated in its header".to_owned());
+        };
+        let Ok(channels) = cursor.req_u32_le() else {
+            return Err("an image entry is truncated in its header".to_owned());
+        };
+        if width == 0 || height == 0 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM {
+            return Err(format!(
+                "image dimensions {width}x{height} are out of range"
+            ));
+        }
+        if channels != RGB_CHANNELS {
+            return Err(format!("image channel count {channels} is not 3"));
+        }
+        let Ok(_avg_rgb) = cursor.req_take(3) else {
+            return Err("an image entry is truncated in its average colour".to_owned());
+        };
+        let Ok(flags) = cursor.req_u32_le() else {
+            return Err("an image entry is truncated in its flags".to_owned());
+        };
+        if flags != 0 {
+            return Err(format!("image flags {flags:#x} are not zero"));
+        }
+        let Some(pixel_bytes) = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(u64::from(channels)))
+        else {
+            return Err("image pixel byte count overflows".to_owned());
+        };
+        let Some(counted) = cursor.counted(pixel_bytes, 1) else {
+            return Err("image pixel data exceeds the stream".to_owned());
+        };
+        let Ok(pixels) = cursor.req_take(counted.get()) else {
+            return Err("image pixel data exceeds the stream".to_owned());
+        };
+        images.push(RawImage {
+            path: path.to_owned(),
+            width,
+            height,
+            pixels,
+        });
+    }
+    Ok(images)
+}
+
+fn bmp_row_stride(width: u32) -> Option<usize> {
+    let raw = usize::try_from(width).ok()?.checked_mul(3)?;
+    raw.checked_add(3).map(|padded| (padded / 4) * 4)
+}
+
+fn bmp_size(width: u32, height: u32) -> Option<usize> {
+    let stride = bmp_row_stride(width)?;
+    let rows = stride.checked_mul(usize::try_from(height).ok()?)?;
+    BMP_HEADER_LEN.checked_add(rows)
+}
+
+fn encode_bmp24(
+    ctx: &DecodeContext<'_>,
+    width: u32,
+    height: u32,
+    rgb_top_down: &[u8],
+    total_size: usize,
+) -> Result<Vec<u8>, CodecError> {
+    let stride = bmp_row_stride(width)
+        .ok_or_else(|| CodecError::Malformed("image bitmap row stride overflows".into()))?;
+    let image_size = total_size
+        .checked_sub(BMP_HEADER_LEN)
+        .ok_or_else(|| CodecError::Malformed("image bitmap size underflows header".into()))?;
+    let file_size_u32 = u32::try_from(total_size)
+        .map_err(|_| CodecError::Malformed("image bitmap exceeds 32-bit BMP file size".into()))?;
+    let image_size_u32 = u32::try_from(image_size)
+        .map_err(|_| CodecError::Malformed("image bitmap exceeds 32-bit BMP image size".into()))?;
+    let width_i32 = i32::try_from(width)
+        .map_err(|_| CodecError::Malformed("image width exceeds i32".into()))?;
+    let height_i32 = i32::try_from(height)
+        .map_err(|_| CodecError::Malformed("image height exceeds i32".into()))?;
+    let width_usize = usize::try_from(width)
+        .map_err(|_| CodecError::Malformed("image width exceeds memory".into()))?;
+    let height_usize = usize::try_from(height)
+        .map_err(|_| CodecError::Malformed("image height exceeds memory".into()))?;
+    let src_stride = width_usize
+        .checked_mul(3)
+        .ok_or_else(|| CodecError::Malformed("image source stride overflows".into()))?;
+
+    let mut out = ctx.alloc_filled(total_size, 0_u8, "IronCAD image bitmap")?;
+    out[0..2].copy_from_slice(b"BM");
+    out[2..6].copy_from_slice(&file_size_u32.to_le_bytes());
+    out[10..14].copy_from_slice(&u32::try_from(BMP_HEADER_LEN).unwrap_or(54).to_le_bytes());
+    out[14..18].copy_from_slice(&40_u32.to_le_bytes());
+    out[18..22].copy_from_slice(&width_i32.to_le_bytes());
+    out[22..26].copy_from_slice(&height_i32.to_le_bytes());
+    out[26..28].copy_from_slice(&1_u16.to_le_bytes());
+    out[28..30].copy_from_slice(&24_u16.to_le_bytes());
+    out[34..38].copy_from_slice(&image_size_u32.to_le_bytes());
+
+    for dst_row in 0..height_usize {
+        let src_row = height_usize - 1 - dst_row;
+        let src = &rgb_top_down[src_row * src_stride..(src_row + 1) * src_stride];
+        let dst = &mut out
+            [BMP_HEADER_LEN + dst_row * stride..BMP_HEADER_LEN + dst_row * stride + src_stride];
+        for px in 0..width_usize {
+            dst[px * 3] = src[px * 3 + 2];
+            dst[px * 3 + 1] = src[px * 3 + 1];
+            dst[px * 3 + 2] = src[px * 3];
+        }
+    }
+    Ok(out)
+}
+
+fn asset_name(path: &str) -> &str {
+    path.rsplit(['\\', '/'])
+        .find(|segment| !segment.is_empty())
+        .unwrap_or(path)
+}
+
+fn build_asset(index: usize, path: &str, bytes: Vec<u8>) -> Result<Asset, CodecError> {
+    Asset::try_new(
+        AssetId::compose(
+            &cadmpeg_ir::identity_namespace!("ironcad", "document", "asset"),
+            cadmpeg_ir::identity_key!("image").dash(index),
+        ),
+        Some(asset_name(path).to_owned()),
+        Some("image/bmp".into()),
+        AssetContent::Embedded {
+            data: AssetData::new(bytes)
+                .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?,
+        },
+        None,
+    )
+    .map_err(CodecError::Malformed)
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_core::decode::View;
+
+    use super::{bmp_size, encode_bmp24, parse};
+    use crate::preview;
+
+    fn legacy_entry(path: &str, width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.push(u8::try_from(path.len()).unwrap());
+        out.extend_from_slice(path.as_bytes());
+        out.extend_from_slice(&width.to_le_bytes());
+        out.extend_from_slice(&height.to_le_bytes());
+        out.extend_from_slice(&3_u32.to_le_bytes());
+        out.extend_from_slice(&[0x10, 0x20, 0x30]);
+        out.extend_from_slice(&0_u32.to_le_bytes());
+        out.extend_from_slice(pixels);
+        out
+    }
+
+    #[test]
+    fn empty_v2_v3_and_v5_tables_parse_as_empty() {
+        for version in [2_u16, 3, 5] {
+            let bytes = version.to_le_bytes();
+            assert_eq!(parse(View::over_retained(&bytes)), Ok(Vec::new()));
+        }
+        assert!(parse(View::over_retained(&9_u16.to_le_bytes())).is_err());
+    }
+
+    #[test]
+    fn legacy_rgb_images_parse_and_encode_valid_24bit_bmp() {
+        let pixels = [255, 0, 0, 0, 255, 0, 0, 0, 255, 10, 20, 30];
+        let mut raw = 3_u16.to_le_bytes().to_vec();
+        raw.extend_from_slice(&legacy_entry("C:\\images\\swatch.tif", 2, 2, &pixels));
+        let images = parse(View::over_retained(&raw)).unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].width, 2);
+        assert_eq!(images[0].height, 2);
+
+        let size = bmp_size(2, 2).unwrap();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let bmp = encode_bmp24(&ctx, 2, 2, images[0].pixels, size).unwrap();
+        // Verify emitted BMP satisfies the strict §1.3 Windows bitmap validator.
+        assert_eq!(preview::check(View::over_retained(&bmp)), Ok(()));
+        // Bottom row of BMP corresponds to row 1 of top-down RGB (0,0,255) -> BGR (255,0,0).
+        assert_eq!(&bmp[54..60], &[255, 0, 0, 30, 20, 10]);
+        // Top row of BMP (stride 8) corresponds to row 0 of top-down RGB (255,0,0) -> BGR (0,0,255).
+        assert_eq!(&bmp[62..68], &[0, 0, 255, 0, 255, 0]);
+    }
+
+    #[test]
+    fn truncated_or_nonzero_flags_image_entry_is_refused() {
+        let mut raw = 3_u16.to_le_bytes().to_vec();
+        raw.extend_from_slice(&legacy_entry("a.tif", 1, 2, &[1, 2, 3]));
+        assert!(parse(View::over_retained(&raw)).is_err());
+    }
+}
