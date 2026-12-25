@@ -4265,15 +4265,15 @@ The selected historical slots of an extent group can have zero or several model 
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
-### DR-4687. Placements in the locators of an Extrude target
+### DR-4719. Context of an Extrude profile whose component did not move
 
-**Question.** In which frame does a locator of an `Extrude` termination group place a component below another occurrence?
+**Question.** Which context does a profile pick state when its Sketch lies in another component than the `Extrude` and both components stand as at the pick?
 
-**Known.** `f3d.md` §3.1 "**Extrude targets in another component.**" gives the locators. The decoder reads each matrix as the placement of the component in the root component when the target was picked, whatever the depth of the path. Where a stored end cap lies in the plane of the target that these placements give, they hold for the state of the `Extrude`. A target without such a cap reports `feature.face-recipe-own-name-assumed`. Placements that differ from the present ones stay a native option under `feature.design-operand-omitted`.
+**Known.** `f3d.md` §3.1 "**Extrude profiles in another component.**" gives the locators of both components. The decoder states no context and no loss for such a pick.
 
-**Need.** An `Extrude` in one component to a face of another component whose parent occurrence stands away from identity.
+**Need.** The context of the component of the Sketch in each such pick, together with readers that take a profile pick with a context.
 
-**Conflict.** None.
+**Conflict.** `cadir-v11.md` §5.8 resolves a pick without a context in the component of the feature. The locators place the Sketch in its own component, which can stand away from the component of the `Extrude`.
 
 **Note.** None.
 

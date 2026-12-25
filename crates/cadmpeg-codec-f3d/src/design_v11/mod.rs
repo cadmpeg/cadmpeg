@@ -838,6 +838,16 @@ pub(crate) fn project_with_states(
                 .filter(|entity| read.unordered_sketches.contains(&entity.sketch))
                 .map(|entity| entity.id.clone()),
         );
+        let components = projected
+            .features
+            .iter()
+            .filter_map(|feature| Some((&feature.id, feature.component.as_ref()?)))
+            .collect::<HashMap<_, _>>();
+        read.sketch_components
+            .extend(scope_sketches.records.iter().filter_map(|sketch| {
+                let component = *components.get(&sketch.owner)?;
+                Some((sketch.id.clone(), component.clone()))
+            }));
         let body_projected = body::project(
             ctx,
             &mut projected.features,
