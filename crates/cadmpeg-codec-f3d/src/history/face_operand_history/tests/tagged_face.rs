@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The input face that is tagged with the record index of an operand.
 
-use super::deleted_group::{bind_operation, named_in_part};
+use super::deleted_group::{bind_operation, named_by_references, named_in_part};
 use super::prior_feature::deletion_topologies;
 use crate::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
@@ -34,14 +34,15 @@ fn select_between(
     bind_operation(kind, operand, (previous, result), &[100])
 }
 
-/// [`select_between`] for an operation that deletes no face.
+/// [`select_between`] for an operation that deletes no face, where the faces
+/// 100 to 103 carry the names that the recipe gives them.
 fn select(
     kind: DesignFeatureKind,
     operand: DesignFaceOperand,
     tags: Tags<'_>,
 ) -> (Vec<i64>, Vec<LossKind>) {
-    let states = (tetrahedron_topology(), tetrahedron_topology());
-    select_between(kind, operand, states, tags)
+    let (_, named) = named_by_references(tetrahedron_topology(), [0, 1, 2, 3]);
+    select_between(kind, operand, (named.clone(), named), tags)
 }
 
 #[test]

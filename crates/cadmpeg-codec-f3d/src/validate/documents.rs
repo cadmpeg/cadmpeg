@@ -153,6 +153,11 @@ mod tests {
             ));
             operands.push(edge_operand(&stream, 20));
         }
+        let scope_histories = scopes
+            .iter()
+            .zip(&histories)
+            .map(|(scope, history)| (scope.id.clone(), history.id.clone()))
+            .collect();
         let bound = DocumentHistories::new(&histories)
             .bind(
                 operands,
@@ -163,7 +168,7 @@ mod tests {
                         &scopes,
                         &[],
                         crate::history::binding_histories::BindingHistories::Shared(histories),
-                        &HashMap::new(),
+                        &scope_histories,
                     )
                     .map(drop)
                 },
