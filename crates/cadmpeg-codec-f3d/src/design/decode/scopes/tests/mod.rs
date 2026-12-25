@@ -13,6 +13,7 @@ mod history_admission;
 mod labeled_tail;
 mod marked_symmetric_revolve;
 mod surfaces;
+mod typed_boolean_revolve;
 
 fn parse_revolve_scope(
     bytes: &[u8],
