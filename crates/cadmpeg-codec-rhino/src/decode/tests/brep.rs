@@ -355,6 +355,62 @@ fn a_singular_edge_has_the_model_space_tolerance_of_its_trim() {
     );
 }
 
+/// The loop list of a face can state its outer loop before a loop that the
+/// loop array stores first.
+#[test]
+fn a_face_states_the_roles_of_its_loops_in_its_own_order() {
+    let (data, mut raw) = source_shaped_plane_brep();
+    let shifted = |values: [i32; 2]| values.map(|value| value + 3);
+    for index in 0..3 {
+        let mut vertex = raw.vertices[index].clone();
+        vertex.index += 3;
+        for edge in &mut vertex.edges {
+            *edge += 3;
+        }
+        raw.vertices.push(vertex);
+        let mut edge = raw.edges[index].clone();
+        edge.index += 3;
+        edge.vertices = shifted(edge.vertices);
+        edge.trims = vec![edge.index];
+        raw.edges.push(edge);
+        let mut trim = raw.trims[index].clone();
+        trim.index += 3;
+        trim.edge = Some(trim.index);
+        trim.vertices = shifted(trim.vertices);
+        trim.loop_index = 0;
+        raw.trims.push(trim);
+        raw.trims[index].loop_index = 1;
+    }
+    let mut hole = raw.loops[0].clone();
+    hole.trims = vec![3, 4, 5];
+    hole.loop_type = crate::brep::RawLoopKind::Inner;
+    raw.loops[0].index = 1;
+    raw.loops.insert(0, hole);
+    raw.faces[0].loops = vec![1, 0];
+    let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate a face with a hole");
+    let staged = with_expand_bytes(&data, |expand| {
+        stage_brep(BrepTransferInput {
+            expand,
+            data: &data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key: "hole",
+            association: &super::test_association(),
+            display: &ObjectDisplay::default(),
+            scale: MillimeterScale::IDENTITY,
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+    })
+    .expect("stage a face with a hole");
+    let geometry = staged.draft.geometry();
+    let loops = &geometry.loops;
+    assert_eq!(
+        geometry.faces[0].loops,
+        cadmpeg_ir::topology::FaceLoops::classified(loops[1].id.clone(), vec![loops[0].id.clone()])
+    );
+}
+
 /// The plane triangle Brep with each combination of a reversed face and a
 /// trim whose C2 curve runs against it, staged, committed, and validated.
 fn plane_brep_variant(face_reversed: bool, proxy_reversed: bool) -> CadIr {

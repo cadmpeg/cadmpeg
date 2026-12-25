@@ -750,6 +750,7 @@ impl ValidatedRawBrep {
                 ));
             };
             let loops = slots(&face.loops, raw.loops.len(), "face loop")?;
+            unique(&face.loops, "face loop")?;
             let Some(outer) = loops.first() else {
                 return Err(error(face.source_range.start, "face has no loops"));
             };

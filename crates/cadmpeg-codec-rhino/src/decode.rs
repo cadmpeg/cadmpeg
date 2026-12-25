@@ -4610,11 +4610,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
         ));
         face_ids.push(id);
     }
-    let mut face_loop_ids = ctx.alloc_filled(
-        raw.faces.len(),
-        Vec::<cadmpeg_ir::ids::LoopId>::new(),
-        "Rhino staged Brep face loop lists",
-    )?;
+    let mut loop_ids = Vec::new();
     let mut written_trims =
         ctx.alloc_filled(raw.trims.len(), false, "Rhino staged Brep written trims")?;
 
@@ -4727,7 +4723,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             ),
         });
 
-        face_loop_ids[loop_record.face].push(id);
+        loop_ids.push(id);
     }
     for (face_index, (id, shell, surface, sense, color)) in pending_faces.into_iter().enumerate() {
         staged.draft.geometry_mut().faces.push(Face {
@@ -4735,9 +4731,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             shell,
             surface,
             sense,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(std::mem::take(
-                &mut face_loop_ids[face_index],
-            )),
+            loops: face_loops(raw, &resolved.faces[face_index], &loop_ids),
             name: None,
             color,
             tolerance: None,
@@ -4849,6 +4843,35 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
     }
     scale_plane_pcurves(&mut staged, scale)?;
     Ok(staged)
+}
+
+/// The loops of `face` in its order, with the roles that their types state. A
+/// slit bounds the face like an inner loop.
+fn face_loops(
+    raw: &crate::brep::RawBrep,
+    face: &crate::brep::ResolvedFace,
+    ids: &[cadmpeg_ir::ids::LoopId],
+) -> cadmpeg_ir::topology::FaceLoops {
+    use crate::brep::RawLoopKind;
+
+    let classified =
+        face.loops
+            .iter()
+            .enumerate()
+            .all(|(position, index)| match raw.loops[*index].loop_type {
+                RawLoopKind::Outer => position == 0,
+                RawLoopKind::Inner | RawLoopKind::Slit => position != 0,
+                _ => false,
+            });
+    let mut loops = face.loops.iter().map(|index| ids[*index].clone());
+    match loops.next() {
+        Some(outer) if classified => {
+            cadmpeg_ir::topology::FaceLoops::classified(outer, loops.collect())
+        }
+        first => {
+            cadmpeg_ir::topology::FaceLoops::unspecified(first.into_iter().chain(loops).collect())
+        }
+    }
 }
 
 fn finish_brep_fallback(mut staged: BrepDraft, cause: impl std::fmt::Display) -> BrepDraft {
@@ -5215,7 +5238,7 @@ fn decode_pcurves(
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 Some(trim.proxy_reversed),
                 Some(trim.proxy_domain.0),
-                trim_refs.tolerances[0].fit(),
+                trim_refs.parameter_tolerance.fit(),
             ),
         });
 

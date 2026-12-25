@@ -4211,6 +4211,10 @@ outer, inner, and slit loop rings must be finite, endpoint-continuous, and
 closed. Procedural loop types 4 and 5 use the single-trim rules above instead
 of the closed-ring test.
 
+A face states its loops in the order of its loop-index list. The first loop is
+the outer loop. CADIR states the first loop as the outer boundary and the
+others as inner boundaries when each other loop is an inner or a slit loop.
+
 ### 15.5 Mesh sides, solid state, and regions
 
 For Brep minor at least 1, render and analysis side chunks each contain one
