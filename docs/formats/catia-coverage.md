@@ -411,27 +411,28 @@ current levels require those matrices and representative fixtures.
   property of the record that `AbsoluteAxis` selects places the sketch. A
   roster `2DPoint`, `2DCstPoint`, `2DLine`, `2DCircle`, `2DEllipse`, or
   `2DPolyline` whose `DataBloc` holds the scalars of its class transfers one
-  sketch entity in sketch coordinates. Line `StartPoint` and `EndPoint` fields
-  and circle, arc, and ellipse `Center` fields assign start, end, and center
-  defining roles to transferred sketch points whose positions agree within the
-  document linear tolerance. A `2DSplineCurve` whose bounds span its
-  control points transfers one native form with those points as its ordered
-  fit points and no curve, and reports
-  `design.sketch-spline-conditions-unread`. Any other `2D` class except an
-  axis, or a member without these scalars, stays native, and the sketch
-  reports `design.sketch-entities-unread`. An early `Sketch` record that
-  selects its support transfers in the same way. An element of a set of
-  projected elements transfers as a derived entity with its operation, its
-  source, and its stored curve; the operation of an offset stays native. A
-  compact `ConstraintDYS` record of the roster transfers one fixed (reporting
+  sketch entity in sketch coordinates. Curve `StartPoint` and `EndPoint` fields
+  (exchanging arc ends when sense is negative one) and circle, arc, and ellipse
+  `Center` fields assign start, end, and center defining roles to transferred
+  sketch points whose positions agree within the document linear tolerance. A
+  `2DSplineCurve` whose bounds span its control points transfers one native form
+  with those points as its ordered fit points and no curve, and reports
+  `design.sketch-spline-conditions-unread`. Any other `2D` class except an axis,
+  or a member without these scalars, stays native, and the sketch reports
+  `design.sketch-entities-unread`. An early `Sketch` record that selects its
+  support transfers in the same way. An element of a set of projected elements
+  transfers as a derived entity with its operation, its source, and its stored
+  curve; the operation of an offset stays native. A compact `ConstraintDYS`
+  record of the roster transfers one fixed without a value (reporting
   `design.sketch-fixed-assumed`), coincident, collinear, concentric (with equal
-  keyed with `/equal` for two circles, and point-at-center using the standing
-  `Center` point, the sketch origin, or a minted `:center` point, omitting
-  self-coincidence), tangent (including ellipse and line), parallel,
-  perpendicular, symmetric, equal-distance, horizontal, vertical, or midpoint
-  constraint, or one aligned or directed distance (including line length as the
-  aligned distance between its standing or minted end points), angle (with its
-  directed sector from `CstAttr_Orientation` and `CstAttr_Side`), circle
+  keyed with `/equal` for two circles, and point-at-center giving the center
+  role to a point lying there when `Center` gives no other point, or using the
+  standing `Center` point, the sketch origin, or a minted `:center` point),
+  tangent (including ellipse and line), parallel, perpendicular, symmetric,
+  equal-distance, horizontal, vertical, or midpoint constraint, or one aligned
+  or directed distance (including line length as the distance between its
+  standing or minted end points, aligned or along a sketch axis), angle (with
+  its directed sector from `CstAttr_Orientation` and `CstAttr_Side`), circle
   radius, or ellipse major or minor radius, whether `ftype` uses an entity name
   or the stated prefixed name. Each transferred dimensional constraint binds its
   `values` parameter when present in the same scope with the matching quantity

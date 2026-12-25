@@ -282,18 +282,12 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
                 matched_drawn.push((*id, shape, member));
             }
         }
-        let mut named_points = HashMap::<(usize, CurvePoint), usize>::new();
+        // Rank of each point at a place of a curve given by curve fields or by
+        // type 35 constraints (strictly after field-selected ranks).
+        let mut given = HashMap::<(usize, CurvePoint, usize), usize>::new();
         let mut origin_centers = HashSet::new();
         for (curve_id, shape, member) in matched_drawn {
-            let fields: &[(&str, CurvePoint)] = match shape {
-                Shape::Line(_) => &[
-                    ("StartPoint", CurvePoint::Start),
-                    ("EndPoint", CurvePoint::End),
-                ],
-                Shape::Circle | Shape::Ellipse(_) => &[("Center", CurvePoint::Center)],
-                Shape::Point => &[],
-            };
-            for &(field, place) in fields {
+            for (field, places) in SELECTED_POINTS {
                 let Some(target) = named.target(member, field) else {
                     continue;
                 };
@@ -302,13 +296,52 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
                         if let (Some(&curve_idx), Some(&point_idx)) =
                             (entity_index.get(curve_id), entity_index.get(point_id))
                         {
-                            named_points.insert((curve_idx, place), point_idx);
+                            for (rank, &place) in places.iter().enumerate() {
+                                given.entry((curve_idx, place, point_idx)).or_insert(rank);
+                            }
                         }
                     }
-                    Some(Member::Frame(PrincipalEntity::Origin)) if place == CurvePoint::Center => {
+                    Some(Member::Frame(PrincipalEntity::Origin))
+                        if field == "Center"
+                            && matches!(shape, Shape::Circle | Shape::Ellipse(_)) =>
+                    {
                         origin_centers.insert(curve_id);
                     }
                     _ => {}
+                }
+            }
+        }
+        let selected_ranks = SELECTED_POINTS
+            .iter()
+            .map(|(_, places)| places.len())
+            .max()
+            .unwrap_or(0);
+        for (order, member) in members.iter().enumerate() {
+            let Some(stored) =
+                StoredConstraint::read(member.fields()).filter(|stored| stored.kind == CONCENTRIC)
+            else {
+                continue;
+            };
+            let Some(operands) = stored
+                .operands
+                .iter()
+                .map(|id| operands.get(id))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            if let Some((Member::Curve(point_id, Shape::Point), curve_id)) =
+                point_and_center_curve(&operands)
+            {
+                if origin_centers.contains(curve_id) {
+                    continue;
+                }
+                if let (Some(&curve_idx), Some(&point_idx)) =
+                    (entity_index.get(curve_id), entity_index.get(point_id))
+                {
+                    given
+                        .entry((curve_idx, CurvePoint::Center, point_idx))
+                        .or_insert(selected_ranks + order);
                 }
             }
         }
@@ -319,7 +352,7 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
         );
         let linear = Tolerances::default().linear.get();
         points.stand(ctx, linear, |curve, place, point| {
-            (named_points.get(&(curve, place)) == Some(&point)).then_some(())
+            given.get(&(curve, place, point)).copied()
         })?;
         Ok(Self {
             named,
@@ -345,22 +378,13 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
             return Ok(Recorded::Unstated);
         };
         if stored.kind == CONCENTRIC {
-            let pair = match operands.as_slice() {
-                [point, Member::Curve(curve_id, Shape::Circle | Shape::Ellipse(_))]
-                | [Member::Curve(curve_id, Shape::Circle | Shape::Ellipse(_)), point]
-                    if point.shape() == Shape::Point =>
-                {
-                    Some((point.operand(), *curve_id))
-                }
-                _ => None,
-            };
-            if let Some((point_op, curve_id)) = pair {
+            if let Some((point, curve_id)) = point_and_center_curve(&operands) {
                 return Ok(
                     match point_at_center(
                         ctx,
                         &mut self.points,
                         &self.origin_centers,
-                        point_op,
+                        point.operand(),
                         curve_id,
                     )? {
                         CenterRelation::Coincident(relation) => constraint_record(
@@ -434,7 +458,15 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
         };
         let relation = match (stored.kind, operands.as_slice(), value) {
             (LENGTH, [Member::Curve(line, Shape::Line(_))], Some(value)) => {
-                line_length(ctx, &mut self.points, line, value)?
+                line_length(ctx, &mut self.points, line, DistanceAxis::Aligned, value)?
+            }
+            (
+                LENGTH,
+                [Member::Curve(line, Shape::Line(_)), axis @ Member::Frame(_)],
+                Some(value),
+            ) if matches!(axis.shape(), Shape::Line(_)) => {
+                let along = DistanceAxis::Along(axis.operand());
+                line_length(ctx, &mut self.points, line, along, value)?
             }
             _ => relation(stored.kind, &operands, value, sector),
         };
@@ -461,6 +493,29 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
             driven,
         )
         .map_or(Recorded::Unstated, Recorded::One))
+    }
+}
+
+/// The fields of a curve that select its points. An arc whose sense is
+/// negative one exchanges its ends, so an end point can stand at either.
+const SELECTED_POINTS: [(&str, &[CurvePoint]); 3] = [
+    ("StartPoint", &[CurvePoint::Start, CurvePoint::End]),
+    ("EndPoint", &[CurvePoint::End, CurvePoint::Start]),
+    ("Center", &[CurvePoint::Center]),
+];
+
+/// The point operand and circle or ellipse of two operands that pair one of each.
+fn point_and_center_curve<'a, 'n>(
+    operands: &[&'a Member<'n>],
+) -> Option<(&'a Member<'n>, &'n SketchEntityId)> {
+    match operands {
+        [point, Member::Curve(curve, Shape::Circle | Shape::Ellipse(_))]
+        | [Member::Curve(curve, Shape::Circle | Shape::Ellipse(_)), point]
+            if point.shape() == Shape::Point =>
+        {
+            Some((point, *curve))
+        }
+        _ => None,
     }
 }
 
@@ -570,6 +625,7 @@ fn line_length<'n>(
     ctx: &DecodeContext<'_>,
     points: &mut CurvePoints<'n>,
     line: &'n SketchEntityId,
+    along: DistanceAxis<Planar>,
     value: f64,
 ) -> Result<Option<SketchRelation<Planar>>, CodecError> {
     let ends = [CurvePoint::Start, CurvePoint::End];
@@ -582,7 +638,7 @@ fn line_length<'n>(
         .map(|((a, b), value)| SketchRelation::Distance {
             a,
             b,
-            along: Some(DistanceAxis::Aligned),
+            along: Some(along),
             doubled: None,
             value: Dimension::Literal(value),
         }))
@@ -606,7 +662,9 @@ fn relation(
     let length = || value.and_then(Length::new).map(Dimension::Literal);
     if let [only] = operands {
         if kind == FIXED {
-            return Some(SketchRelation::Fixed { of: only.operand() });
+            return value
+                .is_none()
+                .then(|| SketchRelation::Fixed { of: only.operand() });
         }
         let of = only.curve()?.clone();
         return match (kind, shapes.as_slice()) {

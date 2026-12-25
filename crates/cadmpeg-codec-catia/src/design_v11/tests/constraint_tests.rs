@@ -308,9 +308,7 @@ fn record(entity_id: u8, tag: u8, payload: Vec<u8>) -> ValuedEntity {
 fn decode_with_axes(
     axes: &[u8],
     curves: Vec<Curve>,
-    ftype: Vec<u8>,
-    operands: &[u8],
-    value: Option<f64>,
+    constraints: &[(Vec<u8>, &[u8], Option<f64>)],
 ) -> EditableDecodeResult {
     let mut catalog = CATALOG.to_vec();
     catalog.extend(["PRTSketch", "Sketch"]);
@@ -343,22 +341,25 @@ fn decode_with_axes(
         roster.push(next);
         next += 1;
     }
-    let value = value.map(|value| {
-        let mut suffix = vec![0x84, 0x96, 0x82, VALUE];
-        real(&mut suffix, value);
-        records.push(ValuedEntity {
-            suffix,
-            ..record(next, VALUE, vec![0xfe])
+    for (ftype, operands, value) in constraints {
+        let value = value.map(|value| {
+            let mut suffix = vec![0x84, 0x96, 0x82, VALUE];
+            real(&mut suffix, value);
+            records.push(ValuedEntity {
+                suffix,
+                ..record(next, VALUE, vec![0xfe])
+            });
+            next += 1;
+            next - 1
         });
+        records.push(record(
+            next,
+            CONSTRAINT,
+            constraint_payload(ftype.clone(), operands, value),
+        ));
+        roster.push(next);
         next += 1;
-        next - 1
-    });
-    records.push(record(
-        next,
-        CONSTRAINT,
-        constraint_payload(ftype, operands, value),
-    ));
-    roster.push(next);
+    }
     records[3].prefix = vec![0x00, 0x08, SKETCH, SKETCH + 1];
     records[3].payload = roster_field(&roster);
     let heads = vec![vec![0x12, 0x85, 0x83]; records.len()];
@@ -380,9 +381,7 @@ fn decode_constraint(
     decode_with_axes(
         &[ORIGIN, H, V],
         curves,
-        linked_identity([7; 16], kind, 0),
-        operands,
-        value,
+        &[(linked_identity([7; 16], kind, 0), operands, value)],
     )
 }
 
@@ -396,9 +395,11 @@ fn decode_prefixed_constraint(
     decode_with_axes(
         &[ORIGIN, H, V],
         curves,
-        prefixed_identity(CONSTRAINT_DOCUMENT, prefix, number, 0),
-        operands,
-        value,
+        &[(
+            prefixed_identity(CONSTRAINT_DOCUMENT, prefix, number, 0),
+            operands,
+            value,
+        )],
     )
 }
 
@@ -473,10 +474,107 @@ fn an_axis_that_the_support_does_not_list_is_no_operand() {
     native(&decode_with_axes(
         &[ORIGIN, V],
         vec![line([0.0, 0.0], [1.0, 0.0], 3.0)],
-        linked_identity([7; 16], 49, 0),
-        &[A, H],
-        None,
+        &[(linked_identity([7; 16], 49, 0), &[A, H], None)],
     ));
+}
+
+/// Type 32 fixes its operand with `design.sketch-fixed-assumed` when it has no
+/// value.
+#[test]
+fn a_type_32_constraint_fixes_its_operand() {
+    for operand in [
+        point(1.0, 2.0),
+        line([0.0, 0.0], [1.0, 0.0], 3.0),
+        circle(1.0, 1.0, 2.0),
+        ellipse(1.0, 1.0, 3.0, 2.0),
+    ] {
+        let fixed = decode_constraint(vec![operand.clone()], 32, &[A], None);
+        assert!(matches!(
+            stated(&fixed),
+            SketchRelation::Fixed {
+                of: Operand::Entity(_)
+            }
+        ));
+        assert!(has_loss(
+            &fixed,
+            CatiaLossCode::DesignSketchFixedAssumed,
+            ""
+        ));
+        native(&decode_constraint(vec![operand], 32, &[A], Some(2.0)));
+    }
+    let axis = decode_constraint(Vec::new(), 32, &[H], None);
+    assert!(matches!(
+        stated(&axis),
+        SketchRelation::Fixed {
+            of: Operand::Frame(PrincipalEntity::XAxis)
+        }
+    ));
+    assert!(has_loss(&axis, CatiaLossCode::DesignSketchFixedAssumed, ""));
+    native(&decode_constraint(Vec::new(), 32, &[H], Some(2.0)));
+}
+
+/// Type 34 of two circles makes them concentric and equal.
+#[test]
+fn a_type_34_constraint_of_two_circles_states_two_relations() {
+    let result = decode_constraint(
+        vec![circle(1.0, 1.0, 2.0), circle(1.0, 1.0, 2.0)],
+        34,
+        &[A, B],
+        None,
+    );
+    let [first, second] = result.ir().design.sketch_constraints.as_slice() else {
+        panic!("two constraints");
+    };
+    let SketchRelation::Concentric { a, b } = &first.relation else {
+        panic!("concentric circles: {first:?}");
+    };
+    assert_eq!(
+        second.relation,
+        SketchRelation::Equal {
+            members: vec![a.clone(), b.clone()]
+        }
+    );
+    assert_ne!(first.id, second.id);
+    assert!(second.id.as_str().ends_with("/equal"));
+    assert_eq!(first.native_ref, second.native_ref);
+    assert!(!unstated(&result));
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+}
+
+/// Type 35 puts a point at the center of a circle. The first point lying at the
+/// center holds the center role with no coincidence stated and no minted point;
+/// each further point is coincident with it.
+#[test]
+fn a_type_35_constraint_makes_a_point_the_center_of_a_circle() {
+    let curves = || vec![point(1.0, 1.0), circle(1.0, 1.0, 2.0), point(1.0, 1.0)];
+    for constraints in [
+        [
+            (linked_identity([7; 16], 35, 0), &[A, B][..], None),
+            (linked_identity([7; 16], 35, 0), &[B, C][..], None),
+        ],
+        [
+            (linked_identity([7; 16], 35, 0), &[B, A][..], None),
+            (linked_identity([7; 16], 35, 0), &[C, B][..], None),
+        ],
+    ] {
+        let result = decode_with_axes(&[ORIGIN, H, V], curves(), &constraints);
+        let [first, circle, second] = result.ir().design.sketch_entities.as_slice() else {
+            panic!("three entities");
+        };
+        let [center] = first.roles.as_slice() else {
+            panic!("one role");
+        };
+        assert_eq!(center.of, circle.id);
+        assert_eq!(center.role, DefiningRole::Center);
+        assert!(second.roles.is_empty());
+        assert_eq!(
+            stated(&result),
+            &SketchRelation::Coincident {
+                a: Operand::Entity(second.id.clone()),
+                b: Operand::Entity(first.id.clone()),
+            }
+        );
+    }
 }
 
 #[test]
@@ -517,25 +615,6 @@ fn a_type_34_constraint_puts_a_point_on_an_operand_or_a_line_on_a_line() {
             ..
         }
     ));
-    let two_circles = decode_constraint(
-        vec![circle(0.0, 0.0, 2.0), circle(0.0, 0.0, 2.0)],
-        34,
-        &[A, B],
-        None,
-    );
-    let [first, second] = two_circles.ir().design.sketch_constraints.as_slice() else {
-        panic!("two constraints for type 34 on two circles");
-    };
-    assert!(matches!(first.relation, SketchRelation::Concentric { .. }));
-    assert!(matches!(
-        &second.relation,
-        SketchRelation::Equal { members } if members.len() == 2
-    ));
-    assert_ne!(first.id, second.id);
-    assert!(second.id.as_str().ends_with("/equal"));
-    assert_eq!(first.native_ref, second.native_ref);
-    assert!(!unstated(&two_circles));
-    assert_eq!(design_findings(&two_circles), Vec::<String>::new());
 }
 
 #[test]
@@ -922,12 +1001,12 @@ fn angle_constraint_reads_orientation_and_side_sector() {
 
 #[test]
 fn point_at_center_uses_named_center_or_mints_one() {
-    // Missing Center: two constraints on the same circle share one minted `:center`.
+    // No standing Center and points not at center: two constraints share one minted `:center`.
     let minted = decode_specs(
         vec![
             (circle(1.0, 2.0, 3.0), None),
-            (point(1.0, 2.0), None),
-            (point(1.0, 2.0), None),
+            (point(1.0, 2.5), None),
+            (point(1.5, 2.0), None),
         ],
         &[
             ConstraintSpec {
@@ -969,7 +1048,11 @@ fn point_at_center_uses_named_center_or_mints_one() {
         ));
     }
     assert!(!unstated(&minted));
-    assert_eq!(design_findings(&minted), Vec::<String>::new());
+    let findings = design_findings(&minted);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings
+        .iter()
+        .all(|finding| finding.contains("design.solved-sketch-geometry-misses-constraint")));
 
     // Named Center distinct from point -> Coincident with named Center, no minting.
     let named = decode_specs(
@@ -994,7 +1077,7 @@ fn point_at_center_uses_named_center_or_mints_one() {
         .all(|entity| !entity.id.as_str().ends_with(":center")));
     assert!(matches!(stated(&named), SketchRelation::Coincident { .. }));
 
-    // Named Center == Origin -> Coincident with Frame(Origin).
+    // Named Center == Origin -> Coincident with Frame(Origin), even when a type 35 point lies there.
     let at_origin = decode_specs(
         vec![
             (circle(0.0, 0.0, 3.0), Some(ORIGIN)),
@@ -1014,6 +1097,22 @@ fn point_at_center_uses_named_center_or_mints_one() {
             b: Operand::Frame(PrincipalEntity::Origin),
             ..
         }
+    ));
+    assert!(at_origin
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .all(|item| item.roles.is_empty()));
+
+    // Type 35 with the sketch origin and no Center field mints `:center`.
+    let origin_operand = decode_constraint(vec![circle(0.0, 0.0, 2.0)], 35, &[A, ORIGIN], None);
+    assert!(matches!(
+        stated(&origin_operand),
+        SketchRelation::Coincident {
+            a: Operand::Frame(PrincipalEntity::Origin),
+            b: Operand::Entity(id),
+        } if id.as_str().ends_with(":center")
     ));
 
     // Named Center == constrained point -> redundant self-coincidence omitted.
@@ -1051,11 +1150,11 @@ fn point_at_center_uses_named_center_or_mints_one() {
         SketchRelation::Coincident { .. }
     ));
 
-    // Unread named Center -> uses minted `:center` at the circle's known center.
+    // Unread named Center and point not at center -> mints `:center`.
     let unread_center = decode_specs(
         vec![
             (circle(1.0, 2.0, 3.0), Some(SUPPORT_ID)),
-            (point(1.0, 2.0), None),
+            (point(1.0, 2.5), None),
         ],
         &[ConstraintSpec {
             kind: 35,
@@ -1065,15 +1164,23 @@ fn point_at_center_uses_named_center_or_mints_one() {
             mode_integer: None,
         }],
     );
+    let [unread_constraint] = unread_center.ir().design.sketch_constraints.as_slice() else {
+        panic!("one design constraint");
+    };
     assert!(matches!(
-        stated(&unread_center),
+        &unread_constraint.relation,
         SketchRelation::Coincident {
             b: Operand::Entity(id),
             ..
         } if id.as_str().ends_with(":center")
     ));
+    assert!(!unstated(&unread_center));
+    let findings = design_findings(&unread_center);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].contains("design.solved-sketch-geometry-misses-constraint"));
 
-    // Named Center at the wrong position -> does not stand there; mints `:center`.
+    // Named Center at the wrong position and type 35 point at center -> point takes
+    // the center role with no minted `:center` and no coincidence stated.
     let mismatched_center = decode_specs(
         vec![
             (point(9.0, 9.0), None),
@@ -1088,13 +1195,24 @@ fn point_at_center_uses_named_center_or_mints_one() {
             mode_integer: None,
         }],
     );
-    assert!(matches!(
-        stated(&mismatched_center),
-        SketchRelation::Coincident {
-            b: Operand::Entity(id),
-            ..
-        } if id.as_str().ends_with(":center")
-    ));
+    assert!(mismatched_center.ir().design.sketch_constraints.is_empty());
+    assert!(mismatched_center
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .all(|item| !item.id.as_str().ends_with(":center")));
+    let [wrong_center, circle_ent, actual_center] =
+        mismatched_center.ir().design.sketch_entities.as_slice()
+    else {
+        panic!("three entities");
+    };
+    assert!(wrong_center.roles.is_empty());
+    assert_eq!(actual_center.roles.len(), 1);
+    assert_eq!(actual_center.roles[0].of, circle_ent.id);
+    assert_eq!(actual_center.roles[0].role, DefiningRole::Center);
+    assert!(!unstated(&mismatched_center));
+    assert_eq!(design_findings(&mismatched_center), Vec::<String>::new());
 }
 
 #[test]
@@ -1256,4 +1374,28 @@ fn prefixed_ftype_constraints_transfer_through_public_decode() {
         &[A, B],
         Some(2.0),
     ));
+}
+
+/// A length with an axis is the distance of the ends of its line along the axis.
+#[test]
+fn a_line_length_can_be_measured_along_an_axis() {
+    let diagonal = || vec![line([1.0, 0.0], [0.6, 0.8], 5.0)];
+    for (axis, principal, length) in [
+        (H, PrincipalEntity::XAxis, 3.0),
+        (V, PrincipalEntity::YAxis, 4.0),
+    ] {
+        let result = decode_constraint(diagonal(), 37, &[A, axis], Some(length));
+        let SketchRelation::Distance {
+            along: Some(DistanceAxis::Along(Operand::Frame(along))),
+            value: Dimension::Literal(value),
+            ..
+        } = stated(&result)
+        else {
+            panic!("a distance along an axis");
+        };
+        assert_eq!((*along, value.get()), (principal, length));
+    }
+    native(&decode_constraint(diagonal(), 37, &[A, H], None));
+    native(&decode_constraint(diagonal(), 37, &[A, ORIGIN], Some(3.0)));
+    native(&decode_constraint(diagonal(), 37, &[H, A], Some(3.0)));
 }

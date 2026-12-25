@@ -766,3 +766,82 @@ fn sketch_mm_alias_sets_the_sketch_name() {
     assert_eq!(decode_alias(Some("   ")), Some("Sketch".to_owned()));
     assert_eq!(decode_alias(None), Some("Sketch".to_owned()));
 }
+
+/// A sketch of `curve`, which selects the points 11 and 12 at `positions`, and
+/// the roles that each point holds.
+fn point_roles(curve: NamedEntity, positions: [[f64; 2]; 2]) -> [Vec<DefiningRole>; 2] {
+    let mut records = vec![
+        NamedEntity::new(5, "PRTSketch")
+            .named("Sketch")
+            .one("AbsoluteAxis", 6)
+            .list("_FtrList", &[6, 10, 11, 12]),
+        curve,
+        reals(NamedEntity::new(11, "2DPoint"), &positions[0]),
+        reals(NamedEntity::new(12, "2DPoint"), &positions[1]),
+    ];
+    records.extend(support(
+        6,
+        ["2DAxis_Origin", "2DAxis_HDirection", "2DAxis_VDirection"],
+    ));
+    let result = super::decode(
+        outer_container_catpart(&named_part(&[5], records)).0,
+        &DecodeOptions::default(),
+    );
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+    let entities = sketch_entities(&result);
+    let curve = &entities[0].id;
+    [1, 2].map(|at| {
+        let roles = entities[at].roles.iter();
+        roles
+            .map(|held| {
+                assert_eq!(&held.of, curve);
+                held.role.clone()
+            })
+            .collect()
+    })
+}
+
+/// The points that a curve selects hold the roles of the places where they
+/// lie. An arc with sense negative one starts at its second bound.
+#[test]
+fn the_points_that_a_curve_selects_hold_its_roles() {
+    use std::f64::consts::FRAC_PI_2;
+    use DefiningRole::{Center, End, Start};
+
+    let ends = |curve: NamedEntity| curve.one("StartPoint", 11).one("EndPoint", 12);
+    let line = || {
+        reals(
+            NamedEntity::new(10, "2DLine"),
+            &[1.0, 2.0, 0.0, 1.0, 0.0, 6.0, 1.0],
+        )
+    };
+    let arc = |sense: f64| {
+        reals(
+            NamedEntity::new(10, "2DCircle"),
+            &[0.0, 0.0, 0.0, 2.0, 0.0, FRAC_PI_2, sense],
+        )
+    };
+    let stored = [[1.0, 2.0], [1.0, 8.0]];
+    assert_eq!(point_roles(ends(line()), stored), [vec![Start], vec![End]]);
+    // The second point lies at no end of the line.
+    assert_eq!(
+        point_roles(ends(line()), [[1.0, 2.0], [1.0, 8.1]]),
+        [vec![Start], vec![]]
+    );
+    // The origin of the sketch is no element.
+    let origin = line().one("StartPoint", 14).one("EndPoint", 12);
+    assert_eq!(point_roles(origin, stored), [vec![], vec![End]]);
+    let quarter = [[2.0, 0.0], [0.0, 2.0]];
+    assert_eq!(
+        point_roles(ends(arc(1.0)), quarter),
+        [vec![Start], vec![End]]
+    );
+    assert_eq!(
+        point_roles(ends(arc(-1.0)), quarter),
+        [vec![End], vec![Start]]
+    );
+    assert_eq!(
+        point_roles(arc(1.0).one("Center", 11), [[0.0, 0.0], [0.0, 2.0]]),
+        [vec![Center], vec![]]
+    );
+}

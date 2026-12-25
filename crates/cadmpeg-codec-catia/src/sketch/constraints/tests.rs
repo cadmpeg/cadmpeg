@@ -200,6 +200,7 @@ fn type_thirty_two_fixes_one_operand() {
             relation(32, &[&operand], None, None),
             Some(SketchRelation::Fixed { .. })
         ));
+        assert_eq!(relation(32, &[&operand], Some(2.0), None), None);
     }
 }
 
