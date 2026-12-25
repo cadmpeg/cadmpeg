@@ -10,29 +10,121 @@
 //! neutral family is a native relation that keeps its scalar fields and its
 //! operands.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::ScalarDimension;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchConstraint, SketchRelation,
+    DistanceAxis, Operand, Planar, RadialMeasure, SketchConstraint, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::design::stated_relation::{
+    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+};
+use cadmpeg_ir::design::units::Quantity;
 use serde_json::Value;
 
 use super::expr::{Kind, Scope};
 use super::make;
 
 /// The entities of a sketch's points and curves, by index.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Loci {
     /// The point entity of each point.
     pub(super) points: BTreeMap<u64, SketchEntityId>,
     /// The entity of each curve.
     pub(super) curves: BTreeMap<u64, SketchEntityId>,
+    /// The class of each curve.
+    pub(super) classes: BTreeMap<SketchEntityId, EntityClass>,
+    /// The point entity at each point of a curve.
+    pub(super) roles: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
+    /// The curves that are infinite lines.
+    pub(super) endless: BTreeSet<u64>,
+    /// The name that a relation has for the origin of a sketch without a
+    /// point there. No entity has it.
+    origin: SketchEntityId,
+}
+
+impl Loci {
+    /// The loci of the sketch feature `key`, before its points and curves.
+    pub(super) fn new(key: &str) -> Self {
+        Self {
+            points: BTreeMap::new(),
+            curves: BTreeMap::new(),
+            classes: BTreeMap::new(),
+            roles: BTreeMap::new(),
+            endless: BTreeSet::new(),
+            origin: make::entity_id(&format!("{key}:0:origin")),
+        }
+    }
+
+    /// The point at `index`: its entity, or the origin of the sketch.
+    fn point(&self, index: u64) -> Option<&SketchEntityId> {
+        self.points
+            .get(&index)
+            .or_else(|| (index == 0).then_some(&self.origin))
+    }
+}
+
+/// Each entity that a relation names is a curve or a point of the sketch.
+impl SketchPlaces<Planar> for &Loci {
+    fn entity(&self, entity: &SketchEntityId) -> Operand<Planar> {
+        if *entity == self.origin {
+            Operand::Frame(PrincipalEntity::Origin)
+        } else {
+            Operand::Entity(entity.clone())
+        }
+    }
+
+    fn point(&mut self, curve: &SketchEntityId, point: CurvePoint) -> Option<Operand<Planar>> {
+        let point = self.roles.get(&(curve.clone(), point))?;
+        Some(Operand::Entity(point.clone()))
+    }
+
+    fn position(&mut self, _: Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
+        None
+    }
+
+    fn class(&self, entity: &SketchEntityId) -> Option<EntityClass> {
+        Some(
+            self.classes
+                .get(entity)
+                .copied()
+                .unwrap_or(EntityClass::Point),
+        )
+    }
+}
+
+/// The fields of a constraint that index a point.
+const POINT_FIELDS: [&str; 3] = ["p", "q", "center"];
+
+/// The points that the constraints of the sketch record `body` refer to.
+pub(super) fn point_operands(body: &Value) -> BTreeSet<u64> {
+    body.get("constraints")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .flat_map(|constraint| POINT_FIELDS.map(|field| constraint.get(field)?.as_u64()))
+        .flatten()
+        .collect()
+}
+
+/// The points that a constraint of the sketch record `body` puts on one of `curves`.
+pub(super) fn points_on(body: &Value, curves: &BTreeSet<u64>) -> BTreeSet<u64> {
+    body.get("constraints")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|constraint| {
+            constraint.get("type").and_then(Value::as_str) == Some("point_on_curve")
+                && constraint
+                    .get("c")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|curve| curves.contains(&curve))
+        })
+        .filter_map(|constraint| constraint.get("p")?.as_u64())
+        .collect()
 }
 
 /// A parameter that a dimension of the sketch states for itself.
@@ -78,54 +170,17 @@ pub(super) struct SketchScope<'s> {
 /// Dimensions whose value is an angle.
 const ANGULAR: &[&str] = &["angle", "line_angle", "arc_sweep"];
 
-/// A dimension's bound value.
-#[derive(Clone)]
-enum Bound {
-    Length(Dimension<Length>),
-    Angle(Dimension<Angle>),
-}
-
-impl Bound {
-    fn length(&self) -> Option<Dimension<Length>> {
-        match self {
-            Self::Length(value) => Some(value.clone()),
-            Self::Angle(_) => None,
-        }
-    }
-
-    fn angle(&self) -> Option<Dimension<Angle>> {
-        match self {
-            Self::Angle(value) => Some(value.clone()),
-            Self::Length(_) => None,
-        }
-    }
-
-    fn scalar(self) -> ScalarDimension {
-        match self {
-            Self::Length(value) => ScalarDimension::Length(value),
-            Self::Angle(value) => ScalarDimension::Angle(value),
-        }
-    }
-}
-
 impl SketchScope<'_> {
-    /// The operand of the point at `index`: its entity, or the sketch origin.
-    fn point(&self, index: u64) -> Option<Operand<Planar>> {
-        match self.loci.points.get(&index) {
-            Some(entity) => Some(Operand::Entity(entity.clone())),
-            None => (index == 0).then_some(Operand::Frame(PrincipalEntity::Origin)),
-        }
-    }
-
-    fn curve(&self, record: &Value, field: &str) -> Option<SketchEntityId> {
-        self.loci.curves.get(&record.get(field)?.as_u64()?).cloned()
-    }
-
     /// The relations of the sketch record `body`. `origin` is the entity of
-    /// the origin point, where the sketch holds one.
-    pub(super) fn relations(&self, body: &Value, origin: Option<&SketchEntityId>) -> Relations {
-        let known_curves: std::collections::BTreeSet<_> =
-            self.loci.curves.values().cloned().collect();
+    /// the origin point, where the sketch holds one. `placing` pairs each
+    /// infinite line with a point that it passes through.
+    pub(super) fn relations(
+        &self,
+        body: &Value,
+        origin: Option<&SketchEntityId>,
+        placing: &[(u64, u64)],
+    ) -> Relations {
+        let known_curves: BTreeSet<_> = self.loci.curves.values().cloned().collect();
         let mut relations = Relations::default();
         for curve in body
             .get("curves")
@@ -157,6 +212,20 @@ impl SketchScope<'_> {
         {
             self.constraint(record, &mut relations);
         }
+        for (curve, index) in placing {
+            let line = self.loci.curves.get(curve);
+            if let Some((point, line)) = self.loci.point(*index).zip(line) {
+                self.push(
+                    &mut relations,
+                    &format!("through:{curve}:{index}"),
+                    SketchRelation::Coincident {
+                        a: self.loci.entity(point),
+                        b: self.loci.entity(line),
+                    },
+                    NativeOptions::new(),
+                );
+            }
+        }
         if let Some(origin) = origin {
             self.push(
                 &mut relations,
@@ -182,8 +251,10 @@ impl SketchScope<'_> {
         let bound = record
             .get("value")
             .and_then(Value::as_f64)
-            .map(|value| self.bind(record, name, kind, value, relations));
-        if let Some(relation) = self.definition(kind, record, bound.as_ref()) {
+            .and_then(|value| self.bind(record, name, kind, value, relations));
+        let typed = stated(kind, record, self.loci)
+            .and_then(|stated| stated.typed(&mut &*self.loci, bound.as_ref(), false));
+        if let Some(Statement::Relations(relation, _)) = typed {
             self.push(relations, name, relation, NativeOptions::new());
             return;
         }
@@ -210,7 +281,7 @@ impl SketchScope<'_> {
         kind: &str,
         value: f64,
         relations: &mut Relations,
-    ) -> Bound {
+    ) -> Option<ScalarDimension> {
         let angular = ANGULAR.contains(&kind);
         let wanted = if angular { Kind::Angle } else { Kind::Length };
         let parameter = match record.get("param").and_then(Value::as_str) {
@@ -235,154 +306,12 @@ impl SketchScope<'_> {
                 id
             }
         };
-        if angular {
-            Bound::Angle(Dimension::Parameter(parameter))
+        let quantity = if angular {
+            Quantity::ANGLE
         } else {
-            Bound::Length(Dimension::Parameter(parameter))
-        }
-    }
-
-    fn definition(
-        &self,
-        kind: &str,
-        record: &Value,
-        bound: Option<&Bound>,
-    ) -> Option<SketchRelation<Planar>> {
-        let point = |field: &str| self.point(record.get(field)?.as_u64()?);
-        let curve = |field: &str| self.curve(record, field);
-        let operand = |field: &str| curve(field).map(Operand::Entity);
-        let length = || bound.and_then(Bound::length);
-        Some(match kind {
-            "coincident" => SketchRelation::Coincident {
-                a: point("p")?,
-                b: point("q")?,
-            },
-            "point_on_curve" => SketchRelation::Coincident {
-                a: point("p")?,
-                b: operand("c")?,
-            },
-            "horizontal" => SketchRelation::Horizontal {
-                a: operand("l")?,
-                b: None,
-            },
-            "vertical" => SketchRelation::Vertical {
-                a: operand("l")?,
-                b: None,
-            },
-            "horizontal_points" => SketchRelation::Horizontal {
-                a: point("p")?,
-                b: Some(point("q")?),
-            },
-            "vertical_points" => SketchRelation::Vertical {
-                a: point("p")?,
-                b: Some(point("q")?),
-            },
-            "parallel" => SketchRelation::Parallel {
-                a: operand("a")?,
-                b: operand("b")?,
-            },
-            "perpendicular" => SketchRelation::Perpendicular {
-                a: operand("a")?,
-                b: operand("b")?,
-            },
-            "collinear" => SketchRelation::Collinear {
-                a: operand("a")?,
-                b: operand("b")?,
-            },
-            "tangent" => SketchRelation::Tangent {
-                a: operand("a")?,
-                b: operand("b")?,
-                contact: None,
-            },
-            "equal" => SketchRelation::Equal {
-                members: vec![operand("a")?, operand("b")?],
-            },
-            "concentric" => SketchRelation::Concentric {
-                a: operand("a")?,
-                b: operand("b")?,
-            },
-            "smooth" => SketchRelation::Curvature {
-                a: operand("a")?,
-                b: operand("b")?,
-                contact: None,
-            },
-            "midpoint" => {
-                let Operand::Entity(entity) = point("p")? else {
-                    return None;
-                };
-                SketchRelation::Midpoint {
-                    point: entity,
-                    of: operand("l")?,
-                }
-            }
-            "symmetric" => SketchRelation::Symmetric {
-                a: point("p")?,
-                b: point("q")?,
-                about: operand("l")?,
-            },
-            "fix" => SketchRelation::Fixed { of: point("p")? },
-            "distance" => SketchRelation::Distance {
-                a: point("p")?,
-                b: point("q")?,
-                along: None,
-                doubled: None,
-                value: length()?,
-            },
-            "distance_x" | "distance_y" => SketchRelation::Distance {
-                a: point("p")?,
-                b: point("q")?,
-                along: Some(if kind == "distance_x" {
-                    DistanceAxis::Horizontal
-                } else {
-                    DistanceAxis::Vertical
-                }),
-                doubled: None,
-                value: length()?,
-            },
-            "point_line_distance" => SketchRelation::Distance {
-                a: point("p")?,
-                b: operand("l")?,
-                along: None,
-                doubled: None,
-                value: length()?,
-            },
-            "linear_diameter" => SketchRelation::Distance {
-                a: point("p")?,
-                b: operand("l")?,
-                along: None,
-                doubled: Some(true),
-                value: length()?,
-            },
-            "length" => SketchRelation::Length {
-                of: vec![curve("l")?],
-                value: length()?,
-            },
-            "line_angle" => SketchRelation::Angle {
-                between: AngleOperands::Between([
-                    Operand::Frame(PrincipalEntity::XAxis),
-                    operand("l")?,
-                ]),
-                sector: None,
-                value: bound.and_then(Bound::angle)?,
-            },
-            "angle" if record.get("flip").and_then(Value::as_bool) != Some(true) => {
-                SketchRelation::Angle {
-                    between: AngleOperands::Between([operand("a")?, operand("b")?]),
-                    sector: None,
-                    value: bound.and_then(Bound::angle)?,
-                }
-            }
-            "radius" | "diameter" => SketchRelation::Radial {
-                of: curve("c")?,
-                measure: if kind == "radius" {
-                    RadialMeasure::Radius
-                } else {
-                    RadialMeasure::Diameter
-                },
-                value: length()?,
-            },
-            _ => return None,
-        })
+            Quantity::LENGTH
+        };
+        ScalarDimension::bound(parameter, quantity)
     }
 
     /// A native relation of `kind`: the operands its fields index, its bound
@@ -391,7 +320,7 @@ impl SketchScope<'_> {
         &self,
         kind: cadmpeg_core::text::NonBlankString,
         record: &Value,
-        bound: Option<Bound>,
+        bound: Option<ScalarDimension>,
     ) -> (SketchRelation<Planar>, make::Stated) {
         let mut operands = Vec::new();
         let mut skip = vec!["id", "type", "param", "driven", "text", "value"];
@@ -399,14 +328,14 @@ impl SketchScope<'_> {
             let Some(index) = record.get(field).and_then(Value::as_u64) else {
                 continue;
             };
-            let operand = if matches!(field, "p" | "q" | "center") {
-                self.point(index)
+            let operand = if POINT_FIELDS.contains(&field) {
+                self.loci.point(index)
             } else {
-                self.loci.curves.get(&index).cloned().map(Operand::Entity)
+                self.loci.curves.get(&index)
             };
             // An index that names no entity stays a scalar field.
             if let Some(operand) = operand {
-                operands.push(operand);
+                operands.push(self.loci.entity(operand));
                 skip.push(field);
             }
         }
@@ -414,7 +343,7 @@ impl SketchScope<'_> {
             SketchRelation::Native {
                 kind,
                 operands,
-                values: bound.map(Bound::scalar).into_iter().collect(),
+                values: bound.into_iter().collect(),
             },
             make::options(record, &skip),
         )
@@ -438,4 +367,73 @@ impl SketchScope<'_> {
             native_ref: None,
         });
     }
+}
+
+/// What the constraint `record` of `kind` states on `loci`. A coordinate
+/// distance has the sign of the difference from its first point to its second.
+fn stated<'l>(kind: &str, record: &Value, loci: &'l Loci) -> Option<StatedRelation<'l, Planar>> {
+    use StatedRelation as Stated;
+    let index = |field: &str| record.get(field)?.as_u64();
+    // An infinite line has no length and no middle.
+    if matches!(kind, "equal" | "length" | "midpoint")
+        && ["l", "a", "b"]
+            .iter()
+            .any(|field| index(field).is_some_and(|curve| loci.endless.contains(&curve)))
+    {
+        return None;
+    }
+    let point = |field: &str| Some((loci.point(index(field)?)?, None));
+    let curve = |field: &str| loci.curves.get(&index(field)?);
+    let whole = |field: &str| Some((curve(field)?, None));
+    let curves = || Some([whole("a")?, whole("b")?]);
+    let distance = |between, along| Stated::Distance {
+        between,
+        along,
+        doubled: kind == "linear_diameter",
+        signed: true,
+    };
+    let radial = |measure| {
+        Some(Stated::Radial {
+            of: vec![curve("c")?],
+            measure,
+        })
+    };
+    Some(match kind {
+        "coincident" => Stated::Coincident(vec![point("p")?, point("q")?]),
+        "point_on_curve" => Stated::Coincident(vec![point("p")?, whole("c")?]),
+        "horizontal" => Stated::Horizontal(whole("l")?, None),
+        "vertical" => Stated::Vertical(whole("l")?, None),
+        "horizontal_points" => Stated::Horizontal(point("p")?, Some(point("q")?)),
+        "vertical_points" => Stated::Vertical(point("p")?, Some(point("q")?)),
+        "parallel" => Stated::Parallel(curves()?),
+        "perpendicular" => Stated::Perpendicular(curves()?),
+        "collinear" => Stated::Collinear(curves()?),
+        "tangent" => Stated::Tangent(curves()?),
+        "equal" => Stated::Equal(curves()?),
+        "concentric" => Stated::Concentric(curves()?),
+        "smooth" => Stated::Curvature(curves()?),
+        "midpoint" => Stated::Midpoint {
+            point: point("p")?,
+            of: curve("l")?,
+        },
+        "symmetric" => Stated::Symmetric {
+            members: [point("p")?, point("q")?],
+            about: whole("l")?,
+        },
+        "fix" => Stated::Fixed(point("p")?),
+        "distance" => distance([point("p")?, point("q")?], DistanceAxis::Aligned),
+        "distance_x" => distance([point("p")?, point("q")?], DistanceAxis::Horizontal),
+        "distance_y" => distance([point("p")?, point("q")?], DistanceAxis::Vertical),
+        "point_line_distance" | "linear_diameter" => {
+            distance([point("p")?, whole("l")?], DistanceAxis::Aligned)
+        }
+        "length" => Stated::Length(curve("l")?),
+        "line_angle" => Stated::AngleToAxis(whole("l")?, PrincipalEntity::XAxis),
+        "angle" if record.get("flip").and_then(Value::as_bool) != Some(true) => {
+            Stated::Angle(curves()?)
+        }
+        "radius" => radial(RadialMeasure::Radius)?,
+        "diameter" => radial(RadialMeasure::Diameter)?,
+        _ => return None,
+    })
 }

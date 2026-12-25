@@ -66,6 +66,21 @@ fn on(a: &str, b: &str) -> SketchRelation<Planar> {
     }
 }
 
+fn distance(
+    a: Operand<Planar>,
+    b: Operand<Planar>,
+    along: DistanceAxis<Planar>,
+    value: f64,
+) -> SketchRelation<Planar> {
+    SketchRelation::Distance {
+        a,
+        b,
+        along: Some(along),
+        doubled: None,
+        value: Dimension::Literal(Length::new(value).expect("length")),
+    }
+}
+
 #[test]
 fn a_group_of_points_forms_a_chain() {
     let mut sketch = Sketch::default();
@@ -215,6 +230,7 @@ fn a_distance_along_an_axis_goes_in_the_direction_of_the_axis() {
             between: [(&high, None), (&low, None)],
             along,
             doubled: false,
+            signed: false,
         };
         let found = relations(stated.typed(&mut sketch, Some(&length_value(4.0)), false));
         match &found[0].1 {
@@ -228,6 +244,103 @@ fn a_distance_along_an_axis_goes_in_the_direction_of_the_axis() {
     assert_eq!(first(DistanceAxis::Vertical), low);
     assert_eq!(first(DistanceAxis::Horizontal), high);
     assert_eq!(first(DistanceAxis::Aligned), high);
+}
+
+#[test]
+fn a_signed_distance_keeps_the_order_of_its_places() {
+    let mut sketch = Sketch::default()
+        .with("high", Some(EntityClass::Point), &[[0.0, 5.0]])
+        .with("low", Some(EntityClass::Point), &[[2.0, 1.0]]);
+    let [high, low] = ["high", "low"].map(entity);
+    let stated = StatedRelation::Distance {
+        between: [(&high, None), (&low, None)],
+        along: DistanceAxis::Vertical,
+        doubled: false,
+        signed: true,
+    };
+    assert_eq!(
+        relations(stated.typed(&mut sketch, Some(&length_value(-4.0)), false)),
+        [(
+            String::new(),
+            distance(
+                Operand::Entity(high.clone()),
+                Operand::Entity(low.clone()),
+                DistanceAxis::Vertical,
+                -4.0
+            )
+        )]
+    );
+}
+
+#[test]
+fn the_length_of_a_line_is_the_distance_of_its_ends() {
+    let mut sketch = Sketch::default()
+        .with(
+            "line",
+            Some(EntityClass::Line),
+            &[[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]],
+        )
+        .with("unbounded", Some(EntityClass::Line), &[])
+        .with(
+            "arc",
+            Some(EntityClass::Circle),
+            &[[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]],
+        );
+    let mut length_of = |key| {
+        let of = entity(key);
+        let stated = StatedRelation::Length(&of);
+        relations(stated.typed(&mut sketch, Some(&length_value(2.0)), false)).remove(0)
+    };
+    let end = |name| Operand::Entity(entity(&format!("line/{name}")));
+    assert_eq!(
+        length_of("line").1,
+        distance(end("start"), end("end"), DistanceAxis::Aligned, 2.0)
+    );
+    for key in ["unbounded", "arc"] {
+        assert!(matches!(
+            length_of(key).1,
+            SketchRelation::Length { of, .. } if of == [entity(key)]
+        ));
+    }
+}
+
+#[test]
+fn the_origin_and_an_axis_are_two_members_of_a_group() {
+    struct Frame;
+    impl SketchPlaces<Planar> for Frame {
+        fn entity(&self, id: &SketchEntityId) -> Operand<Planar> {
+            Operand::Frame(if *id == entity("origin") {
+                PrincipalEntity::Origin
+            } else {
+                PrincipalEntity::XAxis
+            })
+        }
+        fn point(&mut self, _: &SketchEntityId, _: CurvePoint) -> Option<Operand<Planar>> {
+            None
+        }
+        fn position(&mut self, _: Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
+            None
+        }
+        fn class(&self, _: &SketchEntityId) -> Option<EntityClass> {
+            None
+        }
+    }
+    let [origin, axis] = ["origin", "axis"].map(entity);
+    let typed = |members: [&SketchEntityId; 2]| {
+        let stated = StatedRelation::<Planar>::Coincident(members.map(|id| (id, None)).to_vec());
+        stated.typed(&mut Frame, None, false)
+    };
+    assert_eq!(
+        relations(typed([&origin, &axis])),
+        [(
+            String::new(),
+            SketchRelation::Coincident {
+                a: Operand::Frame(PrincipalEntity::Origin),
+                b: Operand::Frame(PrincipalEntity::XAxis),
+            }
+        )]
+    );
+    assert_eq!(typed([&axis, &axis]), Some(Statement::OnePoint));
 }
 
 #[test]

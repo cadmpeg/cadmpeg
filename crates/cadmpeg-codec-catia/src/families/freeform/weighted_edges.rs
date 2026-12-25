@@ -2020,6 +2020,7 @@ fn pcurve_isoparametric(geometry: &PcurveGeometry) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::line_pcurve;
     use cadmpeg_ir::math::Point3;
 
     use crate::families::consolidated::allocation::AllocationJournal;
@@ -2113,13 +2114,9 @@ mod tests {
 
     #[test]
     fn pcurve_isoparametric_distinguishes_constant_uv_from_diagonal() {
-        use super::{pcurve_isoparametric, LinePcurve, PcurveGeometry, Point2};
-        let iso_u = PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(1.5, 0.0), Point2::new(0.0, 2.0)).expect("iso u line"),
-        );
-        let diagonal = PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)).expect("diag line"),
-        );
+        use super::{pcurve_isoparametric, PcurveGeometry, Point2};
+        let iso_u = line_pcurve(Point2::new(1.5, 0.0), Point2::new(0.0, 2.0));
+        let diagonal = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 1.0));
         let diagonal_nurbs = PcurveGeometry::Nurbs {
             nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                 1,

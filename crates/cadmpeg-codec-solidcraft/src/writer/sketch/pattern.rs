@@ -3,8 +3,8 @@
 
 use super::super::expr::is_full_turn;
 use super::{
-    configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction,
-    Construct, EntityIndices,
+    configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld,
+    welded, Construct, EntityIndices, SketchEntityMap,
 };
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -287,6 +287,45 @@ fn entity<'a>(
         .ok_or_else(|| refuse("missing pattern entity"))
 }
 
+/// Joins the points of each copy as the points of its seeds are joined, and
+/// those of the seeds as the points of a copy are: a copy moves its seeds as one
+/// body, so one joint states the other. Points that lie apart stay as they are.
+pub(super) fn join_copies(
+    patterns: &[&SketchPattern<Planar>],
+    map: &SketchEntityMap,
+    points: &[[f64; 2]],
+    welds: &mut BTreeMap<usize, usize>,
+) {
+    let roles = |id: &SketchEntityId| {
+        let entity = map.0.get(id);
+        entity.map_or([None; 4], |of| [of.point, of.start, of.end, of.center])
+    };
+    let join = |welds: &mut BTreeMap<usize, usize>, a: usize, b: usize| {
+        let ([x, y], [u, v]) = (points[a], points[b]);
+        (x - u).hypot(y - v) <= POINT_AGREEMENT_MM && weld(welds, a, b)
+    };
+    // A copy can be the seed of another pattern, so one join can ask for the next.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for pattern in patterns {
+            for copy in &pattern.instances {
+                let (mut copies, mut seeds) = (BTreeMap::new(), BTreeMap::new());
+                let entities = pattern.seeds.iter().zip(&copy.entities);
+                for (p, q) in entities
+                    .flat_map(|(seed, copy)| roles(seed).into_iter().zip(roles(copy)))
+                    .filter_map(|(p, q)| p.zip(q))
+                {
+                    let kept = *copies.entry(welded(welds, p)).or_insert(q);
+                    changed |= join(welds, kept, q);
+                    let kept = *seeds.entry(welded(welds, q)).or_insert(p);
+                    changed |= join(welds, kept, p);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn lower(
     ctx: &Construct<'_>,
     pattern: &SketchPattern<Planar>,
@@ -376,7 +415,7 @@ pub(super) fn lower(
             }
             let seed = &ctx.curves[a];
             let result = &ctx.curves[b];
-            if ["type", "construction", "centerline"]
+            if ["type", "construction", "centerline", "infinite"]
                 .iter()
                 .any(|&key| seed[key] != result[key])
             {

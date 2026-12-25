@@ -364,3 +364,55 @@ fn the_sketch_of_a_hole_is_before_the_hole() {
     };
     assert!(position("Sketch001") < position("Hole"));
 }
+
+const CHAINS: &[u8] =
+    include_bytes!("../../../../corpus/freecad_fcstd/fixtures/sheet-chains.FCStd");
+
+/// The object names of the flat patterns that `decoded` states.
+fn flat_patterns(decoded: &Decoded) -> Vec<&str> {
+    let mut names = decoded
+        .ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                &feature.definition.operation,
+                FeatureOperation::SheetMetal(sheet)
+                    if matches!(sheet.kind, SheetMetalKind::FlatPattern { fixed: Some(_) })
+            )
+        })
+        .filter_map(|feature| feature.id.as_str().rsplit('#').next())
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn a_strip_with_two_bends_in_a_row_states_its_flat_pattern() {
+    let decoded = decode_bytes(CHAINS.to_vec());
+    assert_eq!(decoded.messages(NATIVE_FLAT), Vec::<&str>::new());
+    assert_eq!(flat_patterns(&decoded), ["BackFlat", "OnFlat"]);
+}
+
+#[test]
+fn a_flat_pattern_that_is_wrong_beyond_the_second_bend_stays_native() {
+    // The far end of one flat strip, 1 mm short. All before the second bend is
+    // as it was.
+    let bytes = rewrite_entry(CHAINS, "BackFlat.Shape.brp", |data| {
+        let text = std::str::from_utf8(data).expect("shape text");
+        assert_eq!(text.matches("85.906194188").count(), 10);
+        text.replace("85.906194188", "84.906194188").into_bytes()
+    });
+    let decoded = decode_bytes(bytes);
+    let messages = decoded.messages(NATIVE_FLAT);
+    let [message] = messages.as_slice() else {
+        panic!("{messages:?}")
+    };
+    assert!(
+        message.contains("BackFlat")
+            && message.contains("its stored shape does not agree with its properties"),
+        "{message}"
+    );
+    assert_eq!(flat_patterns(&decoded), ["OnFlat"]);
+}
