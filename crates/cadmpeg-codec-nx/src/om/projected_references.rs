@@ -49,8 +49,6 @@ impl FieldReader<'_> {
         Some(atom)
     }
 
-    /// Walk the complete lane without allocating. The second pass emits only
-    /// after framing, count, repeated tokens and suffix have all been validated.
     fn projected(
         &mut self,
         mut emit: impl FnMut(PayloadObjectReference<PayloadIndexToken>),
@@ -275,8 +273,6 @@ mod tests {
     #[test]
     fn counted_projected_lane_requires_every_pair_and_repeated_token() {
         let one = crate::test_support::test_om::projected_curve_payload();
-        // Header is 25 bytes. One pair occupies 34 bytes, followed by the
-        // final reference/suffix. N=3 therefore carries two pairs and five refs.
         let mut bytes = one[..25].to_vec();
         bytes[24] = 3;
         bytes.extend(&one[25..59]);
@@ -301,8 +297,6 @@ mod tests {
 
     #[test]
     fn combined_network_retains_all_occurrences_and_rejects_partial_graphs() {
-        // The field contract supplies 16 triples, one reference, 12+1 and
-        // 3+1 branch references, then two tail references: 68 occurrences.
         let mut bytes = vec![1, 1, 0x1d, 1, 17];
         let mut expected = Vec::new();
         for ordinal in 0..16u8 {

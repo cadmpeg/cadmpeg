@@ -11,22 +11,16 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::ProperRigidTransform;
 
-/// Prefix of an inverted op in `xformOpOrder`.
 const INVERT_PREFIX: &str = "!invert!";
-/// The `xformOpOrder` entry that drops the parent transform.
 const RESET_XFORM_STACK: &str = "!resetXformStack!";
-/// Namespace of transform-op attributes.
 const OP_NAMESPACE: &str = "xformOp:";
 
-/// The local transform of a prim.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LocalTransform {
     pub(crate) matrix: Transform,
-    /// The prim drops its parent's transform.
     pub(crate) resets_stack: bool,
 }
 
-/// Why an op stack does not resolve, with the reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum XformError {
     /// The stack breaks the op rules of §11.4.
@@ -57,7 +51,6 @@ fn scaling([x, y, z]: [f64; 3]) -> Result<Transform, XformError> {
     finite([[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]])
 }
 
-/// Rotation by `degrees` about axis `axis` (0, 1, 2 for X, Y, Z).
 fn rotation(axis: usize, degrees: f64) -> Result<Transform, XformError> {
     let (sin, cos) = degrees.to_radians().portable_sin_cos();
     finite(match axis {
@@ -79,7 +72,6 @@ fn rotation(axis: usize, degrees: f64) -> Result<Transform, XformError> {
     })
 }
 
-/// The axis index of an axis letter.
 fn axis(letter: u8) -> Option<usize> {
     match letter {
         b'X' => Some(0),
@@ -89,7 +81,6 @@ fn axis(letter: u8) -> Option<usize> {
     }
 }
 
-/// The axis that the last letter of a single-axis op type names.
 fn axis_of(op_type: &str) -> Result<usize, String> {
     op_type
         .as_bytes()
@@ -99,7 +90,6 @@ fn axis_of(op_type: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("unknown op `{op_type}`"))
 }
 
-/// The matrix of one op from its type token and value components.
 fn op_matrix(op_type: &str, components: &[f64]) -> Result<Transform, XformError> {
     let vector3 = || match components {
         [x, y, z] => Ok([*x, *y, *z]),
@@ -170,8 +160,6 @@ fn op_matrix(op_type: &str, components: &[f64]) -> Result<Transform, XformError>
     }
 }
 
-/// The local transform of `prim`, in scene units. A prim with no
-/// `xformOpOrder` has the identity transform.
 pub(crate) fn local_transform(
     prim: &Prim<'_>,
     issues: &mut Issues,

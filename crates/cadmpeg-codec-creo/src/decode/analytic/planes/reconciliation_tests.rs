@@ -621,7 +621,6 @@ fn frame_bound_outline_supplies_the_plane_chart_origin() {
     assert!(frame_bound_outline_plane_candidate(&frame, &conflicting).is_none());
 }
 
-/// Plane 42 with a standard envelope and a support frame, its outline placed.
 fn framed_plane_scan(
     corners_3d: [[Option<f64>; 3]; 2],
     corner_coordinate_equal: [Option<bool>; 3],

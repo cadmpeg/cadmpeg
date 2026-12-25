@@ -26,22 +26,18 @@ pub(in crate::decode) struct ExtrusionSpan {
 }
 
 impl ExtrusionSpan {
-    /// Admits an interval that has a finite positive length.
     pub(in crate::decode) fn new(lower: f64, upper: f64) -> Option<Self> {
         (lower < upper && (upper - lower).is_finite()).then_some(Self { lower, upper })
     }
 
-    /// Whether the section plane bounds or crosses the extrusion.
     pub(in crate::decode) fn meets_section(self) -> bool {
         self.lower <= 0.0 && self.upper >= 0.0
     }
 
-    /// Returns the bottom offset.
     pub(in crate::decode) fn lower(self) -> f64 {
         self.lower
     }
 
-    /// Returns the top offset.
     pub(in crate::decode) fn upper(self) -> f64 {
         self.upper
     }
@@ -57,7 +53,6 @@ pub(in crate::decode) fn plane_envelope_corners(
     ])
 }
 
-/// The model axis a direction is aligned with, when it is aligned with one.
 pub(in crate::decode) fn axis_aligned_with(direction: [f64; 3]) -> Option<Axis> {
     Axis::ALL.into_iter().find(|axis| {
         direction[axis.index()].abs() > 1.0 - EPS_AXIS_ALIGNMENT
@@ -68,7 +63,6 @@ pub(in crate::decode) fn axis_aligned_with(direction: [f64; 3]) -> Option<Axis> 
     })
 }
 
-/// The center and the radius of the circle that fills a square cap outline.
 pub(in crate::decode) fn cap_square_center_radius(
     corners: [[f64; 3]; 2],
     axis: Axis,
@@ -96,8 +90,6 @@ pub(in crate::decode) fn cap_square_center_radius(
     ))
 }
 
-/// The cylinder along `axis` whose caps have these centers and radii, when all
-/// caps have one center line and one radius. The first cap gives the origin.
 pub(in crate::decode) fn cylinder_from_cap_circles(
     axis: [f64; 3],
     aligned_axis: Axis,
@@ -193,8 +185,6 @@ pub(in crate::decode) fn cylinder_from_complementary_outline_bounds(
     )))
 }
 
-/// A solved simple hole: its entry plane, generated cylinder rows, extent and cylinder
-/// carrier. The carrier axis is the drilling direction.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::decode) struct SimpleHoleGeometry<'a> {
     pub(in crate::decode) entry_surface_id: Option<u32>,

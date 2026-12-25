@@ -36,8 +36,6 @@ const EPS_HELIX_BASIS_ORIGIN: f64 = 1.0e-12;
 const EPS_HELIX_UV_EQUAL: f64 = 1.0e-9;
 const EPS_HELIX_UV_ORTHO: f64 = 1.0e-9;
 
-/// The frame a curve relation's coordinates are in: its x axis, y axis, z axis
-/// and origin.
 fn curve_expression_frame(
     record: &crate::curve::CurveExpressionRecord,
 ) -> Option<([Vector3; 3], Point3)> {
@@ -152,7 +150,6 @@ fn curve_expression_helix_operation(
     }))
 }
 
-/// Each assignment with an assignment that it reads and that reads it back.
 fn curve_expression_cyclic_edges(
     record: &crate::curve::CurveExpressionRecord,
     unique_assignment_indices: &BTreeMap<String, usize>,
@@ -277,7 +274,6 @@ fn curve_expression_assignment_indices(
     AssignmentIndices { by_name, unique }
 }
 
-/// The names an assignment reads whose assignment closes a cycle.
 fn curve_expression_cyclic_names(
     assignment: &crate::curve::CurveExpressionAssignment,
     assignment_ordinal: usize,

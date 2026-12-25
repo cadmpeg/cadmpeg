@@ -141,8 +141,6 @@ pub(crate) fn entity_operand_cases() -> Vec<(PmDcSketchConstraint, Vec<u32>)> {
         .collect()
 }
 
-/// `relation` after `edit` rewrites its wire form, which must then read as the
-/// `expected` relation.
 pub(crate) fn rewired(
     relation: &PmDcSketchConstraint,
     expected: &str,
@@ -153,8 +151,6 @@ pub(crate) fn rewired(
     json::from_value(wire).expect(expected)
 }
 
-/// The same record read as a distance dimension driven by parameter
-/// reference 5.
 pub(crate) fn as_distance(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
     rewired(relation, "distance wire", |wire| {
         wire["kind"] = cadmpeg_core::json!({

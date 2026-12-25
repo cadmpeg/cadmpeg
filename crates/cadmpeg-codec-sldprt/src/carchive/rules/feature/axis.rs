@@ -13,25 +13,19 @@ use crate::layout::revolution_line_reference_record_tail as record_tail;
 
 /// The bytes of an axis's seven f64.
 const AXIS_VALUES: usize = 56;
-/// How far before an axis's values its reference's -12345 run can end.
 const AXIS_HANDLE_BACK: usize = 64;
 /// The bytes from the end of that run to the axis's values: u32 `0`, the
 /// version word and twenty zero bytes.
 const AXIS_HANDLE_TAIL: usize = 28;
 
-/// The zero bytes after the version of an axis's two-value handle block.
 const AXIS_TWO_HANDLE_ZEROS: usize = 12;
-/// The shorter zero run after the version of an axis's two-value handle
-/// block.
 const AXIS_TWO_HANDLE_NARROW_ZEROS: usize = 8;
 
-/// The zero bytes of an axis's two-value handle block that its reference can leave unread.
 const AXIS_TWO_HANDLE_REST: usize = 4;
 /// The bytes from the start of that block's run to those zero bytes: the run, u32 `0`, the version
 /// and twelve zero bytes.
 const AXIS_TWO_HANDLE_BACK: usize = 28;
 
-/// `axistail`.
 pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
     if (r.p >= tail_prefix::LEN
         && r.pu32(r.p - tail_prefix::LEN + tail_prefix::VERSION)
@@ -161,7 +155,6 @@ fn axis_values(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::List(ax))
 }
 
-/// How far the second reference and the next named feature can stand.
 const TWO_REFERENCE_REACH: usize = 4096;
 
 /// `moTwoAxisRefPointData_c` (two axes), `moAxisSurfaceRefPointData_c` (an axis and a surface): the

@@ -54,7 +54,6 @@ fn a_pattern_axis_tail_belongs_to_the_open_pattern() {
     assert!(reader.pattern_seeds[0].axis_line);
 }
 
-/// Gives `reader` a plane object at 20, that index `7` names, and one at 300.
 fn hold_two_planes(
     reader: &mut Reader<'_>,
     earlier: Option<u32>,
@@ -107,7 +106,6 @@ fn sketch_plane_pointers_name_their_plane_object() {
             },
             Some(earlier),
         ),
-        // An object of another class.
         (
             510,
             Ptr::Ref {
@@ -116,7 +114,6 @@ fn sketch_plane_pointers_name_their_plane_object() {
             },
             None,
         ),
-        // An index this stream did not read, or read without its end.
         (
             520,
             Ptr::Ref {
@@ -152,7 +149,6 @@ fn walked_face_references_record_hops_and_pointer_scopes_and_restore() {
     let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
     let snap = reader.snapshot();
 
-    // First id-rep object (index 10 at position 100) and moFR_c (index 9 at 90).
     reader.open.push(("moFR_c".into(), 90));
     reader.positions.insert(9, 90);
     reader.note_fr(42, 0x1234_5678);
@@ -163,7 +159,6 @@ fn walked_face_references_record_hops_and_pointer_scopes_and_restore() {
     reader.note_id_rep("moFromSktEntSurfIdRep_c", 42, 0x1234_5678, vec![3, 0, 0, 0]);
     reader.open.pop();
 
-    // Inside moCompRefPlane_c (200) -> moFaceRef_c (250) reading an inline hop and a Ptr::Ref hop.
     reader.open.push((PLANE_CLASS.into(), 200));
     reader.positions.insert(11, 200);
     reader.open.push(("moFaceRef_c".into(), 250));
@@ -185,7 +180,6 @@ fn walked_face_references_record_hops_and_pointer_scopes_and_restore() {
     assert_eq!(reader.face_refs[0].hops[1].fid, 42);
     assert_eq!(reader.plane_face_refs.get(&200), Some(&vec![0]));
 
-    // A second moCompRefPlane_c (400) referencing the earlier plane (index 11) via Ptr::Ref.
     reader.open.push((PLANE_CLASS.into(), 400));
     reader.note_ref_pointer(11).expect("the pointer is kept");
     reader.open.pop();
@@ -258,7 +252,6 @@ fn a_short_fillet_end_names_the_chamfer_open_at_the_stop() {
     reader.note_refused_class("Chamfer_c", 80);
     assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
 
-    // A refusal inside the chamfer names the chamfer, not the refused object.
     reader.open.push(("Chamfer_c".into(), 80));
     reader.note_refused_class("moUnknown_c", 120);
     assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
@@ -266,8 +259,6 @@ fn a_short_fillet_end_names_the_chamfer_open_at_the_stop() {
     reader.note_refused_class("Fillet_c", 40);
     assert_eq!(reader.stopped_chamfer_after_short_end(), None);
 
-    // A speculative read that is undone loses the note. One taken after the note keeps it,
-    // and undoing the read clears the chamfer named at the stop.
     let mut rolled = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
     let before = rolled.snapshot();
     rolled.note_fillet_end(FilletEnd::Entries);
@@ -355,8 +346,6 @@ fn an_attempt_that_does_not_fit_leaves_the_reader_where_it_was() {
     assert_eq!(reader.p, 2);
 }
 
-/// An entry of a face or edge vector can refer back to a hop that an earlier object wrote. The
-/// list keeps that hop at the place of the entry.
 #[test]
 fn lists_keep_a_hop_that_an_entry_refers_back_to_in_its_place() {
     let ctx = service_decode_context();
@@ -379,7 +368,6 @@ fn lists_keep_a_hop_that_an_entry_refers_back_to_in_its_place() {
         reader.open.pop();
     };
     write(&mut reader, 8, 10, 42);
-    // The vector starts at 20: entry 1 refers back, and entry 2 stands in place.
     let start = 20;
     let snapshot = reader.snapshot();
     reader.p = 24;
@@ -394,7 +382,6 @@ fn lists_keep_a_hop_that_an_entry_refers_back_to_in_its_place() {
     assert_eq!(reader.lists_from(start), Some(Vec::new()));
 }
 
-/// The bytes of the handle block and the line of a sketch line reference.
 fn held_line(values: [f64; 7]) -> Vec<u8> {
     let mut bytes = vec![0x11; 6];
     for _ in 0..3 {
@@ -443,8 +430,6 @@ fn a_sketch_line_reference_keeps_the_line_after_its_handle_block() {
     assert!(read(&bytes[..bytes.len() - 1]).is_empty());
 }
 
-/// The identity that an edge component takes from a reference with the hops `entries`, each a
-/// class and a feature number, where `None` is a null entry.
 fn own_edge(entries: &[Option<(&str, u32)>]) -> Option<WalkedFaceHop> {
     use crate::test_support::carchive::inline_declaration;
     let words = |bytes: &mut Vec<u8>, words: &[u32]| {
@@ -471,7 +456,6 @@ fn own_edge(entries: &[Option<(&str, u32)>]) -> Option<WalkedFaceHop> {
     }
     bytes.extend_from_slice(&[0; 8]);
     let end = bytes.len();
-    // A pointer to the reference, the first object.
     bytes.extend_from_slice(&[1, 0, 0x42, 0x82, 1, 0, 0, 0]);
     crate::test_support::carchive::read_with(&bytes, Some(11000), |reader| {
         reader.ptr(None).expect("the reference reads");
@@ -483,8 +467,6 @@ fn own_edge(entries: &[Option<(&str, u32)>]) -> Option<WalkedFaceHop> {
     })
 }
 
-/// An edge reference counts the two faces beside the edge, what lies at its two ends and, where
-/// the edge has one, the identity of the edge itself. An edge of a sheet has no second face.
 #[test]
 fn the_fifth_entry_of_an_edge_reference_names_the_edge_itself() {
     let face = Some(("moFromSktEntSurfIdRep_c", 61));
@@ -495,12 +477,9 @@ fn the_fifth_entry_of_an_edge_reference_names_the_edge_itself() {
     assert!(own.names_edge());
     assert_eq!(own_edge(&[face, face, bottom, top]), None);
     assert_eq!(own_edge(&[face, None, bottom, top, None]), None);
-    // A fifth entry that names a face is no identity of the edge.
     assert_eq!(own_edge(&[face, None, bottom, top, face]), None);
 }
 
-/// A fifth entry that reads no hop leaves the edge without an identity, and does not take the
-/// hop before it.
 #[test]
 fn an_entry_without_a_hop_gives_the_edge_no_identity() {
     crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
@@ -515,7 +494,6 @@ fn an_entry_without_a_hop_gives_the_edge_no_identity() {
     });
 }
 
-/// The entity beside an extended surface is an edge where it wraps the identity of an edge.
 #[test]
 fn an_extension_neighbor_names_an_edge_where_it_wraps_one() {
     let neighbor = |class: &str| {
@@ -530,7 +508,6 @@ fn an_extension_neighbor_names_an_edge_where_it_wraps_one() {
     assert!(!neighbor("moEndFaceSurfIdRep_c"));
 }
 
-/// An edge component takes the identity of its edge where no lists of the faces are read.
 #[test]
 fn an_edge_component_takes_the_faces_beside_it_before_its_identity() {
     let named = |entries: u32| {
@@ -553,8 +530,6 @@ fn an_edge_component_takes_the_faces_beside_it_before_its_identity() {
     assert!(matches!(own, Some(WalkedEntity::Identity(_))), "{own:?}");
 }
 
-/// An edge between two faces whose reference has a hop without a list keeps the identities of its
-/// hops. A null entry in place of a face leaves no such edge.
 #[test]
 fn an_edge_component_keeps_its_hops_where_one_has_no_list() {
     let named = |classes: [&str; 4], entries: u32| {
@@ -578,8 +553,6 @@ fn an_edge_component_keeps_its_hops_where_one_has_no_list() {
     assert_eq!(named([face, face, edge, edge], 5), None);
 }
 
-/// A face component takes the list of its first hop. A hop of a class without
-/// a code has no list, and the component then takes its identity.
 #[test]
 fn a_face_component_takes_its_identity_where_its_class_has_no_list() {
     let named = |class: &str| {

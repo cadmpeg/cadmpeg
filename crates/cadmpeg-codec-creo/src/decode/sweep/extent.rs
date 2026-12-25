@@ -23,11 +23,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonZeroLength;
 use cadmpeg_ir::units::UnitVector3;
 
-/// General reconstructed sweep-extent geometry tolerance.
 const EPS_SWEEP_EXTENT_GEOMETRY: f64 = 1.0e-9;
 /// Threshold for degenerate sweep-extent configurations.
 const EPS_SWEEP_EXTENT_DEGENERATE: f64 = 1.0e-10;
-/// Agreement of independently inferred sweep travel directions.
 const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
 
 pub(in super::super) struct ExtrusionCarrierSpan {
@@ -251,9 +249,6 @@ pub(in super::super) fn generated_bounded_cylinder_extent(
         Plane,
         Carrier,
     }
-    // A source-less side can be a later or differently placed result. When
-    // the table retains nonvisible caps, their ordered evidence must decide
-    // the sweep; this fallback cannot substitute the side's bounds.
     if scan.features.entity_tables.iter().any(|table| {
         table.feature_id == feature_id
             && table.ordered_extrusion_caps().is_some_and(|(start, end)| {
@@ -1044,7 +1039,6 @@ fn feature_id_for_section_transform(
     }
 }
 
-/// Where the section of a feature lies in the model.
 #[derive(Clone, Copy)]
 pub(in super::super) enum SectionPlacement<'a> {
     Placed(&'a crate::placement::FeatureSectionTransform),
@@ -1053,8 +1047,6 @@ pub(in super::super) enum SectionPlacement<'a> {
     Ambiguous,
 }
 
-/// The interval between two caps along the section normal of `transform`, from a
-/// point of the `start` cap and the travel to the end cap.
 fn cap_interval(
     transform: &crate::placement::FeatureSectionTransform,
     start: [f64; 3],
@@ -1076,7 +1068,6 @@ fn cap_interval(
     ExtrusionSpan::new(lower, upper)
 }
 
-/// What the generated surfaces of a linear extrusion prove about its travel.
 pub(in super::super) enum GeneratedTravel {
     /// The interval along the section normal, measured from the section plane.
     Interval {
@@ -1094,13 +1085,6 @@ pub(in super::super) enum GeneratedTravel {
     Direction([f64; 3]),
 }
 
-/// Reads the travel of a linear extrusion from its generated surfaces.
-///
-/// The first proof that gives an extent decides: arc cylinders of the placed
-/// section, the ordered caps where they give its distance from the start cap,
-/// planes normal to it, the ordered caps alone, then bounded cylinder or
-/// translated spline sides. Caps can prove a direction without an extent. An
-/// extent of a later proof must follow that direction.
 pub(in super::super) fn generated_extrusion_travel(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -1186,7 +1170,6 @@ pub(in super::super) fn generated_extrusion_travel(
     })
 }
 
-/// The extent of the bounded cylinder sides, or of the translated spline sides.
 fn generated_side_extent(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -1202,7 +1185,6 @@ fn generated_side_extent(
     generated_nurbs_translation_extent(scan, ir, source_carriers, feature_id, transform)
 }
 
-/// The interval of a linear extrusion about its placed section plane.
 pub(in super::super) fn resolved_feature_extrusion_span(
     scan: &ContainerScan,
     ir: &CadIr,

@@ -21,15 +21,12 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::counted_name_end;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The PSM class of a user coordinate system.
 pub(crate) const CSYS_CLASS: &str = "CLSID_JMCoordinateSystem";
-/// The associative function name stored inside a listed coordinate system.
 const CSYS_FUNCTION: &[u8] = b"JMCoordinateSystemAssocFunction\0";
 /// Offset of the 13-`f64` world transform (`R` row-major, `t` metres, `1.0`) (§8.2).
 const TRANSFORM_OFFSET: usize = 1727;
 const ORIGIN_OFFSET: usize = TRANSFORM_OFFSET + 9 * 8;
 const ONE_OFFSET: usize = TRANSFORM_OFFSET + 12 * 8;
-/// Target-ID offsets relative to the end of [`CSYS_FUNCTION`].
 const ANGLE_OFFSETS: [(usize, &str); 3] = [
     (68, "csys-angle-x"),
     (96, "csys-angle-y"),
@@ -42,7 +39,6 @@ const OFFSET_OFFSETS: [(usize, &str); 3] = [
 ];
 const MODE_OFFSET: usize = 236;
 const PARENT_OFFSET: usize = 516;
-/// Bytes from a slot header `(TAG_ONE, MARK_REF)` to its target identifier.
 const SLOT_HEADER_BYTES: usize = 8;
 
 /// Read the right-handed orthonormal world frame at offset 1727, in millimetres.
@@ -108,7 +104,6 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, object: &Object<'_>)
     options
 }
 
-/// Project listed `CLSID_JMCoordinateSystem` features onto datum frames.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

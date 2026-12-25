@@ -11,7 +11,6 @@ use crate::xt::attribute::{
 const END: [u8; 4] = [0, 1, 0, 1];
 const FLAGS_14: [u8; 14] = [1; 14];
 
-/// A terminated partition header.
 fn header() -> Vec<u8> {
     transmit_header_of(
         b": TRANSMIT FILE (partition) attributes",
@@ -20,7 +19,6 @@ fn header() -> Vec<u8> {
     )
 }
 
-/// A terminated stream and the offset of each supplied node.
 struct Fixture {
     bytes: Vec<u8>,
     offsets: Vec<usize>,
@@ -127,7 +125,6 @@ fn unicode(index: u32, units: &[u16]) -> Vec<u8> {
     counted_node(98, u32::try_from(units.len()).unwrap(), index, &payload)
 }
 
-/// Two finite vectors in serialized xyz order.
 fn vector_payload() -> Vec<u8> {
     let mut payload = Vec::new();
     for vector in [[1.0_f64, 2.0, 3.0], [4.0, 5.0, 6.0]] {
@@ -655,7 +652,6 @@ fn a_scanned_declaration_without_an_extent_is_recorded() {
     );
 }
 
-/// A header whose node types declare their schema at first use.
 fn embedded_header() -> Vec<u8> {
     transmit_header_of(
         b": TRANSMIT FILE (partition) attributes",

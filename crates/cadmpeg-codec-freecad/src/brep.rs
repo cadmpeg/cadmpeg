@@ -43,18 +43,12 @@ use crate::native::{self, EntryRecord, PropertyRecord};
 /// One exact-shape property bound to its side entry.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShapePayloadRecord {
-    /// Stable payload identity.
     pub(crate) id: String,
-    /// Owning property identity.
     pub(crate) property: String,
-    /// Side-entry identity.
     pub(crate) entry: String,
-    /// Carrier payload.
     pub(crate) payload: ShapePayload,
 }
 
-/// What remains of a payload once its tables have transferred. A null
-/// shape has no root count, distinct from a table with no roots.
 #[derive(Clone, Debug)]
 pub(crate) struct ShapePayloadMeta {
     pub(crate) id: String,
@@ -74,7 +68,6 @@ impl ShapePayloadRecord {
     }
 }
 
-/// Supported text topology grammar versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextTopologyVersion {
     /// Version 1.
@@ -86,7 +79,6 @@ pub(crate) enum TextTopologyVersion {
 }
 
 impl TextTopologyVersion {
-    /// Returns the wire version number.
     const fn number(self) -> u8 {
         match self {
             Self::V1 => 1,
@@ -108,7 +100,6 @@ impl TryFrom<u8> for TextTopologyVersion {
     }
 }
 
-/// Supported binary topology grammar versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BinaryTopologyVersion {
     /// Version 1.
@@ -122,7 +113,6 @@ pub(crate) enum BinaryTopologyVersion {
 }
 
 impl BinaryTopologyVersion {
-    /// Returns the wire version number.
     const fn number(self) -> u8 {
         match self {
             Self::V1 => 1,
@@ -146,7 +136,6 @@ impl TryFrom<u8> for BinaryTopologyVersion {
     }
 }
 
-/// Parsed exact-shape carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ShapePayload {
     /// Explicit zero-byte null shape.
@@ -177,7 +166,6 @@ impl ShapePayload {
         }
     }
 
-    /// Shared table contents when the carrier is text or binary.
     pub(crate) const fn shape_set(&self) -> Option<&ShapeSet> {
         match self {
             Self::Empty => None,
@@ -186,7 +174,6 @@ impl ShapePayload {
     }
 }
 
-/// Versioned prefix tables shared by text and binary shape sets.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShapeSet {
     /// Ordered location table with resolved transforms.
@@ -209,7 +196,6 @@ pub(crate) struct ShapeSet {
     roots: Vec<TextShapeUse>,
 }
 
-/// Immutable tables from one validated shape set.
 #[derive(Clone, Copy)]
 pub(crate) struct Tables<'a> {
     pub(crate) locations: &'a [TextLocation],
@@ -462,7 +448,6 @@ impl TextEdgeRepresentation {
         }
     }
 
-    /// Parameter range when the representation carries one.
     pub(crate) const fn parameter_range(&self) -> Option<[FiniteReal; 2]> {
         match *self {
             Self::Curve3d {
@@ -548,7 +533,6 @@ impl LocationRef {
         }
     }
 
-    /// Resolves a placement against the location table.
     pub(crate) fn resolve(self, table: &[TextLocation]) -> Result<Transform, CodecError> {
         match self {
             Self::Identity => Ok(Transform::identity()),
@@ -557,7 +541,6 @@ impl LocationRef {
     }
 }
 
-/// A nonzero one-based reference to an owned table.
 #[derive(Debug)]
 pub(crate) struct TableRef<T> {
     index: std::num::NonZeroUsize,
@@ -589,12 +572,10 @@ impl<T> TableRef<T> {
         })
     }
 
-    /// Returns the one-based wire index.
     pub(crate) fn index(self) -> usize {
         self.index.get()
     }
 
-    /// Resolves the reference against its table.
     pub(crate) fn resolve(self, table: &[T]) -> Result<&T, CodecError> {
         table.get(self.index.get() - 1).ok_or_else(|| {
             CodecError::malformed(format_args!(
@@ -605,14 +586,10 @@ impl<T> TableRef<T> {
     }
 }
 
-/// One subshape-first topology record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextTShape {
-    /// Family-specific geometry, including geometry-less families.
     pub(crate) geometry: TextTShapeGeometry,
-    /// Free, modified, checked, orientable, closed, infinite, convex flags.
     pub(crate) flags: [bool; 7],
-    /// Ordered child uses.
     pub(crate) children: Vec<TextShapeUse>,
 }
 
@@ -628,7 +605,6 @@ impl TextTShape {
 pub(crate) struct TextTShapes(Vec<TextTShape>);
 
 impl TextTShapes {
-    /// Resolve a one-based topology identity without unchecked subtraction.
     pub(crate) fn resolve(&self, index: usize) -> Result<&TextTShape, CodecError> {
         index
             .checked_sub(1)
@@ -647,7 +623,6 @@ impl std::ops::Deref for TextTShapes {
 
 impl From<Vec<TextTShape>> for TextTShapes {
     fn from(shapes: Vec<TextTShape>) -> Self {
-        // Native records have no independent index; position defines identity.
         Self(shapes)
     }
 }
@@ -771,7 +746,6 @@ pub(crate) enum TextCurve2d {
     },
 }
 
-/// The depth of one more inline record over a basis of depth `inner`.
 fn nested_depth(inner: usize, kind: &str) -> Result<usize, String> {
     let depth = inner + 1;
     if depth > MAX_GEOMETRY_NESTING_DEPTH {
@@ -805,7 +779,6 @@ pub(crate) struct NestedCurve2d {
 }
 
 impl NestedCurve2d {
-    /// Admits `curve` as the basis of one more inline record.
     pub(crate) fn try_new(curve: TextCurve2d) -> Result<Self, String> {
         let depth = nested_depth(curve.nesting_depth(), "parameter-curve")?;
         Ok(Self {
@@ -814,7 +787,6 @@ impl NestedCurve2d {
         })
     }
 
-    /// The carried record.
     pub(crate) fn curve(&self) -> &TextCurve2d {
         &self.curve
     }
@@ -914,7 +886,6 @@ pub(crate) struct NestedCurve {
 }
 
 impl NestedCurve {
-    /// Admits `curve` as the basis or directrix of one more inline record.
     pub(crate) fn try_new(curve: TextCurve) -> Result<Self, String> {
         let depth = nested_depth(curve.nesting_depth(), "3D curve")?;
         Ok(Self {
@@ -923,7 +894,6 @@ impl NestedCurve {
         })
     }
 
-    /// The carried record.
     pub(crate) fn curve(&self) -> &TextCurve {
         &self.curve
     }
@@ -1017,7 +987,6 @@ impl TextSurface {
         }
     }
 
-    /// Inline records this surface carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
             Self::Plane { .. }
@@ -1042,7 +1011,6 @@ pub(crate) struct NestedSurface {
 }
 
 impl NestedSurface {
-    /// Admits `surface` as the basis of one more inline record.
     pub(crate) fn try_new(surface: TextSurface) -> Result<Self, String> {
         let depth = nested_depth(surface.nesting_depth(), "surface")?;
         Ok(Self {
@@ -1051,7 +1019,6 @@ impl NestedSurface {
         })
     }
 
-    /// The carried record.
     pub(crate) fn surface(&self) -> &TextSurface {
         &self.surface
     }
@@ -1119,7 +1086,6 @@ pub(crate) fn surface_parameter_affine(surface: &TextSurface) -> SurfaceParamete
     }
 }
 
-/// Parse one stored shape without adding model geometry.
 pub(crate) fn parse_shape_payload(name: &str, data: &[u8]) -> Result<ShapePayload, CodecError> {
     if data.is_empty() {
         Ok(ShapePayload::Empty)
@@ -1156,10 +1122,6 @@ pub(crate) fn parse_payloads(
 
 pub(crate) mod pipeline;
 
-/// The carrier census of every exact-shape payload, each payload parsed and
-/// dropped on a fork of `ctx` ([`DecodeContext::map_ordered`]). An `Ok` holds
-/// the census of the parsed payloads, an `Err` in it the refusal of the
-/// census; the outer `Err` is a refusal while parsing a payload.
 pub(crate) fn parsed_carrier_census(
     ctx: &DecodeContext<'_>,
     properties: &[PropertyRecord],
@@ -1192,7 +1154,6 @@ pub(crate) fn parsed_carrier_census(
     Ok(Ok(census))
 }
 
-/// One selected exact-shape property and the entry that holds its payload.
 struct PayloadJob<'p, 'e> {
     property: &'p PropertyRecord,
     name: String,
@@ -1218,7 +1179,6 @@ impl PayloadJob<'_, '_> {
     }
 }
 
-/// The exact-shape properties in property order.
 struct PayloadJobs<'p, 'e> {
     /// The selected properties with their entries.
     jobs: Vec<PayloadJob<'p, 'e>>,
@@ -1280,8 +1240,6 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
     }
 }
 
-/// The payload of shape property `property`, and `None` where it names no
-/// stored entry.
 fn stored_payload(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -1372,8 +1330,6 @@ pub(crate) struct CarrierCensusRecord {
     pub(crate) triangulations: u64,
 }
 
-/// The family census of one parsed exact-shape payload; an empty payload has
-/// none.
 fn census_of(
     ctx: &DecodeContext<'_>,
     payload: &ShapePayloadRecord,
@@ -1677,7 +1633,6 @@ fn transform_power(transform: Transform, power: i64) -> Result<Transform, CodecE
     Ok(result)
 }
 
-/// Converts location arithmetic failure to the shape decoder error.
 pub(crate) fn location_transform_error(error: cadmpeg_ir::transform::TransformError) -> CodecError {
     CodecError::malformed(format_args!("invalid location transform: {error}"))
 }
@@ -1914,8 +1869,6 @@ fn append_text_curve(
             basis,
         } => {
             let basis_id: CurveId = model_identity("curve", id.as_str(), "basis")?;
-            // A trimmed curve keeps its basis's parameter, so a trim of a trim is a trim of
-            // the curve under both.
             let mut basis = basis.curve();
             while let TextCurve::Trimmed { basis: inner, .. } = basis {
                 basis = inner.curve();
@@ -2070,15 +2023,6 @@ fn append_text_surface(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::new(*origin, frame, radius),
             ))
         }
-        // The persisted b-rep cone holds a signed half angle in
-        // `0 < |half_angle| < pi/2`, and the sign selects the direction the
-        // cross-section grows along the frame axis. The reader keeps it: the
-        // slant-to-axial conversion `surface_parameter_affine` applies to the
-        // cone's pcurves is `cos(half_angle)`, which is even, so a negative
-        // angle converts as consistently as a positive one. Both decode goldens
-        // that hold cones hold negative half angles, so a positive interval here
-        // would fail those decodes. Each arm of this match refuses what its IR
-        // carrier refuses and nothing more.
         TextSurface::Cone {
             origin,
             axis,

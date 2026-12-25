@@ -42,8 +42,6 @@ fn hole_position_sketch_source(
         return None;
     }
     let name = feature_object_name(feature, lane)?;
-    // Legacy keyword records may omit the XML source id while the serialized
-    // object name still carries the stable object id used by the input lane.
     let source = feature
         .source_value()
         .or_else(|| name.object_id.and_then(ObjectId::value))?;
@@ -111,8 +109,6 @@ pub(crate) fn enrich_history_hole_constructions(
     }
 }
 
-/// The profile sketch of each hole of `history` that lists no children, by
-/// the hole's index.
 pub(crate) fn hole_profiles<'a>(
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
@@ -379,9 +375,6 @@ fn hole_profile_from_position_source<'a>(
     first.map(|profile| (profile, 1))
 }
 
-/// Profiles immediately following a hole's serialized position sketch, where
-/// their source identities and geometry establish the association and no
-/// other hole claims it.
 pub(crate) fn serialized_hole_profiles<'a>(
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
@@ -505,8 +498,6 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters(
     }
 }
 
-/// The major diameter of the threaded holes on the paths of the faces of each
-/// cosmetic thread, by the thread's record. `None` where two holes differ.
 fn inherited_thread_diameters(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -551,7 +542,6 @@ fn inherited_thread_diameters(
     inherited
 }
 
-/// What the data records of the hole `hole` state in the lanes of `objects`.
 pub(crate) fn hole_data(
     objects: &LaneObjects<'_>,
     hole: &crate::records::Feature,
@@ -566,8 +556,6 @@ pub(crate) fn hole_data(
         .checked()
 }
 
-/// Whether the dimensions of the record of a hole state a counterbore, and
-/// whether they state a countersink.
 pub(crate) fn stated_recesses(hole: &crate::records::Feature) -> [bool; 2] {
     let states = |names: [&str; 2]| names.iter().any(|name| hole.parameters.contains_key(*name));
     [
@@ -620,8 +608,6 @@ pub(crate) fn thread_major_diameter<'a>(
         .then_some((record, major))
 }
 
-/// The major diameter of the thread of `hole`, whose profile is the one child
-/// of the hole that draws a hole.
 fn threaded_hole_major_diameter(
     hole: &crate::records::Feature,
     features_by_source: &HashMap<u32, Option<&crate::records::Feature>>,
@@ -815,7 +801,6 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters_without_hole_construction
 const DISPLAY_DIMENSION_TOLERANCE_MM: f64 = 1.0e-5;
 const GENERATED_PROFILE_TERMINAL_OVERRUN_MM: [f64; 4] = [0.0, 0.000_025, 0.000_05, 0.001];
 
-/// What the sketch of a hole profile draws.
 #[derive(Default)]
 pub(crate) struct ProfileGeometry {
     pub(crate) lines: Vec<(FinitePoint2, FinitePoint2)>,
@@ -1121,11 +1106,6 @@ pub(crate) fn outlined_hole<'a>(
     None
 }
 
-/// The sketch each hole position source names, indexed once for every hole a
-/// pass places.
-///
-/// A sketch names the source it records, or else the object id of its name in
-/// each lane. A source is ambiguous when two sketches name it.
 pub(crate) struct HolePositionSketches<'a> {
     lanes: &'a [FeatureInputLane],
     by_source: HashMap<u32, Option<&'a crate::records::Feature>>,
@@ -1172,8 +1152,6 @@ impl<'a> HolePositionSketches<'a> {
         Self { lanes, by_source }
     }
 
-    /// The one sketch named by the position source every lane agrees on for
-    /// `hole`.
     pub(crate) fn of(&self, hole: &crate::records::Feature) -> Option<&'a crate::records::Feature> {
         let sources = self.lanes.iter();
         self.named(unanimous(
@@ -1181,14 +1159,11 @@ impl<'a> HolePositionSketches<'a> {
         )?)
     }
 
-    /// The one sketch that names `source`.
     pub(super) fn named(&self, source: u32) -> Option<&'a crate::records::Feature> {
         self.by_source.get(&source).copied().flatten()
     }
 }
 
-/// The objects that bound the profile of a sketch in `lane`. A sketch picture
-/// stands inside the object of its sketch and does not end it.
 pub(super) fn profile_objects<'l, 'f>(
     histories: &'f [crate::records::FeatureHistory],
     lane: &'l FeatureInputLane,
@@ -1200,8 +1175,6 @@ pub(super) fn profile_objects<'l, 'f>(
     FeatureObjects::among(features, lane)
 }
 
-/// The start of the object before that of `feature`, or of the lane, and the
-/// start and end of the object of `feature`.
 pub(super) fn profile_interval(
     objects: &FeatureObjects<'_, '_>,
     feature: &crate::records::Feature,
@@ -1274,8 +1247,6 @@ pub(super) fn principal_profile_frame(
     .then_some(placement)
 }
 
-/// Whether a plane frame of the lane is the Front plane: the principal Front
-/// plane, or a stored frame equal to the Front frame.
 fn is_front_reference(reference: SketchPlaneFrame) -> bool {
     reference.u_axis_source == SketchPlaneUAxisSource::Native
         && reference.as_tuple()
@@ -1325,7 +1296,6 @@ fn feature_input_sketch_frame_with_cache(
     .map(|support| support.frame)
 }
 
-/// The support frame of a feature-input profile, and the route that gave it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SupportFrame {
     pub(super) frame: (Point3, Vector3, Vector3),
@@ -1443,12 +1413,6 @@ fn own_component_frame(
         .map(SupportFrame::stored)
 }
 
-/// The support frame that the plane records of `[start, end)` give: its
-/// principal-plane component records, then its plane reference, component
-/// frame records, face frame or explicit frame. `classes` names the class of
-/// each map index the archive walk read. `inheritance` says whether a
-/// reference of the preceding object from `context_start`, or the lane
-/// default, stands in for a reference the interval lacks.
 fn own_support_frame(
     cached_lane: Option<&super::lane_cache::CachedLane<'_>>,
     payload: &[u8],
@@ -1481,7 +1445,6 @@ fn own_support_frame(
     )
 }
 
-/// Where a profile's plane reference may come from.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Inheritance {
     /// The reference of the preceding object, then the lane default, stand in
@@ -1515,9 +1478,6 @@ pub(crate) fn pointed_plane(
     unique
 }
 
-/// The support frame that a profile's plane reference, component frame
-/// records or explicit frame give, without its principal-plane component
-/// records. A sketch block definition takes this frame.
 #[cfg(test)]
 pub(super) fn reference_support_frame(
     payload: &[u8],
@@ -1715,12 +1675,8 @@ pub(crate) fn coplanar_plane_frames(
     .is_some_and(|(distance, _)| distance.abs() <= EPS_HOLE_POSITION * scale)
 }
 
-/// The one support frame that the objects of each sketch feature state.
 pub(super) struct SketchFeatureFrames {
-    /// The frames over all lanes.
     pub(super) all: HashMap<String, SupportFrame>,
-    /// The frames over the lanes that are not supplemental config-object
-    /// lanes.
     pub(super) main: HashMap<String, SupportFrame>,
 }
 

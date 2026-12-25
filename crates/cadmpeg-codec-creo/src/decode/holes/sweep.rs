@@ -107,7 +107,6 @@ pub(in crate::decode) fn simple_hole_geometry<'a>(
     })
 }
 
-/// The corners of the one visible envelope of a cap.
 fn cap_corners(scan: &ContainerScan<'_>, surface_id: u32) -> Option<[[f64; 3]; 2]> {
     let envelope = exactly_one(
         scan.planes
@@ -421,8 +420,6 @@ pub(in crate::decode) fn two_cap_circular_sweep_geometry<'a>(
                 })?;
         let (direction, termination) = hole_travel(first, second)?;
         let extent = ExtrudeExtent::OneSided(termination);
-        // The cylinder row states that the sweep is round, so one square cap is
-        // enough. The outline of a trimmed cap is not square.
         let aligned_axis = axis_aligned_with(direction)?;
         let squares = [first, second].into_iter().filter_map(|(surface_id, ..)| {
             cap_square_center_radius(cap_corners(scan, surface_id)?, aligned_axis)
@@ -524,8 +521,6 @@ pub(in crate::decode) fn extrusion_extent_and_direction(
     )
 }
 
-/// The stated extent and travel of an interval along the section normal. An
-/// interval on one side of the section plane travels away from it.
 pub(in crate::decode) fn extrusion_extent(
     span: ExtrusionSpan,
     normal: [f64; 3],

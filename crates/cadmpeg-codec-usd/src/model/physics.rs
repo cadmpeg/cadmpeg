@@ -36,9 +36,6 @@ use crate::schema::physics::{Drive, JointData, JointType};
 use crate::schema::physx::Holder;
 use crate::stage::Prim;
 
-/// The record whose physics a prim's physics schemas describe: the body of
-/// its definition, the mesh that is its definition's geometry, or the
-/// occurrence of the prim.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PhysicsOwner {
     Body,
@@ -46,13 +43,11 @@ pub(super) enum PhysicsOwner {
     Occurrence,
 }
 
-/// A joint prim collected for the pass after the traversal.
 pub(super) struct PendingJoint {
     pub(super) path: String,
     pub(super) data: JointData,
 }
 
-/// Why the decoder leaves a joint prim out of the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum JointRejection {
     /// A joint frame is not a finite rigid transform.
@@ -72,7 +67,6 @@ pub(super) enum JointRejection {
 }
 
 impl JointRejection {
-    /// The cause, as the predicate of one joint.
     const fn one(self) -> &'static str {
         match self {
             Self::FrameMalformed => "has a malformed frame",
@@ -98,7 +92,6 @@ impl JointRejection {
 }
 
 impl super::Builder<'_, '_, '_, '_> {
-    /// The joint frame of one side, in millimetres.
     fn joint_frame(&self, data: &JointData, side: usize) -> Option<Transform> {
         let rotation = ProperRigidTransform::from_quaternion(data.rotations[side])?;
         let [x, y, z] = data.positions[side];
@@ -106,7 +99,6 @@ impl super::Builder<'_, '_, '_, '_> {
         self.transform(rotation.with_translation(position).into())
     }
 
-    /// Collects the joints and physics scenes of the subtree at `index`,
     /// which has no occurrences.
     pub(super) fn collect_unplaced(
         &mut self,
@@ -133,8 +125,6 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// Reads the physics API schemas of the prim of occurrence `path`, which
-    /// defines `key` whose geometry is `owner`.
     pub(super) fn physics_apis(
         &mut self,
         prim: &Prim<'_>,
@@ -248,9 +238,6 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// Reads the collision schemas of `prim`: a collider of the body or the
-    /// mesh of definition `key` where `owner` names one, and of the occurrence
-    /// of `prim` otherwise.
     pub(super) fn collider(
         &mut self,
         prim: &Prim<'_>,
@@ -321,9 +308,6 @@ impl super::Builder<'_, '_, '_, '_> {
         rejected.insert(id);
     }
 
-    /// The physics material that `prim` binds: its physics-purpose binding,
-    /// or its all-purpose binding, when that material applies
-    /// `PhysicsMaterialAPI`.
     fn physics_material(
         &mut self,
         prim: &Prim<'_>,
@@ -371,8 +355,6 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(Some(id))
     }
 
-    /// One drive in IR units, or `None` when the joint type has no degree of
-    /// freedom for its instance.
     fn drive(&self, data: &JointData, drive: &Drive) -> Option<JointDrive> {
         let axis = match (data.kind, drive.instance.as_str()) {
             (JointType::Revolute, "angular") => DriveAxis::Rotation {
@@ -389,9 +371,6 @@ impl super::Builder<'_, '_, '_, '_> {
         let millimetres = self.scale;
         let kilograms = self.kilograms_per_unit;
         let degrees = 180.0 / std::f64::consts::PI;
-        // Angular drives state torques per degree; linear drives forces per
-        // scene length. Coefficients are in kilograms, millimetres, seconds,
-        // and radians.
         let (position, response, limit) = match axis {
             DriveAxis::Rotation { .. } => (
                 1.0 / degrees,
@@ -425,7 +404,6 @@ impl super::Builder<'_, '_, '_, '_> {
         })
     }
 
-    /// Adds the joints collected during the traversal.
     pub(super) fn joints(
         &mut self,
         pending: Vec<PendingJoint>,
@@ -437,8 +415,6 @@ impl super::Builder<'_, '_, '_, '_> {
             .iter()
             .map(|occurrence| occurrence.id.to_string())
             .collect();
-        // A coupling joint names the joints it couples, so it is added after
-        // them.
         let mut pending = pending;
         pending.sort_by_key(|joint| {
             matches!(joint.data.kind, JointType::Gear | JointType::RackPinion)
@@ -449,7 +425,6 @@ impl super::Builder<'_, '_, '_, '_> {
         } else {
             pending.iter().map(|_| None).collect()
         };
-        // The joints left out so far.
         let mut rejected = BTreeSet::new();
         let mut admitted = BTreeSet::new();
         for (PendingJoint { path, data }, component) in pending.into_iter().zip(components) {
@@ -482,7 +457,6 @@ impl super::Builder<'_, '_, '_, '_> {
                 self.reject_joint(id, rejection, &mut rejected);
                 continue;
             }
-            // A coupling needs each joint it couples.
             if matches!(data.kind, JointType::Gear | JointType::RackPinion) {
                 if let Some(needed) = data
                     .coupled
@@ -631,9 +605,6 @@ impl super::Builder<'_, '_, '_, '_> {
         self.joint_scope()
     }
 
-    /// States the design joint feature of the joint prim at `path` and
-    /// returns its id. `None` where the joint has no `component` or no design
-    /// form.
     fn joint_feature(
         &mut self,
         path: &str,
@@ -720,8 +691,6 @@ impl super::Builder<'_, '_, '_, '_> {
         Some(id)
     }
 
-    /// Lists the stated joint features in an unordered group that is a root
-    /// container of the stage definition's scope.
     fn joint_scope(&mut self) -> Result<(), cadmpeg_core::CodecError> {
         if self.joint_features.is_empty() {
             return Ok(());
@@ -733,12 +702,8 @@ impl super::Builder<'_, '_, '_, '_> {
     }
 }
 
-/// The definition a joint belongs to, and the occurrence path from it to each
-/// body, or `None` for a side on the world.
 type JointComponent = (ProductDefinitionId, [Option<OccurrencePath>; 2]);
 
-/// The component of each joint of `pending`, or `None` where its bodies have
-/// no occurrence path from one definition.
 fn joint_components(model: &Model, pending: &[PendingJoint]) -> Vec<Option<JointComponent>> {
     let placements = Placements::new(&model.product_definitions, &model.occurrences);
     let occurrences: BTreeMap<_, _> = model
@@ -752,10 +717,6 @@ fn joint_components(model: &Model, pending: &[PendingJoint]) -> Vec<Option<Joint
         .collect()
 }
 
-/// The component of the joint prim at `path`: the stage for a world side,
-/// otherwise the nearest occurrence prim above the joint that places both
-/// bodies, or the stage. A shared ancestor cannot state a world joint per
-/// instance.
 fn joint_component(
     placements: &Placements<'_>,
     occurrences: &BTreeMap<&OccurrenceId, &Occurrence>,

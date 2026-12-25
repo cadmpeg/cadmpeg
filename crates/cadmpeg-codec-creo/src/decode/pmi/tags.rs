@@ -210,7 +210,6 @@ pub(in crate::decode) fn transfer(
     Ok(())
 }
 
-/// The target that a datum tag's definition leader selects.
 #[derive(Debug, Clone, PartialEq)]
 enum DatumTarget {
     Unresolved,
@@ -257,7 +256,6 @@ fn datum_target(
     }
 }
 
-/// Counts of the datum targets of one decode, by selection rule.
 #[derive(Debug, Default)]
 struct TargetCounts {
     surface: usize,

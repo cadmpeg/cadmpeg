@@ -66,8 +66,6 @@ const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E9: f64 = 1e-9;
 /// The sine of the angle whose cosine is `1 - 1e-9`: the normals of an offset
 /// plane and its reference.
 const OFFSET_REFERENCE_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
-/// How far, in millimetres, an offset plane can lie from its place on the
-/// normal of its reference.
 const EPS_OFFSET_REFERENCE_POSITION: f64 = 1e-8;
 const EPS_REFERENCE_GEOMETRY_COMPLETE_REFERENCE_AXIS_TRIAD_E12: f64 = 1e-12;
 const EPS_REFERENCE_GEOMETRY_EXPLICIT_REFERENCE_AXIS_FRAME_E12: f64 = 1e-12;
@@ -104,14 +102,10 @@ fn reconcile_reference_plane_frame_with_source(
 /// place with no references (`sldprt.md` §2).
 const FIXED_PLANE_DATA_CLASSES: [&str; 2] = ["moFixedRefPlnData_c", "moAbsoluteRefPlnData_c"];
 
-/// Whether `class` declares the plane-data object of a reference plane.
 fn is_plane_data(class: &FeatureInputClass) -> bool {
     class.name.ends_with("RefPlnData_c") || class.name.ends_with("RefplaneData_c")
 }
 
-/// What the object of each reference plane stores, by the id of its record.
-/// Where no lane stores the distance of an offset plane, its bare `D1`
-/// display is read in the document's length unit `length_unit`.
 pub(super) fn reference_planes(
     ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
@@ -471,10 +465,6 @@ fn stored_offset_distance(
     display_shows(text, distance, unit).then_some(distance)
 }
 
-/// Whether the `D1` display `text` shows `distance`: a bare number is
-/// `distance` in the part's length unit `unit`, or in any length unit where
-/// the part states none, rounded to the number's decimal places; a literal
-/// with a unit is `distance`.
 fn display_shows(text: &str, distance: Length, unit: Option<UnitSymbol>) -> bool {
     let Some(shown) = DisplayNumber::of(text) else {
         return parse_dimension_display_length(text).is_some_and(|shown| {
@@ -563,7 +553,6 @@ fn tagged_plane_data_frame(
         .then_some((matrix, PlaneDataForm::MatrixAssumed))
 }
 
-/// The offset after the name of the feature object that starts at `start`.
 fn plane_name_end(payload: &[u8], start: usize) -> Option<usize> {
     let units = usize::from(*payload.get(start.checked_add(NAME_MARKER.len())?)?);
     start
@@ -579,8 +568,6 @@ fn behind_class_token(payload: &[u8], at: usize) -> bool {
         && View::u16_le_at(payload, at - 2).is_some_and(is_class_token)
 }
 
-/// The point and unit normal of a plane-data head at `at`, whose flag byte is
-/// `0` or `1`.
 fn plane_data_head_at(payload: &[u8], at: usize) -> Option<(Point3, Vector3)> {
     let bytes = payload.get(at..at.checked_add(data_head::LEN)?)?;
     let scalar = |offset| View::f64_le_at(bytes, offset).filter(|value| value.is_finite());
@@ -598,9 +585,6 @@ fn plane_data_head_at(payload: &[u8], at: usize) -> Option<(Point3, Vector3)> {
         .then_some((point, normal))
 }
 
-/// The distance of an offset plane: the one its `D1` parameter object stores,
-/// where every lane that stores it agrees, else the one its bare `D1` display
-/// shows in the document's length unit, and whether it is the display's.
 fn offset_plane_distance(
     feature: &Feature,
     stored: Option<&Vec<Length>>,
@@ -617,8 +601,6 @@ fn offset_plane_distance(
     (displayed, displayed.is_some())
 }
 
-/// Record `value` for `key`. A key with two values of different identity has
-/// none.
 fn agree<'a, T, K: PartialEq>(
     candidates: &mut HashMap<&'a str, Option<T>>,
     key: &'a str,
@@ -637,7 +619,6 @@ fn agree<'a, T, K: PartialEq>(
     }
 }
 
-/// The value of each key that has one.
 fn agreed_values<T>(candidates: HashMap<&str, Option<T>>) -> HashMap<String, T> {
     candidates
         .into_iter()
@@ -645,8 +626,6 @@ fn agreed_values<T>(candidates: HashMap<&str, Option<T>>) -> HashMap<String, T> 
         .collect()
 }
 
-/// The solved model-space position of each reference point, by the id of its
-/// record.
 pub(super) fn reference_points(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -761,8 +740,6 @@ fn reference_point_key(point: &Point3) -> [u64; 3] {
     ]
 }
 
-/// The solved model-space frame of each coordinate system whose record is
-/// complete, by the id of its record.
 pub(super) fn coordinate_systems(
     ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
@@ -1422,8 +1399,6 @@ fn coordinate_system_frame_key(
     ]
 }
 
-/// Whether the frame `offset` lies on the normal through the origin of
-/// `reference`, parallel to it, at `distance` on either side.
 fn offset_plane_reference_frame_matches(
     reference: PlaneFrame,
     offset: PlaneFrame,
@@ -1440,10 +1415,6 @@ fn offset_plane_reference_frame_matches(
     })
 }
 
-/// Resolve sketch-block definition ownership and placement from typed object records.
-///
-/// `supplemental_lanes` are lanes the caller keeps apart from `lanes`: their
-/// records carry instance placements but no history object names.
 pub(crate) fn enrich_history_sketch_block_references(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -1460,7 +1431,6 @@ pub(crate) fn enrich_history_sketch_block_references(
             },
         ));
         let mut candidates = HashMap::<usize, Vec<u32>>::new();
-        // Definitions that only a definition index names, for instances with no other candidate.
         let mut indexed = HashMap::<usize, Vec<u32>>::new();
         let mut placement_candidates = HashMap::<usize, Vec<Option<Point3>>>::new();
         for lane in lanes {
@@ -1684,8 +1654,6 @@ pub(crate) fn enrich_history_sketch_block_references(
     }
 }
 
-/// The definition index that a repeated block instance writes for its definition: the map index of
-/// the definition object that an earlier instance holds in place.
 fn sketch_block_definition_index(payload: &[u8], name: &FeatureInputName) -> Option<u16> {
     let name_end = usize::try_from(name.offset)
         .ok()?
@@ -1695,8 +1663,6 @@ fn sketch_block_definition_index(payload: &[u8], name: &FeatureInputName) -> Opt
         .filter(|index| (1..0x7fff).contains(index))
 }
 
-/// The definition that the type token of each block instance names, by the instance's place in
-/// `features`: the token is the definition's name and `-`, and one definition has that name.
 fn definitions_by_type_token(features: &[crate::records::Feature]) -> Vec<(usize, u32)> {
     let of_kind = |kind: NativeClassKind| {
         features.iter().enumerate().filter(move |(_, feature)| {
@@ -1715,9 +1681,6 @@ fn definitions_by_type_token(features: &[crate::records::Feature]) -> Vec<(usize
         .collect()
 }
 
-/// The definition that each index of `indices` names, among `definitions`, the definitions written
-/// in place in stream order. Map indices increase along the stream, so equally many of both pair
-/// in order.
 fn definitions_by_index(indices: &[u16], definitions: &[u32]) -> HashMap<u16, u32> {
     let mut indices = indices.to_vec();
     indices.sort_unstable();
@@ -1731,8 +1694,6 @@ fn definitions_by_index(indices: &[u16], definitions: &[u32]) -> HashMap<u16, u3
         .collect()
 }
 
-/// The placement fields of the instance records of `sources` in `lanes`, by the
-/// object id before each record, without consecutive repeats.
 fn block_instance_placements<'a>(
     lanes: impl Iterator<Item = &'a FeatureInputLane>,
     sources: &HashSet<u32>,
@@ -1760,7 +1721,6 @@ fn block_instance_placements<'a>(
 
 fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {
     const EPS_AXES: f64 = 1.0e-8;
-    /// The rounding of an origin's third component, in metres.
     const EPS_ORIGIN_HEIGHT: f64 = 1.0e-12;
     if !super::markers::sketch_marker_prefix_at(record, 0)
         || View::f64_le_at(record, 48)? != 1.0
@@ -1936,11 +1896,6 @@ fn sketch_block_compact_local_id(
     (sketch_block_record_local_id(payload, name_start, record_end)? == header).then_some(header)
 }
 
-/// What the object of each reference axis stores, by the id of its record.
-/// `planes` holds the frame of each plane by the index of its history and the
-/// source id of its record: the axis of two planes is the intersection of the
-/// planes that its own history has with these ids. It has no plane without a
-/// frame, and none whose id more than one record of the history states.
 pub(super) fn reference_axes(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -2199,9 +2154,6 @@ fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
         if aligned < 1.0 - UNIT_TOLERANCE {
             return None;
         }
-        // The two parameters are the line coordinates of the two end points along the stored
-        // direction, so the end-point separation equals their difference. A window that
-        // starts on a neighbouring scalar of a frame reads shifted values and fails this.
         let parametrized = ((aligned * delta_length) - (second_parameter - first_parameter)).abs()
             <= PARAMETER_TOLERANCE;
         let projection = first.x * direction.x + first.y * direction.y + first.z * direction.z;
@@ -2232,8 +2184,6 @@ fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
         .windows(88)
         .filter_map(candidate)
         .collect::<Vec<_>>();
-    // Overlapping windows over the zeros of an axis along a coordinate direction can read a
-    // second, shifted frame. Prefer the frames whose parameters agree with their end points.
     let preferred = candidates.iter().any(|(_, parametrized)| *parametrized);
     let mut unique = None;
     for (frame, parametrized) in candidates {
@@ -2577,13 +2527,11 @@ const COMPACT_FRAME_PREFILTER_MARGIN: f64 = 1.0e-6;
 const ANGLED_REFERENCE_PLANE_FRAME_LEN: usize = 121;
 const REFERENCE_PLANE_FRAME_TOLERANCE: f64 = 1.0e-9;
 
-/// Millimetres per metre: the plane records store metres.
 const NATIVE_TO_MM: f64 = 1000.0;
 
 /// Relative tolerance within which a length literal shows a stored distance.
 const DISPLAY_LITERAL_TOLERANCE: f64 = 1.0e-9;
 
-/// The length units a bare display can be in where the part states none.
 const DISPLAY_LENGTH_UNITS: [UnitSymbol; 5] = [
     UnitSymbol::Mm,
     UnitSymbol::Cm,
@@ -2785,7 +2733,6 @@ fn constraint_reference_plane_frame(
             .or_else(|| {
                 minimal_reference_plane_frame(payload.get(body..body + minimal_plane::LEN)?)
             }),
-        // A valid matrix frame owns the fixed frame's bytes.
         "moFacePtRefPlnData_c" => payload
             .get(body..body + matrix_plane::LEN)
             .and_then(matrix_reference_plane_frame)
@@ -2853,8 +2800,6 @@ fn frame_origin_contains_string(bytes: &[u8]) -> bool {
     })
 }
 
-/// The origin, in millimetres, the normal and the two axes of a fixed-frame
-/// reference plane record.
 fn fixed_reference_plane_vectors(bytes: &[u8]) -> Option<(Point3, [Vector3; 3])> {
     const NATIVE_TO_IR: f64 = 1000.0;
     if bytes.len() != fixed_plane::LEN || bytes.get(fixed_plane::FRAME_MARKER) != Some(&1) {
@@ -2937,8 +2882,6 @@ fn fixed_reference_plane_frame_candidates(
         })
 }
 
-/// Each window of `len` bytes of `payload` whose byte at `marker` is
-/// `value`, with its offset, in offset order.
 fn marked_windows(
     payload: &[u8],
     marker: usize,
@@ -3128,7 +3071,6 @@ fn angled_reference_plane_frame_candidates(
 ) -> impl Iterator<Item = (usize, (Point3, Vector3, Vector3))> + '_ {
     raw_angled_reference_plane_frame_candidates(payload).filter(|(offset, _)| {
         let start = offset.checked_sub(fixed_plane::LEN - 1).unwrap_or(0);
-        // Every angled window ends within the payload.
         let end = offset + ANGLED_REFERENCE_PLANE_FRAME_LEN;
         !(start..end).any(|fixed_offset| {
             payload
@@ -3350,9 +3292,6 @@ fn compact_reference_plane_frame_candidates(
         })
 }
 
-/// Whether `vector` can have unit length: a unit vector's largest component
-/// magnitude lies in `[1/sqrt(3), 1]`. A cheap test that rejects most byte
-/// windows before an exact length test.
 fn may_be_unit(vector: Vector3) -> bool {
     let largest = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
     (0.5..=2.0).contains(&largest)
@@ -3364,7 +3303,6 @@ fn ranges_overlap(
     right_offset: usize,
     right_len: usize,
 ) -> bool {
-    // A range end past `usize::MAX` lies beyond every offset.
     right_offset
         .checked_add(right_len)
         .is_none_or(|right_end| left_offset < right_end)

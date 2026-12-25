@@ -82,8 +82,6 @@ fn polygon_controls_keep_edge_lines_and_native_relation_losses() {
     assert!(losses[0].message.contains("Retained 1"));
 }
 
-/// A square sketch whose four lines are the sides of a polygon record about
-/// `center`, with a relation between each pair of adjacent sides and vertices.
 fn square_polygon_inventory(corners: [[f64; 2]; 4], center: [f64; 2]) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
     for (index, entity) in inventory.entities.iter_mut().enumerate() {
@@ -167,8 +165,6 @@ fn a_regular_polygon_projects_equal_edge_lengths_and_keeps_the_sketch_closed() {
     assert!(native[0].message.contains("polygon control value"));
 }
 
-/// The step between vertices is compared as arc length: on a radius of about
-/// `0.007` cm, a vertex `3e-7` cm off its ideal angle is about `4e-5` rad off.
 #[test]
 fn a_small_regular_polygon_compares_its_vertex_angles_as_arc_length() {
     let inventory = square_polygon_inventory(
@@ -185,9 +181,6 @@ fn a_small_regular_polygon_compares_its_vertex_angles_as_arc_length() {
     }));
 }
 
-/// A polygon control record after the constraint header: `value:u32`, the
-/// reference entity, the vertex reference twice, the vertex position as two
-/// f64 values, and three flag bytes.
 fn polygon_control_bytes(ordinal: u32, references: [u32; 3], flags: [u8; 3]) -> Vec<u8> {
     let mut bytes = constraint_header(ordinal, 0);
     bytes.extend_from_slice(&7_u32.to_le_bytes());
@@ -228,7 +221,6 @@ fn a_polygon_control_relation_parses_its_operands_and_stays_native() {
     ));
 }
 
-/// Adds a polygon-control relation at ordinal 11 on `references`.
 fn add_polygon_control(inventory: &mut SketchInventory, references: [u32; 3]) {
     let control = parse(
         &polygon_control_bytes(11, references, [0, 0, 1]),

@@ -684,8 +684,6 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
     );
 
-    // Case 1: owner has a BodyMap entry pointing to missing ASM body key 999
-    // (native assignment is kept, nothing is bound, and loss is charged).
     let f3d_missing_body = synthetic_rgba_f3d(
         &[(999, 985)],
         &[RgbaOwnerSpec {
@@ -719,7 +717,6 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .iter()
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
 
-    // Case 2: owner has no BodyMap entry at all.
     let f3d_no_map = synthetic_rgba_f3d(
         &[],
         &[RgbaOwnerSpec {
@@ -833,8 +830,6 @@ fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
     assert_eq!(unresolved(&bindings), 0);
 }
 
-/// The token of a material of a user library leaves the material members of the
-/// record unread. A body outside the model takes no name.
 #[test]
 fn a_body_with_unread_material_members_takes_its_stored_name() {
     let vis = "11111111-2222-3333-4444-555555555511";
@@ -866,8 +861,6 @@ fn a_body_with_unread_material_members_takes_its_stored_name() {
     }
 }
 
-/// Two body-map entries with the entity of one body-presentation record do not
-/// say which body it describes.
 #[test]
 fn an_owner_with_two_body_map_entries_charges_loss_and_binds_nothing() {
     let vis = "11111111-2222-3333-4444-555555555511";

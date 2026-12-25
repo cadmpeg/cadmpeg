@@ -12,7 +12,6 @@ fn apply(matrix: Transform, [x, y, z]: [f64; 3]) -> [f64; 3] {
     [point.x, point.y, point.z]
 }
 
-/// The local transform of a prim with `attributes` maps `from` to `to`.
 #[track_caller]
 fn assert_maps(attributes: &str, from: [f64; 3], to: [f64; 3]) {
     with_prim(attributes, |prim, issues| {

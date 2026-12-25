@@ -18,7 +18,6 @@ pub(crate) fn encoder() -> crate::SolidcraftEncoder {
     crate::SolidcraftEncoder::with_step_exporter(crate::writer::import::test_step_exporter)
 }
 
-/// The STEP text of the import fixtures.
 pub(crate) const STEP_TEXT: &[u8] =
     b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
 
@@ -35,7 +34,6 @@ pub(crate) fn blob_name(bytes: &[u8], extension: &str) -> String {
     format!("blobs/{}.{extension}", cadmpeg_ir::hash::sha256_hex(bytes))
 }
 
-/// A design document of `format` with one parameter and a box feature.
 pub(crate) fn box_document(format: &str) -> Value {
     json!({
         "format": format,
@@ -57,7 +55,6 @@ pub(crate) fn box_document(format: &str) -> Value {
     })
 }
 
-/// A design document with one STEP import whose blob is `step_blob`.
 pub(crate) fn import_document(step_blob: &str) -> Value {
     json!({
         "format": "solidcraft/57",
@@ -76,7 +73,6 @@ pub(crate) fn import_document(step_blob: &str) -> Value {
     })
 }
 
-/// The editable document that a design-depth decode of `document` gives.
 pub(crate) fn design_ir(document: &Value) -> CadIr {
     let options = DecodeOptions {
         demand: DecodeDepth::Design.into(),
@@ -91,7 +87,6 @@ pub(crate) fn design_ir(document: &Value) -> CadIr {
     EditableDecodeResult::from(decoded).ir().clone()
 }
 
-/// The `solidcraft-cli` that `SOLIDCRAFT_CLI` names, or else the installed one.
 pub(crate) fn solidcraft_cli() -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
         let path = PathBuf::from(explicit);
@@ -107,7 +102,6 @@ pub(crate) fn solidcraft_cli() -> Option<PathBuf> {
         .filter(|path| path.is_file())
 }
 
-/// Runs `cli eval` on `design` and returns the JSON report and the standard error.
 #[track_caller]
 pub(crate) fn run_eval(cli: &Path, name: &str, design: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let path = std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
@@ -132,7 +126,6 @@ pub(crate) fn run_eval(cli: &Path, name: &str, design: &[u8]) -> (Vec<u8>, Vec<u
     (std::fs::read(&report).unwrap(), output.stderr)
 }
 
-/// A version 1 container with `document` and the extra members.
 pub(crate) fn container(document: &Value, extra: &[(&str, &[u8])]) -> Vec<u8> {
     let document = serde_json::to_vec(document).unwrap();
     let mut entries: Vec<RawEntry> = extra
@@ -147,25 +140,20 @@ pub(crate) fn container(document: &Value, extra: &[(&str, &[u8])]) -> Vec<u8> {
     archive(&entries)
 }
 
-/// A container whose import blob is present and matches its name.
 pub(crate) fn import_container() -> Vec<u8> {
     let name = blob_name(STEP_TEXT, "step");
     container(&import_document(&name), &[(&name, STEP_TEXT)])
 }
 
-/// The cached v57 design fixture: a block with a hole and a round, saved
-/// with its model cache.
 pub(crate) const CACHED_DESIGN: &[u8] =
     include_bytes!("../tests/golden/fixtures/design-container-v57-cached.sc");
 
-/// The result of `body` with a context of the default limits.
 pub(crate) fn with_context<T>(body: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
     body(&ctx)
 }
 
-/// The expanded members of a container, in name order.
 pub(crate) fn members(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
     let arena = DecodeArena::new();
     let (ctx, root) =
@@ -181,7 +169,6 @@ pub(crate) fn members(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-/// The cached design with the members `replace` substituted.
 pub(crate) fn cached_design_with(replace: &[(&str, &[u8])]) -> Vec<u8> {
     let members = members(CACHED_DESIGN);
     let entries: Vec<RawEntry> = members
@@ -197,8 +184,6 @@ pub(crate) fn cached_design_with(replace: &[(&str, &[u8])]) -> Vec<u8> {
     archive(&entries)
 }
 
-/// The cached design with `edit` applied to its document, the cache
-/// manifest keyed to the edited document.
 pub(crate) fn cached_design_editing(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
     let members = members(CACHED_DESIGN);
     let member = |name: &str| {
@@ -222,7 +207,6 @@ pub(crate) fn cached_design_editing(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
     ])
 }
 
-/// `document` with the parameter `name` stating `expr`.
 pub(crate) fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
     let mut document = document.clone();
     let parameter = document["params"]

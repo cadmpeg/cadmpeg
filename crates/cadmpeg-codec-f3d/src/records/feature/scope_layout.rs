@@ -16,11 +16,6 @@ pub(crate) fn assemble_extended_tail(tail_length: usize) -> Option<(usize, bool)
     }
 }
 
-/// The tail offset of the preceding history-state identity of an unlabeled
-/// `Assemble` tail in the short closing form: the 77-byte tail with two
-/// associated references and a closing reference, with each form of the
-/// reference slot after the first tail reference. The extended form with one
-/// associated reference has the null-slot tail length and its own offset.
 pub(crate) fn assemble_short_closing_previous_history_offset(tail_length: usize) -> Option<usize> {
     use crate::layout::named_parameter_scope_tail as named_tail;
     let width = named_tail::MIDDLE_REFERENCE - named_tail::FIRST_REFERENCE;
@@ -34,8 +29,6 @@ pub(crate) fn assemble_short_closing_previous_history_offset(tail_length: usize)
 
 const ASSEMBLE_SHORT_CLOSING_ASSOCIATED: usize = 2;
 
-/// The reference slot form of an unlabeled `Assemble` tail in the short
-/// closing form of `tail_length` bytes.
 pub(crate) fn assemble_short_closing_slot(tail_length: usize) -> Option<OptionalTailReference> {
     use crate::layout::named_parameter_scope_tail as named_tail;
     let width = named_tail::MIDDLE_REFERENCE - named_tail::FIRST_REFERENCE;
@@ -97,13 +90,8 @@ pub(crate) fn named_reciprocal_hole_previous_history_offset(
     label_bytes.checked_add(relative)
 }
 
-/// The bytes that a typed reference adds to a tail in place of the null
-/// reference slot that ends it.
 pub(crate) const TYPED_CLOSING_REFERENCE_EXTRA: usize = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 1;
 
-/// The tail offset of the preceding history-state identity in a typed tail.
-/// The closing reference of a `Base Feature` tail names the paste object that
-/// owns the scope.
 pub(crate) fn typed_scope_previous_history_offset(kind: &str, tail_length: usize) -> Option<usize> {
     if tail_length == typed_tail::LEN
         || kind == "Base Feature" && tail_length == typed_tail::LEN + TYPED_CLOSING_REFERENCE_EXTRA
@@ -145,10 +133,6 @@ pub(crate) fn fixed_tail_previous_history_offset(
     }
 }
 
-/// The offset of the preceding history-state identity in a plain tail with a
-/// custom label, where the tail is `unlabeled` bytes long without the code
-/// units of the label. The offset also omits them. The tail stores no
-/// associated and no closing reference.
 pub(crate) fn labeled_tail_previous_history_offset(unlabeled: usize) -> Option<usize> {
     match unlabeled {
         72 | 76 => Some(30),
@@ -168,14 +152,11 @@ pub(crate) struct OrdinaryRigidGroupTail {
     end: usize,
 }
 
-/// The only item of `items`, or `None` when it has no item or more than one.
 pub(crate) fn sole<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
     let item = items.next()?;
     items.next().is_none().then_some(item)
 }
 
-/// The reference slot that follows the first tail reference: omitted, a null
-/// byte, or a plain local reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OptionalTailReference {
     Absent,
@@ -186,7 +167,6 @@ pub(crate) enum OptionalTailReference {
 impl OptionalTailReference {
     pub(crate) const ALL: [Self; 3] = [Self::Absent, Self::Null, Self::Present];
 
-    /// The bytes that the slot occupies.
     pub(crate) fn width(self) -> usize {
         use crate::layout::ordinary_rigid_group_null_tail_77 as null;
         use crate::layout::ordinary_rigid_group_tail_88 as long;
@@ -197,9 +177,6 @@ impl OptionalTailReference {
         }
     }
 
-    /// Whether `bytes` can hold this slot at `at`: an omitted slot holds no
-    /// bytes, a null slot one zero byte, and a present slot a plain local
-    /// reference.
     pub(crate) fn stored(self, bytes: &[u8], at: usize) -> bool {
         match self {
             Self::Absent => true,
@@ -249,12 +226,10 @@ impl OrdinaryRigidGroupTail {
         })
     }
 
-    /// The length of each form.
     pub(crate) fn lengths() -> impl Iterator<Item = usize> {
         Self::forms().map(|form| form.end)
     }
 
-    /// The previous-history offset of each form that closes at `length`.
     pub(crate) fn previous_history_offsets(length: usize) -> impl Iterator<Item = usize> {
         Self::forms()
             .filter(move |form| form.end == length)
@@ -516,11 +491,6 @@ mod tests {
 
     #[test]
     fn the_short_closing_assemble_tail_has_two_associated_references_and_a_closing_reference() {
-        // 77 + 2 * 11 + 10 bytes; the preceding history state follows the
-        // associated references at 31 + 2 * 11. The extended form of the same
-        // length keeps its own offset 41 + 11. A tail that omits the
-        // reference slot is one byte shorter and stores the state one byte
-        // earlier; a reference in the slot adds ten bytes to both.
         for (length, expected) in [
             (107, None),
             (108, Some(52)),

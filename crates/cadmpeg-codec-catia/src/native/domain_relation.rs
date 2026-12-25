@@ -225,7 +225,6 @@ pub(super) fn derive(
     Ok(relations)
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_adjacent_uses,
     [Class25UseFrame; 2],

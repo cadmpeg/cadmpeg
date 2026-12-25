@@ -16,7 +16,6 @@ use std::cmp::Ordering;
 /// Relative rounding allowance of an evaluated point against its pole box.
 const EPS_HULL_ROUNDING: f64 = 1.0e-9;
 
-/// The axis-aligned box of a non-empty pole set.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PoleBox {
     low: [f64; 3],
@@ -24,7 +23,6 @@ pub(crate) struct PoleBox {
 }
 
 impl PoleBox {
-    /// The box of `poles`, absent when there is none.
     fn of(poles: impl IntoIterator<Item = FinitePoint3>) -> Option<Self> {
         let mut low = [f64::INFINITY; 3];
         let mut high = [f64::NEG_INFINITY; 3];
@@ -39,7 +37,6 @@ impl PoleBox {
         any.then_some(Self { low, high })
     }
 
-    /// The box of both boxes' poles.
     fn merged(self, other: Self) -> Self {
         Self {
             low: [0, 1, 2].map(|axis| self.low[axis].min(other.low[axis])),
@@ -67,14 +64,6 @@ impl PoleBox {
     }
 }
 
-/// The inclusive range of pole indices that evaluation at any parameter in
-/// the closed knot interval `[knots[span], knots[span + 1]]` can use, absent
-/// when the knot vector does not support `count` poles of `degree`.
-///
-/// A parameter at or below the first domain knot evaluates in span `degree`,
-/// one at or above the last domain knot in span `count - 1`, and one at an
-/// interior knot of multiplicity `m` in the last span of that knot; the range
-/// covers each of these.
 fn span_pole_range(knots: &[f64], degree: usize, count: usize, span: usize) -> Option<[usize; 2]> {
     let required = count.checked_add(degree)?.checked_add(1)?;
     if count <= degree || knots.len() < required {
@@ -99,9 +88,6 @@ fn span_pole_range(knots: &[f64], degree: usize, count: usize, span: usize) -> O
     }
 }
 
-/// The box of the poles that evaluation of `curve` on knot span `span` can
-/// use, absent when no box bounds that part of the curve: a periodic curve,
-/// a pole of weight zero or less, or a malformed knot vector.
 pub(crate) fn curve_span_box(curve: &NurbsCurve, span: usize) -> Option<PoleBox> {
     if curve.periodic() {
         return None;
@@ -176,7 +162,6 @@ impl SurfaceBoxes {
     }
 }
 
-/// The pole index ranges of the nonzero knot spans of one surface axis.
 fn axis_ranges(knots: &[f64], degree: usize, count: usize) -> Option<Vec<[usize; 2]>> {
     let mut ranges = Vec::new();
     for span in degree..count {

@@ -11,7 +11,6 @@ use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("solidcraft");
 
-/// A stable, machine-readable identifier for one `SolidCraft` transfer loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SolidcraftLossCode {
     /// The container marker or the document format tag selects no declared
@@ -391,13 +390,11 @@ impl SolidcraftLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         LossKind::namespaced(NAMESPACE, self.code(), self.shared_taxonomy())
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())

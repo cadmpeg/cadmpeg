@@ -53,9 +53,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Records a failure over `start..end`. A failure that starts inside the
-    /// previous failure comes from a read past it, so the previous cause and
-    /// text state both. An adjacent failure of another cause is its own part.
     fn fail(&mut self, start: usize, end: usize, cause: Cause, error: CodecError) {
         if let Some(previous) = self.failures.last_mut().filter(|previous| {
             previous.end > start

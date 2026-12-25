@@ -11,7 +11,6 @@ fn assert_normal_sense(operation: &Operation, expected: Option<bool>) {
     assert_eq!(*profile_normal, expected);
 }
 
-/// Slot 3, a true reverse Boolean.
 fn reverse_boolean() -> Vec<PmDcFeatureProperty> {
     vec![test_property(
         4,
@@ -23,7 +22,6 @@ fn reverse_boolean() -> Vec<PmDcFeatureProperty> {
     )]
 }
 
-/// A to-plane solid extrusion whose terminating plane states no side.
 const ASSUMED_SIDE: ExtentCase = ExtentCase {
     output: Output::Solid,
     operation: 3,
@@ -37,14 +35,11 @@ const ASSUMED_SIDE: ExtentCase = ExtentCase {
 
 #[test]
 fn extent_to_plane_travels_towards_the_terminating_plane() {
-    // The plane lies 5 mm ahead of the profile plane.
     let ahead = extent_extrusion(7, false, &[(11, 40)], Vec::new()).expect("plane ahead");
     assert_normal_sense(&ahead, Some(false));
-    // The same plane with a true reverse Boolean: the plane states the side.
     let ahead_reversed = extent_extrusion(7, false, &[(11, 40)], reverse_boolean())
         .expect("plane ahead under a reverse Boolean");
     assert_normal_sense(&ahead_reversed, Some(false));
-    // The plane lies 5 mm behind the profile plane.
     let behind = extent_extrusion(7, false, &[(11, 42)], Vec::new()).expect("plane behind");
     assert_normal_sense(&behind, Some(true));
     let behind_reversed = extent_extrusion(7, false, &[(11, 42)], reverse_boolean())
@@ -54,7 +49,6 @@ fn extent_to_plane_travels_towards_the_terminating_plane() {
 
 #[test]
 fn extent_to_plane_without_a_side_keeps_the_reverse_boolean() {
-    // The plane runs through the profile origin, so it states no side.
     let feature = build_extent_extrusion(
         ASSUMED_SIDE,
         &[(11, 43)],
@@ -73,8 +67,6 @@ fn extent_to_plane_without_a_side_keeps_the_reverse_boolean() {
 
 #[test]
 fn extent_to_plane_slanted_keeps_the_stored_direction_with_a_loss() {
-    // The terminating plane is not perpendicular to the travel, so its
-    // position states no side: the stored direction supplies the travel.
     let feature = build_extent_extrusion(
         ASSUMED_SIDE,
         &[(11, 44)],
@@ -118,13 +110,8 @@ fn extent_to_plane_slanted_takes_its_side_from_the_profile_curves() {
 
 #[test]
 fn extent_to_plane_reads_the_side_from_the_direction_of_the_normal() {
-    // The stored axes are not square to each other, and their cross product is
-    // along the travel: the plane is perpendicular to it, 5 mm behind the
-    // profile plane.
     let skewed = extent_extrusion(7, false, &[(11, 45)], Vec::new()).expect("skewed axes");
     assert_normal_sense(&skewed, Some(true));
-    // The normal is 45 degrees from the travel. The stored axes give it a
-    // component of 1 along the travel.
     let feature = build_extent_extrusion(
         ASSUMED_SIDE,
         &[(11, 46)],

@@ -7,8 +7,6 @@ use crate::test_support::test_fixtures::{
 };
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
-/// A count binding record of `version`: the header without stamps, the marker,
-/// the parameter reference, and the count reference.
 fn count_binding(version: u8, parameter: u32, count: u32) -> Vec<u8> {
     let mut bytes = content_at(1, version, &[]);
     let qualified = |index: u32| index | 0x8000_0000;

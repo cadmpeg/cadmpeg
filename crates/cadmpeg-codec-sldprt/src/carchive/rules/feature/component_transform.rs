@@ -33,7 +33,6 @@ fn component_transforms_words(r: &Reader<'_>, at: usize) -> Option<(usize, usize
         .find_map(|words| Some((q, words, transforms_end(r, q + 4 + 4 * words)?)))
 }
 
-/// The end of a component-transform block at `at`, after its closing f64.
 pub(crate) fn component_transform_pair_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     let (_, _, end) = component_transforms_words(r, at)?;
     Some(end + 8)
@@ -48,8 +47,6 @@ fn transforms_end(r: &Reader<'_>, q: usize) -> Option<usize> {
     })
 }
 
-/// A component-transform block (see [`component_transforms_at`]), an f64 and the face geometry
-/// that follows, as in the in-context form.
 pub(crate) fn component_transforms(r: &mut Reader<'_>) -> Res<V> {
     let mut n = component_transform_pair(r)?;
     if geo_end_found(r, r.p, r.p + PLANE_GEOM_FACE_REACH) {
@@ -102,10 +99,8 @@ pub(super) fn transform_face_frame_at(r: &Reader<'_>, at: usize) -> bool {
     r.byte(point_flag_at).is_ok_and(|f| f <= 1) && objat(r, point_flag_at + 1 + 8 * 3)
 }
 
-/// How far the face geometry after component transforms reaches.
 const TRANSFORM_GEOMETRY_REACH: usize = 2048;
 
-/// A component-transform block (see [`component_transforms_at`]) and its closing f64.
 pub(crate) fn component_transform_pair(r: &mut Reader<'_>) -> Res<V> {
     let Some((at, count, _)) = component_transforms_words(r, r.p) else {
         return Err(bad(format!("component transforms at +{}", r.p)));

@@ -2,7 +2,6 @@ use super::{local_sys_value, one_parameter_record};
 use crate::decode::surfaces::prototypes::prototype_local_frame;
 use crate::surface::{SurfaceNamedValue, SurfacePrototypeFamily, SurfacePrototypeRecord};
 
-/// A torus prototype whose 4 x 3 local system holds `values`.
 fn record(values: [f64; 12]) -> SurfacePrototypeRecord {
     one_parameter_record(
         SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),

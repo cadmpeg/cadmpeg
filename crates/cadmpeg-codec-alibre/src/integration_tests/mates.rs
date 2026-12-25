@@ -36,7 +36,6 @@ const M04A_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/M04a.stp");
 const M04B_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/M04b.stp");
 const M05A_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/M05a.stp");
 
-/// The box of the occurrence `name` of the assembly `bytes`.
 fn placed(bytes: &[u8], name: &str) -> Extent {
     let result = decode_with(bytes, &Files::corpus());
     occurrence_extent(result.ir(), &named(result.ir(), name).id).expect("the part has geometry")
@@ -62,7 +61,6 @@ fn the_solved_placements_are_the_ones_the_solver_recorded() {
     let pin = ([-2.5, -2.5, 10.0], [2.5, 2.5, 30.0]);
     assert_extent(placed(M02A, "P16a<1>"), pin, "M02a");
     assert_extent(placed(M02B, "P16a<1>"), pin, "M02b");
-    // The builder rounded the turned boxes to two places.
     assert_near(
         placed(M04A, "P01a<2>"),
         ([50.0, -12.99, -6.16], [70.0, 17.99, 17.5]),
@@ -109,8 +107,6 @@ fn a_concentric_constraint_on_datum_axes_is_an_axis_coincidence() {
     };
     assert_eq!(joint.kind, JointKind::Concentric);
     assert_eq!(joint.alignment, None);
-    // The first operand is the pin, the second the plate; both name the
-    // datum Z axis of their part, which is the z axis of the part frame.
     for (connector, name, guid) in [
         (
             &joint.connectors[0],
@@ -151,7 +147,6 @@ fn a_concentric_constraint_on_datum_axes_is_an_axis_coincidence() {
     );
 }
 
-/// The joints of a decode, in the order of the feature ids.
 fn joints(result: &DecodeResult) -> Vec<&Joint> {
     result
         .ir()
@@ -165,7 +160,6 @@ fn joints(result: &DecodeResult) -> Vec<&Joint> {
         .collect()
 }
 
-/// The unresolved-constraint losses of a decode.
 fn unresolved(result: &DecodeResult) -> Vec<String> {
     cadmpeg_test_support::losses::charged_kind(
         &result.report().losses,
@@ -176,7 +170,6 @@ fn unresolved(result: &DecodeResult) -> Vec<String> {
     .collect()
 }
 
-/// The selection that a connector picks through.
 fn selection(connector: &JointConnector) -> &OrderedSelection {
     fn first<K: ConstructionKind>(construction: &Construction<K>) -> &OrderedSelection {
         let Some(InputReference::Picks(selection)) = construction
@@ -196,7 +189,6 @@ fn selection(connector: &JointConnector) -> &OrderedSelection {
     }
 }
 
-/// The one pick of a connector.
 fn pick(connector: &JointConnector) -> &Picked {
     let Picks::Named(members) = &selection(connector).picks else {
         panic!("named picks");
@@ -207,7 +199,6 @@ fn pick(connector: &JointConnector) -> &Picked {
     pick
 }
 
-/// The path of the occurrence `name` as a pick context.
 fn occurrence_path(ir: &cadmpeg_ir::CadIr, name: &str) -> PickContext {
     PickContext::Occurrence(cadmpeg_ir::design::selection::OccurrencePath(vec![
         cadmpeg_ir::design::selection::PathStep {
@@ -224,7 +215,6 @@ fn near(actual: [f64; 3], expected: [f64; 3], what: &str) {
     );
 }
 
-/// An operand of a joint: the occurrence it picks in and its native element.
 fn check(result: &DecodeResult, connector: &JointConnector, occurrence: &str, element: &str) {
     let pick = pick(connector);
     assert_eq!(
@@ -240,8 +230,6 @@ fn check(result: &DecodeResult, connector: &JointConnector, occurrence: &str, el
     );
 }
 
-/// The one paired joint of a decode of `bytes` with `files`, and no loss for
-/// a constraint that states no joint.
 fn single(bytes: &[u8], name: &str) -> DecodeResult {
     let result = decode_with(bytes, &Files::corpus());
     assert_valid(&result, name);
@@ -253,8 +241,6 @@ fn single(bytes: &[u8], name: &str) -> DecodeResult {
 const FRONT: &str = "[{512,0,1,0,3,FF}]";
 const BACK: &str = "[{512,0,1,0,3,BF}]";
 
-/// The face pick of a connector that names `element` of the occurrence `name`:
-/// the entity pick of the name that the part states for the face.
 fn check_face(result: &DecodeResult, connector: &JointConnector, name: &str, element: &str) {
     check(result, connector, name, element);
     assert!(matches!(connector, JointConnector::Entity(_)), "{element}");
@@ -267,8 +253,6 @@ fn check_face(result: &DecodeResult, connector: &JointConnector, name: &str, ele
 
 #[test]
 fn a_coincident_constraint_on_faces_is_a_coincident_joint_of_opposed_normals() {
-    // The front face is the face the sketch started on, with its outward
-    // normal down, and the back face the end of the extrusion, with it up.
     for (bytes, name) in [(M01A, "M01a"), (M05A, "M05a")] {
         let result = single(bytes, name);
         let [joint] = joints(&result)[..] else {
@@ -281,8 +265,6 @@ fn a_coincident_constraint_on_faces_is_a_coincident_joint_of_opposed_normals() {
     }
 }
 
-/// The parameter `id`, which the one joint of the assembly owns, in the scope
-/// of the root definition, with its value.
 fn driver<'a>(result: &'a DecodeResult, id: &ParameterId) -> (&'a DesignParameter, f64) {
     let design = &result.ir().design;
     let parameter = design
@@ -393,11 +375,8 @@ fn an_insert_is_a_coincident_joint_and_a_concentric_joint_of_two_faces() {
     assert_eq!(all.len(), 2);
     assert_eq!(plane.kind, JointKind::Coincident { offset: None });
     assert_eq!(plane.alignment, Some(Alignment::Opposed));
-    // The pin stands on the end of the plate: its front face, which points
-    // down, lies on the back face of the plate, which points up.
     check_face(&result, &plane.connectors[0], "P16a<1>", FRONT);
     check_face(&result, &plane.connectors[1], "P03a<1>", BACK);
-    // The lateral face of the pin and the wall of the hole share an axis.
     check_face(
         &result,
         &axis.connectors[0],
@@ -412,16 +391,11 @@ fn an_insert_is_a_coincident_joint_and_a_concentric_joint_of_two_faces() {
     );
 }
 
-/// Each patch of the text of a signature is a face record that the part does
-/// not hold, and the constraint states no joint.
 #[test]
 fn a_signature_that_matches_no_face_record_of_the_part_states_no_joint() {
     for (to, why) in [
-        // The state names another feature.
         ("[{512,0,9,0,3,FF}]", "state"),
-        // The integer after the second zero is compared as stated.
         ("[{512,0,1,0,7,FF}]", "k"),
-        // A code with a discriminator that the part does not hold.
         ("[{512,0,1,0,3,LF}]", "discriminator"),
     ] {
         let patched = swap(M01A, FRONT, to);
@@ -442,7 +416,6 @@ fn a_signature_that_matches_no_face_record_of_the_part_states_no_joint() {
             losses[0]
         );
     }
-    // Only the discriminator that the part holds resolves.
     let patched = swap(M02B, "[{512,0,1,0,3,LF,1}]", "[{512,0,1,0,3,LF,9}]");
     let result = decode_with(&patched, &Files::corpus());
     assert_eq!(joints(&result).len(), 1);
@@ -457,8 +430,6 @@ fn a_signature_that_matches_no_face_record_of_the_part_states_no_joint() {
 
 #[test]
 fn two_face_records_of_one_name_name_no_face() {
-    // The back face states the record of the front face, so the part names
-    // neither and the mate of the two has no operand.
     let patched = swap(P01A, "#5{512,0,1,0,3,BF}", "#5{512,0,1,0,3,FF}");
     let files = Files::corpus().replacing("P01a.AD_PRT", patched);
     let result = decode_with(M01A, &files);
@@ -471,8 +442,6 @@ fn two_face_records_of_one_name_name_no_face() {
 
 #[test]
 fn a_face_record_of_another_state_than_its_face_names_no_face() {
-    // The record of the front face states a state that its face does not
-    // hold.
     let patched = swap(P01A, "#4{512,0,1,0,3,FF}", "#4{512,0,7,0,3,FF}");
     let files = Files::corpus().replacing("P01a.AD_PRT", patched);
     let result = decode_with(M01A, &files);
@@ -511,7 +480,6 @@ fn a_second_configuration_is_a_design_configuration_of_the_root() {
         scope.active_configuration.as_ref(),
         Some(&ir.design.configurations[0].id)
     );
-    // The second configuration states the same suppressed and hidden state.
     assert!(ir
         .design
         .configurations
@@ -527,12 +495,9 @@ fn a_second_configuration_is_a_design_configuration_of_the_root() {
 fn an_assembly_with_one_configuration_states_no_design_configuration() {
     let result = decode_with(M01A, &Files::corpus());
     assert!(result.ir().design.configurations.is_empty());
-    // The scope holds the group of the joint features and no configuration.
     let scope = super::assembly::root_scope(result.ir());
     assert_eq!(scope.active_configuration, None);
     assert_eq!(scope.roots.len(), 1);
-    // An assembly with no constraint, no anchored inclusion, and one
-    // configuration has no scope at all.
     let bare = decode_with(ASM_REPEAT, &Files::corpus());
     assert!(bare.ir().design.scopes.iter().all(|scope| {
         !bare
@@ -581,8 +546,6 @@ fn a_concentric_mate_without_readable_placements_stays_unresolved() {
     assert!(losses[0].contains("no placement to state the axes in"));
 }
 
-/// The logicals at attributes 3 to 6 and 8 that a joint retains, as `T` and
-/// `F` in order.
 fn retained_logicals(joint: &Joint) -> String {
     use cadmpeg_ir::design::options::NativeOption;
 
@@ -601,10 +564,6 @@ fn retained_logicals(joint: &Joint) -> String {
         .collect()
 }
 
-/// Each specimen holds one constraint, or two for the Insert. The logicals,
-/// the integers of the operands, and the attributes after the value are the
-/// values of the class, so no field is unmapped. The alignment of a joint of
-/// two planes comes from the solved placements.
 #[test]
 fn every_specimen_mate_states_the_fields_of_its_class() {
     let opposed = || ("FTFFF", Some(Alignment::Opposed));
@@ -640,7 +599,6 @@ fn every_specimen_mate_states_the_fields_of_its_class() {
     }
 }
 
-/// Each assembly displays inches and degrees, as its parts do.
 #[test]
 fn an_assembly_states_its_display_units() {
     use cadmpeg_ir::design::units::UnitSymbol;
@@ -660,8 +618,6 @@ fn an_assembly_states_its_display_units() {
     }
 }
 
-/// An equation on the parameter of a distance mate is reported where it is
-/// not translated, and the joint keeps its parameter.
 #[test]
 fn an_equation_of_a_mate_parameter_is_not_dropped() {
     let patched = swap(
@@ -679,8 +635,6 @@ fn an_equation_of_a_mate_parameter_is_not_dropped() {
     );
 }
 
-/// The feature that a face pick names is a feature of the part that the
-/// occurrence of the pick places, under the identity that the merge gave it.
 #[test]
 fn a_face_pick_names_a_feature_of_the_part_that_its_occurrence_places() {
     for (bytes, name, faces) in [
@@ -729,9 +683,6 @@ fn a_face_pick_names_a_feature_of_the_part_that_its_occurrence_places() {
     }
 }
 
-/// The axes of `M02a` have one sense and those of `M02b` opposite senses, in
-/// parts that no placement turns, and both mates state the same logicals. So
-/// no logical of a concentric mate states the sense of its axes.
 #[test]
 fn the_logicals_of_a_concentric_mate_do_not_state_the_sense_of_its_axes() {
     let datums = decode_with(M02A, &Files::corpus());
@@ -748,7 +699,6 @@ fn the_logicals_of_a_concentric_mate_do_not_state_the_sense_of_its_axes() {
         })
         .collect::<Vec<_>>();
     assert_eq!(senses, [1.0, 1.0]);
-    // The pin and the hole are the only cylinders of the two parts.
     let mut senses = faces
         .ir()
         .geometry

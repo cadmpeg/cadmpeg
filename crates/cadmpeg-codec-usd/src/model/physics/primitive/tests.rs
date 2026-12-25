@@ -16,7 +16,6 @@ fn scaled(scales: [f64; 3], x: f64) -> Transform {
     .unwrap()
 }
 
-/// A capsule of height 2 along y, moved by (1, 0, 0) cm, in millimetres.
 #[test]
 fn a_capsule_takes_its_segment_from_its_axis_and_height() {
     let shape = PrimitiveShape::Capsule {

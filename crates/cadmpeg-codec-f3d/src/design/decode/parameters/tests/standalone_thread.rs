@@ -3,8 +3,6 @@
 use super::*;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 
-/// Owners decoded from one Thread scope (record 12) and one standalone scalar
-/// owner frame (record 44) that stores `local_ordinal`.
 fn decode_thread_owner(
     local_ordinal: u32,
 ) -> Vec<crate::records::parameters::DesignParameterOwner> {

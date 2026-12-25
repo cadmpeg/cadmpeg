@@ -30,13 +30,6 @@ fn only_a_face_recipe_kind_states_a_program_operand_length() {
     }
 }
 
-/// The face-operand route refuses a recipe kind that states no face operand.
-///
-/// `validate_face_operands` reads the operand length through
-/// `recipe_program_operand_length`, so a `Body`, `Edge` or `Vertex` recipe
-/// states no program offset and the operand is invalid. The `Face` fixture is
-/// the control: it differs only in the recipe kind and the operand length that
-/// kind states, and it raises no finding.
 #[test]
 fn a_face_operand_whose_recipe_kind_states_no_face_operand_is_refused() {
     use crate::records::recipes::ConstructionRecipeKind;
@@ -79,8 +72,6 @@ fn scope_face_findings(
     )
 }
 
-/// A construction-operand group with record index 1 and sole member 100 at
-/// scope reference `ordinal`.
 fn face_operand_group(
     role: crate::records::topology::extrude_selection::DesignOperandRole,
     ordinal: u32,
@@ -114,7 +105,6 @@ fn face_operand_group(
     .unwrap()
 }
 
-/// The type registration of operand record 100 under `guid`.
 fn operand_record_type(guid: &str) -> crate::records::entity_header::SegmentType {
     crate::records::entity_header::SegmentType::try_new(
         "f3d:Design/MetaStream.dat:design-type#0".to_owned(),
@@ -132,12 +122,6 @@ fn operand_record_type(guid: &str) -> crate::records::entity_header::SegmentType
     .unwrap()
 }
 
-/// The fixture IR of one face operand, record 100, and the operand id.
-/// With `group_role`, the operand is the sole member of a group of that role at
-/// scope reference zero. Without it, the operand is direct scope reference two.
-/// With `next_reference_at`, the operand is scope reference one and the header
-/// of scope reference two, record 2, starts at that offset. With
-/// `group_ordinal` one, the group is scope reference one.
 fn operand_ir(
     scope_kind: crate::records::feature::scope::DesignFeatureKind,
     kind: crate::records::recipes::ConstructionRecipeKind,
@@ -259,7 +243,6 @@ fn operand_ir(
     (ir, operand_id)
 }
 
-/// The invalid-frame findings of the operand `operand_id` in `ir`.
 fn frame_findings(
     (ir, operand_id): &(cadmpeg_ir::CadIr, String),
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
@@ -272,7 +255,6 @@ fn frame_findings(
         .collect::<Vec<_>>()
 }
 
-/// The invalid-frame findings of the `operand_ir` fixture.
 fn operand_findings(
     scope_kind: crate::records::feature::scope::DesignFeatureKind,
     kind: crate::records::recipes::ConstructionRecipeKind,
@@ -293,8 +275,6 @@ fn operand_findings(
     ))
 }
 
-/// A direct `Hole` face operand selects its support face through a face or a
-/// bounded-face recipe.
 #[test]
 fn hole_face_operand_accepts_face_and_bounded_face_recipes() {
     use crate::records::feature::scope::DesignFeatureKind;
@@ -326,8 +306,6 @@ fn hole_face_operand_accepts_face_and_bounded_face_recipes() {
     );
 }
 
-/// A `MoveFace` face operand is a bounded-face member of its selected-face
-/// group.
 #[test]
 fn move_face_operand_requires_a_bounded_face_member_of_its_face_group() {
     use crate::records::feature::scope::DesignFeatureKind;
@@ -385,8 +363,6 @@ fn face_operand_rejects_overflowed_program_extent() {
     assert_eq!(findings.len(), 1);
 }
 
-/// The header of the scope reference after a group's final face member bounds
-/// that member's frame.
 #[test]
 fn a_final_group_member_frame_ends_at_the_next_scope_reference() {
     use crate::records::feature::scope::DesignFeatureKind;
@@ -453,8 +429,6 @@ fn a_pattern_face_seed_group_holds_bounded_face_operands() {
     }
 }
 
-/// A `Sweep` profile-group face operand is a bounded-face member whose record
-/// is a topology-recipe selection.
 #[test]
 fn sweep_profile_face_operand_requires_a_topology_recipe_member() {
     use crate::records::feature::scope::DesignFeatureKind;
@@ -698,9 +672,6 @@ fn localized_mirror_plane_keeps_both_face_recipe_forms() {
     }
 }
 
-/// A Mirror body run admits only a whole-face recipe, and the `BODIES_A` run
-/// admits no face operand. Each refused pair is a face recipe kind that the
-/// mirror-plane run admits, so the refusal comes from the group role.
 #[test]
 fn mirror_body_runs_refuse_the_face_recipe_kinds_their_role_does_not_admit() {
     use crate::records::feature::scope::DesignFeatureKind;

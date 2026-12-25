@@ -60,13 +60,10 @@ fn band_streams_are_segments_only_in_segment_bands_and_a_repeat_is_kept_out() {
             (band, only_meta, only_band, ids[3]),
         ]
     };
-    // A schema-31 file: the band streams are not segment streams.
     let streams = SegmentStreams::admit(candidates(), &[]);
     assert_eq!(streams.metadata.len(), 1);
     assert_eq!(streams.bulk.len(), 1);
     assert!(streams.repeated.is_empty());
-    // A schema-26 band: the band streams are segment streams, and the second
-    // `Mseg` stays out with its first stream kept.
     let streams = SegmentStreams::admit(candidates(), &[StorageBand(1)]);
     assert_eq!(streams.metadata.len(), 2);
     let (_, seg) = token("Mseg");

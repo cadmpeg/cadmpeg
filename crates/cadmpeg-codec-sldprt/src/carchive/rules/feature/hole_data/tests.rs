@@ -97,12 +97,10 @@ fn suffix_preserves_nonzero_unframed_data_as_a_stopped_record() {
     });
 }
 
-/// A reader over `bytes` that knows `moNodeName_c` at class index 1.
 fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
     with_version_reader(bytes, None, read)
 }
 
-/// [`with_reader`] over a file of `version`.
 fn with_version_reader<T>(
     bytes: &[u8],
     version: Option<u32>,
@@ -133,8 +131,6 @@ fn catalogue_flags_hold_a_flag_and_two_words() {
     }
 }
 
-/// Whether `ends_after_catalogue_names` took the form over `bytes`, where it leaves the reader and
-/// the layout assumptions it recorded.
 fn close_absent_from(bytes: &[u8]) -> (bool, usize, Vec<String>) {
     with_reader(bytes, |r| {
         let took = ends_after_catalogue_names(r);
@@ -143,7 +139,6 @@ fn close_absent_from(bytes: &[u8]) -> (bool, usize, Vec<String>) {
     })
 }
 
-/// A named object: two node words of class index 1 and an empty `CString`.
 fn named_object(first: u16, second: u16) -> Vec<u8> {
     let mut bytes = first.to_le_bytes().to_vec();
     bytes.extend(second.to_le_bytes());
@@ -190,16 +185,11 @@ fn a_catalogue_record_that_writes_its_close_does_not_end_after_its_two_strings()
 
 #[test]
 fn a_named_object_ends_a_record_after_its_two_strings() {
-    // The first node word names no class, and the second names the name object.
     assert!(close_absent_from(&named_object(0x8002, 0x8001)).0);
-    // Neither node word names the name object.
     assert!(!close_absent_from(&named_object(0x8002, 0x8003)).0);
-    // The first node word carries no class tag.
     assert!(!close_absent_from(&named_object(0x0002, 0x8001)).0);
 }
 
-/// Where `take_short_catalog_prefix` leaves the reader in a file of `version`, whether it took the
-/// prefix, and the layout assumptions it recorded.
 fn short_prefix_at(bytes: &[u8], version: u32) -> (bool, usize, Vec<String>) {
     with_version_reader(bytes, Some(version), |r| {
         let took = take_short_catalog_prefix(r);
@@ -263,7 +253,6 @@ fn catalogue_flags_with_a_flag_above_one_stop() {
     assert!(with_reader(&bytes[..8], read_catalog_words).is_err());
 }
 
-/// `word`, `zeros` zero bytes and `next` after a record's f64.
 fn record_end(word: u32, zeros: usize, next: &[u8]) -> Vec<u8> {
     let mut bytes = word.to_le_bytes().to_vec();
     bytes.resize(4 + zeros, 0);
@@ -271,7 +260,6 @@ fn record_end(word: u32, zeros: usize, next: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The reader position after `read_record_end` reads `bytes`.
 fn record_end_from(bytes: &[u8]) -> Res<usize> {
     with_reader(bytes, |r| read_record_end(r).map(|()| r.p))
 }
@@ -302,7 +290,6 @@ fn a_record_end_needs_u32_one_its_zero_bytes_and_an_object_after_them() {
     }
 }
 
-/// `lead` bytes and `next` after a record's f64, where the record writes no u32 `1`.
 fn record_lead(lead: &[u8], next: &[u8]) -> Vec<u8> {
     let mut bytes = lead.to_vec();
     bytes.extend_from_slice(next);
@@ -328,13 +315,10 @@ fn a_record_end_without_its_word_is_bytes_of_zero_and_one_before_the_next_object
 
 #[test]
 fn a_record_end_without_its_word_refuses_a_far_object_another_byte_and_a_missing_object() {
-    // The next object stands farther than the record's lead can reach.
     let far = record_lead(&[0; 64], &[1, 128]);
     assert!(record_end_from(&far).is_err());
-    // A byte above one does not end a record.
     let other = record_lead(&[0, 0, 2, 0], &[1, 128]);
     assert!(record_end_from(&other).is_err());
-    // Nothing follows the record's f64.
     assert!(record_end_from(&[]).is_err());
 }
 
@@ -372,7 +356,6 @@ fn a_record_end_without_its_word_states_its_reading_as_an_assumption() {
     assert_eq!(read(&record_lead(&[0; 16], &[1, 128])), (true, 1));
 }
 
-/// Reads `bytes` as the bytes after an instance table; returns where the reader stands.
 fn instance_tail_from(bytes: &[u8]) -> Res<usize> {
     read_with(bytes, None, |reader| {
         read_instance_tail(reader)?;
@@ -449,9 +432,6 @@ fn an_instance_tail_refuses_a_first_flag_above_one() {
     ));
 }
 
-/// A face form after a mark record: the u32 `word`, a `moSingleFaceRef_w` object (class index 1)
-/// holding a back-reference, its support when `support`, two identifiers, the f64 `depth` and the
-/// u32 `one`, then an empty `CString`. Returns the bytes and the offset of the `CString`.
 fn face_form_bytes(word: u32, support: bool, depth: f64, one: u32) -> (Vec<u8>, usize) {
     let mut bytes = word.to_le_bytes().to_vec();
     bytes.extend(0x8001_u16.to_le_bytes());
@@ -505,8 +485,6 @@ fn a_face_form_needs_its_word_face_reference_support_and_header_end() {
     }
 }
 
-/// Reads `bytes` as the close after a record's two `CString` values: whether it read, where the
-/// reader stands and the layout assumptions it recorded.
 fn close_from(bytes: &[u8]) -> (bool, usize, Vec<String>) {
     with_reader(bytes, |r| {
         let result = read_close(r);
@@ -596,8 +574,6 @@ fn catalogue_tail_flags_can_be_zero() {
     }
 }
 
-/// An instance list that opens with `word`, then its `keys` each with f64
-/// 0.022, then `zeros`.
 fn instance_list(word: u32, keys: &[u32], zeros: &[u8]) -> Vec<u8> {
     let mut bytes = word.to_le_bytes().to_vec();
     bytes.extend_from_slice(&u32::try_from(keys.len()).unwrap().to_le_bytes());
@@ -631,7 +607,6 @@ fn an_instance_list_can_hold_u32_one_in_its_zero_bytes_after_either_word() {
         assert_eq!(read.map(|keys| keys.len()).ok(), Some(4), "{word}");
         assert_eq!(end, bytes.len());
     }
-    // Only words `0` and `2` open a list.
     assert!(instances_from(&instance_list(1, &[9], &[0; 52])).0.is_err());
 }
 
@@ -653,7 +628,6 @@ fn a_thread_pitch_and_u32_one_can_close_the_record() {
             assert_eq!(pitch_end(&bytes), lead + 12, "{lead} {word}");
         }
     }
-    // No pitch: a value of a metre or more, or another word after it.
     let mut long = 1.5_f64.to_le_bytes().to_vec();
     long.extend_from_slice(&1_u32.to_le_bytes());
     assert_eq!(pitch_end(&long), 0);
@@ -684,7 +658,6 @@ fn bytes_of_zero_and_one_after_a_pitch_need_no_word_alignment() {
 
 #[test]
 fn a_zero_suffix_ends_before_the_tag_that_a_nested_object_follows() {
-    // `00 8c` reads as a tag of class 0xc00; `8c 81` is the sketch feature and `04 80` its name.
     let mut bytes = vec![0; 8];
     bytes.extend_from_slice(&[0x8c, 0x81, 0x04, 0x80, 0xff, 0xfe, 0xff, 0]);
     let known = HashMap::from([

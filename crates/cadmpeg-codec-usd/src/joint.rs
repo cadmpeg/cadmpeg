@@ -19,7 +19,6 @@ use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
 
-/// The design axis of a `physics:axis` token.
 pub(crate) fn source_axis(letter: char) -> FrameAxis {
     match letter {
         'X' => FrameAxis::X,
@@ -28,8 +27,6 @@ pub(crate) fn source_axis(letter: char) -> FrameAxis {
     }
 }
 
-/// The instance name of a degree of freedom, as `PhysicsLimitAPI` and
-/// `PhysicsDriveAPI` apply it.
 pub(crate) const fn instance(freedom: DriveAxis) -> &'static str {
     match freedom {
         DriveAxis::Translation { axis } => match axis {
@@ -45,8 +42,6 @@ pub(crate) const fn instance(freedom: DriveAxis) -> &'static str {
     }
 }
 
-/// The rotation that turns a joint frame so that its z axis is `axis`, by
-/// a cyclic permutation of the axes.
 pub(crate) fn alignment(axis: FrameAxis) -> Transform {
     const O: FiniteReal = FiniteReal::ZERO;
     const I: FiniteReal = FiniteReal::ONE;
@@ -57,22 +52,13 @@ pub(crate) fn alignment(axis: FrameAxis) -> Transform {
     }
 }
 
-/// What carries the two connector frames of a motion joint onto each other
-/// where its free coordinates are zero, as the two frames of a USD joint
-/// coincide.
 pub(crate) struct Meeting {
-    /// The step after the first frame: the translation that the motion locks.
-    /// It keeps the axes of that frame, along which the joint moves.
     pub(crate) first: Transform,
-    /// The step after the second frame: the turn back to the first.
     pub(crate) second: Transform,
-    /// The offsets on free coordinates, which the frames do not state.
     pub(crate) unwritten: usize,
 }
 
 impl Meeting {
-    /// The meeting of the frames of `joint`, whose occurrences `placement`
-    /// places. `None` where the offset of a locked coordinate is no literal.
     pub(crate) fn of(
         joint: &Joint,
         placement: impl Fn(&OccurrenceId) -> Option<Transform>,
@@ -123,8 +109,6 @@ impl Meeting {
     }
 }
 
-/// The value of an offset, zero where it is not stated, and `None` where a
-/// parameter holds it.
 fn literal<Q: Copy>(stated: Option<&Dimension<Q>>, value: impl Fn(Q) -> f64) -> Option<f64> {
     match stated {
         None => Some(0.0),
@@ -133,16 +117,11 @@ fn literal<Q: Copy>(stated: Option<&Dimension<Q>>, value: impl Fn(Q) -> f64) -> 
     }
 }
 
-/// One side of a joint: the occurrence path to its body from the joint's
-/// definition, or `None` for the world, and its local frame relative to the
-/// body or the world, in millimetres.
 pub(crate) struct Side {
     pub(crate) body: Option<OccurrencePath>,
     pub(crate) frame: Transform,
 }
 
-/// The connector of a side. A layer orders no joints, so the body is read in
-/// its current state.
 fn connector(side: Side) -> JointConnector {
     JointConnector::on_component(side.body, Anchor::Current, side.frame)
 }
@@ -174,7 +153,6 @@ fn translation(axis: FrameAxis, limits: [Option<f64>; 2]) -> Option<AxisLimits> 
     })
 }
 
-/// The `Feature` picks of the joints a coupling acts on.
 fn coupled(
     joints: &[JointId],
     feature: &dyn Fn(&JointId) -> Option<FeatureId>,
@@ -204,7 +182,6 @@ fn motion(motion: JointMotion, limits: Vec<AxisLimits>, drives: Vec<JointDrive>)
     }
 }
 
-/// Maps the authored USD joint values to their design representation.
 pub(crate) fn from_source(
     data: &crate::schema::physics::JointData,
     scale: f64,
@@ -322,9 +299,6 @@ pub(crate) fn from_source(
     })
 }
 
-/// The occurrence that a connector moves with, or `None` for the world, and
-/// the connector's frame in it. `None` for a connector that states no such
-/// frame, and for a component that the document does not hold.
 pub(crate) fn side(connector: &JointConnector) -> Option<(Option<OccurrenceId>, Transform)> {
     let (path, frame) = connector.component_frame()?;
     let body = match path {

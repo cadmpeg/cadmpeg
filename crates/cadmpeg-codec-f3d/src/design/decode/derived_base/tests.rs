@@ -67,14 +67,11 @@ fn source_pair_preserves_wide_body_references_and_checks_location_arithmetic() {
     assert!(!source.frame_holds(1000, 1444));
 }
 
-/// A mirror-derived frame with the body run `bodies` and the owner 51.
 fn run_frame(bodies: &[u64], typed: bool) -> Vec<u8> {
     let bodies = bodies.iter().map(|body| (*body, typed)).collect::<Vec<_>>();
     mixed_frame(&bodies, typed)
 }
 
-/// As [`run_frame`], with the form of each body reference and of the owner
-/// reference.
 fn mixed_frame(bodies: &[(u64, bool)], typed_owner: bool) -> Vec<u8> {
     let mut bytes = vec![0; 19];
     bytes.push(1);
@@ -176,8 +173,6 @@ fn a_body_run_with_other_bytes_names_no_result_body() {
     assert!(super::derived_base_run(&run_frame(&[31, 41, 42], false), 0).is_none());
 }
 
-/// A derived base frame of `len` bytes that names `owner` at offset 59 and
-/// again twelve bytes before its end, with a zero last byte.
 fn frame(len: usize, owner: u64) -> Vec<u8> {
     let mut frame = vec![0; len];
     for at in [59, len - 12] {
@@ -195,8 +190,6 @@ fn a_derived_base_frame_names_its_owner_twice() {
     assert_eq!(owner.repeat_offset, 1393);
 }
 
-/// A derived base frame with the body references `bodies`, that names `owner`
-/// after them and again twelve bytes before its end.
 fn frame_with_bodies(bodies: &[u32], owner: u64) -> Vec<u8> {
     let mut frame = vec![0; 19];
     frame.push(1);
@@ -206,7 +199,6 @@ fn frame_with_bodies(bodies: &[u32], owner: u64) -> Vec<u8> {
         frame.extend_from_slice(&[0; 4]);
     }
     frame.extend_from_slice(&[1, 0, 0, 0, 0]);
-    // Two zero bytes end each reference.
     for zeroes in [2 + 200, 2 + 1] {
         frame.push(1);
         frame.extend_from_slice(&owner.to_le_bytes());
@@ -239,8 +231,6 @@ fn a_derived_base_frame_names_its_owner_after_the_references_of_every_body() {
 #[test]
 fn a_derived_base_frame_with_a_malformed_body_run_names_no_owner() {
     let good = frame_with_bodies(&[31, 32, 41, 42], 8269);
-    // The marker and the count of the run, the marker, the record and the
-    // zeroes of its last reference, and the marker and the zeroes after it.
     for at in [19, 20, 69, 70, 78, 84, 85] {
         let mut bytes = good.clone();
         bytes[at] = if at == 70 { 0 } else { bytes[at] ^ 3 };

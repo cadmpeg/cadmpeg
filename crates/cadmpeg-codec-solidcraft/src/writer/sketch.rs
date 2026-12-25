@@ -369,8 +369,6 @@ struct Construct<'a> {
     points: &'a [[f64; 2]],
 }
 
-// A count edit can delete a copy. A distance edit moves chain endpoints.
-// Neither edit may move or delete a point of an unrelated curve.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Driver {
     Offset(usize),
@@ -439,19 +437,10 @@ impl SketchEntityMap {
     }
 }
 
-/// Millimetres. A line end this close to one circle or arc is moved onto that
-/// carrier. Profile splitting already treats a point this close as on the
-/// carrier. Side matching rejects the rebuilt piece unless the radius agrees
-/// within about one part in a billion of the carrier size.
 const CARRIER_SNAP_MM: f64 = 1.0e-5;
 
-/// Millimetres. A stored distance matches one circle edge gap when the two
-/// differ by at most this. A centre distance misses that gap by about a radius.
 const DISTANCE_GAP_AGREEMENT_MM: f64 = 1.0e-4;
 
-/// Sine of the angle between two line directions. Directions at or under this
-/// sine are parallel. A sine of this size is about 5.7e-5 degrees, above float
-/// noise and below a visible sketch angle.
 const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
 
 struct Carrier {
@@ -543,10 +532,6 @@ fn on_carrier(carrier: &Carrier, point: [f64; 2]) -> bool {
 /// and radii agree within this floating-point rounding bound.
 const SAME_CARRIER_AGREEMENT_MM: f64 = 1.0e-9;
 
-/// Move a profile line end that lies within [`CARRIER_SNAP_MM`] of exactly one
-/// profile circle or arc carrier onto that carrier. The fixed origin, every
-/// fixed point, round center, ellipse major point, and spline control point
-/// stay where they are. Two distinct carriers in range leave the point.
 fn snap_line_ends_onto_rounds(
     points: &mut [[f64; 2]],
     curves: &[Value],
@@ -812,10 +797,6 @@ fn unit_direction(from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {
     Some([du / len, dv / len])
 }
 
-/// `None` leaves every other distance to [`distance_record`]. Two parallel
-/// lines use the distance from the first line's start to the second line.
-/// A parallel constraint is added only when the sketch does not already
-/// keep the lines parallel.
 fn line_line_distance(
     source: &SketchSource<'_>,
     lineage: &super::lower::Lineage,
@@ -1117,7 +1098,6 @@ struct SketchIndex {
     text: std::cell::OnceCell<Result<TextReferences, CodecError>>,
 }
 
-/// Indexes are valid only for this immutable borrow, independent of lineage reuse.
 pub(super) struct SketchSource<'a> {
     ir: &'a CadIr,
     index: std::cell::OnceCell<SketchIndex>,
@@ -1346,10 +1326,6 @@ fn constraint(
     Ok(Some(record))
 }
 
-/// Millimetres. A point role agrees with the curve point it names when the
-/// distance is at most this value. An arc end built from a center and two
-/// angles can miss the stored point by less than a tenth of a nanometre.
-/// A mismatch of 0.001 mm is refused.
 const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
 
 const EMITTED_FRAME_AGREEMENT: f64 = 1.0e-6;
@@ -1358,8 +1334,6 @@ fn indexed_point(value: &Value) -> Option<usize> {
     value.as_u64().and_then(|n| usize::try_from(n).ok())
 }
 
-/// Start and end control indices of a non-periodic spline. `None` for every
-/// other curve, which stores those ends in `a` and `b`.
 fn spline_terminals(item: &Value) -> Option<(Option<usize>, Option<usize>)> {
     if item.get("type").and_then(Value::as_str) != Some("spline") {
         return None;
@@ -1598,8 +1572,6 @@ fn places_sketch(input: &ConstructionInput) -> bool {
     input.role.as_ref().is_none_or(|role| *role == ON_REFERENCE)
 }
 
-/// The principal plane that the plane coincides with, where no other setting
-/// of the construction moves it.
 fn principal_plane(
     plane: &cadmpeg_ir::design::construction::Construction<
         cadmpeg_ir::design::construction::kinds::Frame,
@@ -2876,7 +2848,6 @@ mod tests {
         assert!(message.contains("unsupported constraint relation"));
     }
 
-    /// Millimetres. A point moved onto a carrier lies on that radius within this residual.
     const SNAPPED_RADIUS_RESIDUAL_MM: f64 = 1.0e-9;
 
     fn point_index(value: &Value) -> usize {

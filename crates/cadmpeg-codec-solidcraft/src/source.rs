@@ -24,31 +24,21 @@ pub(crate) enum BlobCheck {
     Unreadable,
 }
 
-/// The cross-check of blob references against blob members.
 #[derive(Debug, Default)]
 pub(crate) struct BlobAudit {
-    /// The verdict on each referenced blob member.
     pub(crate) checks: BTreeMap<String, BlobCheck>,
-    /// The fields that reference each blob member.
     pub(crate) referenced_by: BTreeMap<String, BTreeSet<String>>,
-    /// The losses of the audit.
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// An opened design file.
 pub(crate) struct Source<'a> {
-    /// The root bytes.
     pub(crate) root: View<'a>,
-    /// The ZIP package, for a container.
     pub(crate) package: Option<Package<'a>>,
-    /// The design document, when the file holds one that parses.
     pub(crate) document: Option<Document>,
-    /// Why the design document did not parse.
     pub(crate) document_error: Option<CodecError>,
 }
 
 impl<'a> Source<'a> {
-    /// Opens the root as a container or a plain JSON document.
     pub(crate) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, CodecError> {
         if crate::detect::is_container(root.window()) {
             let package = Package::open(ctx, root)?;
@@ -81,7 +71,6 @@ impl<'a> Source<'a> {
         })
     }
 
-    /// The encoding discriminant.
     pub(crate) fn encoding(&self) -> Encoding<'_> {
         match &self.package {
             Some(package) => Encoding::Container(package.marker()),
@@ -89,17 +78,14 @@ impl<'a> Source<'a> {
         }
     }
 
-    /// The document header, when the document parsed.
     pub(crate) fn header(&self) -> Option<&Header> {
         self.document.as_ref().map(|document| &document.header)
     }
 
-    /// Classifies the file.
     pub(crate) fn classify(&self) -> (DialectMatch, Option<LossNote>) {
         crate::dialect::classify(self.encoding(), self.header())
     }
 
-    /// The losses of opening: directory recovery and an unreadable document.
     pub(crate) fn opening_losses(&self) -> Vec<LossNote> {
         let mut losses: Vec<LossNote> = self
             .package
@@ -116,7 +102,6 @@ impl<'a> Source<'a> {
         losses
     }
 
-    /// Checks every blob reference against the blob members.
     pub(crate) fn audit_blobs(&self, ctx: &DecodeContext<'a>) -> Result<BlobAudit, CodecError> {
         let mut audit = BlobAudit::default();
         let Some(header) = self.header() else {

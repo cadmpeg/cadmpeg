@@ -45,18 +45,11 @@ use cadmpeg_ir::design::units::UnitSymbol;
 /// The largest sine of the angle between a sketch normal and the normal of
 /// its origin plane.
 const NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
-/// The largest component of a mapped source sketch axis across the Fusion
-/// sketch axis it lies along.
 const AXIS_TOLERANCE: f64 = 1e-9;
-/// The smallest linear tolerance a sketch frame is checked with, in mm: the
-/// decoder's linear resolution.
 const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
-/// Millimetres per Fusion length unit (cm).
 const MM_PER_CM: f64 = 10.0;
 const FULL_TURN: f64 = std::f64::consts::TAU;
-/// Why a sketch whose plane is parallel to no origin plane is not written.
 const TILTED: &str = "lies on a plane tilted from every origin plane";
-/// Why a point loses the role it holds in a curve.
 const OFF_ROLE: &str = "the point lies off that place of the curve, so the curve does not use it";
 /// The expression of a construction plane's `ExtraOffset` parameter (f3d.md
 /// §3.1, "Offset parameters").
@@ -81,7 +74,6 @@ impl OriginPlane {
         }
     }
 
-    /// The sketch's u axis, v axis and normal in model coordinates.
     pub(super) const fn axes(self) -> [[f64; 3]; 3] {
         match self {
             Self::Xy => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
@@ -101,8 +93,6 @@ impl OriginPlane {
         }
     }
 
-    /// The u direction, v direction and normal `u × v` of the plane's origin
-    /// record: the axes of a construction plane offset from it.
     pub(super) fn entity_axes(self) -> [[f64; 3]; 3] {
         let [_, u, v] = self.entity_frame();
         [u, v, cross(u, v)]
@@ -116,8 +106,6 @@ impl OriginPlane {
         }
     }
 
-    /// The position of the plane's origin record among the three origin
-    /// planes `XY`, `XZ`, `YZ`.
     pub(super) const fn ordinal(self) -> u32 {
         match self {
             Self::Xy => 0,
@@ -136,7 +124,6 @@ impl OriginPlane {
     }
 }
 
-/// The plane a written sketch lies on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Support {
     Origin(OriginPlane),
@@ -144,33 +131,24 @@ pub(super) enum Support {
     Construction(usize),
 }
 
-/// A Fusion `WorkPlane` item that offsets a construction plane from an origin
-/// plane, for the sketches that lie on it.
 #[derive(Debug)]
 pub(super) struct PlannedPlane<'a> {
     pub(super) base: OriginPlane,
-    /// The offset along the normal of `base`'s origin record, in cm.
     pub(super) offset: f64,
     /// The `AlongDistance` expression.
     expression: String,
     /// The support the source names, which a plane is shared by.
     key: Option<&'a [Picked]>,
-    /// The position in [`SketchPlan::items`] of the first sketch on it, which
-    /// the item precedes in the timeline.
     pub(super) first: usize,
     sketches: Vec<&'a SketchId>,
-    /// The `AlongDistance` and `ExtraOffset` parameters.
     pub(super) parameters: Option<[OwnedParameter; 2]>,
 }
 
 impl PlannedPlane<'_> {
-    /// The u direction, v direction and normal of the plane.
     pub(super) fn axes(&self) -> [[f64; 3]; 3] {
         self.base.entity_axes()
     }
 
-    /// The plane's origin in cm: the base plane's origin moved `offset`
-    /// along its normal.
     pub(super) fn origin(&self) -> [f64; 3] {
         let ([origin, ..], [.., normal]) = (self.base.entity_frame(), self.axes());
         [
@@ -180,8 +158,6 @@ impl PlannedPlane<'_> {
         ]
     }
 
-    /// The row-major matrix whose columns are the u direction, the v
-    /// direction, the normal and the origin.
     pub(super) fn matrix(&self) -> [f64; 16] {
         let ([u, v, n], o) = (self.axes(), self.origin());
         [
@@ -190,8 +166,6 @@ impl PlannedPlane<'_> {
         ]
     }
 
-    /// The note that names the sketches on the plane and the source support
-    /// the plane stands for.
     fn note(&self, index: usize) -> LossNote {
         let sketches = self
             .sketches
@@ -233,7 +207,6 @@ impl PlannedPlane<'_> {
     }
 }
 
-/// A written entity of a sketch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Entity {
     /// A point, by its position in [`PlannedSketch::points`].
@@ -244,8 +217,6 @@ pub(super) enum Entity {
     Origin,
 }
 
-/// A curve of a sketch in Fusion's sketch coordinates, in cm; its points
-/// are positions in [`PlannedSketch::points`].
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum CurveGeometry {
     Line {
@@ -267,7 +238,6 @@ pub(super) enum CurveGeometry {
 }
 
 impl CurveGeometry {
-    /// The points the curve record names, in its stored order.
     pub(super) fn points(&self) -> Vec<usize> {
         match *self {
             Self::Line { start, end } => vec![end, start],
@@ -285,7 +255,6 @@ pub(super) struct PlannedCurve {
     pub(super) construction: bool,
 }
 
-/// The kind of a written relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RelationKind {
     Coincident,
@@ -316,7 +285,6 @@ pub(super) struct TangencyEnds {
 }
 
 impl TangencyEnds {
-    /// The class's three flag bytes.
     pub(super) fn bytes(self) -> [u8; 3] {
         [
             u8::from(self.starts[0]),
@@ -326,7 +294,6 @@ impl TangencyEnds {
     }
 }
 
-/// Where a written tangency touches, from the contact its source states.
 struct Touch {
     ends: Option<TangencyEnds>,
     /// The coincidences the contact makes that the written curves do not
@@ -334,47 +301,31 @@ struct Touch {
     joins: Vec<[Entity; 2]>,
 }
 
-/// A written relation and its members in semantic order.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PlannedRelation {
     pub(super) kind: RelationKind,
     pub(super) members: Vec<Entity>,
 }
 
-/// One source sketch as a Fusion `Sketch` item.
 #[derive(Debug)]
 pub(super) struct PlannedSketch<'a> {
     /// The feature that owns the sketch (cadir-v11.md §6.1).
     pub(super) owner: &'a FeatureId,
-    /// Whether the owner keeps the sketch inside its own definition. Fusion
-    /// has no such sketch: its item precedes the owner's in the timeline.
     pub(super) kept: bool,
     pub(super) sketch: &'a SketchId,
-    /// The display name the sketch's Geometry member states, or `None` for
-    /// Fusion's default sketch name.
     pub(super) name: Option<&'a str>,
     pub(super) support: Support,
-    /// Whether the source normal is opposite the plane's, so that the
-    /// sketch is written as its reflection.
     pub(super) mirrored: bool,
-    /// The points in sketch coordinates in cm, without the origin point.
     pub(super) points: Vec<[f64; 2]>,
     pub(super) curves: Vec<PlannedCurve>,
-    /// The written entity of each written source entity.
     pub(super) entities: HashMap<&'a SketchEntityId, Entity>,
     pub(super) relations: Vec<PlannedRelation>,
-    /// The dimensions measured on the written geometry, before their
-    /// parameters are planned.
     pub(super) candidates: Vec<Candidate<'a>>,
-    /// The written dimensions, in constraint order.
     pub(super) dimensions: Vec<PlannedDimension>,
-    /// The content of the sketch the writer does not write.
     pub(super) losses: Vec<LossNote>,
 }
 
 impl<'a> PlannedSketch<'a> {
-    /// The `Sketch` feature the item is written for, `None` where another
-    /// feature keeps the sketch.
     pub(super) fn feature(&self) -> Option<&'a FeatureId> {
         (!self.kept).then_some(self.owner)
     }
@@ -415,7 +366,6 @@ impl<'a> PlannedSketch<'a> {
             .map_or(self.sketch.as_str(), |feature| feature.as_str())
     }
 
-    /// The origin plane the sketch lies on, `None` on a construction plane.
     pub(super) fn origin_plane(&self) -> Option<OriginPlane> {
         match self.support {
             Support::Origin(plane) => Some(plane),
@@ -424,22 +374,15 @@ impl<'a> PlannedSketch<'a> {
     }
 }
 
-/// The sketches the design writes, in timeline order, and what it does not
-/// write of them.
 #[derive(Debug, Default)]
 pub(super) struct SketchPlan<'a> {
     pub(super) items: Vec<PlannedSketch<'a>>,
-    /// The construction planes, in timeline order.
     pub(super) planes: Vec<PlannedPlane<'a>>,
-    /// The sketches not written, with the reason.
     pub(super) unwritten: BTreeMap<&'a SketchId, String>,
-    /// The arrangements of the source's sketches.
     pub(super) arrangements: Arrangements,
 }
 
 impl SketchPlan<'_> {
-    /// Write none of the planned sketches, for `reason`: a failure of the
-    /// design with them.
     pub(super) fn drop_items(&mut self, reason: &str) {
         for item in self.items.drain(..) {
             self.unwritten.insert(
@@ -452,8 +395,6 @@ impl SketchPlan<'_> {
         self.planes.clear();
     }
 
-    /// Write none of the sketch dimensions that `reason` names a failure
-    /// for. Their parameters stay user parameters.
     pub(super) fn drop_dimensions(
         &mut self,
         reason: impl Fn(&SketchConstraintId) -> Option<String>,
@@ -482,10 +423,6 @@ impl SketchPlan<'_> {
         }
     }
 
-    /// Plan the parameters of each construction plane and of each measured
-    /// dimension in timeline order, with source ordinals from `1`: a plane
-    /// before the dimensions of its first sketch. A dimension the writer
-    /// cannot write is charged. Returns the next source ordinal.
     pub(super) fn claim_parameters(
         &mut self,
         parameters: &mut ParameterPlan,
@@ -535,7 +472,6 @@ impl SketchPlan<'_> {
         ordinal
     }
 
-    /// Why the sketch of the `Sketch` feature `feature` is not written.
     pub(super) fn why_unwritten(&self, feature: &Feature) -> Option<&str> {
         let FeatureOperation::Sketch(sketch) = &feature.definition.operation else {
             return None;
@@ -594,11 +530,6 @@ fn sketches_of<'a>(target: &'a CadIr, feature: &'a Feature) -> Vec<&'a SketchId>
         .collect()
 }
 
-/// The plan of the sketches of `features`, the root scope's features in
-/// timeline order. `planes` is the failure that dropped the construction
-/// planes, if one did: the sketches off the origin planes are then not
-/// written. `dropped` names the sketches the writer drops alone, each with
-/// why.
 pub(super) fn plan<'a>(
     target: &'a CadIr,
     features: &[&'a FeatureId],
@@ -638,8 +569,6 @@ pub(super) fn plan<'a>(
 }
 
 impl<'a> SketchPlan<'a> {
-    /// Plan the item of the sketch `id` of `feature`, or name why it is not
-    /// written. `planes` and `dropped` are as for [`plan`].
     fn add(
         &mut self,
         target: &'a CadIr,
@@ -707,7 +636,6 @@ impl<'a> SketchPlan<'a> {
     }
 }
 
-/// Where a sketch is placed.
 enum Placement<'a> {
     Origin(OriginPlane),
     /// A plane parallel to `base` at `offset` mm along the normal of
@@ -719,9 +647,6 @@ enum Placement<'a> {
     },
 }
 
-/// The plane of `sketch` and the map from its sketch coordinates to
-/// Fusion's: the origin plane it names or lies on, else a plane parallel to
-/// an origin plane.
 fn placement<'a>(
     target: &CadIr,
     sketch: &'a Sketch,
@@ -777,9 +702,6 @@ enum Pick {
     Unread,
 }
 
-/// The origin plane the sketch's plane construction picks: one `Whole`
-/// `Coincident` pick of a principal plane, or of a datum that is one, or an
-/// unread selection.
 fn picked_plane(target: &CadIr, construction: &Construction<kinds::Frame>) -> Option<Pick> {
     if let Some(pick) = coincident_origin_plane(&construction.inputs) {
         return Some(pick);
@@ -804,7 +726,6 @@ fn picked_plane(target: &CadIr, construction: &Construction<kinds::Frame>) -> Op
     }
 }
 
-/// The origin plane that the one input of a plane or frame coincides with.
 fn coincident_origin_plane(inputs: &[ConstructionInput]) -> Option<Pick> {
     let [input] = inputs else {
         return None;
@@ -829,7 +750,6 @@ fn picks(input: &ConstructionInput) -> Option<&Picks<cadmpeg_ir::design::selecti
     }
 }
 
-/// The origin plane that a datum plane feature coincides with.
 fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<Pick> {
     let datum = target.design.features.iter().find(|f| &f.id == feature)?;
     if datum.unstated.is_some() {
@@ -844,9 +764,6 @@ fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<Pick> {
     coincident_origin_plane(&plane.inputs)
 }
 
-/// The map from a source sketch's coordinates (mm) to Fusion's sketch
-/// coordinates (cm) on its plane: a rotation, or a reflection where the
-/// source normal is opposite the plane's.
 #[derive(Clone, Copy, Debug)]
 struct Frame {
     /// The source origin in Fusion's sketch coordinates, in mm.
@@ -861,8 +778,6 @@ struct Frame {
 }
 
 impl Frame {
-    /// The map onto the Fusion sketch plane whose u axis, v axis and normal
-    /// are `axes` and whose origin is the foot of the model origin.
     fn new(axes: [[f64; 3]; 3], frame: &FrameValue, origin: [f64; 3]) -> Self {
         let [u_axis, v_axis, normal] = axes;
         let in_plane = |direction: [f64; 3]| [dot(direction, u_axis), dot(direction, v_axis)];
@@ -882,7 +797,6 @@ impl Frame {
         }
     }
 
-    /// The source sketch point `(u, v)` in mm as a Fusion sketch point in cm.
     fn point(&self, u: f64, v: f64) -> [f64; 2] {
         [
             (self.origin[0] + u * self.x[0] + v * self.y[0]) / MM_PER_CM,
@@ -890,14 +804,11 @@ impl Frame {
         ]
     }
 
-    /// The source angle `angle` as a Fusion sketch angle.
     fn angle(&self, angle: f64) -> f64 {
         self.theta + self.sense * angle
     }
 }
 
-/// The curve that the writer stores for `entity`: its free curve, or the
-/// solved curve of a derivation.
 fn written_curve(entity: &SketchEntity<Planar>) -> Option<&PlanarCurve> {
     match &entity.definition {
         EntityDefinition::Free(curve) => Some(curve),
@@ -908,7 +819,6 @@ fn written_curve(entity: &SketchEntity<Planar>) -> Option<&PlanarCurve> {
     }
 }
 
-/// The omitted content of one sketch, by reason.
 #[derive(Default)]
 struct Notes {
     omitted: BTreeMap<&'static str, Vec<String>>,
@@ -932,7 +842,6 @@ impl Notes {
     }
 }
 
-/// A written point that holds `role` in a curve of its sketch.
 struct RolePoint<'a> {
     role: &'a DefiningRole,
     entity: &'a SketchEntityId,
@@ -940,10 +849,6 @@ struct RolePoint<'a> {
     point: usize,
 }
 
-/// The names that `sketch` states, in the order the writer tries them for
-/// its one display name: the name of the sketch feature that is `feature`,
-/// unless the sketch is `kept` inside it, then the sketch's own name. The
-/// writer stores the first that the slot holds.
 fn sketch_names<'a>(feature: &'a Feature, kept: bool, sketch: &'a Sketch) -> Vec<&'a str> {
     let mut names = Vec::new();
     for name in [
@@ -1124,10 +1029,6 @@ impl<'a> PlannedSketch<'a> {
         planned
     }
 
-    /// Where the written tangency of `members` touches, from its source
-    /// `contact`: a contact at the ends of both curves gives the endpoint
-    /// branch and joins the two end points; a contact through a point puts
-    /// that point on each curve it does not bound.
     fn touch(
         &self,
         contact: &Contact<Planar>,
@@ -1183,8 +1084,6 @@ impl<'a> PlannedSketch<'a> {
         }
     }
 
-    /// The endpoint branch bytes of a tangency whose contact is at a stored end of
-    /// both curves.
     fn tangency_ends(at_a: (bool, [f64; 2]), at_b: (bool, [f64; 2])) -> TangencyEnds {
         let ((start_a, [ax, ay]), (start_b, [bx, by])) = (at_a, at_b);
         TangencyEnds {
@@ -1193,9 +1092,6 @@ impl<'a> PlannedSketch<'a> {
         }
     }
 
-    /// Whether `point` bounds `curve` at its stored start (`true`) or end
-    /// (`false`), with the curve's parameter direction there; `None` where
-    /// `point` bounds neither end.
     fn end(&self, curve: usize, point: usize) -> Option<(bool, [f64; 2])> {
         let at_start = |start: usize, end: usize| {
             if point == start {
@@ -1224,10 +1120,6 @@ impl<'a> PlannedSketch<'a> {
         }
     }
 
-    /// The geometry of `curve`, with the points that bound it: the written
-    /// points that hold its roles where they lie within `tolerance` mm of its
-    /// ends and center, else points added there. Fusion states a curve and
-    /// the points that bound it apart, so they must agree.
     fn curve(
         &mut self,
         curve: &PlanarCurve,
@@ -1282,14 +1174,11 @@ impl<'a> PlannedSketch<'a> {
                 let center = point(DefiningRole::Center, frame.point(center.u, center.v));
                 let source_start = point(DefiningRole::Start, frame.point(from.u, from.v));
                 let source_end = point(DefiningRole::End, frame.point(to.u, to.v));
-                // A reflection reverses the arc: its source end is Fusion's
-                // counterclockwise start.
                 let (first, start, end) = if frame.sense > 0.0 {
                     (frame.angle(start), source_start, source_end)
                 } else {
                     (frame.angle(end), source_end, source_start)
                 };
-                // Both stored angles lie within one turn of zero.
                 let mut first = first.rem_euclid(FULL_TURN);
                 if first + span > FULL_TURN {
                     first -= FULL_TURN;
@@ -1315,14 +1204,11 @@ impl<'a> PlannedSketch<'a> {
     }
 }
 
-/// What a constraint of a written sketch is written as.
 enum Written<'a> {
     Relations(Vec<PlannedRelation>),
     Dimension(Candidate<'a>),
 }
 
-/// The written relations of `constraint` in Fusion's sketch frame, or its
-/// dimension measured on `geometry`; or the reason it is not written.
 fn relations<'a>(
     constraint: &'a SketchConstraint<Planar>,
     written: &HashMap<&SketchEntityId, Entity>,
@@ -1421,7 +1307,6 @@ fn relations<'a>(
     relations.map(Written::Relations)
 }
 
-/// The contact a tangency or curvature relation states.
 fn contact(relation: &SketchRelation<Planar>) -> Option<&Contact<Planar>> {
     match relation {
         SketchRelation::Tangent { contact, .. } | SketchRelation::Curvature { contact, .. } => {
@@ -1431,9 +1316,6 @@ fn contact(relation: &SketchRelation<Planar>) -> Option<&Contact<Planar>> {
     }
 }
 
-/// The Fusion relation that holds an entity along `axis`, a source sketch
-/// axis in Fusion's sketch coordinates: horizontal along Fusion's u axis,
-/// vertical along its v axis.
 fn orientation(axis: [f64; 2]) -> Result<RelationKind, &'static str> {
     if axis[1].abs() <= AXIS_TOLERANCE {
         Ok(RelationKind::Horizontal)

@@ -6,7 +6,6 @@ use super::{next_named_object, next_object_within, M12345};
 
 /// The words before the face's handle block: u16 `0`, u32 `1` and u32 `0`.
 const FACE_HEAD: [u8; 10] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
-/// How far the handle block's -12345 run can stand after those words.
 const FACE_RUN_REACH: usize = 40;
 /// The bytes from the end of that run to the box: u32 `0`, the version, twelve zero bytes and
 /// i32 `-1`.

@@ -96,8 +96,6 @@ fn two_population_brep() -> Vec<u8> {
     bytes
 }
 
-/// Binds the record colors of `stream` to `ir`, where the scene tree displays
-/// import 5 of body 3.
 fn record_bindings(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -125,7 +123,6 @@ fn record_bindings(
     )
 }
 
-/// Binds the face rows of `brep` to `ir`. The number of rows without a face.
 fn unbound_faces(ir: &mut CadIr, brep: &[u8]) -> usize {
     crate::test_support::with_service_context(|ctx| {
         bind_faces(ctx, ir, &mut Appearances::default(), brep)
@@ -134,7 +131,6 @@ fn unbound_faces(ir: &mut CadIr, brep: &[u8]) -> usize {
     .unbound
 }
 
-/// The target, the source entity and the color of each binding.
 fn stated(ir: &CadIr) -> Vec<(AppearanceTarget, Option<&str>, &str)> {
     ir.model
         .appearance_bindings
@@ -154,7 +150,6 @@ fn stated(ir: &CadIr) -> Vec<(AppearanceTarget, Option<&str>, &str)> {
         .collect()
 }
 
-/// A model with the one solid of the part and the design record of `entity`.
 fn part_model(stream: &[u8], entity: u32) -> (CadIr, Identity) {
     let native = CatiaNative::decode(stream);
     let id = Identity::new(format!(
@@ -235,8 +230,6 @@ fn a_record_color_binds_to_its_body_and_to_its_design_record() {
     );
 }
 
-/// The color of the edges of a set is no color of its container. Black is the
-/// one that no user chose.
 #[test]
 fn an_edge_color_does_not_color_a_container() {
     for (color, unbound) in [([0, 0, 0], None), ([0, 0, 9], Some(1))] {
@@ -293,8 +286,6 @@ fn a_sketch_constraint_is_the_design_record_of_its_entity_record() {
     assert_eq!(*record, id.into());
 }
 
-/// The color of a selection of a face is the color of the face. A face with
-/// another color keeps that one, and the selection names its record.
 #[test]
 fn a_color_of_a_selected_face_binds_to_the_face() {
     let stream = displayed_part(
@@ -462,7 +453,6 @@ fn effective_face_colors_are_independent_of_presentation_packets() {
     }
 }
 
-/// A point-run solid has the rows of the largest run.
 #[test]
 fn point_run_faces_take_the_colors_of_the_largest_run() {
     let mut brep = six_face_brep([1, 2, 3, 0xff])[..16].to_vec();
@@ -621,8 +611,6 @@ fn a_population_binds_its_rows_where_each_of_its_faces_has_one() {
     }
 }
 
-/// Instance 12 is the pin 10 inside the hinge 7. Instance 14 is inside a
-/// component of another document.
 #[test]
 fn a_component_color_binds_to_the_occurrence_or_the_definition_of_its_record() {
     let data = displayed_stream(

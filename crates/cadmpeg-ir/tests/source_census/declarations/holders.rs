@@ -729,8 +729,6 @@ impl Declarations {
         else {
             return Ok(HolderMention::None);
         };
-        // A walk that is already inside a parameter leaves that parameter out,
-        // so only a walk that starts here has the whole answer.
         let memo = (seen_params.is_empty() && site.impl_parameters.is_none())
             .then(|| (owner.clone(), position, holder.clone()));
         if let Some(mention) = memo
@@ -862,7 +860,6 @@ impl Declarations {
         let [trait_declaration] = declaring.as_slice() else {
             return Ok(HolderMention::None);
         };
-        // As for a parameter, a walk inside one does not have the whole answer.
         let memo = seen_params
             .is_empty()
             .then(|| (trait_declaration.clone(), name.to_owned(), holder.clone()));

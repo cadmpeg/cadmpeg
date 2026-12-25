@@ -23,8 +23,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Mutually exclusive legacy and revision-gated exact-spline layouts.
-// A source states raw scalars; an `ExactSurfacePayload` holds the admitted
-// spline, whose scalars are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,
@@ -345,10 +343,6 @@ impl ProceduralSurfaceDefinition {
         }
     }
 
-    /// Write the fit tolerance of the revision-gated solved cache.
-    ///
-    /// The narrow write route: the borrow of the cache form stays inside this
-    /// method, so no construction lends its admitted interior for writing.
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
         write: ToleranceWrite,
@@ -458,11 +452,6 @@ impl ProceduralSurfaceDefinition {
         }
     }
 
-    /// Mutable legacy solved-cache slot of this construction, absent when the
-    /// layout states none.
-    ///
-    /// The one write route to the legacy cache: both the setter and the raise
-    /// go through it, so a construction cannot answer them differently.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         match self {
             Self::Exact(payload) => payload.legacy_cache_slot_mut(),
@@ -554,7 +543,6 @@ impl ProceduralSurfaceDefinition {
         self.set_legacy_cache(value.map(LegacyCache::new))
     }
 
-    /// Scale only the fit tolerance already carried by this construction.
     pub(super) fn scale_cache_fit_tolerance(
         &mut self,
         scale: crate::scalar::PositiveReal,
@@ -597,8 +585,6 @@ pub(super) fn set_variable_blend_cache(
 }
 
 /// Subtype-specific tail of a native taper spline surface.
-// A source states raw values; a `TaperSurfaceConstruction` holds the admitted
-// tail, whose scalars and draft vector are checked.
 #[derive(
     Debug,
     Clone,
