@@ -3,8 +3,10 @@
 
 use super::*;
 use crate::design_v11::body::tests::{noted_with, occurrence};
-use crate::records::feature::extrude::limit_face::{DesignExtrudeLimitFace, DesignOccurrencePlace};
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
+    DesignExtrudeLimitFace, DesignOccurrencePlace,
+};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::design::selection::{PathStep, PickContext, Picked, StepRef};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::transform::Transform;

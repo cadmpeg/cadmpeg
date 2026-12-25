@@ -26,12 +26,6 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 
-use crate::bytes::property_block::PropertyBlock;
-use crate::bytes::utf16::Utf16View;
-use crate::bytes::{
-    is_guid_relaxed, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded,
-    lp_utf16_bounded_view, matrix_rows_at, take_owned_reference, take_reference, Reference,
-};
 use crate::container::ContainerScan;
 use crate::layout::component_insert_grouped_identity_carrier as grouped_identity_layout;
 use crate::layout::legacy_attributed_external_placement_empty_attributes as legacy_empty_attributes;
@@ -42,8 +36,14 @@ use crate::layout::legacy_attributed_external_placement_members as legacy_member
 use crate::layout::legacy_attributed_external_placement_prefix as legacy_prefix;
 use crate::layout::root_instance_prefix as root_instance;
 use crate::metastream::RecordIndex;
-use crate::records::scene::ROOT_INSTANCE_NAME;
-use crate::records::{
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
+use cadmpeg_f3d_native::bytes::{
+    is_guid_relaxed, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded,
+    lp_utf16_bounded_view, matrix_rows_at, take_owned_reference, take_reference, Reference,
+};
+use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
+use cadmpeg_f3d_native::records::{
     feature::{assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope},
     xref::{DerivedReference, XrefDesign, XrefLocalOwner, XrefPlacementSource, XrefReference},
 };
@@ -233,7 +233,7 @@ fn redirections_error(message: impl std::fmt::Display) -> CodecError {
 fn required_text(
     value: String,
     field: impl std::fmt::Display,
-) -> Result<crate::records::xref::RequiredXrefText, CodecError> {
+) -> Result<cadmpeg_f3d_native::records::xref::RequiredXrefText, CodecError> {
     value
         .try_into()
         .map_err(|_| redirections_error(format_args!("{field} must be non-empty")))
@@ -683,9 +683,10 @@ pub(crate) const IDENTITY_ROWS: [[f64; 4]; 4] = [
 
 pub(crate) fn component_insert_scope_reference<'a>(
     references: &'a [XrefReference],
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
 ) -> Option<&'a XrefReference> {
-    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+        .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
     if let Some(construction) = scope.component_insert_construction() {
         return component_insert_reference(references, stream, construction);
     }
@@ -718,7 +719,7 @@ pub(crate) fn component_insert_reference<'a>(
             && (kept_placement
                 || reference
                     .transform
-                    .map(crate::records::xref::XrefPlacementTransform::rows)
+                    .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
                     == Some((*construction.transform()).into())
                 || legacy_carrier_kept_moved_pose(reference, construction))
     });
@@ -742,7 +743,7 @@ fn legacy_carrier_kept_moved_pose(
         && kept != <[[f64; 4]; 4]>::from(*construction.transform())
         && reference.transform.map_or(
             IDENTITY_ROWS,
-            crate::records::xref::XrefPlacementTransform::rows,
+            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
         ) == kept
 }
 
@@ -809,7 +810,7 @@ fn bind_occurrences(
         streams.push((
             placements,
             failures,
-            crate::ids::native_scope(&entry.name),
+            cadmpeg_f3d_native::ids::native_scope(&entry.name),
             (poses, contained, owned),
         ));
     }
@@ -842,7 +843,7 @@ fn bind_occurrences(
         for (placements, _, stream, (poses, contained, owned)) in &streams {
             let direct = select_component_insert_transforms(
                 scopes.iter().filter_map(|scope| {
-                    let stream = crate::ids::native_stream(&scope.id)?;
+                    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
                     let construction = scope.component_insert_construction()?;
                     Some((stream, construction))
                 }),
@@ -881,14 +882,14 @@ fn bind_occurrences(
                             )
                     })
                     .filter_map(|pose| {
-                        Some(crate::records::xref::XrefContainedPose {
+                        Some(cadmpeg_f3d_native::records::xref::XrefContainedPose {
                             carrier_record_index: pose.carrier_record_index,
                             frame_bytes: pose.frame_bytes.clone().into(),
                             contained_record_index: pose.contained_record_index,
                             owner_record_indices: pose.owner_record_indices.clone(),
                             transform: pose
                                 .transform
-                                .map(crate::records::xref::XrefPlacementTransform::try_from)
+                                .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from)
                                 .transpose()
                                 .ok()?,
                         })
@@ -901,13 +902,13 @@ fn bind_occurrences(
                             && pose.names(reference.neutron_role.as_str(), &placement.frame_bytes)
                     })
                     .filter_map(|pose| {
-                        Some(crate::records::xref::XrefOwnedPose {
+                        Some(cadmpeg_f3d_native::records::xref::XrefOwnedPose {
                             carrier_record_index: pose.carrier_record_index,
                             frame_bytes: pose.frame_bytes.clone().into(),
                             owner_record_indices: pose.owner_record_indices.clone(),
                             transform: pose
                                 .transform
-                                .map(crate::records::xref::XrefPlacementTransform::try_from)
+                                .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from)
                                 .transpose()
                                 .ok()?,
                             superseded: false,
@@ -949,7 +950,7 @@ fn bind_occurrences(
                 }),
                 transform: placement
                     .transform
-                    .map(crate::records::xref::XrefPlacementTransform::try_from)
+                    .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from)
                     .transpose()
                     .map_err(CodecError::NotImplemented)?,
                 current_pose,
@@ -1056,7 +1057,7 @@ fn retain_unnamed(failures: &mut Vec<OccurrencePlacementFailure>, posed_placemen
 
 enum CurrentPose {
     None,
-    One(crate::records::xref::XrefCurrentPose),
+    One(cadmpeg_f3d_native::records::xref::XrefCurrentPose),
     Ambiguous(Vec<u64>),
 }
 
@@ -1086,12 +1087,12 @@ fn current_pose(
     };
     let Ok(transform) = pose
         .transform
-        .map(crate::records::xref::XrefPlacementTransform::try_from)
+        .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from)
         .transpose()
     else {
         return CurrentPose::None;
     };
-    CurrentPose::One(crate::records::xref::XrefCurrentPose {
+    CurrentPose::One(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
         carrier_record_index: pose.carrier_record_index,
         frame_bytes: pose.frame_bytes.clone().into(),
         transform,
@@ -1284,7 +1285,7 @@ fn indexed_records(bytes: &[u8]) -> Vec<IndexedRecord> {
 #[derive(Debug, Clone, PartialEq)]
 struct OccurrencePlacement {
     frame_bytes: Vec<u8>,
-    occurrence_guid: Option<crate::records::mesh::DesignRelaxedGuidText>,
+    occurrence_guid: Option<cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText>,
     carrier_record_index: u64,
     owner: Option<XrefLocalOwner>,
     link_names: Vec<String>,
@@ -1434,7 +1435,7 @@ fn repeated_target_occurrence_placement(
 }
 
 struct RepeatedTargetPlacementDetails {
-    occurrence_guid: crate::records::mesh::DesignRelaxedGuidText,
+    occurrence_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
     carrier_record_index: u64,
     owner: XrefLocalOwner,
     link_names: Vec<String>,
@@ -1453,7 +1454,7 @@ pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool
                 && details.role.eq_str(reference.neutron_role.as_str())
                 && reference.transform.map_or_else(
                     || cadmpeg_ir::transform::Transform::identity().rows(),
-                    crate::records::xref::XrefPlacementTransform::rows,
+                    cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
                 ) == details
                     .transform
                     .unwrap_or_else(|| cadmpeg_ir::transform::Transform::identity().rows())
@@ -1470,7 +1471,7 @@ pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool
             && View::u64_le_at(&source.frame_bytes, 7) == Some(source.carrier_record_index)
             && reference.transform.map_or_else(
                 || cadmpeg_ir::transform::Transform::identity().rows(),
-                crate::records::xref::XrefPlacementTransform::rows,
+                cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
             ) == transform.map_or_else(
                 || cadmpeg_ir::transform::Transform::identity().rows(),
                 |(_, matrix)| matrix,
@@ -1513,7 +1514,7 @@ pub(crate) fn current_pose_matches(reference: &XrefReference) -> bool {
                 && pose.transform
                     == current
                         .transform
-                        .map(crate::records::xref::XrefPlacementTransform::rows)
+                        .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
         })
 }
 
@@ -1534,7 +1535,7 @@ pub(crate) fn instance_ordinal(reference: &XrefReference) -> Option<u32> {
 struct LegacyExternalPlacementDetails<'a> {
     carrier_record_index: u64,
     ordinal: u32,
-    occurrence_guid: crate::records::mesh::DesignRelaxedGuidText,
+    occurrence_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
     occurrence_guid_offset: usize,
     owner: u64,
     role: Utf16View<'a>,
@@ -1609,9 +1610,9 @@ fn legacy_external_placement_prefix(body: &[u8]) -> Option<LegacyOccurrenceTarge
     if target_end != legacy_prefix::PATH_DISCRIMINATOR
         || first.entity == 0
         || first.source_occurrence_identity == 0
-        || !first
-            .type_guid
-            .eq_ignore_ascii_case(crate::records::feature::occurrence_transfer::COMPONENT_TYPE)
+        || !first.type_guid.eq_ignore_ascii_case(
+            cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE,
+        )
     {
         return None;
     }
@@ -1874,9 +1875,9 @@ fn legacy_attributed_placement_generation(
     if repeated_end != member_offset(legacy_members::IDENTITY_FLAG)
         || repeated.entity == 0
         || repeated.source_occurrence_identity == 0
-        || !repeated
-            .type_guid
-            .eq_ignore_ascii_case(crate::records::feature::occurrence_transfer::COMPONENT_TYPE)
+        || !repeated.type_guid.eq_ignore_ascii_case(
+            cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE,
+        )
         || first.as_ref().is_some_and(|first| {
             repeated.entity != first.entity
                 || repeated.source_occurrence_identity != first.source_occurrence_identity
@@ -1956,8 +1957,9 @@ pub(crate) struct AttributedInsertCarrier {
     pub(crate) role: String,
     pub(crate) role_offset: usize,
     pub(crate) transform_offset: Option<usize>,
-    pub(crate) occurrence_key:
-        crate::records::identity::Located<crate::records::mesh::DesignRelaxedGuidText>,
+    pub(crate) occurrence_key: cadmpeg_f3d_native::records::identity::Located<
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    >,
 }
 
 pub(crate) fn attributed_component_insert_carrier(
@@ -1977,7 +1979,7 @@ pub(crate) fn attributed_component_insert_carrier(
             Some(offset) => Some(carrier_at.checked_add(offset)?),
             None => None,
         },
-        occurrence_key: crate::records::identity::Located {
+        occurrence_key: cadmpeg_f3d_native::records::identity::Located {
             value: details.occurrence_guid,
             offset: cadmpeg_core::decode::u64_from_index(
                 carrier_at.checked_add(details.occurrence_guid_offset)?,
@@ -2996,7 +2998,9 @@ fn legacy_contained_component_path(body: &[u8]) -> Option<ContainedPath> {
     })
 }
 
-pub(crate) fn contained_pose_is_nested(pose: &crate::records::xref::XrefContainedPose) -> bool {
+pub(crate) fn contained_pose_is_nested(
+    pose: &cadmpeg_f3d_native::records::xref::XrefContainedPose,
+) -> bool {
     occurrence_path_members(&pose.frame_bytes)
         .is_some_and(|(members, _)| nested_contained_elements(&members).is_some())
         || legacy_occurrence_path_members(&pose.frame_bytes).is_some_and(|(members, _)| {
@@ -3077,7 +3081,7 @@ fn contained_elements(members: &PathMembers, nested: bool) -> Option<ContainedEl
 fn typed_local_placement(reference: &Reference<String, String>) -> Option<u64> {
     let (target, guid) = reference.local()?;
     (target != 0
-        && crate::records::component_path::DesignComponentPathElementKind::Occurrence
+        && cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind::Occurrence
             .admits_inline_type(guid))
     .then_some(target)
 }
@@ -3244,7 +3248,7 @@ pub(crate) fn owned_path_states_chain(body: &[u8]) -> bool {
 }
 
 pub(crate) fn owned_pose_reaches(
-    pose: &crate::records::xref::XrefOwnedPose,
+    pose: &cadmpeg_f3d_native::records::xref::XrefOwnedPose,
     owners: &[u64],
     complete: bool,
 ) -> bool {
@@ -3256,7 +3260,7 @@ pub(crate) fn owned_pose_reaches(
 }
 
 fn owned_marks_match(reference: &XrefReference, owner_stated: bool) -> bool {
-    let chain = |pose: &crate::records::xref::XrefOwnedPose| {
+    let chain = |pose: &cadmpeg_f3d_native::records::xref::XrefOwnedPose| {
         (
             owned_path_states_chain(&pose.frame_bytes),
             pose.owner_record_indices.clone(),
@@ -3298,7 +3302,7 @@ pub(crate) fn owned_poses_match(reference: &XrefReference) -> bool {
                     && pose.transform
                         == retained
                             .transform
-                            .map(crate::records::xref::XrefPlacementTransform::rows)
+                            .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
             })
     })
 }
@@ -3328,7 +3332,7 @@ pub(crate) fn contained_poses_match(reference: &XrefReference) -> bool {
                     && pose.transform
                         == retained
                             .transform
-                            .map(crate::records::xref::XrefPlacementTransform::rows)
+                            .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
             })
     })
 }
@@ -3349,7 +3353,7 @@ pub(crate) fn local_component_path_pose(
     body: &[u8],
     serializer_magic: Option<u32>,
 ) -> Option<LocalComponentPathPose> {
-    use crate::records::component_path::DesignComponentPathElementKind as Kind;
+    use cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind as Kind;
     let (members, at) = occurrence_path_members(body)?;
     let [(component, component_discriminator), (occurrence, occurrence_discriminator)] =
         members.as_slice()
@@ -3396,7 +3400,7 @@ pub(crate) struct ComponentPathCarrier {
     pub(crate) carrier_record_index: u64,
     pub(crate) elements: Vec<(u64, u32)>,
     pub(crate) inline_types:
-        Vec<Option<crate::records::component_path::DesignComponentPathElementKind>>,
+        Vec<Option<cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind>>,
     pub(crate) transform: Option<[[f64; 4]; 4]>,
     pub(crate) frame_bytes: Vec<u8>,
 }
@@ -3410,7 +3414,7 @@ pub(crate) fn component_path_carrier(
     body: &[u8],
     serializer_magic: Option<u32>,
 ) -> Option<ComponentPathCarrier> {
-    use crate::records::component_path::DesignComponentPathElementKind as Kind;
+    use cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind as Kind;
     let (members, at) = occurrence_path_members(body)?;
     let mut elements = Vec::with_capacity(members.len());
     let mut inline_types = Vec::with_capacity(members.len());
@@ -3487,7 +3491,7 @@ pub(crate) fn local_component_path_unadmitted(body: &[u8], serializer_magic: Opt
 }
 
 pub(crate) fn component_path_matches(
-    path: &crate::records::component_path::DesignComponentPath,
+    path: &cadmpeg_f3d_native::records::component_path::DesignComponentPath,
 ) -> bool {
     [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
         .into_iter()
@@ -3501,9 +3505,9 @@ pub(crate) fn component_path_matches(
                     },
                 )
                 && carrier.transform
-                    == path
-                        .transform
-                        .map(crate::records::component_path::ComponentPathTransform::rows)
+                    == path.transform.map(
+                        cadmpeg_f3d_native::records::component_path::ComponentPathTransform::rows,
+                    )
         })
 }
 
@@ -3522,7 +3526,7 @@ fn closing_chain_can_end_at(body: &[u8], target: u64) -> bool {
 }
 
 pub(crate) fn local_current_pose_matches(
-    occurrence: &crate::records::feature::assembly_features::DesignComponentOccurrence,
+    occurrence: &cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence,
 ) -> bool {
     let Some(current) = &occurrence.current_pose else {
         return true;
@@ -3542,7 +3546,7 @@ pub(crate) fn local_current_pose_matches(
                 && pose.transform
                     == current
                         .transform
-                        .map(crate::records::xref::XrefPlacementTransform::rows)
+                        .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
         })
 }
 
@@ -3910,16 +3914,16 @@ fn placement_tail_with(
 
 fn decode_orthonormal_matrix(bytes: &[u8], at: usize) -> Option<[[f64; 4]; 4]> {
     let rows = matrix_rows_at(bytes, at)?;
-    crate::records::component_path::ComponentPathTransform::try_from(rows)
+    cadmpeg_f3d_native::records::component_path::ComponentPathTransform::try_from(rows)
         .ok()
-        .map(crate::records::component_path::ComponentPathTransform::rows)
+        .map(cadmpeg_f3d_native::records::component_path::ComponentPathTransform::rows)
 }
 
 fn decode_rigid_matrix(bytes: &[u8], at: usize) -> Option<[[f64; 4]; 4]> {
     let rows = matrix_rows_at(bytes, at)?;
-    crate::records::xref::XrefPlacementTransform::try_from(rows)
+    cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from(rows)
         .ok()
-        .map(crate::records::xref::XrefPlacementTransform::rows)
+        .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
 }
 
 #[cfg(test)]

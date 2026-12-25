@@ -41,11 +41,11 @@ pub(crate) fn repeated_target_occurrence_record_with_path_role(
     bytes.push(0);
     bytes.extend_from_slice(&envelope_discriminator.to_le_bytes());
     bytes.extend(
-        crate::bytes::lp_utf16_bytes(metadata_guid_a)
+        cadmpeg_f3d_native::bytes::lp_utf16_bytes(metadata_guid_a)
             .expect("fixture UTF-16 code-unit count fits u32"),
     );
     bytes.extend(
-        crate::bytes::lp_utf16_bytes(metadata_guid_b)
+        cadmpeg_f3d_native::bytes::lp_utf16_bytes(metadata_guid_b)
             .expect("fixture UTF-16 code-unit count fits u32"),
     );
     bytes.push(0);
@@ -61,7 +61,8 @@ pub(crate) fn repeated_target_occurrence_record_with_path_role(
     }
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.extend(
-        crate::bytes::lp_utf16_bytes(role).expect("fixture UTF-16 code-unit count fits u32"),
+        cadmpeg_f3d_native::bytes::lp_utf16_bytes(role)
+            .expect("fixture UTF-16 code-unit count fits u32"),
     );
     bytes.push(0);
     bytes.extend(local_reference(3));

@@ -13,6 +13,7 @@ use super::{
     design_stream, push_constant_finding, Ctx, EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10,
     EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8,
 };
+use crate::design;
 use crate::design::decode::scopes::extrude::{
     frame_layouts,
     pick_normal::opposed_normal_admitted,
@@ -23,15 +24,19 @@ use crate::design::decode::scopes::extrude::{
 use crate::layout::{
     assembly_operand_path_wrapper as path_wrapper, surface_ruled_controls as ruled_controls,
 };
-use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
-use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
-use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
-use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::{design, ids, records};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignJointOriginTransform, DesignParameterScope,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignGroupEntity,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
@@ -651,7 +656,7 @@ pub(super) fn validate_parameter_scopes(
                             && carrier.matches_offsets(origin)
                             && (!carrier.is_identity
                                 || origin.joint_origin_transform
-                                    == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
+                                    == cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
                             && carrier.has_registered_types(target, |id| stream_types.get(id))
                             && carrier
                                 .construction_index(
@@ -728,7 +733,7 @@ pub(super) fn validate_parameter_scopes(
                 let wide_as_built = design::assembly::wide_as_built_scope(scope);
                 let rigid_as_built = design::assembly::rigid_as_built_scope(scope);
                 let as_built_frames = scope.kind()
-                    == crate::records::feature::scope::DesignFeatureKind::AsBuilt
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
                     && (scope.frame_length() == 399 || wide_as_built || compact_as_built);
                 let as_built_421_generation = design::assembly::legacy_as_built_421_generation(
                     scope.frame_length(),
@@ -987,7 +992,7 @@ pub(super) fn validate_parameter_scopes(
                             && native.design_parameter_scopes.iter().any(|target| {
                                 design_stream(&target.id) == native_stream
                                     && target.kind()
-                                        == crate::records::feature::scope::DesignFeatureKind::JointOrigin
+                                        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin
                                     && target.record_index == record_index
                                     && target.joint_origin_frame().is_some_and(|origin| {
                                         if origin.carrier.is_some() {
@@ -1251,7 +1256,7 @@ pub(super) fn validate_parameter_scopes(
                     (257 | 261 | 267, "264", None) if scope.class_tag.as_str() == "414" => true,
                     (257, "262", None) if scope.class_tag.as_str() == "283" => true,
                     (261, _, None)
-                        if crate::records::feature::assembly_features::legacy_identity_insert_class(
+                        if cadmpeg_f3d_native::records::feature::assembly_features::legacy_identity_insert_class(
                             scope.class_tag.as_str(),
                         ) =>
                     {
@@ -1291,7 +1296,7 @@ pub(super) fn validate_parameter_scopes(
                         })
                     }
                     (
-                        crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+                        cadmpeg_f3d_native::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
                         _,
                         Some(matrix),
                     ) if matrix.carrier_offset.is_none() => {
@@ -1306,7 +1311,7 @@ pub(super) fn validate_parameter_scopes(
                             (395, _) => Some(46),
                             (389, "264") if scope.class_tag.as_str() == "414" => Some(50),
                             (
-                                crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+                                cadmpeg_f3d_native::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
                                 _,
                             ) => Some(u64_from_index(
                                 crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
@@ -1327,7 +1332,7 @@ pub(super) fn validate_parameter_scopes(
                     _ => false,
                 };
                 let frame_matches_transform =
-                    match crate::records::feature::assembly_features::component_insert_tail_form(
+                    match cadmpeg_f3d_native::records::feature::assembly_features::component_insert_tail_form(
                         scope,
                     ) {
                         Some(form) => form.admits(scope, construction),
@@ -1684,7 +1689,7 @@ pub(super) fn validate_parameter_scopes(
                 && native.design_parameter_scopes.iter().any(|assembly| {
                     design_stream(&assembly.id) == native_stream
                         && assembly.kind()
-                            == crate::records::feature::scope::DesignFeatureKind::Assemble
+                            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
                         && assembly.assembly_alignment().is_some_and(|alignment| {
                             alignment.operand_frames().is_some_and(|frames| {
                                 frames.iter().any(|frame| {
@@ -1699,7 +1704,7 @@ pub(super) fn validate_parameter_scopes(
                 native.design_parameter_scopes.iter().any(|assembly| {
                     design_stream(&assembly.id) == native_stream
                         && assembly.kind()
-                            == crate::records::feature::scope::DesignFeatureKind::Assemble
+                            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
                         && assembly.class_tag.as_str() == "276"
                         && assembly.paired_class_tag.as_str() == "258"
                         && assembly.frame_length() == 604
@@ -2062,7 +2067,7 @@ pub(super) fn validate_parameter_scopes(
         }
         if split_face_link
             && scope.split_face_operation().is_some_and(
-                crate::records::feature::split_face::DesignSplitFaceOperation::carrier_type_assumed,
+                cadmpeg_f3d_native::records::feature::split_face::DesignSplitFaceOperation::carrier_type_assumed,
             )
         {
             findings.push(Finding {
@@ -2119,7 +2124,7 @@ pub(super) const STANDARD_ROOT_COMPONENT_ENTITY: u32 = 3;
 pub(super) const COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 
 pub(super) fn act_link_is_document_root(
-    native: &crate::native::F3dNative,
+    native: &cadmpeg_f3d_native::native::F3dNative,
     stream: &str,
     tracked: u32,
 ) -> bool {

@@ -2,19 +2,19 @@
 //! Extrude `0x5` groups that select bodies instead of termination faces.
 
 use crate::design::decode::operands::extrude_roles::release_extrude_body_target_groups;
-use crate::records::topology::body_recipe::{
+use crate::test_support::operand_group_frame;
+use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignOperandOwner,
 };
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
     DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
     DesignConstructionOperandRole,
 };
-use crate::records::topology::extrude_selection::{
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
 };
-use crate::test_support::operand_group_frame;
 use cadmpeg_ir::ids::FaceId;
 
 pub(super) const SCOPE: u32 = 80;
@@ -35,7 +35,7 @@ pub(super) fn group(role: DesignConstructionOperandRole) -> DesignConstructionOp
         class_tag: "331".to_owned().try_into().unwrap(),
         frame: DesignConstructionOperandGroupFrame::try_from(
             DesignConstructionOperandGroupFrameDraft {
-                trailing_records: vec![crate::records::identity::Located {
+                trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
                     value: 200,
                     offset: 943,
                 }],

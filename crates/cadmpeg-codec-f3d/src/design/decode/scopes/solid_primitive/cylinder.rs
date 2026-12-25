@@ -5,16 +5,20 @@ use super::{
     extrude_operation_at, fixed_guid_end, marked_record_reference, TYPE_GUID_OWNER,
     TYPE_GUID_PLACEMENT, TYPE_GUID_SUPPORT_FACE,
 };
-use crate::bytes::{take_matrix_rows, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::prefixed_cylinder_header as prefixed;
 use crate::layout::shifted_cylinder_primitive_352_frame as compact;
 use crate::layout::shifted_cylinder_primitive_502_frame as expanded;
 use crate::layout::typed_cylinder_prefix as typed;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::primitives::{DesignCylinderBodies, DesignCylinderConstruction};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::bytes::{
+    take_matrix_rows, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN,
+};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::primitives::{
+    DesignCylinderBodies, DesignCylinderConstruction,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const TYPE_GUID_CYLINDER_RESULT: &str = "92112554-B316-46D1-8AFD-C49D91252558";
 const TYPE_GUID_CYLINDER_TAIL: &str = "D26351F0-5940-4D23-AA20-2C35475A6D9E";

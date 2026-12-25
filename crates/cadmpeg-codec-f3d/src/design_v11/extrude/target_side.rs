@@ -10,8 +10,8 @@ use super::{in_profile_frame, other_component, Group, Measure, Measures, EPS_PAR
 use crate::design::extrude_travel::{LimitGroups, Sides, StoredEnd, StoredExtent, StoredSides};
 use crate::design::profile_select::face_profile_sets::side_is_stated;
 use crate::design_v11::body::Source;
-use crate::records::feature::extrude::{DesignExtrudePrologue, DesignExtrudeStart};
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudePrologue, DesignExtrudeStart};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const EPS_TRAVEL_MM: f64 = 1e-6;
 

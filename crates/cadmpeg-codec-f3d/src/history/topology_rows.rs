@@ -2,15 +2,15 @@
 //! Historical topology rows, shell ranks, and body design links.
 
 use super::body_closures::stable_ref;
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::keyed_rows::{sized_unique_rows, KeyedRows};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::keyed_rows::{sized_unique_rows, KeyedRows};
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology,
 };
-use crate::records::feature::scope_layout::sole;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use std::collections::BTreeMap;
@@ -47,7 +47,7 @@ pub(super) fn plane_of_face(
 }
 
 pub(super) fn sole_owners(
-    relations: &crate::history_records::SharedVec<AsmHistoricalRelation>,
+    relations: &cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>,
 ) -> FastMap<i64, Option<i64>> {
     let members = relations.iter().flat_map(|relation| {
         relation
@@ -138,10 +138,12 @@ pub(super) fn historical_topology(
                 }
                 _ => return None,
             };
-            Some(crate::history_records::AsmHistoricalSurfaceRadius {
-                surface: stable_ref(surface.id.as_str())?,
-                radius: radius.abs(),
-            })
+            Some(
+                cadmpeg_f3d_native::history_records::AsmHistoricalSurfaceRadius {
+                    surface: stable_ref(surface.id.as_str())?,
+                    radius: radius.abs(),
+                },
+            )
         })
         .collect::<Vec<_>>();
     let mut blend_radii = FastMap::default();
@@ -166,7 +168,9 @@ pub(super) fn historical_topology(
 
     surface_radii.retain(|candidate| !blend_radii.contains_key(&candidate.surface));
     for (surface, radius) in blend_radii {
-        surface_radii.push(crate::history_records::AsmHistoricalSurfaceRadius { surface, radius });
+        surface_radii.push(
+            cadmpeg_f3d_native::history_records::AsmHistoricalSurfaceRadius { surface, radius },
+        );
     }
     surface_radii.sort_by_key(|a| a.surface);
     let mut surface_cylinders = brep
@@ -180,7 +184,7 @@ pub(super) fn historical_topology(
             let origin = cylinder_surface.origin().get();
             let axis = *cylinder_surface.frame().axis().as_raw();
             let radius = cylinder_surface.radius().get();
-            Some(crate::history_records::AsmHistoricalCylinder {
+            Some(cadmpeg_f3d_native::history_records::AsmHistoricalCylinder {
                 surface: stable_ref(surface.id.as_str())?,
                 origin,
                 axis,
@@ -199,7 +203,7 @@ pub(super) fn historical_topology(
             };
             let origin = plane_surface.origin().get();
             let normal = *plane_surface.frame().axis().as_raw();
-            Some(crate::history_records::AsmHistoricalPlane {
+            Some(cadmpeg_f3d_native::history_records::AsmHistoricalPlane {
                 surface: stable_ref(surface.id.as_str())?,
                 origin,
                 normal,
@@ -227,7 +231,7 @@ pub(super) fn historical_topology(
             let origin = cone_surface.origin().get();
             let axis = *cone_surface.frame().axis().as_raw();
             let reach = -cone_surface.radius().get() / slope;
-            Some(crate::history_records::AsmHistoricalCone {
+            Some(cadmpeg_f3d_native::history_records::AsmHistoricalCone {
                 surface: stable_ref(surface.id.as_str())?,
                 apex: Point3::new(
                     origin.x + axis.x * reach,
@@ -263,11 +267,13 @@ pub(super) fn historical_topology(
                 }
                 _ => return None,
             };
-            Some(crate::history_records::AsmHistoricalSurfaceAxis {
-                surface: stable_ref(surface.id.as_str())?,
-                origin,
-                direction,
-            })
+            Some(
+                cadmpeg_f3d_native::history_records::AsmHistoricalSurfaceAxis {
+                    surface: stable_ref(surface.id.as_str())?,
+                    origin,
+                    direction,
+                },
+            )
         })
         .collect::<Vec<_>>();
     surface_axes.sort_by_key(|a| a.surface);
@@ -367,15 +373,17 @@ pub(super) fn historical_topology(
                     }
                     _ => return None,
                 };
-                Some(crate::history_records::AsmHistoricalCurveAxis {
-                    curve: stable_ref(curve.id.as_str())?,
-                    origin,
-                    direction,
-                })
+                Some(
+                    cadmpeg_f3d_native::history_records::AsmHistoricalCurveAxis {
+                        curve: stable_ref(curve.id.as_str())?,
+                        origin,
+                        direction,
+                    },
+                )
             })
             .collect(),
         pcurves: topology_some!(refs(brep.pcurves.iter().map(|entity| entity.id.as_str()))).into(),
-        persistent_subentity_tags: crate::history_records::SharedVec::default(),
+        persistent_subentity_tags: cadmpeg_f3d_native::history_records::SharedVec::default(),
         body_regions: topology_some!(relations(brep.bodies.iter().map(|body| {
             (
                 body.id.as_str(),
@@ -481,10 +489,12 @@ pub(super) fn historical_topology(
             .faces
             .iter()
             .map(|face| {
-                Some(crate::history_records::AsmHistoricalFaceSense {
-                    face: stable_ref(face.id.as_str())?,
-                    forward: face.sense == cadmpeg_ir::topology::Sense::Forward,
-                })
+                Some(
+                    cadmpeg_f3d_native::history_records::AsmHistoricalFaceSense {
+                        face: stable_ref(face.id.as_str())?,
+                        forward: face.sense == cadmpeg_ir::topology::Sense::Forward,
+                    },
+                )
             })
             .collect::<Option<Vec<_>>>())
         .into(),
@@ -579,10 +589,10 @@ pub(crate) fn historical_topology_with_tags(
             continue;
         };
         let design_references = std::sync::Arc::from(tag.design_references.as_slice());
-        let token = crate::history_records::SharedStr::from(tag.token.as_str());
+        let token = cadmpeg_f3d_native::history_records::SharedStr::from(tag.token.as_str());
 
         topology.persistent_subentity_tags.push(
-            crate::history_records::AsmHistoricalPersistentSubentityTag {
+            cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
                 entity_kind,
                 entity_ref,
                 selector: tag.selector,
@@ -612,7 +622,7 @@ pub(super) fn body_design_links(
 
 pub(super) fn last_body_design_links(
     groups: &[crate::brep::BodyLinkGroup],
-) -> Vec<crate::history_records::AsmHistoricalBodyDesignLink> {
+) -> Vec<cadmpeg_f3d_native::history_records::AsmHistoricalBodyDesignLink> {
     let mut last = BTreeMap::<i64, &crate::brep::BodyLinkGroup>::new();
     for group in groups {
         let cadmpeg_ir::attributes::AttributeTarget::Body(body) = &group.link.target else {
@@ -631,7 +641,7 @@ pub(super) fn last_body_design_links(
     }
     last.into_iter()
         .map(
-            |(body, group)| crate::history_records::AsmHistoricalBodyDesignLink {
+            |(body, group)| cadmpeg_f3d_native::history_records::AsmHistoricalBodyDesignLink {
                 body,
                 design_id: group.link.design_id.as_str().to_owned(),
                 design_reference: group.link.design_reference,

@@ -5,29 +5,31 @@ use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::extrude_target::tests::{add_plane, fixture, state};
-use crate::history_records::{
-    AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
-};
-use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
-};
-use crate::records::recipes::{DesignComponentBodyContext, DesignComponentNamingSpace};
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignConstructionOperandRole,
-};
-use crate::records::topology::extrude_selection::{
-    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
-};
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::{extrusion, travel};
 use crate::test_support::history::{
     authored_timeline, bounded_face_member, changed_boundary_operand, face_name_tag, history_scope,
     operand_group_wire, tetrahedron_topology,
 };
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
+};
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
+};
+use cadmpeg_f3d_native::records::recipes::{
+    DesignComponentBodyContext, DesignComponentNamingSpace,
+};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashMap;
@@ -149,7 +151,7 @@ fn operand() -> DesignFaceOperand {
     for reference in &mut operand.recipe_references {
         reference.candidate_faces.clear();
     }
-    operand.resolved_active_face = Some(crate::ids::brep_face_id(501));
+    operand.resolved_active_face = Some(cadmpeg_f3d_native::ids::brep_face_id(501));
     operand
 }
 
@@ -320,7 +322,8 @@ fn a_cap_in_the_plane_of_the_named_face_at_its_stored_placement_confirms_it() {
     assert_eq!(no_prior_state.resolved_active_face, None);
 
     let mut own_history = operand();
-    own_history.recipe_references[0].candidate_faces = vec![crate::ids::brep_face_id(500)];
+    own_history.recipe_references[0].candidate_faces =
+        vec![cadmpeg_f3d_native::ids::brep_face_id(500)];
     assert!(run(&mut own_history, (7.0, 0.0), AUTHORED).is_empty());
     assert!(own_history.resolved_active_face.is_some());
 }
@@ -387,7 +390,8 @@ fn a_face_of_the_own_history_that_no_reference_names_is_withdrawn() {
         operand.resolved_active_face = None;
         operand.resolved_face_slots = vec![500];
         if named {
-            operand.recipe_references[0].candidate_faces = vec![crate::ids::brep_face_id(500)];
+            operand.recipe_references[0].candidate_faces =
+                vec![cadmpeg_f3d_native::ids::brep_face_id(500)];
         }
         let mut group: DesignConstructionOperandGroup =
             json::from_value(operand_group_wire(GROUP, EXTRUDE_RECORD, &[110])).unwrap();
@@ -541,7 +545,8 @@ fn a_face_in_another_occurrence_is_read_in_the_state_before_the_extrude() {
 
     for (own, own_slots, count) in [(TARGET, &[][..], 1), (OWN, &[500], 0)] {
         let mut operand = operand();
-        operand.recipe_references[0].candidate_faces = vec![crate::ids::brep_face_id(500)];
+        operand.recipe_references[0].candidate_faces =
+            vec![cadmpeg_f3d_native::ids::brep_face_id(500)];
         operand.resolved_face_slots = vec![500];
         let faces = run_from(
             own,
@@ -586,7 +591,7 @@ fn a_face_in_another_occurrence_is_read_in_the_state_before_the_extrude() {
 fn a_group_that_selects_in_another_occurrence_takes_no_target_of_the_own_one() {
     for (own, elsewhere) in [(TARGET, true), (OWN, false)] {
         let (travel, sketch, scope, group, mut operand) = fixture();
-        operand.resolved_active_face = Some(crate::ids::brep_face_id(3465));
+        operand.resolved_active_face = Some(cadmpeg_f3d_native::ids::brep_face_id(3465));
         let id = operand.id.clone();
         let places = HashMap::from([(
             group.id.clone(),

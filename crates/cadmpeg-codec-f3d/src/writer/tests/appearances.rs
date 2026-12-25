@@ -103,7 +103,7 @@ fn generated_source_less_writes_unassigned_protein_appearance() {
 
 #[test]
 fn generated_source_less_drops_material_assignment_alone() {
-    use crate::records::references::DesignMaterialAssignment;
+    use cadmpeg_f3d_native::records::references::DesignMaterialAssignment;
 
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     f3d_native_mut(&mut source_less).design_material_assignments = vec![DesignMaterialAssignment {
@@ -112,15 +112,17 @@ fn generated_source_less_drops_material_assignment_alone() {
         asm_body_key_offset: 0,
 
         entity_suffix_offset: 0,
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_985".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_985".to_owned(),
+        )
+        .expect("valid entity ID"),
         entity_id_offset: 0,
-        visual_guid: crate::records::references::DesignVisualToken::try_from(
+        visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
             "11111111-2222-3333-4444-555555555555".to_owned(),
         )
         .unwrap(),
         visual_guid_offset: 0,
-        physical_token: Some(crate::records::identity::RecordedValue {
+        physical_token: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: "PrismMaterial-Generated".into(),
             offset: 0,
         }),

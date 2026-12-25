@@ -25,7 +25,7 @@ fn decoded_history_reports_an_invalid_transition() {
             .map(|state| {
                 (
                     state,
-                    Some(crate::history_records::AsmHistoricalTopology::default()),
+                    Some(cadmpeg_f3d_native::history_records::AsmHistoricalTopology::default()),
                     Vec::new(),
                 )
             })
@@ -39,7 +39,7 @@ fn decoded_history_reports_an_invalid_transition() {
         );
         assert_eq!(history.check_transitions(), Ok(()));
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let mut native = crate::native::F3dNative {
+        let mut native = cadmpeg_f3d_native::native::F3dNative {
             asm_histories: vec![history.clone()],
             ..Default::default()
         };

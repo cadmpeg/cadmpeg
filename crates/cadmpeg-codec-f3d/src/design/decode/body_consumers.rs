@@ -11,7 +11,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_reference_tails::{for_each_selection, is_selection_type};
 use super::component_items::CreatingItems;
-use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID;
 use crate::design::decode::scopes::base_feature::{
@@ -23,9 +22,10 @@ use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::layout::sketch_extrude_boolean_scope_frame as boolean_frame;
 use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, MetaStream, PrimaryRecordFrame};
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 
 pub(crate) const COMBINE_TYPE_GUID: &str = "2A94257F-2020-4B19-9A68-103A2672F1B7";
 pub(crate) const REMOVE_BODY_TYPE_GUID: &str = "4A782808-FBDD-4351-A10A-F7AE5693D330";
@@ -81,17 +81,19 @@ pub(crate) fn mark_join_consumed_bodies(
         ) else {
             continue;
         };
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let consumers: HashMap<u64, &[u64]> = bindings
             .iter()
-            .filter(|binding| crate::ids::native_stream(binding.id()) == Some(stream.as_str()))
+            .filter(|binding| {
+                cadmpeg_f3d_native::ids::native_stream(binding.id()) == Some(stream.as_str())
+            })
             .map(|binding| (binding.entity_suffix, binding.consumers.as_slice()))
             .collect();
         let mut by_scope = HashMap::<u64, Vec<DesignCombineBodyNode>>::new();
         let listed = |entity: u64| {
             bindings.iter().any(|binding| {
                 binding.entity_suffix == entity
-                    && crate::ids::native_stream(binding.id()) == Some(stream.as_str())
+                    && cadmpeg_f3d_native::ids::native_stream(binding.id()) == Some(stream.as_str())
                     && (binding.component_owner.is_some() || binding.component_owner_unresolved)
             })
         };
@@ -125,10 +127,9 @@ pub(crate) fn mark_join_consumed_bodies(
         if by_scope.is_empty() {
             continue;
         }
-        for scope in scopes
-            .iter_mut()
-            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
-        {
+        for scope in scopes.iter_mut().filter(|scope| {
+            cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
+        }) {
             let Some(mut nodes) = by_scope.remove(&u64::from(scope.record_index)) else {
                 continue;
             };
@@ -210,7 +211,7 @@ fn consumed_nodes(
         .collect();
     let bytes = root.window();
     let nodes = entities_of(meta, |guid| {
-        crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+        cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
     let groups = entities_of(meta, |guid| {
         OPERAND_GROUP_TYPE_GUID.eq_ignore_ascii_case(guid)
@@ -610,7 +611,7 @@ fn reference_table_follows(record: &[u8], guid_end: usize) -> bool {
                 && gap.is_some_and(|gap| gap.iter().all(|byte| *byte == 0))
                 && (0..count).all(|_| {
                     take_reference(record, &mut cursor)
-                        .and_then(crate::bytes::Reference::into_local)
+                        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
                         .is_some_and(|(_, inline)| zeros == TABLE_ZERO_RUN || inline.is_some())
                 })
         })
@@ -677,7 +678,7 @@ fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {
         && crate::design::decode::scopes::shared_frames::extrude_operation_at(
             record,
             boolean_frame::OPERATION_FIELDS + operation_fields::OPERATION,
-        ) == Some(crate::records::feature::extrude::DesignExtrudeOperation::Join)
+        ) == Some(cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::Join)
 }
 
 pub(super) fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) -> HashSet<u64> {
@@ -717,7 +718,7 @@ pub(super) fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option
     };
     let entity = take_reference(record, &mut cursor)?.into_local()?.0;
     let creating_scope = take_reference(record, &mut cursor)
-        .and_then(crate::bytes::Reference::into_local)
+        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
         .map(|(scope, _)| scope);
     Some(NodeReferences {
         hidden,

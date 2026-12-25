@@ -3,15 +3,15 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::native::F3dNative;
-use crate::records::{
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::{
     recipes::CreationTimestamp,
     sketch_links::{
         PersistentDesignLink, PersistentSubentityTag, SketchCurveLink,
         SKETCH_LINK_SENSE_UNCONSTRAINED,
     },
 };
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::topology::{Body, Color, Edge, Face};

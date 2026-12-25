@@ -3,8 +3,8 @@
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
-use crate::bytes::take_reference;
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::identity::Located;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ReferenceRunSpan {

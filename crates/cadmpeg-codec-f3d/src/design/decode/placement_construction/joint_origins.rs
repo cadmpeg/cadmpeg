@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind solved placement geometry to `JointOrigin` scopes.
 
-use crate::ids::native_stream;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 
 const VERSIONS: std::ops::RangeInclusive<u32> = 4..=8;
 
