@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::text::insert_attribute_text;
 use cadmpeg_core::CodecError;
@@ -101,6 +101,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let mut geometry_transferred = false;
     let mut outputs = BTreeMap::new();
     let mut owners = BTreeMap::new();
+    let mut unread = Unread::nothing_read();
     if let (Some(package), Some(_)) = (&source.package, source.header()) {
         if !ctx.container_only() && has_cache(package) {
             let document = package.member(ctx, DOCUMENT_MEMBER)?;
@@ -109,13 +110,14 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                 crate::cache::decode(ctx, package, document, object, &mut ir, &mut annotations)?;
             geometry_transferred = outcome.bodies > 0;
             losses.extend(outcome.losses);
+            unread.cache = outcome.unread;
             outputs = outcome.outputs;
             owners = outcome.components;
         }
     }
     if let Some(document) = &source.document {
         if let (Some(version), true) = (version, decodes_model) {
-            if let Some(history) = crate::history::decode(
+            let history = crate::history::decode(
                 ctx,
                 &document.object,
                 version,
@@ -123,8 +125,19 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                 &owners,
                 &mut ir,
                 &mut losses,
-            )? {
-                annotations.append(history.build())?;
+            )?;
+            annotations.append(history.annotations.build())?;
+            unread.document = history.unread;
+            unread.joints = history.unread_joints;
+            // A section with a record of its own is marked there.
+            if document
+                .header
+                .sections
+                .iter()
+                .map(String::as_str)
+                .any(|name| !DECODED_SECTIONS.contains(&name) && !SECTION_RECORDS.contains(&name))
+            {
+                unread.document.extend(UNKNOWN_CONTENT);
             }
             losses.extend(crate::canvas::canvases(
                 ctx,
@@ -145,7 +158,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let mut source_fidelity =
         SourceFidelity::with_annotations(annotations, Sha256Digest::digest(root.window()));
     if !ctx.container_only() {
-        let records = retained_records(ctx, &source)?;
+        let records = retained_records(ctx, &source, decodes_model.then_some(&unread))?;
         source_fidelity.attach_native_unknown_records(&mut ir, FORMAT, records, ctx)?;
         // The whole file, so that an unedited design is written back byte for
         // byte. Only the writer reads it, and it needs the whole document.
@@ -318,39 +331,102 @@ fn package_losses(package: &Package<'_>, has_document: bool) -> Vec<LossNote> {
     losses
 }
 
+/// The classes content of an unknown kind can hold.
+const UNKNOWN_CONTENT: [ArenaClass; 2] = [ArenaClass::Model, ArenaClass::Design];
+
+/// The classes of the content that no neutral record states, for the parts of
+/// a design that the decoder reads.
+struct Unread {
+    /// The design document, without the sections that have a record of their
+    /// own.
+    document: BTreeSet<ArenaClass>,
+    /// The model cache.
+    cache: BTreeSet<ArenaClass>,
+    /// Whether the `assembly` section holds unread joints.
+    joints: bool,
+}
+
+impl Unread {
+    fn nothing_read() -> Self {
+        Self {
+            document: UNKNOWN_CONTENT.into(),
+            cache: UNKNOWN_CONTENT.into(),
+            joints: true,
+        }
+    }
+
+    /// The classes that the member with `role` holds undecoded.
+    fn of_member(&self, role: &MemberRole) -> BTreeSet<ArenaClass> {
+        match role {
+            MemberRole::Marker | MemberRole::ThumbnailKey => BTreeSet::new(),
+            MemberRole::Document => self.document.clone(),
+            MemberRole::ModelManifest | MemberRole::ModelBodies => self.cache.clone(),
+            // The canvases and the point clouds decode with the model.
+            MemberRole::Blob(blob) => match blob.kind {
+                BlobKind::Png | BlobKind::Jpeg | BlobKind::Points => BTreeSet::new(),
+                BlobKind::Step | BlobKind::Mesh | BlobKind::Hdr | BlobKind::Texture => {
+                    [ArenaClass::Model].into()
+                }
+            },
+            MemberRole::Drawing | MemberRole::Preview | MemberRole::Thumbnail => {
+                [ArenaClass::Model].into()
+            }
+            MemberRole::Cache
+            | MemberRole::Plugin
+            | MemberRole::Provenance
+            | MemberRole::Other => UNKNOWN_CONTENT.into(),
+        }
+    }
+
+    /// The classes that the record of the document section `name` holds
+    /// undecoded.
+    fn of_section(&self, name: &str) -> BTreeSet<ArenaClass> {
+        if !DECODED_SECTIONS.contains(&name) {
+            UNKNOWN_CONTENT.into()
+        } else if name == "assembly" && self.joints {
+            [ArenaClass::Design].into()
+        } else {
+            BTreeSet::new()
+        }
+    }
+}
+
 /// One unknown record per container member, or one for the whole plain JSON
-/// document, each holding its expanded bytes.
+/// document, each holding its expanded bytes and marked with the classes that
+/// `unread` gives it, or as unknown content where the decoder read none of it.
 fn retained_records(
     ctx: &DecodeContext<'_>,
     source: &Source<'_>,
+    unread: Option<&Unread>,
 ) -> Result<Vec<UnknownRecord>, CodecError> {
     let namespace = cadmpeg_ir::identity_namespace!("solidcraft", "native", "entry");
     let mut records = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut retain = |name: &str, bytes: &[u8]| -> Result<(), CodecError> {
-        if !seen.insert(name.to_owned()) {
-            return Ok(());
-        }
-        ctx.retain_bytes(u64_from_index(bytes.len()), "retain SolidCraft member")?;
-        records.push(UnknownRecord::retained(
-            UnknownId::compose(&namespace, IdentityKey::encode_segment(name)),
-            0,
-            bytes.to_vec(),
-            Vec::new(),
-        ));
-        Ok(())
+    let mut retain = |name: &str, bytes: &[u8], untyped: BTreeSet<ArenaClass>| {
+        let bytes = ctx.retained_copy(bytes, "retain SolidCraft member")?;
+        let id = UnknownId::compose(&namespace, IdentityKey::encode_segment(name));
+        records.push(UnknownRecord::retained(id, 0, bytes, Vec::new()).with_untyped(untyped));
+        Ok::<_, CodecError>(())
     };
     match &source.package {
         Some(package) => {
-            for name in package.roles().keys() {
+            for (name, role) in package.roles() {
                 let view = match package.readable_member(ctx, name)? {
                     Some(view) => view,
                     None => package.stored(name)?,
                 };
-                retain(name, view.window())?;
+                let untyped = match unread {
+                    Some(unread) => unread.of_member(role),
+                    None if *role == MemberRole::Marker => BTreeSet::new(),
+                    None => UNKNOWN_CONTENT.into(),
+                };
+                retain(name, view.window(), untyped)?;
             }
         }
-        None => retain(JSON_DOCUMENT_ENTRY, source.root.window())?,
+        None => retain(
+            JSON_DOCUMENT_ENTRY,
+            source.root.window(),
+            unread.map_or_else(|| UNKNOWN_CONTENT.into(), |unread| unread.document.clone()),
+        )?,
     }
     if let Some(document) = &source.document {
         let section = cadmpeg_ir::identity_namespace!("solidcraft", "native", "section");
@@ -361,12 +437,18 @@ fn retained_records(
             let bytes = serde_json::to_vec(value)
                 .map_err(|error| CodecError::malformed(format_args!("design section: {error}")))?;
             ctx.retain_bytes(u64_from_index(bytes.len()), "retain SolidCraft section")?;
-            records.push(UnknownRecord::retained(
-                UnknownId::compose(&section, IdentityKey::encode_segment(name)),
-                0,
-                bytes,
-                Vec::new(),
-            ));
+            records.push(
+                UnknownRecord::retained(
+                    UnknownId::compose(&section, IdentityKey::encode_segment(name)),
+                    0,
+                    bytes,
+                    Vec::new(),
+                )
+                .with_untyped(
+                    unread
+                        .map_or_else(|| UNKNOWN_CONTENT.into(), |unread| unread.of_section(name)),
+                ),
+            );
         }
     }
     Ok(records)

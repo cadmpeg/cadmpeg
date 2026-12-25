@@ -119,7 +119,6 @@ fn one_preview_summary_scan() -> crate::decode::Scan<'static> {
             body: crate::parasolid::StreamBody::Preview,
             mesh_file: None,
         }],
-        untyped: std::cell::RefCell::default(),
     }
 }
 

@@ -63,6 +63,10 @@ pub(super) struct Outcome {
     pub(super) losses: Vec<LossNote>,
     /// The joint features, in source order.
     pub(super) joints: Vec<Feature>,
+    /// Whether an occurrence record is not stated in full.
+    pub(super) unread_occurrences: bool,
+    /// Whether the `assembly` section is not stated in full.
+    pub(super) unread_joints: bool,
     /// The grounded occurrences.
     pub(super) grounded: BTreeSet<OccurrenceId>,
 }
@@ -506,6 +510,7 @@ impl Assembly<'_, '_> {
                 definition.occurrences.clone_from(ids);
             }
         }
+        outcome.unread_occurrences = unplaced + repeated + unread > 0;
         if unplaced > 0 {
             outcome
                 .losses
@@ -685,6 +690,7 @@ impl Assembly<'_, '_> {
             .and_then(|assembly| assembly.get("studies"))
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
+        outcome.unread_joints = limits_unread + unresolved + links + studies > 0;
         if links + studies > 0 {
             outcome
                 .losses

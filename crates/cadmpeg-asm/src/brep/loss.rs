@@ -426,16 +426,17 @@ pub fn retain_records(
     format: &str,
     records: Vec<UnknownRecord>,
 ) -> Result<(), CodecError> {
-    let untyped = records
-        .iter()
-        .filter(|record| RetainedKind::of(record).is_untyped())
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
-    fidelity.attach_native_unknown_records(ir, format, records, ctx)?;
-    for id in untyped {
-        fidelity.mark_untyped(id.as_str(), [ArenaClass::Model])?;
-    }
-    Ok(())
+    let records = records
+        .into_iter()
+        .map(|record| {
+            if RetainedKind::of(&record).is_untyped() {
+                record.with_untyped([ArenaClass::Model])
+            } else {
+                record
+            }
+        })
+        .collect();
+    fidelity.attach_native_unknown_records(ir, format, records, ctx)
 }
 
 #[cfg(test)]

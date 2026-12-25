@@ -53,7 +53,6 @@ mod tests {
                 om_section_cache: std::sync::OnceLock::new(),
             },
             streams: vec![stream(0), stream(1)],
-            untyped: std::cell::RefCell::default(),
         };
 
         let xt_streams = crate::parasolid::xt_streams(&scan.streams);

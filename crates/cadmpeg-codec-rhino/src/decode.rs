@@ -2469,16 +2469,13 @@ impl<'a> DecodeContext<'a> {
         );
         let (mut ir, unknowns) = self.session.into_parts();
         source_fidelity.attach_native_unknown_records(&mut ir, "rhino", unknowns, ctx)?;
-        let untyped = self
-            .opaque_records
-            .iter()
-            .map(|record| record.id().clone())
-            .collect::<Vec<_>>();
         // The records are the file's own bytes, so their owner is the root.
-        source_fidelity.retain_unknown_records("", self.opaque_records)?;
-        for id in untyped {
-            source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
-        }
+        source_fidelity.retain_unknown_records(
+            "",
+            self.opaque_records
+                .into_iter()
+                .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model])),
+        )?;
         losses.extend(crate::container::commit_given_up(
             ctx,
             self.scan.data,

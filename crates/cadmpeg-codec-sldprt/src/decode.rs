@@ -4832,10 +4832,6 @@ fn retain_undecoded_site(
     if ctx.depth() == DecodeDepth::Geometry {
         retention.unreplayed_states(site.section);
     }
-    let offset = match site.section {
-        container::Section::Block(block) => u64_from_index(block.offset),
-        container::Section::Compound(_) => 0,
-    };
     crate::annotations::note(
         annotations,
         &id,
@@ -4846,7 +4842,7 @@ fn retain_undecoded_site(
     )?;
     unknowns.push(UnknownRecord::retained(
         id,
-        offset,
+        0,
         ctx.retained_copy(site.payload, "retain SLDPRT active site")?,
         Vec::new(),
     ));

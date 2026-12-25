@@ -868,10 +868,6 @@ impl XtHostHooks for SldprtXtHost {
         Ok(())
     }
 
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
-    }
-
     /// Keeps no bytes: `release_retained_streams` drops the record, and the container section holds
     /// the stream.
     fn retain_stream_data(
@@ -940,7 +936,6 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
             }
         });
     }
-    decode.untyped.clear();
     decode
         .annotations
         .retain_provenance(|id| !retained.contains(id));

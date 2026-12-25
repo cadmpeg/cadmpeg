@@ -21,9 +21,9 @@ mod emit;
 mod mesh;
 mod value;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
 use cadmpeg_ir::document::{CadIr, Topology};
@@ -50,6 +50,8 @@ pub(crate) struct Outcome {
     pub(crate) bodies: usize,
     /// The losses of the cache.
     pub(crate) losses: Vec<LossNote>,
+    /// The classes of the cache content that no neutral record states.
+    pub(crate) unread: BTreeSet<ArenaClass>,
     /// The bodies each feature made, by feature id.
     pub(crate) outputs: BTreeMap<u64, Vec<BodyId>>,
     /// The bodies each component owns, by component id; 0 is the root.
@@ -107,6 +109,7 @@ pub(crate) fn decode(
     let selected = match select(ctx, package, document) {
         Ok(Selection::Bodies { bodies, states }) => {
             if states > 1 {
+                outcome.unread.insert(ArenaClass::Design);
                 outcome
                     .losses
                     .push(SolidcraftLossCode::ModelCacheUndecoded.note(format!(
@@ -118,6 +121,7 @@ pub(crate) fn decode(
             bodies
         }
         Ok(Selection::Stale) => {
+            outcome.unread = [ArenaClass::Model, ArenaClass::Design].into();
             outcome
                 .losses
                 .push(SolidcraftLossCode::ModelCacheStale.note(
@@ -128,6 +132,7 @@ pub(crate) fn decode(
         }
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => {
+            outcome.unread = [ArenaClass::Model, ArenaClass::Design].into();
             outcome
                 .losses
                 .push(SolidcraftLossCode::ModelCacheMalformed.note(format!(
@@ -224,6 +229,7 @@ pub(crate) fn decode(
     annotations.append(look_annotations.build())?;
     outcome.losses.extend(tally.notes());
     if !undecoded.is_empty() {
+        outcome.unread.insert(ArenaClass::Model);
         outcome
             .losses
             .push(SolidcraftLossCode::BodyUndecoded.note(format!(

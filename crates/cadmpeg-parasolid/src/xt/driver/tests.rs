@@ -104,10 +104,6 @@ impl XtHostHooks for EmptyHost {
         Err(unexpected("attach_native"))
     }
 
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
-    }
-
     fn retain_stream_data(
         &mut self,
         _ctx: &DecodeContext<'_>,
@@ -620,7 +616,6 @@ fn blend_boundary_decode(
         ir,
         annotations: cadmpeg_ir::Annotations::default(),
         unknowns: Vec::new(),
-        untyped: Vec::new(),
         remainder: Vec::new(),
         projection_issues: Vec::new(),
         losses: XtLossFacts::default(),

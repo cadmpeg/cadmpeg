@@ -13,7 +13,6 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use serde::Serialize;
-use std::collections::BTreeSet;
 
 use crate::container::{self, ContainerScan};
 
@@ -35,7 +34,7 @@ pub(super) fn preserve_passthrough_sections(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     annotations: &mut AnnotationBuilder,
-) -> Result<Vec<(UnknownRecord, BTreeSet<ArenaClass>)>, CodecError> {
+) -> Result<Vec<UnknownRecord>, CodecError> {
     let mut unknowns = Vec::new();
     for section in scan.framing.sections.iter().filter(|section| {
         section.role() == SectionRole::PsbGeometry
@@ -164,24 +163,20 @@ pub(super) fn preserve_passthrough_sections(
             tag,
             exactness,
         )?;
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
-            "retain Creo passthrough section",
-        )?;
-        let classes = if expansion_failed {
-            BTreeSet::from([ArenaClass::Model, ArenaClass::Design])
+        let classes: &[ArenaClass] = if expansion_failed {
+            &[ArenaClass::Model, ArenaClass::Design]
         } else {
-            BTreeSet::from([ArenaClass::Model])
+            &[ArenaClass::Model]
         };
-        unknowns.push((
+        unknowns.push(
             UnknownRecord::retained(
                 id,
                 cadmpeg_core::decode::u64_from_index(offset),
-                bytes.to_vec(),
+                ctx.retained_copy(bytes, "retain Creo passthrough section")?,
                 Vec::new(),
-            ),
-            classes,
-        ));
+            )
+            .with_untyped(classes.iter().copied()),
+        );
     }
     Ok(unknowns)
 }
@@ -373,7 +368,7 @@ pub(super) fn emit_legacy_arenas(
 #[cfg(test)]
 mod tests {
     use super::{
-        preserve_passthrough_sections, ArenaClass, BTreeSet, ContainerScan, UnknownRecord,
+        preserve_passthrough_sections, ArenaClass, ContainerScan, UnknownRecord,
     };
 
     fn scan_with_visibgeom_section() -> ContainerScan<'static> {
@@ -387,7 +382,7 @@ mod tests {
         scan
     }
 
-    fn preserved(scan: &ContainerScan<'_>) -> Vec<(UnknownRecord, BTreeSet<ArenaClass>)> {
+    fn preserved(scan: &ContainerScan<'_>) -> Vec<UnknownRecord> {
         crate::decode::with_service_context(|ctx| {
             preserve_passthrough_sections(ctx, scan, &mut cadmpeg_ir::AnnotationBuilder::new())
         })
@@ -399,10 +394,10 @@ mod tests {
         let scan = scan_with_visibgeom_section();
         let records = preserved(&scan);
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].0.id().as_str(), "creo:VisibGeom:section#0");
+        assert_eq!(records[0].id().as_str(), "creo:VisibGeom:section#0");
         assert_eq!(
-            records[0].1,
-            std::collections::BTreeSet::from([cadmpeg_core::decode::ArenaClass::Model])
+            *records[0].untyped(),
+            std::collections::BTreeSet::from([ArenaClass::Model])
         );
     }
 
@@ -419,11 +414,8 @@ mod tests {
         let records = preserved(&scan);
         assert_eq!(records.len(), 1);
         assert_eq!(
-            records[0].1,
-            std::collections::BTreeSet::from([
-                cadmpeg_core::decode::ArenaClass::Model,
-                cadmpeg_core::decode::ArenaClass::Design
-            ])
+            *records[0].untyped(),
+            std::collections::BTreeSet::from([ArenaClass::Model, ArenaClass::Design])
         );
     }
 }

@@ -2628,16 +2628,15 @@ pub(crate) fn decode_v1(
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(data));
     source_fidelity.annotations = annotations;
-    let untyped = records
-        .opaque
-        .iter()
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
     // The records are the file's own bytes, so their owner is the root.
-    source_fidelity.retain_unknown_records("", records.opaque.into_iter().chain(records.typed))?;
-    for id in untyped {
-        source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
-    }
+    source_fidelity.retain_unknown_records(
+        "",
+        records
+            .opaque
+            .into_iter()
+            .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model]))
+            .chain(records.typed),
+    )?;
     losses.extend(crate::container::commit_given_up(
         ctx,
         data,

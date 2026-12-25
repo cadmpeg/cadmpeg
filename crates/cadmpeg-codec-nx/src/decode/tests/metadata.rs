@@ -86,7 +86,6 @@ fn an_empty_preview_placeholder_produces_no_stream_loss() {
                 body: crate::parasolid::StreamBody::Preview,
             },
         ],
-        untyped: std::cell::RefCell::new(Vec::new()),
     };
     let mut body =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -127,7 +126,6 @@ fn bounded_indexed_section_search_gives_up_its_entry_as_a_part() {
     let scan = super::super::Scan {
         container,
         streams: Vec::new(),
-        untyped: std::cell::RefCell::default(),
     };
     let mut decoded = cadmpeg_ir::codec::Decoded {
         ir: cadmpeg_ir::CadIr::empty(),

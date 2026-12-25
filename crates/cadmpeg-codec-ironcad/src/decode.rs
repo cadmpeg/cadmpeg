@@ -488,7 +488,7 @@ fn acis_body<'a>(
     let carrier = format!("{BREP_DATA}/record {ordinal}");
     if !record.follows_node {
         losses.push(feature_shape(&carrier));
-        return retain(ctx, record, ordinal, bodies);
+        return retain(ctx, record, ordinal, ArenaClass::Design, bodies);
     }
     let stream = format!("{BREP_DATA}/record-{ordinal}");
     let mut cause = Cause::Undecoded;
@@ -531,7 +531,7 @@ fn acis_body<'a>(
         )));
     }
     if retained {
-        retain(ctx, record, ordinal, bodies)?;
+        retain(ctx, record, ordinal, ArenaClass::Model, bodies)?;
     }
     Ok(())
 }
@@ -547,7 +547,7 @@ fn parasolid_body<'a>(
     let carrier = format!("{BREP_DATA}/record {ordinal}");
     if !record.follows_node {
         losses.push(feature_shape(&carrier));
-        return retain(ctx, record, ordinal, bodies);
+        return retain(ctx, record, ordinal, ArenaClass::Design, bodies);
     }
     let stream = format!("{BREP_DATA}/record-{ordinal}");
     let part = kernel_part(record, ordinal);
@@ -1138,25 +1138,25 @@ fn unit_losses(scene: units::SceneUnits, losses: &mut Vec<LossNote>) -> Option<U
     scene.units
 }
 
-/// Retains the kernel bytes of `record` as a native record.
+/// Retains the kernel bytes of `record` as a native record that holds content
+/// of `class` undecoded.
 fn retain(
     ctx: &DecodeContext<'_>,
     record: &KernelRecord<'_>,
     ordinal: usize,
+    class: ArenaClass,
     bodies: &mut Bodies<'_>,
 ) -> Result<(), CodecError> {
-    let bytes = record.bytes.window();
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(bytes.len()),
-        "IronCAD kernel record",
-    )?;
-    bodies.retained.push(UnknownRecord::retained(
-        UnknownId::mint(format!("ironcad:source:kernel-record#{ordinal}"))
-            .map_err(CodecError::malformed)?,
-        cadmpeg_core::decode::u64_from_index(record.bytes.start()),
-        bytes.to_vec(),
-        Vec::new(),
-    ));
+    bodies.retained.push(
+        UnknownRecord::retained(
+            UnknownId::mint(format!("ironcad:source:kernel-record#{ordinal}"))
+                .map_err(CodecError::malformed)?,
+            cadmpeg_core::decode::u64_from_index(record.bytes.start()),
+            ctx.retained_copy(record.bytes.window(), "IronCAD kernel record")?,
+            Vec::new(),
+        )
+        .with_untyped([class]),
+    );
     Ok(())
 }
 
