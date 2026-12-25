@@ -210,7 +210,7 @@ pub(super) fn read_triangulations(
         let normals = optional_values(source, has_normals, node_count, |source| {
             source.normal("triangulation normal")
         })?;
-        TextTriangulation::from_admitted_parts(deflection, nodes, uv_nodes, triangles, normals)
+        TextTriangulation::try_new(deflection, nodes, uv_nodes, triangles, normals)
             .map_err(CodecError::Malformed)
     })
 }

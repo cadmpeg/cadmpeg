@@ -28,7 +28,6 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonNegativeReal, NonZeroLength, PositiveLength,
     PositiveReal,
@@ -37,21 +36,9 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::SourceObjectAssociation;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::native::{self, EntryRecord, PropertyRecord};
-
-/// Exact-shape side-entry form.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ShapePayloadForm {
-    /// Explicit zero-byte null shape.
-    Empty,
-    /// Compact text shape-set grammar.
-    Text,
-    /// Binary shape-set grammar.
-    Binary,
-}
 
 /// One exact-shape property bound to its side entry.
 #[derive(Debug, Clone, PartialEq)]
@@ -181,15 +168,6 @@ pub(crate) enum ShapePayload {
 }
 
 impl ShapePayload {
-    /// Carrier form retained on the CADIR wire.
-    const fn form(&self) -> ShapePayloadForm {
-        match self {
-            Self::Empty => ShapePayloadForm::Empty,
-            Self::Text { .. } => ShapePayloadForm::Text,
-            Self::Binary { .. } => ShapePayloadForm::Binary,
-        }
-    }
-
     /// Returns the grammar version for a nonempty carrier.
     pub(crate) const fn topology_version(&self) -> Option<u8> {
         match self {
@@ -323,8 +301,7 @@ impl ShapeSet {
 }
 
 /// Topological shape family.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum TextShapeKind {
     Vertex,
     Edge,
@@ -337,8 +314,7 @@ pub(crate) enum TextShapeKind {
 }
 
 /// Orientation of one shape use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextOrientation {
     Forward,
     Reversed,
@@ -347,7 +323,7 @@ pub(crate) enum TextOrientation {
 }
 
 /// One oriented, located use of a topology record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TextShapeUse {
     /// One-based `tshapes` index.
     pub(crate) shape: usize,
@@ -358,11 +334,7 @@ pub(crate) struct TextShapeUse {
 }
 
 /// One vertex point representation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    try_from = "TextPointRepresentationWire",
-    into = "TextPointRepresentationWire"
-)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextPointRepresentation {
     /// Kind 1: point on a 3D curve.
     Curve3d {
@@ -397,112 +369,8 @@ pub(crate) enum TextPointRepresentation {
     },
 }
 
-impl TextPointRepresentation {
-    /// Representation family code 1 through 3 retained on the CADIR wire.
-    const fn kind(&self) -> u8 {
-        match self {
-            Self::Curve3d { .. } => 1,
-            Self::Pcurve { .. } => 2,
-            Self::Surface { .. } => 3,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct TextPointRepresentationWire {
-    parameter: FiniteReal,
-    second_parameter: Option<FiniteReal>,
-    kind: u8,
-    curve: Option<usize>,
-    surface: Option<usize>,
-    location: usize,
-}
-
-impl From<TextPointRepresentation> for TextPointRepresentationWire {
-    fn from(value: TextPointRepresentation) -> Self {
-        let kind = value.kind();
-        match value {
-            TextPointRepresentation::Curve3d {
-                parameter,
-                curve,
-                location,
-            } => Self {
-                parameter,
-                second_parameter: None,
-                kind,
-                curve: Some(curve),
-                surface: None,
-                location,
-            },
-            TextPointRepresentation::Pcurve {
-                parameter,
-                curve,
-                surface,
-                location,
-            } => Self {
-                parameter,
-                second_parameter: None,
-                kind,
-                curve: Some(curve),
-                surface: Some(surface),
-                location,
-            },
-            TextPointRepresentation::Surface {
-                parameter,
-                second_parameter,
-                surface,
-                location,
-            } => Self {
-                parameter,
-                second_parameter: Some(second_parameter),
-                kind,
-                curve: None,
-                surface: Some(surface),
-                location,
-            },
-        }
-    }
-}
-
-impl TryFrom<TextPointRepresentationWire> for TextPointRepresentation {
-    type Error = String;
-
-    fn try_from(wire: TextPointRepresentationWire) -> Result<Self, Self::Error> {
-        match (
-            wire.kind,
-            wire.parameter,
-            wire.second_parameter,
-            wire.curve,
-            wire.surface,
-            wire.location,
-        ) {
-            (1, parameter, None, Some(curve), None, location) => Ok(Self::Curve3d {
-                parameter,
-                curve,
-                location,
-            }),
-            (2, parameter, None, Some(curve), Some(surface), location) => Ok(Self::Pcurve {
-                parameter,
-                curve,
-                surface,
-                location,
-            }),
-            (3, parameter, Some(second_parameter), None, Some(surface), location) => {
-                Ok(Self::Surface {
-                    parameter,
-                    second_parameter,
-                    surface,
-                    location,
-                })
-            }
-            _ => Err("vertex representation kind disagrees with payload fields".to_owned()),
-        }
-    }
-}
-
 /// One edge representation record.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "TextEdgeRepresentationWire")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextEdgeRepresentation {
     /// Kind 1: exact 3D curve.
     Curve3d {
@@ -578,19 +446,6 @@ pub(crate) enum TextEdgeRepresentation {
 }
 
 impl TextEdgeRepresentation {
-    /// Representation code 1 through 7 retained on the CADIR wire.
-    const fn kind(&self) -> u8 {
-        match self {
-            Self::Curve3d { .. } => 1,
-            Self::Pcurve { .. } => 2,
-            Self::PcurvePair { .. } => 3,
-            Self::Regularity { .. } => 4,
-            Self::Polygon3d { .. } => 5,
-            Self::PolygonOnTriangulation { .. } => 6,
-            Self::PolygonPair { .. } => 7,
-        }
-    }
-
     /// Primary location index, or zero for identity.
     pub(crate) const fn location(&self) -> usize {
         match *self {
@@ -620,272 +475,6 @@ impl TextEdgeRepresentation {
                 parameter_range, ..
             } => Some(parameter_range),
             _ => None,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct TextEdgeRepresentationWire {
-    kind: u8,
-    primary: usize,
-    secondary: Option<usize>,
-    surface: Option<usize>,
-    second_surface: Option<usize>,
-    location: usize,
-    second_location: Option<usize>,
-    parameter_range: Option<[FiniteReal; 2]>,
-    continuity: Option<String>,
-    uv_endpoints: Option<[FinitePoint2; 2]>,
-}
-
-/// The retained wire shape, borrowed from the representation it states.
-///
-/// Every other member is a scalar; the continuity token is the one value the
-/// record owns, and writing it needs no copy.
-#[derive(Serialize)]
-struct TextEdgeRepresentationOut<'a> {
-    kind: u8,
-    primary: usize,
-    secondary: Option<usize>,
-    surface: Option<usize>,
-    second_surface: Option<usize>,
-    location: usize,
-    second_location: Option<usize>,
-    parameter_range: Option<[f64; 2]>,
-    continuity: Option<&'a str>,
-    uv_endpoints: Option<[Point2; 2]>,
-}
-
-impl Serialize for TextEdgeRepresentation {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        TextEdgeRepresentationOut::new(self).serialize(serializer)
-    }
-}
-
-impl<'a> TextEdgeRepresentationOut<'a> {
-    fn new(value: &'a TextEdgeRepresentation) -> Self {
-        let kind = value.kind();
-        match *value {
-            TextEdgeRepresentation::Curve3d {
-                curve,
-                location,
-                parameter_range,
-            } => Self {
-                kind,
-                primary: curve,
-                secondary: None,
-                surface: None,
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: Some(parameter_range.map(FiniteReal::get)),
-                continuity: None,
-                uv_endpoints: None,
-            },
-            TextEdgeRepresentation::Pcurve {
-                curve,
-                surface,
-                location,
-                parameter_range,
-                uv_endpoints,
-            } => Self {
-                kind,
-                primary: curve,
-                secondary: None,
-                surface: Some(surface),
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: Some(parameter_range.map(FiniteReal::get)),
-                continuity: None,
-                uv_endpoints: uv_endpoints.map(|points| points.map(FinitePoint2::get)),
-            },
-            TextEdgeRepresentation::PcurvePair {
-                curves,
-                ref continuity,
-                surface,
-                location,
-                parameter_range,
-                uv_endpoints,
-            } => Self {
-                kind,
-                primary: curves[0],
-                secondary: Some(curves[1]),
-                surface: Some(surface),
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: Some(parameter_range.map(FiniteReal::get)),
-                continuity: Some(continuity),
-                uv_endpoints: uv_endpoints.map(|points| points.map(FinitePoint2::get)),
-            },
-            TextEdgeRepresentation::Regularity {
-                ref continuity,
-                surfaces,
-                locations,
-            } => Self {
-                kind,
-                primary: 0,
-                secondary: None,
-                surface: Some(surfaces[0]),
-                second_surface: Some(surfaces[1]),
-                location: locations[0],
-                second_location: Some(locations[1]),
-                parameter_range: None,
-                continuity: Some(continuity),
-                uv_endpoints: None,
-            },
-            TextEdgeRepresentation::Polygon3d { polygon, location } => Self {
-                kind,
-                primary: polygon,
-                secondary: None,
-                surface: None,
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: None,
-                continuity: None,
-                uv_endpoints: None,
-            },
-            TextEdgeRepresentation::PolygonOnTriangulation {
-                polygon,
-                triangulation,
-                location,
-            } => Self {
-                kind,
-                primary: polygon,
-                secondary: None,
-                surface: Some(triangulation),
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: None,
-                continuity: None,
-                uv_endpoints: None,
-            },
-            TextEdgeRepresentation::PolygonPair {
-                polygons,
-                triangulation,
-                location,
-            } => Self {
-                kind,
-                primary: polygons[0],
-                secondary: Some(polygons[1]),
-                surface: Some(triangulation),
-                second_surface: None,
-                location,
-                second_location: None,
-                parameter_range: None,
-                continuity: None,
-                uv_endpoints: None,
-            },
-        }
-    }
-}
-
-impl TryFrom<TextEdgeRepresentationWire> for TextEdgeRepresentation {
-    type Error = String;
-
-    fn try_from(wire: TextEdgeRepresentationWire) -> Result<Self, Self::Error> {
-        match (
-            wire.kind,
-            wire.primary,
-            wire.secondary,
-            wire.surface,
-            wire.second_surface,
-            wire.location,
-            wire.second_location,
-            wire.parameter_range,
-            wire.continuity,
-            wire.uv_endpoints,
-        ) {
-            (1, curve, None, None, None, location, None, Some(parameter_range), None, None) => {
-                Ok(Self::Curve3d {
-                    curve,
-                    location,
-                    parameter_range,
-                })
-            }
-            (
-                2,
-                curve,
-                None,
-                Some(surface),
-                None,
-                location,
-                None,
-                Some(parameter_range),
-                None,
-                uv_endpoints,
-            ) => Ok(Self::Pcurve {
-                curve,
-                surface,
-                location,
-                parameter_range,
-                uv_endpoints,
-            }),
-            (
-                3,
-                primary,
-                Some(secondary),
-                Some(surface),
-                None,
-                location,
-                None,
-                Some(parameter_range),
-                Some(continuity),
-                uv_endpoints,
-            ) => Ok(Self::PcurvePair {
-                curves: [primary, secondary],
-                continuity,
-                surface,
-                location,
-                parameter_range,
-                uv_endpoints,
-            }),
-            (
-                4,
-                0,
-                None,
-                Some(first_surface),
-                Some(second_surface),
-                location,
-                Some(second_location),
-                None,
-                Some(continuity),
-                None,
-            ) => Ok(Self::Regularity {
-                continuity,
-                surfaces: [first_surface, second_surface],
-                locations: [location, second_location],
-            }),
-            (5, polygon, None, None, None, location, None, None, None, None) => {
-                Ok(Self::Polygon3d { polygon, location })
-            }
-            (6, polygon, None, Some(triangulation), None, location, None, None, None, None) => {
-                Ok(Self::PolygonOnTriangulation {
-                    polygon,
-                    triangulation,
-                    location,
-                })
-            }
-            (
-                7,
-                primary,
-                Some(secondary),
-                Some(triangulation),
-                None,
-                location,
-                None,
-                None,
-                None,
-                None,
-            ) => Ok(Self::PolygonPair {
-                polygons: [primary, secondary],
-                triangulation,
-                location,
-            }),
-            _ => Err("edge representation kind disagrees with payload fields".to_owned()),
         }
     }
 }
@@ -920,7 +509,7 @@ pub(crate) enum TextTShapeGeometry {
 }
 
 impl TextTShapeGeometry {
-    /// Shape family retained as `kind` on the CADIR wire.
+    /// Shape family.
     const fn kind(&self) -> TextShapeKind {
         match self {
             Self::Vertex { .. } => TextShapeKind::Vertex,
@@ -936,8 +525,7 @@ impl TextTShapeGeometry {
 }
 
 /// An identity placement or a nonzero location-table reference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "usize", into = "usize")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocationRef {
     /// The identity placement.
     Identity,
@@ -948,12 +536,6 @@ pub(crate) enum LocationRef {
 impl From<usize> for LocationRef {
     fn from(index: usize) -> Self {
         TableRef::optional(index).map_or(Self::Identity, Self::Table)
-    }
-}
-
-impl From<LocationRef> for usize {
-    fn from(value: LocationRef) -> Self {
-        value.index()
     }
 }
 
@@ -999,11 +581,6 @@ impl<T> Clone for TableRef<T> {
 }
 
 impl<T> TableRef<T> {
-    /// Admits a nonzero table index.
-    fn new(index: usize) -> Result<Self, String> {
-        Self::optional(index).ok_or_else(|| "table reference must be nonzero".to_owned())
-    }
-
     /// Admits an optional one-based table index.
     fn optional(index: usize) -> Option<Self> {
         std::num::NonZeroUsize::new(index).map(|index| Self {
@@ -1040,153 +617,15 @@ pub(crate) struct TextTShape {
 }
 
 impl TextTShape {
-    /// Shape family retained as `kind` on the CADIR wire.
+    /// Shape family.
     pub(crate) const fn kind(&self) -> TextShapeKind {
         self.geometry.kind()
     }
 }
 
-#[derive(Deserialize)]
-struct TextTShapeWire {
-    index: usize,
-    kind: TextShapeKind,
-    geometry: TextTShapeGeometryWire,
-    flags: [bool; 7],
-    children: Vec<TextShapeUse>,
-}
-
-#[derive(cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum TextTShapeGeometryWire {
-    Vertex {
-        tolerance: FiniteReal,
-        point: FinitePoint3,
-        representations: Vec<TextPointRepresentation>,
-    },
-    Edge {
-        tolerance: FiniteReal,
-        same_parameter: bool,
-        same_range: bool,
-        degenerated: bool,
-        representations: Vec<TextEdgeRepresentation>,
-    },
-    Face {
-        natural_restriction: bool,
-        tolerance: FiniteReal,
-        surface: usize,
-        location: usize,
-        triangulation: Option<usize>,
-    },
-    Empty,
-}
-
-/// The retained wire shape of one topology record, borrowed from the record.
-///
-/// Reading owns the tables it builds; writing states the one-based position and
-/// the family, which are derived, and borrows everything else.
-#[derive(Serialize)]
-struct TextTShapeOut<'a> {
-    index: usize,
-    kind: TextShapeKind,
-    geometry: TextTShapeGeometryOut<'a>,
-    flags: [bool; 7],
-    children: &'a [TextShapeUse],
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum TextTShapeGeometryOut<'a> {
-    Vertex {
-        tolerance: f64,
-        point: FinitePoint3,
-        representations: &'a [TextPointRepresentation],
-    },
-    Edge {
-        tolerance: f64,
-        same_parameter: bool,
-        same_range: bool,
-        degenerated: bool,
-        representations: &'a [TextEdgeRepresentation],
-    },
-    Face {
-        natural_restriction: bool,
-        tolerance: f64,
-        surface: usize,
-        location: usize,
-        triangulation: Option<usize>,
-    },
-    Empty,
-}
-
-impl<'a> TextTShapeOut<'a> {
-    fn new(position: usize, value: &'a TextTShape) -> Self {
-        let geometry = match &value.geometry {
-            TextTShapeGeometry::Vertex {
-                tolerance,
-                point,
-                representations,
-            } => TextTShapeGeometryOut::Vertex {
-                tolerance: tolerance.get(),
-                point: *point,
-                representations,
-            },
-            TextTShapeGeometry::Edge {
-                tolerance,
-                same_parameter,
-                same_range,
-                degenerated,
-                representations,
-            } => TextTShapeGeometryOut::Edge {
-                tolerance: tolerance.get(),
-                same_parameter: *same_parameter,
-                same_range: *same_range,
-                degenerated: *degenerated,
-                representations,
-            },
-            TextTShapeGeometry::Face {
-                natural_restriction,
-                tolerance,
-                surface,
-                location,
-                triangulation,
-            } => TextTShapeGeometryOut::Face {
-                natural_restriction: *natural_restriction,
-                tolerance: tolerance.get(),
-                surface: surface.map_or(0, TableRef::index),
-                location: location.index(),
-                triangulation: triangulation.map(TableRef::index),
-            },
-            TextTShapeGeometry::Wire
-            | TextTShapeGeometry::Shell
-            | TextTShapeGeometry::Solid
-            | TextTShapeGeometry::CompSolid
-            | TextTShapeGeometry::Compound => TextTShapeGeometryOut::Empty,
-        };
-        Self {
-            index: position + 1,
-            kind: value.kind(),
-            geometry,
-            flags: value.flags,
-            children: &value.children,
-        }
-    }
-}
-
 /// Topology records whose one-based identity is their collection position.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(try_from = "Vec<TextTShapeWire>")]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TextTShapes(Vec<TextTShape>);
-
-impl Serialize for TextTShapes {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(
-            self.0
-                .iter()
-                .enumerate()
-                .map(|(position, value)| TextTShapeOut::new(position, value)),
-        )
-    }
-}
 
 impl TextTShapes {
     /// Resolve a one-based topology identity without unchecked subtraction.
@@ -1213,100 +652,8 @@ impl From<Vec<TextTShape>> for TextTShapes {
     }
 }
 
-impl TryFrom<Vec<TextTShapeWire>> for TextTShapes {
-    type Error = String;
-
-    fn try_from(shapes: Vec<TextTShapeWire>) -> Result<Self, Self::Error> {
-        shapes
-            .into_iter()
-            .enumerate()
-            .map(|(position, wire)| {
-                if wire.index != position + 1 {
-                    return Err(format!(
-                        "tshapes[{position}].index must equal {}",
-                        position + 1
-                    ));
-                }
-                wire.try_into()
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map(Self)
-    }
-}
-
-impl TryFrom<TextTShapeWire> for TextTShape {
-    type Error = String;
-
-    fn try_from(wire: TextTShapeWire) -> Result<Self, Self::Error> {
-        let geometry = match (wire.kind, wire.geometry) {
-            (
-                TextShapeKind::Vertex,
-                TextTShapeGeometryWire::Vertex {
-                    tolerance,
-                    point,
-                    representations,
-                },
-            ) => TextTShapeGeometry::Vertex {
-                tolerance,
-                point,
-                representations,
-            },
-            (
-                TextShapeKind::Edge,
-                TextTShapeGeometryWire::Edge {
-                    tolerance,
-                    same_parameter,
-                    same_range,
-                    degenerated,
-                    representations,
-                },
-            ) => TextTShapeGeometry::Edge {
-                tolerance,
-                same_parameter,
-                same_range,
-                degenerated,
-                representations,
-            },
-            (
-                TextShapeKind::Face,
-                TextTShapeGeometryWire::Face {
-                    natural_restriction,
-                    tolerance,
-                    surface,
-                    location,
-                    triangulation,
-                },
-            ) => TextTShapeGeometry::Face {
-                natural_restriction,
-                tolerance,
-                surface: TableRef::optional(surface),
-                location: location.into(),
-                triangulation: triangulation
-                    .map(TableRef::new)
-                    .transpose()
-                    .map_err(|error| format!("triangulation: {error}"))?,
-            },
-            (TextShapeKind::Wire, TextTShapeGeometryWire::Empty) => TextTShapeGeometry::Wire,
-            (TextShapeKind::Shell, TextTShapeGeometryWire::Empty) => TextTShapeGeometry::Shell,
-            (TextShapeKind::Solid, TextTShapeGeometryWire::Empty) => TextTShapeGeometry::Solid,
-            (TextShapeKind::CompSolid, TextTShapeGeometryWire::Empty) => {
-                TextTShapeGeometry::CompSolid
-            }
-            (TextShapeKind::Compound, TextTShapeGeometryWire::Empty) => {
-                TextTShapeGeometry::Compound
-            }
-            _ => return Err("TShape kind disagrees with geometry".to_owned()),
-        };
-        Ok(Self {
-            geometry,
-            flags: wire.flags,
-            children: wire.children,
-        })
-    }
-}
-
 /// One standalone 3D polygon carrier.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextPolygon3d {
     /// Chordal deflection.
     pub(crate) deflection: NonNegativeReal,
@@ -1317,7 +664,7 @@ pub(crate) struct TextPolygon3d {
 }
 
 /// One polygon whose indices address a triangulation node table.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextPolygonOnTriangulation {
     /// One-based source node indices.
     pub(crate) nodes: Vec<u32>,
@@ -1334,7 +681,7 @@ fn admit_polygon_deflection(value: FiniteReal) -> Result<NonNegativeReal, CodecE
 }
 
 /// A rational or non-rational 2D B-spline curve.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NurbsCurve2d {
     /// Curve degree.
     pub(crate) degree: u32,
@@ -1355,7 +702,7 @@ pub(crate) struct NurbsCurve2d {
 /// stack holds. `NestedCurve2d`, `NestedCurve` and `NestedSurface` own this
 /// count: every recursive field of `TextCurve2d`, `TextCurve` and `TextSurface`
 /// is one of them, and each refuses a record whose own count is already the
-/// bound. No deeper tree exists to parse, deserialize or walk, so
+/// bound. No deeper tree exists to parse or walk, so
 /// `census_surface`, `append_text_surface`, `append_text_curve`,
 /// `surface_parameter_affine` and `pcurve_geometry` hold no budget of their
 /// own. An extrusion or revolution directrix spends the same count as its
@@ -1373,8 +720,7 @@ pub(crate) struct NurbsCurve2d {
 const MAX_GEOMETRY_NESTING_DEPTH: usize = 64;
 
 /// One exact parameter-space curve record.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextCurve2d {
     /// Infinite line.
     Line {
@@ -1452,8 +798,7 @@ impl TextCurve2d {
 }
 
 /// One inline parameter-space basis curve, with the records it carries.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "Box<TextCurve2d>")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NestedCurve2d {
     curve: Box<TextCurve2d>,
     depth: usize,
@@ -1475,22 +820,8 @@ impl NestedCurve2d {
     }
 }
 
-impl TryFrom<Box<TextCurve2d>> for NestedCurve2d {
-    type Error = String;
-
-    fn try_from(curve: Box<TextCurve2d>) -> Result<Self, Self::Error> {
-        Self::try_new(*curve)
-    }
-}
-
-impl Serialize for NestedCurve2d {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.curve.serialize(serializer)
-    }
-}
-
 /// One factor in a compound location.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LocationFactor {
     /// One-based index of an earlier location.
     location: usize,
@@ -1499,7 +830,7 @@ pub(crate) struct LocationFactor {
 }
 
 /// One text B-rep location record.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextLocation {
     /// Ordered source factors; empty for an elementary transform.
     pub(crate) factors: Vec<LocationFactor>,
@@ -1508,8 +839,7 @@ pub(crate) struct TextLocation {
 }
 
 /// Supported byte-exact 3D curve records from the text carrier table.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextCurve {
     /// Infinite line.
     Line {
@@ -1577,8 +907,7 @@ impl TextCurve {
 }
 
 /// One inline 3D basis or directrix curve, with the records it carries.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "Box<TextCurve>")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NestedCurve {
     curve: Box<TextCurve>,
     depth: usize,
@@ -1600,23 +929,8 @@ impl NestedCurve {
     }
 }
 
-impl TryFrom<Box<TextCurve>> for NestedCurve {
-    type Error = String;
-
-    fn try_from(curve: Box<TextCurve>) -> Result<Self, Self::Error> {
-        Self::try_new(*curve)
-    }
-}
-
-impl Serialize for NestedCurve {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.curve.serialize(serializer)
-    }
-}
-
 /// Supported byte-exact surface records from the text carrier table.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextSurface {
     /// Infinite plane.
     Plane {
@@ -1721,8 +1035,7 @@ impl TextSurface {
 }
 
 /// One inline basis surface, with the records it carries.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "Box<TextSurface>")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NestedSurface {
     surface: Box<TextSurface>,
     depth: usize,
@@ -1741,20 +1054,6 @@ impl NestedSurface {
     /// The carried record.
     pub(crate) fn surface(&self) -> &TextSurface {
         &self.surface
-    }
-}
-
-impl TryFrom<Box<TextSurface>> for NestedSurface {
-    type Error = String;
-
-    fn try_from(surface: Box<TextSurface>) -> Result<Self, Self::Error> {
-        Self::try_new(*surface)
-    }
-}
-
-impl Serialize for NestedSurface {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.surface.serialize(serializer)
     }
 }
 
@@ -2095,10 +1394,10 @@ fn census_of(
     let mut record = CarrierCensusRecord {
         id: crate::native::native_child_id("carrier-census", &payload.id, "families"),
         payload: payload.id.clone(),
-        form: match payload.payload.form() {
-            ShapePayloadForm::Text => CarrierCensusForm::Text,
-            ShapePayloadForm::Binary => CarrierCensusForm::Binary,
-            ShapePayloadForm::Empty => return Ok(None),
+        form: match payload.payload {
+            ShapePayload::Text { .. } => CarrierCensusForm::Text,
+            ShapePayload::Binary { .. } => CarrierCensusForm::Binary,
+            ShapePayload::Empty => return Ok(None),
         },
         topology_version: version,
         curves_2d: BTreeMap::new(),
