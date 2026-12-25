@@ -85,6 +85,7 @@ impl Serialize for DesignParameterScope {
             self.occurrence_transfer_intent.as_ref()
         );
         emit_opt!("placed_occurrences", self.placed_occurrences.as_ref());
+        emit_opt!("component_pattern", self.component_pattern.as_ref());
         emit_opt!("swept_selection", self.swept_selection.as_ref());
         emit_opt!("mesh_tessellation", self.mesh_tessellation.as_ref());
         emit_opt!("mesh_operation", self.mesh_operation.as_ref());

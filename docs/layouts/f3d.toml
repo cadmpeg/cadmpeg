@@ -46760,6 +46760,95 @@ source = "spec"
 anchor = "the source-placement count follows that reference at offset 36"
 
 [[record]]
+name = "component_pattern_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The prologue of a rectangular or circular component-pattern scope"
+size = 26
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Eleven zero bytes follow the indexed header"
+
+[[record.gap]]
+offset = 11
+size = 11
+note = "Eleven zero bytes follow the indexed header."
+
+[[record.field]]
+name = "step_count"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "the u32 step count is at offset 22"
+
+[[record]]
+name = "component_pattern_prefix_flagged"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The prologue of a rectangular or circular component-pattern scope"
+size = 30
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "nine zero bytes follow the header"
+
+[[record.gap]]
+offset = 11
+size = 9
+note = "Nine zero bytes follow the indexed header."
+
+[[record.field]]
+name = "extension_flag"
+offset = 20
+type = "u8"
+value = 1
+source = "spec"
+anchor = "`u8 1` is at offset 20 and five zero bytes follow it"
+
+[[record.gap]]
+offset = 21
+size = 5
+note = "Five zero bytes follow the extension flag."
+
+[[record.field]]
+name = "step_count"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "the u32 step count is at offset 26"
+
+[[record]]
+name = "component_pattern_copy_entry"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A u32 entry count and the entries follow the component-pattern steps"
+size = 12
+
+[[record.field]]
+name = "key"
+offset = 0
+type = "u64"
+source = "spec"
+anchor = "stores the u64 instance key at offset 0"
+
+[[record.field]]
+name = "pair_count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "a u32 pair count at offset 8"
+
+[[record]]
 name = "derived_instance_source_entry_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/derived_instance.rs"
 kind = "byte"
