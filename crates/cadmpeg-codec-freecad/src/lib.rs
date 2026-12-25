@@ -51,6 +51,7 @@ use cadmpeg_ir::codec::write::{
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
+use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeToken};
@@ -1308,23 +1309,33 @@ impl CodecBackend for FcstdCodec {
                 process_beyond_depth = true;
             }
             if ctx.depth() >= DecodeDepth::Design {
-                let projection = design::v11::project(
+                let definition = product::document_definition_id()?;
+                let projection = project_layer(
                     ctx,
+                    &cadmpeg_ir::codec_id!("fcstd"),
                     &mut ir,
-                    product::document_definition_id()?,
-                    &design::v11::Document {
-                        graph: &graph,
-                        read: &read,
-                        features: &read_features,
-                    },
-                    &design::v11::Assembly {
-                        nodes: &product_layer,
-                        joints: &joint_records,
-                        topology: &topology_occurrences,
-                    },
-                    &stored_sketches,
                     &mut transfer_losses,
-                )?;
+                    |ir, losses| {
+                        design::v11::project(
+                            ctx,
+                            ir,
+                            definition,
+                            &design::v11::Document {
+                                graph: &graph,
+                                read: &read,
+                                features: &read_features,
+                            },
+                            &design::v11::Assembly {
+                                nodes: &product_layer,
+                                joints: &joint_records,
+                                topology: &topology_occurrences,
+                            },
+                            &stored_sketches,
+                            losses,
+                        )
+                    },
+                )?
+                .unwrap_or_default();
                 design_native_losses.retain(|loss| {
                     loss.feature
                         .as_ref()

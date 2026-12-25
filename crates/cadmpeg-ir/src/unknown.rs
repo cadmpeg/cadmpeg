@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Retained source records without a typed IR interpretation.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
+
+use cadmpeg_core::decode::ArenaClass;
 
 use crate::ids::{Identity, UnknownId};
 #[cfg(feature = "schema")]
@@ -116,6 +119,10 @@ pub struct UnknownRecord {
     retention: RawRetainedBytes,
     /// Related entity IDs from any document arena.
     links: Vec<String>,
+    /// The classes its bytes can hold undecoded, which the sidecar record of
+    /// it states. The record itself does not store them.
+    #[serde(skip)]
+    untyped: BTreeSet<ArenaClass>,
 }
 
 impl UnknownRecord {
@@ -133,6 +140,7 @@ impl UnknownRecord {
             offset,
             retention: RawRetainedBytes::Inline { data },
             links,
+            untyped: BTreeSet::new(),
         }
     }
 
@@ -153,11 +161,27 @@ impl UnknownRecord {
                 sha256: sha256.into(),
             },
             links,
+            untyped: BTreeSet::new(),
         }
     }
 
-    pub(crate) fn into_parts(self) -> (UnknownId, u64, RawRetainedBytes, Vec<String>) {
-        (self.id, self.offset, self.retention, self.links)
+    /// Marks the record as kept without decoding, with the content classes its
+    /// bytes can hold (§3.1, Unrepresented). The classes join any already
+    /// marked.
+    #[must_use]
+    pub fn with_untyped(mut self, classes: impl IntoIterator<Item = ArenaClass>) -> Self {
+        self.untyped.extend(classes);
+        self
+    }
+
+    /// Returns the content classes the record's bytes can hold undecoded.
+    #[must_use]
+    pub const fn untyped(&self) -> &BTreeSet<ArenaClass> {
+        &self.untyped
+    }
+
+    pub(crate) fn into_parts(self) -> (UnknownId, u64, RawRetainedBytes, BTreeSet<ArenaClass>) {
+        (self.id, self.offset, self.retention, self.untyped)
     }
 
     /// Returns the arena id.

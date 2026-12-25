@@ -573,7 +573,7 @@ impl RetainedSourceRecord {
         stream: SourceOwner,
         record: UnknownRecord,
     ) -> Result<(UnknownId, Self), NativeConvertError> {
-        let (id, offset, raw, _) = record.into_parts();
+        let (id, offset, raw, untyped) = record.into_parts();
         let bytes = match raw {
             crate::unknown::RawRetainedBytes::Inline { data } => RetainedBytes::Inline { data },
             crate::unknown::RawRetainedBytes::Digest { byte_len, sha256 } => {
@@ -587,9 +587,11 @@ impl RetainedSourceRecord {
                 }
             }
         };
-        let retained = Self::from_bytes(stream, offset, bytes).map_err(|error| {
-            NativeConvertError::InvalidCollection(format!("retained record {id}: {error}"))
-        })?;
+        let retained = Self::from_bytes(stream, offset, bytes)
+            .map_err(|error| {
+                NativeConvertError::InvalidCollection(format!("retained record {id}: {error}"))
+            })?
+            .with_untyped(untyped);
         Ok((id, retained))
     }
 }

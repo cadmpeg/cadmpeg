@@ -16,6 +16,7 @@ use crate::entities::surfaces::surface_boundary_is_closed;
 use crate::entities::{affine_parameter_map, directrix_file_interval};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::edge_ranges::{
     edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes,
@@ -1612,16 +1613,7 @@ fn unsolved_carriers(
     curves: BTreeSet<&str>,
     native: &[&Surface],
 ) -> Unwritten {
-    let carriers = surfaces.iter().chain(&curves).copied().collect::<Vec<_>>();
-    let mut text = carriers
-        .iter()
-        .take(NAMED_CARRIERS)
-        .copied()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if let Some(more @ 1..) = carriers.len().checked_sub(NAMED_CARRIERS) {
-        text = format!("{text}, and {more} more");
-    }
+    let text = NamedCount::showing(NAMED_CARRIERS).with(surfaces.iter().chain(&curves));
     let error = CodecError::NotImplemented(format!(
         "no solved geometry that the IGES writer encodes is stated for {text}"
     ));

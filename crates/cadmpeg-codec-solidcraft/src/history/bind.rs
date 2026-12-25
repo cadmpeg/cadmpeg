@@ -202,7 +202,8 @@ fn unitless_name(scope: &Scope, value: Option<&Value>) -> Option<String> {
 /// used as stored and does not consume the next `BodyN`, except that a
 /// counted `BodyN` raises the counter to `N`. An import with no stored names
 /// has an unknown body count, and so has a feature that copies or splits
-/// bodies, so later features are not given implicit `BodyN` names.
+/// bodies and a maker without an id, so later features are not given implicit
+/// `BodyN` names.
 #[derive(Debug, Default)]
 pub(super) struct BodyNames {
     makers: BTreeMap<String, u64>,
@@ -251,6 +252,7 @@ impl BodyNames {
             return;
         }
         let Some(id) = record.get("id").and_then(Value::as_u64) else {
+            self.uncounted = true;
             return;
         };
         let names = explicit_body_names(record);
@@ -486,6 +488,20 @@ mod tests {
         ] {
             assert_eq!(after(record.clone()).maker("Body2"), Some(4), "{record}");
         }
+    }
+
+    #[test]
+    fn a_maker_without_an_id_ends_the_counted_names() {
+        let features = json!([
+            {"id": 1, "type": "box"},
+            {"type": "box"},
+            {"id": 3, "type": "box"},
+            {"id": 4, "type": "box", "body_names": ["Plate"]}
+        ]);
+        let names = body_names(features.as_array().unwrap());
+        assert_eq!(names.maker("Body1"), Some(1));
+        assert_eq!(names.maker("Body2"), None);
+        assert_eq!(names.maker("Plate"), Some(4));
     }
 
     #[test]

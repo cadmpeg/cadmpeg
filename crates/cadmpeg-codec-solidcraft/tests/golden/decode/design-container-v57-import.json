@@ -307,7 +307,9 @@
         },
         "offset": 0,
         "stream": "",
-        "untyped": []
+        "untyped": [
+          "model"
+        ]
       },
       "solidcraft:native:entry#container.json": {
         "bytes": {
@@ -337,6 +339,8 @@
         "untyped": []
       }
     },
-    "unrepresented": []
+    "unrepresented": [
+      "model"
+    ]
   }
 }

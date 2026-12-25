@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ParameterId;
@@ -16,7 +17,7 @@ use cadmpeg_ir::scalar::Angle;
 
 use super::ops::source::SourceForm;
 use super::parameters::Entries;
-use super::typed::{listed, named};
+use super::typed::named;
 use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
@@ -293,7 +294,7 @@ pub(super) fn project(
             "{} features keep their native kind, and the design states no operation, stored body \
              or text of them: {}",
             retained.len(),
-            listed(retained.into_iter())
+            NamedCount::of(retained)
         )));
     }
 }
